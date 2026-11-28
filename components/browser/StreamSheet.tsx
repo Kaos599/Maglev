@@ -37,6 +37,7 @@ interface Props {
   pageUrl?: string;
   /** Browser-only: renew the same selected playlist from its recorded public page. */
   refreshPackedPlaylist?: boolean;
+  remuxToMp4?: boolean;
   onClose: () => void;
   /** Called instead of onClose after a download started (or was a duplicate). Defaults to onClose. */
   onStarted?: () => void;
@@ -44,7 +45,7 @@ interface Props {
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
-export function StreamSheet({ item, pageTitle, userAgent: browserUserAgent = '', pageUrl = '', refreshPackedPlaylist = false, onClose, onStarted, onCopyLink }: Props) {
+export function StreamSheet({ item, pageTitle, userAgent: browserUserAgent = '', pageUrl = '', refreshPackedPlaylist = false, remuxToMp4 = false, onClose, onStarted, onCopyLink }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { probeStream, startDownload, showNotice, onMeteredNetwork } = useMaglevEngine();
@@ -55,7 +56,7 @@ export function StreamSheet({ item, pageTitle, userAgent: browserUserAgent = '',
 
   const [phase, setPhase] = useState<Phase>('probing');
   const [probe, setProbe] = useState<StreamProbe | null>(null);
-  const [prepared, setPrepared] = useState<{ url: string; userAgent: string; pageUrl: string; sourceUrl: string; sourcePage: string; token: number } | null>(null);
+  const [prepared, setPrepared] = useState<{ url: string; userAgent: string; pageUrl: string; remuxToMp4: boolean; sourceUrl: string; sourcePage: string; token: number } | null>(null);
   const [variantId, setVariantId] = useState<string | null>(null);
   const [audioId, setAudioId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -79,6 +80,7 @@ export function StreamSheet({ item, pageTitle, userAgent: browserUserAgent = '',
     void (async () => {
       let requestUrl = url;
       let userAgent = browserUserAgent;
+      let requestRemuxToMp4 = remuxToMp4;
       const headers = await downloadHeaders({ url: requestUrl, pageUrl: requestPageUrl, userAgent });
       if (mine !== token.current) return;
       let res = await probeStream(requestUrl, { headers });
@@ -96,6 +98,7 @@ export function StreamSheet({ item, pageTitle, userAgent: browserUserAgent = '',
             if (refreshed.ok) {
               requestUrl = matching.url;
               userAgent = matching.userAgent;
+              requestRemuxToMp4 = true;
               res = refreshed;
             }
           }
@@ -104,7 +107,7 @@ export function StreamSheet({ item, pageTitle, userAgent: browserUserAgent = '',
         }
       }
       if (mine !== token.current) return;
-      setPrepared({ url: requestUrl, userAgent, pageUrl: requestPageUrl, sourceUrl: url, sourcePage: item.pageUrl, token: mine });
+      setPrepared({ url: requestUrl, userAgent, pageUrl: requestPageUrl, remuxToMp4: requestRemuxToMp4, sourceUrl: url, sourcePage: item.pageUrl, token: mine });
       if (res.ok) {
         setProbe(res);
         setVariantId(pickStreamVariant(res.variants, getBrowserPrefs().streamQuality)?.id ?? null);
@@ -126,7 +129,7 @@ export function StreamSheet({ item, pageTitle, userAgent: browserUserAgent = '',
     return () => { if (mine === token.current) token.current++; };
     // The item object changes with every render of the parent; the link and a retry decide a new probe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, item?.pageUrl, refreshPackedPlaylist, tries, probeStream]);
+  }, [url, item?.pageUrl, refreshPackedPlaylist, remuxToMp4, tries, probeStream]);
 
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
   const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
@@ -149,7 +152,7 @@ export function StreamSheet({ item, pageTitle, userAgent: browserUserAgent = '',
       headers,
       ...pageUrlOption(prepared.pageUrl),
       ...(clean ? { name: clean } : {}),
-      stream: buildSelection(probe.kind, probe, variant, audioId),
+      stream: { ...buildSelection(probe.kind, probe, variant, audioId), ...(prepared.remuxToMp4 ? { remuxToMp4: true } : {}) },
     });
     if (mine !== token.current) return;
     if (res.ok) {

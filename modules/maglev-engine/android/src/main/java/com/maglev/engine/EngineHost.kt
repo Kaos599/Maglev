@@ -1970,7 +1970,7 @@ object EngineHost {
                 // How long the join takes on a real phone, for "Finishing" reports. Sizes and times only, no path.
                 val claimedAt = SystemClock.elapsedRealtime()
                 // Read before the join: the engine deletes the parts once it is told the join worked.
-                val partBytes = job.video.length() + job.audio.length()
+                val partBytes = job.video.length() + if (job.combined) 0L else job.audio.length()
                 var muxMs = -1L
                 val outcome = MuxRunner.run(
                     job,
