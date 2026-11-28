@@ -96,8 +96,10 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `allowLanHost(id)` | `nativeAllowLanHost` | Allows a host on the user's own network. Call `retryDownload` next. |
 | `openDownload`, `shareDownload` | Kotlin | `NO_APP` when nothing can open the file. |
 | `getNetworkState()` | Kotlin | `{connected, metered}`. |
-| `videoSitesResolve(url)` | Kotlin (yt-dlp) | `{json}`: the page's formats as trimmed yt-dlp JSON. Maglev's own downloader fetches the files. |
+| `videoSitesResolve(url)` | Kotlin | `{json}`: the page's formats in the trimmed yt-dlp JSON shape. Maglev's own downloader fetches the files. |
 | `videoSitesUpdate`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` | Kotlin | yt-dlp self-update. `videoSitesUpdate` answers `updated`, `current` or `failed`; `failed` is a normal answer. |
+
+For a supported HTTPS Lplaygo `/d/<id>` or `/e/<id>` player page, the resolver can return one HLS format with the exact User-Agent that fetched the page in `formats[].http_headers`. Add a link and Browser → Files use that User-Agent for both the playlist probe and the download. If a captured browser playlist is refused with HTTP 403, the sheet can refresh it from its recorded player page. Both addresses must have the same HTTPS authority and path and exactly one nonempty `t` and `s` field each. Every other query field must match.
 
 ### Storage, files, permissions
 
@@ -232,6 +234,12 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 ### DownloadSnapshot (one link download)
 
 `id`, `urlDisplay` (scheme, host and path; never a user name, password or query), `name`, `state` (`DownloadState`), `pausedBy`, `size` (`null` until the server says), `downloaded`, `downBps`, `eta` (`-1` unknown), `segmentsActive`, `downLimitBps`, `resumable`, `folder`, `addedAt`, `error` (`{code, message, httpStatus?}` or `null`), `notice`, `stalled`, `stream` (HLS/DASH progress), `muxNeeded`, `pageUrl`, `allowedAnyway`, and the same timing fields as a torrent.
+
+The optional `stream.remuxToMp4` field reaches Rust as `remux_to_mp4` and persists with the stream selection. The supported Lplaygo player-page flow and a matching Lplaygo playlist renewed by the Browser sheet request it. An opted-in HLS plan with one combined MPEG-TS track writes to `<name>.video.part` and uses an `.mp4` final name. All other stream plans use their usual output format.
+
+While a download is verifying and waiting for muxing, the Rust snapshot sent to Kotlin includes `mux_combined`. A true value identifies one staged input with video and any embedded audio. A false or absent value identifies the existing separate video and audio parts. Kotlin writes a temporary MP4, and each selected audio or video track must contribute a readable sample before the file is published. A failed mux keeps the staged media available for retry. Rust accepts the result only for a download still waiting for muxing and removes the parts after successful finalization.
+
+For a combined MPEG-TS input, Kotlin writes each supported AAC ADTS frame as an individual MP4 audio sample with its transport header removed. AAC-LC timestamps advance by 1,024 samples per frame at the track sample rate. Native AAC samples use the existing write path. Invalid or unsupported ADTS framing fails the mux before publication.
 
 ### Detail
 
