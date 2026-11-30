@@ -180,13 +180,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   // Exercise the actual asynchronous probe body with mocked transport and React setters.
   const probeStart = streamSheet.indexOf('void (async () => {') + 'void (async () => {'.length;
   const probeBody = streamSheet.slice(probeStart, streamSheet.indexOf('})();', probeStart)).replace(' as keyof typeof STREAM_BANNERS', '');
-  async function probeCase({ status = 403, page = playerPage, refresh = true, renewed = hlsResult, retryOk = true, stale = false, remuxToMp4 = false } = {}) {
+  async function probeCase({ status = 403, page = playerPage, refresh = true, renewed = hlsResult, retryOk = true, stale = false } = {}) {
     const seen = { probes: [], resolves: [], phase: '', message: '', prepared: null };
     const token = { current: 1 };
     const context = {
       url: 'https://cdn.test/main.m3u8?t=old&s=old&quality=1080', browserUserAgent: 'Browser UA',
       item: { stream: 'hls', pageUrl: page }, requestPageUrl: page || playerPage,
-      mine: 1, token, refreshPackedPlaylist: refresh, remuxToMp4,
+      mine: 1, token, refreshPackedPlaylist: refresh,
       isPackedHlsPageUrl: V.isPackedHlsPageUrl, matchingPackedHlsPlaylist: V.matchingPackedHlsPlaylist,
       downloadHeaders: async (request) => request,
       probeStream: async (url, { headers }) => {
@@ -215,26 +215,19 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     repaired.probes.length === 2 && repaired.resolves.length === 1 && repaired.phase === 'ready' &&
     repaired.prepared.url === signedHls && repaired.prepared.userAgent === 'Page UA' &&
     repaired.probes[0].headers.userAgent === 'Browser UA' && repaired.probes[1].headers.userAgent === 'Page UA');
-  check('a successfully renewed packed Browser playlist opts into MP4', repaired.prepared.remuxToMp4 === true);
   for (const options of [{ status: 200 }, { status: 401 }, { status: 500 }, { page: '' }, { page: 'https://other.test/watch' }, { refresh: false }]) {
     const result = await probeCase(options);
     check('ordinary results and missing explicit provenance never renew the page', result.resolves.length === 0 && result.probes.length === 1);
-    check('ordinary Browser streams retain their existing output format', result.prepared.remuxToMp4 === false);
   }
   const retryFailed = await probeCase({ retryOk: false });
   const unrelated = await probeCase({ renewed: { formats: [{ ...hlsResult.formats[0], url: 'https://cdn.test/ad.m3u8' }] } });
   check('a failed renewal preserves the selected URL and original refusal', retryFailed.message === 'Original refusal' && retryFailed.prepared.userAgent === 'Browser UA');
-  check('a failed or unrelated renewal never changes the output format', retryFailed.prepared.remuxToMp4 === false && unrelated.prepared.remuxToMp4 === false);
   check('an unrelated renewed video is never probed or selected', unrelated.probes.length === 1 && unrelated.message === 'Original refusal');
   const staleRenewal = await probeCase({ stale: true });
   check('a stale page renewal cannot probe or change the chooser', staleRenewal.probes.length === 1 && staleRenewal.prepared === null);
   check('Start uses the exact successfully probed request context',
     /startDownload\(prepared\.url/.test(streamSheet) && /userAgent = prepared\.userAgent/.test(streamSheet) &&
     /pageUrlOption\(prepared\.pageUrl\)/.test(streamSheet));
-  const packedAdd = await probeCase({ status: 200, refresh: false, remuxToMp4: true });
-  check('an already resolved packed Add stream retains its explicit MP4 request', packedAdd.prepared.remuxToMp4 === true && packedAdd.resolves.length === 0);
-  check('only the packed Add item passes the MP4 opt-in to the chooser', /remuxToMp4: true/.test(screen.slice(screen.indexOf('const playlist ='), screen.indexOf('const none ='))) && /<StreamSheet[^\n]*remuxToMp4=/.test(screen));
-  check('Start passes the prepared MP4 decision without changing the ordinary selection', /prepared\.remuxToMp4 \? \{ remuxToMp4: true \} : \{\}/.test(streamSheet));
   const mh = await import('../utils/browser/mediaHit.ts');
   const ytHit = { kind: 'video', url: null, unusable: 'blob', videoClass: 'blob', poster: null, linkHref: null, alt: '', pageUrl: 'https://m.youtube.com/watch?v=jNQXAC9IVRw' };
   const ytMenu = mh.buildMediaMenu(ytHit);
