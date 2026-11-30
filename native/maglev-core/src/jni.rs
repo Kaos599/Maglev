@@ -64,6 +64,10 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeInit(
     );
     let out = match args {
         (Some(cfg), Some(dir), Some(dl)) => guarded(|| {
+            // Panics from here on are written to the crashes folder next to the session folder.
+            if let Some(crashes) = crate::crash::crash_dir_for_session(&dir) {
+                crate::crash::install(crashes);
+            }
             let _init = INIT_LOCK.lock();
             if let Some(existing) = ENGINE.lock().clone() {
                 return ok_envelope(&existing.init_result());
@@ -400,6 +404,19 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetHealth(
     let out = match (read_str(&mut env, &id), read_str(&mut env, &tag)) {
         (Some(id), Some(tag)) => guarded(|| with_engine(|e| result_envelope(e.set_health(&id, &tag)))),
         _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeReleaseToHealth(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.release_to_health(&id)))),
+        None => bad_argument(),
     };
     reply(&mut env, &out)
 }

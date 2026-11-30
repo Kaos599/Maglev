@@ -103,7 +103,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 
 ### Storage, files, permissions
 
-All Kotlin, no JNI: `pickDownloadFolder`, `pickFolder`, `getStorageStatus`, `getFreeSpace`, `openFile`, `shareFile`, `openFolder`, `openDownloadFolder`, `getPermissionStatus`, `requestNotifications`, `requestLegacyStorage`, `openBatterySettings`, `openNotificationSettings`, `openLiveUpdateSettings`, `getAppIcon`, `setAppIcon`, `exportDebugLog`, `shareDebugLog`, `getPlaybackSupport`, `openStream`.
+All Kotlin, no JNI: `pickDownloadFolder`, `pickFolder`, `getStorageStatus`, `getFreeSpace`, `openFile`, `shareFile`, `openFolder`, `openDownloadFolder`, `getPermissionStatus`, `requestNotifications`, `requestLegacyStorage`, `openBatterySettings`, `openNotificationSettings`, `openLiveUpdateSettings`, `getAppIcon`, `setAppIcon`, `exportDebugLog`, `shareDebugLog`, `getCrashRecords`, `getPlaybackSupport`, `openStream`.
 
 ### Rules, schedule, feeds
 
@@ -157,7 +157,7 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 
 | Export | Arguments |
 |---|---|
-| `nativeInit` | `configJson`, `sessionDir`, `defaultDownloadDir`. An empty config means "use the last saved one" (headless restarts rely on this). |
+| `nativeInit` | `configJson`, `sessionDir`, `defaultDownloadDir`. An empty config means "use the last saved one" (headless restarts rely on this). It also installs the Rust panic hook, which writes one text file per panic into `crashes/` next to `sessionDir` (Kotlin writes its own records and reads these back for the debug log and `getCrashRecords`). |
 | `nativeShutdown`, `nativeListTorrents`, `nativeGetEffectiveConfig`, `nativeScanFileHealth`, `nativeNetworkChanged`, `nativeVersion` | none |
 | `nativeResolveMetadata` | `source`, `timeoutMs` |
 | `nativeResolveActivity`, `nativeCancelResolve` | `infoHash` |
@@ -176,6 +176,7 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeGetPieceBitfield` | `id`, a direct 256-byte `ByteBuffer` |
 | `nativeMoveStorage` | `id`, `destDir` |
 | `nativeSetHealth` | `id`, `tag` |
+| `nativeReleaseToHealth` | `id`. Kotlin Resume all only: gives a user-paused torrent with a storage health tag back to that tag without starting it. `{value}` says whether it did. |
 | `nativeResolveFiles` | `id`, `action`, `indicesJson`, `dir` |
 | `nativeStreamUrl` | `id`, `fileIndex` |
 | `nativeProbeUrl`, `nativeProbeStream` | `url`, `optionsJson`, `timeoutMs` |
