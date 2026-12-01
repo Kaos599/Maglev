@@ -521,7 +521,7 @@ export default function AddDownloadScreen() {
       }
       if (playlistCancelRef.current || mine !== token.current) {
         if (added > 0) {
-          showNotice({ message: `Stopped playlist. Added ${added} download${added === 1 ? '' : 's'}.` });
+          showNotice({ message: notices.addDownload.playlistStopped(added) });
         }
         setPlaylistProgress(null);
         setPhase('ready');
@@ -529,13 +529,7 @@ export default function AddDownloadScreen() {
       }
       haptic(added > 0 ? 'commit' : 'fail');
       if (added > 0) {
-        const extra = [
-          skippedDup > 0 ? `${skippedDup} already listed` : null,
-          failed > 0 ? `${failed} failed` : null,
-        ].filter(Boolean).join(', ');
-        showNotice({
-          message: extra ? `Added ${added} download${added === 1 ? '' : 's'} (${extra}).` : `Added ${added} download${added === 1 ? '' : 's'}.`,
-        });
+        showNotice({ message: notices.browser.batchDone(added, skippedDup, failed) });
         router.dismissTo('/');
         return;
       }

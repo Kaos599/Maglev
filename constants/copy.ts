@@ -142,6 +142,7 @@ export const notices = {
     duplicate: 'This link is already in Transfers.',
     /** Shown on Add a link above the name of the finished download that has the same link. */
     alreadyDownloaded: 'You already downloaded this.',
+    playlistStopped: (added: string | number) => `Stopped. Added ${toName(added)}.`,
   },
   addTorrent: {
     addedWaiting: 'Added. You can choose files once its details arrive.',
