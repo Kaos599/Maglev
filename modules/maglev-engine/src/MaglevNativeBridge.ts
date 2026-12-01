@@ -663,6 +663,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string }>);
     return sim.videoSitesResolve(url);
   }
+  public videoSitesResolvePlaylist(url: string): Promise<EngineResult<{ json: string }>> {
+    if (NativeModule) return this.callNative('videoSitesResolvePlaylist', url);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string }>);
+    return sim.videoSitesResolvePlaylist(url);
+  }
   public async videoSitesVersion(): Promise<string | null> {
     if (!NativeModule || typeof NativeModule.videoSitesVersion !== 'function') return null;
     try {

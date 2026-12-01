@@ -98,6 +98,8 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `openDownload`, `shareDownload` | Kotlin | `NO_APP` when nothing can open the file. |
 | `getNetworkState()` | Kotlin | `{connected, metered}`. |
 | `videoSitesResolve(url)` | Kotlin (yt-dlp) | `{json}`: the page's formats as trimmed yt-dlp JSON. Maglev's own downloader fetches the files. |
+| `videoSitesResolvePlaylist(url)` | Kotlin (yt-dlp) | `{json}`: flat YouTube playlist JSON (`id`, `title`, `extractor_key`, `webpage_url`, `truncated`, `entries: [{id, title, url, duration}]`, capped at 100 entries via `--flat-playlist --yes-playlist`). |
+| `videoSitesResolvePlaylist(url)` | Kotlin (yt-dlp) | `{json}`: playlist metadata and up to 100 entries (`id`, `title`, `url`, `duration`, `truncated`) from `--flat-playlist`. |
 | `videoSitesUpdate`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` | Kotlin | yt-dlp self-update from yt-dlp's release files, checked against `SHA2-256SUMS`, swapped under a read/write lock and test-run, rolled back on failure ([model](../specs/self-updating-parts/)). `videoSitesUpdate` answers `updated`, `current` or `failed`; `failed` is a normal answer. |
 | `videoSitesReport()` | Kotlin | `{version, lastCheckAt, result, error, builtIn}` for Settings: `result` is `updated`, `current`, `failed`, `blocked` or `rolledBack`; `builtIn` is true while the copy that came with the app runs. Called from `utils/videoSitesStatus.ts`; null without the native module. |
 | `listsConfigure(enabled, urls)` | Kotlin | Turns the daily background ad list job (WorkManager, unmetered) on with these addresses, or off. Called from `utils/lists/native.ts`. |

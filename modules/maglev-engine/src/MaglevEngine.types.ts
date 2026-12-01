@@ -945,6 +945,8 @@ export interface MaglevEngineApi {
   ): Promise<EngineResult<{ url: string; userAgent: string }>>;
   /** (Prototype.) The page's files as trimmed yt-dlp JSON text. Never throws. */
   videoSitesResolve(url: string): Promise<EngineResult<{ json: string }>>;
+  /** Flat entry list of a video playlist as trimmed yt-dlp JSON text. Never throws. */
+  videoSitesResolvePlaylist(url: string): Promise<EngineResult<{ json: string }>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */
   videoSitesVersion(): Promise<string | null>;
   /** The yt-dlp version in use (null while the bundled one is) and when it was last checked (epoch ms, null if never). */

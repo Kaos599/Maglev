@@ -31,6 +31,8 @@ object VideoSites {
         "Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now."
 
     private val TOP_KEYS = listOf("id", "title", "thumbnail", "duration", "extractor_key", "webpage_url")
+    private val PLAYLIST_KEYS = listOf("id", "title", "extractor_key", "webpage_url")
+    const val MAX_PLAYLIST_ENTRIES = 100
     private val FORMAT_KEYS = listOf(
         "format_id", "url", "ext", "vcodec", "acodec", "height", "width", "filesize", "filesize_approx",
         "tbr", "abr", "audio_channels", "protocol", "http_headers", "language",
@@ -274,8 +276,7 @@ object VideoSites {
         }
     }
 
-    /** Runs yt-dlp for [url] and returns the trimmed JSON text (see [trim]). Throws [VideoSitesException]. */
-    fun resolve(context: Context, url: String): String {
+    private fun validateUrl(url: String): String {
         val clean = url.trim()
         val hasBadChar = clean.any { it.code < 0x20 || it.code == 0x7F || it.isWhitespace() }
         val host = if (!hasBadChar && Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
@@ -286,12 +287,16 @@ object VideoSites {
         if (host.isNullOrBlank()) {
             throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         }
+        return clean
+    }
+
+    private fun executeJson(context: Context, clean: String, configure: (YoutubeDLRequest) -> Unit): JSONObject {
         ensureInit(context) // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
         val request = YoutubeDLRequest(clean)
         request.addOption("--dump-single-json")
-        request.addOption("--no-playlist")
         request.addOption("--no-warnings")
         request.addOption("--socket-timeout", 20)
+        configure(request)
         // The read lock keeps a swap of the yt-dlp file away while this runs.
         val out = try {
             YtDlpInstall.reading { YoutubeDL.execute(request, null, null).out }
@@ -301,12 +306,29 @@ object VideoSites {
             if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
             throw e
         }
-        val raw = try {
+        return try {
             JSONObject(out.trim())
         } catch (e: Exception) {
             throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         }
+    }
+
+    /** Runs yt-dlp for [url] and returns the trimmed JSON text (see [trim]). Throws [VideoSitesException]. */
+    fun resolve(context: Context, url: String): String {
+        val clean = validateUrl(url)
+        val raw = executeJson(context, clean) { req -> req.addOption("--no-playlist") }
         return trim(raw).toString()
+    }
+
+    /** Lists the entries of a playlist at [url] without resolving every video's formats. Caps at [MAX_PLAYLIST_ENTRIES]. */
+    fun resolvePlaylist(context: Context, url: String): String {
+        val clean = validateUrl(url)
+        val raw = executeJson(context, clean) { req ->
+            req.addOption("--flat-playlist")
+            req.addOption("--yes-playlist")
+            req.addOption("--playlist-end", MAX_PLAYLIST_ENTRIES + 1)
+        }
+        return trimPlaylist(raw).toString()
     }
 
     /** Maps yt-dlp's error text to an app error code. */
@@ -376,6 +398,41 @@ object VideoSites {
             }
         }
         out.put("formats", formats)
+        return out
+    }
+
+    /** Keeps playlist metadata and up to [MAX_PLAYLIST_ENTRIES] usable entries (`id`, `title`, `url`, `duration`). */
+    fun trimPlaylist(raw: JSONObject): JSONObject {
+        val out = JSONObject()
+        for (k in PLAYLIST_KEYS) {
+            if (raw.has(k) && !raw.isNull(k)) out.put(k, raw.get(k))
+        }
+        val list = raw.optJSONArray("entries")
+        val kept = JSONArray()
+        val total = list?.length() ?: 0
+        out.put("truncated", total > MAX_PLAYLIST_ENTRIES)
+        if (list != null) {
+            val limit = minOf(total, MAX_PLAYLIST_ENTRIES)
+            for (i in 0 until limit) {
+                val e = list.optJSONObject(i) ?: continue
+                val id = if (e.isNull("id")) "" else e.optString("id", "").trim()
+                val title = if (e.isNull("title")) "" else e.optString("title", "").trim()
+                val rawUrl = if (e.isNull("url")) "" else e.optString("url", "").trim()
+                val resolvedUrl = when {
+                    rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true) -> rawUrl
+                    id.matches(Regex("^[A-Za-z0-9_-]{6,32}$")) -> "https://www.youtube.com/watch?v=$id"
+                    else -> ""
+                }
+                if (resolvedUrl.isEmpty()) continue
+                val row = JSONObject()
+                if (id.isNotEmpty()) row.put("id", id)
+                if (title.isNotEmpty()) row.put("title", title)
+                row.put("url", resolvedUrl)
+                if (e.has("duration") && !e.isNull("duration")) row.put("duration", e.get("duration"))
+                kept.put(row)
+            }
+        }
+        out.put("entries", kept)
         return out
     }
 }

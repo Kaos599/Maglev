@@ -14,6 +14,7 @@ import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { FoundItem } from 'maglev-engine';
 import { Banner, Button, EmptyBlock, ExperimentalTag, RadioCard, Screen, TextField } from '../components/ui';
+import { PixelIcon } from '../components/PixelIcon';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
@@ -34,6 +35,10 @@ import {
   suggestedBaseName, videoSiteErrorMessage,
   type VideoSiteInfo,
 } from '../utils/videoSites';
+import {
+  PLAYLIST_QUALITIES, buildVideoPlaylistInfo, extractYouTubePlaylistUrl, formatPlaylistDuration,
+  isYouTubePlaylistUrl, pickPlaylistOption, type PlaylistQuality, type VideoPlaylistInfo,
+} from '../utils/videoPlaylist';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
 type Phase = 'input' | 'probing' | 'reading' | 'ready' | 'adding' | 'error';
@@ -74,8 +79,13 @@ export default function AddDownloadScreen() {
   const [streamItem, setStreamItem] = useState<FoundItem | null>(null);
   const [baseName, setBaseName] = useState('');
   // A link to a video page: the qualities found on it, and the one picked.
+  const [readingKind, setReadingKind] = useState<'video' | 'playlist'>('video');
   const [site, setSite] = useState<VideoSiteInfo | null>(null);
   const [optionId, setOptionId] = useState<string | null>(null);
+  const [playlist, setPlaylist] = useState<VideoPlaylistInfo | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [playlistQuality, setPlaylistQuality] = useState<PlaylistQuality>('720p');
+  const [playlistProgress, setPlaylistProgress] = useState<{ done: number; total: number } | null>(null);
   // Parts default to the Settings > Downloads pref; the chips below override it for this download only.
   const [linkPrefs] = useLinkDownloadPrefs();
   const [partsOverride, setPartsOverride] = useState<DownloadParts | null>(null);
@@ -87,8 +97,11 @@ export default function AddDownloadScreen() {
   const subs = useSubtitlesAuto(!!probe && fileKind(fullName || probe.name) === 'video');
   const allowLanRef = useRef(false);
   const startingRef = useRef(false);
+  const playlistCancelRef = useRef(false);
 
   const close = useCallback(() => {
+    playlistCancelRef.current = true;
+    token.current++;
     if (router.canGoBack()) router.back();
     else router.dismissTo('/');
   }, [router]);
@@ -97,11 +110,17 @@ export default function AddDownloadScreen() {
   const resetState = useCallback(() => {
     token.current++;
     startingRef.current = false;
+    playlistCancelRef.current = false;
+    setReadingKind('video');
     setMessage(null);
     setErrorView(null);
     setProbe(null);
     setSite(null);
     setOptionId(null);
+    setPlaylist(null);
+    setSelectedIds(new Set());
+    setPlaylistQuality('720p');
+    setPlaylistProgress(null);
     setBaseName('');
     setNotAFile(false);
     setNoVideo(false);
@@ -116,6 +135,7 @@ export default function AddDownloadScreen() {
   // Reads a video page. Returns true when it took over (the quality list or an error is showing).
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
   const readSite = useCallback(async (input: string, mine: number, quiet: boolean): Promise<boolean> => {
+    setReadingKind('video');
     setPhase('reading');
     const res = await maglevEngine.videoSitesResolve(input);
     if (mine !== token.current) return true;
@@ -129,6 +149,7 @@ export default function AddDownloadScreen() {
         info = null;
       }
       if (info && info.options.length > 0) {
+        setPlaylist(null);
         setSite(info);
         setOptionId(info.options[0].id);
         setBaseName(suggestedBaseName(info, info.options[0]));
@@ -150,6 +171,39 @@ export default function AddDownloadScreen() {
     setErrorView({ body: videoSiteErrorMessage(res.code, res.message), primary: 'retry' });
     setPhase('error');
     return true;
+  }, []);
+
+  const readPlaylist = useCallback(async (input: string, mine: number) => {
+    setReadingKind('playlist');
+    setPhase('reading');
+    setSite(null);
+    setPlaylist(null);
+    const res = await maglevEngine.videoSitesResolvePlaylist(input);
+    if (mine !== token.current) return;
+    if (res.ok) {
+      let info: VideoPlaylistInfo | null = null;
+      try {
+        info = buildVideoPlaylistInfo(JSON.parse(res.json));
+      } catch {
+        info = null;
+      }
+      if (info && info.entries.length > 0) {
+        setPlaylist(info);
+        setSelectedIds(new Set(info.entries.map((e) => e.id)));
+        setPhase('ready');
+        return;
+      }
+      setNoVideo(true);
+      setNotAFile(false);
+      setErrorView({ body: videoSiteErrorMessage('SITE_NO_VIDEO'), primary: 'retry' });
+      setPhase('error');
+      return;
+    }
+    setNoVideo(isNoVideoError(res.code));
+    setNotAFile(errorOffersBrowser(res.code));
+    setReaderOld(offersReaderUpdate(res.code));
+    setErrorView({ body: videoSiteErrorMessage(res.code, res.message), primary: 'retry' });
+    setPhase('error');
   }, []);
 
   const submit = useCallback(
@@ -175,7 +229,11 @@ export default function AddDownloadScreen() {
       const mine = ++token.current;
       urlRef.current = input;
       allowLanRef.current = allowLan;
-      // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
+      // A playlist link reads the entry list cleanly; a video link reads formats for that video.
+      if (isYouTubePlaylistUrl(input)) {
+        await readPlaylist(input, mine);
+        return;
+      }
       if (isVideoSiteUrl(input)) {
         await readSite(input, mine, false);
         return;
@@ -212,7 +270,7 @@ export default function AddDownloadScreen() {
       setErrorView(probeErrorView(res.code, res.message, res.httpStatus));
       setPhase('error');
     },
-    [probeUrl, probeStream, router, readSite, resetState],
+    [probeUrl, probeStream, router, readSite, readPlaylist, resetState],
   );
 
   // Update now: the person asked, so this may use mobile data even with "Update on mobile data" off. Then the same
@@ -280,6 +338,7 @@ export default function AddDownloadScreen() {
     setMessage(null);
     setProbe(null);
     setSite(null);
+    setPlaylist(null);
     setPhase('input');
   };
 
@@ -411,12 +470,94 @@ export default function AddDownloadScreen() {
     }
   };
 
-  // ---------- Reading a video page ----------
+  // Resolves each selected playlist item sequentially at the chosen quality and adds it to Transfers.
+  const startPlaylist = async () => {
+    if (!playlist || startingRef.current) return;
+    const pickedEntries = playlist.entries.filter((e) => selectedIds.has(e.id));
+    if (!pickedEntries.length) return;
+    startingRef.current = true;
+    playlistCancelRef.current = false;
+    const mine = token.current;
+    let added = 0;
+    let skippedDup = 0;
+    let failed = 0;
+    try {
+      setPhase('adding');
+      setAddError(null);
+      setAddStopped(false);
+      setPlaylistProgress({ done: 0, total: pickedEntries.length });
+      for (let i = 0; i < pickedEntries.length; i++) {
+        if (playlistCancelRef.current || mine !== token.current) break;
+        const entry = pickedEntries[i];
+        setPlaylistProgress({ done: i + 1, total: pickedEntries.length });
+        const resolved = await maglevEngine.videoSitesResolve(entry.url);
+        if (playlistCancelRef.current || mine !== token.current) break;
+        if (!resolved.ok) {
+          failed++;
+          continue;
+        }
+        let info: VideoSiteInfo | null = null;
+        try {
+          info = buildVideoSiteInfo(JSON.parse(resolved.json));
+        } catch {
+          info = null;
+        }
+        const opt = info ? pickPlaylistOption(info, playlistQuality) : null;
+        if (!info || !opt) {
+          failed++;
+          continue;
+        }
+        const joined = partsOption(opt);
+        const dlRes = await startDownload(opt.video.url, {
+          headers: engineHeaders(opt.video),
+          pageUrl: entry.url,
+          name: `${sanitizeFileName(suggestedBaseName(info, opt)) || 'Video'}.${opt.ext}`,
+          ...(folderPath ? { folder: folderPath } : {}),
+          ...(joined ? { parts: joined } : { segments: parts }),
+        });
+        if (dlRes.ok) added++;
+        else if (dlRes.code === 'DUPLICATE') skippedDup++;
+        else failed++;
+      }
+      if (playlistCancelRef.current || mine !== token.current) {
+        if (added > 0) {
+          showNotice({ message: `Stopped playlist. Added ${added} download${added === 1 ? '' : 's'}.` });
+        }
+        setPlaylistProgress(null);
+        setPhase('ready');
+        return;
+      }
+      haptic(added > 0 ? 'commit' : 'fail');
+      if (added > 0) {
+        const extra = [
+          skippedDup > 0 ? `${skippedDup} already listed` : null,
+          failed > 0 ? `${failed} failed` : null,
+        ].filter(Boolean).join(', ');
+        showNotice({
+          message: extra ? `Added ${added} download${added === 1 ? '' : 's'} (${extra}).` : `Added ${added} download${added === 1 ? '' : 's'}.`,
+        });
+        router.dismissTo('/');
+        return;
+      }
+      if (skippedDup > 0 && failed === 0) {
+        showNotice({ message: notices.addDownload.duplicate });
+        router.dismissTo('/');
+        return;
+      }
+      setAddError("Couldn't start any downloads from this playlist.");
+      setPhase('ready');
+    } finally {
+      setPlaylistProgress(null);
+      startingRef.current = false;
+    }
+  };
+
+  // ---------- Reading a video page or playlist ----------
   if (phase === 'reading') {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>Reading the video…</Text>
+          <Text style={styles.heading}>{readingKind === 'playlist' ? 'Reading the playlist…' : 'Reading the video…'}</Text>
           <Button label="Cancel" variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
         </View>
       </Screen>
@@ -517,9 +658,127 @@ export default function AddDownloadScreen() {
     );
   }
 
+  // ---------- Ready: a playlist ----------
+  if ((phase === 'ready' || phase === 'adding') && playlist) {
+    const adding = phase === 'adding';
+    const selectedCount = playlist.entries.filter((e) => selectedIds.has(e.id)).length;
+    const toggleEntry = (id: string) => {
+      if (adding) return;
+      haptic('select');
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    };
+    return (
+      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+        <View style={styles.labelRow}>
+          <Text style={styles.headingLeft} numberOfLines={2}>{playlist.title}</Text>
+          <ExperimentalTag />
+        </View>
+        <Text style={styles.meta}>
+          {`${selectedCount} of ${playlist.entries.length} selected${playlist.truncated ? ' (first 100)' : ''}`}
+        </Text>
+        <ChipGroup
+          label="Quality"
+          options={PLAYLIST_QUALITIES}
+          value={playlistQuality}
+          onChange={(q) => {
+            if (adding) return;
+            haptic('select');
+            setPlaylistQuality(q);
+          }}
+        />
+        <View style={styles.actions}>
+          <Button
+            label="Select all"
+            variant="secondary"
+            disabled={adding || selectedCount === playlist.entries.length}
+            onPress={() => {
+              haptic('select');
+              setSelectedIds(new Set(playlist.entries.map((e) => e.id)));
+            }}
+          />
+          <Button
+            label="Clear"
+            variant="ghost"
+            disabled={adding || selectedCount === 0}
+            onPress={() => {
+              haptic('select');
+              setSelectedIds(new Set());
+            }}
+          />
+        </View>
+        <View style={styles.cards}>
+          {playlist.entries.map((entry, idx) => {
+            const on = selectedIds.has(entry.id);
+            const dur = formatPlaylistDuration(entry.durationSec);
+            return (
+              <Pressable
+                key={entry.id}
+                onPress={() => toggleEntry(entry.id)}
+                disabled={adding}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: on, disabled: adding }}
+                accessibilityLabel={entry.title}
+                style={on ? styles.playlistRowSelected : styles.playlistRow}
+              >
+                <PixelIcon name={on ? 'select' : 'checkbox-empty'} size={20} color={on ? colors.accentText : colors.textMuted} />
+                <View style={styles.destText}>
+                  <Text style={styles.playlistTitle} numberOfLines={2}>{`${idx + 1}. ${entry.title}`}</Text>
+                  {dur ? <Text style={styles.meta}>{dur}</Text> : null}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={styles.destRow}>
+          <View style={styles.destText}>
+            <Text style={styles.meta}>Save to</Text>
+            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${friendlyPath(folderLabel ?? defaultStoragePath)}`}>
+              {friendlyPath(folderLabel ?? defaultStoragePath)}
+            </Text>
+          </View>
+          <Button label="Change" variant="secondary" disabled={adding} onPress={() => void handleChangeFolder()} />
+        </View>
+        {playlistProgress ? (
+          <Text style={styles.meta}>{`Adding ${playlistProgress.done} of ${playlistProgress.total}…`}</Text>
+        ) : null}
+        {addError ? <Banner tone="danger" title={addError} /> : null}
+        <View style={styles.gap}>
+          <Button
+            label={selectedCount === 1 ? 'Start 1 download' : `Start ${selectedCount} downloads`}
+            size="lg"
+            fullWidth
+            loading={adding}
+            disabled={adding || selectedCount === 0}
+            onPress={() => void startPlaylist()}
+          />
+          <Button
+            label="Cancel"
+            variant="ghost"
+            size="lg"
+            fullWidth
+            onPress={() => {
+              if (adding) {
+                playlistCancelRef.current = true;
+                token.current++;
+              } else {
+                close();
+              }
+            }}
+          />
+        </View>
+      </Screen>
+    );
+  }
+
   // ---------- Ready: a video page ----------
   if ((phase === 'ready' || phase === 'adding') && site && picked) {
     const adding = phase === 'adding';
+    const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
@@ -536,6 +795,17 @@ export default function AddDownloadScreen() {
           error={nameError ?? undefined}
           accessibilityLabel="File name"
         />
+        {fullPlaylistUrl ? (
+          <View style={styles.actions}>
+            <Button
+              label="Open full playlist"
+              icon="queue"
+              variant="secondary"
+              disabled={adding}
+              onPress={() => void readPlaylist(fullPlaylistUrl, ++token.current)}
+            />
+          </View>
+        ) : null}
         <View style={styles.labelRow}>
           <Text style={styles.meta}>Quality</Text>
           <ExperimentalTag />
@@ -700,6 +970,30 @@ const makeStyles = (c: ThemeColors) =>
     captionLink: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText, marginLeft: 4 },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    headingLeft: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text, flex: 1 },
+    playlistRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      backgroundColor: c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      minHeight: touch.min,
+    },
+    playlistRowSelected: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      backgroundColor: c.surface,
+      borderWidth: 1,
+      borderColor: c.accent,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      minHeight: touch.min,
+    },
+    playlistTitle: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     ext: { ...type.mono, fontSize: type.size.lg, lineHeight: Math.round(type.size.lg * 1.4), color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     destRow: {

@@ -128,7 +128,14 @@ class MaglevEngineModule : Module() {
     }
 
     /** Runs a video site lookup off the main thread. Failures resolve as `{ ok: false, code, message }`. */
-    private fun videoSitesResolve(promise: Promise, url: String) {
+    private fun videoSitesResolve(promise: Promise, url: String) =
+        runVideoSitesLookup(promise) { VideoSites.resolve(it, url) }
+
+    /** Reads a flat video playlist off the main thread. Failures resolve as `{ ok: false, code, message }`. */
+    private fun videoSitesResolvePlaylist(promise: Promise, url: String) =
+        runVideoSitesLookup(promise) { VideoSites.resolvePlaylist(it, url) }
+
+    private fun runVideoSitesLookup(promise: Promise, lookup: (android.content.Context) -> String) {
         val c = context
         if (c == null) {
             promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
@@ -136,7 +143,7 @@ class MaglevEngineModule : Module() {
         }
         EngineHost.ioScope.launch {
             val result: Map<String, Any?> = try {
-                linkedMapOf("ok" to true, "json" to VideoSites.resolve(c, url))
+                linkedMapOf("ok" to true, "json" to lookup(c))
             } catch (e: VideoSites.VideoSitesException) {
                 Json.failure(e.code, e.message ?: e.code)
             } catch (t: Throwable) {
@@ -772,6 +779,10 @@ class MaglevEngineModule : Module() {
         // SITE_NEEDS_LOGIN, SITE_FAILED, VIDEO_SITES_UNAVAILABLE. Starts the library on the first call, off the main thread.
         AsyncFunction("videoSitesResolve") { url: String, promise: Promise ->
             videoSitesResolve(promise, url)
+        }
+        // Flat playlist entry list as trimmed yt-dlp JSON text: `{ ok: true, json }`. Off the main thread.
+        AsyncFunction("videoSitesResolvePlaylist") { url: String, promise: Promise ->
+            videoSitesResolvePlaylist(promise, url)
         }
         // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version }`. Off the main thread.
         AsyncFunction("videoSitesUpdate") { promise: Promise ->
