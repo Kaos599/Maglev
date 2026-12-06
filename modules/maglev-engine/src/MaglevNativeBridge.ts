@@ -25,6 +25,7 @@ import type {
   FreeSpace,
   NetworkChangeEvent,
   NetworkState,
+  BoostStatus,
   HealthTag,
   ResolveFilesAction,
   TorrentExport,
@@ -63,6 +64,7 @@ import type {
   BackgroundRelease,
   UpdateCheck,
   VideoQueueRequest,
+  LinkQueueRequest,
   SignInMode,
   SignInUse,
   SignInStatus,
@@ -196,17 +198,18 @@ const USER_ACTION_METHODS: readonly string[] = [
   'runFeedCheckNow',
 ];
 export const READ_METHODS: readonly string[] = [
-  'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
+  'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
-  'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
+  'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState', 'setFollowed', 'getFollowed',
+  'getBoostStatus', 'boostStop', 'resetBoostCount',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
   // Debrid: account reads, and the calls that only forget or cancel
   'debridAccounts', 'debridConnectCancel', 'debridDisconnect', 'debridRefreshAccount',
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
 
-type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>>;
+type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate' | 'shareAction'>>;
 
 export class MaglevEngineBridge implements MaglevEngineApi {
   private impl: MaglevEngineApi | null = null;
@@ -525,6 +528,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public shutdown(): Promise<EngineResult> {
     return this.route('shutdown');
   }
+  public stopMaglev(): Promise<EngineResult> {
+    return this.route('stopMaglev');
+  }
   public resolveMetadata(source: string, timeoutMs: number): Promise<EngineResult<Metadata>> {
     return this.route('resolveMetadata', source, timeoutMs);
   }
@@ -537,7 +543,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public addTorrent(source: string, options: AddTorrentOptions = {}) {
     // The module forwards options to Rust as JSON, so they keep their snake_case keys.
     const wire = this.usingNative ? snakeizeKeys(options) : options;
-    return this.route<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>('addTorrent', source, wire);
+    return this.route<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer' }>>('addTorrent', source, wire);
   }
   public listTorrents() {
     return this.route<
@@ -610,7 +616,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public async openLiveUpdateSettings(): Promise<void> {
     if (this.usingNative) await this.callNative('openLiveUpdateSettings');
   }
-  public async openNotificationSettings(channel: 'completed' = 'completed'): Promise<void> {
+  public async openNotificationSettings(channel: 'completed' | 'problems' = 'completed'): Promise<void> {
     if (this.usingNative) await this.callNative('openNotificationSettings', channel);
   }
   public setGlobalLimits(down: number, up: number): Promise<EngineResult> {
@@ -753,11 +759,41 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ id: string }>);
     return sim.videoQueueStart(queue);
   }
+  public linkQueueStart(req: LinkQueueRequest): Promise<EngineResult<{ id: string }>> {
+    if (NativeModule) return this.callNative('linkQueueStart', req);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Adding links isn't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ id: string }>);
+    return sim.linkQueueStart(req);
+  }
+  public linkQueueUndo(id: string): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('linkQueueUndo', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Adding links isn't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
+    return sim.linkQueueUndo(id);
+  }
+  public linkQueueGet(id: string): Promise<EngineResult<{ queue: VideoQueue }>> {
+    if (NativeModule) return this.callNative('linkQueueGet', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Adding links isn't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ queue: VideoQueue }>);
+    return sim.linkQueueGet(id);
+  }
+  public linkShareTake(id: string): Promise<EngineResult<{ text: string }>> {
+    if (NativeModule) return this.callNative('linkShareTake', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Adding links isn't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ text: string }>);
+    return sim.linkShareTake(id);
+  }
   public videoQueueStop(id: string): Promise<EngineResult<{}>> {
     if (NativeModule) return this.callNative('videoQueueStop', id);
     const sim = simulatorIfAllowed();
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
     return sim.videoQueueStop(id);
+  }
+  public videoQueueStartAll(id: string): Promise<EngineResult<{ started: number }>> {
+    if (NativeModule) return this.callNative('videoQueueStartAll', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ started: number }>);
+    return sim.videoQueueStartAll(id);
   }
   // Sign-in for video sites. Like the other video-site calls they skip `route`; the simulator has no account to use.
   private signInCall<T>(method: string, ...args: unknown[]): Promise<EngineResult<T>> {
@@ -816,6 +852,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     const sim = simulatorIfAllowed();
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
     return sim.videoWorkDismiss(id);
+  }
+  public videoWorkCancel(id: string): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('videoWorkCancel', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
+    return sim.videoWorkCancel(id);
   }
   public async videoSitesVersion(): Promise<string | null> {
     if (!NativeModule || typeof NativeModule.videoSitesVersion !== 'function') return null;
@@ -889,6 +931,23 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       return [];
     }
   }
+  /** Never throws: the toggle just doesn't stick when the engine can't be reached. */
+  public async setFollowed(key: string, on: boolean): Promise<void> {
+    try {
+      await this.route('setFollowed', key, on);
+    } catch {
+      // Nothing to tell the user: the menu reads the real state again when it opens.
+    }
+  }
+  /** Never throws: any failure is an empty list. */
+  public async getFollowed(): Promise<string[]> {
+    try {
+      const raw = await this.route<unknown>('getFollowed');
+      return Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
   public addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void {
     this.blocksListeners.add(listener);
     return () => {
@@ -897,6 +956,23 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public getNetworkState(): Promise<EngineResult<NetworkState>> {
     return this.route('getNetworkState');
+  }
+  /** Never throws: a failed read says Boost is idle with nothing used. */
+  public async getBoostStatus(): Promise<BoostStatus> {
+    const idle: BoostStatus = { state: 'idle', downloading: false, mobileBps: 0, usedBytes: 0, limitBytes: 0, period: 'day', mobileConnections: 0 };
+    try {
+      const r = await this.route<Partial<BoostStatus> | EngineResult>('getBoostStatus');
+      if (!r || typeof r !== 'object' || typeof (r as BoostStatus).state !== 'string') return idle;
+      return { ...idle, ...(r as BoostStatus) };
+    } catch {
+      return idle;
+    }
+  }
+  public boostStop(): Promise<EngineResult> {
+    return this.route('boostStop');
+  }
+  public resetBoostCount(): Promise<EngineResult> {
+    return this.route('resetBoostCount');
   }
   public refreshDownloadUrl(id: string, url: string, options: DownloadOptions = {}): Promise<EngineResult> {
     return this.route('refreshDownloadUrl', id, url, options);
@@ -1136,7 +1212,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     q: string,
     type: 'video' | 'audio',
     soundLanguage: 'original' | 'phone',
-    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>,
+    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'> & Partial<Pick<VideoSitePrefs, 'shareAction'>>,
   ): Promise<void> {
     const quality = q === 'ask' ? 'ask' : `${q}p`;
     const next: VideoSitePrefs = {
@@ -1146,6 +1222,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       audioQuality: audio.audioQuality,
       audioFormat: audio.audioFormat,
       mp3Bitrate: audio.mp3Bitrate,
+      shareAction: audio.shareAction === 'download' ? 'download' : 'card',
     };
     const prev = this.videoPrefs;
     if (
@@ -1155,7 +1232,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       prev.soundLanguage === next.soundLanguage &&
       prev.audioQuality === next.audioQuality &&
       prev.audioFormat === next.audioFormat &&
-      prev.mp3Bitrate === next.mp3Bitrate
+      prev.mp3Bitrate === next.mp3Bitrate &&
+      prev.shareAction === next.shareAction
     ) {
       return;
     }

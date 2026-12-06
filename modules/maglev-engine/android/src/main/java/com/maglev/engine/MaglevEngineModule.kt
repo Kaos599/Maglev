@@ -226,6 +226,8 @@ class MaglevEngineModule : Module() {
 
         OnCreate {
             context?.let {
+                // Pull request builds only: WebView inspection over USB for every WebView of the app.
+                com.maglev.engine.debug.PrDebugHooks.install(it)
                 EngineHost.attach(it)
                 // Alarms do not survive a reboot, and the work constraint can change: re-arm on app start.
                 ScheduleManager.rearm(it)
@@ -274,6 +276,13 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("shutdown") { promise: Promise ->
             engine(promise) { EngineHost.shutdownEngine() }
+        }
+        // The Stop Maglev row: the same path as the notification's old Shut down, which also closes the app.
+        AsyncFunction("stopMaglev") { promise: Promise ->
+            engine(promise) {
+                EngineHost.shutdownFromNotification()
+                mapOf("ok" to true)
+            }
         }
         // Restart the engine session. Blocks for seconds (the session stops, then starts), so it runs off the serialized thread.
         AsyncFunction("restartEngine") { promise: Promise ->
@@ -353,6 +362,23 @@ class MaglevEngineModule : Module() {
             }
             promise.resolve(list)
         }
+        // Kotlin only: whether a download has its own notification. Plain values, never rejects.
+        AsyncFunction("setFollowed") { key: String, on: Boolean, promise: Promise ->
+            try {
+                EngineHost.setFollowed(key, on)
+            } catch (t: Throwable) {
+                android.util.Log.w("MaglevEngine", "setFollowed failed", t)
+            }
+            promise.resolve(null)
+        }
+        AsyncFunction("getFollowed") { promise: Promise ->
+            val keys = try {
+                EngineHost.followedKeys()
+            } catch (t: Throwable) {
+                emptyList<String>()
+            }
+            promise.resolve(keys)
+        }
         AsyncFunction("listTorrents") { promise: Promise ->
             engine(promise) { EngineHost.listTorrents() }
         }
@@ -363,7 +389,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() } }
         }
         AsyncFunction("resume") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.call { NativeCore.nativeResume(id) }.also { EngineHost.pollNow() } }
+            engine(promise) { EngineHost.resumeTorrent(id) }
         }
         AsyncFunction("resumeAnyway") { id: String, promise: Promise ->
             engine(promise) { EngineHost.resumeAnyway(id) }
@@ -572,7 +598,13 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
-            val err = if (c == null) "Module is not attached" else Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
+            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
+                // The channel is made on first use; the settings page for one that doesn't exist yet would be empty.
+                com.maglev.engine.videosites.VideoNotices.ensureChannel(c)
+                Notifications.openChannelSettings(c, com.maglev.engine.videosites.VideoNotices.CH_PROBLEMS)
+            } else {
+                Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
+            }
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
         AsyncFunction("requestLegacyStorage") { promise: Promise ->
@@ -602,6 +634,12 @@ class MaglevEngineModule : Module() {
         // CookieManager.getCookie includes HttpOnly cookies such as cf_clearance.
         AsyncFunction("getCookies") { url: String, promise: Promise ->
             promise.resolve(runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull() ?: "")
+        }
+
+        // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
+        // URL, the link is not http(s), or a private session may have used the jar.
+        AsyncFunction("getLinkHeaders") { url: String, promise: Promise ->
+            promise.resolve(runCatching { com.maglev.engine.share.LinkSignIn.headersFor(context, url) }.getOrNull() ?: emptyMap<String, Any?>())
         }
 
         // Expires every cookie the jar returns for each URL (hosts the user passed a check on, or a private session
@@ -745,6 +783,8 @@ class MaglevEngineModule : Module() {
             Prop("popupPolicy") { view: MaglevBrowserView, value: String -> view.setPopupPolicy(value) }
             Prop("popupAllowHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setPopupAllowHosts(hosts) }
             Prop("popupBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setPopupBlockHosts(hosts) }
+            Prop("redirectBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setRedirectBlockHosts(hosts) }
+            Prop("redirectAllowPairs") { view: MaglevBrowserView, pairs: List<List<String>> -> view.setRedirectAllowPairs(pairs) }
             Prop("textZoom") { view: MaglevBrowserView, value: Int -> view.setTextZoom(value) }
             Prop("privateMode") { view: MaglevBrowserView, value: Boolean -> view.setPrivateMode(value) }
             Prop("pullToRefresh") { view: MaglevBrowserView, value: Boolean -> view.setPullToRefresh(value) }
@@ -784,6 +824,7 @@ class MaglevEngineModule : Module() {
 
         // region In-app updates
         updateFunctions()
+        boostFunctions()
 
         // endregion
 
@@ -801,6 +842,9 @@ class MaglevEngineModule : Module() {
                 context?.let { c ->
                     com.maglev.engine.storage.GalleryHide.save(c, rules)
                     AutoRetry.save(c, rules)
+                    // Downloads in notifications and the big-download switch: read by every poll, so redraw now.
+                    com.maglev.engine.service.NoticePrefs.save(c, rules)
+                    EngineHost.pollNow()
                     EngineHost.ioScope.launch { com.maglev.engine.storage.GalleryHide.apply(c) }
                 }
                 EngineHost.setGovernance(
@@ -812,6 +856,7 @@ class MaglevEngineModule : Module() {
                         autoExitOnComplete = rules["autoExitOnComplete"] == true,
                         vpnOnly = rules["vpnOnly"] == true,
                         seedOnMobileData = rules["seedOnMobileData"] == true,
+                        boost = com.maglev.engine.network.BoostPrefs.fromRules(rules["boost"]),
                     ),
                 )
             }
@@ -821,6 +866,28 @@ class MaglevEngineModule : Module() {
     }
 
     // region Definition parts
+
+    /** Boost: the state for Settings and Transfers, Stop boost, and Reset count. */
+    private fun ModuleDefinitionBuilder.boostFunctions() {
+        AsyncFunction("getBoostStatus") { promise: Promise ->
+            EngineHost.scope.launch {
+                promise.resolve(
+                    try {
+                        EngineHost.boostStatus()
+                    } catch (t: Throwable) {
+                        linkedMapOf<String, Any?>(
+                            "state" to "idle", "downloading" to false, "mobileBps" to 0.0, "usedBytes" to 0.0,
+                            "limitBytes" to 0.0, "period" to "day", "mobileConnections" to 0.0,
+                        )
+                    },
+                )
+            }
+        }
+
+        AsyncFunction("boostStop") { promise: Promise -> engine(promise) { EngineHost.boostStop() } }
+
+        AsyncFunction("resetBoostCount") { promise: Promise -> engine(promise) { EngineHost.resetBoostCount() } }
+    }
     // definition() hit the JVM 64 KB method limit (MethodTooLargeException in CI run 45378913724): every
     // AsyncFunction lambda is inlined into it. These member extensions move groups of functions into their own
     // methods. Called from definition(); behaviour is unchanged.
@@ -967,6 +1034,29 @@ class MaglevEngineModule : Module() {
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.stop(it, id) }
         }
 
+        // "Add multiple links": a batch of links of mixed kinds on the same queue. Undo stops it and removes what it added.
+        AsyncFunction("linkQueueStart") { queue: Map<String, Any?>, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.startLinks(it, queue) }
+        }
+
+        AsyncFunction("linkQueueUndo") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.undo(it, id) }
+        }
+
+        AsyncFunction("linkQueueGet") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.get(it, id) }
+        }
+
+        // Text a share wrote for the review list: read once, then deleted.
+        AsyncFunction("linkShareTake") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.share.LinkShare.take(it, id) }
+        }
+
+        // Start all after a restore: the queue stops holding its adds and the downloads it already added are resumed.
+        AsyncFunction("videoQueueStartAll") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.startAll(it, id) }
+        }
+
         AsyncFunction("videoWorkList") { promise: Promise ->
             videoWork(promise) { com.maglev.engine.videosites.VideoWork.list(it) }
         }
@@ -979,6 +1069,12 @@ class MaglevEngineModule : Module() {
                 if (r["ok"] == true) com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(it, id)
                 r
             }
+        }
+
+        // Undo on the share's bar and Cancel on a live job's banner: the job goes at any state, and a video it added
+        // moments ago goes with it.
+        AsyncFunction("videoWorkCancel") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.VideoJobs.cancel(it, id) }
         }
 
         // "Try these with my account" on a queue that is done: one grant per site the entries need, then the queue runs again.

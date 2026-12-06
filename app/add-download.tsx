@@ -4,7 +4,7 @@ import { DownloadParts, PART_CHOICES, useLinkDownloadPrefs } from '../utils/pref
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { consumeTrustedShare, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
+import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
@@ -12,18 +12,19 @@ import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
-import type { FoundItem } from 'maglev-engine';
-import { Banner, Button, EmptyBlock, ExperimentalTag, ProgressBar, RadioCard, Screen, TextField } from '../components/ui';
+import type { DownloadOptions, FoundItem } from 'maglev-engine';
+import { Banner, Button, EmptyBlock, ExperimentalTag, MorphButton, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices } from '../constants/copy';
+import { banners, empty, mobileDataLine, notices, recognisedCopy } from '../constants/copy';
+import { recognisedLink } from '../utils/linkRecognised';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { buildSavePreview, categoryIdForFolder } from '../utils/sortDestination';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { findFinishedDownload } from '../utils/alreadyDownloaded';
-import { extractYouTubePlaylistUrl, isYouTubePlaylistUrl } from '../utils/videoPlaylist';
+import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { isSignInCode, startFailureText } from '../utils/signIn';
@@ -109,7 +110,10 @@ export default function AddDownloadScreen() {
   const fullName = probe ? baseName.trim() + splitName(probe.name).ext : '';
   const subs = useSubtitlesAuto(!!probe && fileKind(fullName || probe.name) === 'video');
   const allowLanRef = useRef(false);
+  // The browser's sign-in the probe went out with; the download sends the same so both see the same file.
+  const linkHeadersRef = useRef<Pick<DownloadOptions, 'headers'>>({});
   const startingRef = useRef(false);
+  const settleMorph = useMorphSettle();
   // The id of the video-site read in flight, so Cancel, a new link or leaving kills its read process.
   const readIdRef = useRef<string | null>(null);
 
@@ -119,9 +123,18 @@ export default function AddDownloadScreen() {
     if (id) void maglevEngine.videoSitesCancel(id);
   }, []);
 
-  useEffect(() => cancelRead, [cancelRead]);
+  // Set once the person leaves, so a finished button settle does not send them to Transfers afterwards.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => {
+      leftRef.current = true;
+      cancelRead();
+    };
+  }, [cancelRead]);
 
   const close = useCallback(() => {
+    leftRef.current = true;
     cancelRead();
     if (router.canGoBack()) router.back();
     else router.dismissTo('/');
@@ -245,13 +258,14 @@ export default function AddDownloadScreen() {
         return;
       }
       // A playlist link opens the picker instead of being read as one video.
-      if (isYouTubePlaylistUrl(input)) {
+      if (isPlaylistUrl(input)) {
         router.replace({ pathname: '/choose-videos', params: { url: input } });
         return;
       }
       resetState();
       const mine = ++token.current;
       urlRef.current = input;
+      linkHeadersRef.current = {};
       allowLanRef.current = allowLan;
       // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
       if (isVideoLink(input)) {
@@ -261,9 +275,13 @@ export default function AddDownloadScreen() {
       setPhase('probing');
       // An .m3u8 or .mpd link is a stream: offer the same quality sheet the browser uses.
       // When the probe says it is not a stream, carry on as a plain file.
+      // The browser's sign-in for this link (cookies for its exact address), so a file behind a login is not "Forbidden".
+      const linkHeaders = await getLinkHeaders(input);
+      if (mine !== token.current) return;
+      linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
-        const sp = await probeStream(input, allowLan ? { allowLan: true } : {});
+        const sp = await probeStream(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
         if (mine !== token.current) return;
         if (sp.ok || (sp.code ?? '').toUpperCase().startsWith('STREAM_')) {
           setStreamItem({
@@ -274,7 +292,7 @@ export default function AddDownloadScreen() {
           return;
         }
       }
-      const res = await probeUrl(input, allowLan ? { allowLan: true } : {});
+      const res = await probeUrl(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
       if (mine !== token.current) return;
       if (res.ok) {
         setProbe(res);
@@ -283,6 +301,15 @@ export default function AddDownloadScreen() {
         return;
       }
       setProbe(null);
+      // The server says the link is a playlist (its link has no .m3u8 or .mpd): the stream sheet takes it.
+      if ((res.code ?? '').toUpperCase() === 'IS_STREAM') {
+        setStreamItem({
+          id: input, url: input, kind: 'video', mime: null, ext: 'm3u8',
+          name: '', size: null, width: null, height: null, source: 'page', stream: 'hls', pageUrl: '', pageTitle: '',
+        });
+        setPhase('input');
+        return;
+      }
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
       // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
@@ -463,6 +490,7 @@ export default function AddDownloadScreen() {
         : null;
       const res = await startDownload(urlRef.current, {
         ...(allowLanRef.current ? { allowLan: true } : {}),
+        ...linkHeadersRef.current,
         ...(renamed ? { name: renamed } : {}),
         ...(folderPath ? { folder: folderPath } : {}),
         sort: !folderPath && sortEnabled,
@@ -479,6 +507,8 @@ export default function AddDownloadScreen() {
           // Settings auto is on and this screen's switch is off: "not this one".
           else if (!joined && !subs.on && subs.settingsOn) markNotThisOne([ask]);
         }
+        await settleMorph();
+        if (leftRef.current) return;
         router.dismissTo('/');
         return;
       }
@@ -529,6 +559,8 @@ export default function AddDownloadScreen() {
           });
       if (res.ok) {
         haptic('commit');
+        await settleMorph();
+        if (leftRef.current) return;
         router.dismissTo('/');
         return;
       }
@@ -782,7 +814,7 @@ export default function AddDownloadScreen() {
           )
         ) : null}
         <View style={styles.gap}>
-          <Button label="Start" size="lg" fullWidth loading={adding} disabled={adding || doesntFit || nameInvalid} onPress={() => void startSite()} />
+          <MorphButton label="Start" morphed={adding} disabled={doesntFit || nameInvalid} onPress={() => void startSite()} />
           <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
         </View>
       </Screen>
@@ -843,7 +875,7 @@ export default function AddDownloadScreen() {
           )
         ) : null}
         <View style={styles.gap}>
-          <Button label="Start" size="lg" fullWidth loading={adding} disabled={adding || doesntFit || nameInvalid} onPress={() => void start()} />
+          <MorphButton label="Start" morphed={adding} disabled={doesntFit || nameInvalid} onPress={() => void start()} />
           <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
         </View>
       </Screen>
@@ -852,6 +884,7 @@ export default function AddDownloadScreen() {
 
   // ---------- Input ----------
   const canSubmit = text.trim().length > 0;
+  const recognised = recognisedLink(text);
   return (
     <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
       <TextField
@@ -865,6 +898,7 @@ export default function AddDownloadScreen() {
         returnKeyType="go"
         onSubmitEditing={() => canSubmit && void submit(text)}
         error={message ?? undefined}
+        help={recognised ? recognisedCopy.line(recognised) : undefined}
         accessibilityLabel="Link to a file"
       />
       <View style={styles.actions}>
@@ -873,7 +907,7 @@ export default function AddDownloadScreen() {
       <View style={styles.gap}>
         <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => void submit(text)} />
       </View>
-      <StreamSheet item={streamItem} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => { void Clipboard.setStringAsync(u); }} />
+      <StreamSheet item={streamItem} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
     </Screen>
   );
 }
