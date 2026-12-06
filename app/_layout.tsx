@@ -212,6 +212,7 @@ function AppNavigation() {
           <Stack.Screen name="settings/browser-site-list" />
           <Stack.Screen name="settings/browser-site-rules" />
           <Stack.Screen name="settings/browser-start" />
+          <Stack.Screen name="settings/browser-user-scripts" />
           <Stack.Screen name="settings/debrid" />
           <Stack.Screen name="settings/downloads" />
           <Stack.Screen name="settings/feeds" />

@@ -335,6 +335,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // The injected script that finds media under a long press (prop mediaHitScript), and the dark pages switch.
     private var mediaHitJs = ""
     private var darkPages = false
+    // Enabled user scripts passed from JS; read on the main thread at onPageFinished.
+    private var userScripts: List<UserScriptEntry> = emptyList()
+    private var ranUserScriptsNonce = ""
+    @Volatile private var blockedMainUrl: String? = null
     // Safety: a reload that never reports loaded ends after PULL_SAFETY_MS.
     private val reloadSafety = Runnable { if (!destroyed) endReload() }
 
@@ -596,6 +600,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** The script from utils/browser/mediaHitScript.ts, injected next to the page scan. */
     fun setMediaHitScript(value: String) {
         mediaHitJs = value
+    }
+
+    /** Enabled site-specific user scripts. Takes effect on the next matching page load. */
+    fun setUserScripts(scripts: List<Map<String, Any?>>) {
+        userScripts = UserScriptRules.parseProp(scripts)
     }
 
     /** Allow algorithmic darkening of pages that have no dark look. Takes effect on the next page load. */
@@ -1397,6 +1406,23 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /**
+     * Runs enabled user scripts matching [url] once per document load in the main frame's page context.
+     * Skips non-web URLs, blocked pages, and failed https-try error pages.
+     */
+    private fun runUserScripts(view: WebView, url: String?) {
+        if (destroyed || userScripts.isEmpty()) return
+        val pageUrl = url ?: view.url ?: return
+        if (blockedMainUrl == pageUrl) return
+        if (HttpsFirst.historyKey(pageUrl) in failedHttpsPending) return
+        val n = nonce
+        if (n.isEmpty() || ranUserScriptsNonce == n) return
+        ranUserScriptsNonce = n
+        for (script in UserScriptRules.matching(pageUrl, userScripts)) {
+            view.evaluateJavascript(UserScriptRules.wrap(script.code), null)
+        }
+    }
+
+    /**
      * Registers [StreamSniff.SCRIPT] in every frame, in the isolated world. A WebView without isolated worlds gets
      * nothing: the page's world would let any page send fake playlists, and the address-based checks still run.
      */
@@ -1892,6 +1918,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     // A page waits (at most one budget, silently) for an engine built from the lists on now, so it never
                     // loads unblocked. If even the APK's lists can't build, it shows "Blocking couldn't start".
                     if (!FilterStore.awaitPage(context)) {
+                        blockedMainUrl = url
                         postBlockedPage(url, "couldntStart", null)
                         return blankPage()
                     }
@@ -1900,11 +1927,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         if (allowOnceUrl != null && allowOnceUrl == url) {
                             allowOnceUrl = null
                         } else if (FilterStore.check(url, url, "document", "GET") == 1) {
+                            blockedMainUrl = url
                             postBlockedPage(url, "list", FilterStore.listFor(host))
                             return blankPage()
                         }
                     }
                 }
+                if (blockedMainUrl == url) blockedMainUrl = null
                 noteNetwork(url, request.requestHeaders, mainFrame = true)
                 return null
             }
@@ -2085,6 +2114,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (destroyed) return
+            if (blockedMainUrl != url) blockedMainUrl = null
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
             if (url != null) mainRequestUrl = url
             // A new load ends the last refusal; its own certificate error, if any, comes after this.
@@ -2137,6 +2167,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             injectScripts(view)
             traceFileHook(view)
+            runUserScripts(view, url)
             if (scanAfterLoad) {
                 scanAfterLoad = false
                 scan()
