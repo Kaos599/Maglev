@@ -122,6 +122,8 @@ export type BrowserReloadStateEvent = { state: 'start' | 'end' };
 export type BrowserFindResultEvent = { active: number; total: number; done: boolean };
 export type OpenAppResult = { opened: boolean; fallbackUrl: string | null; fallbackBlocked?: boolean };
 
+export type BrowserUserScript = { id: string; sites: string[]; code: string };
+
 export type MaglevBrowserProps = {
   url?: string;
   /**
@@ -166,6 +168,8 @@ export type MaglevBrowserProps = {
   darkPages?: boolean;
   /** The script that finds media under a long press (`mediaHitScript()` in utils/browser/mediaHitScript.ts). */
   mediaHitScript?: string;
+  /** Enabled site-specific user scripts to run on matching web pages. */
+  userScripts?: BrowserUserScript[];
   style?: StyleProp<ViewStyle>;
   onPage?: (e: BrowserPageEvent) => void;
   onFound?: (e: BrowserFoundEvent) => void;
@@ -242,6 +246,7 @@ type NativeProps = {
   refreshBackground?: string;
   darkPages?: boolean;
   mediaHitScript?: string;
+  userScripts?: BrowserUserScript[];
   style?: StyleProp<ViewStyle>;
   onPage?: (e: NativeEvent<BrowserPageEvent>) => void;
   onFound?: (e: NativeEvent<BrowserFoundEvent>) => void;

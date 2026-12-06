@@ -24,6 +24,7 @@ export const PREF_KEYS = {
   browser: 'maglev.browser.prefs.v1',
   // Bookmarks are the user's own choices, so they travel. Browsing history is never in a backup.
   bookmarks: 'maglev.browser.bookmarks.v1',
+  userScripts: 'maglev.browser.userScripts.v1',
   assistant: 'maglev.assistant.prefs.v1',
   // Only the choices inside these travel (export.ts picks them); progress, caches and update files stay on the phone.
   update: 'maglev.update.prefs.v1',
@@ -51,6 +52,7 @@ export const PART_PREFS: Record<Exclude<BackupPart, 'torrents' | 'downloads'>, r
     PREF_KEYS.tabs,
     PREF_KEYS.browser,
     PREF_KEYS.bookmarks,
+    PREF_KEYS.userScripts,
     PREF_KEYS.update,
     PREF_KEYS.lists,
     PREF_KEYS.linkDownloads,

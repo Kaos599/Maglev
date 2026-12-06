@@ -33,6 +33,7 @@ export const browserSettingsCopy = {
     privacy: 'Privacy and site data',
     blocking: 'Ads and pop-ups',
     blocklists: 'Filter lists',
+    userScripts: 'User scripts',
     extras: 'More',
   },
   /** Hub group headers, then the section headers on each screen. */
@@ -191,6 +192,52 @@ export const browserSettingsCopy = {
     allowInsteadBody: 'Pop-ups from this site will be allowed to open.',
     clearLog: 'Clear log',
     clearLogBody: 'Removes the blocked links saved for this site. The block itself stays.',
+  },
+  userScripts: {
+    title: 'User scripts',
+    hubSummary: (total: number, enabled: number) =>
+      total === 0 ? 'None' : enabled === 0 ? `${total} saved · all off` : `${enabled} of ${total} on`,
+    addScript: 'Add script',
+    addSubtitle: 'Paste a script and choose which sites it can run on.',
+    full: (max: number) => `You can save up to ${max} scripts. Remove one to add another.`,
+    savedSection: 'Saved scripts',
+    caption: 'New scripts save off. Review the code and turn a script on to run it on the next matching page load.',
+    empty: { title: 'No user scripts', body: 'Add a script and choose which sites it can run on.' },
+    on: 'On',
+    off: 'Off',
+    sitesSummary: (sites: readonly string[]) =>
+      sites.length <= 2 ? sites.join(', ') : `${sites[0]}, ${sites[1]} +${sites.length - 2}`,
+    editor: {
+      addTitle: 'Add script',
+      editTitle: 'Edit script',
+      nameLabel: 'Name',
+      namePlaceholder: 'Hide sidebar',
+      sitesLabel: 'Sites',
+      sitesPlaceholder: 'example.com',
+      sitesHelp: 'One site per line or separated by commas. Subdomains match too.',
+      codeLabel: 'Code',
+      codePlaceholder: "document.querySelector('.banner')?.remove();",
+      codeHelp: 'Saved off until you review and enable it.',
+      editCodeHelp: 'Runs on matching sites on the next page load.',
+      save: 'Save',
+    },
+    review: {
+      runToggle: 'Run on matching sites',
+      sitesLabel: 'Sites',
+      codeLabel: 'Code',
+      edit: 'Edit',
+      remove: 'Remove',
+      savedDisabledNote: 'Off until you enable it.',
+    },
+    notices: {
+      savedDisabled: 'Saved off. Tap to review and enable.',
+      removed: (name: string) => `Removed ${name}.`,
+      undo: 'Undo',
+    },
+    a11y: {
+      toggle: (name: string) => `Enable ${name}`,
+      row: (name: string) => `Review ${name}`,
+    },
   },
 } as const;
 

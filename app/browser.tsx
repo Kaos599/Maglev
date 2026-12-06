@@ -45,6 +45,7 @@ import { MediaMenu } from '../components/browser/MediaMenu';
 import { addWithNotice } from '../components/browser/bookmarkActions';
 import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
+import { activeScriptsFrom, useUserScripts } from '../utils/browser/userScripts';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { isSameUrl, playlistKind } from '../components/browser/defaultName';
 import { isTorrentDownload } from '../components/browser/torrentLink';
@@ -280,6 +281,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const bookmarks = useBookmarks();
   const [bookmarkEditOpen, setBookmarkEditOpen] = useState(false);
+  const userScripts = useUserScripts();
+  const activeUserScripts = useMemo(() => activeScriptsFrom(userScripts), [userScripts]);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   // Find in page acts on one tab's view: findTab is the tab it was opened on.
   const [findOpen, setFindOpen] = useState(false);
@@ -1467,6 +1470,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     refreshColor={colors.accent}
                     refreshBackground={dark ? colors.surfaceRaised : colors.surface}
                     darkPages={prefs.darkPages && dark}
+                    userScripts={activeUserScripts}
                     handlers={handlers}
                     register={registerView}
                   />

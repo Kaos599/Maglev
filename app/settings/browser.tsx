@@ -6,12 +6,18 @@ import { browserSettingsCopy, hubSummaries } from '../../constants/browserSettin
 import { ListRow } from '../../components/ui';
 import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
+import { useUserScripts } from '../../utils/browser/userScripts';
 
 /** Settings › Browser: grouped rows, each opening its own screen (app/settings/browser-*.tsx). */
 export default function BrowserSettings() {
   const router = useRouter();
   const [prefs] = useBrowserPrefs();
+  const scripts = useUserScripts();
   const summary = useMemo(() => hubSummaries(prefs), [prefs]);
+  const scriptsSummary = useMemo(
+    () => browserSettingsCopy.userScripts.hubSummary(scripts.length, scripts.filter((s) => s.enabled).length),
+    [scripts],
+  );
   const { sections, groups } = browserSettingsCopy;
   const go = (route: string) => () => router.push(route as never);
 
@@ -42,6 +48,7 @@ export default function BrowserSettings() {
 
       <Section title={groups.more}>
         <Card>
+          <ListRow icon="code" title={sections.userScripts} subtitle={scriptsSummary} onPress={go('/settings/browser-user-scripts')} />
           <ListRow icon="interface" title={sections.extras} subtitle={summary.more} onPress={go('/settings/browser-more')} />
         </Card>
       </Section>
