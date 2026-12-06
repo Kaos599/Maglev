@@ -49,6 +49,8 @@ const ALLOW = {
   "browser-site-rules: Add destination": "per-site action, indexed through the shared site manager",
   "browser-site-rules: Pop-ups": "per-site choice, indexed through the shared site manager",
   "browser-site-rules: Block automatic redirects": "per-site choice, indexed through the shared site manager",
+  "browser-user-scripts: script.name": "one row per saved user script",
+  "browser-user-scripts: Run on matching sites": "toggle inside the review sheet, opened from a saved script row",
   "browser-privacy: copy.ranges[r]": "time ranges inside the Clear data sheet",
   "storage: folders[id]": "seven configurable type folder rows under Type folders, indexed by 'Type folders'",
   "subtitles: osStatus.title": "always-visible Add OpenSubtitles / OpenSubtitles row wrapped in FocusAnchor('OpenSubtitles')",

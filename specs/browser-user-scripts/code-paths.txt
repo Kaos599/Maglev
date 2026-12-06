@@ -1,0 +1,8 @@
+app/settings/browser-user-scripts.tsx
+components/settings/UserScriptSheets.tsx
+utils/browser/userScripts.ts
+app/browser.tsx
+components/browser/TabWebView.tsx
+modules/maglev-engine/src/MaglevBrowser.tsx
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/UserScriptRules.kt

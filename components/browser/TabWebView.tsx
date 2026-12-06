@@ -19,6 +19,7 @@ import {
   type BrowserPopupRequestEvent,
   type BrowserRefusedEvent,
   type BrowserReloadStateEvent,
+  type BrowserUserScript,
   type MaglevBrowserRef,
 } from 'maglev-engine';
 import type { PopupPolicy } from '../../utils/prefs/browser';
@@ -83,6 +84,8 @@ export interface TabWebViewProps {
   refreshBackground: string;
   /** Algorithmic darkening is allowed (the app is dark and "Dark pages" is on). */
   darkPages: boolean;
+  /** Enabled site-specific user scripts. */
+  userScripts?: BrowserUserScript[];
   handlers: TabHandlers;
   /** Hands the screen this tab's view ref (and null again on unmount). */
   register: (id: string, ref: React.RefObject<MaglevBrowserRef | null> | null) => void;
@@ -151,7 +154,7 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  * ignores touches but stays mounted, so switching back is instant. A neighbour of the active tab is shown beside it
  * during a swipe, still paused (native `active` false) and without touches.
  */
-export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, darkPages, handlers: h, register }: TabWebViewProps) {
+export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, darkPages, userScripts, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
   useEffect(() => {
     register(id, ref);
@@ -183,6 +186,7 @@ export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth
       refreshBackground={refreshBackground}
       darkPages={darkPages}
       mediaHitScript={MEDIA_HIT_SCRIPT}
+      userScripts={userScripts}
       style={styles.fill}
       onPage={(e) => h.onPage(id, e)}
       onFound={(e) => h.onFound(id, e)}

@@ -35,7 +35,7 @@ const scan = read(`${BROWSER}/PageScan.kt`);
 // The events, commands, props and module functions the browser view exposes.
 const EVENTS = ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed', 'onBlockedPage'];
 const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway'];
-const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
+const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode', 'userScripts'];
 // The filter list functions live in FilterModulePart.kt (definition() is near the JVM method limit).
 const MODULE_FUNCTIONS = ['clearBrowserData'];
 const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
@@ -553,6 +553,19 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(/takeLookup\(uri\.host\.orEmpty\(\)\)\) return whenSpent/.test(bridge), 'the per-host budget applies');
   assert(/blockSocket[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*whenSpent = true/.test(bridge), 'spent budget blocks sockets and beacons');
   assert(/blockFrame[^\n]*whenSpent = false/.test(bridge), 'spent budget leaves frames alone');
+});
+
+check('user scripts: Kotlin matching rules, unit tests, and WebView execution', () => {
+  const rulesPath = `${BROWSER}/UserScriptRules.kt`;
+  const testPath = `${ENGINE}/android/src/test/java/com/maglev/engine/browser/UserScriptRulesTest.kt`;
+  assert(fs.existsSync(path.join(ROOT, rulesPath)), 'UserScriptRules.kt exists');
+  assert(fs.existsSync(path.join(ROOT, testPath)), 'UserScriptRulesTest.kt exists');
+  const rules = stripKotlinComments(read(rulesPath));
+  assert(rules.includes('fun normalizeSite(') && rules.includes('fun matches(') && rules.includes('fun wrap('), 'UserScriptRules helpers exist');
+  assert(/runUserScripts\(view, url\)/.test(view), 'onPageFinished calls runUserScripts');
+  assert(/fun setUserScripts\(scripts: List<Map<String, Any\?>>\)/.test(view), 'setUserScripts parses prop');
+  assert(/blockedMainUrl == pageUrl/.test(view) && /failedHttpsPending/.test(view) && /ranUserScriptsNonce == n/.test(view), 'runUserScripts skips blocked/error pages and runs once per load');
+  assert(/evaluateJavascript\(UserScriptRules\.wrap\(script\.code\), null\)/.test(view), 'matching scripts run in main-frame WebView');
 });
 
 if (failed) {

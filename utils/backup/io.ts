@@ -13,6 +13,7 @@ import { maglevEngine, settingsStore } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import { normalizeSearchPrefs, updateSearchPrefs } from '../prefs/search';
 import { importBookmarks } from '../browser/bookmarks';
+import { importUserScripts } from '../browser/userScripts';
 import { getBrowserPrefs, normalizeBrowserPrefs, updateBrowserPrefs } from '../prefs/browser';
 import { updateSchedule, syncScheduleToNative } from '../prefs/schedule';
 import { updateFeedAutomation, syncFeedAutomationToNative } from '../prefs/feedAutomation';
@@ -159,6 +160,10 @@ export function applyPref(key: PrefKey, value: unknown): void {
     case PREF_KEYS.bookmarks:
       // Merged, not replaced: what is on this phone stays, and the same page is never saved twice.
       importBookmarks(value);
+      return;
+    case PREF_KEYS.userScripts:
+      // Merged, not replaced: existing scripts stay, and malformed incoming entries are dropped.
+      importUserScripts(value);
       return;
     case PREF_KEYS.update:
       if (isPlainObject(value)) {

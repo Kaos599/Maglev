@@ -373,6 +373,79 @@ async function main() {
   check('settings list has Browser row', /route: 'browser'/.test(read('app/(tabs)/settings.tsx')));
   check('add-download offers Open in browser', /Open in browser/.test(read('app/add-download.tsx')));
 
+  console.log('user scripts');
+  {
+    const us = await import('../utils/browser/userScripts.ts');
+    check('user scripts: normalizes hosts and rejects wildcards/non-web',
+      us.normalizeScriptSite('https://www.Example.com/a?b=1') === 'example.com' &&
+      us.normalizeScriptSite('https://old.reddit.com/r/all') === 'old.reddit.com' &&
+      us.normalizeScriptSite('*.example.com') === 'example.com' &&
+      us.normalizeScriptSite('http://localhost:3000/') === 'localhost' &&
+      us.normalizeScriptSite('*') === '' &&
+      us.normalizeScriptSite('com') === '' &&
+      us.normalizeScriptSite('javascript:alert(1)') === '' &&
+      us.normalizeScriptSite('file:///sdcard/a.html') === '');
+
+    check('user scripts: site matching respects label boundaries and web schemes',
+      us.matchesScriptUrl('https://example.com/p', ['example.com']) &&
+      us.matchesScriptUrl('https://www.example.com/p', ['example.com']) &&
+      us.matchesScriptUrl('https://sub.example.com/p', ['example.com']) &&
+      !us.matchesScriptUrl('https://notexample.com/', ['example.com']) &&
+      !us.matchesScriptUrl('https://example.com.evil.test/', ['example.com']) &&
+      !us.matchesScriptUrl('https://www.reddit.com/', ['old.reddit.com']) &&
+      !us.matchesScriptUrl('about:blank', ['example.com']) &&
+      !us.matchesScriptUrl('file:///a.html', ['example.com']));
+
+    const badDraft = us.validateUserScriptDraft({ name: ' ', sitesText: '*', code: '  ' });
+    check('user scripts: draft validation rejects blank name/code and wildcard',
+      !badDraft.ok && !!badDraft.errors.name && !!badDraft.errors.sites && !!badDraft.errors.code);
+
+    const goodDraft = us.validateUserScriptDraft({ name: '  Clean  view ', sitesText: 'example.com, https://docs.example.org/a', code: 'console.log(1);' });
+    check('user scripts: draft validation normalizes sites',
+      goodDraft.ok && goodDraft.draft.name === 'Clean view' && goodDraft.draft.sites.join(',') === 'example.com,docs.example.org');
+
+    const added = us.addScriptTo([], goodDraft.draft, 1000, 'us-1');
+    check('user scripts: newly added script saves disabled and is inactive',
+      added.reason === 'added' && added.added.enabled === false && us.activeScriptsFrom(added.list).length === 0);
+
+    const enabled = us.setScriptEnabledIn(added.list, 'us-1', true, 2000);
+    check('user scripts: enabling activates script; round-trips JSON for restart',
+      us.activeScriptsFrom(enabled).length === 1 &&
+      us.parseUserScripts(JSON.stringify(enabled))[0].enabled === true &&
+      us.parseUserScripts(JSON.stringify(added.list))[0].enabled === false);
+
+    const edited = us.updateScriptIn(enabled, 'us-1', { name: 'Clean', sites: ['other.test'], code: 'console.log(2);' }, 3000);
+    check('user scripts: edit updates sites and code while keeping enabled state',
+      edited[0].name === 'Clean' && edited[0].sites.join() === 'other.test' && edited[0].code === 'console.log(2);' && edited[0].enabled === true);
+
+    const disabled = us.setScriptEnabledIn(edited, 'us-1', false, 4000);
+    check('user scripts: disabling stops script from active list', us.activeScriptsFrom(disabled).length === 0);
+
+    const removed = us.removeScriptFrom(enabled, 'us-1');
+    check('user scripts: removing deletes script and restore puts it back',
+      removed.length === 0 && us.restoreScriptIn(removed, enabled[0], 0).length === 1);
+
+    check('user scripts: malformed stored entries are dropped',
+      us.parseUserScripts(JSON.stringify([{ id: 'bad1', name: 'X', sites: ['*'], code: '1' }, { id: 'bad2', name: 'Y', sites: ['a.test'], code: ' ' }])).length === 0);
+
+    const merged = us.mergeUserScripts(added.list, [added.list[0], { id: 'us-2', name: 'Two', sites: ['b.test'], code: '1;', enabled: true, createdAt: 5, updatedAt: 5 }]);
+    check('user scripts: backup merge adds new valid scripts without duplicates', merged.length === 2 && merged[1].id === 'us-2');
+
+    const hub = read('app/settings/browser.tsx');
+    const screen = read('app/settings/browser-user-scripts.tsx');
+    const sheets = read('components/settings/UserScriptSheets.tsx');
+    const browserScreen = read('app/browser.tsx');
+    check('user scripts: Settings hub links to browser-user-scripts and screens wire store',
+      hub.includes('/settings/browser-user-scripts') &&
+      exists('app/settings/browser-user-scripts.tsx') &&
+      exists('components/settings/UserScriptSheets.tsx') &&
+      screen.includes('addUserScript') &&
+      screen.includes('setUserScriptEnabled') &&
+      screen.includes('removeUserScript') &&
+      sheets.includes('validateUserScriptDraft') &&
+      browserScreen.includes('activeScriptsFrom'));
+  }
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);
