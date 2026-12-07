@@ -1121,18 +1121,34 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Open(
     kbps: jint,
     title: JString,
     artist: JString,
+    album: JString,
+    track_number: jint,
+    total_tracks: jint,
     cover: JByteArray,
 ) -> jlong {
-    let (Some(path), Some(title), Some(artist)) =
-        (read_str(&mut env, &path), read_str(&mut env, &title), read_str(&mut env, &artist))
-    else {
+    let (Some(path), Some(title), Some(artist), Some(album)) = (
+        read_str(&mut env, &path),
+        read_str(&mut env, &title),
+        read_str(&mut env, &artist),
+        read_str(&mut env, &album),
+    ) else {
         return 0;
     };
     let cover = env.convert_byte_array(&cover).unwrap_or_default();
     if sample_rate <= 0 || channels <= 0 || kbps < 0 {
         return 0;
     }
-    let spec = Mp3Spec { sample_rate: sample_rate as u32, channels: channels as u32, kbps: kbps as u32, title, artist, cover };
+    let spec = Mp3Spec {
+        sample_rate: sample_rate as u32,
+        channels: channels as u32,
+        kbps: kbps as u32,
+        title,
+        artist,
+        album,
+        track_number: track_number.max(0) as u32,
+        total_tracks: total_tracks.max(0) as u32,
+        cover,
+    };
     catch_unwind(AssertUnwindSafe(|| match Mp3Encoder::create(std::path::Path::new(&path), &spec) {
         Ok(enc) => {
             let handle = NEXT_ENCODER.fetch_add(1, Ordering::Relaxed);
@@ -1223,20 +1239,25 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeOpusOpen(
     head: JByteArray,
     title: JString,
     artist: JString,
+    album: JString,
+    track_number: jint,
+    total_tracks: jint,
     cover: JByteArray,
     cover_mime: JString,
 ) -> jlong {
-    let (Some(path), Some(title), Some(artist), Some(mime)) = (
+    let (Some(path), Some(title), Some(artist), Some(album), Some(mime)) = (
         read_str(&mut env, &path),
         read_str(&mut env, &title),
         read_str(&mut env, &artist),
+        read_str(&mut env, &album),
         read_str(&mut env, &cover_mime),
     ) else {
         return 0;
     };
     let head = env.convert_byte_array(&head).unwrap_or_default();
     let cover = env.convert_byte_array(&cover).unwrap_or_default();
-    catch_unwind(AssertUnwindSafe(|| match OpusFile::create(std::path::Path::new(&path), &head, &title, &artist, &cover, &mime) {
+    catch_unwind(AssertUnwindSafe(|| {
+        match OpusFile::create(std::path::Path::new(&path), &head, &title, &artist, &album, track_number.max(0) as u32, total_tracks.max(0) as u32, &cover, &mime) {
         Ok(f) => {
             let handle = NEXT_OPUS_WRITER.fetch_add(1, Ordering::Relaxed);
             OPUS_WRITERS.lock().insert(handle, Arc::new(Mutex::new(f)));

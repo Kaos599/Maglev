@@ -75,6 +75,9 @@ pub struct Mp3Spec {
     pub kbps: u32,
     pub title: String,
     pub artist: String,
+    pub album: String,
+    pub track_number: u32,
+    pub total_tracks: u32,
     /// A JPEG (or PNG) picture, empty for none.
     pub cover: Vec<u8>,
 }
@@ -168,13 +171,24 @@ fn cover_mime(cover: &[u8]) -> Option<&'static str> {
 }
 
 /// The whole ID3v2.3 tag, or nothing when there is nothing to say.
-fn id3v23(title: &str, artist: &str, cover: &[u8]) -> Vec<u8> {
+fn id3v23(title: &str, artist: &str, album: &str, track_number: u32, total_tracks: u32, cover: &[u8]) -> Vec<u8> {
     let mut frames = Vec::new();
     if !title.is_empty() {
         push_text_frame(&mut frames, b"TIT2", title);
     }
     if !artist.is_empty() {
         push_text_frame(&mut frames, b"TPE1", artist);
+    }
+    if !album.is_empty() {
+        push_text_frame(&mut frames, b"TALB", album);
+    }
+    if track_number > 0 {
+        let trck = if total_tracks > 0 {
+            format!("{track_number}/{total_tracks}")
+        } else {
+            track_number.to_string()
+        };
+        push_text_frame(&mut frames, b"TRCK", &trck);
     }
     if let Some(mime) = cover_mime(cover).filter(|_| cover.len() <= MAX_COVER_BYTES) {
         // Text encoding 0 (Latin-1; the MIME type and the empty description are plain ASCII), picture type 3 (front cover).
@@ -203,7 +217,7 @@ impl Mp3Encoder {
         // `enc` from the moment it exists.
         let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| io_error(&e))?;
         let mut out = BufWriter::with_capacity(64 * 1024, file);
-        let tag = id3v23(&spec.title, &spec.artist, &spec.cover);
+        let tag = id3v23(&spec.title, &spec.artist, &spec.album, spec.track_number, spec.total_tracks, &spec.cover);
         out.write_all(&tag).map_err(|e| io_error(&e))?;
         // SAFETY: `lame_init` takes no input. The handle is closed exactly once, in `Drop`.
         let gfp = unsafe { lame::lame_init() };
@@ -532,16 +546,29 @@ mod tests {
 
     #[test]
     fn a_picture_that_is_not_jpeg_or_png_or_is_too_big_is_left_out() {
-        let tag = id3v23("t", "", &[1, 2, 3]);
+        let tag = id3v23("t", "", "", 0, 0, &[1, 2, 3]);
         assert_eq!(read_tag(&tag).0.len(), 1);
-        let tag = id3v23("t", "", &jpeg(MAX_COVER_BYTES + 1));
+        let tag = id3v23("t", "", "", 0, 0, &jpeg(MAX_COVER_BYTES + 1));
         assert_eq!(read_tag(&tag).0.len(), 1);
-        assert!(id3v23("", "", &[]).is_empty());
+        assert!(id3v23("", "", "", 0, 0, &[]).is_empty());
         let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
         png.resize(64, 0);
-        let tag = id3v23("", "", &png);
+        let tag = id3v23("", "", "", 0, 0, &png);
         let (frames, _) = read_tag(&tag);
         assert!(frames[0].1.starts_with(b"\0image/png\0"));
+
+        let album_tag = id3v23("Song", "Artist", "Album Name", 3, 12, &[]);
+        let (album_frames, _) = read_tag(&album_tag);
+        let ids: Vec<&str> = album_frames.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(ids, ["TIT2", "TPE1", "TALB", "TRCK"]);
+        assert_eq!(utf16(&album_frames[2].1), "Album Name");
+        assert_eq!(utf16(&album_frames[3].1), "3/12");
+
+        let single_track = id3v23("", "", "EP", 2, 0, &[]);
+        let (single_frames, _) = read_tag(&single_track);
+        assert_eq!(single_frames.len(), 2);
+        assert_eq!(utf16(&single_frames[0].1), "EP");
+        assert_eq!(utf16(&single_frames[1].1), "2");
     }
 
     #[test]

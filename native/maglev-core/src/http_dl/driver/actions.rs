@@ -8,7 +8,7 @@ impl Downloads {
     /// Starts a download. Returns at once; the probe runs on the runtime.
     pub fn add(self: &Arc<Self>, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
         let mut opts = parse_options(options_json)?;
-        let convert_ext = convert_ext(opts.audio_format.as_deref());
+        let convert_fmt = tagged_format(&opts);
         let (clean, auth) = parse_http_url(url)?;
         // Video and audio from a video site run as a stream of two plain files.
         let two_files = opts.parts.take();
@@ -33,7 +33,7 @@ impl Downloads {
             .name
             .as_deref()
             .map(sanitize_filename)
-            .map(|n| if let Some(ext) = convert_ext { with_extension(&n, ext) } else { n });
+            .map(|n| if let Some(ext) = convert_fmt { with_extension(&n, ext) } else { n });
         let should_sort = opts.sort.unwrap_or_else(|| self.sort_config.lock().enabled);
         let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort {
             (base_folder.clone(), Some(base_folder.clone()), true, opts.category.clone(), None, false)
@@ -65,7 +65,7 @@ impl Downloads {
                         && same_link(r, &url_str, &r.folder)))
                     && same_stream(r)
                     && r.extract_audio == opts.extract_audio
-                    && r.audio_convert.as_ref().map(|c| c.format.as_str()) == opts.audio_format.as_deref().filter(|_| convert_ext.is_some())
+                    && r.audio_convert.as_ref().map(|c| c.format.as_str()) == convert_fmt
             }) {
                 let mut e = EngineError::duplicate(existing.id.clone());
                 e.message = "This link is already in your downloads".to_string();
@@ -119,12 +119,15 @@ impl Downloads {
                 secret_link: opts.secret_link,
                 debrid_job_id: opts.debrid_job_id.clone(),
                 file_key: opts.file_key.clone(),
-                audio_convert: convert_ext.map(|ext| AudioConvert {
+                audio_convert: convert_fmt.map(|ext| AudioConvert {
                     format: ext.to_string(),
-                    // Opus keeps the site's packets, so there is no bit rate to record.
+                    // Opus and M4A keep the site's sound, so there is no bit rate to record.
                     kbps: if ext == "mp3" { opts.mp3_bitrate.unwrap_or(0) } else { 0 },
                     title: clip_text(opts.audio_title.as_deref(), 200),
                     artist: clip_text(opts.audio_artist.as_deref(), 200),
+                    album: clip_text(opts.audio_album.as_deref(), 200),
+                    track_number: opts.audio_track_number.unwrap_or(0),
+                    total_tracks: if opts.audio_track_number.unwrap_or(0) > 0 { opts.audio_total_tracks.unwrap_or(0) } else { 0 },
                     cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
                 }),
                 timing: Timing::new(),

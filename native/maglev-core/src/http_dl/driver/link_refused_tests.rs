@@ -436,18 +436,41 @@ async fn opus_download_is_named_opus_and_recorded_as_a_conversion() {
     let dir = tmpdir("opus_name");
     let port = serve().await;
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
-    let opts = r#"{"segments":1,"audio_format":"opus","audio_title":"T","audio_artist":"A","headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+    let opts = r#"{"segments":1,"audio_format":"opus","audio_title":"T","audio_artist":"A","audio_album":"Al","audio_track_number":2,"audio_total_tracks":8,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
     d.add(&format!("http://127.0.0.1:{port}/a.webm"), opts).unwrap();
     let snap = wait_state(&d, "verifying").await;
     assert_eq!(snap["name"], "a.opus");
     assert_eq!(snap["extract_audio"], true);
     assert_eq!(snap["audio_convert"]["format"], "opus");
     assert_eq!(snap["audio_convert"]["title"], "T");
+    assert_eq!(snap["audio_convert"]["album"], "Al");
+    assert_eq!(snap["audio_convert"]["track_number"], 2);
+    assert_eq!(snap["audio_convert"]["total_tracks"], 8);
     assert!(dir.join("a.opus.part").is_file());
     // The same link as MP3 or as plain extraction is another download; the same format again is a duplicate.
     let url = format!("http://127.0.0.1:{port}/a.webm");
     assert!(d.add(&url, r#"{"audio_format":"mp3","paused":true}"#).is_ok());
     assert_eq!(d.add(&url, opts).unwrap_err().code, ErrorCode::Duplicate);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m4a_download_with_tags_records_m4a_conversion_while_untagged_stays_plain() {
+    let dir = tmpdir("m4a_tags");
+    let port = serve().await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let plain_opts = r#"{"segments":1,"audio_format":"m4a","paused":true}"#;
+    assert!(!parse_options(plain_opts).unwrap().extract_audio);
+    let tagged_opts = r#"{"segments":1,"audio_format":"m4a","audio_title":"Song","audio_album":"Album","audio_track_number":3,"audio_total_tracks":10,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+    assert!(parse_options(tagged_opts).unwrap().extract_audio);
+    d.add(&format!("http://127.0.0.1:{port}/a.m4a"), tagged_opts).unwrap();
+    let snap = wait_state(&d, "verifying").await;
+    assert_eq!(snap["name"], "a.m4a");
+    assert_eq!(snap["extract_audio"], true);
+    assert_eq!(snap["audio_convert"]["format"], "m4a");
+    assert_eq!(snap["audio_convert"]["title"], "Song");
+    assert_eq!(snap["audio_convert"]["album"], "Album");
+    assert_eq!(snap["audio_convert"]["track_number"], 3);
+    assert_eq!(snap["audio_convert"]["total_tracks"], 10);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

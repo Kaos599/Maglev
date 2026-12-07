@@ -45,7 +45,7 @@ export interface AudioRung {
 export interface AudioSave {
   ext: string;
   extractAudio: boolean;
-  audioFormat: 'opus' | 'mp3' | null;
+  audioFormat: 'm4a' | 'opus' | 'mp3' | null;
   mp3Bitrate: number | null;
 }
 
@@ -171,9 +171,10 @@ export function audioSaveOf(source: AudioSource, pref: AudioFormatPref, mp3: Mp3
   const format = resolvedFormat(source, pref);
   if (format === 'mp3') return { ext: 'mp3', extractAudio: false, audioFormat: 'mp3', mp3Bitrate: mp3Kbps(mp3) };
   if (format === 'opus' && source.codec === 'opus') return { ext: 'opus', extractAudio: false, audioFormat: 'opus', mp3Bitrate: null };
-  // A playlist is copied into an .m4a as it is, so only the extension is known; a plain file keeps its own.
+  if (format === 'm4a') return { ext: 'm4a', extractAudio: !!source.stream, audioFormat: 'm4a', mp3Bitrate: null };
+  // Original keeps a plain file unchanged, or copies a playlist into an .m4a as it is.
   if (source.stream) return { ext: 'm4a', extractAudio: true, audioFormat: null, mp3Bitrate: null };
-  return { ext: format === 'm4a' ? 'm4a' : source.ext, extractAudio: false, audioFormat: null, mp3Bitrate: null };
+  return { ext: source.ext, extractAudio: false, audioFormat: null, mp3Bitrate: null };
 }
 
 /** Roughly what the MP3 weighs: its bitrate times the length. Variable averages about 190 kbps, never more than the source. */

@@ -97,9 +97,14 @@ pub struct DownloadOptions {
     pub sound: Option<bool>,
     /// For MP3: 0 / none is Variable (about 190 kbps on music); 96, 128, 192, 256 or 320 is that constant bit rate.
     pub mp3_bitrate: Option<u32>,
-    /// Written into the MP3 as its title and artist, when not empty.
+    /// Written into the audio file as its title, artist, album and track number, when not empty / > 0.
     pub audio_title: Option<String>,
     pub audio_artist: Option<String>,
+    pub audio_album: Option<String>,
+    #[serde(default)]
+    pub audio_track_number: Option<u32>,
+    #[serde(default)]
+    pub audio_total_tracks: Option<u32>,
     /// A picture file in the app's own storage (the thumbnail as JPEG) to embed as the cover. Kotlin shrinks it to fit.
     pub audio_cover_path: Option<String>,
     /// Override sort-by-type for this download. Absent follows `NativeConfig.sort_by_type.enabled`.
@@ -116,9 +121,15 @@ pub struct DownloadOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioConvert {
     pub format: String,
-    /// MP3 only: 0 is Variable, otherwise a constant bit rate in kbps. Always 0 for Opus, which is not re-encoded.
+    /// MP3 only: 0 is Variable, otherwise a constant bit rate in kbps. Always 0 for Opus and M4A, which are not re-encoded.
     pub kbps: u32,
     pub title: String,
     pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub track_number: u32,
+    #[serde(default)]
+    pub total_tracks: u32,
     pub cover_path: String,
 }

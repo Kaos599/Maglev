@@ -294,4 +294,27 @@ class MuxJobsTest {
         assertEquals(MuxOutcome.JOINED, okRes)
         assertFalse(ran)
     }
+
+    @Test fun audioConvertReadsM4aAndAlbumTrackMetadata() {
+        val conv = AudioConvert.from(mapOf(
+            "format" to "m4a",
+            "kbps" to 0,
+            "title" to "Song",
+            "artist" to "Band",
+            "album" to "Album",
+            "track_number" to 3,
+            "total_tracks" to 9,
+            "cover_path" to "/tmp/c.jpg",
+        ))
+        assertEquals(AudioConvert("m4a", 0, "Song", "Band", "/tmp/c.jpg", "Album", 3, 9), conv)
+        val row = dl("m1", folder = "/dl", name = "Song.m4a", extractAudio = true) + ("audio_convert" to mapOf(
+            "format" to "m4a", "kbps" to 0, "title" to "Song", "artist" to "Band", "album" to "Album",
+            "track_number" to 3, "total_tracks" to 9, "cover_path" to "",
+        ))
+        val job = MuxTracker().claim(listOf(row)).single()
+        assertEquals("m4a", job.convert?.format)
+        assertEquals("Album", job.convert?.album)
+        assertEquals(3, job.convert?.trackNumber)
+        assertEquals(9, job.convert?.totalTracks)
+    }
 }

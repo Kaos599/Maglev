@@ -15,19 +15,25 @@ internal data class AudioConvert(
     val title: String,
     val artist: String,
     val coverPath: String,
+    val album: String = "",
+    val trackNumber: Int = 0,
+    val totalTracks: Int = 0,
 ) {
     companion object {
         /** Reads the snapshot's `audio_convert` map. Null when the download keeps the site's sound as it is. */
         fun from(raw: Any?): AudioConvert? {
             val m = raw as? Map<*, *> ?: return null
             val format = m["format"] as? String
-            if (format != "mp3" && format != "opus") return null
+            if (format != "mp3" && format != "opus" && format != "m4a") return null
             return AudioConvert(
                 format = format,
                 kbps = (m["kbps"] as? Number)?.toInt() ?: 0,
                 title = m["title"] as? String ?: "",
                 artist = m["artist"] as? String ?: "",
                 coverPath = m["cover_path"] as? String ?: "",
+                album = m["album"] as? String ?: "",
+                trackNumber = (m["track_number"] as? Number)?.toInt() ?: 0,
+                totalTracks = (m["total_tracks"] as? Number)?.toInt() ?: 0,
             )
         }
     }

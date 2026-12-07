@@ -84,7 +84,10 @@ export function isVideoLink(url: string): boolean {
 
 /** True for the page of one video on a video site, so the browser can offer that page's video even when the site plays it as a stream the page scan can't see. */
 export function isVideoPageUrl(url: string): boolean {
-  return isVideoLink(url) && !/^\/playlist\/?$/.test(pathOf(url));
+  const path = pathOf(url);
+  if (/^\/playlist\/?$/i.test(path)) return false;
+  if (videoSiteHost(url) === 'music.youtube.com' && /^\/browse\/(?:MP|VL)[\w-]+\/?$/i.test(path)) return false;
+  return isVideoLink(url);
 }
 
 /** One file to fetch. `size` is set only when the site states it exactly (it lets the engine fetch in ranged chunks). */
@@ -198,6 +201,10 @@ export interface VideoSiteInfo {
   photos: VideoSitePhoto[];
   /** Where each video of a post with photos is (Instagram carousels): with `photos`, what All saves. Empty otherwise. */
   videoItems: VideoSitePostVideo[];
+  /** Album name when the site gave one (YouTube Music). */
+  album?: string | null;
+  /** 1-based track number when the site gave one. */
+  trackNumber?: number | null;
 }
 
 /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
@@ -1070,13 +1077,24 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     }
   }
 
-  const title = typeof r.title === 'string' ? r.title.trim() : '';
+  const strField = (k: string): string | null => {
+    const v = r[k];
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+  };
+  const isYtm =
+    (strField('extractor_key')?.toLowerCase() === 'youtubemusic') ||
+    (strField('webpage_url') !== null && videoSiteHost(strField('webpage_url')!) === 'music.youtube.com');
+  const title = (isYtm ? strField('track') : null) ?? strField('title') ?? '';
+  const artist = resolveArtist(r, isYtm, strField);
+  const thumbnail = (isYtm ? squareThumbnail(r.thumbnails) : null) ?? (typeof r.thumbnail === 'string' && r.thumbnail ? r.thumbnail : null);
+  const album = strField('album');
+  const trackNumber = typeof r.track_number === 'number' && Number.isFinite(r.track_number) && r.track_number > 0 ? Math.floor(r.track_number) : null;
   const count = typeof r.playlist_count === 'number' && r.playlist_count > 1 ? Math.floor(r.playlist_count) : null;
   return {
     title,
     id: typeof r.id === 'string' || typeof r.id === 'number' ? String(r.id).trim() : '',
-    thumbnail: typeof r.thumbnail === 'string' && r.thumbnail ? r.thumbnail : null,
-    uploader: typeof r.uploader === 'string' && r.uploader.trim() ? r.uploader.trim() : null,
+    thumbnail,
+    uploader: artist,
     durationSec: duration,
     site: typeof r.extractor_key === 'string' ? r.extractor_key : '',
     options,
@@ -1089,7 +1107,48 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
     photos: photosOf(r),
     videoItems: videoItemsOf(r),
+    album,
+    trackNumber,
   };
+}
+
+function resolveArtist(r: Record<string, unknown>, isYtm: boolean, strField: (k: string) => string | null): string | null {
+  const explicit = strField('artist');
+  if (explicit) return explicit;
+  if (Array.isArray(r.artists)) {
+    const joined = r.artists
+      .map((a) => (typeof a === 'string' ? a.trim() : ''))
+      .filter(Boolean)
+      .join(', ');
+    if (joined) return joined;
+  }
+  const uploader = strField('uploader');
+  if (!uploader) return null;
+  if (!isYtm) return uploader;
+  return uploader.replace(/\s+-\s+Topic$/i, '').trim() || uploader;
+}
+
+function squareThumbnail(list: unknown): string | null {
+  if (!Array.isArray(list)) return null;
+  let bestUrl: string | null = null;
+  let bestWidth = -1;
+  let bestGuc = false;
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as Record<string, unknown>;
+    const u = typeof t.url === 'string' ? t.url.trim() : '';
+    if (!/^https:\/\//i.test(u)) continue;
+    const w = typeof t.width === 'number' && Number.isFinite(t.width) ? t.width : 0;
+    const h = typeof t.height === 'number' && Number.isFinite(t.height) ? t.height : 0;
+    if (w <= 0 || w !== h) continue;
+    const guc = /googleusercontent\.com/i.test(u);
+    if (w > bestWidth || (w === bestWidth && guc && !bestGuc)) {
+      bestUrl = u;
+      bestWidth = w;
+      bestGuc = guc;
+    }
+  }
+  return bestUrl;
 }
 
 /** The videos of a post with photos, from the trimmed read's `video_items`, in order. As `VideoSiteInfo.videoItemsOf` in Kotlin. */

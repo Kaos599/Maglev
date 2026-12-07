@@ -256,11 +256,13 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     startingRef.current = true;
     setStarting(true);
     setStartError('');
-    // One add takes at most `addLimit` videos; the screen says so before the tap (`capNote`).
+    // One add takes at most `addLimit` videos; keep each track's 1-based playlist position so albums stay in order.
+    const totalTracks = total ?? (more ? undefined : entries.length);
     const list = entries
-      .filter((e) => picked.has(e.url))
+      .map((e, i) => ({ e, trackNumber: i + 1 }))
+      .filter(({ e }) => picked.has(e.url))
       .slice(0, C.addLimit)
-      .map((e) => ({ id: e.id, title: e.title, url: e.url }));
+      .map(({ e, trackNumber }) => ({ id: e.id, title: e.title, url: e.url, trackNumber, ...(totalTracks ? { totalTracks } : {}) }));
     const res = await maglevEngine.videoQueueStart({
       title,
       pageUrl: url,
@@ -521,7 +523,11 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
 
   const retry = async () => {
     if (!queue || busy) return;
-    const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url, ...(e.kind === 'photo' || e.kind === 'video' ? { kind: e.kind } : {}) }));
+    const again = retryableEntries(queue.entries, queue.state).map((e) => ({
+      id: e.id, title: e.title, url: e.url, ...(e.kind === 'photo' || e.kind === 'video' ? { kind: e.kind } : {}),
+      ...(e.trackNumber ? { trackNumber: e.trackNumber } : {}),
+      ...(e.totalTracks ? { totalTracks: e.totalTracks } : {}),
+    }));
     if (again.length === 0) return;
     setBusy(true);
     // The queue hands back what it started with; the Video quality setting only covers a queue that predates that.

@@ -68,7 +68,15 @@ internal object Mp3Converter {
      * What to make: [kbps] 0 is variable bit rate (about 190 kbps on music), otherwise a constant rate of that many kbps (96, 128, 192, 256, 320). [cover]
      * is the picture as a JPEG already sized for a tag (see [prepareCover]), empty for none.
      */
-    class Spec(val kbps: Int, val title: String, val artist: String, val cover: ByteArray)
+    class Spec(
+        val kbps: Int,
+        val title: String,
+        val artist: String,
+        val cover: ByteArray,
+        val album: String = "",
+        val trackNumber: Int = 0,
+        val totalTracks: Int = 0,
+    )
 
     /** Decodes [source] and writes the MP3 to [dest]. Polls [isCancelled] between chunks; reports thousandths (-1 = unknown). */
     fun convert(source: File, dest: File, spec: Spec, isCancelled: () -> Boolean, onProgress: (Int) -> Unit) {
@@ -165,7 +173,10 @@ internal object Mp3Converter {
                             openRate = rate
                             openChannels = encoderChannels(channels)
                             openRawChannels = channels
-                            handle = NativeCore.nativeMp3Open(dest.path, rate, openChannels, spec.kbps, spec.title, spec.artist, spec.cover)
+                            handle = NativeCore.nativeMp3Open(
+                                dest.path, rate, openChannels, spec.kbps, spec.title, spec.artist,
+                                spec.album, spec.trackNumber, spec.totalTracks, spec.cover,
+                            )
                             if (handle == NATIVE_OPEN_NO_SPACE) { handle = 0L; throw StreamMuxer.MuxException(STORAGE_FULL) }
                             if (handle <= 0L) { handle = 0L; throw StreamMuxer.MuxException(FAILED) }
                             // Whole frames per read, so a downmix never splits one.

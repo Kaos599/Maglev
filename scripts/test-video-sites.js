@@ -475,7 +475,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /keepsPhotos\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && keepsPhotos\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
     check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
     check('kotlin: a video with a length is never a photo, even when its formats did not come', /fun imagesOf[\s\S]{0,900}optDouble\("duration", 0\.0\) > 0\) return/.test(vs));
-    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,200}trim\(raw, position\)/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null\)/.test(vs));
+    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,200}trim\(raw, position, read\.url\)/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null, readUrl: String\? = null\)/.test(vs));
     const pq = read(`${KT}videosites/PlaylistQueue.kt`);
     check('kotlin queue: photo entries read the post without the place, then add the photo at the entry\'s place as a plain file', pq.includes('"photo")') && /isPhoto\(q, e\)\) VideoHosts\.postLink\(url\)/.test(pq) && /fun isPhoto\(q: JSONObject, e: JSONObject\): Boolean = q\.optString\("quality"\) == "photo" \|\| e\.optString\("kind"\) == "photo"/.test(pq) && /\(e\["kind"\] as\? String\)\?\.takeIf \{ it == "photo" \|\| it == "video" \}\?\.let \{ entry\.put\("kind", it\) \}/.test(pq) && /fun addPhoto[\s\S]{0,600}photoPosition\(url\) \?: 1[\s\S]{0,300}it\.position == position/.test(pq) && /synchronized\(VideoWork\.lock\)[\s\S]{0,200}"running"\) return[\s\S]{0,200}EngineHost\.addDownload\(photo\.url/.test(pq));
     check('kotlin queue: a restored queue is saved paused, its adds read the flag under the lock, and Start all clears it then resumes the added downloads', /spec\["paused"\] == true\) q\.put\("paused", true\)/.test(pq) && /private fun holdOf\(q: JSONObject\)[^\n]*optBoolean\("paused", false\)/.test(pq) && /holdOf\(fresh\)/.test(pq) && /fun startAll[\s\S]{0,500}q\.remove\("paused"\)[\s\S]{0,400}EngineHost\.resumeDownload\(d\)/.test(pq) && /videoQueueStartAll[\s\S]{0,200}PlaylistQueue\.startAll/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
@@ -727,7 +727,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const addScreen = read('app/add-download.tsx');
   const optsScreen = read('app/download-options.tsx');
   check('screens: both start a playlist row through startVideoSiteStream', addScreen.includes('startVideoSiteStream(') && optsScreen.includes('startVideoSiteStream('));
-  check('screens: a playlist row has the same M4A/MP3 choice as a file row, and its MP3 options reach the stream start', !/asMp3 = [^;]*picked\.stream/.test(optsScreen) && !optsScreen.includes('streamRow') && /startVideoSiteStream\([^)]*withMp3/.test(optsScreen));
+  check('screens: a playlist row has the same M4A/MP3 choice as a file row, and its audio options reach the stream start', !/asMp3 = [^;]*picked\.stream/.test(optsScreen) && !optsScreen.includes('streamRow') && /startVideoSiteStream\([^)]*withAudioTags/.test(optsScreen));
   check('kotlin: a sound row from a playlist asks the engine to extract the audio', read(`${'modules/maglev-engine/android/src/main/java/com/maglev/engine/'}videosites/VideoStreams.kt`).includes('"extractAudio" to true'));
   check('screens: stream-only reads on an unlisted page keep their own message instead of ending as a page link', /PAGE_READ_KEEPS[^;]*SITE_STREAM_ONLY/.test(addScreen));
   const ktDir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
@@ -814,7 +814,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const a128 = SRC('a', 'aac', 128);
   const sv = (src, f, m = 'variable') => JSON.stringify(AL.audioSaveOf(src, f, m));
   check('audioSaveOf: Original keeps the file\'s extension, a playlist becomes an extract', AL.audioSaveOf(o160, 'original', 'variable').ext === 'webm' && !AL.audioSaveOf(o160, 'original', 'variable').audioFormat && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'hls' }), 'original', 'variable').extractAudio === true && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'hls' }), 'original', 'variable').ext === 'm4a');
-  check('audioSaveOf: M4A is a plain download, or an extract for a playlist', sv(a128, 'm4a') === '{"ext":"m4a","extractAudio":false,"audioFormat":null,"mp3Bitrate":null}' && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'dash' }), 'm4a', 'variable').extractAudio === true);
+  check('audioSaveOf: M4A sets audioFormat m4a for tagging, and a playlist also extracts', sv(a128, 'm4a') === '{"ext":"m4a","extractAudio":false,"audioFormat":"m4a","mp3Bitrate":null}' && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'dash' }), 'm4a', 'variable').extractAudio === true && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'dash' }), 'm4a', 'variable').audioFormat === 'm4a');
   check('audioSaveOf: Opus asks for the Opus rewrap, MP3 for the conversion with its bitrate (0 is variable)', sv(o160, 'opus') === '{"ext":"opus","extractAudio":false,"audioFormat":"opus","mp3Bitrate":null}' && AL.audioSaveOf(o160, 'mp3', 'variable').mp3Bitrate === 0 && AL.audioSaveOf(a128, 'mp3', '320').mp3Bitrate === 320 && AL.audioSaveOf(a128, 'mp3', '96').audioFormat === 'mp3' && AL.mp3Kbps('variable') === 0 && AL.mp3Kbps('192') === 192);
 
   const withSize = (src, bytes, exact) => ({ ...src, estBytes: bytes, sizeExact: exact });
@@ -859,8 +859,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('best quality: a cap still applies (Up to 96 takes the 70 kbps Opus as .opus), and the AAC-only ladder below Opus stays AAC', bestOf(ytSrc, '96').src.codec === 'opus' && bestOf(ytSrc, '96').rung.kbps < 96 && bestOf(ytSrc.filter((x) => x.codec === 'aac')).save.ext === 'm4a');
   const aacOnly = srcOf([fmtA('a1', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128 }), fmtA('a2', { ext: 'm4a', acodec: 'mp4a.40.5', abr: 48 })]);
   const aacBest = bestOf(aacOnly);
-  check('best quality, an AAC-only site: the top AAC as an .m4a, a plain download with no conversion', aacBest.src.id === 'a1' && aacBest.save.ext === 'm4a' && !aacBest.save.audioFormat && !aacBest.save.extractAudio, aacBest.save);
-  check('best quality, an AAC playlist: copied out as an .m4a', JSON.stringify(AL.audioSaveOf(SRC('s', 'aac', 160, { stream: 'hls' }), 'best', 'variable')) === '{"ext":"m4a","extractAudio":true,"audioFormat":null,"mp3Bitrate":null}');
+  check('best quality, an AAC-only site: the top AAC as an .m4a with M4A tagging enabled', aacBest.src.id === 'a1' && aacBest.save.ext === 'm4a' && aacBest.save.audioFormat === 'm4a' && !aacBest.save.extractAudio, aacBest.save);
+  check('best quality, an AAC playlist: copied out as a tagged .m4a', JSON.stringify(AL.audioSaveOf(SRC('s', 'aac', 160, { stream: 'hls' }), 'best', 'variable')) === '{"ext":"m4a","extractAudio":true,"audioFormat":"m4a","mp3Bitrate":null}');
   const flacSite = srcOf([fmtA('f', { ext: 'flac', acodec: 'flac', abr: 900 }), fmtA('a', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128 })]);
   const flacBest = bestOf(flacSite);
   check('best quality, a FLAC site: the FLAC is kept as it is, with no conversion', flacBest.rung.lossless && flacBest.save.ext === 'flac' && !flacBest.save.audioFormat && !flacBest.save.extractAudio, flacBest.save);
@@ -955,6 +955,62 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const opusRow = (muxProgress) => ({ ...mp3Row(muxProgress), name: 'S.opus', audioConvert: { format: 'opus', kbps: 0, title: '', artist: '', coverPath: '' } });
   const opusLead = (p) => DCP.downloadStatus(opusRow(p), null, undefined, {}).lead;
   check('opus row: says Making the Opus file, never Making MP3, through the copy and until the file is in place', opusLead(null) === 'Making the Opus file…' && opusLead(500) === 'Making the Opus file…' && opusLead(990) === 'Making the Opus file…' && opusLead(1000) === 'Finishing' && DCP.audioConvertFraction(opusRow(950)) === 0.95);
+  const m4aRow = (muxProgress) => ({ ...mp3Row(muxProgress), name: 'S.m4a', audioConvert: { format: 'm4a', kbps: 0, title: 'S', artist: 'A', album: 'Al', trackNumber: 1, totalTracks: 5, coverPath: '' } });
+  const m4aLead = (p) => DCP.downloadStatus(m4aRow(p), null, undefined, {}).lead;
+  check('m4a row: says Making the M4A file through conversion and Finishing at 1000', m4aLead(null) === 'Making the M4A file…' && m4aLead(500) === 'Making the M4A file…' && m4aLead(1000) === 'Finishing' && DCP.audioConvertFraction(m4aRow(500)) === 0.5);
+
+  // YouTube Music: treated as its own source, preserves playlists/albums, extracts track/artist/album/square cover.
+  const VP = await import('../utils/videoPlaylist.ts');
+  check('youtube music host and playlist/album detection',
+    V.videoSiteHost('https://music.youtube.com/watch?v=abc') === 'music.youtube.com' &&
+    V.videoSiteName('https://music.youtube.com/watch?v=abc') === 'YouTube Music' &&
+    V.isVideoLink('https://music.youtube.com/watch?v=abc') &&
+    V.isVideoPageUrl('https://music.youtube.com/watch?v=abc') &&
+    !V.isVideoPageUrl('https://music.youtube.com/browse/MPREb_abc123') &&
+    VP.isYouTubeMusicUrl('https://music.youtube.com/watch?v=abc') &&
+    !VP.isYouTubeMusicUrl('https://www.youtube.com/watch?v=abc') &&
+    VP.isYouTubePlaylistUrl('https://music.youtube.com/browse/MPREb_abc123') &&
+    VP.isYouTubePlaylistUrl('https://music.youtube.com/browse/VLPLxyz') &&
+    VP.extractYouTubePlaylistUrl('https://music.youtube.com/watch?v=abc&list=OLAK5uy_123') === 'https://music.youtube.com/playlist?list=OLAK5uy_123' &&
+    VP.defaultPlaylistQuality('1080p', 'video', 'https://music.youtube.com/browse/MPREb_abc123') === 'audio');
+  const ytmInfo = V.buildVideoSiteInfo({
+    id: 'ytm1',
+    title: 'Song (Official Audio)',
+    track: 'Song',
+    artists: ['First Artist', 'Second Artist'],
+    uploader: 'First Artist - Topic',
+    album: 'Night Album',
+    track_number: 3,
+    duration: 200,
+    extractor_key: 'YoutubeMusic',
+    webpage_url: 'https://music.youtube.com/watch?v=ytm1',
+    thumbnail: 'https://i.ytimg.com/vi/ytm1/maxresdefault.jpg',
+    thumbnails: [
+      { url: 'https://i.ytimg.com/vi/ytm1/hqdefault.jpg', width: 480, height: 360 },
+      { url: 'https://lh3.googleusercontent.com/art120', width: 120, height: 120 },
+      { url: 'https://lh3.googleusercontent.com/art544', width: 544, height: 544 },
+    ],
+    formats: [
+      { format_id: '140', url: 'https://a.test/140.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, filesize: 3200000, protocol: 'https' },
+      { format_id: '251', url: 'https://a.test/251.webm', ext: 'webm', vcodec: 'none', acodec: 'opus', abr: 160, filesize: 4000000, protocol: 'https' },
+    ],
+  });
+  check('youtube music info extracts track, artist, album, trackNumber and square thumbnail',
+    ytmInfo.title === 'Song' &&
+    ytmInfo.uploader === 'First Artist, Second Artist' &&
+    ytmInfo.album === 'Night Album' &&
+    ytmInfo.trackNumber === 3 &&
+    ytmInfo.thumbnail === 'https://lh3.googleusercontent.com/art544' &&
+    V.suggestedBaseName(ytmInfo, ytmInfo.options[0]) === 'Song');
+  const ytmTopicOnly = V.buildVideoSiteInfo({
+    id: 'ytm2',
+    title: 'Solo',
+    uploader: 'Solo Artist - Topic',
+    extractor_key: 'YoutubeMusic',
+    webpage_url: 'https://music.youtube.com/watch?v=ytm2',
+    formats: [{ format_id: '140', url: 'https://a.test/140.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, protocol: 'https' }],
+  });
+  check('youtube music strips - Topic suffix when explicit artist fields are absent', ytmTopicOnly.uploader === 'Solo Artist');
   check('opus route: the copy out of app storage reports its share (the MP3 route\'s own copy), after a rewrap that stops at the decode cap', /Mp3Route\.copyDurably\(work, tmp, isCancelled, onProgress\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/OpusRoute.kt')) && /PERMILLE_CAP = Mp3Converter\.DECODE_PERMILLE_CAP/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/OpusRoute.kt')));
   const convKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Converter.kt');
   const routeKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Route.kt');

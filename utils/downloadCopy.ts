@@ -146,7 +146,14 @@ export function isMakingMp3(d: DownloadSnapshot): boolean {
 
 /** The lead of a converting row: the Opus rewrap is not an MP3 and must not say so. */
 export function makingLead(d: DownloadSnapshot): string {
-  return d.audioConvert?.format === 'opus' ? audioCopy.makingOpus : audioCopy.makingMp3;
+  switch (d.audioConvert?.format) {
+    case 'opus':
+      return audioCopy.makingOpus;
+    case 'm4a':
+      return audioCopy.makingM4a;
+    default:
+      return audioCopy.makingMp3;
+  }
 }
 
 /** The engine's mark for "the file is in place, waiting for the engine to take it" (thousandths). */

@@ -148,6 +148,7 @@ async function recognised() {
   check('recognised: a YouTube watch link', recognisedLink('https://www.youtube.com/watch?v=abc123') === 'YouTube video');
   check('recognised: an Instagram post', recognisedLink('https://www.instagram.com/p/C1a2b3c4d5/') === 'Instagram post');
   check('recognised: a JioSaavn song', recognisedLink('https://www.jiosaavn.com/song/kesariya/ABC123') === 'JioSaavn song');
+  check('recognised: a YouTube Music song and album', recognisedLink('https://music.youtube.com/watch?v=abc123') === 'YouTube Music song' && recognisedLink('https://music.youtube.com/browse/MPREb_abc123') === 'YouTube Music song' && recognisedLink('https://music.youtube.com/playlist?list=OLAK5uy_abc') === 'YouTube Music song');
   check('recognised: any other site names its host', recognisedLink('https://releases.ubuntu.com/24.04/a.iso') === 'Link to releases.ubuntu.com');
   check('recognised: a link without a scheme still counts', recognisedLink('youtu.be/dQw4w9WgXcQ') === 'YouTube video');
   check('recognised: a channel page is just a link to the site', recognisedLink('https://www.youtube.com/@someone') === 'Link to youtube.com');

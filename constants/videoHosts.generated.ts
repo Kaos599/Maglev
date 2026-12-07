@@ -8,6 +8,7 @@ export interface VideoHostRule {
 }
 
 export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
+  { host: "music.youtube.com", name: "YouTube Music", path: "^/(?:watch/?$|playlist/?$|browse/(?:MP|VL)[\\w-]+/?$)" },
   { host: "youtube.com", name: "YouTube", path: "^/(?:watch/?$|shorts/[\\w-]+|live/[\\w-]+|playlist/?$)" },
   { host: "youtu.be", name: "YouTube", path: "^/[\\w-]{6,}" },
   { host: "x.com", name: "X", path: "^/[^/]+/status/\\d+" },

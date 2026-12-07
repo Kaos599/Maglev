@@ -337,9 +337,9 @@ object StreamMuxer {
     /**
      * Copies the audio track of [source] into [output] (`.m4a`, no re-encoding) by the fastest safe route.
      */
-    fun extractAudio(context: Context, id: String, source: File, output: File): JoinReport =
+    fun extractAudio(context: Context, id: String, source: File, output: File, tags: M4aTags.Spec? = null): JoinReport =
         runWithRoute(context, id, source.length(), output, extractAudio = true) { dest, durable ->
-            writeExtractAudio(source, dest, durable)
+            writeExtractAudio(source, dest, durable, tags)
         }
 
     private fun runWithRoute(
@@ -436,8 +436,8 @@ object StreamMuxer {
      * Copies the audio track of [source] into [output] through `<output>.mux.tmp` in the same folder without
      * re-encoding. Throws [MuxException] when [source] has no audio track or can't be read/written.
      */
-    fun extractAudio(source: File, output: File) = writeDirect(output, extractAudio = true) { dest, durable ->
-        writeExtractAudio(source, dest, durable)
+    fun extractAudio(source: File, output: File, tags: M4aTags.Spec? = null) = writeDirect(output, extractAudio = true) { dest, durable ->
+        writeExtractAudio(source, dest, durable, tags)
     }
 
     private fun writeDirect(
@@ -698,7 +698,7 @@ object StreamMuxer {
     }
 
     /** Copies only the audio track from a combined video file into [dest] (an mp4 container, no re-encoding). */
-    private fun writeExtractAudio(source: File, dest: File, durable: Boolean) {
+    private fun writeExtractAudio(source: File, dest: File, durable: Boolean, tags: M4aTags.Spec? = null) {
         Part(source).use { part ->
             val ex = part.ex
             val aIdx = firstTrack(ex, "audio/")
@@ -734,6 +734,9 @@ object StreamMuxer {
                 val done = muxer
                 muxer = null
                 done.close()
+                if (tags != null && !tags.isEmpty) {
+                    M4aTags.write(dest, tags)
+                }
             } catch (t: Throwable) {
                 closeQuietly(muxer, out)
                 throw t

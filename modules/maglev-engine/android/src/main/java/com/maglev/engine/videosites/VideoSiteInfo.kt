@@ -32,7 +32,7 @@ object VideoSiteInfo {
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>,
         /** "German" when the video has more than one sound track and this one is the track the rows use; else null. As the Download options "You'll get" line names it. */
         val soundName: String? = null,
-        /** The channel or uploader, written into an Opus or MP3 as its artist. Null when the site gave none. */
+        /** The channel or artist, written into saved audio files. Null when the site gave none. */
         val uploader: String? = null,
         /** Every sound-only file of the chosen track in a codec Maglev saves (the sound ladder's input). Empty on sites that only offer whole files. */
         val audioSources: List<AudioLadder.Source> = emptyList(),
@@ -40,6 +40,10 @@ object VideoSiteInfo {
         val photos: List<Photo> = emptyList(),
         /** Where each video of a post with photos is (Instagram carousels): with [photos], what "All" saves. Empty otherwise. */
         val videoItems: List<PostVideo> = emptyList(),
+        /** Album name when the site gave one (YouTube Music). Null when absent. */
+        val album: String? = null,
+        /** 1-based track number when the site gave one. Null when absent. */
+        val trackNumber: Int? = null,
     ) {
         /** A post with both photos and videos: the switch then also offers All, and starts on it. */
         val mixed: Boolean get() = photos.isNotEmpty() && videoItems.isNotEmpty()
@@ -508,13 +512,39 @@ object VideoSiteInfo {
             null
         }
         val chosenKey = chosenLead?.let { if (ranked) trackKey(it) else "default" }
+        val isYtm = str(r, "extractor_key").equals("YoutubeMusic", ignoreCase = true) ||
+            VideoHosts.isYouTubeMusic(str(r, "webpage_url"))
+        val title = ((if (isYtm) str(r, "track") else null) ?: str(r, "title") ?: "").trim()
+        val artist = artistOf(r, isYtm)
+        val thumb = (if (isYtm) VideoSites.squareThumbnail(r.optJSONArray("thumbnails")) else null)
+            ?: str(r, "thumbnail")?.ifEmpty { null }
+        val album = str(r, "album")?.trim()?.ifEmpty { null }
+        val trackNumber = num(r, "track_number")?.toInt()?.takeIf { it > 0 }
         return Info(
-            (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options, soundName,
-            str(r, "uploader")?.trim()?.ifEmpty { null },
+            title, id, str(r, "extractor_key") ?: "", thumb, duration, options, soundName,
+            artist,
             audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
             photosOf(r),
             videoItemsOf(r),
+            album,
+            trackNumber,
         )
+    }
+
+    private val TOPIC_SUFFIX = Regex("\\s+-\\s+Topic$", RegexOption.IGNORE_CASE)
+
+    /** Resolves artist: explicit `artist`, joined `artists` array, or `uploader` (with `" - Topic"` stripped on YouTube Music). */
+    private fun artistOf(r: JSONObject, isYtm: Boolean): String? {
+        str(r, "artist")?.trim()?.ifEmpty { null }?.let { return it }
+        val arr = r.optJSONArray("artists")
+        if (arr != null) {
+            val names = (0 until arr.length()).mapNotNull { i ->
+                if (arr.isNull(i)) null else arr.optString(i, "").trim().ifEmpty { null }
+            }
+            if (names.isNotEmpty()) return names.joinToString(", ")
+        }
+        val up = str(r, "uploader")?.trim()?.ifEmpty { null } ?: return null
+        return if (isYtm) up.replace(TOPIC_SUFFIX, "").trim().ifEmpty { up } else up
     }
 
     /**

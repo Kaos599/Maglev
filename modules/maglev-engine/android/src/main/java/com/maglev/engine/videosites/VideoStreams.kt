@@ -101,8 +101,8 @@ internal object AudioAdd {
         /** The size the download itself takes, for the space check; null when the site states none. */
         val needBytes: Long? get() = plan?.source?.estBytes ?: row?.estBytes
 
-        /** Opus and MP3 carry a title, an artist and a cover; M4A and an original file are saved as they come. */
-        val wantsCover: Boolean get() = plan?.save?.audioFormat != null || (plan == null && prefs.format == "mp3")
+        /** M4A, MP3 and Opus carry title, artist, album, track number and cover; Original keeps the site's file unchanged. */
+        val wantsCover: Boolean get() = plan?.save?.audioFormat != null || (plan == null && (prefs.format == "mp3" || prefs.format == "m4a" || (prefs.format == "best" && row?.ext == "m4a")))
     }
 
     /** Null when the read has nothing Maglev can save as Audio. */
@@ -117,32 +117,53 @@ internal object AudioAdd {
      * deletes the picture afterwards, whatever this returns. [extra] is merged into the add's options last (a batch's
      * `paused` and `origin`).
      */
-    fun add(info: VideoSiteInfo.Info, choice: Choice, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null, extra: Map<String, Any?> = emptyMap()): Map<String, Any?> {
+    fun add(
+        info: VideoSiteInfo.Info,
+        choice: Choice,
+        pageUrl: String,
+        folder: String?,
+        coverPath: String?,
+        batch: String? = null,
+        extra: Map<String, Any?> = emptyMap(),
+        trackNumber: Int? = null,
+        totalTracks: Int? = null,
+        albumFallback: String? = null,
+    ): Map<String, Any?> {
         val plan = choice.plan
         if (plan != null) {
-            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath, batch) + extra
+            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath, batch, trackNumber, totalTracks, albumFallback) + extra
             val source = plan.source
             return if (source.stream != null) VideoStreams.addStream(opts, source.part.url, null, true)
             else EngineHost.addDownload(source.part.url, opts)
         }
         val row = choice.row ?: return mapOf("ok" to false, "code" to "SITE_NO_FORMAT")
-        // No sound-only file to choose between: today's Audio only row. Only an MP3 setting changes it, into an MP3 that
-        // carries the video's title, its channel and its picture.
-        if (choice.prefs.format != "mp3") {
+        val targetFormat = when {
+            choice.prefs.format == "mp3" -> "mp3"
+            (choice.prefs.format == "m4a" || choice.prefs.format == "best") && row.ext == "m4a" -> "m4a"
+            else -> null
+        }
+        if (targetFormat == null) {
             return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder, extra, batch = batch)
             else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch) + extra)
         }
-        val base = LinkedHashMap(VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, "mp3"))
+        val base = LinkedHashMap(VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, targetFormat))
         // The converter implies the extraction, as the Download options screen sends it.
         base.remove("extractAudio")
-        base["name"] = VideoSiteInfo.fileName(info, row).substringBeforeLast('.') + ".mp3"
-        val mp3 = LinkedHashMap<String, Any?>(extra)
-        mp3["audioFormat"] = "mp3"
-        mp3["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
-        mp3["audioTitle"] = info.title
-        info.uploader?.takeIf { it.isNotEmpty() }?.let { mp3["audioArtist"] = it }
-        coverPath?.let { mp3["audioCoverPath"] = it }
-        return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true)
-        else EngineHost.addDownload(row.video.url, base + mp3)
+        base["name"] = VideoSiteInfo.fileName(info, row).substringBeforeLast('.') + "." + targetFormat
+        val tags = LinkedHashMap<String, Any?>(extra)
+        tags["audioFormat"] = targetFormat
+        if (targetFormat == "mp3") tags["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
+        if (info.title.isNotEmpty()) tags["audioTitle"] = info.title
+        info.uploader?.takeIf { it.isNotEmpty() }?.let { tags["audioArtist"] = it }
+        val album = info.album?.takeIf { it.isNotBlank() } ?: albumFallback?.takeIf { it.isNotBlank() }
+        if (album != null) tags["audioAlbum"] = album
+        val track = (trackNumber ?: info.trackNumber)?.takeIf { it > 0 }
+        if (track != null) {
+            tags["audioTrackNumber"] = track
+            totalTracks?.takeIf { it > 0 }?.let { tags["audioTotalTracks"] = it }
+        }
+        coverPath?.let { tags["audioCoverPath"] = it }
+        return if (row.stream != null) VideoStreams.addStream(base + tags, row.video.url, row.height, true)
+        else EngineHost.addDownload(row.video.url, base + tags)
     }
 }

@@ -848,8 +848,17 @@ export interface DownloadSnapshot {
   extractAudio?: boolean;
   /** A stream of one MPEG-TS track that the engine rewraps into the MP4 `<name>` once it is in. If that can't be done it finishes as a `.ts` instead, with no error. */
   remuxToMp4?: boolean;
-  /** Set when the download's sound is converted after downloading: `mp3` (made again, `kbps` 0 is variable bit rate) or `opus` (the Opus sound rewrapped as it is, `kbps` 0). */
-  audioConvert?: { format: 'mp3' | 'opus'; kbps: number; title: string; artist: string; coverPath: string } | null;
+  /** Set when the download's sound is converted or tagged after downloading: `mp3`, `opus`, or `m4a`. */
+  audioConvert?: {
+    format: 'm4a' | 'mp3' | 'opus';
+    kbps: number;
+    title: string;
+    artist: string;
+    album?: string;
+    trackNumber?: number;
+    totalTracks?: number;
+    coverPath: string;
+  } | null;
   /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Making MP3…" with no number); 1000 means the file is in place and the engine is taking it (show "Finishing"). */
   muxProgress?: number | null;
   /**
@@ -1107,17 +1116,20 @@ export interface DownloadOptions {
    */
   extractAudio?: boolean;
   /**
-   * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download: Android has no MP3
-   * encoder, so the core decodes the sound and encodes it with LAME. `'opus'` rewraps the site's Opus sound into an Ogg
-   * Opus file (give it a `.opus` name) with no re-encoding. Both imply `extractAudio`, so they are not allowed
-   * with `parts` (a `stream` is fine for MP3). `'m4a'` or absent keeps the site's sound as it is. MP3 takes longer and loses a little quality.
+   * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download. `'opus'`
+   * rewraps the site's Opus sound into an Ogg Opus file (`name` ends in `.opus`) with no re-encoding. `'m4a'` extracts
+   * and writes iTunes metadata tags into the M4A file when any tag (`audioTitle`, `audioArtist`, `audioAlbum`,
+   * `audioTrackNumber`, `audioCoverPath`) is present, or keeps the site's sound untouched otherwise.
    */
   audioFormat?: 'm4a' | 'mp3' | 'opus';
   /** For MP3: `0` / absent is Variable (about 190 kbps at most); 96, 128, 192, 256 and 320 are constant bitrates. Any other value is refused. */
   mp3Bitrate?: number;
-  /** Written into the MP3 or Opus file as its title and artist (the uploader), when not empty. */
+  /** Written into the M4A, MP3, or Opus file as its title, artist, album and track number, when not empty. */
   audioTitle?: string;
   audioArtist?: string;
+  audioAlbum?: string;
+  audioTrackNumber?: number;
+  audioTotalTracks?: number;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
   /** Override sort-by-type for this add. Absent follows settings unless folder is set. */
@@ -1773,7 +1785,7 @@ export interface VideoQueueRequest {
    * whatever `quality` says, and `'video'` is saved under its `title` (the name you typed and its place in the post).
    * Without `kind` an entry follows `quality` and the site's own title.
    */
-  entries: { id: string; title: string; url: string; kind?: 'photo' | 'video' }[];
+  entries: { id: string; title: string; url: string; kind?: 'photo' | 'video'; trackNumber?: number; totalTracks?: number }[];
 }
 
 export type LinkEntryKind = 'video' | 'torrent' | 'file' | 'stream' | 'link';
@@ -1819,6 +1831,8 @@ export interface VideoQueueEntry {
   url: string;
   /** In a queue of a post's photos and videos (All): what the entry is; in a link batch, the entry's kind. Absent in any other queue. */
   kind?: 'photo' | 'video' | null | LinkEntryKind;
+  trackNumber?: number;
+  totalTracks?: number;
   result: VideoQueueEntryResult;
   /** The read's error code, set with `failed`. */
   code?: string | null;

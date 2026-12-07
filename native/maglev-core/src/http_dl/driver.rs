@@ -131,6 +131,26 @@ fn convert_ext(format: Option<&str>) -> Option<&'static str> {
     }
 }
 
+fn has_audio_tags(opts: &DownloadOptions) -> bool {
+    opts.audio_title.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || opts.audio_artist.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || opts.audio_album.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || opts.audio_track_number.unwrap_or(0) > 0
+        || opts.audio_cover_path.as_deref().is_some_and(|s| !s.trim().is_empty())
+}
+
+/// Output format for post-download audio processing: `mp3` or `opus` always, and `m4a` when audio metadata tags
+/// must be written into the saved M4A file.
+fn tagged_format(opts: &DownloadOptions) -> Option<&'static str> {
+    convert_ext(opts.audio_format.as_deref()).or_else(|| {
+        if (opts.audio_format.as_deref() == Some("m4a") || opts.extract_audio) && has_audio_tags(opts) {
+            Some("m4a")
+        } else {
+            None
+        }
+    })
+}
+
 fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     let t = json.trim();
     if t.is_empty() || t == "null" {
@@ -153,7 +173,11 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
         ));
     }
     match o.audio_format.as_deref() {
-        None | Some("m4a") => {}
+        None | Some("m4a") => {
+            if o.audio_format.as_deref() == Some("m4a") && has_audio_tags(&o) {
+                o.extract_audio = true;
+            }
+        }
         Some("mp3") => {
             if !crate::mp3::kbps_allowed(o.mp3_bitrate.unwrap_or(0)) {
                 return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));

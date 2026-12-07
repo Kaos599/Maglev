@@ -108,17 +108,22 @@ object VideoHosts {
         return id?.takeIf { Regex("^[\\w-]{6,32}$").matches(it) }
     }
 
+    /** True for `music.youtube.com`. Mirrors `isYouTubeMusicUrl` in `utils/videoPlaylist.ts`. */
+    fun isYouTubeMusic(url: String?): Boolean = hostOf(url) == "music.youtube.com"
+
     /**
-     * A link to a whole YouTube playlist (`/playlist?list=…`, or `/watch?list=…` with no `v=`), not an automatic mix
-     * (`RD…`). Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
+     * A link to a whole YouTube playlist (`/playlist?list=…`, `/watch?list=…` with no `v=`, or YouTube Music
+     * `/browse/MP…` album / `/browse/VL…` playlist), not an automatic mix (`RD…`).
+     * Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
      */
     fun isYouTubePlaylist(url: String?): Boolean {
         val u = url?.trim() ?: return false
         val h = hostOf(u) ?: return false
         if (h != "youtube.com" && !h.endsWith(".youtube.com")) return false
         val path = pathOf(u)
-        val watchWithoutVideo = Regex("^/watch/?$").matches(path) && Regex("[?&]v=[^&#]").find(u) == null
-        if (!Regex("^/playlist/?$").matches(path) && !watchWithoutVideo) return false
+        if (h == "music.youtube.com" && Regex("^/browse/(?:MP|VL)[\\w-]+/?$", RegexOption.IGNORE_CASE).matches(path)) return true
+        val watchWithoutVideo = Regex("^/watch/?$", RegexOption.IGNORE_CASE).matches(path) && Regex("[?&]v=[^&#]").find(u) == null
+        if (!Regex("^/playlist/?$", RegexOption.IGNORE_CASE).matches(path) && !watchWithoutVideo) return false
         val list = Regex("[?&]list=([^&#]+)").find(u)?.groupValues?.get(1) ?: return false
         return list.isNotEmpty() && !list.startsWith("RD", ignoreCase = true)
     }

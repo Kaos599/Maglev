@@ -22,7 +22,7 @@ object AudioLadder {
     /** Sources that sound the same size and quality. [best] and [smallest] are set only on a ladder of two or more rungs. */
     data class Rung(val kbps: Int?, val lossless: Boolean, val sources: List<Source>, val best: Boolean, val smallest: Boolean)
 
-    /** What a pick writes: the extension, whether a playlist is copied into the file, and the engine's `audioFormat` (`opus` or `mp3`) and `mp3Bitrate` (0 is variable). */
+    /** What a pick writes: the extension, whether a playlist is copied into the file, and the engine's `audioFormat` (`m4a`, `opus`, `mp3`) and `mp3Bitrate` (0 is variable). */
     data class Save(val ext: String, val extractAudio: Boolean, val audioFormat: String?, val mp3Bitrate: Int?)
 
     /** What the background paths save for Audio: the picked source, the save, the format used, the file name and the card line. */
@@ -136,9 +136,10 @@ object AudioLadder {
         val format = resolvedFormat(source, pref)
         if (format == "mp3") return Save("mp3", false, "mp3", mp3Kbps(mp3))
         if (format == "opus" && source.codec == "opus") return Save("opus", false, "opus", null)
-        // A playlist is copied into an .m4a as it is; a plain file keeps its own extension unless M4A was asked for.
+        if (format == "m4a") return Save("m4a", source.stream != null, "m4a", null)
+        // Original keeps a plain file unchanged, or copies a playlist into an .m4a as it is.
         if (source.stream != null) return Save("m4a", true, null, null)
-        return Save(if (format == "m4a") "m4a" else source.ext, false, null, null)
+        return Save(source.ext, false, null, null)
     }
 
     private data class Est(val bytes: Long?, val exact: Boolean)
@@ -223,7 +224,17 @@ object AudioLadder {
      * true) and call `EngineHost.addDownload(plan.source.part.url, options + ("stream" to selection))`.
      * [VideoStreams.add] itself takes a row and does not carry these extra keys.
      */
-    fun addOptions(info: VideoSiteInfo.Info, plan: Plan, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null): Map<String, Any?> {
+    fun addOptions(
+        info: VideoSiteInfo.Info,
+        plan: Plan,
+        pageUrl: String,
+        folder: String?,
+        coverPath: String?,
+        batch: String? = null,
+        trackNumber: Int? = null,
+        totalTracks: Int? = null,
+        albumFallback: String? = null,
+    ): Map<String, Any?> {
         val opts = LinkedHashMap(VideoSiteInfo.addOptions(info, optionOf(plan.source, plan.save), pageUrl, folder, batch, resolvedFormat(plan.source, plan.format)))
         val convert = plan.save.audioFormat
         if (convert != null) {
@@ -231,6 +242,13 @@ object AudioLadder {
             if (convert == "mp3") opts["mp3Bitrate"] = plan.save.mp3Bitrate ?: 0
             if (info.title.isNotBlank()) opts["audioTitle"] = info.title
             info.uploader?.takeIf { it.isNotBlank() }?.let { opts["audioArtist"] = it }
+            val album = info.album?.takeIf { it.isNotBlank() } ?: albumFallback?.takeIf { it.isNotBlank() }
+            if (album != null) opts["audioAlbum"] = album
+            val track = (trackNumber ?: info.trackNumber)?.takeIf { it > 0 }
+            if (track != null) {
+                opts["audioTrackNumber"] = track
+                totalTracks?.takeIf { it > 0 }?.let { opts["audioTotalTracks"] = it }
+            }
             if (coverPath != null) opts["audioCoverPath"] = coverPath
         }
         return opts
