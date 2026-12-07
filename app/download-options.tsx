@@ -568,8 +568,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, pri
       const joined = partsOption(picked);
       // The file the engine writes: what the ladder's save says, or MP3 / the site's own extension when there is no ladder.
       const outExt = audioSave && activeMode === 'audio' ? audioSave.ext : activeMode === 'audio' && audioFormat === 'mp3' ? 'mp3' : picked.ext;
-      // An MP3, an Opus file or an M4A carries the video's title, its artist, its album and its thumbnail. The thumbnail
-      // is fetched to a cache file the engine copies when the download is added, so the file goes again right after.
+      // An MP3, an Opus file or an M4A carries the video's title, its artist, its album, track number and its thumbnail.
+      // The thumbnail is fetched to a cache file the engine copies when the download is added, so the file goes again right after.
       // Best quality converts too when the best file is Opus (the rewrap), so it is the save that says so, not the chip.
       // With no ladder, an Audio only row taken out of a video or a playlist ends as an M4A Maglev writes, so it is tagged.
       const rowM4a = !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');

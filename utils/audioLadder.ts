@@ -175,7 +175,7 @@ export function audioSaveOf(source: AudioSource, pref: AudioFormatPref, mp3: Mp3
   if (format === 'mp3') return { ext: 'mp3', extractAudio: false, audioFormat: 'mp3', mp3Bitrate: mp3Kbps(mp3) };
   if (format === 'opus' && source.codec === 'opus') return { ext: 'opus', extractAudio: false, audioFormat: 'opus', mp3Bitrate: null };
   // A playlist is copied into an .m4a as it is, so only the extension is known; a plain file keeps its own. An M4A
-  // carries the title, artist, album and cover as tags; Original stays exactly the site's file.
+  // carries the title, artist, album, track number and cover as tags; Original stays exactly the site's file.
   const tagged = format === 'm4a' ? 'm4a' : null;
   if (source.stream) return { ext: 'm4a', extractAudio: true, audioFormat: tagged, mp3Bitrate: null };
   return { ext: format === 'm4a' ? 'm4a' : source.ext, extractAudio: false, audioFormat: tagged, mp3Bitrate: null };

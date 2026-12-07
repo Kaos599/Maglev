@@ -122,7 +122,7 @@ impl Downloads {
             .update(id, |rec, _| {
                 let mut w = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
                 if let Some(c) = rec.audio_convert.as_ref() {
-                    w = with_extension(&w, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
+                    w = with_extension(&w, c.format.as_str());
                 }
                 (rec.name.is_empty()).then_some(w)
             })
@@ -151,7 +151,7 @@ impl Downloads {
             if rec.name.is_empty() {
                 let mut wanted = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
                 if let Some(c) = rec.audio_convert.as_ref() {
-                    wanted = with_extension(&wanted, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
+                    wanted = with_extension(&wanted, c.format.as_str());
                 }
                 let folder = PathBuf::from(&rec.folder);
                 let key = rec.folder.clone();

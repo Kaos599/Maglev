@@ -141,7 +141,7 @@ object AudioLadder {
         if (format == "mp3") return Save("mp3", false, "mp3", mp3Kbps(mp3))
         if (format == "opus" && source.codec == "opus") return Save("opus", false, "opus", null)
         // A playlist is copied into an .m4a as it is; a plain file keeps its own extension unless M4A was asked for. An M4A
-        // carries the title, artist, album and cover as tags; Original stays exactly the site's file.
+        // carries the title, artist, album, track number and cover as tags; Original stays exactly the site's file.
         val tagged = if (format == "m4a") "m4a" else null
         if (source.stream != null) return Save("m4a", true, tagged, null)
         return Save(if (format == "m4a") "m4a" else source.ext, false, tagged, null)
@@ -228,30 +228,49 @@ object AudioLadder {
      * true) and call `EngineHost.addDownload(plan.source.part.url, options + ("stream" to selection))`.
      * [VideoStreams.add] itself takes a row and does not carry these extra keys.
      */
-    fun addOptions(info: VideoSiteInfo.Info, plan: Plan, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null, noSite: Boolean = false): Map<String, Any?> {
+    fun addOptions(
+        info: VideoSiteInfo.Info,
+        plan: Plan,
+        pageUrl: String,
+        folder: String?,
+        coverPath: String?,
+        batch: String? = null,
+        noSite: Boolean = false,
+        trackNumber: Int? = null,
+        totalTracks: Int? = null,
+        albumFallback: String? = null,
+    ): Map<String, Any?> {
         val opts = LinkedHashMap(VideoSiteInfo.addOptions(info, optionOf(plan.source, plan.save), pageUrl, folder, batch, resolvedFormat(plan.source, plan.format), noSite = noSite))
         val convert = plan.save.audioFormat
         if (convert != null) {
             opts["audioFormat"] = convert
             if (convert == "mp3") opts["mp3Bitrate"] = plan.save.mp3Bitrate ?: 0
-            opts.putAll(tagOptions(info, coverPath))
+            opts.putAll(tagOptions(info, coverPath, trackNumber, totalTracks, albumFallback))
         }
         return opts
     }
 
     /**
      * The tags a sound file carries: `audioTitle` (the video's title), `audioArtist` ([VideoSiteInfo.Info.tagArtist]),
-     * `audioAlbum` and `audioTrack` (an M4A writes them; MP3 and Opus leave them out) and `audioCoverPath` when
-     * [coverPath] is given, and the lyrics hints: `lyricsCaptions` (the subtitle track to try), `lyricsTrack` and
-     * `lyricsArtist` (the read's own song name and song artist, never the uploader), `lyricsLead` (the lead performer,
-     * [VideoSiteInfo.leadArtistOf]) and `lyricsPrivate` (see
-     * [VideoSiteInfo.Info.lyricsPrivate]). Empty values are left out.
+     * `audioAlbum`, `audioTrack`, `audioTotalTracks` and `audioCoverPath` when [coverPath] is given, and the lyrics hints:
+     * `lyricsCaptions`, `lyricsTrack`, `lyricsArtist`, `lyricsLead`, `lyricsPrivate`. Empty values are left out.
      */
-    fun tagOptions(info: VideoSiteInfo.Info, coverPath: String?): Map<String, Any?> = buildMap {
+    fun tagOptions(
+        info: VideoSiteInfo.Info,
+        coverPath: String?,
+        trackNumber: Int? = null,
+        totalTracks: Int? = null,
+        albumFallback: String? = null,
+    ): Map<String, Any?> = buildMap {
         if (info.title.isNotBlank()) put("audioTitle", info.title)
         info.tagArtist?.takeIf { it.isNotBlank() }?.let { put("audioArtist", it) }
-        info.album?.takeIf { it.isNotBlank() }?.let { put("audioAlbum", it) }
-        info.trackNumber?.let { put("audioTrack", it) }
+        val album = info.album?.takeIf { it.isNotBlank() } ?: albumFallback?.takeIf { it.isNotBlank() }
+        if (album != null) put("audioAlbum", album)
+        val track = (trackNumber ?: info.trackNumber)?.takeIf { it > 0 }
+        if (track != null) {
+            put("audioTrack", track)
+            totalTracks?.takeIf { it > 0 }?.let { put("audioTotalTracks", it) }
+        }
         if (coverPath != null) put("audioCoverPath", coverPath)
         info.lyricsCaptions?.let { put("lyricsCaptions", it) }
         info.track?.takeIf { it.isNotBlank() }?.let { put("lyricsTrack", it) }

@@ -1,6 +1,7 @@
 {
   "comment": "Video and photo sites Maglev reads with yt-dlp (and, for a photo post, the site's own public data). TypeScript imports this file; plugins/withShareIntents.js copies it into the APK's assets at prebuild for Kotlin (videosites/VideoHosts.kt), so the two can't drift. A host matches itself and its subdomains, the longest name first. A link on a host whose path doesn't match `path` (a channel, a profile, a feed) is not a video page: it takes the server check like any other link. `path` is a regular expression on the path only (no query), written so JavaScript and Java read it the same way. `music` marks a music site: its card, Download options and Choose videos open on Audio, and the Add a link field says song. `list` is a path regular expression for its album and playlist pages, which open Choose videos.",
   "hosts": [
+    { "host": "music.youtube.com", "name": "YouTube Music", "path": "^/(?:watch/?$|playlist/?$|browse/(?:MP|VL)[\\w-]+/?$)" },
     { "host": "youtube.com", "name": "YouTube", "path": "^/(?:watch/?$|shorts/[\\w-]+|live/[\\w-]+|playlist/?$)" },
     { "host": "youtu.be", "name": "YouTube", "path": "^/[\\w-]{6,}" },
     { "host": "x.com", "name": "X", "path": "^/[^/]+/status/\\d+" },

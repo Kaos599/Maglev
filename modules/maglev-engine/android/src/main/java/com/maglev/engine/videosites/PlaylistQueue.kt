@@ -131,6 +131,8 @@ object PlaylistQueue {
             (e["kind"] as? String)?.takeIf { it == "photo" || it == "video" }?.let { entry.put("kind", it) }
             // The position in the playlist as the screen wrote it ("01"): the file is named "01 - Title". Digits only.
             (e["number"] as? String)?.takeIf { Regex("^[0-9]{1,6}$").matches(it) }?.let { entry.put("number", it) }
+            (e["trackNumber"] as? Number)?.toInt()?.takeIf { it > 0 }?.let { entry.put("trackNumber", it) }
+            (e["totalTracks"] as? Number)?.toInt()?.takeIf { it > 0 }?.let { entry.put("totalTracks", it) }
             arr.put(entry)
         }
         if (arr.length() == 0) return Json.failure("INVALID_ARGUMENT", "Pick at least one video.")
@@ -1165,7 +1167,14 @@ object PlaylistQueue {
                 // The hold is read from the copy loaded under the lock, so a Start all that landed meanwhile is seen.
                 val add = extra + holdOf(fresh)
                 if (audio != null) {
-                    AudioAdd.add(info, audio, url, folder, cover, tag, add, hidden)
+                    val trackNumber = e.optInt("trackNumber", 0).takeIf { it > 0 }
+                    val totalTracks = e.optInt("totalTracks", 0).takeIf { it > 0 }
+                    val albumFallback = if (VideoHosts.isYouTubeMusic(q.optString("pageUrl")) || VideoHosts.isYouTubeMusic(url)) {
+                        q.optString("title", "").removePrefix("Album - ").trim().ifEmpty { null }
+                    } else {
+                        null
+                    }
+                    AudioAdd.add(info, audio, url, folder, cover, tag, add, hidden, trackNumber, totalTracks, albumFallback)
                 } else {
                     val row = option!!
                     if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag, noSite = hidden) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named, noSite = hidden) + add)
@@ -1319,6 +1328,8 @@ object PlaylistQueue {
                 if (batch) {
                     row["kind"] = e.optString("kind").ifEmpty { "video" }
                     if (e.optBoolean("preexisting")) row["preexisting"] = true
+                    if (e.has("trackNumber")) row["trackNumber"] = e.optInt("trackNumber")
+                    if (e.has("totalTracks")) row["totalTracks"] = e.optInt("totalTracks")
                 }
                 row
             }),

@@ -10,9 +10,14 @@ export const PLAYLIST_QUALITIES: readonly PlaylistQuality[] = ['best', '720p', '
  * The Video quality setting (2160 down to 360, or `ask`) and the default type as the picker's starting chip. "Best" is
  * up to 1080p, so a higher setting starts there too; Audio as the default type starts on Audio.
  */
+export function isYouTubeMusicUrl(url: string): boolean {
+  const parsed = parseYouTubeUrl(url);
+  return parsed?.host === 'music.youtube.com';
+}
+
 export function defaultPlaylistQuality(setting: string | undefined, type?: string, url?: string): PlaylistQuality {
   // A music site's list is songs: it starts on Audio, also where the songs have pictures (YouTube Music).
-  if (type === 'audio' || (url !== undefined && isMusicLink(url))) return 'audio';
+  if (type === 'audio' || (url !== undefined && (isMusicLink(url) || isYouTubeMusicUrl(url)))) return 'audio';
   if (setting === 'ask' || setting === '720') return '720p';
   if (setting === '480' || setting === '360') return '480p';
   return 'best';
@@ -71,6 +76,7 @@ function usableListId(list: string | null): string | null {
 export function isYouTubePlaylistUrl(url: string): boolean {
   const parsed = parseYouTubeUrl(url);
   if (!parsed || parsed.host === 'youtu.be') return false;
+  if (parsed.host === 'music.youtube.com' && /^\/browse\/(?:MP|VL)[\w-]+\/?$/i.test(parsed.path)) return true;
   const playlistPage = /^\/playlist\/?$/i.test(parsed.path);
   const watchWithoutVideo = /^\/watch\/?$/i.test(parsed.path) && !parsed.params.get('v');
   if (!playlistPage && !watchWithoutVideo) return false;
@@ -88,7 +94,8 @@ export function extractYouTubePlaylistUrl(url: string): string | null {
   if (!parsed) return null;
   const listId = usableListId(parsed.params.get('list'));
   if (!listId) return null;
-  return `https://www.youtube.com/playlist?list=${encodeURIComponent(listId)}`;
+  const host = parsed.host === 'music.youtube.com' ? 'music.youtube.com' : 'www.youtube.com';
+  return `https://${host}/playlist?list=${encodeURIComponent(listId)}`;
 }
 
 /** A clean playlist summary and entry list from the `videoSitesResolvePlaylist` JSON. */

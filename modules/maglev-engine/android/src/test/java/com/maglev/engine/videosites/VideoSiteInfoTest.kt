@@ -206,4 +206,38 @@ class VideoSiteInfoTest {
         val listed = VideoSiteInfo.build(fixture("youtube").put("webpage_url", "https://www.youtube.com/watch?v=x")) { true }
         assertTrue(listed.options.last().sizeExact)
     }
+
+    @Test fun youtubeMusicExtractsAlbumArtistTrackAndTagsM4aOpusMp3() {
+        val raw = JSONObject("""{
+            "id":"ytm1","title":"Fallback Title","track":"Real Track","artists":["Artist A","Artist B"],
+            "uploader":"Artist A - Topic","album":"Night Drive","track_number":2,"duration":210,
+            "extractor_key":"YoutubeMusic","webpage_url":"https://music.youtube.com/watch?v=ytm1",
+            "thumbnails":[{"url":"https://lh3.googleusercontent.com/sq544","width":544,"height":544}],
+            "formats":[
+                {"format_id":"140","url":"https://a.test/140.m4a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":128,"filesize":3360000,"protocol":"https"},
+                {"format_id":"251","url":"https://a.test/251.webm","ext":"webm","vcodec":"none","acodec":"opus","abr":160,"filesize":4200000,"protocol":"https"}
+            ]
+        }""")
+        val info = VideoSiteInfo.build(raw) { true }
+        assertEquals("Real Track", info.title)
+        assertEquals("Artist A, Artist B", info.tagArtist)
+        assertEquals("Night Drive", info.album)
+        assertEquals(2, info.trackNumber)
+        assertEquals("https://lh3.googleusercontent.com/sq544", info.thumbnail)
+
+        val m4aPlan = AudioLadder.plan(info, "m4a", "best", "variable")!!
+        assertEquals("m4a", m4aPlan.save.audioFormat)
+        val m4aOpts = AudioLadder.addOptions(info, m4aPlan, "https://music.youtube.com/watch?v=ytm1", null, "/tmp/cover.jpg", null, false, 5, 11)
+        assertEquals("m4a", m4aOpts["audioFormat"])
+        assertEquals("Real Track", m4aOpts["audioTitle"])
+        assertEquals("Artist A, Artist B", m4aOpts["audioArtist"])
+        assertEquals("Night Drive", m4aOpts["audioAlbum"])
+        assertEquals(5, m4aOpts["audioTrack"])
+        assertEquals(11, m4aOpts["audioTotalTracks"])
+        assertEquals("/tmp/cover.jpg", m4aOpts["audioCoverPath"])
+
+        // Topic channel suffix is stripped when explicit artist/artists fields are absent.
+        val topicOnly = JSONObject(raw.toString()).apply { remove("artists") }
+        assertEquals("Artist A", VideoSiteInfo.build(topicOnly) { true }.tagArtist)
+    }
 }

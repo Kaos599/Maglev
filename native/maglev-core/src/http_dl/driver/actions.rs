@@ -131,13 +131,14 @@ impl Downloads {
                 file_key: opts.file_key.clone(),
                 audio_convert: convert_ext.map(|ext| AudioConvert {
                     format: ext.to_string(),
-                    // Opus keeps the site's packets, so there is no bit rate to record.
+                    // Opus and M4A keep the site's sound, so there is no bit rate to record.
                     kbps: if ext == "mp3" { opts.mp3_bitrate.unwrap_or(0) } else { 0 },
                     title: clip_text(opts.audio_title.as_deref(), 200),
                     artist: clip_text(opts.audio_artist.as_deref(), 200),
                     cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
                     album: clip_text(opts.audio_album.as_deref(), 200),
                     track: opts.audio_track.unwrap_or(0).min(u16::MAX as u32),
+                    total_tracks: if opts.audio_track.unwrap_or(0) > 0 { opts.audio_total_tracks.unwrap_or(0).min(u16::MAX as u32) } else { 0 },
                     as_is: opts.audio_as_is,
                 }),
                 timing: Timing::new(),

@@ -18,6 +18,7 @@ internal data class AudioConvert(
     val coverPath: String,
     val album: String = "",
     val track: Int = 0,
+    val totalTracks: Int = 0,
     val asIs: Boolean = false,
 ) {
     companion object {
@@ -34,6 +35,7 @@ internal data class AudioConvert(
                 coverPath = m["cover_path"] as? String ?: "",
                 album = m["album"] as? String ?: "",
                 track = (m["track"] as? Number)?.toInt() ?: 0,
+                totalTracks = (m["total_tracks"] as? Number)?.toInt() ?: 0,
                 asIs = m["as_is"] == true,
             )
         }

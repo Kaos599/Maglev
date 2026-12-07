@@ -298,11 +298,11 @@ class MuxJobsTest {
 
     private val m4a = AudioConvert("m4a", 0, "Song", "Band", "", asIs = true)
 
-    @Test fun anM4aRecordReadsItsAlbumTrackAndAsIsAndAnOlderRecordReadsThemEmpty() {
-        val c = AudioConvert.from(mapOf("format" to "m4a", "title" to "Song", "album" to "Album", "track" to 3, "as_is" to true))!!
-        assertEquals(Triple("Album", 3, true), Triple(c.album, c.track, c.asIs))
+    @Test fun anM4aRecordReadsItsAlbumTrackTotalTracksAndAsIsAndAnOlderRecordReadsThemEmpty() {
+        val c = AudioConvert.from(mapOf("format" to "m4a", "title" to "Song", "album" to "Album", "track" to 3, "total_tracks" to 9, "as_is" to true))!!
+        assertEquals(listOf("Album", 3, 9, true), listOf(c.album, c.track, c.totalTracks, c.asIs))
         val old = AudioConvert.from(mapOf("format" to "m4a", "title" to "Song"))!!
-        assertEquals(Triple("", 0, false), Triple(old.album, old.track, old.asIs))
+        assertEquals(listOf("", 0, 0, false), listOf(old.album, old.track, old.totalTracks, old.asIs))
     }
 
     @Test fun aPartMovedIntoPlaceIsMovedBackWhenRustCannotBeTold() {

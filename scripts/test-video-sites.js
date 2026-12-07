@@ -485,7 +485,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /keepsPhotos\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && keepsPhotos\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
     check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
     check('kotlin: a video with a length is never a photo, even when its formats did not come', /fun imagesOf[\s\S]{0,900}optDouble\("duration", 0\.0\) > 0\) return/.test(vs));
-    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,300}trim\(raw, position[,)]/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null[,)]/.test(vs));
+    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,300}trim\(raw, position, cookies, read\.url\)/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null, cookies: MutableMap<String, String>\? = null, readUrl: String\? = null\)/.test(vs));
     const pq = read(`${KT}videosites/PlaylistQueue.kt`);
     check('kotlin queue: photo entries read the post without the place, then add the photo at the entry\'s place as a plain file', pq.includes('"photo")') && /isPhoto\(q, e\)\) VideoHosts\.postLink\(url\)/.test(pq) && /fun isPhoto\(q: JSONObject, e: JSONObject\): Boolean = q\.optString\("quality"\) == "photo" \|\| e\.optString\("kind"\) == "photo"/.test(pq) && /\(e\["kind"\] as\? String\)\?\.takeIf \{ it == "photo" \|\| it == "video" \}\?\.let \{ entry\.put\("kind", it\) \}/.test(pq) && /fun addPhoto[\s\S]{0,600}photoPosition\(url\) \?: 1[\s\S]{0,300}it\.position == position/.test(pq) && /synchronized\(VideoWork\.lock\)[\s\S]{0,200}"running"\) return[\s\S]{0,200}EngineHost\.addDownload\(photo\.url/.test(pq));
     check('kotlin queue: a restored queue is saved paused, its adds read the flag under the lock, and Start all clears it then resumes the added downloads', /spec\["paused"\] == true\) q\.put\("paused", true\)/.test(pq) && /private fun holdOf\(q: JSONObject\)[^\n]*optBoolean\("paused", false\)/.test(pq) && /holdOf\(fresh\)/.test(pq) && /fun startAll[\s\S]{0,500}q\.remove\("paused"\)[\s\S]{0,400}EngineHost\.resumeDownload\(d\)/.test(pq) && /videoQueueStartAll[\s\S]{0,200}PlaylistQueue\.startAll/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
@@ -535,7 +535,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const wrong = table.filter(([u, video, music, songs, playlist]) =>
         V.isVideoLink(u) !== video || V.isMusicLink(u) !== music || V.isSongListUrl(u) !== songs || PLs.isPlaylistUrl(u) !== playlist);
       check('music links: SoundCloud tracks, sets and private links, YouTube Music songs, albums and curated lists read as they should; a profile tab is not a track', wrong.length === 0, wrong.map((r) => r[0]));
-      check('a curated YouTube Music list is a playlist, an automatic mix is not', PLs.extractYouTubePlaylistUrl('https://music.youtube.com/watch?v=x&list=RDCLAK5uy_kAbC123') === 'https://www.youtube.com/playlist?list=RDCLAK5uy_kAbC123' && PLs.extractYouTubePlaylistUrl('https://www.youtube.com/watch?v=x&list=RDabc') === null);
+      check('a curated YouTube Music list is a playlist, an automatic mix is not', PLs.extractYouTubePlaylistUrl('https://music.youtube.com/watch?v=x&list=RDCLAK5uy_kAbC123') === 'https://music.youtube.com/playlist?list=RDCLAK5uy_kAbC123' && PLs.extractYouTubePlaylistUrl('https://www.youtube.com/watch?v=x&list=RDabc') === null);
     }
     check('jiosaavn: a song, another host and a YouTube watch link are not', !PLs.isPlaylistUrl('https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk') && !PLs.isPlaylistUrl('https://evil.test/album/a/b') && !PLs.isPlaylistUrl('https://www.youtube.com/watch?v=abc&list=PL1') && PLs.isPlaylistUrl('https://www.youtube.com/playlist?list=PL1'));
     check('jiosaavn: a list starts on Audio whatever the Video setting', PLs.defaultPlaylistQuality('1080', 'video', lists[0]) === 'audio' && PLs.defaultPlaylistQuality('1080', 'video', 'https://www.youtube.com/playlist?list=PL1') === 'best');
@@ -660,7 +660,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('tiktok: every add and every new link gets the cookies the read set for that link, before Rust sees the options',
     /ReadCookies\.addTo\(opts, url\)\s*\n\s*val res = call \{ NativeCore\.nativeAddDownload\(url, Json\.toJson\(opts\)\)/.test(addBody)
     && /ReadCookies\.addTo\(opts, url\)\s*\n\s*return call \{ NativeCore\.nativeRefreshDownloadUrl\(id, url, Json\.toJson\(opts\)\)/.test(refreshBody));
-  check('tiktok: the read notes each kept format\'s cookies by its link; the answer never carries them', /trim\(raw, position, cookies\)/.test(kt) && /val keepsCookies = ReadCookies\.noteRead\(cookies\)/.test(kt) && /!keepsCookies\) store\(context, read\.url, text\)/.test(kt)
+  check('tiktok: the read notes each kept format\'s cookies by its link; the answer never carries them', /trim\(raw, position, cookies/.test(kt) && /val keepsCookies = ReadCookies\.noteRead\(cookies\)/.test(kt) && /!keepsCookies\) store\(context, read\.url, text\)/.test(kt)
     && !/"cookies"/.test(kt.slice(kt.indexOf('private val FORMAT_KEYS'), kt.indexOf('fun requestedVideoMissing'))));
   check('tiktok: the cookies stay in memory (no file, no preferences) and go to Rust as per-host Cookies',
     !/File\(|openFileOutput|SharedPreferences|getSharedPreferences/.test(readCookies) && readCookies.includes('headers["Cookies"] = merged'));
@@ -804,7 +804,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const addScreen = read('app/add-download.tsx');
   const optsScreen = read('app/download-options.tsx');
   check('screens: both start a playlist row through startVideoSiteStream', addScreen.includes('startVideoSiteStream(') && optsScreen.includes('startVideoSiteStream('));
-  check('screens: a playlist row has the same M4A/MP3 choice as a file row, and its MP3 options reach the stream start', !/asMp3 = [^;]*picked\.stream/.test(optsScreen) && !optsScreen.includes('streamRow') && /startVideoSiteStream\([^)]*withMp3/.test(optsScreen));
+  check('screens: a playlist row has the same M4A/MP3 choice as a file row, and its audio options reach the stream start', !/asMp3 = [^;]*picked\.stream/.test(optsScreen) && !optsScreen.includes('streamRow') && /startVideoSiteStream\([^)]*withMp3/.test(optsScreen));
   check('kotlin: a sound row from a playlist asks the engine to extract the audio', read(`${'modules/maglev-engine/android/src/main/java/com/maglev/engine/'}videosites/VideoStreams.kt`).includes('"extractAudio" to true'));
   check('screens: stream-only reads on an unlisted page keep their own message instead of ending as a page link', /PAGE_READ_KEEPS[^;]*SITE_STREAM_ONLY/.test(addScreen));
   const ktDir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
@@ -1042,6 +1042,63 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const opusRow = (muxProgress) => ({ ...mp3Row(muxProgress), name: 'S.opus', audioConvert: { format: 'opus', kbps: 0, title: '', artist: '', coverPath: '' } });
   const opusLead = (p) => DCP.downloadStatus(opusRow(p), null, undefined, {}).lead;
   check('opus row: says Making the Opus file, never Making MP3, through the copy and until the file is in place', opusLead(null) === 'Making the Opus file…' && opusLead(500) === 'Making the Opus file…' && opusLead(990) === 'Making the Opus file…' && opusLead(1000) === 'Finishing' && DCP.audioConvertFraction(opusRow(950)) === 0.95);
+  const m4aRow = (muxProgress) => ({ ...mp3Row(muxProgress), name: 'S.m4a', audioConvert: { format: 'm4a', kbps: 0, title: 'S', artist: 'A', album: 'Al', track: 1, totalTracks: 5, coverPath: '' } });
+  const m4aLead = (p) => DCP.downloadStatus(m4aRow(p), null, undefined, {}).lead;
+  check('m4a row: says Finishing while tags are written', m4aLead(null) === 'Finishing' && m4aLead(500) === 'Finishing' && m4aLead(1000) === 'Finishing' && DCP.audioConvertFraction(m4aRow(500)) === null);
+
+  // YouTube Music: treated as its own source, preserves playlists/albums, extracts track/artist/album/square cover.
+  const VP = await import('../utils/videoPlaylist.ts');
+  check('youtube music host and playlist/album detection',
+    V.videoSiteHost('https://music.youtube.com/watch?v=abc') === 'music.youtube.com' &&
+    V.videoSiteName('https://music.youtube.com/watch?v=abc') === 'YouTube Music' &&
+    V.isVideoLink('https://music.youtube.com/watch?v=abc') &&
+    V.isVideoPageUrl('https://music.youtube.com/watch?v=abc') &&
+    !V.isVideoPageUrl('https://music.youtube.com/browse/MPREb_abc123') &&
+    VP.isYouTubeMusicUrl('https://music.youtube.com/watch?v=abc') &&
+    !VP.isYouTubeMusicUrl('https://www.youtube.com/watch?v=abc') &&
+    VP.isYouTubePlaylistUrl('https://music.youtube.com/browse/MPREb_abc123') &&
+    VP.isYouTubePlaylistUrl('https://music.youtube.com/browse/VLPLxyz') &&
+    VP.extractYouTubePlaylistUrl('https://music.youtube.com/watch?v=abc&list=OLAK5uy_123') === 'https://music.youtube.com/playlist?list=OLAK5uy_123' &&
+    VP.defaultPlaylistQuality('1080p', 'video', 'https://music.youtube.com/browse/MPREb_abc123') === 'audio');
+  const ytmInfo = V.buildVideoSiteInfo({
+    id: 'ytm1',
+    title: 'Song (Official Audio)',
+    track: 'Song',
+    artists: ['First Artist', 'Second Artist'],
+    uploader: 'First Artist - Topic',
+    album: 'Night Album',
+    track_number: 3,
+    duration: 200,
+    extractor_key: 'YoutubeMusic',
+    webpage_url: 'https://music.youtube.com/watch?v=ytm1',
+    thumbnail: 'https://i.ytimg.com/vi/ytm1/maxresdefault.jpg',
+    thumbnails: [
+      { url: 'https://i.ytimg.com/vi/ytm1/hqdefault.jpg', width: 480, height: 360 },
+      { url: 'https://lh3.googleusercontent.com/art120', width: 120, height: 120 },
+      { url: 'https://lh3.googleusercontent.com/art544', width: 544, height: 544 },
+    ],
+    formats: [
+      { format_id: '140', url: 'https://a.test/140.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, filesize: 3200000, protocol: 'https' },
+      { format_id: '251', url: 'https://a.test/251.webm', ext: 'webm', vcodec: 'none', acodec: 'opus', abr: 160, filesize: 4000000, protocol: 'https' },
+    ],
+  });
+  check('youtube music info extracts track, artist, album, trackNumber and square thumbnail',
+    ytmInfo.title === 'Song' &&
+    ytmInfo.artist === 'First Artist, Second Artist' &&
+    ytmInfo.uploader === 'First Artist' &&
+    ytmInfo.album === 'Night Album' &&
+    ytmInfo.trackNumber === 3 &&
+    ytmInfo.thumbnail === 'https://lh3.googleusercontent.com/art544' &&
+    V.suggestedBaseName(ytmInfo, ytmInfo.options[0]) === 'Song');
+  const ytmTopicOnly = V.buildVideoSiteInfo({
+    id: 'ytm2',
+    title: 'Solo',
+    uploader: 'Solo Artist - Topic',
+    extractor_key: 'YoutubeMusic',
+    webpage_url: 'https://music.youtube.com/watch?v=ytm2',
+    formats: [{ format_id: '140', url: 'https://a.test/140.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, protocol: 'https' }],
+  });
+  check('youtube music strips - Topic suffix when explicit artist fields are absent', ytmTopicOnly.uploader === 'Solo Artist');
   check('opus route: the copy out of app storage reports its share (the MP3 route\'s own copy), after a rewrap that stops at the decode cap', /Mp3Route\.copyDurably\(work, tmp, isCancelled, onProgress\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/OpusRoute.kt')) && /PERMILLE_CAP = Mp3Converter\.DECODE_PERMILLE_CAP/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/OpusRoute.kt')));
   const convKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Converter.kt');
   const routeKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Route.kt');

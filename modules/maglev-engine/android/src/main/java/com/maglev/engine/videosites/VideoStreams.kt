@@ -101,7 +101,7 @@ internal object AudioAdd {
         /** The size the download itself takes, for the space check; null when the site states none. */
         val needBytes: Long? get() = plan?.source?.estBytes ?: row?.estBytes
 
-        /** Opus, MP3 and M4A carry a title, an artist and a cover; an original file is saved exactly as it comes. */
+        /** Opus, MP3 and M4A carry title, artist, album, track number and cover; Original keeps the site's file unchanged. */
         val wantsCover: Boolean get() = plan?.save?.audioFormat != null || (plan == null && (prefs.format == "mp3" || (row != null && AudioAdd.tagsM4a(row))))
     }
 
@@ -123,10 +123,22 @@ internal object AudioAdd {
      * deletes the picture afterwards, whatever this returns. [extra] is merged into the add's options last (a batch's
      * `paused` and `origin`).
      */
-    fun add(info: VideoSiteInfo.Info, choice: Choice, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null, extra: Map<String, Any?> = emptyMap(), noSite: Boolean = false): Map<String, Any?> {
+    fun add(
+        info: VideoSiteInfo.Info,
+        choice: Choice,
+        pageUrl: String,
+        folder: String?,
+        coverPath: String?,
+        batch: String? = null,
+        extra: Map<String, Any?> = emptyMap(),
+        noSite: Boolean = false,
+        trackNumber: Int? = null,
+        totalTracks: Int? = null,
+        albumFallback: String? = null,
+    ): Map<String, Any?> {
         val plan = choice.plan
         if (plan != null) {
-            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath, batch, noSite) + extra
+            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath, batch, noSite, trackNumber, totalTracks, albumFallback) + extra
             val source = plan.source
             return if (source.stream != null) VideoStreams.addStream(opts, source.part.url, null, true)
             else EngineHost.addDownload(source.part.url, opts)
@@ -135,7 +147,7 @@ internal object AudioAdd {
         // No sound-only file to choose between: today's Audio only row. An M4A it ends as carries the video's title, its
         // channel and its picture as tags; an MP3 setting makes it an MP3 that carries them.
         if (choice.prefs.format != "mp3") {
-            val tags: Map<String, Any?> = if (tagsM4a(row)) AudioLadder.tagOptions(info, coverPath) + ("audioFormat" to "m4a") else emptyMap()
+            val tags: Map<String, Any?> = if (tagsM4a(row)) AudioLadder.tagOptions(info, coverPath, trackNumber, totalTracks, albumFallback) + ("audioFormat" to "m4a") else emptyMap()
             return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder, tags + extra, batch = batch, noSite = noSite)
             else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, noSite = noSite) + tags + extra)
         }
@@ -146,7 +158,7 @@ internal object AudioAdd {
         val mp3 = LinkedHashMap<String, Any?>(extra)
         mp3["audioFormat"] = "mp3"
         mp3["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
-        mp3.putAll(AudioLadder.tagOptions(info, coverPath))
+        mp3.putAll(AudioLadder.tagOptions(info, coverPath, trackNumber, totalTracks, albumFallback))
         return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true)
         else EngineHost.addDownload(row.video.url, base + mp3)
     }
