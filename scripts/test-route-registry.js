@@ -4,7 +4,7 @@
 // Run: node scripts/test-route-registry.js
 const fs = require('fs');
 const path = require('path');
-const { collectRoutes, render, OUT } = require('./gen-route-registry.js');
+const { collectRoutes, render, renderKotlin, OUT, KOTLIN_OUT } = require('./gen-route-registry.js');
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -19,6 +19,7 @@ function check(name, cond, detail = '') {
   const expected = collectRoutes();
   const committed = fs.readFileSync(OUT, 'utf8');
   check('generated registry is up to date', committed === render(expected), 'run node scripts/gen-route-registry.js');
+  check('generated Kotlin registry is up to date', fs.readFileSync(KOTLIN_OUT, 'utf8') === renderKotlin(expected), 'run node scripts/gen-route-registry.js');
 
   const { ROUTE_DESTINATIONS } = await import(OUT);
   check('registry loads', Array.isArray(ROUTE_DESTINATIONS) && ROUTE_DESTINATIONS.length > 0);
@@ -32,6 +33,17 @@ function check(name, cond, detail = '') {
 
   for (const r of ROUTE_DESTINATIONS) check(`exists: ${r.file}`, fs.existsSync(path.join(__dirname, '..', r.file)));
   check('dynamic params are named', ROUTE_DESTINATIONS.filter((r) => r.id.includes('[')).every((r) => r.params.length > 0));
+
+  // The matcher (mirrored in Kotlin RouteMatcher.kt) resolves a path to one screen.
+  const nav = await import(path.join(__dirname, '..', 'modules/maglev-engine/src/platform/nav.ts'));
+  check('root matches Transfers', nav.matchRoute('/')?.destination.id === '/');
+  check('exact path', nav.matchRoute('/settings/about')?.destination.id === '/settings/about');
+  const torrent = nav.matchRoute('/torrent/abc123');
+  check('dynamic segment captured', torrent?.destination.id === '/torrent/[id]' && torrent?.params.id === 'abc123');
+  check('query and fragment ignored', nav.matchRoute('/download/xyz?x=1#top')?.params.id === 'xyz');
+  check('trailing slash ignored', nav.matchRoute('/settings/about/')?.destination.id === '/settings/about');
+  check('unknown path is null', nav.matchRoute('/no/such/screen') === null);
+  check('wrong arity is null', nav.matchRoute('/torrent') === null);
 
   if (failed) {
     console.error(`\nroute registry: ${failed} failed`);

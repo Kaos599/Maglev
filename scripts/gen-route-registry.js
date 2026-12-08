@@ -17,6 +17,10 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const APP = path.join(ROOT, 'app');
 const OUT = path.join(ROOT, 'modules/maglev-engine/src/platform/routeRegistry.generated.ts');
+const KOTLIN_OUT = path.join(
+  ROOT,
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/RouteRegistry.kt',
+);
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -79,10 +83,37 @@ ${rows}
 `;
 }
 
+function renderKotlin(routes) {
+  const rows = routes
+    .map((r) => {
+      const params = r.params.length ? `listOf(${r.params.map((p) => JSON.stringify(p)).join(', ')})` : 'emptyList()';
+      return `        Destination(${JSON.stringify(r.id)}, ${JSON.stringify(r.file)}, ${params}, ${JSON.stringify(r.kind)}),`;
+    })
+    .join('\n');
+  return `// generated — run node scripts/gen-route-registry.js
+package com.maglev.engine.platform.navigation
+
+/** One expo-router file route and the destination the navigation host gives it. */
+internal data class Destination(
+    val id: String,
+    val file: String,
+    val params: List<String>,
+    val kind: String,
+)
+
+internal val DESTINATIONS: List<Destination> = listOf(
+${rows}
+)
+`;
+}
+
 if (require.main === module) {
   const routes = collectRoutes();
   fs.writeFileSync(OUT, render(routes));
-  console.log(`route registry: ${routes.length} destinations written to ${path.relative(ROOT, OUT)}`);
+  fs.writeFileSync(KOTLIN_OUT, renderKotlin(routes));
+  console.log(
+    `route registry: ${routes.length} destinations written to ${path.relative(ROOT, OUT)} and ${path.relative(ROOT, KOTLIN_OUT)}`,
+  );
 }
 
-module.exports = { collectRoutes, render, OUT };
+module.exports = { collectRoutes, render, renderKotlin, OUT, KOTLIN_OUT };

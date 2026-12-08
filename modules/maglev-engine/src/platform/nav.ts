@@ -39,3 +39,30 @@ export function resolveHref(href: Href): { id: string; params: Record<string, st
   }
   return { id, params };
 }
+
+/**
+ * The screen a path lands on, with the values its [name] segments captured. Query and fragment
+ * are ignored, and a trailing slash does not matter. Returns null when no screen matches.
+ * The Kotlin side (RouteMatcher.kt) follows the same rule.
+ */
+export function matchRoute(path: string): { destination: RouteDestination; params: Record<string, string> } | null {
+  const clean = path.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+  const parts = clean === '/' ? [] : clean.replace(/^\/+|\/+$/g, '').split('/');
+  for (const destination of ROUTE_DESTINATIONS) {
+    if (destination.kind !== 'screen') continue;
+    const pattern = destination.id === '/' ? [] : destination.id.replace(/^\/+|\/+$/g, '').split('/');
+    if (pattern.length !== parts.length) continue;
+    const params: Record<string, string> = {};
+    let ok = true;
+    for (let i = 0; i < pattern.length; i++) {
+      const segment = pattern[i];
+      if (segment.startsWith('[') && segment.endsWith(']')) params[segment.slice(1, -1)] = parts[i];
+      else if (segment !== parts[i]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return { destination, params };
+  }
+  return null;
+}
