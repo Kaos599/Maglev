@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.activity.result.contract.ActivityResultContracts
 import expo.modules.kotlin.Promise
 import java.io.File
 
@@ -41,7 +40,7 @@ internal object DocumentPicker {
             return
         }
         val mimeTypes = types.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("*/*") }
-        val intent = intentFor(activity, mimeTypes, multiple)
+        val intent = intentFor(mimeTypes, multiple)
         pending = promise
         pendingMultiple = multiple
         pendingCopy = copyToCacheDirectory
@@ -54,11 +53,16 @@ internal object DocumentPicker {
     }
 
     /** Builds the system picker intent with the contracts expo used for the same choices. */
-    private fun intentFor(activity: Activity, mimeTypes: List<String>, multiple: Boolean): Intent {
+    private fun intentFor(mimeTypes: List<String>, multiple: Boolean): Intent {
         if (!multiple && mimeTypes.size == 1) {
-            return ActivityResultContracts.GetContent().createIntent(activity, mimeTypes.first())
+            return Intent(Intent.ACTION_GET_CONTENT)
+                .setType(mimeTypes.first())
+                .addCategory(Intent.CATEGORY_OPENABLE)
         }
-        val intent = ActivityResultContracts.OpenDocument().createIntent(activity, mimeTypes.toTypedArray())
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+            .addCategory(Intent.CATEGORY_OPENABLE)
         if (multiple) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         return intent
     }

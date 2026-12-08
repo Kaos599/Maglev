@@ -12,9 +12,12 @@ import expo.modules.kotlin.modules.ModuleDefinitionBuilder
  * request id, so the facade can keep two requests apart.
  */
 @Suppress("UNUSED_PARAMETER")
-internal fun ModuleDefinitionBuilder.streamingFetchFunctions(context: () -> Context?) {
+internal fun ModuleDefinitionBuilder.streamingFetchFunctions(
+    context: () -> Context?,
+    emit: (String, Map<String, Any?>) -> Unit,
+) {
     AsyncFunction("streamFetchStart") { id: String, url: String, method: String, headers: Map<String, String>, body: String? ->
-        StreamingFetch.start(id, url, method, headers, body) { name, payload -> sendEvent(name, payload) }
+        StreamingFetch.start(id, url, method, headers, body, emit)
         true
     }
 

@@ -81,7 +81,7 @@ internal object Sqlite {
             bind(query, params)
             SQLiteCursor(driver, table, query)
         }
-        return db.rawQueryWithFactory(factory, sql, null, null).use { cursor ->
+        return db.rawQueryWithFactory(factory, sql, emptyArray<String>(), "").use { cursor ->
             val names = cursor.columnNames
             val rows = ArrayList<Map<String, Any?>>(cursor.count)
             while (cursor.moveToNext()) {

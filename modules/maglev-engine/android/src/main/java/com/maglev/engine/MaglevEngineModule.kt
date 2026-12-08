@@ -301,7 +301,7 @@ class MaglevEngineModule : Module() {
         documentPickerFunctions({ context }) { appContext.currentActivity }
         fileSystemFunctions({ context })
         webBrowserFunctions({ context }) { appContext.currentActivity }
-        streamingFetchFunctions({ context })
+        streamingFetchFunctions({ context }) { name, payload -> sendEvent(name, payload) }
         kvStoreFunctions({ context })
         sqliteFunctions({ context })
     }
