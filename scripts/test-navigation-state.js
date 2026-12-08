@@ -41,6 +41,8 @@ function check(name, cond, detail = '') {
   check('segments splits the pathname', nav.segments(withParam).join() === 'torrent,abc');
   check('local params are the top entry params', nav.localParams(withParam).id === 'abc');
   check('setParams changes the top only', nav.localParams(nav.setParams(withParam, { x: '1' })).x === '1');
+  check('screenFor loads the top destination', nav.screenFor(withParam, { 'torrent/[id]': () => 'Screen' }) === 'Screen');
+  check('screenFor is undefined when unmapped', nav.screenFor(withParam, {}) === undefined);
 
   if (failed) {
     console.error(`\nnavigation state: ${failed} failed`);

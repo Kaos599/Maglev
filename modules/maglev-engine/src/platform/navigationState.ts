@@ -115,3 +115,14 @@ export function setParams(state: NavigationState, params: Record<string, string>
     stack: [...state.stack.slice(0, -1), { ...entry, params: { ...entry.params, ...params } }],
   };
 }
+
+/** The destination id of the screen on top. */
+export function destinationId(state: NavigationState): string {
+  return top(state).destination;
+}
+
+/** The component for the top screen, from a loader map such as SCREEN_LOADERS. Undefined when unmapped. */
+export function screenFor<T>(state: NavigationState, loaders: Record<string, () => T>): T | undefined {
+  const loader = loaders[destinationId(state)];
+  return loader ? loader() : undefined;
+}

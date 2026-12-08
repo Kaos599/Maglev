@@ -5,8 +5,10 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { Text, View } from 'react-native';
 import * as nav from './navigationState.ts';
 import { resolveHref, type Href } from './nav.ts';
+import { SCREEN_LOADERS } from './screenRegistry.generated.ts';
 
 interface NavigationContextValue {
   state: nav.NavigationState;
@@ -122,4 +124,21 @@ export function useFocusEffect(effect: () => void | (() => void)): void {
     // The caller's effect identity is the dependency expo-router left to the caller too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+}
+
+/**
+ * Renders the screen on top of the stack. The loader map is lazy, so only the shown screen is
+ * loaded and a screen that imports this facade does not close an import cycle.
+ */
+export function RouteHost() {
+  const { state } = useNavigation();
+  const Screen = nav.screenFor(state, SCREEN_LOADERS) as React.ComponentType | undefined;
+  if (!Screen) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <Text>This screen is missing: {nav.destinationId(state)}</Text>
+      </View>
+    );
+  }
+  return <Screen />;
 }

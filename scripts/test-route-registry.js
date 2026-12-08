@@ -4,7 +4,7 @@
 // Run: node scripts/test-route-registry.js
 const fs = require('fs');
 const path = require('path');
-const { collectRoutes, render, renderKotlin, OUT, KOTLIN_OUT } = require('./gen-route-registry.js');
+const { collectRoutes, render, renderKotlin, renderScreens, OUT, KOTLIN_OUT, SCREENS_OUT } = require('./gen-route-registry.js');
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -20,6 +20,10 @@ function check(name, cond, detail = '') {
   const committed = fs.readFileSync(OUT, 'utf8');
   check('generated registry is up to date', committed === render(expected), 'run node scripts/gen-route-registry.js');
   check('generated Kotlin registry is up to date', fs.readFileSync(KOTLIN_OUT, 'utf8') === renderKotlin(expected), 'run node scripts/gen-route-registry.js');
+  check('generated screen registry is up to date', fs.readFileSync(SCREENS_OUT, 'utf8') === renderScreens(expected), 'run node scripts/gen-route-registry.js');
+  for (const r of expected.filter((x) => x.kind === 'screen')) {
+    check(`screen loader: ${r.id}`, fs.readFileSync(SCREENS_OUT, 'utf8').includes(`${JSON.stringify(r.id)}: () => require(`));
+  }
 
   const { ROUTE_DESTINATIONS } = await import(OUT);
   check('registry loads', Array.isArray(ROUTE_DESTINATIONS) && ROUTE_DESTINATIONS.length > 0);

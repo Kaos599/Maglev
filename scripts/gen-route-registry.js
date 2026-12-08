@@ -21,6 +21,7 @@ const KOTLIN_OUT = path.join(
   ROOT,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/RouteRegistry.kt',
 );
+const SCREENS_OUT = path.join(ROOT, 'modules/maglev-engine/src/platform/screenRegistry.generated.ts');
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -107,13 +108,38 @@ ${rows}
 `;
 }
 
+function renderScreens(routes) {
+  const fromDir = 'modules/maglev-engine/src/platform';
+  const rows = routes
+    .filter((r) => r.kind === 'screen')
+    .map((r) => {
+      let rel = path.posix.relative(fromDir, r.file);
+      if (!rel.startsWith('.')) rel = `./${rel}`;
+      return `  ${JSON.stringify(r.id)}: () => require('${rel}').default,`;
+    })
+    .join('\n');
+  return `// generated — run node scripts/gen-route-registry.js
+/* eslint-disable */
+/**
+ * Lazy screen loaders by destination id. A function, not an import: a screen is loaded only
+ * when it is shown, and the cycle screen -> navigation facade -> registry never closes.
+ */
+export type ScreenLoader = () => unknown;
+
+export const SCREEN_LOADERS: Record<string, ScreenLoader> = {
+${rows}
+};
+`;
+}
+
 if (require.main === module) {
   const routes = collectRoutes();
   fs.writeFileSync(OUT, render(routes));
   fs.writeFileSync(KOTLIN_OUT, renderKotlin(routes));
+  fs.writeFileSync(SCREENS_OUT, renderScreens(routes));
   console.log(
-    `route registry: ${routes.length} destinations written to ${path.relative(ROOT, OUT)} and ${path.relative(ROOT, KOTLIN_OUT)}`,
+    `route registry: ${routes.length} destinations written to ${path.relative(ROOT, OUT)}, ${path.relative(ROOT, KOTLIN_OUT)} and ${path.relative(ROOT, SCREENS_OUT)}`,
   );
 }
 
-module.exports = { collectRoutes, render, renderKotlin, OUT, KOTLIN_OUT };
+module.exports = { collectRoutes, render, renderKotlin, renderScreens, OUT, KOTLIN_OUT, SCREENS_OUT };
