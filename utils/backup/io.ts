@@ -8,7 +8,7 @@
  */
 import { Constants } from 'maglev-engine';
 import * as DocumentPicker from '../../modules/maglev-engine/src/platform/docpicker.ts';
-import { Directory, File } from 'expo-file-system';
+import { Directory, File } from '../../modules/maglev-engine/src/platform/filesystem.ts';
 import { maglevEngine, settingsStore } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import { normalizeSearchPrefs, updateSearchPrefs } from '../prefs/search';

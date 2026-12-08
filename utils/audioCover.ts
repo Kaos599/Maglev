@@ -1,4 +1,4 @@
-import { File, Paths } from 'expo-file-system';
+import { File, Paths } from '../modules/maglev-engine/src/platform/filesystem.ts';
 
 /** A thumbnail that hasn't arrived in this long is left out: the MP3 is then made without a cover. */
 const COVER_WAIT_MS = 8000;

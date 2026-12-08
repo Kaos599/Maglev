@@ -5,7 +5,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Clipboard } from 'maglev-engine';
 import * as DocumentPicker from '../modules/maglev-engine/src/platform/docpicker.ts';
-import { File as FsFile } from 'expo-file-system';
+import { File as FsFile } from '../modules/maglev-engine/src/platform/filesystem.ts';
 import { getCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type FreeSpace, type Metadata } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';

@@ -1347,7 +1347,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     let path = '';
     if (this.usingNative && count > 0) {
       try {
-        const { File, Paths } = require('expo-file-system');
+        const { File, Paths } = require('./platform/filesystem.ts');
         const file = new File(Paths.document, 'maglev-ipfilter.dat');
         file.create({ overwrite: true });
         file.write(content);

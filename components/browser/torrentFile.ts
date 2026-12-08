@@ -6,7 +6,7 @@
  * The files made here are remembered in memory. Add torrent only deletes a file it finds in that list, and only when
  * it sits inside the cache folder, so a link from outside the app can never point the cleanup at another file.
  */
-import { File, Paths } from 'expo-file-system';
+import { File, Paths } from '../../modules/maglev-engine/src/platform/filesystem.ts';
 import { fetch as streamingFetch } from 'expo/fetch';
 import { buildDownloadHeaders, type HeaderTarget } from './downloadHeaders';
 import { MAX_TORRENT_BYTES, isInsideDir, looksLikeTorrentFile, readCappedBody, torrentFetchHeaders } from './torrentLink';
