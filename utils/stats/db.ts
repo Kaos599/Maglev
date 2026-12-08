@@ -1,11 +1,11 @@
-/** expo-sqlite binding for the stats store. */
-import * as SQLite from 'expo-sqlite';
+/** Native SQLite binding for the stats store (Kotlin on Android, expo-sqlite where there is no module). */
+import { openDatabaseAsync, type SQLiteAdapter } from '../../modules/maglev-engine/src/platform/sqlite.ts';
 import { kvGet, kvSet } from '../prefs/kv.ts';
 import { STATS_DB_NAME, migrate, moveBaseline, type StatsDb } from './schema.ts';
 
 const OLD_BASELINE_KEY = 'maglev.stats.baseline.v1';
 
-type Queryable = Pick<SQLite.SQLiteDatabase, 'execAsync' | 'runAsync' | 'getAllAsync'>;
+type Queryable = Pick<SQLiteAdapter, 'execAsync' | 'runAsync' | 'getAllAsync'>;
 
 function adapt(db: Queryable, tx: StatsDb['tx']): StatsDb {
   return {
@@ -20,22 +20,18 @@ function adapt(db: Queryable, tx: StatsDb['tx']): StatsDb {
 }
 
 export async function openStatsDb(): Promise<StatsDb> {
-  const db = await SQLite.openDatabaseAsync(STATS_DB_NAME);
+  const db = await openDatabaseAsync(STATS_DB_NAME);
   // WAL lets the main connection keep reading while a transaction commits; the timeout covers the rest.
   await db.execAsync('PRAGMA journal_mode = WAL');
   await db.execAsync('PRAGMA busy_timeout = 3000');
-  const adapter: StatsDb = adapt(db, async <T,>(fn: (d: StatsDb) => Promise<T>): Promise<T> => {
-    let out: T;
-    let done = false;
-    // The task runs on its own connection, so nothing else can join it. Its type returns void, so the result waits in a variable.
-    await db.withExclusiveTransactionAsync(async (txn) => {
+  // The transaction body is a JS function, so it runs here in JS: the facade sends BEGIN EXCLUSIVE,
+  // the body, then COMMIT (or ROLLBACK), and returns what the body returned.
+  const adapter: StatsDb = adapt(db, <T,>(fn: (d: StatsDb) => Promise<T>): Promise<T> =>
+    db.withExclusiveTransactionAsync((txn) => {
       const inner: StatsDb = adapt(txn, (f) => f(inner));
-      out = await fn(inner);
-      done = true;
-    });
-    if (!done) throw new Error('stats transaction did not run');
-    return out!;
-  });
+      return fn(inner);
+    }),
+  );
   await migrate(adapter);
   await moveBaseline(adapter, { get: () => kvGet(OLD_BASELINE_KEY), clear: () => kvSet(OLD_BASELINE_KEY, '') });
   return adapter;

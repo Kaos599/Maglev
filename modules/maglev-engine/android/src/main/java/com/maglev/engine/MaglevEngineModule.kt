@@ -24,6 +24,7 @@ import com.maglev.engine.platform.filesystem.fileSystemFunctions
 import com.maglev.engine.platform.webbrowser.webBrowserFunctions
 import com.maglev.engine.platform.network.streamingFetchFunctions
 import com.maglev.engine.platform.kv.kvStoreFunctions
+import com.maglev.engine.platform.sqlite.sqliteFunctions
 import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.share.TrustedShare
 import com.maglev.engine.service.Notifications
@@ -302,6 +303,7 @@ class MaglevEngineModule : Module() {
         webBrowserFunctions({ context }) { appContext.currentActivity }
         streamingFetchFunctions({ context })
         kvStoreFunctions({ context })
+        sqliteFunctions({ context })
     }
 
     // region Definition parts
