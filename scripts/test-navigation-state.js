@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// The navigation state, against the same rules as specs/expo-port/Navigation.tla and the Kotlin
+// NavigationState. Run: node scripts/test-navigation-state.js
+const path = require('path');
+
+let failed = 0;
+function check(name, cond, detail = '') {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failed++;
+    console.error(`  FAIL ${name}${detail ? ` (${detail})` : ''}`);
+  }
+}
+
+(async () => {
+  const nav = await import(path.join(__dirname, '..', 'modules/maglev-engine/src/platform/navigationState.ts'));
+  const rules = { mainOnly: new Set(['transfers', 'settings']), onboardingOnly: new Set(['onboarding']) };
+  const start = nav.initNavigation();
+  const dests = (s) => s.stack.map((e) => e.destination);
+
+  check('starts with one screen', start.stack.length === 1 && nav.top(start).destination === 'transfers');
+  check('push opens on top', dests(nav.push(start, rules, 'settings')).join() === 'transfers,settings');
+  check('guard refuses onboarding in main mode', nav.push(start, rules, 'onboarding') === null);
+  const onboarding = nav.setMode(start, 'onboarding');
+  check('guard refuses main screen while onboarding', nav.push(onboarding, rules, 'settings') === null);
+  check('onboarding may show onboarding', nav.push(onboarding, rules, 'onboarding') !== null);
+  check('back at root is null', nav.back(start) === null);
+  const two = nav.push(start, rules, 'settings');
+  check('back removes only the top', dests(nav.back(two)).join() === 'transfers');
+  check('replace keeps the depth', dests(nav.replace(two, rules, 'transfers')).join() === 'transfers,transfers');
+  const three = nav.push(two, rules, 'transfers');
+  check('dismissTo drops everything above', dests(nav.dismissTo(three, rules, 'settings')).join() === 'settings');
+  check('switchTab leaves the stack', nav.switchTab(start, 'search').tab === 'search' && dests(nav.switchTab(start, 'search')).join() === 'transfers');
+  check('setMode resets to that root', nav.top(nav.setMode(start, 'onboarding')).destination === 'onboarding' && nav.top(nav.setMode(start, 'unavailable')).destination === 'engine-error');
+  check(
+    'every mode shows an allowed top',
+    ['main', 'onboarding', 'unavailable'].every((m) => nav.allows(rules, m, nav.top(nav.setMode(start, m)).destination)),
+  );
+
+  if (failed) {
+    console.error(`\nnavigation state: ${failed} failed`);
+    process.exit(1);
+  }
+  console.log('\nnavigation state: all checks passed');
+})();
