@@ -13,7 +13,7 @@ import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { notices, onboarding as copy } from '../constants/copy';
 import { haptic } from '../constants/haptics';
-import Constants from 'expo-constants';
+import { Constants } from 'maglev-engine';
 import { setLastSeenVersion } from '../utils/prefs/highlights';
 
 type StepId = 'welcome' | 'notifications' | 'folder' | 'background' | 'mobileData';

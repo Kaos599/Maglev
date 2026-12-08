@@ -24,3 +24,17 @@ export function callNative<T>(method: string, ...args: unknown[]): Promise<T> | 
     return null;
   }
 }
+
+/**
+ * Calls a Kotlin `Function` (synchronous on the JS side) and returns its value directly.
+ * Used where the caller needs the answer during render, such as the app's version.
+ */
+export function callNativeSync<T>(method: string, ...args: unknown[]): T | null {
+  const fn = nativeModule?.[method];
+  if (typeof fn !== 'function') return null;
+  try {
+    return fn.apply(nativeModule, args) as T;
+  } catch {
+    return null;
+  }
+}

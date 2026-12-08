@@ -3,8 +3,8 @@
  * expo-sqlite kv for non-secret metadata, expo-secure-store for the API key and optional Bearer token.
  */
 import { useSyncExternalStore } from 'react';
-import * as SecureStore from 'expo-secure-store';
-import Constants from 'expo-constants';
+import { SecureStore } from 'maglev-engine';
+import { Constants } from 'maglev-engine';
 import { settingsStore } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import { listSubtitleEntries } from '../lists/store';

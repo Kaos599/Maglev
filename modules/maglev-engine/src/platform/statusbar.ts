@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { callNative } from './native';
+import { callNative } from './bridge.ts';
 
 export type StatusBarStyle = 'light' | 'dark' | 'auto' | 'inverted';
 

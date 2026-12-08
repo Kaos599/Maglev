@@ -1,4 +1,4 @@
-import { callNative } from './native';
+import { callNative } from './bridge.ts';
 
 /**
  * The Android navigation-button appearance, replacing expo-navigation-bar's setStyle.

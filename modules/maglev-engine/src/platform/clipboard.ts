@@ -1,4 +1,4 @@
-import { callNative } from './native';
+import { callNative } from './bridge.ts';
 
 /**
  * The clipboard, in the shape expo-clipboard exposed, so call sites only change their import.
@@ -7,8 +7,8 @@ import { callNative } from './native';
  */
 
 export async function setStringAsync(text: string): Promise<boolean> {
-  const native = callNative<boolean>('clipboardSet', text);
-  if (native) return native.catch(() => false);
+  const pending = callNative<boolean>('clipboardSet', text);
+  if (pending) return pending.catch(() => false);
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -18,8 +18,8 @@ export async function setStringAsync(text: string): Promise<boolean> {
 }
 
 export async function getStringAsync(): Promise<string> {
-  const native = callNative<string | null>('clipboardGet');
-  if (native) return (await native.catch(() => null)) ?? '';
+  const pending = callNative<string | null>('clipboardGet');
+  if (pending) return (await pending.catch(() => null)) ?? '';
   try {
     return (await navigator.clipboard.readText()) ?? '';
   } catch {
@@ -28,8 +28,8 @@ export async function getStringAsync(): Promise<string> {
 }
 
 export async function hasStringAsync(): Promise<boolean> {
-  const native = callNative<boolean>('clipboardHas');
-  if (native) return native.catch(() => false);
+  const pending = callNative<boolean>('clipboardHas');
+  if (pending) return pending.catch(() => false);
   try {
     return (await navigator.clipboard.readText()).length > 0;
   } catch {

@@ -3,7 +3,7 @@
  * utils/prefs/assistant.ts stays pure (injected storage) so node tests can run it; this file is the wiring.
  */
 import { useSyncExternalStore } from 'react';
-import * as SecureStore from 'expo-secure-store';
+import { SecureStore } from 'maglev-engine';
 import { kvGet, kvSet } from './kv';
 import { createAssistantPrefsStore, type AssistantPrefs } from './assistant';
 

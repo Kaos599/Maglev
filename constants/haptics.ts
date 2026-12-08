@@ -17,7 +17,7 @@
  *
  * There is no haptics preference in Settings, so none is read here.
  */
-import * as Haptics from '../modules/maglev-engine/src/platform/haptics';
+import * as Haptics from '../modules/maglev-engine/src/platform/haptics.ts';
 import { AppState } from 'react-native';
 
 export const HAPTIC_VERBS = ['select', 'tap', 'commit', 'done', 'warn', 'fail'] as const;

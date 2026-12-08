@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
-import { setNavigationBarStyle } from '../modules/maglev-engine/src/platform/navbar';
+import { setNavigationBarStyle } from '../modules/maglev-engine/src/platform/navbar.ts';
 import { useTheme } from '../context/ThemeContext';
 
 /**

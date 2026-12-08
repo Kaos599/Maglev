@@ -17,3 +17,6 @@ export * as Clipboard from './platform/clipboard.ts';
 export * as Haptics from './platform/haptics.ts';
 export { StatusBar } from './platform/statusbar.ts';
 export { setNavigationBarStyle } from './platform/navbar.ts';
+export { Constants } from './platform/constants.ts';
+export * as Crypto from './platform/crypto.ts';
+export * as SecureStore from './platform/securestore.ts';

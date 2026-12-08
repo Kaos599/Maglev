@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Build facts the JS used to read from app.json through expo-constants. -->
+<resources>
+    <string name="maglev_homepage" translatable="false">https://harshdayal.dev/maglev</string>
+</resources>

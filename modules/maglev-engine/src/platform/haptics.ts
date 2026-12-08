@@ -1,4 +1,4 @@
-import { callNative } from './native';
+import { callNative } from './bridge.ts';
 
 /**
  * The haptic vocabulary expo-haptics exposed, backed by the Android vibrator
@@ -21,9 +21,9 @@ export enum NotificationFeedbackType {
 }
 
 async function buzz(verb: 'select' | 'tap' | 'commit' | 'done' | 'warn' | 'fail'): Promise<void> {
-  const native = callNative<void>('haptics', verb);
-  if (native) {
-    await native.catch(() => {});
+  const pending = callNative<void>('haptics', verb);
+  if (pending) {
+    await pending.catch(() => {});
     return;
   }
   // Web fallback: a short vibration where the browser supports it.

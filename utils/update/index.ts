@@ -9,7 +9,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import Constants from 'expo-constants';
+import { Constants } from 'maglev-engine';
 import { maglevEngine, settingsStore } from 'maglev-engine';
 import type { ManagedBy, UpdateResultEvent } from 'maglev-engine';
 import { baseCodeOf, checkForUpdate, isNewerFind, isSigned, skipKey, type UpdateInfo } from './check.ts';

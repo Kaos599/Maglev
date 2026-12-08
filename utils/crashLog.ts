@@ -48,7 +48,7 @@ function readEnv(): CrashEnv {
   let androidVersion = 'unknown';
   let deviceModel = 'unknown';
   try {
-    const Constants = require('expo-constants');
+    const Constants = require('../modules/maglev-engine/src/platform/constants');
     appVersion = (Constants?.default ?? Constants)?.expoConfig?.version ?? appVersion;
   } catch {
     // keep the default

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
-import Constants from 'expo-constants';
+import { Constants } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, motion, radius, spacing, type } from '../constants/theme';

@@ -1,5 +1,5 @@
 import { Linking, Platform } from 'react-native';
-import Constants from 'expo-constants';
+import { Constants } from 'maglev-engine';
 import { buildIssueUrl, deviceLabel } from './check';
 
 /** Phone details for the bug form (Android only; other platforms send what they have). */

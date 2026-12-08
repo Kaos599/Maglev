@@ -6,7 +6,7 @@
  * Read: expo-document-picker `getDocumentAsync` (copies to cache), then `File.text()`.
  * Docs: https://docs.expo.dev/versions/latest/sdk/filesystem/ and https://docs.expo.dev/versions/latest/sdk/document-picker/
  */
-import Constants from 'expo-constants';
+import { Constants } from 'maglev-engine';
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File } from 'expo-file-system';
 import { maglevEngine, settingsStore } from 'maglev-engine';

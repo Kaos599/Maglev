@@ -4,8 +4,7 @@
  * exchangeCode, cancelAuth, removeKey, expireCards), owns the form fields and the 10-minute sign-in timer.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
+import { Crypto, SecureStore } from 'maglev-engine';
 import * as WebBrowser from 'expo-web-browser';
 import {
   COPY,
