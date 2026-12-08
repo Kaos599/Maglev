@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// Builds the route registry the Kotlin navigation host will mirror.
+//
+// Reads every file route under app/ (expo-router's file-based routes) and writes one
+// destination for each, so the TS navigation facade and the native graph can never drift
+// from the screens that exist. Run: node scripts/gen-route-registry.js
+//
+// Rules mirrored from expo-router:
+//   - a group segment such as (tabs) is not part of the href;
+//   - index.tsx is the route of its folder;
+//   - [id] is a dynamic segment and [...rest] a catch-all;
+//   - _layout.tsx describes the shell, not a destination;
+//   - +native-intent.tsx is not a screen either, but it is listed as 'special'.
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const APP = path.join(ROOT, 'app');
+const OUT = path.join(ROOT, 'modules/maglev-engine/src/platform/routeRegistry.generated.ts');
+
+function walk(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else if (entry.name.endsWith('.tsx')) out.push(full);
+  }
+  return out;
+}
+
+/** One destination per route file, sorted by href. Exported so the check uses the same rule. */
+function collectRoutes(appDir = APP) {
+  const routes = [];
+  for (const file of walk(appDir)) {
+    const name = path.basename(file);
+    if (name === '_layout.tsx') continue;
+    const rel = path.relative(ROOT, file).split(path.sep).join('/');
+    let segments = path
+      .relative(appDir, file)
+      .split(path.sep)
+      .slice(0, -1)
+      .concat(name.replace(/\.tsx$/, ''))
+      .filter((s) => !/^\(.*\)$/.test(s));
+    const special = segments.length === 1 && segments[0].startsWith('+');
+    if (!special && segments[segments.length - 1] === 'index') segments = segments.slice(0, -1);
+    const params = segments
+      .filter((s) => /^\[.*\]$/.test(s))
+      .map((s) => s.slice(1, -1).replace(/^\.\.\./, ''));
+    routes.push({
+      id: segments.length ? `/${segments.join('/')}` : '/',
+      file: rel,
+      params,
+      kind: special ? 'special' : 'screen',
+    });
+  }
+  return routes.sort((a, b) => (a.id === b.id ? a.file.localeCompare(b.file) : a.id.localeCompare(b.id)));
+}
+
+function render(routes) {
+  const rows = routes
+    .map((r) => `  { id: ${JSON.stringify(r.id)}, file: ${JSON.stringify(r.file)}, params: ${JSON.stringify(r.params)}, kind: ${JSON.stringify(r.kind)} },`)
+    .join('\n');
+  return `// generated — run node scripts/gen-route-registry.js
+/* eslint-disable */
+/** One expo-router file route and the destination the Kotlin navigation graph gives it. */
+export interface RouteDestination {
+  /** The href, with group segments such as (tabs) removed. Dynamic parts stay as [name]. */
+  id: string;
+  /** The file that defines it, relative to the repository root. */
+  file: string;
+  /** Dynamic segment names, in order ([] when the route has none). */
+  params: string[];
+  /** 'screen' is a page; 'special' is a non-screen entry such as +native-intent. */
+  kind: 'screen' | 'special';
+}
+
+export const ROUTE_DESTINATIONS: RouteDestination[] = [
+${rows}
+];
+`;
+}
+
+if (require.main === module) {
+  const routes = collectRoutes();
+  fs.writeFileSync(OUT, render(routes));
+  console.log(`route registry: ${routes.length} destinations written to ${path.relative(ROOT, OUT)}`);
+}
+
+module.exports = { collectRoutes, render, OUT };
