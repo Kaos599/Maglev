@@ -260,19 +260,17 @@ export async function fetch(url: string, init: FetchInit = {}): Promise<FetchRes
   }
 
   const id = newId();
+  // Assigned below, once onAbort exists: cancelling the body must also drop this request's entry.
+  let cleanup: () => void = () => {};
   const body = new ChunkStream(() => {
     void callNative('streamFetchAbort', id);
+    cleanup();
   });
 
   let settleHead: { resolve: (head: Head) => void; reject: (error: Error) => void } | null = null;
   const head = new Promise<Head>((resolve, reject) => {
     settleHead = { resolve, reject };
   });
-
-  const cleanup = (): void => {
-    pending.delete(id);
-    signal?.removeEventListener('abort', onAbort);
-  };
 
   const onAbort = (): void => {
     void callNative('streamFetchAbort', id);
@@ -281,6 +279,11 @@ export async function fetch(url: string, init: FetchInit = {}): Promise<FetchRes
     settleHead?.reject(error);
     settleHead = null;
     cleanup();
+  };
+
+  cleanup = (): void => {
+    pending.delete(id);
+    signal?.removeEventListener('abort', onAbort);
   };
 
   pending.set(id, {
