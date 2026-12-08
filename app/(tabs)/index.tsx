@@ -38,7 +38,7 @@ import { BlockBanner } from '../../components/transfers/BlockBanner';
 import { BoostStrip } from '../../components/transfers/BoostStrip';
 import { VideoWorkBanners } from '../../components/transfers/VideoWorkBanners';
 import { BlockContextProvider, queueLimitOf, useActiveBlocks } from '../../utils/blocks/useActiveBlocks';
-import * as DocumentPicker from 'expo-document-picker';
+import * as DocumentPicker from '../../modules/maglev-engine/src/platform/docpicker.ts';
 import { maglevEngine, openQuickShare, type DownloadSnapshot } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
 import { useEngineActions, useEngineState, useEngineTelemetry, type TransferTelemetry } from '../../context/EngineContext';

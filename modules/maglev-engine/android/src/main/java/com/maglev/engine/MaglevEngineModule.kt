@@ -19,6 +19,7 @@ import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
 import com.maglev.engine.permissions.PermissionHelper
 import com.maglev.engine.platform.platformFunctions
+import com.maglev.engine.platform.docpicker.documentPickerFunctions
 import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.share.TrustedShare
 import com.maglev.engine.service.Notifications
@@ -292,6 +293,7 @@ class MaglevEngineModule : Module() {
         boostFunctions()
         governanceFunctions()
         platformFunctions({ context }) { appContext.currentActivity }
+        documentPickerFunctions({ context }) { appContext.currentActivity }
     }
 
     // region Definition parts

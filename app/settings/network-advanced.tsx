@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Stack } from 'expo-router';
-import * as DocumentPicker from 'expo-document-picker';
+import * as DocumentPicker from '../../modules/maglev-engine/src/platform/docpicker.ts';
 import type { EncryptionMode } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { Banner, Button, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
