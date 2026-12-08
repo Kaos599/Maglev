@@ -126,3 +126,13 @@ export function screenFor<T>(state: NavigationState, loaders: Record<string, () 
   const loader = loaders[destinationId(state)];
   return loader ? loader() : undefined;
 }
+
+/**
+ * The tab destinations: the screens declared under app/(tabs)/, read from the registry's
+ * source file so a new tab file shows up without a second list to keep in step.
+ */
+export function tabDestinations(
+  routes: readonly { id: string; file: string; kind: string }[],
+): { id: string }[] {
+  return routes.filter((r) => r.kind === 'screen' && r.file.startsWith('app/(tabs)/')).map((r) => ({ id: r.id }));
+}

@@ -43,6 +43,13 @@ function check(name, cond, detail = '') {
   check('setParams changes the top only', nav.localParams(nav.setParams(withParam, { x: '1' })).x === '1');
   check('screenFor loads the top destination', nav.screenFor(withParam, { 'torrent/[id]': () => 'Screen' }) === 'Screen');
   check('screenFor is undefined when unmapped', nav.screenFor(withParam, {}) === undefined);
+  const tabs = nav.tabDestinations([
+    { id: '/', file: 'app/(tabs)/index.tsx', kind: 'screen' },
+    { id: '/search', file: 'app/(tabs)/search.tsx', kind: 'screen' },
+    { id: '/browser', file: 'app/browser.tsx', kind: 'screen' },
+    { id: '/+native-intent', file: 'app/+native-intent.tsx', kind: 'special' },
+  ]);
+  check('tabDestinations keeps only the (tabs) group', JSON.stringify(tabs.map((t) => t.id)) === JSON.stringify(['/', '/search']));
 
   if (failed) {
     console.error(`\nnavigation state: ${failed} failed`);

@@ -5,9 +5,9 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import * as nav from './navigationState.ts';
-import { resolveHref, type Href } from './nav.ts';
+import { resolveHref, ROUTE_DESTINATIONS, type Href } from './nav.ts';
 import { SCREEN_LOADERS } from './screenRegistry.generated.ts';
 
 interface NavigationContextValue {
@@ -141,4 +141,49 @@ export function RouteHost() {
     );
   }
   return <Screen />;
+}
+
+/** The stack shell: the host shows the screen on top. */
+export function Stack() {
+  return <RouteHost />;
+}
+
+/** The tab shell: the active tab's screen above a bar that opens each tab's root. */
+export function Tabs() {
+  const { state, rules, apply } = useNavigation();
+  return (
+    <View style={{ flex: 1 }}>
+      <RouteHost />
+      <View style={{ flexDirection: 'row' }}>
+        {nav.tabDestinations(ROUTE_DESTINATIONS).map((tab) => (
+          <Pressable
+            key={tab.id}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: state.tab === tab.id }}
+            onPress={() => apply(nav.dismissTo(nav.switchTab(state, tab.id), rules, tab.id))}
+            style={{ minHeight: 44, minWidth: 44, flex: 1, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Text>{tabLabel(tab.id)}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function tabLabel(id: string): string {
+  if (id === '/') return 'Transfers';
+  const name = id.slice(1);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** Replaces the current screen with [href] on mount, as expo-router's Redirect did. */
+export function Redirect({ href }: { href: Href }) {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(href);
+    // Only the first mount redirects; a later href change must not move the person again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return null;
 }
