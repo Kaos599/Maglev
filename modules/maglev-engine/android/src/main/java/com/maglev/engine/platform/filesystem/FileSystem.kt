@@ -106,6 +106,9 @@ object FileSystem {
 
     private fun fileNameFor(url: String): String {
         val last = url.substringBefore('#').substringBefore('?').trimEnd('/').substringAfterLast('/')
-        return if (last.isNotBlank()) last else "download"
+        // The link decides this name, so it must never be a path of its own: ".." would write
+        // outside the folder the caller chose, and a NUL is invalid in a file name.
+        val name = last.replace('\u0000', '_')
+        return if (name.isBlank() || name == "." || name == "..") "download" else name
     }
 }
