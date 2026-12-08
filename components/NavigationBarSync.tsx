@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
-import { NavigationBar } from 'expo-navigation-bar';
+import { setNavigationBarStyle } from '../modules/maglev-engine/src/platform/navbar';
 import { useTheme } from '../context/ThemeContext';
 
 /**
@@ -21,7 +21,7 @@ export default function NavigationBarSync() {
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     try {
-      NavigationBar.setStyle(dark ? 'light' : 'dark');
+      setNavigationBarStyle(dark ? 'light' : 'dark');
     } catch {
       // Native module unavailable (e.g. Expo Go without the module); keep the default style.
     }

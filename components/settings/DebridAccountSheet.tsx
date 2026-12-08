@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { Clipboard } from 'maglev-engine';
 import { maglevEngine } from 'maglev-engine';
 import type { DebridAccount, DebridConnectStart, DebridService, EngineErrorCode } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';

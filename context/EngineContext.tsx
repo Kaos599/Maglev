@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Platform } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { Clipboard } from 'maglev-engine';
 import {
   aggregateSnapshots,
   detailToTorrentDetail,

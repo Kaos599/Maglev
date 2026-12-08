@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import * as Clipboard from 'expo-clipboard';
+import { Clipboard } from 'maglev-engine';
 import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';

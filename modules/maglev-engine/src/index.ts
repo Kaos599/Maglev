@@ -13,3 +13,7 @@ export * from './downloadLink.ts';
 export * from './MaglevBrowser.tsx';
 export * from './MaglevQuickShare.ts';
 export * from './sortFolders.ts';
+export * as Clipboard from './platform/clipboard.ts';
+export * as Haptics from './platform/haptics.ts';
+export { StatusBar } from './platform/statusbar.ts';
+export { setNavigationBarStyle } from './platform/navbar.ts';

@@ -5,7 +5,7 @@ import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'e
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
 import { withDebugPress } from '../components/ui/DebugPressable';
-import * as Clipboard from 'expo-clipboard';
+import { Clipboard } from 'maglev-engine';
 import {
   clearCookies,
   getCookies,

@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { Clipboard } from 'maglev-engine';
 import { Screen, EmptyBlock } from '../components/ui';
 import { useMaglevEngine } from '../context/EngineContext';
 import { useTheme } from '../context/ThemeContext';

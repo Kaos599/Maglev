@@ -141,7 +141,7 @@ function buildCrashReport(entries: CrashEntry[] = getCrashLog()): string {
 /** Copies the report to the clipboard. Resolves false when the clipboard is unavailable. */
 export async function copyCrashReport(entries: CrashEntry[] = getCrashLog()): Promise<boolean> {
   try {
-    const Clipboard = require('expo-clipboard');
+    const Clipboard = require('../modules/maglev-engine/src/platform/clipboard');
     await Clipboard.setStringAsync(buildCrashReport(entries));
     return true;
   } catch {
