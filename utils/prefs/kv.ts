@@ -13,7 +13,7 @@ let kv: SyncKv | null | undefined;
 function getKv(): SyncKv | null {
   if (kv !== undefined) return kv;
   try {
-    const mod = require('expo-sqlite/kv-store');
+    const mod = require('../../modules/maglev-engine/src/platform/kv.ts');
     const candidate = mod?.default ?? mod?.Storage ?? mod;
     if (candidate && typeof candidate.getItemSync === 'function' && typeof candidate.setItemSync === 'function') {
       candidate.getItemSync('__probe__');

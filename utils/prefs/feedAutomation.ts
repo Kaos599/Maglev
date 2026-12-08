@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import Storage from 'expo-sqlite/kv-store';
+import Storage from '../../modules/maglev-engine/src/platform/kv.ts';
 import { maglevEngine } from 'maglev-engine';
 import type { FeedAutomationConfig, FeedRule } from 'maglev-engine';
 import { loadFeeds } from '../feeds';

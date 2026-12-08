@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import Storage from 'expo-sqlite/kv-store';
+import Storage from '../../modules/maglev-engine/src/platform/kv.ts';
 import * as SecureStore from '../../modules/maglev-engine/src/platform/securestore.ts';
 import type { Category } from '../search/types';
 import { PROVIDERS } from '../search/aggregate.ts';

@@ -23,6 +23,7 @@ import com.maglev.engine.platform.docpicker.documentPickerFunctions
 import com.maglev.engine.platform.filesystem.fileSystemFunctions
 import com.maglev.engine.platform.webbrowser.webBrowserFunctions
 import com.maglev.engine.platform.network.streamingFetchFunctions
+import com.maglev.engine.platform.kv.kvStoreFunctions
 import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.share.TrustedShare
 import com.maglev.engine.service.Notifications
@@ -300,6 +301,7 @@ class MaglevEngineModule : Module() {
         fileSystemFunctions({ context })
         webBrowserFunctions({ context }) { appContext.currentActivity }
         streamingFetchFunctions({ context })
+        kvStoreFunctions({ context })
     }
 
     // region Definition parts

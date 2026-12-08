@@ -1,6 +1,6 @@
 // The watch list for the app: expo-sqlite kv-store, a live hook, and the sync to the background job.
 import { useSyncExternalStore } from 'react';
-import Storage from 'expo-sqlite/kv-store';
+import Storage from '../../modules/maglev-engine/src/platform/kv.ts';
 import { createWatchStore } from './storeCore';
 import { cancelWatchNotification } from './native';
 import { MAX_WATCHES, normalizeWatches, sameWatch, type AddResult, type Watch, type WatchInput } from './logic';

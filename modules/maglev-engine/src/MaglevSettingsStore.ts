@@ -36,7 +36,7 @@ const inMemoryKv: SyncKv = {
 function loadKv(): SyncKv {
   try {
     if (typeof require === 'function') {
-      const mod = require('expo-sqlite/kv-store');
+      const mod = require('./platform/kv.ts');
       const kv = mod?.default ?? mod?.Storage ?? mod;
       if (kv && typeof kv.getItemSync === 'function' && typeof kv.setItemSync === 'function') {
         kv.getItemSync('__probe__'); // throws if the native side is missing

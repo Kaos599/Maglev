@@ -38,3 +38,8 @@ export function callNativeSync<T>(method: string, ...args: unknown[]): T | null 
     return null;
   }
 }
+
+/** Whether the Kotlin module is present. Registration code uses it to skip a dead backend. */
+export function hasNativeModule(): boolean {
+  return nativeModule != null;
+}

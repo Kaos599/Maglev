@@ -1,4 +1,4 @@
-import Storage from 'expo-sqlite/kv-store';
+import Storage from '../modules/maglev-engine/src/platform/kv.ts';
 import { countNewFromStored, setFeedsNewCount } from './feedsBadge';
 
 export { badgeLabel, countNewFromStored, getFeedsNewCount, setFeedsNewCount, useFeedsNewCount } from './feedsBadge';

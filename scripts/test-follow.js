@@ -25,7 +25,8 @@ globalThis.__kv = kv;
 globalThis.__pushed = pushed;
 require('node:module').registerHooks({
   resolve(spec, ctx, next) {
-    if (stubs[spec]) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' };
+    const stub = stubs[spec] ?? (/platform\/kv\.ts$/.test(spec) ? stubs['expo-sqlite/kv-store'] : undefined);
+    if (stub) return { url: 'data:text/javascript,' + encodeURIComponent(stub), shortCircuit: true, format: 'module' };
     try {
       return next(spec, ctx);
     } catch (e) {

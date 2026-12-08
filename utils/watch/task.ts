@@ -5,7 +5,7 @@
 //   BackgroundTask:         https://docs.expo.dev/versions/v58.0.0/sdk/background-task/
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
-import Storage from 'expo-sqlite/kv-store';
+import Storage from '../../modules/maglev-engine/src/platform/kv.ts';
 import { loadExtraProviders } from '../../components/search/extra';
 import { providerMap } from '../../components/search/meta';
 import { getSearchPrefs } from '../prefs/search';
