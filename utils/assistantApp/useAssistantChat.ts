@@ -1,9 +1,9 @@
-// React hook for the assistant chat. Thin: wires real prefs, the secure-store key, expo/fetch and
+// React hook for the assistant chat. Thin: wires real prefs, the secure-store key, the streaming fetch and
 // AppState into createChatController. The controller is kept per runner so the chat survives leaving the screen
 // (the chat is also saved to the kv-store and restored when the controller is created).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useIsFocused } from 'expo-router';
-import { fetch as expoFetch } from 'expo/fetch'; // Streaming fetch: response.body.getReader() (SDK 52+).
+import { fetch as nativeFetch } from '../../modules/maglev-engine/src/platform/fetch.ts'; // Streaming fetch: response.body.getReader().
 import type { AssistantChat, ToolRunner } from '../assistant/runtime.ts';
 import { addTokensUsed, keyFor, type TaggedKey } from '../prefs/assistant.ts';
 import { assistantPrefs, useAssistantPrefs } from '../prefs/assistantApp';
@@ -24,7 +24,7 @@ function controllerFor(runner: ToolRunner): ChatController {
   if (!c) {
     c = createChatController({
       runner,
-      stream: createStreamFn(expoFetch as unknown as FetchLike),
+      stream: createStreamFn(nativeFetch as unknown as FetchLike),
       getPrefs: () => assistantPrefs.get(),
       getKey: () => keyFor(loadedKey, assistantPrefs.get()),
       onUnseenChange: setUnseenReply,

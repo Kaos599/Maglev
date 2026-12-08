@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Crypto, SecureStore } from 'maglev-engine';
-import * as WebBrowser from 'expo-web-browser';
+import * as WebBrowser from '../../../modules/maglev-engine/src/platform/webbrowser.ts';
 import {
   COPY,
   INITIAL_PROVIDER_STATE,

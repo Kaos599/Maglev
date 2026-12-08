@@ -21,6 +21,8 @@ import com.maglev.engine.permissions.PermissionHelper
 import com.maglev.engine.platform.platformFunctions
 import com.maglev.engine.platform.docpicker.documentPickerFunctions
 import com.maglev.engine.platform.filesystem.fileSystemFunctions
+import com.maglev.engine.platform.webbrowser.webBrowserFunctions
+import com.maglev.engine.platform.network.streamingFetchFunctions
 import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.share.TrustedShare
 import com.maglev.engine.service.Notifications
@@ -218,7 +220,7 @@ class MaglevEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("MaglevEngine")
 
-        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus")
+        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onStreamingFetch")
 
         // Network changes are pushed only while JS listens for them.
         OnStartObserving("onNetworkChanged") {
@@ -296,6 +298,8 @@ class MaglevEngineModule : Module() {
         platformFunctions({ context }) { appContext.currentActivity }
         documentPickerFunctions({ context }) { appContext.currentActivity }
         fileSystemFunctions({ context })
+        webBrowserFunctions({ context }) { appContext.currentActivity }
+        streamingFetchFunctions({ context })
     }
 
     // region Definition parts
