@@ -1,0 +1,125 @@
+/**
+ * The hooks expo-router exported, over the navigation state (navigationState.ts).
+ * The Activity host owns the stack; these only read it and ask for changes, so a screen
+ * migrates by changing its import, not its code.
+ */
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+import * as nav from './navigationState.ts';
+import { resolveHref, type Href } from './nav.ts';
+
+interface NavigationContextValue {
+  state: nav.NavigationState;
+  rules: nav.NavRules;
+  apply(next: nav.NavigationState | null): void;
+}
+
+const NavigationContext = createContext<NavigationContextValue | null>(null);
+
+export function NavigationProvider({
+  rules,
+  initial,
+  children,
+}: {
+  rules: nav.NavRules;
+  initial?: nav.NavigationState;
+  children: ReactNode;
+}) {
+  const [state, setState] = useState<nav.NavigationState>(() => initial ?? nav.initNavigation());
+  const apply = useCallback((next: nav.NavigationState | null) => {
+    // A refused navigation (the guard said no) leaves the stack as it is.
+    if (next) setState(next);
+  }, []);
+  const value = useMemo(() => ({ state, rules, apply }), [state, rules, apply]);
+  return <NavigationContext.Provider value={value}>{children}</NavigationContext.Provider>;
+}
+
+function useNavigation(): NavigationContextValue {
+  const value = useContext(NavigationContext);
+  if (!value) throw new Error('NavigationProvider is missing');
+  return value;
+}
+
+export interface Router {
+  push(href: Href): void;
+  replace(href: Href): void;
+  navigate(href: Href): void;
+  back(): void;
+  dismissTo(href: Href): void;
+  setParams(params: Record<string, string>): void;
+  canGoBack(): boolean;
+}
+
+export function useRouter(): Router {
+  const { state, rules, apply } = useNavigation();
+  const go = useCallback((href: Href, kind: 'push' | 'replace' | 'dismissTo') => {
+    const { id, params } = resolveHref(href);
+    apply(kind === 'push' ? nav.push(state, rules, id, params) : kind === 'replace' ? nav.replace(state, rules, id, params) : nav.dismissTo(state, rules, id, params));
+  }, [state, rules, apply]);
+  return useMemo(
+    () => ({
+      push: (href) => go(href, 'push'),
+      replace: (href) => go(href, 'replace'),
+      navigate: (href) => go(href, 'push'),
+      dismissTo: (href) => go(href, 'dismissTo'),
+      back: () => apply(nav.back(state)),
+      setParams: (params) => apply(nav.setParams(state, params)),
+      canGoBack: () => state.stack.length > 1,
+    }),
+    [go, apply, state],
+  );
+}
+
+/** The imperative `router` object expo-router exported, for code outside a component. */
+let activeRouter: Router | null = null;
+export const router: Router = {
+  push: (href) => activeRouter?.push(href),
+  replace: (href) => activeRouter?.replace(href),
+  navigate: (href) => activeRouter?.navigate(href),
+  back: () => activeRouter?.back(),
+  dismissTo: (href) => activeRouter?.dismissTo(href),
+  setParams: (params) => activeRouter?.setParams(params),
+  canGoBack: () => activeRouter?.canGoBack() ?? false,
+};
+
+/** Binds the module-level router to the provider's. Called by NavigationProvider's host. */
+export function useBindRouter(): void {
+  const value = useRouter();
+  useEffect(() => {
+    activeRouter = value;
+    return () => {
+      if (activeRouter === value) activeRouter = null;
+    };
+  }, [value]);
+}
+
+export function useLocalSearchParams(): Record<string, string> {
+  return nav.localParams(useNavigation().state);
+}
+
+export function useGlobalSearchParams(): Record<string, string> {
+  return useLocalSearchParams();
+}
+
+export function usePathname(): string {
+  return nav.pathname(useNavigation().state);
+}
+
+export function useSegments(): string[] {
+  return nav.segments(useNavigation().state);
+}
+
+/** Only the top screen is mounted by the host, so it is always the focused one. */
+export function useIsFocused(): boolean {
+  return true;
+}
+
+/** Runs [effect] while the screen is focused (mounted), with its cleanup on unmount. */
+export function useFocusEffect(effect: () => void | (() => void)): void {
+  useEffect(() => {
+    const cleanup = effect();
+    return typeof cleanup === 'function' ? cleanup : undefined;
+    // The caller's effect identity is the dependency expo-router left to the caller too.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}

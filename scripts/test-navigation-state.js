@@ -36,6 +36,11 @@ function check(name, cond, detail = '') {
     'every mode shows an allowed top',
     ['main', 'onboarding', 'unavailable'].every((m) => nav.allows(rules, m, nav.top(nav.setMode(start, m)).destination)),
   );
+  const withParam = nav.push(start, rules, 'torrent/[id]', { id: 'abc' });
+  check('pathname fills dynamic params', nav.pathname(withParam) === '/torrent/abc');
+  check('segments splits the pathname', nav.segments(withParam).join() === 'torrent,abc');
+  check('local params are the top entry params', nav.localParams(withParam).id === 'abc');
+  check('setParams changes the top only', nav.localParams(nav.setParams(withParam, { x: '1' })).x === '1');
 
   if (failed) {
     console.error(`\nnavigation state: ${failed} failed`);

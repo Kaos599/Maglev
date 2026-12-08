@@ -86,3 +86,32 @@ export function switchTab(state: NavigationState, tab: string): NavigationState 
 export function setMode(state: NavigationState, mode: NavMode): NavigationState {
   return { ...state, mode, stack: [{ destination: rootFor(mode), params: {} }] };
 }
+
+/** The href of the top screen, with [name] slots filled. This is what usePathname returns. */
+export function pathname(state: NavigationState): string {
+  const entry = top(state);
+  // expo-router's pathname is always rooted, whatever form the destination was stored in.
+  let path = entry.destination.startsWith('/') ? entry.destination : `/${entry.destination}`;
+  for (const [key, value] of Object.entries(entry.params)) path = path.replace(`[${key}]`, value);
+  return path;
+}
+
+/** The pathname split on '/', as expo-router's useSegments returned it. */
+export function segments(state: NavigationState): string[] {
+  const path = pathname(state).replace(/^\/+|\/+$/g, '');
+  return path ? path.split('/') : [];
+}
+
+/** The top screen's params: dynamic route values and query values together, as useLocalSearchParams returns them. */
+export function localParams(state: NavigationState): Record<string, string> {
+  return { ...top(state).params };
+}
+
+/** Sets one param on the top screen without moving the stack. */
+export function setParams(state: NavigationState, params: Record<string, string>): NavigationState {
+  const entry = top(state);
+  return {
+    ...state,
+    stack: [...state.stack.slice(0, -1), { ...entry, params: { ...entry.params, ...params } }],
+  };
+}
