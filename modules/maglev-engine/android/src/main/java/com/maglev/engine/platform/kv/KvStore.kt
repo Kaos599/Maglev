@@ -3,31 +3,46 @@ package com.maglev.engine.platform.kv
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
+import java.io.File
 
 /**
- * expo-sqlite/kv-store replacement. It keeps the same database file (`ExpoSQLiteStorage`) and the
- * same `storage(key, value)` table, so values written by the old JS store survive the port.
+ * expo-sqlite/kv-store replacement. It keeps the same database file and the same
+ * `storage(key, value)` table, so values written by the old JS store survive the port.
+ *
+ * expo-sqlite keeps its databases in `filesDir/SQLite`, not the usual `databases/` folder
+ * (expo/modules/sqlite/SQLiteModule.kt: defaultDatabaseDirectory), so that is where this opens.
  *
  * Reads and writes are synchronous, because the JS side reads saved settings during its first
- * render and has no async point to wait at. SQLite itself is thread-safe; the helper is shared.
+ * render and has no async point to wait at. SQLite itself is thread-safe; one database is shared.
  */
 internal object KvStore {
     private const val DB_NAME = "ExpoSQLiteStorage"
     private const val TABLE = "storage"
 
     @Volatile
-    private var helper: Helper? = null
+    private var database: SQLiteDatabase? = null
 
-    private fun helper(context: Context): Helper =
-        helper ?: Helper(context.applicationContext).also { helper = it }
+    private fun database(context: Context): SQLiteDatabase {
+        database?.let { return it }
+        synchronized(this) {
+            database?.let { return it }
+            val dir = File(context.filesDir, "SQLite").apply { mkdirs() }
+            val file = File(dir, DB_NAME)
+            val opened = SQLiteDatabase.openDatabase(
+                file.path,
+                null,
+                SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.CREATE_IF_NECESSARY,
+            )
+            opened.execSQL("CREATE TABLE IF NOT EXISTS $TABLE (key TEXT PRIMARY KEY NOT NULL, value TEXT)")
+            database = opened
+            return opened
+        }
+    }
 
     fun get(context: Context, key: String): String? {
-        helper(context).readableDatabase
-            .rawQuery("SELECT value FROM $TABLE WHERE key = ?", arrayOf(key))
-            .use { cursor ->
-                return if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
+        database(context).rawQuery("SELECT value FROM $TABLE WHERE key = ?", arrayOf(key)).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
     }
 
     fun set(context: Context, key: String, value: String) {
@@ -35,21 +50,10 @@ internal object KvStore {
             put("key", key)
             put("value", value)
         }
-        helper(context).writableDatabase
-            .insertWithOnConflict(TABLE, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        database(context).insertWithOnConflict(TABLE, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     fun remove(context: Context, key: String) {
-        helper(context).writableDatabase.delete(TABLE, "key = ?", arrayOf(key))
-    }
-
-    private class Helper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) {
-        override fun onCreate(db: SQLiteDatabase) {
-            db.execSQL("CREATE TABLE IF NOT EXISTS $TABLE (key TEXT PRIMARY KEY NOT NULL, value TEXT)")
-        }
-
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            // The old JS store created the same table; there is nothing to migrate yet.
-        }
+        database(context).delete(TABLE, "key = ?", arrayOf(key))
     }
 }
