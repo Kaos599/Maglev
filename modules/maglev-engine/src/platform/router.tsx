@@ -6,7 +6,7 @@
  * a layout's <Stack> or <Tabs> renders the next element through <Outlet>. So the tab shell
  * renders inside the root stack, exactly in file order.
  */
-import { createContext, useContext, useEffect } from 'react';
+import { Children, createContext, isValidElement, useContext, useEffect, useMemo } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { ROUTE_CHAINS } from './routeChains.generated.ts';
@@ -70,12 +70,51 @@ export function Outlet() {
   return <ChainNode chain={value.chain} index={value.index + 1} />;
 }
 
-/** The stack layout. Screen declarations are config; the host already picked the screen. */
+/** The destination ids a declared screen name covers. `(tabs)` covers every tab file. */
+function hrefsForScreen(name: string): string[] {
+  if (name === '(tabs)') {
+    return ROUTE_DESTINATIONS.filter((r) => r.file.startsWith('app/(tabs)/')).map((r) => r.id);
+  }
+  const id = name.startsWith('/') ? name : `/${name}`;
+  return ROUTE_DESTINATIONS.filter((r) => r.id === id || r.id.startsWith(`${id}/`)).map((r) => r.id);
+}
+
+/** The routes declared under the first guard that is open, in child order. */
+function declaredHrefs(children: ReactNode): string[] {
+  const hrefs: string[] = [];
+  const visit = (node: ReactNode): void => {
+    Children.forEach(node, (child) => {
+      if (!isValidElement(child)) return;
+      const props = child.props as { guard?: boolean; name?: string; children?: ReactNode };
+      if (child.type === Stack.Protected) {
+        if (props.guard) visit(props.children);
+        return;
+      }
+      if (child.type === Stack.Screen && typeof props.name === 'string') hrefs.push(...hrefsForScreen(props.name));
+    });
+  };
+  visit(children);
+  return hrefs;
+}
+
+/**
+ * The stack layout. The screen declarations are config: the guards say which routes may show,
+ * and the host already knows the screen. A path outside the open guard is sent to its first route.
+ */
 export function Stack({ children }: { children?: ReactNode }) {
+  const pathname = usePathname();
+  const current = useRouter();
+  const declared = useMemo(() => declaredHrefs(children), [children]);
+  const currentId = matchRoute(pathname)?.destination.id ?? '/';
+  const allowed = declared.length === 0 || declared.includes(currentId);
+  const first = declared[0];
+  useEffect(() => {
+    if (!allowed && first) current.replace(first);
+  }, [allowed, first, current]);
   return (
     <>
       {children}
-      <Outlet />
+      {allowed ? <Outlet /> : null}
     </>
   );
 }
