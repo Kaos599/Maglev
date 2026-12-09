@@ -61,6 +61,8 @@ test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and
 test-browser-found-files|browser|Found-files list: sizes, Clear, remove, reset on navigation, size probe limits.
 test-stream-contract|engine,downloads|HLS and DASH saving: JNI names, error codes and the join-before-copy order agree across layers.
 test-route-guards|ui|Every route is inside a Stack.Protected block, so a fresh install opens onboarding.
+test-route-registry|ui|Every app/ route is in the registry, and the generated TS, Kotlin and screen files match it.
+test-navigation-state|ui|The navigation state, its selectors and the guard's route expansion match the model.
 test-onboarding-layout|ui|Onboarding step columns keep their width, so no step renders blank.
 test-service-downloads|engine,downloads|The foreground service stays up for link-only downloads after a restart.
 test-transfers-ui|transfers|Card status lines, link speed in the header total, clipboard links, mixed selection.
