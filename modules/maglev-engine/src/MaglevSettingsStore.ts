@@ -177,6 +177,8 @@ export class MaglevSettingsStore {
   private listeners: Set<SettingsListener> = new Set();
   private kv: SyncKv;
   private storageKey = 'maglev_settings';
+  /** The payload already on disk, so a repeat update does not write again. */
+  private lastPersisted: string | null = null;
 
   private constructor() {
     this.kv = loadKv();
@@ -285,7 +287,12 @@ export class MaglevSettingsStore {
 
   private persist(): void {
     try {
-      this.kv.setItemSync(this.storageKey, JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: this.settings }));
+      const payload = JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: this.settings });
+      // Many updates repeat the same payload (a re-render, a no-op patch). The write is
+      // synchronous SQLite on the JS thread, so skip it when nothing changed.
+      if (payload === this.lastPersisted) return;
+      this.kv.setItemSync(this.storageKey, payload);
+      this.lastPersisted = payload;
     } catch {
       // storage unavailable: settings stay in memory for this session
     }
