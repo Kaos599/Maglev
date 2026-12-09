@@ -97,11 +97,10 @@ function declaredHrefs(children: ReactNode): string[] {
   return hrefs;
 }
 
-/**
- * The stack layout. The screen declarations are config: the guards say which routes may show,
+/** The stack layout. The screen declarations are config: the guards say which routes may show,
  * and the host already knows the screen. A path outside the open guard is sent to its first route.
- */
-export function Stack({ children }: { children?: ReactNode }) {
+ * `screenOptions` is accepted for compatibility; the host has no header to configure. */
+export function Stack({ children, screenOptions: _screenOptions }: { children?: ReactNode; screenOptions?: any }) {
   const pathname = usePathname();
   const current = useRouter();
   const declared = useMemo(() => declaredHrefs(children), [children]);
@@ -119,7 +118,7 @@ export function Stack({ children }: { children?: ReactNode }) {
   );
 }
 
-Stack.Screen = function StackScreen(_props: { name: string; options?: unknown }) {
+Stack.Screen = function StackScreen(_props: { name?: string; options?: any; [key: string]: any }) {
   return null;
 };
 
@@ -128,7 +127,7 @@ Stack.Protected = function StackProtected({ guard, children }: { guard: boolean;
 };
 
 /** The tab shell: the active tab's screen above a bar that opens each tab's root. */
-export function Tabs({ children }: { children?: ReactNode }) {
+export function Tabs({ children, screenOptions: _screenOptions, screenListeners: _screenListeners }: { children?: ReactNode; screenOptions?: any; screenListeners?: any }) {
   const current = useRouter();
   return (
     <View style={{ flex: 1 }}>
@@ -150,7 +149,7 @@ export function Tabs({ children }: { children?: ReactNode }) {
   );
 }
 
-Tabs.Screen = function TabsScreen(_props: { name: string; options?: unknown }) {
+Tabs.Screen = function TabsScreen(_props: { name?: string; options?: any; [key: string]: any }) {
   return null;
 };
 

@@ -6,7 +6,9 @@
     "noEmit": true,
     "paths": {
       "@/*": ["./*"],
-      "expo-modules-core": ["./node_modules/expo/node_modules/expo-modules-core"]
+      "expo-modules-core": ["./node_modules/expo/node_modules/expo-modules-core"],
+      "expo-router": ["./modules/maglev-engine/src/platform/router.tsx"],
+      "expo-router/entry": ["./modules/maglev-engine/src/platform/router-entry.tsx"]
     }
   },
   "include": [

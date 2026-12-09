@@ -156,7 +156,7 @@ export default function TabLayout() {
               title,
               tabBarAccessibilityLabel: title,
               // TabButton draws the icon and label itself (see the note on TabButton).
-              tabBarButton: (props) => <TabButton {...props} icon={icon} title={title} badge={badge} dot={dot} />,
+              tabBarButton: (props: any) => <TabButton {...props} icon={icon} title={title} badge={badge} dot={dot} />,
             }
       }
     />
@@ -204,7 +204,7 @@ export default function TabLayout() {
 
   return (
     <Tabs
-      screenListeners={({ route, navigation }) => ({
+      screenListeners={({ route, navigation }: any) => ({
         tabPress: () => haptic('select'),
         focus: () => {
           current.current = { name: route.name, go: (name) => navigation.navigate(name as never) };

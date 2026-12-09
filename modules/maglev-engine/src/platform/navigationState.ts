@@ -107,13 +107,15 @@ export function localParams(state: NavigationState): Record<string, string> {
   return { ...top(state).params };
 }
 
-/** Sets one param on the top screen without moving the stack. */
-export function setParams(state: NavigationState, params: Record<string, string>): NavigationState {
+/** Sets params on the top screen without moving the stack. An undefined value clears the key. */
+export function setParams(state: NavigationState, params: Record<string, string | undefined>): NavigationState {
   const entry = top(state);
-  return {
-    ...state,
-    stack: [...state.stack.slice(0, -1), { ...entry, params: { ...entry.params, ...params } }],
-  };
+  const merged: Record<string, string> = { ...entry.params };
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined) delete merged[key];
+    else merged[key] = value;
+  }
+  return { ...state, stack: [...state.stack.slice(0, -1), { ...entry, params: merged }] };
 }
 
 /** The destination id of the screen on top. */

@@ -48,7 +48,7 @@ export interface Router {
   navigate(href: Href): void;
   back(): void;
   dismissTo(href: Href): void;
-  setParams(params: Record<string, string>): void;
+  setParams(params: Record<string, string | undefined>): void;
   canGoBack(): boolean;
 }
 
@@ -95,20 +95,20 @@ export function useBindRouter(): void {
   }, [value]);
 }
 
-export function useLocalSearchParams(): Record<string, string> {
-  return nav.localParams(useNavigation().state);
+export function useLocalSearchParams<T extends Record<string, string> = Record<string, string>>(): T {
+  return nav.localParams(useNavigation().state) as T;
 }
 
-export function useGlobalSearchParams(): Record<string, string> {
-  return useLocalSearchParams();
+export function useGlobalSearchParams<T extends Record<string, string> = Record<string, string>>(): T {
+  return useLocalSearchParams<T>();
 }
 
 export function usePathname(): string {
   return nav.pathname(useNavigation().state);
 }
 
-export function useSegments(): string[] {
-  return nav.segments(useNavigation().state);
+export function useSegments<T extends string[] = string[]>(): T {
+  return nav.segments(useNavigation().state) as T;
 }
 
 /** Only the top screen is mounted by the host, so it is always the focused one. */
