@@ -112,7 +112,6 @@ export function Stack({ children, screenOptions: _screenOptions }: { children?: 
   }, [allowed, first, current]);
   return (
     <>
-      {children}
       {allowed ? <Outlet /> : null}
     </>
   );
@@ -127,11 +126,10 @@ Stack.Protected = function StackProtected({ guard, children }: { guard: boolean;
 };
 
 /** The tab shell: the active tab's screen above a bar that opens each tab's root. */
-export function Tabs({ children, screenOptions: _screenOptions, screenListeners: _screenListeners }: { children?: ReactNode; screenOptions?: any; screenListeners?: any }) {
+export function Tabs({ children: _children, screenOptions: _screenOptions, screenListeners: _screenListeners }: { children?: ReactNode; screenOptions?: any; screenListeners?: any }) {
   const current = useRouter();
   return (
     <View style={{ flex: 1 }}>
-      {children}
       <Outlet />
       <View style={{ flexDirection: 'row' }}>
         {tabDestinations(ROUTE_DESTINATIONS).map((tab) => (
