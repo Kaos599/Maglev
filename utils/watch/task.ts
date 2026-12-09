@@ -1,10 +1,14 @@
 // The background job. Import this file once for its side effect, at the top of app/_layout.tsx, so the task is defined
 // in the global scope in the app and in the headless run. WorkManager runs it as one periodic job, at the shortest
 // interval among the active watches.
-//   TaskManager.defineTask: https://docs.expo.dev/versions/v58.0.0/sdk/task-manager/
-//   BackgroundTask:         https://docs.expo.dev/versions/v58.0.0/sdk/background-task/
-import * as BackgroundTask from 'expo-background-task';
-import * as TaskManager from 'expo-task-manager';
+//   The Kotlin scheduler and headless service: modules/maglev-engine/android/.../platform/work/
+import {
+  BackgroundTaskResult,
+  defineTask,
+  isTaskRegisteredAsync,
+  registerTaskAsync,
+  unregisterTaskAsync,
+} from '../../modules/maglev-engine/src/platform/work.ts';
 import Storage from '../../modules/maglev-engine/src/platform/kv.ts';
 import { loadExtraProviders } from '../../components/search/extra';
 import { providerMap } from '../../components/search/meta';
@@ -63,12 +67,12 @@ function liveDeps(): CycleDeps {
   };
 }
 
-TaskManager.defineTask(WATCH_TASK, async () => {
+defineTask(WATCH_TASK, async () => {
   try {
     await runWatchCycle(liveDeps());
-    return BackgroundTask.BackgroundTaskResult.Success;
+    return BackgroundTaskResult.Success;
   } catch {
-    return BackgroundTask.BackgroundTaskResult.Failed;
+    return BackgroundTaskResult.Failed;
   }
 });
 
@@ -76,12 +80,12 @@ TaskManager.defineTask(WATCH_TASK, async () => {
 async function syncWatchTask(list: Watch[]): Promise<void> {
   try {
     if (hasActive(list)) {
-      await BackgroundTask.registerTaskAsync(WATCH_TASK, { minimumInterval: jobIntervalMinutes(list) });
-    } else if (await TaskManager.isTaskRegisteredAsync(WATCH_TASK)) {
-      await BackgroundTask.unregisterTaskAsync(WATCH_TASK);
+      await registerTaskAsync(WATCH_TASK, { minimumInterval: jobIntervalMinutes(list) });
+    } else if (await isTaskRegisteredAsync(WATCH_TASK)) {
+      await unregisterTaskAsync(WATCH_TASK);
     }
   } catch {
-    // Background work is unavailable (for example in Expo Go). The list still works; the next change retries.
+    // Background work is unavailable (for example a restricted device). The list still works; the next change retries.
   }
 }
 

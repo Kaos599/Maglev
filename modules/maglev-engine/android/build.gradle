@@ -54,6 +54,9 @@ android {
 
 dependencies {
     implementation project(':expo-modules-core')
+    // The headless task service (platform/work) is React Native's own class, and expo-modules-core
+    // does not expose React on the compile classpath. The version comes from the RN Gradle plugin.
+    implementation "com.facebook.react:react-android"
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.23"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
     implementation "androidx.core:core-ktx:1.17.0"

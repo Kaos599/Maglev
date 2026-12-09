@@ -49,6 +49,11 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- Runs a registered JS task in a headless JS context from WorkManager, replacing Expo's task service. -->
+        <service
+            android:name=".platform.work.WatchTaskService"
+            android:exported="false" />
+
         <service
             android:name=".service.MaglevTileService"
             android:exported="true"
