@@ -26,6 +26,8 @@ android {
         versionCode 1
         versionName "0.1.0"
         consumerProguardFiles 'consumer-rules.pro'
+        // The instrumented tests run the WorkManager scheduling on a device.
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
@@ -90,6 +92,8 @@ dependencies {
 
     // JVM unit tests: android.jar stubs org.json and org.xmlpull, so real implementations go on the test classpath.
     testImplementation "junit:junit:4.13.2"
+    androidTestImplementation "androidx.test:runner:1.6.2"
+    androidTestImplementation "androidx.test.ext:junit:1.2.1"
     testImplementation "org.json:json:20240303"
     testImplementation "xmlpull:xmlpull:1.1.3.1"
     testImplementation "net.sf.kxml:kxml2:2.3.0"
