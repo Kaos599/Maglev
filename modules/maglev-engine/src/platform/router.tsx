@@ -12,7 +12,7 @@ import { Pressable, Text, View } from 'react-native';
 import { ROUTE_CHAINS } from './routeChains.generated.ts';
 import { ROUTE_DESTINATIONS } from './routeRegistry.generated.ts';
 import { matchRoute, type Href } from './nav.ts';
-import { tabDestinations } from './navigationState.ts';
+import { hrefsForScreen, tabDestinations } from './navigationState.ts';
 import {
   NavigationProvider,
   router,
@@ -70,15 +70,6 @@ export function Outlet() {
   return <ChainNode chain={value.chain} index={value.index + 1} />;
 }
 
-/** The destination ids a declared screen name covers. `(tabs)` covers every tab file. */
-function hrefsForScreen(name: string): string[] {
-  if (name === '(tabs)') {
-    return ROUTE_DESTINATIONS.filter((r) => r.file.startsWith('app/(tabs)/')).map((r) => r.id);
-  }
-  const id = name.startsWith('/') ? name : `/${name}`;
-  return ROUTE_DESTINATIONS.filter((r) => r.id === id || r.id.startsWith(`${id}/`)).map((r) => r.id);
-}
-
 /** The routes declared under the first guard that is open, in child order. */
 function declaredHrefs(children: ReactNode): string[] {
   const hrefs: string[] = [];
@@ -90,7 +81,7 @@ function declaredHrefs(children: ReactNode): string[] {
         if (props.guard) visit(props.children);
         return;
       }
-      if (child.type === Stack.Screen && typeof props.name === 'string') hrefs.push(...hrefsForScreen(props.name));
+      if (child.type === Stack.Screen && typeof props.name === 'string') hrefs.push(...hrefsForScreen(props.name, ROUTE_DESTINATIONS));
     });
   };
   visit(children);

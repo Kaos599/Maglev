@@ -51,6 +51,15 @@ function check(name, cond, detail = '') {
   ]);
   check('tabDestinations keeps only the (tabs) group', JSON.stringify(tabs.map((t) => t.id)) === JSON.stringify(['/', '/search']));
 
+  const { ROUTE_DESTINATIONS } = await import(path.join(__dirname, '..', 'modules/maglev-engine/src/platform/routeRegistry.generated.ts'));
+  const tabsAll = nav.hrefsForScreen('(tabs)', ROUTE_DESTINATIONS);
+  check('(tabs) covers every tab file', tabsAll.includes('/') && tabsAll.includes('/search') && tabsAll.includes('/settings'));
+  check('(tabs) does not cover a non-tab screen', !tabsAll.includes('/browser'));
+  check('a plain screen name covers itself', JSON.stringify(nav.hrefsForScreen('engine-error', ROUTE_DESTINATIONS)) === JSON.stringify(['/engine-error']));
+  check('a dynamic name is kept', JSON.stringify(nav.hrefsForScreen('torrent/[id]', ROUTE_DESTINATIONS)) === JSON.stringify(['/torrent/[id]']));
+  check('a nested name covers its subtree', nav.hrefsForScreen('settings', ROUTE_DESTINATIONS).includes('/settings/about'));
+  check('an unknown name covers nothing', nav.hrefsForScreen('no-such-screen', ROUTE_DESTINATIONS).length === 0);
+
   if (failed) {
     console.error(`\nnavigation state: ${failed} failed`);
     process.exit(1);

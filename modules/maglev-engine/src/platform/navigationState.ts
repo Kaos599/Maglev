@@ -138,3 +138,16 @@ export function tabDestinations(
 ): { id: string }[] {
   return routes.filter((r) => r.kind === 'screen' && r.file.startsWith('app/(tabs)/')).map((r) => ({ id: r.id }));
 }
+
+/**
+ * The destination ids a declared screen name covers. `(tabs)` covers every tab file, and a
+ * plain name covers itself and everything under it. This is what the stack's guard allows.
+ */
+export function hrefsForScreen(
+  name: string,
+  routes: readonly { id: string; file: string; kind: string }[],
+): string[] {
+  if (name === '(tabs)') return routes.filter((r) => r.file.startsWith('app/(tabs)/')).map((r) => r.id);
+  const id = name.startsWith('/') ? name : `/${name}`;
+  return routes.filter((r) => r.id === id || r.id.startsWith(`${id}/`)).map((r) => r.id);
+}
