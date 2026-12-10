@@ -39,6 +39,13 @@ impl Downloads {
             sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),
             #[cfg(test)]
             boost_test: AtomicBool::new(false),
+            #[cfg(test)]
+            space_test: Mutex::new(None),
+            admission: Mutex::new(()),
+            // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
+            target_free: std::sync::atomic::AtomicI64::new(if cfg!(test) { TARGET_NOT_STAGING } else { TARGET_UNKNOWN }),
+            torrent_writers: std::sync::OnceLock::new(),
+            retrying: Mutex::new(std::collections::HashSet::new()),
         });
         me.restore();
         me
@@ -108,8 +115,10 @@ impl Downloads {
                     rec.held = if sc.stream.is_some() { sc.stream_held() } else { sc.held() };
                 }
             }
-            // The password, cookie or signed query lived in memory only: ask for the link again.
-            if rec.needs_login && !rec.mux_needed {
+            // The password, cookie or signed query lived in memory only: ask for the link again. A join that has all its
+            // parts on disk (`mux_needed` in `verifying`) fetches nothing more, so it never needs one; a joined pair
+            // still downloading does, like any other link (a video-site read's pair waits as `LINK_EXPIRED`).
+            if rec.needs_login && !(rec.mux_needed && rec.state == State::Verifying) {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {
                     if rec.secret_link && rec.state == State::Paused(PauseReason::User) {
@@ -118,7 +127,7 @@ impl Downloads {
                     rec.state = st;
                     rec.paused_tag = None;
                     rec.status = None;
-                    rec.error = Some(needs_link_info(None, true, false));
+                    rec.error = Some(needs_link_info(None, true, false, rec.from_read));
                 }
             }
             inner.live.insert(rec.id.clone(), Live::default());

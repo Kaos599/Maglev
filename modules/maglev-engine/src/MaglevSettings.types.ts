@@ -27,7 +27,7 @@ export type EncryptionMode = 'REQUIRED' | 'PREFERRED' | 'DISABLED';
 export type ProxyType = 'SOCKS5' | 'HTTP';
 export type ProxyScope = 'ALL' | 'TRACKERS_ONLY' | 'PEERS_ONLY';
 export type SpeedPreset = 'UNLIMITED' | '1MB' | '2MB' | '5MB' | '10MB' | 'CUSTOM';
-export type BatteryCutoffThreshold = 0 | 15 | 20 | 30; // 0 = disabled
+export type BatteryCutoffThreshold = number; // whole percent 0 to 100; 0 = disabled
 export type SeedingRatioLimit = 0 | 1.0 | 1.5 | 2.0 | 3.0; // 0 = unlimited
 export type SeedingDurationLimit = 0 | 3600 | 21600 | 86400; // 0 = unlimited, 1h, 6h, 24h
 export type AutoRetryMode = 'off' | 'after';
@@ -108,6 +108,8 @@ export interface BandwidthSettings {
   globalPeerCeiling: number;
   seedingRatioLimit: SeedingRatioLimit;
   seedingDurationLimitSeconds: SeedingDurationLimit;
+  /** "Stop when done": a finished torrent stops instead of sharing. Sent to Rust as `stop_when_done`; a torrent's own choice wins. */
+  stopWhenDone: boolean;
   /** Give up on a torrent that finds no peers after this long (0 = never). Sent to Rust as `peer_timeout_secs`. */
   peerTimeoutMins: PeerTimeoutMins;
   /** Retry a failed link download by itself after `autoRetryDelayMin`. Read in Kotlin (WorkManager), never sent to Rust. */
@@ -156,6 +158,8 @@ export interface AppearanceSettings {
   swipeActions: boolean;
   /** Transfers screen: a file-type icon on the left of each card. UI only. On by default. */
   showFileIcons: boolean;
+  /** Short buzzes on taps, adds and finishes (constants/haptics.ts). UI only. On by default. */
+  vibration: boolean;
 }
 
 export type SubtitleHearingPref = 'both' | 'prefer' | 'avoid';
@@ -216,7 +220,15 @@ export interface NotificationSettings {
 }
 
 /** Bump when the persisted shape changes; the store migrates older payloads with defaults. */
-export const SETTINGS_SCHEMA_VERSION = 4;
+export const SETTINGS_SCHEMA_VERSION = 5;
+
+/**
+ * The incoming port a new install starts with. A build can ask for another one through its app config
+ * (`extra.defaultListenPort`): the pull request build installs next to the real app, and two apps on one phone
+ * can't both listen on 6881. A port the user typed is never changed, except that a pull request build moves a saved
+ * 6881 (the old shared default) to its own port once.
+ */
+export const DEFAULT_LISTEN_PORT = 6881;
 
 export interface MaglevSettings {
   /** True once the first-run onboarding has been completed. */
@@ -255,6 +267,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     showSpeedTotals: false,
     swipeActions: true,
     showFileIcons: true,
+    vibration: true,
   },
   storage: {
     storageMode: 'POSIX',
@@ -277,6 +290,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     globalPeerCeiling: 200,
     seedingRatioLimit: 1.5,
     seedingDurationLimitSeconds: 21600, // 6 hours
+    stopWhenDone: false,
     peerTimeoutMins: 10,
     autoRetry: 'after',
     autoRetryDelayMin: 5,
@@ -292,8 +306,8 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     currentSsid: 'Home-5G',
     upnpEnabled: true,
     portForwardingStatus: 'MAPPED',
-    listeningPort: 6881,
-    mappedPort: 6881,
+    listeningPort: DEFAULT_LISTEN_PORT,
+    mappedPort: DEFAULT_LISTEN_PORT,
     encryption: 'PREFERRED',
     dhtEnabled: true,
     pexEnabled: true,

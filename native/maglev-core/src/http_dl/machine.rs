@@ -71,6 +71,18 @@ pub enum DlError {
     StreamUnsupported,
     /// Stream: joining video and audio failed. Retry only runs the join again.
     MuxFailed,
+    /// Share link (Drive, MediaFire, OneDrive): the file is private, or its downloads are off.
+    SharePrivate,
+    /// Share link: Drive's download quota for the file is used up for now.
+    ShareQuota,
+    /// Share link: a Google Docs, Sheets, Slides or Forms file.
+    ShareNotAFile,
+    /// Share link: a folder.
+    ShareFolder,
+    /// Share link: the file was deleted, or the link is wrong.
+    ShareGone,
+    /// Share link: a page Maglev can't read.
+    ShareChanged,
 }
 
 impl DlError {
@@ -92,6 +104,12 @@ impl DlError {
             DlError::StreamLive => "STREAM_LIVE",
             DlError::StreamUnsupported => "STREAM_UNSUPPORTED",
             DlError::MuxFailed => "MUX_FAILED",
+            DlError::SharePrivate => "SHARE_PRIVATE",
+            DlError::ShareQuota => "SHARE_QUOTA",
+            DlError::ShareNotAFile => "SHARE_NOT_A_FILE",
+            DlError::ShareFolder => "SHARE_FOLDER",
+            DlError::ShareGone => "SHARE_GONE",
+            DlError::ShareChanged => "SHARE_CHANGED",
         }
     }
 }
@@ -173,6 +191,9 @@ pub enum Event {
     SecretsLost,
     /// Extra: `UserRetry` while governance blocks. Goes to the pause instead of the network.
     UserRetryBlocked(PauseReason),
+    /// Extra: `UserResume` refused before anything is written (no room above the storage reserve). Stays paused, for
+    /// that reason.
+    UserResumeBlocked(PauseReason),
     /// Extra (streams): the playlist can't be saved (protected, live or unsupported). Probe or transfer.
     StreamRefused(DlError),
     /// Extra (streams): Kotlin could not join the video and audio parts.
@@ -189,6 +210,9 @@ pub enum Event {
     UserStartOver,
     /// Extra: `UserStartOver` while governance blocks. It stays paused, now for that rule, on the new link.
     UserStartOverBlocked(PauseReason),
+    /// Extra (share links): reading the share link ended on one of the `Share*` errors. Probe or transfer; a page is
+    /// never saved, so nothing of the answer is kept.
+    ShareRefused(DlError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,6 +325,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         (S::Paused(PauseReason::User), E::GovClear(_)) => (S::Paused(PauseReason::User), vec![]),
         (S::Paused(r), E::GovClear(r2)) if r == r2 => (S::Queued, vec![]),
         (S::Paused(_), E::UserResume) => (S::Queued, vec![]),
+        (S::Paused(_), E::UserResumeBlocked(r)) => (S::Paused(r), vec![]),
 
         (S::Downloading, E::Transient { attempts }) => {
             if attempts < MAX_ATTEMPTS {
@@ -365,6 +390,10 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         (S::Downloading, E::StreamRefused(e)) => (S::Error(e), vec![Effect::KeepPart]),
         (S::Verifying, E::MuxFailed) => (S::Error(DlError::MuxFailed), vec![Effect::KeepPart]),
         (S::Error(DlError::MuxFailed), E::RetryMux) => (S::Verifying, vec![]),
+
+        // Extra (share links). The bytes already on disk stay for Retry, which reads the share link again.
+        (S::Resolving, E::ShareRefused(e)) => (S::Error(e), vec![]),
+        (S::Downloading, E::ShareRefused(e)) => (S::Error(e), vec![Effect::KeepPart]),
 
         (S::Error(_), E::UserRetry) => (S::Resolving, vec![Effect::Probe]),
         (S::Error(_), E::UserRetryBlocked(r)) => (S::Paused(r), vec![]),
@@ -673,6 +702,17 @@ mod tests {
     }
 
     #[test]
+    fn a_resume_without_room_stays_paused_and_starts_nothing() {
+        for r in [PauseReason::User, PauseReason::Network, PauseReason::Storage] {
+            assert_eq!(step(S::Paused(r), E::UserResumeBlocked(PauseReason::Storage)), (S::Paused(PauseReason::Storage), vec![]));
+        }
+        // Only a paused download is resumed.
+        for s in [S::Queued, S::Downloading, S::Resolving, S::Finished] {
+            assert_eq!(step(s, E::UserResumeBlocked(PauseReason::Storage)), (s, vec![]));
+        }
+    }
+
+    #[test]
     fn start_over_probes_only_from_a_pause() {
         assert_eq!(step(S::Paused(PauseReason::User), E::UserStartOver), (S::Resolving, vec![F::Probe]));
         assert_eq!(
@@ -938,6 +978,18 @@ mod tests {
             step(S::Verifying, E::HashOk),
             (S::Finished, vec![F::RenamePart, F::MediaScan, F::NotifyFinished])
         );
+    }
+
+    #[test]
+    fn a_share_link_that_cannot_be_read_ends_on_its_own_error_and_retry_reads_it_again() {
+        assert_eq!(step(S::Resolving, E::ShareRefused(DlError::ShareQuota)), (S::Error(DlError::ShareQuota), vec![]));
+        assert_eq!(
+            step(S::Downloading, E::ShareRefused(DlError::SharePrivate)),
+            (S::Error(DlError::SharePrivate), vec![F::KeepPart])
+        );
+        assert_eq!(step(S::Queued, E::ShareRefused(DlError::ShareGone)), (S::Queued, vec![]));
+        assert_eq!(step(S::Error(DlError::ShareChanged), E::UserRetry), (S::Resolving, vec![F::Probe]));
+        assert_eq!(DlError::ShareNotAFile.as_str(), "SHARE_NOT_A_FILE");
     }
 
     #[test]

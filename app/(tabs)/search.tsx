@@ -7,7 +7,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon } from '../../components/PixelIcon';
-import { Button, Chip, EmptyBlock, IconButton, PressableScale, Screen, Sheet, TextField, type TextFieldRef } from '../../components/ui';
+import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, Sheet, TextField, type TextFieldRef } from '../../components/ui';
 import { ResultRow } from '../../components/search/ResultRow';
 import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../components/search/SkeletonRows';
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
@@ -859,6 +859,7 @@ export default function SearchScreen() {
   return (
     <Screen
       title="Search"
+      edges={EDGES_NO_BOTTOM}
       actions={
         <>
           {/* Labelled, not icon-only: people could not tell the globe opened the browser. Hidden when the Browser tab is on. */}
@@ -1035,16 +1036,18 @@ export default function SearchScreen() {
       {tray.node}
       <Sheet visible={!!confirm} onClose={() => setConfirm(null)} title="Add from a risky source?" subtitle={confirm?.reason}>
         <View style={styles.confirmActions}>
-          <Button
-            label="Add anyway"
-            fullWidth
-            onPress={() => {
-              const r = confirm?.result;
-              setConfirm(null);
-              if (r) void handleAdd(r);
-            }}
-          />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirm(null)} />
+          <ButtonPair>
+            <Button
+              label="Add anyway"
+              fullWidth
+              onPress={() => {
+                const r = confirm?.result;
+                setConfirm(null);
+                if (r) void handleAdd(r);
+              }}
+            />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirm(null)} />
+          </ButtonPair>
         </View>
       </Sheet>
     </Screen>
