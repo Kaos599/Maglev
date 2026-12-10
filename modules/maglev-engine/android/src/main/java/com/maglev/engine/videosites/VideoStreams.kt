@@ -147,7 +147,7 @@ internal object AudioAdd {
         mp3["audioFormat"] = "mp3"
         mp3["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
         mp3.putAll(AudioLadder.tagOptions(info, coverPath))
-        // The caller's options go last, as on the other routes, so a playlist's track number wins over the read's.
+        // The caller's options go last, as on the other routes (a playlist's track number is only sent when the read has none).
         mp3.putAll(extra)
         return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true)
         else EngineHost.addDownload(row.video.url, base + mp3)

@@ -842,20 +842,29 @@ object PlaylistQueue {
     private fun folderOf(q: JSONObject): String? = q.optString("folder").ifEmpty { null }
 
     /**
+     * The track number and size a song's tags get from its place in the list it was picked from, added after the read's own
+     * tags. The read's own track number always wins: a song whose read has one keeps it and its album (no place, no size
+     * from here). Only a read with no track number takes the song's place in the playlist or album instead, and then the
+     * size is added only when the read has no album either, since the list's size is the size of that album only when the
+     * list is the album: with no album the queue's own title is the album, so the album and the track agree.
+     */
+    private fun trackExtra(q: JSONObject, info: VideoSiteInfo.Info, e: JSONObject): Map<String, Any?> {
+        if (info.trackNumber != null) return emptyMap()
+        val track = e.optInt("trackNumber", 0).takeIf { it in 1..MAX_TRACK } ?: return emptyMap()
+        val out = LinkedHashMap<String, Any?>()
+        out["audioTrack"] = track
+        if (info.album.isNullOrBlank()) {
+            VideoSiteInfo.cleanTitle(q.optString("title")).takeIf { it.isNotEmpty() }?.let { out["audioAlbum"] = it }
+            e.optInt("totalTracks", 0).takeIf { it in track..MAX_TRACK }?.let { out["audioTrackTotal"] = it }
+        }
+        return out
+    }
+
+    /**
      * What a playlist queue adds to every download's options: its folder, and the entry's number as a name prefix. An entry of
      * a post's photos and videos (All) carries a kind and is named by a title that already ends with its place in the post,
      * so it gets the folder only: a number in front would count it twice.
      */
-    /**
-     * A song's place in the album or playlist it was picked from, as its track number and the list's size. It goes after
-     * the read's own tags, so a playlist numbers its songs by their place in it rather than by their place on their albums.
-     */
-    private fun trackExtra(e: JSONObject): Map<String, Any?> {
-        val track = e.optInt("trackNumber", 0).takeIf { it in 1..MAX_TRACK } ?: return emptyMap()
-        val total = e.optInt("totalTracks", 0).takeIf { it in track..MAX_TRACK }
-        return if (total != null) mapOf("audioTrack" to track, "audioTrackTotal" to total) else mapOf("audioTrack" to track)
-    }
-
     private fun playlistExtra(q: JSONObject, e: JSONObject): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>()
         q.optString("subfolder").ifEmpty { null }?.let { out["subfolder"] = it }
@@ -1184,7 +1193,7 @@ object PlaylistQueue {
                 // The hold is read from the copy loaded under the lock, so a Start all that landed meanwhile is seen.
                 val add = extra + holdOf(fresh)
                 if (audio != null) {
-                    AudioAdd.add(info, audio, url, folder, cover, tag, add + trackExtra(e), hidden)
+                    AudioAdd.add(info, audio, url, folder, cover, tag, add + trackExtra(q, info, e), hidden)
                 } else {
                     val row = option!!
                     if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag, noSite = hidden) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named, noSite = hidden) + add)
