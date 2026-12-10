@@ -301,7 +301,7 @@ export function importBookmarks(incoming: unknown): number {
 export function importBookmarkLinks(
   links: readonly ImportedLink[],
   now: number = Date.now(),
-): Omit<ImportMerge, 'list'> & { undo: (() => boolean) | null } {
+): Omit<ImportMerge, 'list'> & { undo: (() => number) | null } {
   const before = listBookmarks();
   const r = mergeImported(before, links, now, () => newId(now));
   if (r.added > 0) commit(r.list);
@@ -309,14 +309,17 @@ export function importBookmarkLinks(
     added: r.added,
     duplicates: r.duplicates,
     overCap: r.overCap,
-    // Puts the list back as it was, but only while it is still exactly what this import wrote: any rename, move, add or
-    // remove since then would be lost by a blind restore, so Undo then does nothing and says so by returning false.
+    // Removes just the rows this import added, by id, so renames, adds and removes made since then are kept. Returns how
+    // many were still there (0 when they are all gone already, which the caller says out loud).
     undo:
       r.added > 0
         ? () => {
-            if (listBookmarks() !== r.list) return false;
-            commit([...before]);
-            return true;
+            const ids = new Set(r.list.slice(before.length).map((b) => b.id));
+            const now = listBookmarks();
+            const next = now.filter((b) => !ids.has(b.id));
+            if (next.length === now.length) return 0;
+            commit(next);
+            return now.length - next.length;
           }
         : null,
   };

@@ -50,6 +50,7 @@ export const bookmarkCopy = {
     zipNoEntry: 'No bookmarks file in that ZIP. Export bookmarks as HTML from your other browser.',
     zipUnreadable: "Maglev couldn't open that ZIP.",
     importing: 'Importing bookmarks…',
+    undoGone: 'Those bookmarks were already removed.',
     pickAnother: 'Pick another file',
     full: (cap: number) => `Bookmarks are full. Maglev keeps up to ${groupDigits(cap)}.`,
     allThere: (n: number) => (n === 1 ? 'That bookmark was already there.' : `All ${groupDigits(n)} bookmarks were already there.`),
@@ -62,8 +63,9 @@ export const bookmarkCopy = {
     },
   },
   exportResult: {
-    saved: (fileName: string) => `Saved ${fileName}.`,
+    saved: (count: number) => `Saved ${groupDigits(count)} ${count === 1 ? 'bookmark' : 'bookmarks'}.`,
     folder: "Couldn't save the file. Pick the folder again.",
+    downloadRoot: "Android doesn't let apps save straight into Download. Pick or create a folder inside it, like Download/Maglev.",
     picker: "Maglev couldn't open the folder picker.",
     pickFolder: 'Pick folder again',
   },

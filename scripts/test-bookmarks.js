@@ -150,7 +150,7 @@ function check(name, cond, extra) {
   const s1 = links(safari);
   check('safari: one-line layout, file: skipped', s1 && s1.links.length === 1 && s1.links[0].title === 'Apple' && s1.skipped === 1);
   const uni = links('<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF="https://例え.jp/日本語?q=ü">日本語のページ</A><DT><A HREF="https://ar.example/">صفحة</A><DT><A HREF="https://e.com/">&#x1F680; &#128640; &bogus; &#0;</A></DL>');
-  check('unicode urls and titles kept, numeric entities decoded, unknown ones left', uni && uni.links[0].title === '日本語のページ' && uni.links[1].title === 'صفحة' && uni.links[2].title === '🚀 🚀 &bogus;');
+  check('unicode urls and titles kept, numeric entities decoded, unknown ones become a space', uni && uni.links[0].title === '日本語のページ' && uni.links[1].title === 'صفحة' && uni.links[2].title === '🚀 🚀');
   const dates = ['1600000000', '1600000000000', '1600000000000000', '0', '-5', 'abc', '99999999999999999999'].map((d) => BF.parseAddDate(d, NOW));
   check('ADD_DATE: seconds, ms and microseconds agree; zero and junk are null', dates[0] === 1600000000000 && dates[1] === 1600000000000 && dates[2] === 1600000000000 && dates.slice(3).every((d) => d === null) && BF.parseAddDate('4102444800', NOW) === null && BF.parseAddDate(undefined, NOW) === null);
   check('not a bookmarks file', BF.parseBookmarkFile('{"a":1}').kind === 'notBookmarks' && BF.parseBookmarkFile('').kind === 'notBookmarks' && BF.parseBookmarkFile('<html><body><a href="https://a.com">x</a></body></html>').kind === 'notBookmarks');

@@ -2,9 +2,10 @@
  * Device glue for moving bookmarks in and out as a file. The parsing and merging are pure (bookmarkFile.ts, bookmarks.ts);
  * this file only picks the file, reads it and says what happened.
  *
- * Read: expo-document-picker `getDocumentAsync` (copies to cache), then `File.text()`; a Safari ZIP goes to the engine's
- * `readZipEntryText`. The cache copy is deleted when the read ends. Save: `Directory.pickDirectoryAsync()`, `createFile`,
- * `write` (the same as backup).
+ * Read: expo-document-picker `getDocumentAsync` with no cache copy, so a huge file picked by mistake costs nothing: the
+ * size is checked first, then HTML is read from the content:// address with `File.text()`, and a Safari ZIP goes to the
+ * engine's `readZipEntryText` with that same address. Nothing is copied or deleted here: the file is the user's own.
+ * Save: `Directory.pickDirectoryAsync()`, `createFile`, `write` (the same as backup).
  */
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File } from 'expo-file-system';
@@ -14,7 +15,10 @@ import { BOOKMARK_UNDO_MS, type ShowNotice } from '../../components/browser/book
 import { BOOKMARK_CAP, importBookmarkLinks, listBookmarks } from './bookmarks';
 import { FILE_LINK_LIMIT, bookmarksFileName, bookmarksToHtml, parseBookmarkFile } from './bookmarkFile';
 
-/** The biggest bookmarks file read, HTML or the one entry of a ZIP. Parsing runs on the JS thread, so it stays modest. */
+/**
+ * The biggest bookmarks HTML read, as a file or as the one entry of a ZIP. Parsing runs on the JS thread, so it stays
+ * modest. A ZIP itself has no limit: Safari's export holds history too, and only the one entry is read from it.
+ */
 export const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 
 const copy = bookmarkCopy.importResult;
@@ -24,7 +28,7 @@ const IMPORTING_MS = 30000;
 
 const tooBig = (bytes: number | null | undefined, limit: number) => typeof bytes === 'number' && bytes > limit;
 
-/** A size the picker didn't report (some providers leave it out) is read from the cache copy. */
+/** A size the picker didn't report (some providers leave it out) is asked of the file itself. */
 function sizeOf(asset: DocumentPicker.DocumentPickerAsset): number | null {
   if (typeof asset.size === 'number') return asset.size;
   try {
@@ -42,12 +46,12 @@ async function readAsset(asset: DocumentPicker.DocumentPickerAsset): Promise<{ h
   try {
     if (!looksZip) {
       if (tooBig(size, IMPORT_MAX_BYTES)) return { message: copy.tooBig };
+      // Reading a file whose size is unknown could stall the app, so it isn't read.
+      if (!size) return { message: size === 0 ? copy.empty : copy.unreadable };
       const text = await new File(asset.uri).text();
       // A ZIP renamed or sent without a name still starts with "PK".
       if (!text.startsWith('PK')) return { html: text };
     }
-    // A ZIP holds other files too, so its own size gets more room than the one entry read from it.
-    if (tooBig(size, IMPORT_MAX_BYTES * 2)) return { message: copy.tooBig };
     const zip = await maglevEngine.readZipEntryText(asset.uri, 'Bookmarks', IMPORT_MAX_BYTES);
     if (zip.ok) return { html: zip.text };
     if (zip.code === 'ZIP_ENTRY_NOT_FOUND') return { message: copy.zipNoEntry };
@@ -66,7 +70,6 @@ let importing = false;
 export async function importBookmarksFromFile(showNotice: ShowNotice): Promise<void> {
   if (importing) return;
   importing = true;
-  let cacheUri: string | null = null;
   try {
     const again = () => void importBookmarksFromFile(showNotice);
     const fail = (message: string) => showNotice({ message, actionLabel: copy.pickAnother, onAction: again }, NOTICE_MS);
@@ -74,7 +77,8 @@ export async function importBookmarksFromFile(showNotice: ShowNotice): Promise<v
     try {
       res = await DocumentPicker.getDocumentAsync({
         type: ['text/html', 'application/zip', 'application/x-zip-compressed', 'application/octet-stream', '*/*'],
-        copyToCacheDirectory: true,
+        // No copy: a file picked by mistake can be gigabytes, and the size is checked before anything is read.
+        copyToCacheDirectory: false,
       });
     } catch {
       // The picker reports closing it as `canceled`, so a rejection is a real failure (no picker app, no permission).
@@ -83,7 +87,6 @@ export async function importBookmarksFromFile(showNotice: ShowNotice): Promise<v
     }
     if (res.canceled || !res.assets?.length) return;
     const asset = res.assets[0];
-    cacheUri = asset.uri;
     showNotice({ message: copy.importing }, IMPORTING_MS);
     // Let the notice paint before the read and the parse hold the JS thread.
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
@@ -110,7 +113,8 @@ export async function importBookmarksFromFile(showNotice: ShowNotice): Promise<v
           message: copy.added(r.added, r.duplicates, r.overCap, BOOKMARK_CAP, parsed.truncated ? FILE_LINK_LIMIT : 0),
           actionLabel: bookmarkCopy.notices.undo,
           onAction: () => {
-            undo?.();
+            // Removes only what this import added. If those rows are all gone already, say so instead of doing nothing.
+            if (undo && undo() === 0) showNotice({ message: copy.undoGone }, NOTICE_MS);
           },
         },
         BOOKMARK_UNDO_MS,
@@ -120,14 +124,22 @@ export async function importBookmarksFromFile(showNotice: ShowNotice): Promise<v
     }
   } finally {
     importing = false;
-    if (cacheUri) {
-      try {
-        new File(cacheUri).delete();
-      } catch {
-        // Already gone, or not ours to delete: the cache is cleared by Android anyway.
-      }
-    }
   }
+}
+
+/**
+ * True for the Download folder itself (not a folder inside it). Android refuses to let apps write straight into it,
+ * so the file can't be created there; the tree address ends in "Download" or, on the downloads provider, "downloads".
+ */
+function isDownloadRoot(uri: string): boolean {
+  let u = uri;
+  try {
+    u = decodeURIComponent(uri);
+  } catch {
+    // Keep it as written.
+  }
+  const tree = u.split('/document/')[0].replace(/\/+$/, '');
+  return /\/tree\/(?:[^/:]+:)?download(?:s)?$/i.test(tree);
 }
 
 /** True when the folder picker rejected because the user closed it. */
@@ -150,9 +162,9 @@ export async function exportBookmarksToFile(showNotice: ShowNotice): Promise<voi
     const name = bookmarksFileName(Date.now());
     const file = dir.createFile(name, 'text/html');
     await file.write(bookmarksToHtml(list));
-    // The folder may already hold that name, in which case the file was saved under another one.
-    showNotice({ message: R.saved(file.name || name) }, NOTICE_MS);
+    // The count, not the file name: on some Android versions the name of a new file reads back as a document id.
+    showNotice({ message: R.saved(list.length) }, NOTICE_MS);
   } catch {
-    showNotice({ message: R.folder, actionLabel: R.pickFolder, onAction: again }, NOTICE_MS);
+    showNotice({ message: isDownloadRoot(dir.uri) ? R.downloadRoot : R.folder, actionLabel: R.pickFolder, onAction: again }, NOTICE_MS);
   }
 }

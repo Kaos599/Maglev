@@ -29,19 +29,48 @@ const HIDDEN_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066
 /** An address with any whitespace, control or bidi character isn't a plain link. */
 const BAD_URL_CHARS = /[\s\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
-const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const BASIC: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 
-/** Decodes the entities a bookmark file uses, in one pass so `&amp;lt;` stays `&lt;`. Unknown ones are left as written. */
-export function decodeEntities(s: string): string {
+/** Latin-1 entities in code point order from 0xA0 (symbols), then from 0xC0 (letters). Bookmark tools write these. */
+const LATIN1_SYMBOLS =
+  'nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest'.split(' ');
+const LATIN1_LETTERS =
+  'Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml'.split(' ');
+
+const chr = (cp: number) => String.fromCharCode(cp);
+/** Names are case-sensitive here: Eacute and eacute are different letters. */
+const NAMED: Record<string, string> = {
+  ...BASIC,
+  mdash: chr(0x2014),
+  ndash: chr(0x2013),
+  hellip: chr(0x2026),
+  lsquo: chr(0x2018),
+  rsquo: chr(0x2019),
+  ldquo: chr(0x201c),
+  rdquo: chr(0x201d),
+  bull: chr(0x2022),
+  trade: chr(0x2122),
+  euro: chr(0x20ac),
+};
+LATIN1_SYMBOLS.forEach((n, i) => (NAMED[n] = chr(0xa0 + i)));
+LATIN1_LETTERS.forEach((n, i) => (NAMED[n] = chr(0xc0 + i)));
+NAMED.nbsp = ' ';
+NAMED.shy = '';
+
+/**
+ * Decodes the entities a bookmark file uses, in one pass so `&amp;lt;` stays `&lt;`. A name nobody knows (`&foo;`) becomes a
+ * space when `unknown` is 'space' (titles), so no raw markup shows in a row; 'keep' leaves it as written (addresses).
+ */
+export function decodeEntities(s: string, unknown: 'space' | 'keep' = 'space'): string {
   if (s.indexOf('&') < 0) return s;
-  return s.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]{2,6});/gi, (m, body: string) => {
+  return s.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/gi, (m, body: string) => {
     if (body[0] === '#') {
       const cp = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '';
       return String.fromCodePoint(cp);
     }
-    const v = NAMED[body.toLowerCase()];
-    return v === undefined ? m : v;
+    const v = NAMED[body] ?? BASIC[body.toLowerCase()];
+    return v === undefined ? (unknown === 'space' ? ' ' : m) : v;
   });
 }
 
@@ -62,7 +91,10 @@ export function parseAddDate(raw: string | undefined, now: number): number | nul
   return ms >= MIN_DATE_MS && ms <= now + 86400000 ? Math.floor(ms) : null;
 }
 
-/** Reads one tag's attributes from `s` starting just after "<a". Returns the index after ">" or -1. */
+/**
+ * Reads one tag's attributes from `s` starting just after "<a". Returns the index after ">", -1 when the tag has no end
+ * inside the limit, or `~i` (a value below -1) when an unclosed quote ended at index i, where scanning should resume.
+ */
 function readTag(s: string, from: number, attrs: Record<string, string>): number {
   const end = Math.min(s.length, from + TAG_MAX);
   let i = from;
@@ -90,8 +122,16 @@ function readTag(s: string, from: number, attrs: Record<string, string>): number
     const q = s[i];
     let value: string;
     if (q === '"' || q === "'") {
-      const close = s.indexOf(q, i + 1);
-      if (close < 0 || close >= end) return -1;
+      // A quote that never closes must not swallow the next link: the value stops at a line break or "<", and the
+      // caller resumes scanning there.
+      let close = i + 1;
+      while (close < end) {
+        const d = s.charCodeAt(close);
+        if (d === 34 || d === 39 ? s[close] === q : d === 10 || d === 13 || d === 60) break;
+        close++;
+      }
+      if (close >= end) return -1;
+      if (s[close] !== q) return ~close;
       value = s.slice(i + 1, close);
       i = close + 1;
     } else {
@@ -119,11 +159,38 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
   let skipped = 0;
   let sawLink = false;
   let truncated = false;
-  const re = /<a[\s]/gi;
+  // Links, and the folder markers needed to skip Safari's Reading List (a pile of saved pages, not bookmarks).
+  const re = /<(a\s|h3[\s>]|dl[\s>]|\/dl[\s>])/gi;
   let m: RegExpExecArray | null;
+  let depth = 0;
+  let skipDepth = -1;
+  let readingListNext = false;
   while ((m = re.exec(text))) {
+    const kind = m[1][0].toLowerCase();
+    if (kind === 'h') {
+      const gt = text.indexOf('>', m.index);
+      const tag = text.slice(m.index, gt < 0 ? m.index + 512 : Math.min(gt, m.index + 512));
+      readingListNext = /\sid\s*=\s*["']?com\.apple\.readinglist/i.test(tag);
+      continue;
+    }
+    if (kind === 'd') {
+      depth++;
+      if (readingListNext) skipDepth = depth;
+      readingListNext = false;
+      continue;
+    }
+    if (kind === '/') {
+      if (depth === skipDepth) skipDepth = -1;
+      if (depth > 0) depth--;
+      continue;
+    }
     const attrs: Record<string, string> = {};
     const tagEnd = readTag(text, m.index + 2, attrs);
+    if (tagEnd < -1) {
+      re.lastIndex = ~tagEnd;
+      skipped++;
+      continue;
+    }
     if (tagEnd < 0) {
       // No end inside the limit: skip the whole stretch so repeated junk can't make the scan quadratic.
       re.lastIndex = Math.min(text.length, m.index + 2 + TAG_MAX);
@@ -132,7 +199,8 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
     }
     re.lastIndex = tagEnd;
     sawLink = true;
-    const href = decodeEntities((attrs.href ?? '').trim());
+    if (skipDepth >= 0) continue;
+    const href = decodeEntities((attrs.href ?? '').trim(), 'keep');
     if (!href || href.length > URL_MAX || !isWebUrl(href) || BAD_URL_CHARS.test(href) || !normalizeUrl(href)) {
       skipped++;
       continue;
