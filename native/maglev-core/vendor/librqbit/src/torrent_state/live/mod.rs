@@ -135,6 +135,10 @@ pub(crate) struct TorrentStateLocked {
     fatal_errors_tx: Option<tokio::sync::oneshot::Sender<anyhow::Error>>,
 
     unflushed_bitv_bytes: u64,
+
+    // MAGLEV PATCH (hunk 32): when the bitfield was last saved, so a slow download saves it at least every
+    // FLUSH_BITV_EVERY too, not only after FLUSH_BITV_EVERY_BYTES.
+    last_bitv_flush: Instant,
 }
 
 impl TorrentStateLocked {
@@ -167,11 +171,23 @@ impl TorrentStateLocked {
         } else {
             trace!("flushed bitfield");
             self.unflushed_bitv_bytes = 0;
+            self.last_bitv_flush = Instant::now();
         }
     }
 }
 
-const FLUSH_BITV_EVERY_BYTES: u64 = 16 * 1024 * 1024;
+pub const FLUSH_BITV_EVERY_BYTES: u64 = 16 * 1024 * 1024;
+
+/// MAGLEV PATCH (hunk 32): the longest a completed piece waits to be saved in the bitfield. A process that is
+/// killed (an app update, Android reclaiming memory) never reaches the pause-time save of hunk 31, so without this
+/// up to FLUSH_BITV_EVERY_BYTES of checked pieces were forgotten and the shown percent went back after the restart.
+/// The save is a snapshot queued to the flusher task, a few kilobytes even for a big torrent.
+pub const FLUSH_BITV_EVERY: Duration = Duration::from_secs(10);
+
+/// MAGLEV PATCH (hunk 32): whether the pieces completed since the last save should be saved now.
+pub fn bitv_flush_due(unflushed_bytes: u64, since_last: Duration) -> bool {
+    unflushed_bytes >= FLUSH_BITV_EVERY_BYTES || (unflushed_bytes > 0 && since_last >= FLUSH_BITV_EVERY)
+}
 
 /// MAGLEV PATCH: how many outgoing connects may wait on the network at once: two thirds of the
 /// peer limit (at least 1), so a third of the slots stay free for incoming peers and for connects
@@ -342,6 +358,7 @@ impl TorrentStateLive {
                 file_priorities,
                 fatal_errors_tx: Some(fatal_errors_tx),
                 unflushed_bitv_bytes: 0,
+                last_bitv_flush: Instant::now(),
             }),
             files: paused.files,
             stats: AtomicStats {
@@ -1022,6 +1039,16 @@ impl TorrentStateLive {
 
         let mut g = self.lock_write("pause");
 
+        // MAGLEV PATCH (hunk 31): save the have-pieces bitfield now. It is otherwise written only every
+        // FLUSH_BITV_EVERY_BYTES, so anything after the last write is lost when the session is stopped
+        // (the VPN rule rebuilds it network-off) and the torrent restarts from that older bitfield.
+        //
+        // The counter is raised to at least 1 first: process_received_chunk sets the have bit under one lock
+        // and on_piece_completed adds to the counter under a later one, so a pause between the two would see
+        // a zero counter, skip the save, and take the tracker so the later step could never save it either.
+        g.unflushed_bitv_bytes = g.unflushed_bitv_bytes.max(1);
+        g.try_flush_bitv(&self.shared, true);
+
         // It should be impossible to make a fatal error after pausing.
         g.fatal_errors_tx.take();
 
@@ -1066,6 +1093,12 @@ impl TorrentStateLive {
             self.reconnect_all_not_needed_peers();
         }
         Ok(())
+    }
+
+    /// MAGLEV PATCH (hunk 33): no upload now, because the torrent is finished and set to stop when done.
+    /// The flag is read first, so a torrent that seeds never takes the piece lock for this.
+    pub(crate) fn maglev_no_seed_now(&self) -> bool {
+        self.shared.maglev_no_seed.load(Ordering::Acquire) && self.is_finished()
     }
 
     // If we have all selected pieces but not necessarily all pieces.
@@ -1116,7 +1149,7 @@ impl TorrentStateLive {
             .wake_streams_on_piece_completed(id, self.metadata.lengths());
 
         locked.unflushed_bitv_bytes += self.metadata.lengths().piece_length(id) as u64;
-        if locked.unflushed_bitv_bytes >= FLUSH_BITV_EVERY_BYTES {
+        if bitv_flush_due(locked.unflushed_bitv_bytes, locked.last_bitv_flush.elapsed()) {
             locked.try_flush_bitv(&self.shared, true)
         }
 
@@ -1400,7 +1433,8 @@ impl PeerConnectionHandler for &'_ PeerHandler {
     }
 
     fn maglev_upload_allowed(&self) -> bool {
-        !self.maglev_mobile
+        // MAGLEV PATCH (hunk 33): a finished torrent set to stop when done sends nothing, to anyone.
+        !self.maglev_mobile && !self.state.maglev_no_seed_now()
     }
 
     fn maglev_on_connect_kind(&self, kind: ConnectionKind) {
@@ -1785,6 +1819,12 @@ impl PeerHandler {
         }
         if self.state.torrent().options.disable_upload() {
             anyhow::bail!("upload disabled, but peer requested a piece")
+        }
+        // MAGLEV PATCH (hunk 33): finished and set to stop when done. The request is dropped, as for a mobile peer;
+        // the writer's guard stops anything queued before the torrent finished.
+        if self.state.maglev_no_seed_now() {
+            trace!(?request, "dropping a piece request: finished and not seeding");
+            return Ok(());
         }
 
         let piece_index = match self.state.lengths.validate_piece_index(request.index) {

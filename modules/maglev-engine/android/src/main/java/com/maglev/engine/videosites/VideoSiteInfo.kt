@@ -32,7 +32,7 @@ object VideoSiteInfo {
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>,
         /** "German" when the video has more than one sound track and this one is the track the rows use; else null. As the Download options "You'll get" line names it. */
         val soundName: String? = null,
-        /** The channel or artist, written into saved audio files. Null when the site gave none. */
+        /** The channel or uploader, written into an Opus or MP3 as its artist. Null when the site gave none. */
         val uploader: String? = null,
         /** Every sound-only file of the chosen track in a codec Maglev saves (the sound ladder's input). Empty on sites that only offer whole files. */
         val audioSources: List<AudioLadder.Source> = emptyList(),
@@ -40,14 +40,36 @@ object VideoSiteInfo {
         val photos: List<Photo> = emptyList(),
         /** Where each video of a post with photos is (Instagram carousels): with [photos], what "All" saves. Empty otherwise. */
         val videoItems: List<PostVideo> = emptyList(),
-        /** Album name when the site gave one (YouTube Music). Null when absent. */
+        /** The song's performers as the site names them (yt-dlp's `artists`, else `artist`), joined with ", ". Null when it gave none. */
+        val artist: String? = null,
+        /** The album a song is from (yt-dlp's `album`), written into an M4A. Null when the site gave none. */
         val album: String? = null,
-        /** 1-based track number when the site gave one. Null when absent. */
+        /** The song's place on its album (yt-dlp's `track_number`), written into an M4A. Null when unknown. */
         val trackNumber: Int? = null,
+        /** The site's own subtitle track to try as the song's lyrics (see [lyricsCaptionsOf]). Null when there is none. */
+        val lyricsCaptions: String? = null,
+        /** The song's name as the site gives it (yt-dlp's `track`): a music signal, and LRCLIB's first question. Null when it gave none. */
+        val track: String? = null,
+        /** True when the lyrics lookup must not ask LRCLIB: the read used your account, the video is not public ([lyricsPrivateOf]), or its song name or artist is a placeholder or the uploader ([lyricsUnnamedOf]). */
+        val lyricsPrivate: Boolean = false,
+        /** The lead performer LRCLIB files the song under ([leadArtistOf]). Null when the site named no artist. */
+        val leadArtist: String? = null,
+        /** The day the video came out as `YYYY-MM-DD` (yt-dlp's `upload_date`), written into a saved video. Null when unknown. */
+        val uploadDate: String? = null,
+        /** The start of the video's description (cut by [VideoSites.trim]), written into a saved video. Null when it has none. */
+        val description: String? = null,
+        /** The video's chapters in order, written into a saved video. Empty when the site lists none. */
+        val chapters: List<Chapter> = emptyList(),
     ) {
         /** A post with both photos and videos: the switch then also offers All, and starts on it. */
         val mixed: Boolean get() = photos.isNotEmpty() && videoItems.isNotEmpty()
+
+        /** Who a sound file names as its artist: the song's performers when the site lists them, else the uploader. */
+        val tagArtist: String? get() = artist ?: uploader
     }
+
+    /** A chapter of a video: where it starts, in milliseconds, and its title. */
+    data class Chapter(val startMs: Long, val title: String)
 
     /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
     data class PostVideo(val position: Int, val thumbnail: String?, val durationSec: Double?)
@@ -131,8 +153,10 @@ object VideoSiteInfo {
     }
 
     /** `addDownload` options for one photo: a plain file that keeps the photo's own page link ([pageUrl]) to be read again. */
-    fun photoAddOptions(p: Photo, pageUrl: String, name: String, folder: String?): Map<String, Any?> {
+    fun photoAddOptions(p: Photo, pageUrl: String, name: String, folder: String?, noSite: Boolean = false): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
+        // Without a tag the app guesses the host from the page link at finish time, so a private save must say no site outright.
+        if (noSite) opts["stats"] = mapOf("via" to "video", "noSite" to true)
         opts["pageUrl"] = pageUrl
         opts["fromRead"] = true
         opts["name"] = name
@@ -512,39 +536,157 @@ object VideoSiteInfo {
             null
         }
         val chosenKey = chosenLead?.let { if (ranked) trackKey(it) else "default" }
-        val isYtm = str(r, "extractor_key").equals("YoutubeMusic", ignoreCase = true) ||
-            VideoHosts.isYouTubeMusic(str(r, "webpage_url"))
-        val title = ((if (isYtm) str(r, "track") else null) ?: str(r, "title") ?: "").trim()
-        val artist = artistOf(r, isYtm)
-        val thumb = (if (isYtm) VideoSites.squareThumbnail(r.optJSONArray("thumbnails")) else null)
-            ?: str(r, "thumbnail")?.ifEmpty { null }
-        val album = str(r, "album")?.trim()?.ifEmpty { null }
-        val trackNumber = num(r, "track_number")?.toInt()?.takeIf { it > 0 }
         return Info(
-            title, id, str(r, "extractor_key") ?: "", thumb, duration, options, soundName,
-            artist,
+            (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options, soundName,
+            str(r, "uploader")?.trim()?.ifEmpty { null },
             audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
             photosOf(r),
             videoItemsOf(r),
-            album,
-            trackNumber,
+            artistOf(r),
+            str(r, "album")?.trim()?.ifEmpty { null },
+            trackNumberOf(r),
+            lyricsCaptionsOf(r),
+            str(r, "track")?.trim()?.ifEmpty { null },
+            lyricsPrivateOf(r) || lyricsUnnamedOf(r),
+            leadArtistOf(r),
+            dateOf(str(r, "upload_date")),
+            str(r, "description")?.trim()?.ifEmpty { null },
+            chaptersOf(r),
         )
     }
 
-    private val TOPIC_SUFFIX = Regex("\\s+-\\s+Topic$", RegexOption.IGNORE_CASE)
+    /** yt-dlp's `availability` values that say a video is not open to everyone. */
+    private val NOT_PUBLIC = setOf("private", "unlisted", "needs_auth", "subscriber_only", "premium_only")
 
-    /** Resolves artist: explicit `artist`, joined `artists` array, or `uploader` (with `" - Topic"` stripped on YouTube Music). */
-    private fun artistOf(r: JSONObject, isYtm: Boolean): String? {
-        str(r, "artist")?.trim()?.ifEmpty { null }?.let { return it }
-        val arr = r.optJSONArray("artists")
-        if (arr != null) {
-            val names = (0 until arr.length()).mapNotNull { i ->
-                if (arr.isNull(i)) null else arr.optString(i, "").trim().ifEmpty { null }
-            }
-            if (names.isNotEmpty()) return names.joinToString(", ")
+    /**
+     * True when the answer came from a read with your account ([VideoSites.READ_WITH_ACCOUNT]) or yt-dlp says the video
+     * is not open to everyone (`private`, `unlisted`, `needs_auth`, `subscriber_only`, `premium_only`). Only a
+     * positive sign counts: most sites, music sites included, give no `availability` for a public page, and treating
+     * that as private would keep LRCLIB from every JioSaavn, SoundCloud or Bandcamp song. As `lyricsPrivateOf` in
+     * utils/videoSites.ts.
+     */
+    internal fun lyricsPrivateOf(r: JSONObject): Boolean {
+        if (r.optBoolean(VideoSites.READ_WITH_ACCOUNT, false)) return true
+        if (isSoundCloudSecret(str(r, "webpage_url")) || isSoundCloudSecret(str(r, "original_url"))) return true
+        val availability = str(r, "availability")?.trim()?.lowercase() ?: return false
+        return availability in NOT_PUBLIC
+    }
+
+    private val LINK_PARTS = Regex("""^https?://(?:[^/?#@]*@)?([^/?#:]+)(?::\d+)?([^?#]*)(?:\?([^#]*))?""", RegexOption.IGNORE_CASE)
+
+    /**
+     * A SoundCloud secret link: a track or set shared privately, whose address carries its key as a path segment starting
+     * "s-" after the track (`soundcloud.com/user/track/s-AbC`) or as `?secret_token=`. yt-dlp gives such a page no
+     * `availability`, so the address is the only sign it is not public. As `isSoundCloudSecret` in utils/videoSites.ts.
+     */
+    internal fun isSoundCloudSecret(url: String?): Boolean {
+        val m = url?.let { LINK_PARTS.find(it.trim()) } ?: return false
+        val host = m.groupValues[1].lowercase().trimEnd('.')
+        if (host != "soundcloud.com" && !host.endsWith(".soundcloud.com")) return false
+        if (m.groupValues[2].split('/').filter { it.isNotEmpty() }.drop(2).any { it.startsWith("s-") }) return true
+        return m.groupValues[3].split('&').any { it.substringBefore('=').equals("secret_token", ignoreCase = true) }
+    }
+
+    /** Sites whose clips file their sound under whoever posted it (yt-dlp's `extractor_key` starts with one of these). */
+    private val POSTER_SOUND_SITES = listOf("tiktok", "instagram", "facebook")
+
+    /**
+     * True when the read's song name or artist is not a real song's: a short-video site's placeholder for a clip's own
+     * sound ([Lyrics.isPlaceholder], "original sound - name"), or, on TikTok, Instagram or Facebook ([POSTER_SOUND_SITES]),
+     * an artist that is just the uploader's name or handle (`uploader`, `uploader_id`, `channel`): those sites file a
+     * clip's own sound under whoever posted it. Elsewhere an artist named like the uploader is usually the artist's own
+     * channel or page, so those still ask LRCLIB. Logs a line when the uploader rule is what skips it (no names). As
+     * `lyricsUnnamedOf` in utils/videoSites.ts.
+     */
+    internal fun lyricsUnnamedOf(r: JSONObject): Boolean {
+        val artist = artistOf(r)
+        if (Lyrics.isPlaceholder(str(r, "track")) || Lyrics.isPlaceholder(artist)) return true
+        if (artist == null) return false
+        val site = (str(r, "extractor_key") ?: "").lowercase()
+        if (POSTER_SOUND_SITES.none { site.startsWith(it) }) return false
+        fun norm(s: String?) = s?.trim()?.removePrefix("@")?.replace(Regex("""\s+"""), "")?.lowercase()?.ifEmpty { null }
+        val who = norm(artist)
+        val unnamed = listOf("uploader", "uploader_id", "channel").any { norm(str(r, it)) == who }
+        if (unnamed) android.util.Log.i("VideoSiteInfo", "lyrics: LRCLIB skipped, the artist is the poster on $site")
+        return unnamed
+    }
+
+    /**
+     * The site's own subtitle track in the video's own language (yt-dlp's `language`): the words as they are sung, so
+     * worth trying as lyrics. Never an automatic track, and never one in another language, which would be a
+     * translation. As `lyricsCaptionsOf` in utils/videoSites.ts.
+     */
+    internal fun lyricsCaptionsOf(r: JSONObject): String? {
+        val lang = str(r, "language")?.trim()?.lowercase()?.ifEmpty { null } ?: return null
+        val subs = r.optJSONObject("subtitles") ?: return null
+        val keys = subs.keys().asSequence().toList()
+        return keys.firstOrNull { it.lowercase() == lang } ?: keys.firstOrNull { it.lowercase().substringBefore('-') == lang.substringBefore('-') }
+    }
+
+
+    /** yt-dlp's `upload_date` (`20240501`) as `2024-05-01`, or null when it isn't eight digits. */
+    internal fun dateOf(raw: String?): String? {
+        val d = raw?.trim() ?: return null
+        if (!Regex("\\d{8}").matches(d)) return null
+        return "${d.substring(0, 4)}-${d.substring(4, 6)}-${d.substring(6, 8)}"
+    }
+
+    /** yt-dlp's `chapters` (`start_time` in seconds and `title`), in order of start, without untitled ones. */
+    internal fun chaptersOf(r: JSONObject): List<Chapter> {
+        val list = r.optJSONArray("chapters") ?: return emptyList()
+        val out = ArrayList<Chapter>()
+        for (i in 0 until list.length()) {
+            val c = list.optJSONObject(i) ?: continue
+            val start = c.optDouble("start_time", -1.0)
+            val title = if (c.isNull("title")) "" else c.optString("title", "").trim()
+            if (start.isNaN() || start.isInfinite() || start < 0 || title.isEmpty()) continue
+            out += Chapter((start * 1000).toLong(), title)
         }
-        val up = str(r, "uploader")?.trim()?.ifEmpty { null } ?: return null
-        return if (isYtm) up.replace(TOPIC_SUFFIX, "").trim().ifEmpty { up } else up
+        return out.sortedBy { it.startMs }
+    }
+
+    /**
+     * What a saved video carries inside it (see `videoTags` in handbook/engine-boundary.md): the title, the uploader, the
+     * date, the description, the chapters and the thumbnail's link. Empty values are left out.
+     */
+    fun videoTagOptions(info: Info): Map<String, Any?> = buildMap {
+        if (info.title.isNotBlank()) put("title", info.title)
+        info.uploader?.let { put("artist", it) }
+        info.uploadDate?.let { put("date", it) }
+        info.description?.let { put("description", it) }
+        if (info.chapters.isNotEmpty()) put("chapters", info.chapters.map { mapOf("startMs" to it.startMs, "title" to it.title) })
+        info.thumbnail?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let { put("thumbnail", it) }
+    }
+
+    /** yt-dlp's `track_number` when it is a whole number in 1..65535, as `trackNumber` in utils/videoSites.ts; a string or a fraction is none. */
+    internal fun trackNumberOf(r: JSONObject): Int? {
+        val n = r.opt("track_number") as? Number ?: return null
+        val d = n.toDouble()
+        return if (d == Math.floor(d) && d >= 1 && d <= 65535) d.toInt() else null
+    }
+
+    /**
+     * The lead performer: the first name in yt-dlp's `artists` list, else its `artist` text up to "feat." ([Lyrics.leadOf];
+     * commas stay, as in "Tyler, The Creator"). Null when it names no artist. As `leadArtistOf` in utils/videoSites.ts.
+     */
+    internal fun leadArtistOf(r: JSONObject): String? {
+        val list = r.optJSONArray("artists")
+        if (list != null) {
+            val first = (0 until list.length()).firstNotNullOfOrNull { i -> (list.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+            if (first != null) return first
+        }
+        return str(r, "artist")?.trim()?.ifEmpty { null }?.let { Lyrics.leadOf(it) }?.ifEmpty { null }
+    }
+
+    /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in utils/videoSites.ts. */
+    internal fun artistOf(r: JSONObject): String? {
+        val list = r.optJSONArray("artists")
+        if (list != null) {
+            // Only text entries, as in the TypeScript: a number in the list is not a name.
+            val names = (0 until list.length()).mapNotNull { i -> (list.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+            if (names.isNotEmpty()) return names.distinct().joinToString(", ")
+        }
+        return str(r, "artist")?.trim()?.ifEmpty { null }
     }
 
     /**
@@ -570,6 +712,12 @@ object VideoSiteInfo {
         .replace(Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF]"), "")
         .replace(Regex("[ _]{2,}")) { if (it.value.contains(' ')) " " else "_" }
         .replace(Regex("^[\\s._]+|[\\s._]+$"), "")
+
+    /**
+     * [name] ending in `.ext` (any case), once. A name that came back from a backup already carries its extension, so adding it
+     * again would save "Post.jpg.jpg".
+     */
+    fun withExt(name: String, ext: String): String = if (name.endsWith(".$ext", ignoreCase = true)) name else "$name.$ext"
 
     /** The file name, as `suggestedBaseName` builds it, plus the extension. */
     fun fileName(info: Info, o: Option, named: String? = null): String {
@@ -599,9 +747,11 @@ object VideoSiteInfo {
      * `opus` or `original`), the video's length and, for a playlist run, the run's id ([batch]). The engine drops anything
      * out of range, so no checks are needed here.
      */
-    fun statsTag(format: String?, durationSec: Double?, batch: String?): Map<String, Any?> {
+    fun statsTag(format: String?, durationSec: Double?, batch: String?, noSite: Boolean = false): Map<String, Any?> {
         val tag = LinkedHashMap<String, Any?>()
         tag["via"] = "video"
+        // Private browsing handed this over: Stats must keep no host for it, as for a single video saved from the same screen.
+        if (noSite) tag["noSite"] = true
         if (!format.isNullOrEmpty()) tag["format"] = format
         if (durationSec != null && durationSec >= 1.0) tag["durationSec"] = Math.round(durationSec)
         if (!batch.isNullOrEmpty()) tag["batch"] = batch
@@ -613,14 +763,14 @@ object VideoSiteInfo {
      * the saved quality for the Stats tag when the row alone doesn't say (an audio plan's conversion); left out, it comes
      * from the row: its height, or `m4a` for a sound taken out of a video, or `original`. [named] is the title a screen gave this one video of a post (its file name uses it).
      */
-    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, batch: String? = null, format: String? = null, named: String? = null): Map<String, Any?> {
+    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, batch: String? = null, format: String? = null, named: String? = null, noSite: Boolean = false): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
         val rowFormat = when {
             o.audioOnly || o.extractAudio -> if (o.extractAudio) "m4a" else "original"
             o.height != null -> "${o.height}p"
             else -> null
         }
-        opts["stats"] = statsTag(format ?: rowFormat, info.durationSec, batch)
+        opts["stats"] = statsTag(format ?: rowFormat, info.durationSec, batch, noSite)
         opts["headers"] = engineHeaders(o.video)
         opts["pageUrl"] = pageUrl
         // Every caller adds from a read, so the download can be read again for a fresh link on any site.
@@ -648,6 +798,10 @@ object VideoSiteInfo {
         } else if (o.extractAudio) {
             opts["extractAudio"] = true
         }
+        // A video Maglev joins (two parts) or rewraps (a stream) carries its title, channel, date, description, chapters
+        // and picture inside the file when the setting says so (Kotlin checks it when the download is added). One file
+        // saved as the site sent it is never rewritten, so it gets none, as on Download options.
+        if (!o.audioOnly && !o.extractAudio && (o.audio != null || o.stream != null)) videoTagOptions(info).takeIf { it.isNotEmpty() }?.let { opts["videoTags"] = it }
         return opts
     }
 

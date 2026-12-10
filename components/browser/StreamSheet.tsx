@@ -9,8 +9,9 @@ import { banners, copiedCopy, mobileDataLine, notices, streamSheet } from '../..
 import { useCopied } from '../motion';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
+import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
-import { Banner, Button, LoadingDots, RadioCard, TextField } from '../ui';
+import { Banner, Button, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
 import { streamHeaders } from './FoundDownload';
@@ -59,6 +60,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   // null = the default folder. Else the subfolder name typed for this download only.
   const [copiedNow, flashCopied] = useCopied();
   const [sub, setSub] = useState<string | null>(null);
+  // Set before the first await, so a second tap in the same frame is ignored; a failed start clears it so Retry works.
+  const startedRef = useRef(false);
   const [phase, setPhase] = useState<Phase>('probing');
   const [probe, setProbe] = useState<StreamProbe | null>(null);
   const [variantId, setVariantId] = useState<string | null>(null);
@@ -75,9 +78,16 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const url = item?.url ?? null;
   const referer = item?.referer ?? null;
   useEffect(() => {
-    if (!url || !item) return;
+    if (!url || !item) {
+      // Closed: nothing is ready any more, so the space check stops reading until a stream is tapped again. A probe
+      // still answering is dropped too.
+      token.current++;
+      setPhase('probing');
+      return;
+    }
     const mine = ++token.current;
     editedRef.current = false;
+    startedRef.current = false;
     setPhase('probing');
     setProbe(null);
     setMessage(null);
@@ -124,7 +134,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
         setMessage(res.debugMessage || known);
         setCanRetry(false);
       } else {
-        setMessage(res.debugMessage || probeErrorView(res.code, res.debugMessage, res.httpStatus).body);
+        setMessage(res.debugMessage || probeErrorView(res.code, res.debugMessage, res.httpStatus, 'sheet').body);
         setCanRetry(true);
       }
       setPhase('error');
@@ -147,7 +157,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   }, [pageTitle, item?.pageTitle, probe?.title, item?.name, item?.pageUrl, pageUrl, item]);
 
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
-  const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
+  const space = useDownloadAdmission(variant?.estBytes ?? null, item != null && phase === 'ready', { estimate: true });
+  const { doesntFit } = space;
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
   const previewFolder = sortEnabled ? (variant && isAudioOnly(variant) ? sortFolders.music : sortFolders.videos) : null;
@@ -156,6 +167,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const folder = sub != null && root ? saveFolder(root, sub) : null;
   const folderMissing = sub != null && folder == null;
 
+  // Declared before the early return: the sheet mounts with no item and gets one later, so a hook below it would change the hook count.
+  const settleMorph = useMorphSettle();
   if (!it) return null;
   const adding = phase === 'adding';
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
@@ -163,36 +176,55 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
 
   const start = async () => {
     if (phase !== 'ready' || !probe || !variant) return;
+    if (startedRef.current) return;
+    startedRef.current = true;
+    // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
+    const mine = token.current;
     setPhase('adding');
     setMessage(null);
-    const clean = sanitizeFileName(name.trim());
-    // The pair the probe was answered with, so the download is fetched the way the probe was.
-    const ok = accepted.current;
-    const startUrl = ok?.url ?? it.url;
-    const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
-    const res = await startDownload(startUrl, {
-      headers,
-      ...pageUrlOption(it.pageUrl || pageUrl),
-      ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
-      ...(clean ? { name: clean } : {}),
-      ...(folder ? { folder } : {}),
-      sort: !folder && sortEnabled,
-      stream: buildSelection(probe.kind, probe, variant, audioId),
-    });
-    if (res.ok) {
-      haptic('commit');
-      (onStarted ?? onClose)();
-      afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers }, 3000));
-      return;
+    try {
+      const clean = sanitizeFileName(name.trim());
+      // The pair the probe was answered with, so the download is fetched the way the probe was.
+      const ok = accepted.current;
+      const startUrl = ok?.url ?? it.url;
+      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
+      if (mine !== token.current) return;
+      const res = await startDownload(startUrl, {
+        headers,
+        ...pageUrlOption(it.pageUrl || pageUrl),
+        ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
+        ...(clean ? { name: clean } : {}),
+        ...(folder ? { folder } : {}),
+        sort: !folder && sortEnabled,
+        stream: buildSelection(probe.kind, probe, variant, audioId),
+      });
+      if (mine !== token.current) return;
+      if (res.ok) {
+        haptic('commit');
+        // The button has become the bar: let it finish before the sheet closes.
+        await settleMorph();
+        if (mine !== token.current) return;
+        (onStarted ?? onClose)();
+        afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers }, 3000));
+        return;
+      }
+      if (res.code === 'DUPLICATE') {
+        (onStarted ?? onClose)();
+        afterSheetCloses(() => showNotice({ message: notices.addDownload.duplicate }));
+        return;
+      }
+      haptic('fail');
+      setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+      startedRef.current = false;
+      setPhase('ready');
+    } catch {
+      // Any throw must leave Start usable again, unless the sheet moved on while it ran.
+      if (mine !== token.current) return;
+      haptic('fail');
+      setMessage(notices.inline.startDownloadFailed);
+      startedRef.current = false;
+      setPhase('ready');
     }
-    if (res.code === 'DUPLICATE') {
-      (onStarted ?? onClose)();
-      afterSheetCloses(() => showNotice({ message: notices.addDownload.duplicate }));
-      return;
-    }
-    haptic('fail');
-    setMessage(res.debugMessage || notices.inline.startDownloadFailed);
-    setPhase('ready');
   };
 
   return (
@@ -263,7 +295,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
         ) : null}
 
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
+        <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
         {message ? <Banner tone="danger" title={message} /> : null}
 
         <View style={styles.actions}>
@@ -279,7 +311,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
           {phase === 'error' ? (
             canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={onClose} />
           ) : (
-            <Button label="Start" loading={adding} disabled={phase !== 'ready' || !variant || doesntFit || folderMissing} onPress={() => void start()} />
+            <View style={styles.startCell}>
+              <MorphButton label="Start" morphed={adding} disabled={phase !== 'ready' || !variant || doesntFit || folderMissing} onPress={() => void start()} />
+            </View>
           )}
         </View>
       </View>
@@ -294,5 +328,6 @@ const makeStyles = (c: ThemeColors) =>
     cards: { gap: spacing.sm },
     label: { ...type.bodyStrong, fontSize: type.size.md, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.md },
+    actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md },
+    startCell: { flex: 1, minWidth: 120 },
   });

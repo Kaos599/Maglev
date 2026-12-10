@@ -8,6 +8,7 @@ import { formatEta } from '../../utils/rates';
 import { actionRoute, downloadAction, downloadProgress, downloadProgressLabel, downloadStatus, isIndeterminate, type DownloadAction } from '../../utils/downloadCopy';
 import { PixelIcon } from '../PixelIcon';
 import { StatusLine } from './StatusLine';
+import { FinishFlip, useFinishMoment } from './FinishFlip';
 import { useStatusOpts } from './useStatusOpts';
 import { IconButton, PressableScale, ProgressBar, ProgressTone } from '../ui';
 import { CARD_HEIGHT, NAME_LINE, cardMinHeights } from '../TransferCard';
@@ -47,7 +48,9 @@ export interface DownloadCardProps {
 function toneFor(d: DownloadSnapshot): ProgressTone {
   switch (d.state) {
     case 'finished':
-      return 'seed';
+      // Still moving into the chosen folder: the row says "Finishing", so the bar is still a download's.
+      if (d.copyFailed || d.fileMissing) return 'error';
+      return d.copyPending ? 'download' : 'seed';
     case 'paused':
       return 'paused';
     case 'error':
@@ -86,6 +89,12 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   const status = boosting && baseStatus.slot === 'speed' ? { ...baseStatus, bolt: true } : baseStatus;
   const pct = Math.round(downloadProgress(d) * 100);
   const indeterminate = isIndeterminate(d);
+  const [finishing, endFinish] = useFinishMoment(
+    d.id,
+    d.state === 'downloading' || d.state === 'verifying' || (d.state === 'finished' && !!d.copyPending),
+    d.state === 'finished' && !d.copyPending && !d.copyFailed,
+    selectionMode,
+  );
 
   const swipe = swipePlan({ action, busy: false, selectionMode, enabled: swipeEnabled });
   const onSwipeRight = () => {
@@ -134,9 +143,10 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
           <SubtitleCardIcon model={subtitle} onPress={() => onSubtitles(d.id)} />
         </View>
       ) : null}
-      {action && !selectionMode ? (
+      {(action || finishing) && !selectionMode ? (
         <View style={styles.actionAnchor}>
-          <IconButton icon={action.icon} accessibilityLabel={`${action.label} ${d.name}`} onPress={() => onAction(d, action)} />
+          {action ? <IconButton icon={action.icon} accessibilityLabel={`${action.label} ${d.name}`} onPress={() => onAction(d, action)} /> : null}
+          {finishing ? <FinishFlip key={d.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
         </View>
       ) : null}
     </View>
@@ -184,6 +194,8 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     x.muxProgress === y.muxProgress &&
     !!x.audioConvert === !!y.audioConvert &&
     x.fileMissing === y.fileMissing &&
+    x.copyFailed === y.copyFailed &&
+    x.copyPending === y.copyPending &&
     x.activeSecs === y.activeSecs &&
     x.finishedAt === y.finishedAt
   );

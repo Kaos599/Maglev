@@ -61,6 +61,8 @@ pub struct Snapshot {
     /// Per-torrent limits in bytes per second. 0 = none.
     pub down_limit_bps: u64,
     pub up_limit_bps: u64,
+    /// This torrent's own "Stop when done" choice, or null when it follows Settings.
+    pub stop_when_done: Option<bool>,
     /// 0 to 1 by bytes while the state is `MOVING`, otherwise null.
     pub move_progress: Option<f64>,
     /// Health tag, or null.
@@ -78,6 +80,9 @@ pub struct Snapshot {
     pub ready_files: Option<ReadyFiles>,
     /// While `files_mismatch` holds the torrent: the indices of the files that were there and don't match.
     pub mismatch_files: Vec<u32>,
+    /// While `files_missing` holds the torrent: how many files are gone from disk. 0 when the engine hasn't counted
+    /// them yet, and whenever the torrent isn't held. The card says "2 files missing" from it.
+    pub missing_files: u32,
     /// While the check of files that were already there hasn't ended: their indices, so the page can list them.
     pub checking_files: Vec<u32>,
     /// True while another app's files are being taken over (Continue): the card offers Cancel.
@@ -92,6 +97,9 @@ pub struct Snapshot {
     pub files_were_there: Option<bool>,
     /// Sum of the lengths of the included, non-padding files. 0 until the metadata is known.
     pub included_bytes: u64,
+    /// True when the torrent has its file list and every file is skipped (all removed or unticked). It is stopped
+    /// with nothing to download, shows as `PAUSED` with no `pausedBy`, and is never finished or seeding.
+    pub all_skipped: bool,
     /// File name (last path part) of the largest included, non-padding file, so the list can
     /// show the file's kind. Null until the metadata is known.
     pub main_file: Option<String>,

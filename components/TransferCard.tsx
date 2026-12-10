@@ -10,7 +10,7 @@ import { formatEta } from "../utils/rates";
 import { PixelIcon } from "./PixelIcon";
 import { IconButton, PressableScale, ProgressBar, ProgressTone } from "./ui";
 import { useMotion } from "./ui/useMotion";
-import { torrentCardAction, torrentProgressPercent, torrentStatus, type TorrentCardAction } from "./transfers/model";
+import { hasMissingFiles, torrentBoosting, torrentCardAction, torrentProgressPercent, torrentStatus, type TorrentCardAction } from "./transfers/model";
 import { useBlockContext } from "../utils/blocks/useActiveBlocks";
 import { cardCanPlay } from "./detail/play";
 import { playCopy } from "../constants/copy";
@@ -77,6 +77,9 @@ export interface TransferCardProps {
 }
 
 function toneFor(t: TransferTelemetry): ProgressTone {
+  // Files deleted outside Maglev: the bar still counts the bytes checked before the delete, so it never shows the
+  // finished colour while it waits for the fix.
+  if (hasMissingFiles(t)) return "paused";
   switch (t.state) {
     case "SEEDING":
     case "COMPLETED":
@@ -132,7 +135,10 @@ function TransferCardImpl({
     hasPlay: showPlay,
     hasAction: !!action && !selectionMode,
   }, t.state === "DOWNLOADING" && !t.lastKnown);
-  const status = torrentStatus(t, etaLabel, blockCtx, { ...statusOpts, rootName });
+  const baseStatus = torrentStatus(t, etaLabel, blockCtx, { ...statusOpts, rootName });
+  // Boosting right now: bytes are arriving and some peers run over mobile data, as for a link download.
+  const boosting = torrentBoosting(t);
+  const status = boosting && baseStatus.slot === "speed" ? { ...baseStatus, bolt: true } : baseStatus;
   const indeterminate = t.state === "INITIALIZING" || t.state === "CHECKING";
   const moving = t.state === "MOVING";
   const pct = Math.min(
@@ -243,6 +249,7 @@ function TransferCardImpl({
           indeterminate={indeterminate}
           decorative
           resetKey={t.id}
+          flow={boosting ? "boost" : null}
         />
         <StatusLine status={status} />
         </View>
@@ -327,10 +334,12 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.mainFile === y.mainFile &&
     x.state === y.state &&
     x.pausedBy === y.pausedBy &&
+    x.copyFailed === y.copyFailed &&
     x.health === y.health &&
     x.resolvingSecs === y.resolvingSecs &&
     x.peersTotal === y.peersTotal &&
     x.peersConnected === y.peersConnected &&
+    (x.peersMobile ?? 0) > 0 === (y.peersMobile ?? 0) > 0 &&
     x.error?.message === y.error?.message &&
     x.downloadSpeedBytes === y.downloadSpeedBytes &&
     x.uploadSpeedBytes === y.uploadSpeedBytes &&
@@ -352,6 +361,8 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.activeSecs === y.activeSecs &&
     x.readyFiles?.ready === y.readyFiles?.ready &&
     x.takingOver === y.takingOver &&
+    x.allSkipped === y.allSkipped &&
+    x.missingFiles === y.missingFiles &&
     x.finishedAt === y.finishedAt
   );
 }

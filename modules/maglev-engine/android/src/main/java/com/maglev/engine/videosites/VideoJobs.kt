@@ -321,7 +321,7 @@ object VideoJobs {
     private fun read(c: Context, j: JSONObject, fresh: Boolean): Boolean {
         val id = j.getString("id")
         val url = j.getString("url")
-        if (VideoHosts.isPlaylist(url)) { playlist(c, id); return false }
+        if (VideoHosts.isPlaylist(c, url)) { playlist(c, id); return false }
         val holder = holderOf(id)
         synchronized(readSlots) { readSlots.add(id) }
         // Cancel deletes the job under this lock and then kills the read by its holder. Checking the job and reserving
@@ -374,7 +374,10 @@ object VideoJobs {
         val list = EngineHost.call { NativeCore.nativeListTorrents() }
         val downloads = if (list["ok"] == true) Json.list(list["downloads"]) else emptyList()
         if (downloads.any { VideoWork.pageLinkMatches(it["page_url"] as? String, url) }) {
-            synchronized(VideoWork.lock) { VideoWork.delete(c, id) }
+            synchronized(VideoWork.lock) {
+                VideoWork.delete(c, id)
+                clearFailedFor(c, url, id, j.optString("quality") == "audio")
+            }
             return false
         }
         return step(c, id, "adding") { }
@@ -408,7 +411,7 @@ object VideoJobs {
         }
         // The engine's own duplicate check compares file links, and a video site's file links change on every read, so a
         // video already in Transfers is found by its page link and kind instead.
-        if (inTransfers(url, audio != null)) { fail(c, id, DUPLICATE); return false }
+        if (inTransfers(url, audio != null)) { alreadyIn(c, id, audio != null); return false }
         // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
         val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
         try {
@@ -417,7 +420,7 @@ object VideoJobs {
                 if (fresh.optString("state") != "adding") return false
                 // Another job for this page link may have added it since the check above: one live job at a time is not
                 // enough when a failed job is retried beside a new share, so look again right before the add.
-                if (inTransfers(url, audio != null)) { fail(c, id, DUPLICATE); return false }
+                if (inTransfers(url, audio != null)) { alreadyIn(c, id, audio != null); return false }
                 val res = if (audio != null) {
                     AudioAdd.add(info, audio, url, null, cover)
                 } else {
@@ -427,10 +430,12 @@ object VideoJobs {
                 when {
                     res["ok"] == true -> {
                         VideoWork.delete(c, id)
+                        clearFailedFor(c, url, id, audio != null)
                         (res["id"] as? String)?.let { remember(id, it) }
                     }
+                    res["code"] == DUPLICATE -> alreadyIn(c, id, audio != null)
                     else -> {
-                        val ended = if (res["code"] == "DUPLICATE") DUPLICATE else (res["code"] as? String) ?: VideoSites.FAILED
+                        val ended = (res["code"] as? String) ?: VideoSites.FAILED
                         markFailed(fresh, ended)
                         VideoWork.save(c, fresh)
                         // Posted under the lock Cancel deletes under, so a cancelled job can't get its alert back.
@@ -468,6 +473,37 @@ object VideoJobs {
         // Undo landed while the queue was being written (the job file was already gone): the queue must not run on.
         if (cancelled && queue != null) PlaylistQueue.takeBack(c, queue)
         return false
+    }
+
+    /**
+     * The video is already in Transfers: that is an answer, not a failure. The job ends with the "Already in Maglev"
+     * notice and leaves no failed line behind (a red "Couldn't add the video" that no later download would clear).
+     */
+    private fun alreadyIn(c: Context, id: String, audio: Boolean) {
+        synchronized(VideoWork.lock) {
+            val j = VideoWork.load(c, id) ?: return
+            val url = j.optString("url")
+            // Posted before the delete, under the lock Cancel deletes under, so a cancelled job gets no notice.
+            notify(c, j, DUPLICATE, null)
+            VideoWork.delete(c, id)
+            clearFailedFor(c, url, id, audio)
+        }
+    }
+
+    /**
+     * A download that went in settles every earlier failed job for the same page link and kind (sound or picture): its
+     * line and notice are stale. A failed picture job stays when only the sound went in, since that failure is still true.
+     */
+    private fun clearFailedFor(c: Context, url: String, exceptId: String, audio: Boolean) {
+        synchronized(VideoWork.lock) {
+            VideoWork.all(c).filter {
+                it.optString("kind") == "job" && it.optString("state") == "failed" && it.optString("id") != exceptId &&
+                    (it.optString("quality") == "audio") == audio && VideoWork.pageLinkMatches(it.optString("url"), url)
+            }.forEach {
+                VideoWork.delete(c, it.optString("id"))
+                VideoNotices.cancel(c, it.optString("id"))
+            }
+        }
     }
 
     private fun remember(jobId: String, downloadId: String) = keep(jobId, RecentAdd(downloadId, System.currentTimeMillis()))
@@ -545,21 +581,21 @@ object VideoJobs {
         "ENGINE_UNAVAILABLE" -> QuickShareText.ENGINE_FAILED
         in STORAGE_CODES -> QuickShareText.STORAGE_TITLE
         VideoSites.READ_TIMEOUT -> QuickShareText.tooLong(VideoHosts.hostOf(url)?.removePrefix("www.") ?: url)
-        else -> QuickShareText.errorTitle(code, source)
+        else -> QuickShareText.errorTitle(code, source, VideoHosts.isPostLink(url))
     }
 
-    private fun bodyOf(code: String, extra: String?, site: String?, source: String?): String = when (code) {
+    private fun bodyOf(code: String, extra: String?, site: String?, source: String?, url: String?): String = when (code) {
         PLAYLIST -> QuickShareText.PLAYLIST_BODY
         NO_SPACE -> QuickShareText.freeUp(extra ?: "some space")
         DUPLICATE -> QuickShareText.ALREADY_BODY
         "ENGINE_UNAVAILABLE" -> ""
         in STORAGE_CODES -> QuickShareText.STORAGE_BODY
         VideoSites.READ_TIMEOUT -> QuickShareText.TOO_LONG_BODY
-        else -> QuickShareText.errorBody(code, site, source)
+        else -> QuickShareText.errorBody(code, site, source, VideoHosts.isPostLink(url))
     }
 
     private fun markFailed(j: JSONObject, code: String, extra: String? = null, site: String? = null, source: String? = null) {
-        j.put("state", "failed").put("code", code).put("message", bodyOf(code, extra, site, source))
+        j.put("state", "failed").put("code", code).put("message", bodyOf(code, extra, site, source, j.optString("url")))
         // The site that asked for an account and where it would have come from (`details` on the bridge's errors).
         if (site != null) j.put("site", site) else j.remove("site")
         if (source != null) j.put("source", source) else j.remove("source")
@@ -597,7 +633,7 @@ object VideoJobs {
             "storage" -> QuickShareText.OPEN_STORAGE to "settings/storage"
             else -> QuickShareText.SHOW to "from/notification"
         }
-        VideoNotices.jobFailed(c, id, titleOf(code, url, source), bodyOf(code, extra, site, source).ifEmpty { url }, label, route, retry = step == "try_again")
+        VideoNotices.jobFailed(c, id, titleOf(code, url, source), bodyOf(code, extra, site, source, url).ifEmpty { url }, label, route, retry = step == "try_again")
     }
 
     /** A job as `videoWorkList` sends it. */

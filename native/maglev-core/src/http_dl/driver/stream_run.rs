@@ -233,24 +233,24 @@ impl Downloads {
         let host = host_of(&url);
         let resolved = self.resolve_stream(id, &ctx, &url, &st.spec()).await.map_err(|e| probe_fail_of(e, &host))?;
         let base = plan::base_name(requested.as_deref(), &url);
-        // An audio save is named for what it ends as: `.mp3` when converted, `.opus` for Opus, else `.m4a` (the sound
-        // copied or tagged without re-encoding). Left as `.ts` it would not play as a sound file in most apps.
-        let (extract, convert_fmt) = self
-            .update(id, |r, _| (r.extract_audio, r.audio_convert.as_ref().map(|c| c.format.clone())))
+        // An audio save is named for what it ends as: `.mp3` when converted, else `.m4a` (the sound copied out of the
+        // stream without re-encoding, with or without tags). Left as `.ts` it would not play as a sound file in most apps.
+        let (extract, convert) = self
+            .update(id, |r, _| (r.extract_audio, r.audio_convert.as_ref().and_then(|c| convert_ext(Some(c.format.as_str())))))
             .unwrap_or((false, None));
         // A video stream of one MPEG-TS track is rewrapped into an MP4 after the download, so it is named `.mp4` from
         // the start. A `.ts` plays in few gallery and chat apps; the rewrap keeps every byte of picture and sound.
         let rewrap = !extract && resolved.remuxable_ts(st.kind);
-        let ext = match (extract, convert_fmt.as_deref()) {
-            (true, Some("mp3")) => "mp3",
-            (true, Some("opus")) => "opus",
-            (true, _) => "m4a",
+        let ext = match (extract, convert) {
+            (true, Some(e)) => e,
+            (true, None) => "m4a",
             _ if rewrap => "mp4",
             _ => resolved.extension(),
         };
         let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, ext));
         let total_items = resolved.total_items();
-        let est = resolved.est_bytes;
+        // An estimate larger than the whole volume is no size at all: it is not stored, so no space check refuses on it.
+        let est = plan::usable_est(resolved.est_bytes, self.estimate_volume_total());
         self.finalize_pending_sort(id, &wanted, None)?;
         // Maglev's own parts or finished file of this same video, when the add came from a site read.
         let shape: Vec<(String, usize)> = resolved
@@ -407,6 +407,11 @@ impl Downloads {
 
     /// A new playlist link for a download in `needs_link`. When the segment list has the same size the download
     /// goes on from the next missing segment; otherwise it starts over.
+    ///
+    /// A segment count is no proof of the same video: two clips of one length split alike. So a link read from
+    /// another video (`another_video`: another site and id, or another page however it is spelled, as when someone
+    /// pastes a different video's page) is refused with `FILE_CHANGED` while segments are held, and nothing changes,
+    /// the page included: segments of one video are never continued from another.
     pub(super) async fn refresh_stream_url(
         self: &Arc<Self>,
         id: &str,
@@ -414,10 +419,16 @@ impl Downloads {
         auth: Option<(String, String)>,
         opts: DownloadOptions,
     ) -> Result<(), EngineError> {
-        let (spec, known_total) = self
-            .update(id, |r, _| (r.stream.as_ref().map(|s| s.spec()), r.stream.as_ref().map(|s| s.segments_total).unwrap_or(0)))
+        let (spec, known_total, holds, other) = self
+            .update(id, |r, _| {
+                let s = r.stream.as_ref();
+                (s.map(|s| s.spec()), s.map(|s| s.segments_total).unwrap_or(0), s.is_some_and(|s| s.segments_done > 0) || r.held > 0, another_video(r, &opts))
+            })
             .ok_or_else(EngineError::not_found)?;
         let spec = spec.ok_or_else(EngineError::not_found)?;
+        if holds && other {
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
         let (client, pinned) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
         let h = opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
@@ -460,6 +471,7 @@ impl Downloads {
             if let Some(p) = clean_page_url(opts.page_url.as_deref()) {
                 rec.page_url = Some(p);
             }
+            take_video(rec, &opts);
             live.auth = auth;
             live.cookie = h.cookie;
             live.referer = h.referer;
@@ -576,6 +588,11 @@ impl Downloads {
                         self.dispatch(&id, Event::NotAFile);
                         return;
                     }
+                    // A stream is never a share link; kept so every way a probe ends is handled.
+                    Err(ProbeFail::Share(p, _)) => {
+                        self.dispatch(&id, Event::ShareRefused(p.dl_error()));
+                        return;
+                    }
                 }
             }
         }
@@ -629,6 +646,10 @@ impl Downloads {
                         self.dispatch(&id, Event::Enospc);
                         return;
                     }
+                    ProbeFail::Share(p, _) => {
+                        self.dispatch(&id, Event::ShareRefused(p.dl_error()));
+                        return;
+                    }
                     ProbeFail::Stream(e) => {
                         self.dispatch(&id, Event::StreamRefused(stream_dl_error(e)));
                         return;
@@ -642,15 +663,16 @@ impl Downloads {
         };
 
         let n_items = resolved.total_items();
-        let est = resolved.est_bytes;
+        // The size is what this resolve says, every time: an estimate larger than the whole volume (`plan::usable_est`)
+        // or none at all replaces an older stored one with unknown, so neither the start check below nor a storage pause
+        // clearing refuses on a size from an earlier, different playlist.
+        let est = plan::usable_est(resolved.est_bytes, self.estimate_volume_total());
         let (folder, name) = self
             .update(&id, |r, _| {
                 if let Some(s) = r.stream.as_mut() {
                     s.segments_total = n_items;
                 }
-                if est.is_some() {
-                    r.size = est;
-                }
+                r.size = est;
                 (PathBuf::from(&r.folder), r.name.clone())
             })
             .unwrap_or_default();
@@ -955,8 +977,9 @@ impl Downloads {
         // The estimates above only decide how many requests to open; this counts the real bytes of every body.
         let budget = std::sync::Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
         let mut limit = self.update(c.id, |r, _| r.down_limit_bps).unwrap_or(0);
-        let started = Instant::now();
         let start_bytes = runs[ti].bytes;
+        let mut pacer = Pacer::default();
+        let mut paced = start_bytes;
         let mut last_flush = Instant::now();
         let mut last_report = Instant::now();
         let mut last_space = Instant::now();
@@ -1186,11 +1209,12 @@ impl Downloads {
                 self.flush_stream_side(c, runs);
             }
             if limit > 0 {
-                let wait = pace_delay(runs[ti].bytes - start_bytes, started.elapsed(), limit);
+                let got = runs[ti].bytes;
+                let wait = pacer.reserve(Instant::now(), got - paced, limit);
+                paced = got;
                 if !wait.is_zero() {
-                    let slept = wait.min(Duration::from_secs(2));
-                    tokio::time::sleep(slept).await;
-                    clock.excuse(slept, Instant::now());
+                    tokio::time::sleep(wait).await;
+                    clock.excuse(wait, Instant::now());
                 }
             }
         }

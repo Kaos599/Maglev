@@ -14,6 +14,7 @@ import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoSiteInfo
 import com.maglev.engine.videosites.VideoSites
+import com.maglev.engine.videosites.YouTubePeek
 import com.maglev.engine.videosites.signin.SignInCookies
 import com.maglev.engine.videosites.signin.SignInSites
 import com.maglev.engine.videosites.signin.SignInSources
@@ -82,7 +83,7 @@ class QuickVideoFlow(
     /** "host" (a known video host and path), or "page" (a server check said page or 403): the quiet read. */
     private var via = "host"
     private val quality = QuickSharePrefs.videoQuality(app)
-    /** The Quick card's switch: starts on the Save as setting and changes this download only. */
+    /** The Quick card's switch: starts on the Save as setting (on Audio for a music site, see [share]) and changes this download only. */
     private var audio = QuickSharePrefs.videoType(app) == "audio"
     /** Photo on the switch: the post's photos, saved full size through the playlist queue. Only offered when the read has photos. */
     private var photo = false
@@ -120,11 +121,11 @@ class QuickVideoFlow(
      * off: a failure after the bar would have nowhere to show.
      */
     var shareNote: String? = null
-    /** Download right away is on and Video quality is Ask each time: a line under the chips says how to skip the card. */
-    var askHint = false
     var picture: Bitmap? = null
         private set
     private var pictureFrom: String? = null
+    /** A YouTube video's title and channel from its oEmbed page, shown while the read runs. The read's own title wins. */
+    private var peeked: YouTubePeek.Peek? = null
 
     private val stillTimer = Runnable { still = true; host.render() }
     private val slowTimer = Runnable { sixtySeconds() }
@@ -134,23 +135,27 @@ class QuickVideoFlow(
     /** The page-link card also offers the browser when the link came through Open with: that person may only want to watch. */
     private var openInBrowserLine = false
 
-    private val isPlaylistLink get() = VideoHosts.isPlaylist(url)
+    /** A link to a post site: its errors say "post", not "video". */
+    private val post get() = VideoHosts.isPostLink(url)
+    private val isPlaylistLink get() = VideoHosts.isPlaylist(app, url)
 
     // region the model's actions
 
     /** `YouShare`: a link on a known video host is read at once; [fromPage] links wait for a tap. */
     fun share(link: String, title: String?, viaPage: Boolean, fromPage: Boolean, viaAlias: Boolean = false) {
         url = link
-        if (VideoHosts.isYouTubeMusic(link)) audio = true
         openInBrowserLine = viaAlias
         sharedTitle = title?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) }
         via = if (viaPage) "page" else "host"
+        // A music site's link is a song: the card opens on Audio, also where the song has a picture (YouTube Music).
+        if (VideoHosts.isMusic(app, link)) audio = true
         if (fromPage) {
             phase = Phase.PAGE_LINK
             host.render()
             return
         }
         VideoHosts.youTubeId(url)?.let { fetchPicture("https://i.ytimg.com/vi/$it/hqdefault.jpg") }
+        peek()
         startRead(fresh = false)
     }
 
@@ -161,10 +166,10 @@ class QuickVideoFlow(
     }
 
     /** The lines the share path adds to a reading or read card. */
-    private fun shareLines(): List<String> = listOfNotNull(shareNote, if (askHint && asks) QuickShareText.ASK_HINT else null)
+    private fun shareLines(): List<String> = listOfNotNull(shareNote, if (asks) QuickShareText.ASK_HINT else null)
 
     /** Change, beside the Ask each time hint: Settings › Video sites with Video quality in view. */
-    private fun changeButton(): List<VButton> = if (askHint && asks) listOf(VButton(CardAction.CHANGE_SETTINGS, QuickShareText.CHANGE, primary = false)) else emptyList()
+    private fun changeButton(): List<VButton> = if (asks) listOf(VButton(CardAction.CHANGE_SETTINGS, QuickShareText.CHANGE, primary = false)) else emptyList()
 
     fun changeSettings() {
         if (leaving) return
@@ -184,7 +189,10 @@ class QuickVideoFlow(
     fun tryAgain() {
         if (phase != Phase.SLOW && phase != Phase.ERROR && phase != Phase.PAGE_LINK) return
         // A link from a web page fetches nothing, its picture included, until this tap.
-        if (phase == Phase.PAGE_LINK) VideoHosts.youTubeId(url)?.let { fetchPicture("https://i.ytimg.com/vi/$it/hqdefault.jpg") }
+        if (phase == Phase.PAGE_LINK) {
+            VideoHosts.youTubeId(url)?.let { fetchPicture("https://i.ytimg.com/vi/$it/hqdefault.jpg") }
+            peek()
+        }
         kill()
         startRead(fresh = true)
     }
@@ -334,7 +342,7 @@ class QuickVideoFlow(
         val reading = phase == Phase.READING || phase == Phase.SLOW
         val cardHolder = if (reading) holder else null
         val v = video
-        val title = v?.info?.title?.ifEmpty { null } ?: sharedTitle
+        val title = v?.info?.title?.ifEmpty { null } ?: peeked?.title ?: sharedTitle
         val q = jobQuality()
         val answer = if (phase == Phase.VIDEO) v?.json else null
         val at = if (answer != null) answerAt else null
@@ -424,8 +432,7 @@ class QuickVideoFlow(
     /** "Get the playlist" on a video that is part of one. */
     fun getPlaylist() {
         val list = playlistOf(url) ?: return
-        val hostPrefix = if (VideoHosts.isYouTubeMusic(url)) "music.youtube.com" else "www.youtube.com"
-        val link = "https://$hostPrefix/playlist?list=" + Uri.encode(list)
+        val link = "https://www.youtube.com/playlist?list=" + Uri.encode(list)
         host.launch("maglev://choose-videos?url=" + Uri.encode(link), link)
     }
 
@@ -632,6 +639,25 @@ class QuickVideoFlow(
 
     // region picture
 
+    /**
+     * Asks YouTube's oEmbed page for the title and channel, beside the read (a YouTube video only, never a playlist). Only
+     * data shown inside the reading card: it changes no phase, and a miss leaves the card as it was.
+     */
+    private fun peek() {
+        if (peeked != null || isPlaylistLink || VideoHosts.youTubeId(url) == null) return
+        val link = url
+        worker.execute {
+            val p = YouTubePeek.peek(link) ?: return@execute
+            ui.post {
+                if (!host.gone() && url == link) {
+                    peeked = p
+                    // Once the card has loaded, a late peek must not pop a line in.
+                    if (phase == Phase.READING || phase == Phase.SLOW) host.render()
+                }
+            }
+        }
+    }
+
     /** The thumbnail, fetched off the main thread: https only, never a local address, at most 2 MB. */
     private fun fetchPicture(link: String) {
         if (!link.startsWith("https://", ignoreCase = true) || pictureFrom == link) return
@@ -695,11 +721,14 @@ class QuickVideoFlow(
             Phase.READING, Phase.SLOW -> {
                 val list = isPlaylistLink
                 val waiting = if (list) QuickShareText.READING_PLAYLIST else if (via == "page") QuickShareText.LOOKING_FOR_VIDEO else QuickShareText.READING_VIDEO
-                val title = sharedTitle ?: waiting
+                val known = if (list) sharedTitle else peeked?.title ?: sharedTitle
+                val title = known ?: waiting
                 val status = when {
                     preparing -> QuickShareText.GETTING_READY
                     still -> QuickShareText.STILL_READING
-                    sharedTitle != null -> waiting
+                    known != null -> waiting
+                    // Only once Download was tapped: the job then waits for the read. Before that nothing is queued.
+                    leaving && !list && via != "page" -> QuickShareText.DOWNLOAD_AFTER_READ
                     else -> null
                 }
                 val slow = phase == Phase.SLOW
@@ -717,6 +746,7 @@ class QuickVideoFlow(
                     ) else if (via == "page") listOf(VButton(CardAction.CLOSE, QuickShareText.CANCEL, primary = false)) else changeButton(),
                     null,
                     if (list) emptyList() else segment(),
+                    channel = if (list) null else peeked?.channel,
                 )
             }
             Phase.VIDEO -> if (photo || all) photoCard(site, folder) else {
@@ -752,7 +782,7 @@ class QuickVideoFlow(
                     else -> null
                 }
                 VideoCardState(
-                    site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: sharedTitle ?: titleFallback(info),
+                    site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: peeked?.title ?: sharedTitle ?: titleFallback(info),
                     null, false, null,
                     if (ask) null else if (audio && v.plan != null) QuickShareText.youllGetLine(v.plan.line) else pick?.let { QuickShareText.youllGet(if (it.audioOnly) (if (audioPrefs.format == "mp3") QuickShareText.MP3_AUDIO else QuickShareText.M4A_AUDIO) else (it.height?.let { h -> "${h}p video" } ?: "video") + (info.soundName?.let { n -> ", $n sound" } ?: ""), it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
                     if (ask) askIndexes().map { i -> VChip(chipLabel(info.options[i]), picked == i) } else emptyList(),
@@ -762,6 +792,9 @@ class QuickVideoFlow(
                     // One choice isn't a switch: a read with only pictures or only audio leaves it out.
                     if (hasSwitch()) segment() else emptyList(),
                     question = nextTimeQuestion(v),
+                    // The channel line the peek showed stays once the read lands (the read's own name for it first), so
+                    // the card doesn't jump. Other sites' cards are as before.
+                    channel = info.uploader?.trim()?.ifEmpty { null } ?: peeked?.channel,
                 )
             }
         }
@@ -786,7 +819,7 @@ class QuickVideoFlow(
                 "SITE_PROTECTED", "SITE_UNAVAILABLE" -> Icon.LOCK
                 else -> Icon.WARNING
             }
-            notice = Notice(icon, QuickShareText.errorTitle(code, errSource), QuickShareText.errorBody(code, errSite, errSource), shown, error = true)
+            notice = Notice(icon, QuickShareText.errorTitle(code, errSource, post), QuickShareText.errorBody(code, errSite, errSource, post = post), shown, error = true)
             stack = listOfNotNull(stepButton(main, true), second?.let { stepButton(it, false) })
         }
         return VideoCardState(
@@ -809,7 +842,7 @@ class QuickVideoFlow(
             VideoSites.NEEDS_LOGIN, SIGN_MISSING -> {
                 if (code == SIGN_MISSING && errSource == "file") {
                     return SignInBlock(
-                        Icon.LOCK, QuickShareText.errorTitle(code, errSource), QuickShareText.errorBody(code, site, errSource),
+                        Icon.LOCK, QuickShareText.errorTitle(code, errSource, post), QuickShareText.errorBody(code, site, errSource, post = post),
                         listOf(VButton(CardAction.OTHER_WAYS, QuickShareText.OPEN_COOKIES_FILE, primary = true), close),
                     )
                 }
@@ -817,9 +850,9 @@ class QuickVideoFlow(
                 val snap = errSnap
                 if (site == null || snap == null) {
                     // Nothing known about the site: the way on is Download options, which reads again and shows the block.
-                    return SignInBlock(Icon.LOCK, title, QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null), listOf(stepButton(ErrorStep.OPEN, true), close))
+                    return SignInBlock(Icon.LOCK, title, QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null, post = post), listOf(stepButton(ErrorStep.OPEN, true), close))
                 }
-                val body = QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null)
+                val body = QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null, post = post)
                 when {
                     // A phone without profiles with private browsing in use: signing in only lasts until you leave the browser.
                     snap.privateActive && !snap.fileCovers && snap.browserAvailable ->
@@ -846,7 +879,7 @@ class QuickVideoFlow(
                 }
             }
             VideoSites.SIGN_IN_REFUSED -> SignInBlock(
-                Icon.LOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.LOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOfNotNull(
                     VButton(CardAction.CLOSE, QuickShareText.CLOSE, primary = true),
                     if (site != null && errBrowserOk) VButton(CardAction.SIGN_IN, QuickShareText.ANOTHER_ACCOUNT, primary = false) else null,
@@ -854,25 +887,25 @@ class QuickVideoFlow(
             )
             // Signing in again won't help: Try again reads once more with the same account.
             VideoSites.BLOCKED_WITH_SIGN_IN -> SignInBlock(
-                Icon.CLOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.CLOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOf(VButton(CardAction.CLOSE, QuickShareText.CLOSE, primary = true), VButton(CardAction.TRY_ACCOUNT, QuickShareText.TRY_AGAIN, primary = false)),
             )
             VideoSites.RATE_LIMITED -> SignInBlock(
-                Icon.CLOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site), listOf(VButton(CardAction.CLOSE, QuickShareText.CLOSE, primary = true)),
+                Icon.CLOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post), listOf(VButton(CardAction.CLOSE, QuickShareText.CLOSE, primary = true)),
             )
             SIGN_PRIVATE -> SignInBlock(
-                Icon.LOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.LOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOf(VButton(CardAction.PRIVATE_SETTINGS, QuickShareText.OPEN_SETTINGS, primary = true), close),
             )
             SIGN_BROWSER_UNSUPPORTED -> SignInBlock(
-                Icon.WARNING, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site), listOf(otherWays, close),
+                Icon.WARNING, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post), listOf(otherWays, close),
             )
             SIGN_FILE_UNREADABLE -> SignInBlock(
-                Icon.LOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.LOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOf(VButton(CardAction.OTHER_WAYS, QuickShareText.OPEN_COOKIES_FILE, primary = true), close),
             )
             SIGN_UNAVAILABLE -> SignInBlock(
-                Icon.LOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.LOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOf(VButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN, primary = true), close),
             )
             else -> null

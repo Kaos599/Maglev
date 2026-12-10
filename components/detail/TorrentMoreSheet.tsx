@@ -5,7 +5,7 @@ import { IconActionRow, ListRow, Sheet, Toggle } from '../ui';
 import { spacing } from '../../constants/theme';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
 import { FIND_SUBTITLES } from '../../utils/subtitles/copy';
-import { notificationsCopy } from '../../constants/copy';
+import { filesMissingCopy, notificationsCopy } from '../../constants/copy';
 
 interface Props {
   visible: boolean;
@@ -27,12 +27,17 @@ interface Props {
   onFindSubtitles?: () => void;
   /** Show in notifications: left out unless the torrent is unfinished. */
   follow?: { on: boolean; onChange: (on: boolean) => void };
+  /** "Stop when done" for this torrent: `on` is what applies to it, `own` is true when it differs from Settings. */
+  stopWhenDone?: { on: boolean; own: boolean; onChange: (on: boolean) => void };
+  /** The ⋮ button that opened this sheet: TalkBack focus goes back to it on close. */
+  returnFocusRef?: React.RefObject<any>;
 }
 
 /** Detail overflow: four quick actions, then the settings-like rows, then Fix problems. */
 export function TorrentMoreSheet({
   visible,
   onClose,
+  returnFocusRef,
   state,
   onCopyMagnet,
   onShareMagnet,
@@ -46,11 +51,12 @@ export function TorrentMoreSheet({
   subtitles = 'hidden',
   onFindSubtitles,
   follow,
+  stopWhenDone,
 }: Props) {
   const busy = state === 'CHECKING' || state === 'INITIALIZING' || state === 'MOVING';
   const styles = useMemo(() => makeStyles(), []);
   return (
-    <Sheet visible={visible} onClose={onClose} title="Torrent options">
+    <Sheet visible={visible} onClose={onClose} title="Torrent options" returnFocusRef={returnFocusRef}>
       <IconActionRow
         actions={[
           { key: 'folder', icon: 'folder', label: 'Folder', onPress: onOpenFolder },
@@ -66,6 +72,14 @@ export function TorrentMoreSheet({
           subtitle={notificationsCopy.followBody}
           icon="bell"
           accessory={<Toggle value={follow.on} onValueChange={follow.onChange} accessibilityLabel={notificationsCopy.followTitle} />}
+        />
+      ) : null}
+      {stopWhenDone ? (
+        <ListRow
+          title="Stop when done"
+          subtitle={stopWhenDone.own ? 'Only this torrent' : 'Same as in Settings'}
+          icon="upload"
+          accessory={<Toggle value={stopWhenDone.on} onValueChange={stopWhenDone.onChange} accessibilityLabel="Stop when done" />}
         />
       ) : null}
       <ListRow
@@ -107,10 +121,12 @@ interface FixProps {
   onReannounce: () => void;
   /** The SD card is gone, so Recheck is off. */
   storageGone?: boolean;
+  /** Files were deleted outside Maglev: a recheck downloads them again, and the row says so. */
+  filesMissing?: boolean;
 }
 
 /** Second sheet of the torrent menu: Recheck files and Find more peers. */
-export function FixProblemsSheet({ visible, onClose, state, retryInSecs, onRecheck, onReannounce, storageGone = false }: FixProps) {
+export function FixProblemsSheet({ visible, onClose, state, retryInSecs, onRecheck, onReannounce, storageGone = false, filesMissing = false }: FixProps) {
   const canReannounce = state === 'DOWNLOADING' || state === 'SEEDING';
   const waiting = canReannounce && retryInSecs > 0;
   const peersSubtitle = waiting
@@ -122,7 +138,7 @@ export function FixProblemsSheet({ visible, onClose, state, retryInSecs, onReche
     <Sheet visible={visible} onClose={onClose} title="Fix problems" subtitle="Use these when a download is stuck or a file looks wrong.">
       <ListRow
         title="Recheck files"
-        subtitle={storageGone ? "The SD card isn't there." : 'Checks every piece against the torrent'}
+        subtitle={storageGone ? "The SD card isn't there." : filesMissing ? filesMissingCopy.recheckHint : 'Checks every piece against the torrent'}
         icon="recheck"
         disabled={state === 'INITIALIZING' || state === 'CHECKING' || state === 'MOVING' || storageGone}
         onPress={onRecheck}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { DownloadParts, PART_CHOICES, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
@@ -12,13 +12,14 @@ import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
-import type { DownloadOptions, FoundItem } from 'maglev-engine';
+import type { DownloadOptions, FoundItem, VideoSitePeek } from 'maglev-engine';
 import { Banner, Button, EmptyBlock, ExperimentalTag, MorphButton, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
+import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
 import { banners, empty, mobileDataLine, notices, recognisedCopy } from '../constants/copy';
-import { recognisedLink } from '../utils/linkRecognised';
+import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { buildSavePreview, categoryIdForFolder } from '../utils/sortDestination';
 import { useSettings } from '../context/SettingsContext';
@@ -36,12 +37,14 @@ import { videoSitesCopy } from '../constants/selfUpdateCopy';
 import { joinTrayIfShowing } from '../components/search/AddedTray';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser,
-  isNoVideoError, videoSiteErrorAction, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
+  isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
+import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
+import { useDebugControls } from '../utils/debug/debugControls';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
 type Phase = 'input' | 'probing' | 'reading' | 'ready' | 'adding' | 'error';
@@ -104,6 +107,9 @@ export default function AddDownloadScreen() {
   const [baseName, setBaseName] = useState('');
   // A link to a video page: the qualities found on it, and the one picked.
   const [site, setSite] = useState<VideoSiteInfo | null>(null);
+  // A YouTube video's title, channel and picture from its oEmbed page, shown while the read runs. Never its qualities.
+  const [peek, setPeek] = useState<VideoSitePeek | null>(null);
+  const [failedThumb, setFailedThumb] = useState<string | null>(null);
   const [optionId, setOptionId] = useState<string | null>(null);
   // The Video quality setting, read through a ref because the page read below is a stable callback.
   const [videoPrefs] = useBrowserPrefs();
@@ -162,6 +168,7 @@ export default function AddDownloadScreen() {
     setErrorView(null);
     setProbe(null);
     setSite(null);
+    setPeek(null);
     setOptionId(null);
     setSoundOverride(null);
     setBaseName('');
@@ -184,6 +191,12 @@ export default function AddDownloadScreen() {
     setPhase('reading');
     const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     readIdRef.current = readId;
+    // The title and channel land in about a second on YouTube; the native side answers null at once for other links.
+    // Only while this read is the one on screen: a late answer after the read, a new link or Cancel shows nothing.
+    setPeek(null);
+    void maglevEngine.videoSitesPeek(input).then((p) => {
+      if (p && mine === token.current && readIdRef.current === readId) setPeek(p);
+    });
     // A guess on an unlisted page gets a short time: past it this screen stops waiting and the page's own ending shows.
     // The cancel only lets go of this screen's hold on the read. When another caller (a background job) is reading
     // the same link the read joins that one and keeps running for it, so the wait must end here, not on the answer.
@@ -213,6 +226,20 @@ export default function AddDownloadScreen() {
       } catch {
         info = null;
       }
+      // A post with photos (Instagram, X, Pinterest, Flickr...) is chosen on Download options: this screen only lists a
+      // video's qualities, so it would end such a post on "no video". The read is cached, so that screen doesn't read again.
+      // The person may have left while the read ran (a background job reading the same link still answers this call),
+      // so a finished read must not open a screen over where they are now.
+      if (info && info.photos.length > 0) {
+        if (leftRef.current) return true;
+        // `from=add-link` vouches for the link (the user already tapped Get info), `account` keeps a sign-in choice this
+        // read succeeded with, and `private` keeps the host out of Stats.
+        router.replace({
+          pathname: '/download-options',
+          params: { url: input, from: 'add-link', ...(signIn === 'on' ? { account: 'on' } : {}), ...(privateOpen ? { private: '1' } : {}) },
+        });
+        return true;
+      }
       if (info && info.options.length > 0) {
         setSignInUse(res.signIn ?? null);
         setSite(info);
@@ -232,7 +259,7 @@ export default function AddDownloadScreen() {
       // Both answers offer Maglev's browser, so both take the generic error view with that button.
       setNoVideo(false);
       setNotAFile(true);
-      setErrorView({ body: videoSiteErrorMessage(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT'), primary: 'retry' });
+      setErrorView({ body: videoSiteErrorMessage(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT', null, isPostLink(input)), primary: 'retry' });
       setPhase('error');
       return true;
     }
@@ -245,10 +272,10 @@ export default function AddDownloadScreen() {
     setNoVideo((isNoVideoError(res.code) || errorEndsHere(res.code)) && !errorOffersBrowser(res.code));
     setNotAFile(errorOffersBrowser(res.code));
     setReaderOld(offersReaderUpdate(res.code));
-    setErrorView({ body: videoSiteErrorMessage(res.code, res.details), primary: 'retry' });
+    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input)), primary: 'retry' });
     setPhase('error');
     return true;
-  }, []);
+  }, [router]);
 
   const submit = useCallback(
     async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode) => {
@@ -269,8 +296,10 @@ export default function AddDownloadScreen() {
         setPhase('input');
         return;
       }
+      // A Drive, MediaFire or OneDrive share link is a file link: it goes to the probe, never to a video read.
+      const cloudShare = isCloudShareLink(input);
       // A playlist link opens the picker instead of being read as one video.
-      if (isPlaylistUrl(input)) {
+      if (!cloudShare && isPlaylistUrl(input)) {
         router.replace({ pathname: '/choose-videos', params: { url: input } });
         return;
       }
@@ -280,7 +309,7 @@ export default function AddDownloadScreen() {
       linkHeadersRef.current = {};
       allowLanRef.current = allowLan;
       // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
-      if (isVideoLink(input)) {
+      if (!cloudShare && isVideoLink(input)) {
         await readSite(input, mine, false, fresh, signIn);
         return;
       }
@@ -326,7 +355,7 @@ export default function AddDownloadScreen() {
       // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
       const code = (res.code ?? '').toUpperCase();
-      const pageGuess = code === 'NOT_A_FILE' || code === 'LINK_REFUSED';
+      const pageGuess = !cloudShare && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
       if (pageGuess && (await readSite(input, mine, true))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
@@ -398,7 +427,9 @@ export default function AddDownloadScreen() {
   );
   const picked = displayedOptions.find((o) => o.id === optionId) ?? null;
   const activeSoundTier: SoundQuality = soundOverride ?? defaultSoundQuality(picked, site?.audioOptions ?? []);
-  const { doesntFit, noSpace } = useDownloadAdmission(probe?.size ?? picked?.estBytes ?? null, phase === 'ready');
+  // A size from the server is exact; a site's format size is a guess (an absurd one is treated as unknown).
+  const space = useDownloadAdmission(probe?.size ?? picked?.estBytes ?? null, phase === 'ready', { estimate: probe?.size == null });
+  const { doesntFit } = space;
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
   const previewInputName =
@@ -555,6 +586,23 @@ export default function AddDownloadScreen() {
       setAddError(null);
       setAddStopped(false);
       const joined = partsOption(picked);
+      // An Audio only row that ends as an M4A Maglev writes (a video's sound, a playlist, a plain M4A) carries the title,
+      // artist, album and thumbnail as tags. The thumbnail is fetched to a cache file the engine copies when the
+      // download is added, so the file goes again right after.
+      const tagM4a = picked.audioOnly && !joined && !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');
+      const cover = tagM4a ? await fetchCover(site.thumbnail, site.id || String(Date.now())) : null;
+      const coverFile = coverPath(cover);
+      const artist = site.artist ?? site.uploader;
+      const tags: DownloadOptions = tagM4a
+        ? {
+            audioFormat: 'm4a',
+            audioTitle: site.title,
+            ...(artist ? { audioArtist: artist } : {}),
+            ...(site.album ? { audioAlbum: site.album } : {}),
+            ...(site.trackNumber ? { audioTrack: site.trackNumber } : {}),
+            ...(coverFile ? { audioCoverPath: coverFile } : {}),
+          }
+        : {};
       const base = {
         headers: engineHeaders(picked.video),
         pageUrl: urlRef.current,
@@ -570,12 +618,18 @@ export default function AddDownloadScreen() {
         sort: !folderPath && sortEnabled,
       };
       // A site that only streams: the row is a playlist, saved by the same stream path the browser's stream sheet uses.
-      const res = picked.stream
-        ? await startVideoSiteStream({ probeStream, startDownload }, picked, base)
-        : await startDownload(picked.video.url, {
-            ...base,
-            ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
-          });
+      let res;
+      try {
+        res = picked.stream
+          ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...tags })
+          : await startDownload(picked.video.url, {
+              ...base,
+              ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
+              ...tags,
+            });
+      } finally {
+        dropCover(cover);
+      }
       if (res.ok) {
         haptic('commit');
         await settleMorph();
@@ -598,12 +652,46 @@ export default function AddDownloadScreen() {
     }
   };
 
+  // The debug actions (pull request builds only) drive this screen through its own setters and its own Start.
+  useDebugControls('add-download', {
+    phase,
+    failure: addError ?? (phase === 'error' ? errorView?.body ?? message : null),
+    isSite: !!site,
+    options: displayedOptions.map((o) => ({ id: o.id, height: o.height, audioOnly: o.audioOnly })),
+    submit: (link: string) => {
+      const clean = normalizeIncoming(link);
+      setText(clean);
+      void submit(clean);
+    },
+    setParts: (n: DownloadParts) => setPartsOverride(n),
+    // Same as a tap on the row: the name follows the row, so an audio pick never keeps the video's height.
+    pickOption: (id: string) => {
+      setOptionId(id);
+      const row = displayedOptions.find((o) => o.id === id);
+      if (row && site) setBaseName(suggestedBaseName(site, row));
+    },
+    setFolder: (path: string) => {
+      setFolderPath(path);
+      setFolderLabel(friendlyPath(path));
+    },
+    start: () => void (site ? startSite() : start()),
+  });
+
   // ---------- Reading a video page ----------
   if (phase === 'reading') {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          {peek ? (
+            <View style={styles.peek}>
+              {failedThumb !== peek.thumbnail ? (
+                <Image source={{ uri: peek.thumbnail }} style={styles.peekThumb} resizeMode="cover" onError={() => setFailedThumb(peek.thumbnail)} accessibilityIgnoresInvertColors />
+              ) : null}
+              <Text style={styles.peekTitle} numberOfLines={2}>{peek.title}</Text>
+              {peek.channel ? <Text style={styles.peekChannel} numberOfLines={1}>{peek.channel}</Text> : null}
+            </View>
+          ) : null}
+          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -818,7 +906,7 @@ export default function AddDownloadScreen() {
           <Button label="Change" variant="secondary" disabled={adding} onPress={() => void handleChangeFolder()} />
         </View>
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
-        {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
+        <NoSpaceBanner admission={space} />
         {addError ? (
           addStopped ? (
             <Banner
@@ -827,6 +915,7 @@ export default function AddDownloadScreen() {
               body={addError}
               actionLabel={START_ENGINE_LABEL}
               onAction={() => void restartEngine().then((ok) => { if (ok) void startSite(); })}
+              actionBeside
             />
           ) : (
             <Banner tone="danger" title={addError} />
@@ -879,7 +968,7 @@ export default function AddDownloadScreen() {
         {subs.node}
         <ChipGroup label="Parts" options={PART_OPTIONS} value={parts} onChange={(v) => setPartsOverride(v)} />
         {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
-        {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
+        <NoSpaceBanner admission={space} />
         {addError ? (
           addStopped ? (
             <Banner
@@ -888,6 +977,7 @@ export default function AddDownloadScreen() {
               body={addError}
               actionLabel={START_ENGINE_LABEL}
               onAction={() => void restartEngine().then((ok) => { if (ok) void start(); })}
+              actionBeside
             />
           ) : (
             <Banner tone="danger" title={addError} />
@@ -907,7 +997,7 @@ export default function AddDownloadScreen() {
   return (
     <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
       <TextField
-        label="Link to a file"
+        label="Link"
         value={text}
         onChangeText={onChangeText}
         placeholder="Paste a link"
@@ -918,7 +1008,7 @@ export default function AddDownloadScreen() {
         onSubmitEditing={() => canSubmit && void submit(text)}
         error={message ?? undefined}
         help={recognised ? recognisedCopy.line(recognised) : undefined}
-        accessibilityLabel="Link to a file"
+        accessibilityLabel="Link"
       />
       <View style={styles.actions}>
         <Button label="Paste" icon="clipboard" variant="secondary" onPress={() => void handlePaste()} />
@@ -944,6 +1034,10 @@ const makeStyles = (c: ThemeColors) =>
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
     loadingBar: { width: '70%' },
+    peek: { alignSelf: 'stretch', alignItems: 'center', gap: spacing.sm },
+    peekThumb: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.md, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    peekTitle: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text, textAlign: 'center' },
+    peekChannel: { ...type.body, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
     ext: { ...type.mono, fontSize: type.size.lg, lineHeight: Math.round(type.size.lg * 1.4), color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     destRow: {

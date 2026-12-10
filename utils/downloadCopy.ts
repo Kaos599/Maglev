@@ -9,6 +9,10 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
+import { isVideoSiteUrl } from './videoSites.ts';
+import { scrubUrl } from './backup/format.ts';
+import { isApk } from './fileKind.ts';
+import { canInstallApks } from './installFlag.ts';
 import { audioCopy, existingFile, sortByTypeCopy } from '../constants/copy.ts';
 import { debridRowCopy } from './debridCopy.ts';
 import type { DebridService } from 'maglev-engine';
@@ -22,6 +26,7 @@ export type DownloadActionKind =
   | 'restart'
   | 'downloadAgain'
   | 'newLink'
+  | 'pasteAnother'
   | 'freshLink'
   | 'allowDevice'
   | 'remove'
@@ -34,7 +39,7 @@ export type DownloadActionKind =
 export interface DownloadAction {
   kind: DownloadActionKind;
   /** Icon name from the generated Pixelarticons set. */
-  icon: 'pause' | 'play' | 'retry' | 'link' | 'trash' | 'folder' | 'settings' | 'external';
+  icon: 'pause' | 'play' | 'retry' | 'link' | 'trash' | 'folder' | 'settings' | 'external' | 'file-app';
   label: string;
   /** The settings screen a settings action opens, when it is not the default for its kind. */
   route?: string;
@@ -49,6 +54,8 @@ const LAN_ADDRESS_TEXT = 'This address points to a device on your network.';
 const LAN_ADDRESS_BODY = "If it's your own server, allow this device. Only do this for devices you trust.";
 const POLICY_BLOCKED_TEXT = 'Blocked by your Wi-Fi-only or VPN setting.';
 const PERMISSION_TEXT = "Maglev can't write to that folder.";
+/** The card line for it: the full sentence is wider than the row once the amount sits beside it. */
+const PERMISSION_CARD = "Can't write to folder";
 export const WIFI_ANYWAY_NOTE = 'Just this one. Wi-Fi only stays on.';
 const NOT_A_FILE_BODY =
   'This is a web page, not a file. On the page, long-press the download button, tap Copy link address, then paste it here.';
@@ -57,8 +64,16 @@ const CONNECTING_SERVER_TEXT = 'Connecting to the server';
 const STALLED_ERROR_TEXT = 'The server stopped sending data.';
 const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link again.';
 const NO_APP_TEXT = 'No app on this phone can open this file.';
+/** Open on a file in a folder Maglev can't read any more (the grant was withdrawn or the folder moved). */
+export const FOLDER_UNREADABLE_TEXT = "Maglev can't open that folder any more.";
+export const NO_APP_HELP_TEXT = 'No app can open this file.';
+/** Open on a file whose folder lost its grant, when picking the download folder again would not bring it back. */
+export const FOLDER_ACCESS_LOST_TEXT = "Maglev lost access to the folder this file is in.";
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
 export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
+/** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
+export const COPY_FAILED_LEAD = "Couldn't save to your folder";
+export const COPY_FAILED_TEXT = "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.";
 const FILE_MISSING_TEXT = 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.';
 const PROBE_BLOCKED_BODY =
   'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.';
@@ -102,6 +117,8 @@ type ErrorKind =
   | 'linkRefused'
   | 'stalled'
   | 'network'
+  /** A Drive, MediaFire or OneDrive link with no file behind it (a Docs file, a folder, a deleted file): a second try won't change it. */
+  | 'shareNoFile'
   | 'other';
 
 /** True for a 4xx that a second try will not change (not "request timeout" or "too many requests"). */
@@ -127,6 +144,9 @@ function errorKind(c: NonNullable<DownloadSnapshot['error']>['code'] | undefined
   if (c === 'AUTH_REQUIRED') return 'authRequired';
   if (c === 'LINK_REFUSED') return 'linkRefused';
   if (c === 'STALLED') return 'stalled';
+  // SHARE_PRIVATE, SHARE_QUOTA and SHARE_CHANGED can pass (the owner shares it, the quota resets, the page answers):
+  // they stay 'other', which shows the engine's words with Retry.
+  if (c === 'SHARE_NOT_A_FILE' || c === 'SHARE_FOLDER' || c === 'SHARE_GONE') return 'shareNoFile';
   return 'other';
 }
 
@@ -138,22 +158,16 @@ export function isSizeUnknown(d: DownloadSnapshot): boolean {
 /**
  * True while a download is turning its sound into an MP3 or an Opus file: from the moment its parts are in, until the
  * engine has the finished file. The whole stretch says what is being made ("Making MP3…", "Making the Opus file…"), so
- * the row never falls back to a bare "Finishing" in the middle. The name keeps its old spelling.
+ * the row never falls back to a bare "Finishing" in the middle. An M4A only gets its tags written, a short step that
+ * says "Finishing" like any other. The name keeps its old spelling.
  */
 export function isMakingMp3(d: DownloadSnapshot): boolean {
-  return d.state === 'verifying' && !!d.audioConvert && !(typeof d.muxProgress === 'number' && d.muxProgress >= MUX_DONE);
+  return d.state === 'verifying' && !!d.audioConvert && d.audioConvert.format !== 'm4a' && !(typeof d.muxProgress === 'number' && d.muxProgress >= MUX_DONE);
 }
 
 /** The lead of a converting row: the Opus rewrap is not an MP3 and must not say so. */
 export function makingLead(d: DownloadSnapshot): string {
-  switch (d.audioConvert?.format) {
-    case 'opus':
-      return audioCopy.makingOpus;
-    case 'm4a':
-      return audioCopy.makingM4a;
-    default:
-      return audioCopy.makingMp3;
-  }
+  return d.audioConvert?.format === 'opus' ? audioCopy.makingOpus : audioCopy.makingMp3;
 }
 
 /** The engine's mark for "the file is in place, waiting for the engine to take it" (thousandths). */
@@ -330,6 +344,9 @@ export function downloadStatus(
       return mk('Finishing', 'muted', null, size, 'size');
     }
     case 'finished':
+      if (d.copyFailed) return mk(COPY_FAILED_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, COPY_FAILED_TEXT);
+      // Still in app storage: the move into the folder is running and may yet fail, so it is not Done.
+      if (d.copyPending) return mk('Finishing', 'muted', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined);
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
       if (d.sortFallback) {
         const rootLeaf = opts.rootName || (d.folder.split(/[\\/]/).filter(Boolean).pop() || 'Maglev');
@@ -350,8 +367,9 @@ export function downloadStatus(
         'danger',
       );
     case 'error':
-      // The folder message is long; the card says it short and the full text stays for screen readers and the sheet.
+      // The folder and write messages are long; the card says them short and the full text stays for screen readers and the sheet.
       if (errorKind(d.error?.code, d.error?.httpStatus) === 'folderGone') return held(FOLDER_GONE_CARD, 'danger', FOLDER_GONE_TEXT);
+      if (errorKind(d.error?.code, d.error?.httpStatus) === 'permission') return held(PERMISSION_CARD, 'danger', PERMISSION_TEXT);
       return held(errorLine(d), 'danger');
     default:
       return mk('Getting info', 'muted', null, '—', 'size');
@@ -422,6 +440,7 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
     return `${r.title}. ${r.body}`;
   }
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
+  if (d.state === 'finished' && d.copyFailed) return COPY_FAILED_TEXT;
   if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
   if (d.debridJobId && d.state === 'needs_link') return null;
   if (d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED') return AUTH_BODY;
@@ -446,7 +465,10 @@ const A = {
   removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
   open: { kind: 'open', icon: 'external', label: 'Open' },
+  install: { kind: 'open', icon: 'file-app', label: 'Install' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
+  // A share link with no file behind it can't take a new link (that keeps the bytes of the same file): Add a link opens.
+  pasteAnother: { kind: 'pasteAnother', icon: 'link', label: 'Paste another link' },
   freshLink: { kind: 'freshLink', icon: 'retry', label: 'Update' },
   debridFresh: { kind: 'freshLink', icon: 'retry', label: 'Get a fresh link' },
   remove: { kind: 'remove', icon: 'trash', label: 'Remove' },
@@ -468,7 +490,7 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       // A file already in the folder needs its answer before anything is fetched; Resume would only be refused.
       if (d.existing) return [A.chooseExisting];
       if (d.pausedBy === 'storage_unavailable') return [A.pickFolder];
-      if (d.pausedBy === 'storage_full') return [A.freeSpace];
+      if (d.pausedBy === 'storage_full') return [A.resume, A.freeSpace];
       if (d.pausedBy === 'fgs_timeout') return [A.resume];
       if (isGovernancePause(d.pausedBy)) {
         // The table decides: a rule that allows an override offers it, then the setting that holds it.
@@ -484,7 +506,9 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       return offersFreshLink(d) ? [A.freshLink, A.newLink] : [A.newLink];
     case 'finished':
       // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
-      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [A.open];
+      // While the move into the chosen folder runs there is no file there to open yet.
+      if (d.copyPending) return [];
+      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [isApk(d.name) && canInstallApks() ? A.install : A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
@@ -492,12 +516,17 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         // The finished file is kept but can't be trusted, so it is never offered to open.
         case 'changedWhileDownloading':
           return [A.downloadAgain];
+        // A missing file (404, 410) can come back, so it keeps Retry; Remove lives in the menu.
+        case 'httpGone':
+          return [A.retry];
         // These will not change on a second try, so no Retry.
         case 'notAFile':
         case 'checksum':
         case 'localBlocked':
-        case 'httpGone':
           return [A.remove];
+        // A folder, a Docs file, a deleted file or a wrong link: the file is behind another link.
+        case 'shareNoFile':
+          return [A.pasteAnother, A.remove];
         case 'authRequired':
         case 'linkRefused':
           return [A.newLink];
@@ -537,10 +566,13 @@ export function allowDeviceFailureText(code: string | undefined, message?: strin
   return message || "Couldn't allow that device.";
 }
 
-/** What to tell the user when Open fails. */
-export function openFailureText(code: string | undefined, message?: string): string {
-  if ((code ?? '').toUpperCase() === 'NO_APP') return NO_APP_TEXT;
-  return message || "Couldn't open that file.";
+/** What to tell the user when Open fails. The engine's own text never reaches the screen: an unknown code gets the plain line. */
+export function openFailureText(code: string | undefined): string {
+  const c = (code ?? '').toUpperCase();
+  if (c === 'NO_APP') return NO_APP_TEXT;
+  if (c === 'PERMISSION') return FOLDER_UNREADABLE_TEXT;
+  if (c === 'NOT_FOUND') return "That file isn't there any more.";
+  return "Couldn't open that file.";
 }
 
 /** The card's one button, or null when nothing can be done now. */
@@ -553,6 +585,7 @@ export function actionRoute(kind: DownloadActionKind, route?: string | null): st
   if (kind === 'pickFolder') return '/settings/storage';
   if (kind === 'openNetworkSettings') return route || '/settings/network';
   if (kind === 'freeSpace') return '/free-space';
+  if (kind === 'pasteAnother') return '/add-download';
   return null;
 }
 
@@ -561,8 +594,15 @@ export function probeErrorView(
   code: string | undefined,
   message: string | undefined,
   httpStatus?: number | null,
+  /** 'sheet': a sheet in the browser, which has no field to paste into, so the lines send people back to the page. */
+  where: 'add' | 'sheet' = 'add',
 ): { body: string; primary: 'pasteAnother' | 'retry' | 'blocked' | 'allowDevice' } {
   const k = (code ?? '').toUpperCase();
+  if (where === 'sheet') {
+    if (k === 'NOT_A_FILE') return { body: 'This is a web page, not a file. Open the page and use its own download button.', primary: 'pasteAnother' };
+    if (k === 'AUTH_REQUIRED') return { body: 'This site wants you to sign in. Sign in on the site, then use its download button again.', primary: 'pasteAnother' };
+    if (k === 'LINK_REFUSED') return { body: "The site refused this link. Open the page in Maglev's browser and start the download from there.", primary: 'pasteAnother' };
+  }
   // Trying again fails the same way; the user can change the setting or add it now and let it wait.
   if (k === 'LAN_ADDRESS') return { body: `${LAN_ADDRESS_TEXT} ${LAN_ADDRESS_BODY}`, primary: 'allowDevice' };
   if (k === 'BLOCKED') return { body: PROBE_BLOCKED_BODY, primary: 'blocked' };
@@ -570,6 +610,8 @@ export function probeErrorView(
   if (k === 'AUTH_REQUIRED') return { body: AUTH_BODY, primary: 'pasteAnother' };
   if (k === 'LINK_REFUSED') return { body: LINK_REFUSED_PROBE_BODY, primary: 'pasteAnother' };
   const body = message || 'Something went wrong.';
+  // A share link the engine read and found no file behind: its own words, and Retry only where waiting can help.
+  if (k === 'SHARE_PRIVATE' || k === 'SHARE_NOT_A_FILE' || k === 'SHARE_FOLDER' || k === 'SHARE_GONE') return { body, primary: 'pasteAnother' };
   // A missing file will not appear on a second try; a network drop or a busy server might.
   if (k === 'HTTP_STATUS' && isFinal4xx(httpStatus)) return { body, primary: 'pasteAnother' };
   return { body, primary: 'retry' };
@@ -625,6 +667,17 @@ export function linkProblem(d: DownloadSnapshot): { title: string; body: string 
   return { title: 'Link expired', body: d.error?.message || 'The server no longer accepts this link.' };
 }
 
+/**
+ * The address the Link row shows and Copy copies. A download a video site read started points at a stream server whose
+ * address expires and says nothing to the user, so it is the page the user added (the watch link). A plain file, a
+ * browser find and a record with no page keep the file's own address.
+ */
+export function shownLink(d: Pick<DownloadSnapshot, 'urlDisplay' | 'pageUrl' | 'fromRead'>): string {
+  const page = d.pageUrl?.trim();
+  if (page && /^https?:\/\//i.test(page) && (d.fromRead || isVideoSiteUrl(page))) return scrubUrl(page);
+  return d.urlDisplay;
+}
+
 /** The host of a download's address and nothing after it: never the path, a query or anything more. */
 export function sourceHost(urlDisplay: string): string {
   const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#\s]+)/i.exec(urlDisplay.trim());
@@ -650,13 +703,14 @@ export const whyCopy = {
   /** A torrent that has no file list yet. */
   resolvingSentence: "Maglev needs this torrent's file list from someone who has it.",
   resolvingNoPeers: ' No one sharing it has been found yet.',
-  resolvingAsking: (n: number) => ` Asking the ${n} it found.`,
+  // Addresses the network returned: nothing says they have this torrent, so they are not called peers.
+  resolvingAsking: (n: number) => ` Trying ${n.toLocaleString('en-US')} ${n === 1 ? 'address' : 'addresses'} the network returned.`,
   askTrackers: 'Ask trackers again',
   askedWait: (secs: number) => `Asked · try again in ${secs} s`,
   linkConnecting: (host: string) => `Waiting for ${host} to send the file.`,
   linkWaiting: (host: string) => `${host} stopped sending. Maglev retries by itself.`,
   none: ', none sending',
-  labels: { found: 'Peers found', connected: 'Connected', trackers: 'Trackers replied', trying: 'Trying for', lastData: 'Last data', server: 'Server' },
+  labels: { found: 'Peers found', addresses: 'Addresses found', connected: 'Connected', trackers: 'Trackers replied', trying: 'Trying for', lastData: 'Last data', server: 'Server' },
 } as const;
 
 /** The block's content. The screen draws it; `askTrackers` says whether the "Ask trackers again" button belongs. */
@@ -781,7 +835,7 @@ export interface TorrentResolvingWhyInput {
  */
 export function torrentResolvingWhy(i: TorrentResolvingWhyInput): WhyModel {
   const L = whyCopy.labels;
-  const stats: { label: string; value: string }[] = [...foundRow(i.peersTotal), ...trackersRow(i.trackers)];
+  const stats: { label: string; value: string }[] = [...(i.peersTotal == null ? [] : [{ label: L.addresses, value: String(i.peersTotal) }]), ...trackersRow(i.trackers)];
   stats.push({ label: L.trying, value: formatClock(i.resolvingSecs * 1000) });
   return {
     kind: 'resolving',

@@ -294,27 +294,48 @@ class MuxJobsTest {
         assertEquals(MuxOutcome.JOINED, okRes)
         assertFalse(ran)
     }
+    // ---- M4A saves ------------------------------------------------------------------------------------------
 
-    @Test fun audioConvertReadsM4aAndAlbumTrackMetadata() {
-        val conv = AudioConvert.from(mapOf(
-            "format" to "m4a",
-            "kbps" to 0,
-            "title" to "Song",
-            "artist" to "Band",
-            "album" to "Album",
-            "track_number" to 3,
-            "total_tracks" to 9,
-            "cover_path" to "/tmp/c.jpg",
-        ))
-        assertEquals(AudioConvert("m4a", 0, "Song", "Band", "/tmp/c.jpg", "Album", 3, 9), conv)
-        val row = dl("m1", folder = "/dl", name = "Song.m4a", extractAudio = true) + ("audio_convert" to mapOf(
-            "format" to "m4a", "kbps" to 0, "title" to "Song", "artist" to "Band", "album" to "Album",
-            "track_number" to 3, "total_tracks" to 9, "cover_path" to "",
-        ))
-        val job = MuxTracker().claim(listOf(row)).single()
-        assertEquals("m4a", job.convert?.format)
-        assertEquals("Album", job.convert?.album)
-        assertEquals(3, job.convert?.trackNumber)
-        assertEquals(9, job.convert?.totalTracks)
+    private val m4a = AudioConvert("m4a", 0, "Song", "Band", "", asIs = true)
+
+    @Test fun anM4aRecordReadsItsAlbumTrackAndAsIsAndAnOlderRecordReadsThemEmpty() {
+        val c = AudioConvert.from(mapOf("format" to "m4a", "title" to "Song", "album" to "Album", "track" to 3, "as_is" to true))!!
+        assertEquals(Triple("Album", 3, true), Triple(c.album, c.track, c.asIs))
+        val old = AudioConvert.from(mapOf("format" to "m4a", "title" to "Song"))!!
+        assertEquals(Triple("", 0, false), Triple(old.album, old.track, old.asIs))
+    }
+
+    @Test fun aPartMovedIntoPlaceIsMovedBackWhenRustCannotBeTold() {
+        val dir = tmp.newFolder()
+        val j = MuxJob("e", dir.path, "song.m4a", extractAudio = true, convert = m4a)
+        j.source.writeText("the song")
+        val told = Told().also { it.accept = false }
+        val r = MuxRunner.run(j, { _, _, _ -> }, told::finish, convert = { s, o, _ -> assertTrue(s.renameTo(o)); true })
+        assertEquals(MuxOutcome.NOT_REPORTED, r)
+        assertEquals("the song", j.source.readText())
+        assertFalse(j.output.exists())
+    }
+
+    @Test fun aMovedPartIsDeletedNotRenamedBackWhenTheDownloadWasRemovedMeanwhile() {
+        val dir = tmp.newFolder()
+        val j = MuxJob("e", dir.path, "song.m4a", extractAudio = true, convert = m4a)
+        j.source.writeText("the song")
+        val told = Told().also { it.accept = false }
+        val r = MuxRunner.run(j, { _, _, _ -> }, told::finish, convert = { s, o, _ -> assertTrue(s.renameTo(o)); true }, stillWanted = { false })
+        assertEquals(MuxOutcome.NOT_REPORTED, r)
+        assertFalse(j.output.exists())
+        assertFalse(j.source.exists())
+    }
+
+    @Test fun aCopyIsRemovedNotRenamedToThePartWhenThePartWentMeanwhile() {
+        // The download was removed while its sound was saved: Rust deleted the part, and the copy must not take its name.
+        val dir = tmp.newFolder()
+        val j = MuxJob("e", dir.path, "song.m4a", extractAudio = true, convert = m4a)
+        j.source.writeText("the song")
+        val told = Told().also { it.accept = false }
+        val r = MuxRunner.run(j, { _, _, _ -> }, told::finish, convert = { s, o, _ -> o.writeText(s.readText()); s.delete(); false })
+        assertEquals(MuxOutcome.NOT_REPORTED, r)
+        assertFalse(j.output.exists())
+        assertFalse(j.source.exists())
     }
 }

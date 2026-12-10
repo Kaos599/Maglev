@@ -33,6 +33,8 @@ enum class CardAction {
     SIGN_IN, TRY_ACCOUNT, OPEN_OPTIONS, OTHER_WAYS, PRIVATE_SETTINGS, ASK_YES, ASK_NO,
     // Change, beside the Ask each time hint a card shows when Download right away is on.
     CHANGE_SETTINGS,
+    // Paste another link, on a cloud share link with no file behind it: opens Add a link.
+    PASTE_ANOTHER,
 }
 
 enum class Glyph { MAGNET, FILE, PAGE, WARNING }
@@ -90,6 +92,8 @@ class VideoCardState(
     val segment: List<VChip> = emptyList(),
     /** "Use your account on {site} automatically next time?", above Download after a read with your account worked. */
     val question: Question? = null,
+    /** The channel under the title (a YouTube video, from its oEmbed page until the read names it). Null shows nothing. */
+    val channel: String? = null,
 )
 
 /** Everything the card shows. The activity builds one per state; [QuickShareCard.render] draws it. */
@@ -267,7 +271,8 @@ class QuickShareCard(
         top.addView(tile, LinearLayout.LayoutParams(dp(48), dp(48)))
         val text = LinearLayout(context)
         text.orientation = LinearLayout.VERTICAL
-        text.addView(label(s.title, 17f, palette.text, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.MIDDLE })
+        // Android only honours a middle ellipsis on one line (on two it cuts mid-word with no dots), and the end of a file name is its type.
+        text.addView(label(s.title, 17f, palette.text, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
         s.detail?.let { text.addView(label(it, 13f, palette.muted).apply { setPadding(0, dp(4), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }) }
         top.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(12) })
         body.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
@@ -300,6 +305,7 @@ class QuickShareCard(
         } else {
             body.addView(pictureView(v), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
             v.title?.let { gap(label(it, 15f, palette.text, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }) }
+            v.channel?.let { gap(label(it, 13f, palette.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, top = 4) }
             v.status?.let {
                 gap(label(it, 12f, palette.muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
             }

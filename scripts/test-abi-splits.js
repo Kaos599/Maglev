@@ -95,13 +95,19 @@ const names = (m, k) => (m.manifest.application[0][k] || []).map((e) => e.$['and
 for (const v of [undefined, '', '1', 'on', 'junk']) assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: 'pr', MAGLEV_DEBUG_LEVEL: v }), 1, 'default level for ' + v);
 const l1 = applyPrDebugHooks(manifestOf());
 assert.deepStrictEqual(names(l1, 'meta-data'), ['other', 'com.maglev.engine.PR_DEBUG_HOOKS']);
-assert.deepStrictEqual(names(l1, 'receiver'), ['com.maglev.engine.debug.DebugDumpReceiver']);
+assert.deepStrictEqual(names(l1, 'receiver'), ['com.maglev.engine.debug.DebugDumpReceiver', 'com.maglev.engine.debug.DebugActionReceiver']);
+// Both receivers are shell-only (DUMP) and carry their own broadcast action; the action receiver never lacks the lock.
+for (const [cls, act] of [['DebugDumpReceiver', 'com.maglev.pr.DEBUG_DUMP'], ['DebugActionReceiver', 'com.maglev.pr.DEBUG_ACTION']]) {
+  const r = l1.manifest.application[0].receiver.find((x) => x.$['android:name'].endsWith(cls));
+  assert.strictEqual(r.$['android:permission'], 'android.permission.DUMP', cls + ' needs the DUMP permission');
+  assert.strictEqual(r['intent-filter'][0].action[0].$['android:name'], act);
+}
 assert.deepStrictEqual(applyPrDebugHooks(applyPrDebugHooks(manifestOf(), 1), 1), l1, 'level 1 is idempotent');
 // Level 0: no receiver, no marker.
 for (const v of ['0', 'off']) assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: 'pr', MAGLEV_DEBUG_LEVEL: v }), 0);
 const l0 = applyPrDebugHooks(manifestOf(), 0);
 assert.deepStrictEqual(names(l0, 'meta-data'), ['other']);
-assert.deepStrictEqual(names(l0, 'receiver'), [], 'level 0 has no receiver');
+assert.deepStrictEqual(names(l0, 'receiver'), [], 'level 0 has no receivers');
 assert.deepStrictEqual(names(applyPrDebugHooks(applyPrDebugHooks(manifestOf(), 2), 0), 'receiver'), [], 'level 0 removes what a level 2 run added');
 // Level 2: level 1 plus the level marker the app reads.
 for (const v of ['2', 'trace', ' Trace ']) assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: 'pr', MAGLEV_DEBUG_LEVEL: v }), 2);
@@ -123,6 +129,8 @@ assert.strictEqual(withPrBuild(releaseConfig), releaseConfig, 'a release build i
 assert(!releaseConfig.mods && releaseConfig.name === 'Maglev');
 process.env.MAGLEV_APP_VARIANT = 'pr';
 assert(withPrBuild({ name: 'Maglev' }).name === 'Maglev PR', 'a pull request build is renamed');
+assert.strictEqual(withPrBuild({ name: 'Maglev', extra: { homepage: 'h' } }).extra.defaultListenPort, withPrBuild.PR_LISTEN_PORT, 'a pull request build gets its own default port');
+assert.notStrictEqual(withPrBuild.PR_LISTEN_PORT, 6881, 'and it is not the real app\'s 6881');
 for (const [k, v] of [['MAGLEV_APP_VARIANT', saved.v], ['MAGLEV_DEBUG_LEVEL', saved.l]]) {
   if (v === undefined) delete process.env[k];
   else process.env[k] = v;
@@ -208,8 +216,9 @@ assert(/WANT_RECEIVER/.test(ci) && /DebugDumpReceiver/.test(ci) && /PR_DEBUG_LEV
   assert(/uiTraceOn\(\) \? uiTrace\(\)\.openSheet/.test(read('utils/overlayTracker.ts')), 'the sheet stack is touched only at level 2');
   assert(/native\?\.setUiTrace\?\.\(json\)/.test(src) && (src.match(/\.setUiTrace\?\.\(/g) || []).length === 1, 'one bridge call, in one place');
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/debug/PrDebugHooks.kt');
-  assert(/fun setUi\(c: Context, json: String\) \{\s*if \(level\(c\) < 2/.test(kt), 'setUi does nothing below level 2');
-  assert(/if \(level\(c\) >= 2\) out\.put\("ui"/.test(kt), 'only level 2 dumps ui');
+  assert(/fun setUi\(c: Context, json: String\) \{\s*if \(level\(c\) < 1/.test(kt), 'setUi does nothing when hooks are off');
+  assert(/if \(level\(c\) >= 1\) out\.put\("ui"/.test(kt), 'the dump carries ui in builds with hooks (a dump asks the app for it at level 1)');
+  assert(/fun setAppSettings\(c: Context, json: String\) \{\s*if \(level\(c\) >= 1/.test(kt), 'app settings are kept only in builds with hooks');
   assert(/fun enabled\(c: Context\): Boolean = level\(c\) >= 1/.test(kt), 'hooks stay on at level 1 and 2');
 }
 

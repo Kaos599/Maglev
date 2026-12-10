@@ -22,7 +22,11 @@ object AudioLadder {
     /** Sources that sound the same size and quality. [best] and [smallest] are set only on a ladder of two or more rungs. */
     data class Rung(val kbps: Int?, val lossless: Boolean, val sources: List<Source>, val best: Boolean, val smallest: Boolean)
 
-    /** What a pick writes: the extension, whether a playlist is copied into the file, and the engine's `audioFormat` (`m4a`, `opus`, `mp3`) and `mp3Bitrate` (0 is variable). */
+    /**
+     * What a pick writes: the extension, whether a playlist is copied into the file, and the engine's `audioFormat` and
+     * `mp3Bitrate` (0 is variable). `audioFormat` is `opus` or `mp3` for a conversion, `m4a` for an M4A that gets its
+     * tags written (the sound is kept), null for a file kept exactly as the site sent it.
+     */
     data class Save(val ext: String, val extractAudio: Boolean, val audioFormat: String?, val mp3Bitrate: Int?)
 
     /** What the background paths save for Audio: the picked source, the save, the format used, the file name and the card line. */
@@ -136,10 +140,11 @@ object AudioLadder {
         val format = resolvedFormat(source, pref)
         if (format == "mp3") return Save("mp3", false, "mp3", mp3Kbps(mp3))
         if (format == "opus" && source.codec == "opus") return Save("opus", false, "opus", null)
-        if (format == "m4a") return Save("m4a", source.stream != null, "m4a", null)
-        // Original keeps a plain file unchanged, or copies a playlist into an .m4a as it is.
-        if (source.stream != null) return Save("m4a", true, null, null)
-        return Save(source.ext, false, null, null)
+        // A playlist is copied into an .m4a as it is; a plain file keeps its own extension unless M4A was asked for. An M4A
+        // carries the title, artist, album and cover as tags; Original stays exactly the site's file.
+        val tagged = if (format == "m4a") "m4a" else null
+        if (source.stream != null) return Save("m4a", true, tagged, null)
+        return Save(if (format == "m4a") "m4a" else source.ext, false, tagged, null)
     }
 
     private data class Est(val bytes: Long?, val exact: Boolean)
@@ -215,8 +220,7 @@ object AudioLadder {
 
     /**
      * `addDownload` options for a plan: what [VideoSiteInfo.addOptions] builds for the sound's row, plus `audioFormat`
-     * and `mp3Bitrate` for a conversion, `audioTitle` (the video's title), `audioArtist` (the uploader) and
-     * `audioCoverPath` (when [coverPath] is given, for Opus and MP3).
+     * and `mp3Bitrate` for a conversion or an M4A, and the tags (see [tagOptions]).
      *
      * A source that is a playlist (`plan.source.stream` is `hls` or `dash`) comes back in the same shape [VideoStreams.add]
      * builds from a row, with `extractAudio` set, but without `options.stream`. The caller must read the playlist
@@ -224,33 +228,35 @@ object AudioLadder {
      * true) and call `EngineHost.addDownload(plan.source.part.url, options + ("stream" to selection))`.
      * [VideoStreams.add] itself takes a row and does not carry these extra keys.
      */
-    fun addOptions(
-        info: VideoSiteInfo.Info,
-        plan: Plan,
-        pageUrl: String,
-        folder: String?,
-        coverPath: String?,
-        batch: String? = null,
-        trackNumber: Int? = null,
-        totalTracks: Int? = null,
-        albumFallback: String? = null,
-    ): Map<String, Any?> {
-        val opts = LinkedHashMap(VideoSiteInfo.addOptions(info, optionOf(plan.source, plan.save), pageUrl, folder, batch, resolvedFormat(plan.source, plan.format)))
+    fun addOptions(info: VideoSiteInfo.Info, plan: Plan, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null, noSite: Boolean = false): Map<String, Any?> {
+        val opts = LinkedHashMap(VideoSiteInfo.addOptions(info, optionOf(plan.source, plan.save), pageUrl, folder, batch, resolvedFormat(plan.source, plan.format), noSite = noSite))
         val convert = plan.save.audioFormat
         if (convert != null) {
             opts["audioFormat"] = convert
             if (convert == "mp3") opts["mp3Bitrate"] = plan.save.mp3Bitrate ?: 0
-            if (info.title.isNotBlank()) opts["audioTitle"] = info.title
-            info.uploader?.takeIf { it.isNotBlank() }?.let { opts["audioArtist"] = it }
-            val album = info.album?.takeIf { it.isNotBlank() } ?: albumFallback?.takeIf { it.isNotBlank() }
-            if (album != null) opts["audioAlbum"] = album
-            val track = (trackNumber ?: info.trackNumber)?.takeIf { it > 0 }
-            if (track != null) {
-                opts["audioTrackNumber"] = track
-                totalTracks?.takeIf { it > 0 }?.let { opts["audioTotalTracks"] = it }
-            }
-            if (coverPath != null) opts["audioCoverPath"] = coverPath
+            opts.putAll(tagOptions(info, coverPath))
         }
         return opts
+    }
+
+    /**
+     * The tags a sound file carries: `audioTitle` (the video's title), `audioArtist` ([VideoSiteInfo.Info.tagArtist]),
+     * `audioAlbum` and `audioTrack` (an M4A writes them; MP3 and Opus leave them out) and `audioCoverPath` when
+     * [coverPath] is given, and the lyrics hints: `lyricsCaptions` (the subtitle track to try), `lyricsTrack` and
+     * `lyricsArtist` (the read's own song name and song artist, never the uploader), `lyricsLead` (the lead performer,
+     * [VideoSiteInfo.leadArtistOf]) and `lyricsPrivate` (see
+     * [VideoSiteInfo.Info.lyricsPrivate]). Empty values are left out.
+     */
+    fun tagOptions(info: VideoSiteInfo.Info, coverPath: String?): Map<String, Any?> = buildMap {
+        if (info.title.isNotBlank()) put("audioTitle", info.title)
+        info.tagArtist?.takeIf { it.isNotBlank() }?.let { put("audioArtist", it) }
+        info.album?.takeIf { it.isNotBlank() }?.let { put("audioAlbum", it) }
+        info.trackNumber?.let { put("audioTrack", it) }
+        if (coverPath != null) put("audioCoverPath", coverPath)
+        info.lyricsCaptions?.let { put("lyricsCaptions", it) }
+        info.track?.takeIf { it.isNotBlank() }?.let { put("lyricsTrack", it) }
+        info.artist?.takeIf { it.isNotBlank() }?.let { put("lyricsArtist", it) }
+        info.leadArtist?.takeIf { it.isNotBlank() }?.let { put("lyricsLead", it) }
+        if (info.lyricsPrivate) put("lyricsPrivate", true)
     }
 }

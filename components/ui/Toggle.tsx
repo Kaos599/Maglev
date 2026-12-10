@@ -4,12 +4,15 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion } from '../../constants/theme';
 import { animateTo, useReduceMotion } from '../motion';
 import { haptic } from '../../constants/haptics';
+import { useDebugSwitch } from '../../utils/debug/debugControls';
 
 export interface ToggleProps {
   value: boolean;
   onValueChange: (next: boolean) => void;
   accessibilityLabel: string;
   disabled?: boolean;
+  /** Skip the built-in buzz, for a switch that decides itself whether to buzz (Vibration). */
+  silent?: boolean;
   testID?: string;
 }
 
@@ -18,11 +21,12 @@ const H = 26;
 const KNOB = 18;
 const PAD = 4;
 
-export function Toggle({ value, onValueChange, accessibilityLabel, disabled = false, testID }: ToggleProps) {
+export function Toggle({ value, onValueChange, accessibilityLabel, disabled = false, silent = false, testID }: ToggleProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduce = useReduceMotion();
   const x = useRef(new Animated.Value(value ? 1 : 0)).current;
+  useDebugSwitch(accessibilityLabel, value, onValueChange, disabled);
 
   useEffect(() => {
     animateTo(x, value ? 1 : 0, motion.duration.fast, reduce);
@@ -31,7 +35,7 @@ export function Toggle({ value, onValueChange, accessibilityLabel, disabled = fa
   return (
     <Pressable
       onPress={() => {
-        haptic('select');
+        if (!silent) haptic('select');
         onValueChange(!value);
       }}
       disabled={disabled}

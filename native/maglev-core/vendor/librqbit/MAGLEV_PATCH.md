@@ -167,11 +167,18 @@ a live one has in-flight pieces and open writers, and closing a handle under the
       not an error), then empty parent folders (never the torrent's own folder), then `flush(false)` of the bitfield.
       A disk error is kept and returned after the tracker is already consistent.
     - `src/torrent_state/mod.rs:690` `ManagedTorrent::remove_files_data(&HashSet<usize>) -> Result<u64>`: validates indices
-      (in range, not padding), computes the new include set, refuses if it is empty, requires `Paused`, runs the above under
+      (in range, not padding), computes the new include set (it may be empty: nothing selected, stored as `Some(vec![])`,
+      never `None`, which would mean every file), requires `Paused`, runs the above under
       `locked.write()`, then stores `only_files`.
     - `src/session.rs:1645` `Session::remove_files_data(handle, indices)`: the call above plus
       `try_update_persistence_metadata` (the include set lives in the session JSON, `session_persistence/json.rs:148`).
-    A live torrent is paused first and started again by the caller (`engine.rs`), exactly as reannounce does.
+    A live torrent is paused first and started again by the caller (`engine.rs`), exactly as reannounce does, except
+    when no file is left selected: such a torrent has nothing to download and stays paused.
+    An empty include set survives a restart: the session JSON stores `only_files` as `[]`, `into_add_torrent` hands it
+    back as `Some(vec![])`, `compute_only_files` keeps it, and `compute_selected_pieces` then selects no piece. Only the
+    magnet form (`so=`) reads an empty list as "none given", and it is used only when no `.torrent` bytes are stored, which
+    cannot be the case for a torrent that had files to remove. Test:
+    `session_persistence::tests::test_empty_only_files_round_trip`.
 
 Boundary pieces: every piece that overlaps a removed file, wholly inside or shared with a kept file, loses its have bit.
 A shared piece cannot be verified without the deleted bytes, so it is downloaded again and rewrites the kept file's bytes
@@ -433,3 +440,49 @@ the web seed workers use the embedder's HTTP client when one is set, and the ses
 that is https only, resolves names to public addresses only and refuses local redirect targets, because a seed URL is
 chosen by whoever made the .torrent or the magnet link. `SessionOptions::web_seed_url_ok` is asked in
 `run_worker` before a seed is used (an IP literal never reaches the resolver, and restored seeds skip the add path).
+
+## Save the bitfield when a torrent pauses (hunk 31)
+
+Why: the have-pieces bitfield is written to `<sessionDir>/<hash>.bitv` only after every `FLUSH_BITV_EVERY_BYTES` of completed pieces and when a
+torrent finishes. `Session::stop` pauses each torrent but did not write it, so the pieces completed since the last write were forgotten when the
+session was stopped. The VPN rule stops and rebuilds the session (network-off), and the torrent then came back up to 16 MiB behind: those
+pieces were checked as missing and downloaded again. A pause inside a running session kept its state in memory, which hid the loss.
+
+- `src/torrent_state/live/mod.rs` `LiveTorrent::pause`: calls `try_flush_bitv` before the piece tracker is taken. It only queues the snapshot to the
+  flusher task, so it never waits on the disk; `Session::stop` already waits a second for that task before cancelling.
+- The unflushed counter is raised to at least 1 first, so the save is forced. `process_received_chunk` sets the have bit under one lock and
+  `on_piece_completed` adds to the counter under a later one; a pause between the two saw a zero counter, skipped the save, and took the tracker, so
+  that piece was lost too.
+
+## Save the bitfield every few seconds too (hunk 32)
+
+Why: hunk 31 saves the bitfield when a torrent pauses, but a process that is killed never pauses: an app update ends the
+process, and so does Android reclaiming memory. Pieces completed since the last save (up to `FLUSH_BITV_EVERY_BYTES`,
+16 MiB) were then checked as missing at the next start, and the shown percent went back (53.4% before an update, 52%
+after, on a torrent the old build had paused without saving).
+
+- `src/torrent_state/live/mod.rs`: `TorrentStateLocked::last_bitv_flush: Instant` (set in `TorrentStateLive::new` and after
+  every successful `try_flush_bitv`), `FLUSH_BITV_EVERY` = 10 s, and `bitv_flush_due(unflushed, since_last)`, which
+  `on_piece_completed` now asks instead of the byte check alone: save at 16 MiB as before, or once 10 s have passed
+  with at least one new piece. The save is the same async snapshot to the flusher task.
+- `src/maglev_diag.rs` re-exports `bitv_flush_due` and both limits. Test (in maglev-core, which can run librqbit's code but
+  not its tests): `peer_diag::tests::bitfield_is_saved_by_size_or_every_few_seconds`.
+
+## No upload after finishing, for "Stop when done" (hunk 33)
+
+Why: Maglev's planner stops a finished torrent with "Stop when done" on, but it runs about once a second and can wait
+longer on its own lock (a move, a recheck). Peers that already had the torrent unchoked would keep pulling pieces in that
+gap. The user asked for nothing to be uploaded once the download is complete, so librqbit itself refuses from the
+finishing piece on.
+
+- `src/torrent_state/mod.rs` (struct `ManagedTorrentShared`): new field `maglev_no_seed: AtomicBool`; `impl ManagedTorrent`:
+  `set_maglev_no_seed(bool)` and `maglev_no_seed()`. Kept in the shared state, so it holds across pause and live.
+- `src/session.rs` (the only constructor of `ManagedTorrentShared`): `maglev_no_seed: Default::default()` (off).
+- `src/torrent_state/live/mod.rs`: `TorrentStateLive::maglev_no_seed_now()` = flag && `is_finished()` (the flag is read
+  first, so a seeding torrent never takes the piece lock for this). `PeerHandler::maglev_upload_allowed` is false while it
+  holds: no unchoke for a peer that connects after, and the writer's guard (`peer_connection.rs`, the
+  `ReadChunkRequest` arm added for mobile peers) drops any chunk queued before. `on_download_request` drops the request.
+
+Behaviour notes: downloading is untouched, and so is upload while the torrent is still downloading (`is_finished` is
+false). A chunk the writer is already sending when the last piece is verified can still go out. Maglev sets the flag when a
+torrent is added, re-added or restored at start, when the setting or the torrent's own choice changes, and on every pass.

@@ -9,6 +9,7 @@ import { ThemeColors, backdropOpacity, motion, radius, sheetDragOffset, shouldDi
 import { useMotion } from './useMotion';
 import { useKeyboardInset } from '../assistant/useKeyboardInset';
 import { useOverlayTracking } from '../../utils/overlayTracker';
+import { OverlayScope } from '../../utils/debug/debugControls';
 
 export interface SheetProps {
   visible: boolean;
@@ -259,6 +260,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
   const contentStyle = hideTitle ? [styles.content, styles.contentNoTitle] : styles.content;
 
   return (
+    <OverlayScope.Provider value>
     <Modal
       visible
       transparent
@@ -317,7 +319,9 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
                 style={contentStyle}
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
-                showsVerticalScrollIndicator
+                // Android flashes the scrollbar when a scroll view lays out with its indicator on; leaving it off while
+                // everything fits means a short sheet (a result preview) shows no flash at all.
+                showsVerticalScrollIndicator={contentH > viewH + 1}
                 persistentScrollbar={contentH > viewH + 1}
                 onLayout={(e) => setViewH(e.nativeEvent.layout.height)}
                 onContentSizeChange={(_w, h) => setContentH(h)}
@@ -333,6 +337,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
     </Modal>
+    </OverlayScope.Provider>
   );
 }
 

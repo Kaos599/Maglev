@@ -152,6 +152,16 @@ pub(super) enum PartReply {
     Fallback,
 }
 
+/// How a share link's file address answers once it has run out: refused, gone, or a web page instead of bytes.
+pub(super) fn direct_ran_out(status: u16, h: &Headers) -> bool {
+    matches!(status, 401 | 403 | 404 | 410) || is_html(h)
+}
+
+/// The answer is a web page, never the file's bytes.
+pub(super) fn is_html(h: &Headers) -> bool {
+    h.content_type.as_deref().is_some_and(|c| c.trim().to_ascii_lowercase().starts_with("text/html"))
+}
+
 /// Judges the answer to `Range: bytes=start-end` + `If-Range: <validator>` (no `If-Range` when the validator is empty).
 pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: u64, validator: &str) -> PartReply {
     match status {
@@ -192,7 +202,8 @@ pub(super) struct PartsShared {
     wait_ms: AtomicU64,
     /// `DlRecord.down_limit_bps` of the moment (0 = none).
     limit: AtomicU64,
-    started: Instant,
+    /// One schedule for every segment on every network, so the limit holds for the sum.
+    pacer: Mutex<Pacer>,
     file: File,
     total: u64,
     validator: String,
@@ -200,11 +211,14 @@ pub(super) struct PartsShared {
     mobile_active: AtomicU32,
     /// Bytes written by mobile tasks, not yet counted by the timing pass (shared with the download's `Live`).
     mobile_bytes: Arc<AtomicU64>,
+    /// The parts ask a share link's file address, and a refusal may read the share link again (`SegEnd::Expired`).
+    refresh_direct: bool,
 }
 
 impl PartsShared {
     fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
         PartsShared {
+            refresh_direct: false,
             mobile_active: AtomicU32::new(0),
             mobile_bytes,
             segs: Mutex::new(segs),
@@ -212,7 +226,7 @@ impl PartsShared {
             bytes: AtomicU64::new(0),
             wait_ms: AtomicU64::new(0),
             limit: AtomicU64::new(limit),
-            started: Instant::now(),
+            pacer: Mutex::new(Pacer::default()),
             file,
             total,
             validator,
@@ -311,6 +325,9 @@ enum SegEnd {
     /// A mobile part got an answer that would be a fallback on Wi-Fi: mobile data is off for this download. Nothing of
     /// that answer was written.
     MobileRefused,
+    /// A share link's file address was refused (it ran out): the coordinator stops every part, keeps the layout and
+    /// has the share link read again.
+    Expired,
 }
 
 /// What the coordinator knows about a segment task, by tokio task id.
@@ -363,11 +380,14 @@ pub(super) enum PartsEnd {
     Stop,
     /// Go on over one connection: `split_off` is set and the sidecar stands at the contiguous prefix.
     Fallback,
+    /// A share link's file address was refused. The layout is saved as it is; read the share link again and split on.
+    Expired,
 }
 
 enum Outcome {
     AllDone,
     Fallback,
+    Expired,
     Event(Event),
     Stopped,
     Stalled,
@@ -444,7 +464,8 @@ impl Downloads {
         }
     }
 
-    /// Runs a split download until it is finished, stopped, or has to fall back to one connection.
+    /// Runs a split download until it is finished, stopped, or has to fall back to one connection. With
+    /// `may_refresh`, a refused share link file address ends the run with `Expired` instead of a fallback.
     pub(super) async fn run_parts(
         self: &Arc<Self>,
         id: &str,
@@ -452,8 +473,9 @@ impl Downloads {
         segs: Vec<Segment>,
         fresh: bool,
         typed_host: &str,
+        may_refresh: bool,
     ) -> PartsEnd {
-        let Some((folder, name, total, validator, url, limit)) = self.update(id, |r, _| {
+        let Some((folder, name, total, validator, url, limit, has_direct)) = self.update(id, |r, l| {
             (
                 PathBuf::from(&r.folder),
                 r.name.clone(),
@@ -461,6 +483,7 @@ impl Downloads {
                 r.validator.clone(),
                 sidecar_url(r),
                 r.down_limit_bps,
+                l.direct.is_some(),
             )
         }) else {
             return PartsEnd::Stop;
@@ -478,7 +501,8 @@ impl Downloads {
             let ranges = complete_ranges(&segs);
             loop {
                 match self.recheck_bare(id, client, &ranges).await {
-                    Recheck::Same => break,
+                    // A resume's look never reports a refusal (`recheck_bare`): the parts that follow judge it.
+                    Recheck::Same | Recheck::Refused => break,
                     Recheck::Differs => {
                         self.dispatch(id, Event::ValidatorChanged);
                         return PartsEnd::Stop;
@@ -523,7 +547,9 @@ impl Downloads {
                 live.mobile_bytes.clone()
             })
             .unwrap_or_default();
-        let shared = Arc::new(PartsShared::new(file, segs, total, validator_key, limit, mobile_bytes));
+        let mut parts = PartsShared::new(file, segs, total, validator_key, limit, mobile_bytes);
+        parts.refresh_direct = may_refresh && has_direct;
+        let shared = Arc::new(parts);
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
             r.held = held_of(&shared.snapshot());
@@ -544,7 +570,6 @@ impl Downloads {
         let mut last_flush = Instant::now();
         let mut last_report = Instant::now();
         let mut last_bytes = 0u64;
-        let mut last_held = held_of(&shared.snapshot());
         let mut bps_smooth: f64 = 0.0;
         let mut limit = limit;
         // How many Wi-Fi connections the server takes: the plan, until a refusal lowers it for the rest of
@@ -650,6 +675,7 @@ impl Downloads {
                                 }
                             }
                             SegEnd::Fallback => break Outcome::Fallback,
+                            SegEnd::Expired => break Outcome::Expired,
                             SegEnd::Fatal(ev) => break Outcome::Event(ev),
                             SegEnd::Exhausted => break Outcome::Event(Event::Transient { attempts: MAX_ATTEMPTS }),
                             SegEnd::Stopped => break Outcome::Stopped,
@@ -713,9 +739,11 @@ impl Downloads {
                         }
                         let dt = last_report.elapsed().as_secs_f64().max(0.001);
                         last_report = Instant::now();
-                        let inst = held.saturating_sub(last_held) as f64 / dt;
-                        last_held = held;
-                        bps_smooth = if bps_smooth == 0.0 { inst } else { bps_smooth * 0.6 + inst * 0.4 };
+                        // Speed counts bytes off the wire, not bytes on disk: each part writes in 1 MiB blocks, so on a
+                        // throttled link the written count stands still for seconds and then jumps. A slower blend
+                        // (about 1 s) keeps a paced stream from flickering.
+                        let inst = delta as f64 / dt;
+                        bps_smooth = if bps_smooth == 0.0 { inst } else { bps_smooth * 0.75 + inst * 0.25 };
                         // Quiet parts show no speed, and the average starts over when bytes come back (17.v).
                         let quiet = clock.quiet(now);
                         if quiet >= SPEED_QUIET {
@@ -809,6 +837,14 @@ impl Downloads {
                     return PartsEnd::Done;
                 }
                 Outcome::Fallback => return self.fall_back(id, &shared, &mut side, &side_path),
+                Outcome::Expired => {
+                    self.flush_parts(id, &shared, &mut side, &side_path);
+                    self.update(id, |rec, live| {
+                        rec.held = held_of(&shared.snapshot());
+                        live.bps = 0;
+                    });
+                    return PartsEnd::Expired;
+                }
                 Outcome::Event(ev) => {
                     self.flush_parts(id, &shared, &mut side, &side_path);
                     self.update(id, |rec, _| rec.held = held_of(&shared.snapshot()));
@@ -898,8 +934,9 @@ impl Downloads {
     ) -> Option<(reqwest::RequestBuilder, CookiePicker)> {
         self.update(id, |rec, live| {
             let hdrs = super::LinkHeaders::from_live(live);
-            let mut b = hdrs.apply(client.get(rec.url.as_str()).header(ACCEPT_ENCODING, "identity"), rec.url.as_str());
-            if let Some((u, p)) = &live.auth {
+            let url = super::target_url(rec, live);
+            let mut b = hdrs.apply(client.get(url.as_str()).header(ACCEPT_ENCODING, "identity"), url.as_str());
+            if let Some((u, p)) = super::bytes_auth(live) {
                 b = b.basic_auth(u, Some(p));
             }
             let b = match HeaderValue::from_str(validator) {
@@ -908,7 +945,7 @@ impl Downloads {
                 // Cannot happen (it came from a header), and without a range the answer is a 200: a fallback.
                 Err(_) => b,
             };
-            (b, hdrs.picker(rec.url.as_str()))
+            (b, hdrs.picker(url.as_str()))
         })
     }
 
@@ -946,16 +983,12 @@ impl Downloads {
     }
 
     /// The per-download limit, against the bytes of all segments together.
-    async fn pace_parts(&self, shared: &PartsShared, bytes_so_far: u64) {
+    async fn pace_parts(&self, shared: &PartsShared, len: u64) {
         let limit = shared.limit.load(Ordering::Relaxed);
-        if limit == 0 {
-            return;
-        }
-        let wait = pace_delay(bytes_so_far, shared.started.elapsed(), limit);
+        let wait = shared.pacer.lock().reserve(Instant::now(), len, limit);
         if !wait.is_zero() {
-            let slept = wait.min(Duration::from_secs(2));
-            tokio::time::sleep(slept).await;
-            shared.add_wait(slept);
+            tokio::time::sleep(wait).await;
+            shared.add_wait(wait);
         }
     }
 
@@ -1005,6 +1038,11 @@ impl Downloads {
             };
             let status = resp.status().as_u16();
             let headers = read_headers(resp.headers());
+            // A share link's file address that is refused, gone or answers a page has usually run out: every part
+            // stops and the share link is read again, instead of leaving the split for good.
+            if shared.refresh_direct && direct_ran_out(status, &headers) {
+                return SegEnd::Expired;
+            }
             match judge_part(status, &headers, pos, end, shared.total, &shared.validator) {
                 PartReply::Body => {}
                 PartReply::Fallback if mobile => return SegEnd::MobileRefused,
@@ -1076,9 +1114,9 @@ impl Downloads {
                     return SegEnd::Fatal(ev);
                 }
                 // Speed and the stall clock count what arrived; progress counts what is written.
-                let so_far = shared.bytes.fetch_add(len, Ordering::Relaxed) + len;
+                shared.bytes.fetch_add(len, Ordering::Relaxed);
                 attempts = 0;
-                self.pace_parts(shared, so_far).await;
+                self.pace_parts(shared, len).await;
             }
             // The connection ended or broke: write what is held (a failure only means those bytes are asked for again).
             let _ = wb.flush(&mut write);
@@ -1751,12 +1789,13 @@ mod tests {
         let (port, _stats) = serve(data.clone(), Mode::Normal).await;
         let d = manager(&dir);
         let t0 = Instant::now();
-        // 8 MiB/s for the whole download. A limit that applied to each of the 4 parts would allow 32 MiB/s and finish
-        // in a third of a second.
+        // 8 MiB/s for the whole download: 9 MiB takes about 1.1 s, less the quarter second of idle time the pacer may
+        // bank at the start, so a correct run can end just under 0.9 s. A limit that applied to each of the 4 parts would
+        // allow 32 MiB/s and finish in about 0.3 s, well under the bound.
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4,"down_limit_bps":8388608}"#).unwrap();
         wait_for(&d, "finished").await;
         let took = t0.elapsed();
-        assert!(took >= Duration::from_millis(900), "finished in {took:?}");
+        assert!(took >= Duration::from_millis(700), "finished in {took:?}");
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         let _ = std::fs::remove_dir_all(&dir);
     }

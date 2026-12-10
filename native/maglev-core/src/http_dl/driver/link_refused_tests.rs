@@ -418,7 +418,7 @@ fn converted_name_ends_in_its_extension_whatever_the_link_or_caller_named_it() {
     assert_eq!(with_extension("Song.Opus", "opus"), "Song.opus");
     assert_eq!(convert_ext(Some("opus")), Some("opus"));
     assert_eq!(convert_ext(Some("mp3")), Some("mp3"));
-    assert_eq!(convert_ext(Some("m4a")), None);
+    assert_eq!(convert_ext(Some("m4a")), Some("m4a"));
     assert_eq!(convert_ext(None), None);
 }
 
@@ -436,41 +436,18 @@ async fn opus_download_is_named_opus_and_recorded_as_a_conversion() {
     let dir = tmpdir("opus_name");
     let port = serve().await;
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
-    let opts = r#"{"segments":1,"audio_format":"opus","audio_title":"T","audio_artist":"A","audio_album":"Al","audio_track_number":2,"audio_total_tracks":8,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+    let opts = r#"{"segments":1,"audio_format":"opus","audio_title":"T","audio_artist":"A","headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
     d.add(&format!("http://127.0.0.1:{port}/a.webm"), opts).unwrap();
     let snap = wait_state(&d, "verifying").await;
     assert_eq!(snap["name"], "a.opus");
     assert_eq!(snap["extract_audio"], true);
     assert_eq!(snap["audio_convert"]["format"], "opus");
     assert_eq!(snap["audio_convert"]["title"], "T");
-    assert_eq!(snap["audio_convert"]["album"], "Al");
-    assert_eq!(snap["audio_convert"]["track_number"], 2);
-    assert_eq!(snap["audio_convert"]["total_tracks"], 8);
     assert!(dir.join("a.opus.part").is_file());
     // The same link as MP3 or as plain extraction is another download; the same format again is a duplicate.
     let url = format!("http://127.0.0.1:{port}/a.webm");
     assert!(d.add(&url, r#"{"audio_format":"mp3","paused":true}"#).is_ok());
     assert_eq!(d.add(&url, opts).unwrap_err().code, ErrorCode::Duplicate);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn m4a_download_with_tags_records_m4a_conversion_while_untagged_stays_plain() {
-    let dir = tmpdir("m4a_tags");
-    let port = serve().await;
-    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
-    let plain_opts = r#"{"segments":1,"audio_format":"m4a","paused":true}"#;
-    assert!(!parse_options(plain_opts).unwrap().extract_audio);
-    let tagged_opts = r#"{"segments":1,"audio_format":"m4a","audio_title":"Song","audio_album":"Album","audio_track_number":3,"audio_total_tracks":10,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
-    assert!(parse_options(tagged_opts).unwrap().extract_audio);
-    d.add(&format!("http://127.0.0.1:{port}/a.m4a"), tagged_opts).unwrap();
-    let snap = wait_state(&d, "verifying").await;
-    assert_eq!(snap["name"], "a.m4a");
-    assert_eq!(snap["extract_audio"], true);
-    assert_eq!(snap["audio_convert"]["format"], "m4a");
-    assert_eq!(snap["audio_convert"]["title"], "Song");
-    assert_eq!(snap["audio_convert"]["album"], "Album");
-    assert_eq!(snap["audio_convert"]["track_number"], 3);
-    assert_eq!(snap["audio_convert"]["total_tracks"], 10);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -483,6 +460,45 @@ async fn mp3_download_is_named_mp3_even_from_an_mp4_link() {
     let snap = wait_state(&d, "verifying").await;
     assert_eq!(snap["name"], "a.mp3");
     assert!(dir.join("a.mp3.part").is_file());
+}
+
+#[test]
+fn m4a_is_a_tag_post_step_that_knows_a_plain_sound_file() {
+    // A plain file is the sound itself: if the tags can't be written it is kept as it is.
+    let plain = parse_options(r#"{"audio_format":"m4a"}"#).unwrap();
+    assert!(plain.extract_audio);
+    assert!(plain.audio_as_is);
+    // The sound of a video or of a stream is copied out first, as before.
+    let video = parse_options(r#"{"audio_format":"m4a","extract_audio":true}"#).unwrap();
+    assert!(video.extract_audio && !video.audio_as_is);
+    let stream = parse_options(r#"{"audio_format":"m4a","stream":{"kind":"hls","variant_id":"v1"}}"#).unwrap();
+    assert!(stream.extract_audio && !stream.audio_as_is);
+    // The flag is the engine's own, never taken from the caller.
+    assert!(!parse_options(r#"{"audio_as_is":true}"#).unwrap().audio_as_is);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m4a_download_waits_for_its_tags_with_album_and_track() {
+    let dir = tmpdir("m4a_tags");
+    let port = serve().await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let opts = r#"{"segments":1,"audio_format":"m4a","name":"Song.mp4","audio_title":"T","audio_artist":"A","audio_album":"Al","audio_track":4,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+    d.add(&format!("http://127.0.0.1:{port}/a.mp4"), opts).unwrap();
+    let snap = wait_state(&d, "verifying").await;
+    assert_eq!(snap["name"], "Song.m4a");
+    assert_eq!(snap["extract_audio"], true);
+    assert_eq!(snap["mux_needed"], true);
+    assert_eq!(snap["audio_convert"]["format"], "m4a");
+    assert_eq!(snap["audio_convert"]["album"], "Al");
+    assert_eq!(snap["audio_convert"]["track"], 4);
+    assert_eq!(snap["audio_convert"]["as_is"], true);
+    assert!(dir.join("Song.m4a.part").is_file());
+}
+
+#[test]
+fn a_record_saved_before_m4a_tags_still_loads() {
+    let old: AudioConvert = serde_json::from_str(r#"{"format":"opus","kbps":0,"title":"T","artist":"A","cover_path":""}"#).unwrap();
+    assert_eq!((old.album.as_str(), old.track, old.as_is), ("", 0, false));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

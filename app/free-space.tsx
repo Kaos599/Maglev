@@ -7,10 +7,10 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { storageCopy } from '../constants/copy';
-import { Button, EmptyBlock, Screen } from '../components/ui';
+import { Button, EmptyBlock, IconButton, Screen } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { DeleteSheet } from '../components/transfers/DeleteSheet';
-import { buildFinishedRows, reserveBytes, selectedBytes, usableFree, type FinishedRow } from '../components/transfers/freeSpace';
+import { buildFinishedRows, guardReserveOf, selectedBytes, usableFree, type FinishedRow } from '../components/transfers/freeSpace';
 
 /**
  * Free up space: free space against the reserve, then finished
@@ -42,7 +42,7 @@ export default function FreeSpaceScreen() {
   }, [getFreeSpace, rows.length]);
 
   const free = usableFree(space);
-  const reserve = space ? reserveBytes(space.totalBytes) : null;
+  const reserve = space ? guardReserveOf(space) : null;
   const low = free !== null && reserve !== null && free < reserve;
   const bytes = selectedBytes(rows, selected);
 
@@ -88,10 +88,10 @@ export default function FreeSpaceScreen() {
             </Text>
             <Text style={styles.size}>{item.size === null ? storageCopy.unknown : formatBytes(item.size)}</Text>
           </View>
-          <Button
-            label={storageCopy.removeAction}
+          {/* An icon, not the full label on every row: the long label squeezed the names. The label stays for screen readers. */}
+          <IconButton
             icon="trash"
-            variant="ghost"
+            accessibilityLabel={`${storageCopy.removeAction}: ${item.name}`}
             onPress={() => {
               setSelected(new Set([item.id]));
               setConfirmOpen(true);

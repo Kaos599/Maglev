@@ -86,7 +86,9 @@ pub struct DownloadOptions {
     pub file_key: Option<String>,
     /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
     /// implies). `"opus"`: rewrap the downloaded Opus sound into an Ogg Opus file, without re-encoding (the same kind of
-    /// post-step). `"m4a"` or none: keep the site's AAC sound as it is. Not with `parts`.
+    /// post-step). `"m4a"`: keep the site's AAC sound and write the title, artist, album, track number and cover into
+    /// the M4A as MP4 tags (a post-step too; the sound of a stream or a video is copied out first). None: keep the
+    /// site's sound as it is. Not with `parts`.
     pub audio_format: Option<String>,
     /// The download was started from a video-site read (Download options, Add a link, the Quick card, a playlist queue).
     /// Kept as `from_read` on the record. Ignored by `refreshDownloadUrl`: the mark never changes after the add.
@@ -97,16 +99,22 @@ pub struct DownloadOptions {
     pub sound: Option<bool>,
     /// For MP3: 0 / none is Variable (about 190 kbps on music); 96, 128, 192, 256 or 320 is that constant bit rate.
     pub mp3_bitrate: Option<u32>,
-    /// Written into the audio file as its title, artist, album and track number, when not empty / > 0.
+    /// Written into the MP3 as its title and artist, when not empty.
     pub audio_title: Option<String>,
     pub audio_artist: Option<String>,
-    pub audio_album: Option<String>,
-    #[serde(default)]
-    pub audio_track_number: Option<u32>,
-    #[serde(default)]
-    pub audio_total_tracks: Option<u32>,
     /// A picture file in the app's own storage (the thumbnail as JPEG) to embed as the cover. Kotlin shrinks it to fit.
     pub audio_cover_path: Option<String>,
+    /// A folder named for the playlist or album this file is part of. It goes inside the type folder when the download is
+    /// sorted by type (`Videos/<name>`), else inside the download folder. Cleaned like a type folder's name; a name
+    /// that cleans to nothing means no folder.
+    pub subfolder: Option<String>,
+    /// Written into an M4A as its album and track number. MP3 and Opus files carry only the title, artist and cover.
+    pub audio_album: Option<String>,
+    pub audio_track: Option<u32>,
+    /// Set by `parse_options` for `audio_format: "m4a"` on a plain file that is already the sound (no stream, no
+    /// `extract_audio`): a tag write that fails then keeps the downloaded file as it is. Never read from JSON.
+    #[serde(skip)]
+    pub audio_as_is: bool,
     /// Override sort-by-type for this download. Absent follows `NativeConfig.sort_by_type.enabled`.
     pub sort: Option<bool>,
     /// Optional category id or cleaned folder name captured from the add preview.
@@ -121,15 +129,19 @@ pub struct DownloadOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioConvert {
     pub format: String,
-    /// MP3 only: 0 is Variable, otherwise a constant bit rate in kbps. Always 0 for Opus and M4A, which are not re-encoded.
+    /// MP3 only: 0 is Variable, otherwise a constant bit rate in kbps. Always 0 for Opus, which is not re-encoded.
     pub kbps: u32,
     pub title: String,
     pub artist: String,
+    pub cover_path: String,
+    /// M4A only. Records saved by earlier builds have none.
     #[serde(default)]
     pub album: String,
+    /// M4A only: the track number, 0 for none.
     #[serde(default)]
-    pub track_number: u32,
+    pub track: u32,
+    /// M4A only: the downloaded file is the sound itself, not a stream or a video, so a tag write that fails keeps it
+    /// as it is instead of failing the download.
     #[serde(default)]
-    pub total_tracks: u32,
-    pub cover_path: String,
+    pub as_is: bool,
 }

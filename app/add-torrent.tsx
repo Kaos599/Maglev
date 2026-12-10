@@ -1,18 +1,18 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File as FsFile } from 'expo-file-system';
-import { getCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type FreeSpace, type Metadata } from 'maglev-engine';
+import { getCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type Metadata } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
-import { Banner, Button, Chip, EmptyBlock, Screen, TextField } from '../components/ui';
+import { Banner, Button, Chip, EDGES_NO_BOTTOM, EmptyBlock, MorphButton, Screen, TextField, useMorphSettle, type TextFieldRef } from '../components/ui';
 import { ResolveProgress } from '../components/add/ResolveProgress';
 import { AddFileRow } from '../components/add/AddFileRow';
 import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../components/add/fileFilter';
@@ -22,6 +22,7 @@ import { Card } from '../components/settings/SettingsParts';
 import { PrioritySheet } from '../components/detail/PrioritySheet';
 import { fileExt } from '../components/detail/torrentLabels';
 import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
+import { useFreeSpace, useSpaceRecheck } from '../utils/useDownloadAdmission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
 import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
@@ -88,7 +89,7 @@ export default function AddTorrentScreen() {
   // Edge-to-edge Android does not resize for the keyboard, so lift the action bar by what the keyboard covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
   const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string; from?: string }>();
-  const { telemetry, downloads, defaultStoragePath, storageStatus, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { telemetry, downloads, defaultStoragePath, storageStatus, startDownload, addTorrent, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
 
@@ -105,7 +106,6 @@ export default function AddTorrentScreen() {
   /** The add failed because the engine is stopped: the banner offers "Start engine" and retries `lastAdd`. */
   const [addStopped, setAddStopped] = useState(false);
   const lastAdd = useRef<(() => void) | null>(null);
-  const [freeSpace, setFreeSpace] = useState<FreeSpace | null>(null);
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   /** Files marked "Download first". Skip is an unchecked file. */
   const [firsts, setFirsts] = useState<Set<number>>(new Set());
@@ -147,6 +147,30 @@ export default function AddTorrentScreen() {
   /** True while the file list is the service's: its sizes may be missing. */
   const [sizesKnown, setSizesKnown] = useState(true);
   const [sending, setSending] = useState(false);
+  const settleMorph = useMorphSettle();
+  // autoFocus runs while the screen is still sliding in, and Android then focuses the field without raising the
+  // keyboard. Focus by ref once the transition ends; the timer covers a transition that reports no end.
+  const linkRef = useRef<TextFieldRef>(null);
+  const navigation = useNavigation();
+  const focusOnArrival = !!params.multiple;
+  useEffect(() => {
+    if (!focusOnArrival) return;
+    const focus = () => linkRef.current?.focus();
+    const off = navigation.addListener('transitionEnd' as never, focus);
+    const timer = setTimeout(focus, 450);
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
+  }, [navigation, focusOnArrival]);
+  // Set once the person leaves, so a finished button settle does not navigate afterwards.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => {
+      leftRef.current = true;
+    };
+  }, []);
   // A choice that is no longer possible (signed out, disconnected) reads as Maglev.
   const effChoice: DownloadChoice = choice !== 'maglev' && !usable.includes(choice) ? 'maglev' : choice;
   const chosenService: DebridService | null = effChoice && effChoice !== 'maglev' ? effChoice : null;
@@ -251,9 +275,13 @@ export default function AddTorrentScreen() {
         setAddError(debridCopy.sendFailed(DEBRID_NAMES[service]));
         return;
       }
-      setSending(false);
+      if (!res.ok) setSending(false);
       if (res.ok) {
         haptic('commit');
+        // The button has become the bar: let it finish before the screen goes.
+        await settleMorph();
+        if (leftRef.current) return;
+        setSending(false);
         showNotice({ message: debridCopy.sent(DEBRID_NAMES[service]) }, 6000);
         router.replace('/');
         return;
@@ -275,7 +303,7 @@ export default function AddTorrentScreen() {
     },
     // `failAdd` and `showDuplicate` are stable enough for a screen that closes when this works.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [folder, router, showNotice, showDuplicate, reloadAccounts],
+    [folder, router, showNotice, showDuplicate, reloadAccounts, settleMorph],
   );
 
   const resolve = useCallback(
@@ -509,7 +537,6 @@ export default function AddTorrentScreen() {
     setSelected(new Set());
     setFirsts(new Set());
     setFileQuery('');
-    setFreeSpace(null);
     setDupId(null);
     setAddError(null);
     setMessage(null);
@@ -517,23 +544,10 @@ export default function AddTorrentScreen() {
     submit(incoming);
   }, [params.source, params.uri, params.magnet, submit, choiceReady]);
 
-  // Free space refreshes when the preview opens and whenever the folder changes.
+  // Free space is read when the preview opens, whenever the folder changes, on coming back to the app or the screen,
+  // and every few seconds while the pick doesn't fit (below), so space freed elsewhere turns the add back on.
   const previewHash = meta?.infoHash;
-  useEffect(() => {
-    if (!previewHash) return;
-    let alive = true;
-    maglevEngine
-      .getFreeSpace()
-      .then((res) => {
-        if (alive) setFreeSpace(res.ok ? res : null);
-      })
-      .catch(() => {
-        if (alive) setFreeSpace(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [previewHash, folder?.uri]);
+  const { free: freeSpace, recheck: recheckSpace } = useFreeSpace(!!previewHash, folder?.uri);
 
   const onChangeText = (next: string) => {
     token.current++;
@@ -693,7 +707,7 @@ export default function AddTorrentScreen() {
         ? categoryIdForFolder(settings.storage.sortByType.folders, previewFolder)
         : null;
     try {
-      res = await maglevEngine.addTorrent(sourceRef.current, {
+      res = await addTorrent(sourceRef.current, {
         onlyFiles,
         filePriorities,
         paused,
@@ -714,6 +728,8 @@ export default function AddTorrentScreen() {
         if (subs.on) askSubtitles([ask], { auto: true });
         else if (subs.settingsOn) markNotThisOne([ask]);
       }
+      await settleMorph();
+      if (leftRef.current) return;
       finishAdded(res.id);
       return;
     }
@@ -741,7 +757,7 @@ export default function AddTorrentScreen() {
     token.current++; // the pending resolveMetadata result (CANCELLED) is ignored
     let res;
     try {
-      res = await maglevEngine.addTorrent(source, {
+      res = await addTorrent(source, {
         onlyFiles: null,
         filePriorities: null,
         outputFolder: folder?.uri ?? null,
@@ -917,25 +933,27 @@ export default function AddTorrentScreen() {
     </>
   ) : null;
 
+  // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
+  const freeBytes = freeSpace ? admissionFree(freeSpace) : null;
+  const pendingNeed = pendingNeedOf(telemetry.torrents, downloads);
+  const stagingFactor = freeSpace?.mode === 'staging' ? 2 : 1;
+  const admission: AdmissionOutcome | null =
+    // A TorBox file list without sizes has nothing to measure against free space.
+    meta && freeBytes !== null && selectedBytes > 0 && !(debridOn && !sizesKnown)
+      ? admit({
+          freeBytes,
+          pendingNeed,
+          stagingFactor,
+          selectionBytes: selectedBytes,
+        })
+      : null;
+  const doesntFit = admission?.result === 'DoesntFit';
+  useSpaceRecheck((phase === 'preview' || phase === 'adding') && doesntFit, recheckSpace);
+
   // ---------- Preview ----------
   if ((phase === 'preview' || phase === 'adding') && meta) {
     const adding = phase === 'adding' || sending;
     const { allVisibleSelected, anyVisibleSelected } = visibleSelectionFlags(selected, visibleFiles);
-    // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
-    const freeBytes = freeSpace ? admissionFree(freeSpace) : null;
-    const pendingNeed = pendingNeedOf(telemetry.torrents, downloads);
-    const stagingFactor = freeSpace?.mode === 'staging' ? 2 : 1;
-    const admission: AdmissionOutcome | null =
-      // A TorBox file list without sizes has nothing to measure against free space.
-      freeBytes !== null && selectedBytes > 0 && !(debridOn && !sizesKnown)
-        ? admit({
-            freeBytes,
-            pendingNeed,
-            stagingFactor,
-            selectionBytes: selectedBytes,
-          })
-        : null;
-    const doesntFit = admission?.result === 'DoesntFit';
     const room = admission ? roomBytes(admission, stagingFactor) : 0;
     const biggestFirst = () => {
       haptic('select');
@@ -1003,6 +1021,7 @@ export default function AddTorrentScreen() {
           onAll={selectAllVisible}
           onNone={selectNoneVisible}
           onBiggestFirst={biggestFirst}
+          onCheckAgain={recheckSpace}
         />
         {debridOn && !sizesKnown ? <Text style={styles.meta}>{debridCopy.sizeUnknown(debridName)}</Text> : null}
       </View>
@@ -1025,7 +1044,7 @@ export default function AddTorrentScreen() {
         {sendError}
         {addError && !debridView ? (
           addStopped ? (
-            <Banner tone="danger" title={empty.engineStopped.title} body={addError} actionLabel={START_ENGINE_LABEL} onAction={() => void startEngineAndRetry()} />
+            <Banner tone="danger" title={empty.engineStopped.title} body={addError} actionLabel={START_ENGINE_LABEL} onAction={() => void startEngineAndRetry()} actionBeside />
           ) : (
             <Banner tone="danger" title={banners.addTorrent.addFailed.title} body={addError} />
           )
@@ -1034,7 +1053,7 @@ export default function AddTorrentScreen() {
     );
 
     return (
-      <Screen title="Add torrent" onBack={close}>
+      <Screen title="Add torrent" onBack={close} edges={EDGES_NO_BOTTOM}>
         <View ref={kbRef} style={{ flex: 1, paddingBottom: kbInset }}>
         <FlatList
           data={visibleFiles}
@@ -1070,7 +1089,8 @@ export default function AddTorrentScreen() {
           windowSize={7}
         />
         <View style={[styles.bar, { paddingBottom: kbInset > 0 ? spacing.md : Math.max(insets.bottom, spacing.md) }]}>
-          <Button
+          <MorphButton
+            morphed={adding}
             label={
               selected.size === 0
                 ? 'Select a file to start'
@@ -1082,9 +1102,6 @@ export default function AddTorrentScreen() {
                     ? 'Add paused'
                     : `Start download · ${formatBytes(selectedBytes)}`
             }
-            size="lg"
-            fullWidth
-            loading={adding}
             disabled={selected.size === 0}
             onPress={() =>
               debridOn && debridView
@@ -1159,12 +1176,9 @@ export default function AddTorrentScreen() {
           </Card>
         ) : null}
         {view.state === 'failed' || view.state === 'willCheck' || view.state === 'ready' ? (
-          <Button
+          <MorphButton
             label={view.state === 'ready' ? debridCopy.download : debridCopy.sendTo(name)}
-            size="lg"
-            fullWidth
-            loading={sending}
-            disabled={sending}
+            morphed={sending}
             onPress={() =>
               void sendDebrid(sourceRef.current, view.service, view.state === 'failed' ? settings.debrid.notCached === 'fetch' : false)
             }
@@ -1265,6 +1279,7 @@ export default function AddTorrentScreen() {
   return (
     <Screen title={params.multiple ? addMenu.multipleTitle : 'Add a link'} onBack={close} scroll contentStyle={styles.inputContent}>
       <TextField
+        ref={linkRef}
         label="Link"
         value={text}
         onChangeText={onChangeText}
@@ -1274,7 +1289,6 @@ export default function AddTorrentScreen() {
         minLines={3}
         returnKeyType="go"
         onSubmitEditing={() => canSubmit && !manyLinks && submit(text)}
-        autoFocus={!!params.multiple}
         help={params.multiple ? 'One link on each line, or a block of text with links in it' : recognised ? recognisedCopy.line(recognised) : 'A video, web page, file, magnet or .torrent link'}
         error={phase === 'invalid' && message ? message : undefined}
         accessibilityLabel="Link"

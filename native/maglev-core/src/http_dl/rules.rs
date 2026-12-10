@@ -277,17 +277,66 @@ pub fn overruns(pos: u64, len: u64, total: Option<u64>) -> bool {
     total.map(|t| pos.saturating_add(len) > t).unwrap_or(false)
 }
 
-/// Free space kept back for the system and the user.
+/// Free and total bytes of the volume a download is written to (`driver::space_at`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    pub free: u64,
+    pub total: u64,
+}
+
+/// The least free space a download leaves behind: 200 MB. Only a floor, so the engine never fills the phone to
+/// the last byte. The storage reserve (500 MiB to 1 GiB) belongs to the storage guard (StorageGuard.kt), which pauses
+/// every download under it and resumes them 200 MiB above it; checking that reserve here too would refuse resumes
+/// the guard allows and flap against its hysteresis. The app keeps the full reserve when it admits a NEW download
+/// (utils/admission.ts). See handbook/engine-boundary.md, "Free space and admission".
 pub const RESERVE_BYTES: u64 = 200 * 1024 * 1024;
 
-/// Does the rest of the file fit with the reserve left over? `free` of `None` (unknown) says yes.
-/// With an unknown `size` only the reserve is checked.
+/// Does the rest of the file fit with the 200 MB floor left over? `free` of `None` (unknown) says yes.
+/// With an unknown `size` only the floor is checked. Only for writes already under way (the size becoming known,
+/// preallocating, flushing an unknown size): starting again after a pause goes through [`resume_fits_space`].
 pub fn fits(size: Option<u64>, held: u64, free: Option<u64>) -> bool {
     let Some(free) = free else {
         return true;
     };
     let need = size.map(|s| s.saturating_sub(held)).unwrap_or(0);
     need <= free.saturating_sub(RESERVE_BYTES) && (size.is_some() || free >= RESERVE_BYTES)
+}
+
+/// Resume admission for a paused download or torrent (`storage_guard::resume_fits`): what is still to write (`size`
+/// less `held`; an unknown size counts as nothing), plus `others`, what the other transfers on the same volume will
+/// still write on their own, must leave the storage guard's reserve free on `space`, the volume it writes to, with
+/// the guard's hysteresis while the guard's `storage_full` tag holds. Unknown free space lets it go, like [`fits`].
+/// See handbook/engine-boundary.md, "Free space and admission".
+pub fn resume_fits_space(size: Option<u64>, held: u64, others: u64, space: Option<Space>, guard_blocked: bool) -> bool {
+    let Some(s) = space else {
+        return true;
+    };
+    let need = size.map(|z| z.saturating_sub(held)).unwrap_or(0).saturating_add(others);
+    crate::storage_guard::resume_fits(need, s.free, s.total, guard_blocked)
+}
+
+/// What a resume did: `held` is true when the resume admission kept the transfer stopped as Storage full for room, so
+/// the app can say why it didn't start, and `for_others` when the transfer alone would have fit: the room is taken by
+/// the other transfers writing on its volume, so pausing one of them makes room as well as freeing space does
+/// (`{ok: true, held: true, for_others: true}` on the boundary, `forOthers` in JS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub struct Admitted {
+    pub held: bool,
+    pub for_others: bool,
+}
+
+impl Admitted {
+    /// Let go: nothing held.
+    pub const GO: Admitted = Admitted { held: false, for_others: false };
+}
+
+/// The resume admission's answer: [`resume_fits_space`], and when that says no, whether the transfer would have fit
+/// without `others`.
+pub fn resume_room(size: Option<u64>, held: u64, others: u64, space: Option<Space>, guard_blocked: bool) -> Admitted {
+    if resume_fits_space(size, held, others, space, guard_blocked) {
+        return Admitted::GO;
+    }
+    Admitted { held: true, for_others: others > 0 && resume_fits_space(size, held, 0, space, guard_blocked) }
 }
 
 fn v4_is_local(a: Ipv4Addr) -> bool {
@@ -434,13 +483,35 @@ pub fn backoff_delay(attempt: u32, retry_after: Option<Duration>, jitter: f64) -
     }
 }
 
-/// How long to wait so that `bytes` transferred since `elapsed` stay at or under `limit_bps`. Zero limit = no wait.
-pub fn pace_delay(bytes: u64, elapsed: Duration, limit_bps: u64) -> Duration {
-    if limit_bps == 0 {
-        return Duration::ZERO;
+/// How much idle time a download may bank, so a pause in the body does not turn into a catch-up burst.
+const PACE_BURST: Duration = Duration::from_millis(250);
+
+/// The per-download speed limit: a schedule of when each byte may have arrived. Every chunk (from any part, on any
+/// network) books the time its bytes take at the limit and sleeps until that slot ends, so parts queue behind each
+/// other instead of all waking together. The schedule starts over when the limit changes: bytes sent before the
+/// limit was set are not a debt to pay off, which used to freeze the transfer and then release it in bursts.
+#[derive(Default)]
+pub struct Pacer {
+    next: Option<Instant>,
+    limit_bps: u64,
+}
+
+impl Pacer {
+    /// Books `bytes` at `limit_bps` and returns how long the caller sleeps. Zero limit = no wait.
+    pub fn reserve(&mut self, now: Instant, bytes: u64, limit_bps: u64) -> Duration {
+        if limit_bps != self.limit_bps {
+            self.limit_bps = limit_bps;
+            self.next = None;
+        }
+        if limit_bps == 0 {
+            return Duration::ZERO;
+        }
+        let floor = now.checked_sub(PACE_BURST).unwrap_or(now);
+        let start = self.next.map_or(floor, |n| n.max(floor));
+        let done = start + Duration::from_secs_f64(bytes as f64 / limit_bps as f64);
+        self.next = Some(done);
+        done.saturating_duration_since(now)
     }
-    let needed = Duration::from_secs_f64(bytes as f64 / limit_bps as f64);
-    needed.saturating_sub(elapsed)
 }
 
 // ---- slots ----
@@ -728,6 +799,11 @@ pub fn has_secret_query(url: &str) -> bool {
     let Ok(u) = reqwest::Url::parse(url) else {
         return false;
     };
+    u.query_pairs().any(|(k, _)| is_secret_key(&k))
+}
+
+/// Does this query key look like it names a token or a signature (`has_secret_query`)?
+pub fn is_secret_key(key: &str) -> bool {
     const WORDS: [&str; 22] = [
         "token", "secret", "password", "passwd", "pwd", "signature", "sig", "credential", "credentials", "session",
         "sessionid", "apikey", "key", "auth", "authorization", "jwt", "sas", "expires", "expire", "sign",
@@ -735,13 +811,11 @@ pub fn has_secret_query(url: &str) -> bool {
         "hm", "rlkey",
     ];
     const PARTS: [&str; 5] = ["token", "apikey", "signature", "secret", "password"];
-    u.query_pairs().any(|(k, _)| {
-        let k = k.to_ascii_lowercase();
-        k.starts_with("x-amz-")
-            || k.starts_with("x-goog-")
-            || PARTS.iter().any(|p| k.contains(p))
-            || k.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w))
-    })
+    let k = key.to_ascii_lowercase();
+    k.starts_with("x-amz-")
+        || k.starts_with("x-goog-")
+        || PARTS.iter().any(|p| k.contains(p))
+        || k.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w))
 }
 
 #[cfg(test)]
@@ -1021,6 +1095,25 @@ mod tests {
         assert!(fits(Some(gb), 0, None));
     }
 
+    #[test]
+    fn a_resume_in_the_band_between_the_floor_and_the_reserve_is_refused() {
+        let mib = 1024 * 1024u64;
+        let gib = 1024 * mib;
+        // 64 GiB volume: the reserve is the 1 GiB cap. 1.5 GiB free, 800 MiB still to write: 736 MiB left over.
+        let space = Some(Space { free: 1536 * mib, total: 64 * gib });
+        assert!(fits(Some(800 * mib), 0, space.map(|s| s.free)), "the engine floor alone would let it write");
+        assert!(!resume_fits_space(Some(800 * mib), 0, 0, space, false));
+        // Bytes already held count: 300 MiB left to write leaves 1.2 GiB, over the reserve.
+        assert!(resume_fits_space(Some(800 * mib), 500 * mib, 0, space, false));
+        // Unknown size: only the reserve itself must be free.
+        assert!(resume_fits_space(None, 0, 0, space, false));
+        assert!(!resume_fits_space(None, 0, 0, Some(Space { free: gib - 1, total: 64 * gib }), false));
+        // Unknown free space lets it go.
+        assert!(resume_fits_space(Some(800 * mib), 0, 0, None, true));
+        // What other transfers will still write counts too: the same 300 MiB fits alone, not after another 900 MiB.
+        assert!(!resume_fits_space(Some(800 * mib), 500 * mib, 900 * mib, space, false));
+    }
+
     // ---- redirects to the local network ----
 
     #[test]
@@ -1196,10 +1289,28 @@ mod tests {
     }
 
     #[test]
-    fn pacing_waits_only_when_ahead_of_the_limit() {
-        assert_eq!(pace_delay(1000, Duration::from_secs(5), 0), Duration::ZERO);
-        assert_eq!(pace_delay(1000, Duration::from_millis(500), 1000), Duration::from_millis(500));
-        assert_eq!(pace_delay(1000, Duration::from_secs(2), 1000), Duration::ZERO);
+    fn pacing_queues_chunks_behind_each_other_at_the_limit() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        assert_eq!(p.reserve(t0, 1000, 0), Duration::ZERO);
+        // Four parts book 1000 bytes each at the same instant: they leave one second apart, not together.
+        let waits: Vec<_> = (0..4).map(|_| p.reserve(t0, 1000, 1000)).collect();
+        assert_eq!(waits[0], Duration::from_millis(750));
+        for w in waits.windows(2) {
+            assert_eq!(w[1] - w[0], Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn pacing_does_not_bank_idle_time_or_pay_old_debt_after_a_limit_change() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        // A long quiet spell banks at most the burst allowance.
+        let later = t0 + Duration::from_secs(60);
+        assert_eq!(p.reserve(later, 1000, 1000), Duration::from_millis(750));
+        // A big backlog at one limit is forgotten when the limit changes.
+        p.reserve(later, 100_000, 1000);
+        assert_eq!(p.reserve(later, 1000, 2000), Duration::from_millis(250));
     }
 
     // ---- slots ----
