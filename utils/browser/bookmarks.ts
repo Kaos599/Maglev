@@ -129,11 +129,17 @@ export function restoreIn(list: readonly Bookmark[], b: Bookmark, index: number)
   return next;
 }
 
-/** Bookmarks whose title, host or address contains the query (case-insensitive, trimmed), in stored order. */
-export function filterBookmarks(list: readonly Bookmark[], query: string): Bookmark[] {
+/** Bookmarks whose title, host or address contains the query (case-insensitive, trimmed), in stored order. `limit` caps how many are returned. */
+export function filterBookmarks(list: readonly Bookmark[], query: string, limit: number = Infinity): Bookmark[] {
   const q = (query ?? '').trim().toLowerCase();
-  if (!q) return [...list];
-  return list.filter((b) => b.title.toLowerCase().includes(q) || b.host.includes(q) || b.url.toLowerCase().includes(q));
+  if (!q) return limit < list.length ? list.slice(0, Math.max(0, limit)) : [...list];
+  // Stops at `limit` matches: the suggestions surface shows a handful, so a 5,000-row list isn't scanned on every keystroke.
+  const out: Bookmark[] = [];
+  for (const b of list) {
+    if (out.length >= limit) break;
+    if (b.title.toLowerCase().includes(q) || b.host.includes(q) || b.url.toLowerCase().includes(q)) out.push(b);
+  }
+  return out;
 }
 
 /**
@@ -292,10 +298,28 @@ export function importBookmarks(incoming: unknown): number {
 }
 
 /** Adds links read from a bookmarks file after the saved ones. One write and one refresh, however many. */
-export function importBookmarkLinks(links: readonly ImportedLink[], now: number = Date.now()): Omit<ImportMerge, 'list'> {
-  const r = mergeImported(listBookmarks(), links, now, () => newId(now));
+export function importBookmarkLinks(
+  links: readonly ImportedLink[],
+  now: number = Date.now(),
+): Omit<ImportMerge, 'list'> & { undo: (() => boolean) | null } {
+  const before = listBookmarks();
+  const r = mergeImported(before, links, now, () => newId(now));
   if (r.added > 0) commit(r.list);
-  return { added: r.added, duplicates: r.duplicates, overCap: r.overCap };
+  return {
+    added: r.added,
+    duplicates: r.duplicates,
+    overCap: r.overCap,
+    // Puts the list back as it was, but only while it is still exactly what this import wrote: any rename, move, add or
+    // remove since then would be lost by a blind restore, so Undo then does nothing and says so by returning false.
+    undo:
+      r.added > 0
+        ? () => {
+            if (listBookmarks() !== r.list) return false;
+            commit([...before]);
+            return true;
+          }
+        : null,
+  };
 }
 
 export function subscribeBookmarks(l: () => void): () => void {

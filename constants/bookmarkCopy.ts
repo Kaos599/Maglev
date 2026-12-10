@@ -49,18 +49,23 @@ export const bookmarkCopy = {
     tooBig: 'That file is too big to be a bookmarks file.',
     zipNoEntry: 'No bookmarks file in that ZIP. Export bookmarks as HTML from your other browser.',
     zipUnreadable: "Maglev couldn't open that ZIP.",
+    importing: 'Importing bookmarks…',
+    pickAnother: 'Pick another file',
     full: (cap: number) => `Bookmarks are full. Maglev keeps up to ${groupDigits(cap)}.`,
     allThere: (n: number) => (n === 1 ? 'That bookmark was already there.' : `All ${groupDigits(n)} bookmarks were already there.`),
-    added: (added: number, duplicates: number, overCap: number, cap: number) => {
+    fileTooLong: (limit: number) => ` Only the first ${groupDigits(limit)} links in the file were read.`,
+    added: (added: number, duplicates: number, overCap: number, cap: number, fileLimit: number = 0) => {
       const head = `Added ${groupDigits(added)} ${added === 1 ? 'bookmark' : 'bookmarks'}.`;
       const dup = duplicates > 0 ? ` ${duplicates === 1 ? '1 was' : `${groupDigits(duplicates)} were`} already there.` : '';
       const rest = overCap > 0 ? ` The rest didn't fit: Maglev keeps up to ${groupDigits(cap)}.` : '';
-      return head + dup + rest;
+      return head + dup + rest + (fileLimit > 0 ? bookmarkCopy.importResult.fileTooLong(fileLimit) : '');
     },
   },
   exportResult: {
     saved: (fileName: string) => `Saved ${fileName}.`,
     folder: "Couldn't save the file. Pick the folder again.",
+    picker: "Maglev couldn't open the folder picker.",
+    pickFolder: 'Pick folder again',
   },
   notices: {
     added: 'Bookmark added.',

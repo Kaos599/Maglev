@@ -20,8 +20,14 @@ export type ParsedBookmarkFile =
 export const FILE_LINK_LIMIT = 50000;
 /** An <a> tag longer than this is skipped: Chrome and Firefox can embed a favicon as a data address, up to tens of KB. */
 const TAG_MAX = 262144;
-const URL_MAX = 8192;
+/** Real bookmarks fit well inside this; a longer address is junk, and every saved byte is rewritten on each bookmark change. */
+const URL_MAX = 2048;
 const TITLE_MAX = 400;
+
+/** Control, bidi override and isolate characters: a title or address with these can mislead or break a row. */
+const HIDDEN_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+/** An address with any whitespace, control or bidi character isn't a plain link. */
+const BAD_URL_CHARS = /[\s\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -127,7 +133,7 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
     re.lastIndex = tagEnd;
     sawLink = true;
     const href = decodeEntities((attrs.href ?? '').trim());
-    if (!href || href.length > URL_MAX || !isWebUrl(href) || !normalizeUrl(href)) {
+    if (!href || href.length > URL_MAX || !isWebUrl(href) || BAD_URL_CHARS.test(href) || !normalizeUrl(href)) {
       skipped++;
       continue;
     }
@@ -137,7 +143,7 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
     }
     const close = text.indexOf('<', tagEnd);
     const rawTitle = text.slice(tagEnd, close < 0 ? Math.min(text.length, tagEnd + TITLE_MAX * 4) : Math.min(close, tagEnd + TITLE_MAX * 4));
-    const title = decodeEntities(rawTitle).replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX);
+    const title = decodeEntities(rawTitle).replace(/\s+/g, ' ').replace(HIDDEN_CHARS, '').trim().slice(0, TITLE_MAX);
     links.push({ url: href, title, addedAt: parseAddDate(attrs.add_date, now) });
   }
   if (!marked && !(sawLink && /<dt[\s>]/i.test(text))) return { kind: 'notBookmarks' };
@@ -146,7 +152,11 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-/** The whole list as Netscape bookmark HTML, in list order, flat, with ADD_DATE in seconds. */
+/**
+ * The whole list as Netscape bookmark HTML, in list order, flat, with ADD_DATE in seconds. Addresses are written exactly
+ * as saved, like Chrome's export: the file is meant to be imported elsewhere, where a link stripped of its login or
+ * query parameters would no longer open the page. (Backups scrub secrets because they are restored here, not read elsewhere.)
+ */
 export function bookmarksToHtml(list: readonly Bookmark[]): string {
   const rows = list.map((b) => {
     const secs = Math.floor(b.addedAt / 1000);
