@@ -1,0 +1,175 @@
+/**
+ * Bookmarks as a file: reads the Netscape bookmark HTML that Chrome, Firefox, Edge, Brave, Vivaldi, Opera, DuckDuckGo
+ * and Safari export, and writes the same format back. Pure functions, no DOM: the file is scanned once, so work stays
+ * linear in its size however broken it is. Folders are flattened (their names are ignored) and links keep file order.
+ */
+import { normalizeUrl, type Bookmark } from './bookmarks.ts';
+
+/** One link read from a file. `addedAt` is milliseconds, or null when the file had no usable date. */
+export interface FileLink {
+  url: string;
+  title: string;
+  addedAt: number | null;
+}
+
+export type ParsedBookmarkFile =
+  | { kind: 'links'; links: FileLink[]; skipped: number; truncated: boolean }
+  | { kind: 'notBookmarks' };
+
+/** Most links read from one file. Anything after it is ignored. */
+export const FILE_LINK_LIMIT = 50000;
+/** An <a> tag longer than this is skipped: Chrome and Firefox can embed a favicon as a data address, up to tens of KB. */
+const TAG_MAX = 262144;
+const URL_MAX = 8192;
+const TITLE_MAX = 400;
+
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+/** Decodes the entities a bookmark file uses, in one pass so `&amp;lt;` stays `&lt;`. Unknown ones are left as written. */
+export function decodeEntities(s: string): string {
+  if (s.indexOf('&') < 0) return s;
+  return s.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]{2,6});/gi, (m, body: string) => {
+    if (body[0] === '#') {
+      const cp = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '';
+      return String.fromCodePoint(cp);
+    }
+    const v = NAMED[body.toLowerCase()];
+    return v === undefined ? m : v;
+  });
+}
+
+const MIN_DATE_MS = Date.UTC(1990, 0, 1);
+
+/**
+ * ADD_DATE is seconds in Chrome, Firefox and Safari exports, but some tools write milliseconds or microseconds.
+ * The size of the number tells which. A missing, zero or implausible date gives null.
+ */
+export function parseAddDate(raw: string | undefined, now: number): number | null {
+  if (!raw || !/^\d{1,17}$/.test(raw)) return null;
+  const n = Number(raw);
+  if (!(n > 0)) return null;
+  let ms: number;
+  if (n >= 1e15) ms = n / 1000;
+  else if (n >= 1e11) ms = n;
+  else ms = n * 1000;
+  return ms >= MIN_DATE_MS && ms <= now + 86400000 ? Math.floor(ms) : null;
+}
+
+/** Reads one tag's attributes from `s` starting just after "<a". Returns the index after ">" or -1. */
+function readTag(s: string, from: number, attrs: Record<string, string>): number {
+  const end = Math.min(s.length, from + TAG_MAX);
+  let i = from;
+  while (i < end) {
+    const c = s.charCodeAt(i);
+    if (c === 62) return i + 1; // >
+    if (c <= 32 || c === 47) {
+      i++;
+      continue;
+    }
+    const nameStart = i;
+    while (i < end) {
+      const d = s.charCodeAt(i);
+      if (d <= 32 || d === 61 || d === 62 || d === 47) break;
+      i++;
+    }
+    const name = s.slice(nameStart, i).toLowerCase();
+    while (i < end && s.charCodeAt(i) <= 32) i++;
+    if (s.charCodeAt(i) !== 61) {
+      if (i === nameStart) i++;
+      continue;
+    }
+    i++;
+    while (i < end && s.charCodeAt(i) <= 32) i++;
+    const q = s[i];
+    let value: string;
+    if (q === '"' || q === "'") {
+      const close = s.indexOf(q, i + 1);
+      if (close < 0 || close >= end) return -1;
+      value = s.slice(i + 1, close);
+      i = close + 1;
+    } else {
+      const vs = i;
+      while (i < end && s.charCodeAt(i) > 32 && s.charCodeAt(i) !== 62) i++;
+      value = s.slice(vs, i);
+    }
+    if (name === 'href' || name === 'add_date') attrs[name] = value;
+  }
+  return -1;
+}
+
+/** Only these reach the list. javascript:, place:, file:, chrome:, data: and the like are skipped. */
+const isWebUrl = (u: string) => /^https?:\/\//i.test(u);
+
+/**
+ * Reads links from bookmark HTML. A file that isn't one (no Netscape header and no <dt> with a link, such as JSON or
+ * a web page) gives `notBookmarks`; a real one with nothing usable gives an empty list.
+ */
+export function parseBookmarkFile(html: string, now: number = Date.now()): ParsedBookmarkFile {
+  const text = html.charCodeAt(0) === 0xfeff ? html.slice(1) : html;
+  const head = text.slice(0, 4096).toLowerCase();
+  const marked = head.includes('netscape-bookmark-file');
+  const links: FileLink[] = [];
+  let skipped = 0;
+  let sawLink = false;
+  let truncated = false;
+  const re = /<a[\s]/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    const attrs: Record<string, string> = {};
+    const tagEnd = readTag(text, m.index + 2, attrs);
+    if (tagEnd < 0) {
+      // No end inside the limit: skip the whole stretch so repeated junk can't make the scan quadratic.
+      re.lastIndex = Math.min(text.length, m.index + 2 + TAG_MAX);
+      skipped++;
+      continue;
+    }
+    re.lastIndex = tagEnd;
+    sawLink = true;
+    const href = decodeEntities((attrs.href ?? '').trim());
+    if (!href || href.length > URL_MAX || !isWebUrl(href) || !normalizeUrl(href)) {
+      skipped++;
+      continue;
+    }
+    if (links.length >= FILE_LINK_LIMIT) {
+      truncated = true;
+      break;
+    }
+    const close = text.indexOf('<', tagEnd);
+    const rawTitle = text.slice(tagEnd, close < 0 ? Math.min(text.length, tagEnd + TITLE_MAX * 4) : Math.min(close, tagEnd + TITLE_MAX * 4));
+    const title = decodeEntities(rawTitle).replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX);
+    links.push({ url: href, title, addedAt: parseAddDate(attrs.add_date, now) });
+  }
+  if (!marked && !(sawLink && /<dt[\s>]/i.test(text))) return { kind: 'notBookmarks' };
+  return { kind: 'links', links, skipped, truncated };
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/** The whole list as Netscape bookmark HTML, in list order, flat, with ADD_DATE in seconds. */
+export function bookmarksToHtml(list: readonly Bookmark[]): string {
+  const rows = list.map((b) => {
+    const secs = Math.floor(b.addedAt / 1000);
+    const date = secs > 0 ? ` ADD_DATE="${secs}"` : '';
+    return `    <DT><A HREF="${esc(b.url)}"${date}>${esc(b.title)}</A>`;
+  });
+  return [
+    '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
+    '<!-- This is an automatically generated file. It will be read and overwritten. DO NOT EDIT! -->',
+    '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
+    '<TITLE>Bookmarks</TITLE>',
+    '<H1>Bookmarks</H1>',
+    '<DL><p>',
+    ...rows,
+    '</DL><p>',
+    '',
+  ].join('\n');
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** maglev-bookmarks-YYYY-MM-DD.html, in the phone's local date. */
+export function bookmarksFileName(now: number): string {
+  const d = new Date(now);
+  return `maglev-bookmarks-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.html`;
+}

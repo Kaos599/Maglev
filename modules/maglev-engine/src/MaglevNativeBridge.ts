@@ -659,6 +659,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public shareDebugLog(uri: string): Promise<EngineResult> {
     return this.route('shareDebugLog', uri);
   }
+  public readZipEntryText(uri: string, nameContains: string, maxBytes: number): Promise<EngineResult<{ name: string; text: string }>> {
+    return this.route('readZipEntryText', uri, nameContains, maxBytes);
+  }
   public restartEngine(): Promise<EngineResult> {
     return this.route('restartEngine');
   }
