@@ -29,7 +29,8 @@ const HIDDEN_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066
 /** An address with any whitespace, control or bidi character isn't a plain link. */
 const BAD_URL_CHARS = /[\s\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
-const BASIC: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+/** No prototype, so a name like `constructor` or `toString` is unknown like any other and never reaches Object.prototype. */
+const BASIC: Record<string, string> = Object.assign(Object.create(null), { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" });
 
 /** Latin-1 entities in code point order from 0xA0 (symbols), then from 0xC0 (letters). Bookmark tools write these. */
 const LATIN1_SYMBOLS =
@@ -39,8 +40,7 @@ const LATIN1_LETTERS =
 
 const chr = (cp: number) => String.fromCharCode(cp);
 /** Names are case-sensitive here: Eacute and eacute are different letters. */
-const NAMED: Record<string, string> = {
-  ...BASIC,
+const NAMED: Record<string, string> = Object.assign(Object.create(null), BASIC, {
   mdash: chr(0x2014),
   ndash: chr(0x2013),
   hellip: chr(0x2026),
@@ -51,7 +51,7 @@ const NAMED: Record<string, string> = {
   bull: chr(0x2022),
   trade: chr(0x2122),
   euro: chr(0x20ac),
-};
+});
 LATIN1_SYMBOLS.forEach((n, i) => (NAMED[n] = chr(0xa0 + i)));
 LATIN1_LETTERS.forEach((n, i) => (NAMED[n] = chr(0xc0 + i)));
 NAMED.nbsp = ' ';
@@ -168,9 +168,11 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
   while ((m = re.exec(text))) {
     const kind = m[1][0].toLowerCase();
     if (kind === 'h') {
-      const gt = text.indexOf('>', m.index);
-      const tag = text.slice(m.index, gt < 0 ? m.index + 512 : Math.min(gt, m.index + 512));
-      readingListNext = /\sid\s*=\s*["']?com\.apple\.readinglist/i.test(tag);
+      // The ">" is looked for inside a 512-character window only, so junk with no ">" can't make the scan quadratic.
+      const win = text.slice(m.index, m.index + 512);
+      const gt = win.indexOf('>');
+      readingListNext = /\sid\s*=\s*["']?com\.apple\.readinglist/i.test(gt < 0 ? win : win.slice(0, gt));
+      if (gt >= 0) re.lastIndex = m.index + gt + 1;
       continue;
     }
     if (kind === 'd') {

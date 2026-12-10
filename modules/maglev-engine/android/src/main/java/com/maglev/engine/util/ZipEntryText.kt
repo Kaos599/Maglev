@@ -2,6 +2,7 @@ package com.maglev.engine.util
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -14,7 +15,7 @@ import java.util.zip.ZipFile
  *
  * The entry is found with [ZipFile], which reads the central directory and inflates only the chosen entry, so a big ZIP
  * (Safari's export also holds history) costs one entry's worth of work. A file:// address is opened in place. A content://
- * address is copied once to a temporary file in the app's cache and that file is deleted afterwards: a plain stream can't
+ * address is copied once into the cache folder "zip-import" (cleared before and after each read, capped at [MAX_ZIP_BYTES]): a plain stream can't
  * be used because [java.util.zip.ZipInputStream] fails on STORED entries that have a data descriptor, which some ZIP
  * tools write. At most [MAX_ENTRIES] entries are looked at, and the chosen one stops at [maxBytes] inflated.
  *
@@ -23,6 +24,12 @@ import java.util.zip.ZipFile
  */
 object ZipEntryText {
     const val MAX_ENTRIES = 1000
+
+    /** The biggest ZIP copied from a content:// address; Safari's export holds history, but not half a gigabyte of it. */
+    const val MAX_ZIP_BYTES = 512L * 1024 * 1024
+
+    /** Free space kept beyond the copy, so reading a ZIP never fills the phone. */
+    private const val SPACE_MARGIN = 50L * 1024 * 1024
 
     private class TooBig : Exception()
 
@@ -69,19 +76,50 @@ object ZipEntryText {
         }
     }
 
-    /** Copies a content:// file to a temporary file, reads the entry from it and always deletes the copy. */
-    private fun readContent(context: Context, uri: Uri, needle: String, limit: Long): Map<String, Any?> {
-        val input = try {
-            context.contentResolver.openInputStream(uri)
+    /** The size the provider reports for a content:// address, or -1 when it doesn't say (some leave it out or answer 0). */
+    private fun knownSize(context: Context, uri: Uri): Long {
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).takeIf { it > 0 } ?: -1L else -1L
+            } ?: -1L
         } catch (_: Exception) {
-            null
-        } ?: return Json.failure("ZIP_UNREADABLE", "Couldn't open that file.")
-        val temp = File.createTempFile("bookmarks-", ".zip", context.cacheDir)
+            -1L
+        }
+    }
+
+    /**
+     * Copies a content:// file into a fixed folder of the cache, reads the entry from it and always clears the folder.
+     * The copy stops past [MAX_ZIP_BYTES] ([TooBig]) and needs free space for the whole file plus a margin when the size is
+     * known; when it isn't, only the margin is required and a disk that fills mid-copy ends as an unreadable file.
+     */
+    private fun readContent(context: Context, uri: Uri, needle: String, limit: Long): Map<String, Any?> {
+        val dir = File(context.cacheDir, "zip-import")
+        // A crash or process death mid-copy leaves a file behind: each read starts from an empty folder.
+        dir.deleteRecursively()
+        if (!dir.mkdirs() && !dir.isDirectory) return Json.failure("ZIP_UNREADABLE", "Couldn't open that file.")
         try {
-            input.use { src -> temp.outputStream().use { dst -> src.copyTo(dst) } }
+            val size = knownSize(context, uri)
+            if (size > MAX_ZIP_BYTES) throw TooBig()
+            val needed = (if (size > 0) size else 0L) + SPACE_MARGIN
+            if (dir.usableSpace < needed) return Json.failure("ZIP_UNREADABLE", "Not enough free space to read that file.")
+            val temp = File(dir, "bookmarks.zip")
+            val src = context.contentResolver.openInputStream(uri) ?: return Json.failure("ZIP_UNREADABLE", "Couldn't open that file.")
+            src.use { input ->
+                temp.outputStream().use { out ->
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_ZIP_BYTES) throw TooBig()
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
             return readFile(temp, needle, limit)
         } finally {
-            temp.delete()
+            dir.deleteRecursively()
         }
     }
 

@@ -28,12 +28,16 @@ const IMPORTING_MS = 30000;
 
 const tooBig = (bytes: number | null | undefined, limit: number) => typeof bytes === 'number' && bytes > limit;
 
-/** A size the picker didn't report (some providers leave it out) is asked of the file itself. */
+/**
+ * The picked file's size, or null when it is unknown. A size the picker didn't report (some providers leave it out) is
+ * asked of the file itself, and a 0 from there is not believed: providers answer 0 for "don't know". Only a 0 from the
+ * picker means an empty file.
+ */
 function sizeOf(asset: DocumentPicker.DocumentPickerAsset): number | null {
   if (typeof asset.size === 'number') return asset.size;
   try {
     const s = new File(asset.uri).size;
-    return typeof s === 'number' ? s : null;
+    return typeof s === 'number' && s > 0 ? s : null;
   } catch {
     return null;
   }
@@ -46,9 +50,11 @@ async function readAsset(asset: DocumentPicker.DocumentPickerAsset): Promise<{ h
   try {
     if (!looksZip) {
       if (tooBig(size, IMPORT_MAX_BYTES)) return { message: copy.tooBig };
-      // Reading a file whose size is unknown could stall the app, so it isn't read.
-      if (!size) return { message: size === 0 ? copy.empty : copy.unreadable };
+      if (size === 0) return { message: copy.empty };
       const text = await new File(asset.uri).text();
+      // With no size known up front, the text itself is checked (its length is at most its bytes).
+      if (text.length > IMPORT_MAX_BYTES) return { message: copy.tooBig };
+      if (text.length === 0) return { message: copy.empty };
       // A ZIP renamed or sent without a name still starts with "PK".
       if (!text.startsWith('PK')) return { html: text };
     }
@@ -129,17 +135,17 @@ export async function importBookmarksFromFile(showNotice: ShowNotice): Promise<v
 
 /**
  * True for the Download folder itself (not a folder inside it). Android refuses to let apps write straight into it,
- * so the file can't be created there; the tree address ends in "Download" or, on the downloads provider, "downloads".
+ * so the file can't be created there; the tree address is exactly primary:Download.
  */
 function isDownloadRoot(uri: string): boolean {
-  let u = uri;
+  // Split first: the document part may hold anything, only the tree part says which folder was picked.
+  let tree = uri.split('/document/')[0].replace(/\/+$/, '');
   try {
-    u = decodeURIComponent(uri);
+    tree = decodeURIComponent(tree);
   } catch {
     // Keep it as written.
   }
-  const tree = u.split('/document/')[0].replace(/\/+$/, '');
-  return /\/tree\/(?:[^/:]+:)?download(?:s)?$/i.test(tree);
+  return /\/tree\/primary:Download$/.test(tree);
 }
 
 /** True when the folder picker rejected because the user closed it. */
