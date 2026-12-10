@@ -92,12 +92,14 @@ object PlaylistQueue {
     )
     /** The codes that say an entry needs your account: Try these with my account runs them again. */
     private val NEEDS_ACCOUNT = setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING)
+    /** The biggest track number a tag holds (MP4's `trkn` keeps it in 16 bits). */
+    private const val MAX_TRACK = 65535
     /** `photo`: every entry is one photo of a post (its link carries its place, `img_index`), saved full size as it is. */
     private val QUALITIES = setOf("best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "audio", "photo")
 
     /**
      * `videoQueueStart`: writes the queue to disk (synced) before it answers, then starts it. [spec] is
-     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, noSite?, entries: [{id, title, url, kind?: photo|video}]}` with only the picked
+     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, noSite?, entries: [{id, title, url, kind?: photo|video, number?, trackNumber?, totalTracks?}]}` with only the picked
      * entries. `signIn` is `auto` or `off` and is kept with the queue. `useAccount` (Choose videos' "Use my account for these
      * N videos") writes a grant for this queue and `usedSite` before the queue is written (`YouStart(yes)`); without a
      * `usedSite` it is refused and nothing is written.
@@ -131,6 +133,13 @@ object PlaylistQueue {
             (e["kind"] as? String)?.takeIf { it == "photo" || it == "video" }?.let { entry.put("kind", it) }
             // The position in the playlist as the screen wrote it ("01"): the file is named "01 - Title". Digits only.
             (e["number"] as? String)?.takeIf { Regex("^[0-9]{1,6}$").matches(it) }?.let { entry.put("number", it) }
+            // The entry's place in the whole album or playlist and that list's size, written into a song's tags as its
+            // track number whatever the numbering setting says. The size is kept only with a place it can hold.
+            val track = (e["trackNumber"] as? Number)?.toInt()?.takeIf { it in 1..MAX_TRACK }
+            if (track != null) {
+                entry.put("trackNumber", track)
+                (e["totalTracks"] as? Number)?.toInt()?.takeIf { it in track..MAX_TRACK }?.let { entry.put("totalTracks", it) }
+            }
             arr.put(entry)
         }
         if (arr.length() == 0) return Json.failure("INVALID_ARGUMENT", "Pick at least one video.")
@@ -837,6 +846,16 @@ object PlaylistQueue {
      * a post's photos and videos (All) carries a kind and is named by a title that already ends with its place in the post,
      * so it gets the folder only: a number in front would count it twice.
      */
+    /**
+     * A song's place in the album or playlist it was picked from, as its track number and the list's size. It goes after
+     * the read's own tags, so a playlist numbers its songs by their place in it rather than by their place on their albums.
+     */
+    private fun trackExtra(e: JSONObject): Map<String, Any?> {
+        val track = e.optInt("trackNumber", 0).takeIf { it in 1..MAX_TRACK } ?: return emptyMap()
+        val total = e.optInt("totalTracks", 0).takeIf { it in track..MAX_TRACK }
+        return if (total != null) mapOf("audioTrack" to track, "audioTrackTotal" to total) else mapOf("audioTrack" to track)
+    }
+
     private fun playlistExtra(q: JSONObject, e: JSONObject): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>()
         q.optString("subfolder").ifEmpty { null }?.let { out["subfolder"] = it }
@@ -1165,7 +1184,7 @@ object PlaylistQueue {
                 // The hold is read from the copy loaded under the lock, so a Start all that landed meanwhile is seen.
                 val add = extra + holdOf(fresh)
                 if (audio != null) {
-                    AudioAdd.add(info, audio, url, folder, cover, tag, add, hidden)
+                    AudioAdd.add(info, audio, url, folder, cover, tag, add + trackExtra(e), hidden)
                 } else {
                     val row = option!!
                     if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag, noSite = hidden) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named, noSite = hidden) + add)
@@ -1311,6 +1330,9 @@ object PlaylistQueue {
                     // What an All queue's entry is (photo or video), so a Try again sends it back the same way.
                     "kind" to (if (e.has("kind")) e.optString("kind") else null),
                     "number" to (if (e.has("number")) e.optString("number") else null),
+                    // Sent back on a Try again, so a song saved again keeps its track number.
+                    "trackNumber" to (if (e.has("trackNumber")) e.optInt("trackNumber") else null),
+                    "totalTracks" to (if (e.has("totalTracks")) e.optInt("totalTracks") else null),
                     "result" to e.optString("result"),
                     "code" to (if (e.has("code")) e.optString("code") else null),
                     "site" to (if (e.has("site")) e.optString("site") else null),
