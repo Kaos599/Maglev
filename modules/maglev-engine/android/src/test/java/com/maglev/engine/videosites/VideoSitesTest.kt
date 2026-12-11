@@ -671,4 +671,49 @@ class VideoSitesTest {
         assertEquals(null, BatchRules.heightOf("audio"))
         assertEquals("timeout", BatchRules.resultFor("METADATA_TIMEOUT"))
     }
+
+    @Test fun youtubeMusicIsOwnSourceAndKeepsTrackMetadataAndSquareArt() {
+        val text = java.io.File("../../../constants/videoHosts.json").readText()
+        val list = VideoHosts.parse(text)
+        assertEquals("YouTube Music", VideoHosts.videoPage(list, "https://music.youtube.com/watch?v=dQw4w9WgXcQ")?.name)
+        assertEquals("YouTube Music", VideoHosts.videoPage(list, "https://music.youtube.com/browse/MPREb_abc123")?.name)
+        assertEquals("YouTube Music", VideoHosts.videoPage(list, "https://music.youtube.com/browse/VLPLxyz")?.name)
+        assertTrue(VideoHosts.isYouTubeMusic("https://music.youtube.com/watch?v=abc"))
+        assertFalse(VideoHosts.isYouTubeMusic("https://www.youtube.com/watch?v=abc"))
+        assertTrue(VideoHosts.isYouTubePlaylist("https://music.youtube.com/browse/MPREb_abc123"))
+        assertTrue(VideoHosts.isYouTubePlaylist("https://music.youtube.com/browse/VLPLxyz"))
+        assertTrue(VideoHosts.isYouTubePlaylist("https://music.youtube.com/playlist?list=OLAK5uy_abc"))
+
+        val rawSong = JSONObject("""{
+            "id":"s1","title":"Song (Audio)","track":"Song","artist":"Artist One","album":"The Album","track_number":4,
+            "uploader":"Artist One - Topic","extractor_key":"Youtube","webpage_url":"https://www.youtube.com/watch?v=s1",
+            "thumbnail":"https://i.ytimg.com/vi/s1/maxresdefault.jpg",
+            "thumbnails":[
+                {"url":"https://i.ytimg.com/vi/s1/hqdefault.jpg","width":480,"height":360},
+                {"url":"https://lh3.googleusercontent.com/cover120","width":120,"height":120},
+                {"url":"https://lh3.googleusercontent.com/cover544","width":544,"height":544}
+            ],
+            "formats":[{"format_id":"140","url":"https://a.test/140.m4a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":128,"protocol":"https"}]
+        }""")
+        val trimmed = VideoSites.trim(rawSong, null, "https://music.youtube.com/watch?v=s1")
+        assertEquals("YoutubeMusic", trimmed.getString("extractor_key"))
+        assertEquals("https://music.youtube.com/watch?v=s1", trimmed.getString("webpage_url"))
+        assertEquals("https://lh3.googleusercontent.com/cover544", trimmed.getString("thumbnail"))
+        assertEquals("The Album", trimmed.getString("album"))
+        assertEquals(4, trimmed.getInt("track_number"))
+
+        val rawList = JSONObject("""{
+            "id":"OLAK5uy_1","title":"Album - The Album","extractor_key":"Youtube","webpage_url":"https://www.youtube.com/playlist?list=OLAK5uy_1",
+            "entries":[
+                {"id":"aaaaaaaaaaa","title":"First","url":"https://www.youtube.com/watch?v=aaaaaaaaaaa"},
+                {"id":"bbbbbbbbbbb","title":"Second"}
+            ]
+        }""")
+        val trimmedList = VideoSites.trimPlaylist(rawList, 1, "https://music.youtube.com/playlist?list=OLAK5uy_1")
+        assertEquals("YoutubeMusic", trimmedList.getString("extractor_key"))
+        assertEquals("https://music.youtube.com/playlist?list=OLAK5uy_1", trimmedList.getString("webpage_url"))
+        val kept = trimmedList.getJSONArray("entries")
+        assertEquals("https://music.youtube.com/watch?v=aaaaaaaaaaa", kept.getJSONObject(0).getString("url"))
+        assertEquals("https://music.youtube.com/watch?v=bbbbbbbbbbb", kept.getJSONObject(1).getString("url"))
+    }
 }

@@ -263,11 +263,19 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     // One add takes at most `addLimit` videos; the screen says so before the tap (`capNote`).
     // A file's number is its place in the whole list, not among the picked ones, so a later add of the rest carries on from it.
     const width = Math.max(total ?? 0, entries.length);
+    const totalTracks = total ?? (more ? undefined : entries.length);
     const list = entries
       .map((e, i) => ({ e, position: i + 1 }))
       .filter(({ e }) => picked.has(e.url))
       .slice(0, C.addLimit)
-      .map(({ e, position }) => ({ id: e.id, title: e.title, url: e.url, ...(prefs.playlistNumbering ? { number: playlistNumber(position, width) } : {}) }));
+      .map(({ e, position }) => ({
+        id: e.id,
+        title: e.title,
+        url: e.url,
+        ...(prefs.playlistNumbering ? { number: playlistNumber(position, width) } : {}),
+        trackNumber: position,
+        ...(totalTracks ? { totalTracks } : {}),
+      }));
     const res = await maglevEngine.videoQueueStart({
       title,
       pageUrl: url,
@@ -552,7 +560,12 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       await retryFailedHere();
       return;
     }
-    const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url, ...(e.kind === 'photo' || e.kind === 'video' ? { kind: e.kind } : {}), ...(e.number ? { number: e.number } : {}) }));
+    const again = retryableEntries(queue.entries, queue.state).map((e) => ({
+      id: e.id, title: e.title, url: e.url, ...(e.kind === 'photo' || e.kind === 'video' ? { kind: e.kind } : {}),
+      ...(e.number ? { number: e.number } : {}),
+      ...(e.trackNumber ? { trackNumber: e.trackNumber } : {}),
+      ...(e.totalTracks ? { totalTracks: e.totalTracks } : {}),
+    }));
     if (again.length === 0) return;
     setBusy(true);
     // The queue hands back what it started with; the Video quality setting only covers a queue that predates that.

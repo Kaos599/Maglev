@@ -931,7 +931,7 @@ object VideoSites {
         // Only a queue read is that strict: a link someone pasted with a place that holds a photo still opens the post's choices.
         if (read.queueId != null && requestedVideoMissing(raw, position)) throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         val cookies = HashMap<String, String>()
-        val trimmed = trim(raw, position, cookies)
+        val trimmed = trim(raw, position, cookies, read.url)
         // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
         if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && keepsPhotos(read.url)) {
             throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
@@ -1342,7 +1342,7 @@ object VideoSites {
      * with [position] (1-based) it gives the video at that place when there is one there. yt-dlp's per-format `cookies`
      * never go into the answer; with [cookies] each kept format's field is put there by its link, for [ReadCookies].
      */
-    fun trim(raw: JSONObject, position: Int? = null, cookies: MutableMap<String, String>? = null): JSONObject {
+    fun trim(raw: JSONObject, position: Int? = null, cookies: MutableMap<String, String>? = null, readUrl: String? = null): JSONObject {
         val entries = raw.optJSONArray("entries")
         val picked = if (!raw.has("formats") && entries != null) {
             var found: JSONObject? = position?.let { entries.optJSONObject(it - 1) }
@@ -1376,6 +1376,25 @@ object VideoSites {
                 kept.put(JSONObject().put("start_time", start).put("title", if (c.isNull("title")) "" else c.optString("title", "")))
             }
             if (kept.length() > 0) out.put("chapters", kept)
+        }
+        val isYtm = VideoHosts.isYouTubeMusic(readUrl) ||
+            VideoHosts.isYouTubeMusic(if (out.isNull("webpage_url")) null else out.optString("webpage_url", "")) ||
+            out.optString("extractor_key", "").equals("YoutubeMusic", ignoreCase = true)
+        if (isYtm) {
+            val ek = if (out.isNull("extractor_key")) "" else out.optString("extractor_key", "")
+            if (ek.isEmpty() || ek.equals("Youtube", ignoreCase = true)) {
+                out.put("extractor_key", "YoutubeMusic")
+            }
+            val wp = if (out.isNull("webpage_url")) "" else out.optString("webpage_url", "")
+            val ytId = if (out.isNull("id")) "" else out.optString("id", "").ifEmpty { readUrl?.let { VideoHosts.youTubeId(it) } ?: "" }
+            val wpHost = VideoHosts.hostOf(wp)
+            when {
+                wp.isNotEmpty() && (wpHost == "youtube.com" || wpHost?.endsWith(".youtube.com") == true) ->
+                    out.put("webpage_url", rewriteYouTubeMusicUrl(wp))
+                wp.isEmpty() && ytId.isNotEmpty() ->
+                    out.put("webpage_url", "https://music.youtube.com/watch?v=$ytId")
+            }
+            squareThumbnail(src.optJSONArray("thumbnails"))?.let { out.put("thumbnail", it) }
         }
         val images = imagesOf(raw, if (picked != null) entries else null)
         if (picked != null && entries != null) {
@@ -1519,7 +1538,7 @@ object VideoSites {
 
     // region playlists
 
-    private val PLAYLIST_KEYS = listOf("id", "title", "extractor_key", "webpage_url", "playlist_count")
+    private val PLAYLIST_KEYS = listOf("id", "title", "album", "extractor_key", "webpage_url", "playlist_count")
     const val PLAYLIST_PAGE = 100
 
     /** [readPlaylist]'s answer as the JSON text only. */
@@ -1561,7 +1580,7 @@ object VideoSites {
                             throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
                         }
                         val use = useOf(context, clean, a, resp)
-                        val out = trimPlaylist(raw, first)
+                        val out = trimPlaylist(raw, first, clean)
                         if (first == 1 && out.getJSONArray("entries").length() == 0) {
                             throw VideoSitesException(PLAYLIST_EMPTY, "It's empty, or every video in it is private or removed.")
                         }
@@ -1642,10 +1661,51 @@ object VideoSites {
      * holds up to 100 videos that can be downloaded. `next` is the 1-based position the next page starts at, and
      * `truncated` says the playlist may go on after it.
      */
-    fun trimPlaylist(raw: JSONObject, start: Int = 1): JSONObject {
+    /** Picks the largest square HTTPS cover URL from a yt-dlp `thumbnails` array (used for YouTube Music album art). */
+    internal fun squareThumbnail(list: JSONArray?): String? {
+        if (list == null) return null
+        var bestUrl: String? = null
+        var bestWidth = -1
+        var bestGoogleUserContent = false
+        for (i in 0 until list.length()) {
+            val t = list.optJSONObject(i) ?: continue
+            val u = if (t.isNull("url")) "" else t.optString("url", "").trim()
+            if (!u.startsWith("https://", ignoreCase = true)) continue
+            val w = t.optInt("width", 0)
+            val h = t.optInt("height", 0)
+            if (w <= 0 || w != h) continue
+            val guc = VideoHosts.hostOf(u)?.endsWith("googleusercontent.com") == true
+            if (w > bestWidth || (w == bestWidth && guc && !bestGoogleUserContent)) {
+                bestUrl = u
+                bestWidth = w
+                bestGoogleUserContent = guc
+            }
+        }
+        return bestUrl
+    }
+
+    internal fun rewriteYouTubeMusicUrl(url: String): String =
+        url.replace(Regex("^(https?://)(?:www\\.|m\\.)?youtube\\.com(?=/|$)", RegexOption.IGNORE_CASE), "$1music.youtube.com")
+
+    fun trimPlaylist(raw: JSONObject, start: Int = 1, playlistUrl: String? = null): JSONObject {
         val out = JSONObject()
         for (k in PLAYLIST_KEYS) {
             if (raw.has(k) && !raw.isNull(k)) out.put(k, raw.get(k))
+        }
+        val isYtm = VideoHosts.isYouTubeMusic(playlistUrl) ||
+            VideoHosts.isYouTubeMusic(if (out.isNull("webpage_url")) null else out.optString("webpage_url", "")) ||
+            out.optString("extractor_key", "").equals("YoutubeMusic", ignoreCase = true)
+        if (isYtm) {
+            val ek = if (out.isNull("extractor_key")) "" else out.optString("extractor_key", "")
+            if (ek.isEmpty() || ek.equals("Youtube", ignoreCase = true) || ek.equals("YoutubeTab", ignoreCase = true)) {
+                out.put("extractor_key", "YoutubeMusic")
+            }
+            val wp = if (out.isNull("webpage_url")) "" else out.optString("webpage_url", "")
+            if (wp.isNotEmpty() && VideoHosts.isYouTube(wp)) {
+                out.put("webpage_url", rewriteYouTubeMusicUrl(wp))
+            } else if (wp.isEmpty() && !playlistUrl.isNullOrEmpty()) {
+                out.put("webpage_url", playlistUrl)
+            }
         }
         out.put("start", start)
         val list = raw.optJSONArray("entries")
@@ -1661,16 +1721,21 @@ object VideoSites {
             val rawUrl = if (e.isNull("url")) "" else e.optString("url", "").trim()
             val availability = if (e.isNull("availability")) "" else e.optString("availability", "")
             if (availability in UNAVAILABLE_ENTRY || title in UNAVAILABLE_TITLES) continue
-            // A YouTube flat list can give an entry only its id, so an id alone gets a YouTube watch link.
+            // A YouTube flat list can give an entry only its id, so an id alone gets a watch link on that host.
+            val watchHost = if (isYtm) "music.youtube.com" else "www.youtube.com"
             val link = when {
-                rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true) -> plainEntryUrl(rawUrl)
-                id.matches(Regex("^[A-Za-z0-9_-]{6,32}$")) -> "https://www.youtube.com/watch?v=$id"
+                rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true) -> {
+                    val plain = plainEntryUrl(rawUrl)
+                    if (isYtm && VideoHosts.isYouTube(plain)) rewriteYouTubeMusicUrl(plain) else plain
+                }
+                id.matches(Regex("^[A-Za-z0-9_-]{6,32}$")) -> "https://$watchHost/watch?v=$id"
                 else -> ""
             }
             if (link.isEmpty()) continue
             val row = JSONObject()
             if (id.isNotEmpty()) row.put("id", id)
             if (title.isNotEmpty()) row.put("title", title)
+            if (e.has("album") && !e.isNull("album")) row.put("album", e.get("album"))
             row.put("url", link)
             if (e.has("duration") && !e.isNull("duration")) row.put("duration", e.get("duration"))
             if (availability.isNotEmpty()) row.put("availability", availability)

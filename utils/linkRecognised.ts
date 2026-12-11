@@ -96,7 +96,7 @@ function shareSite(url: string): { site: string; folder: boolean } | null {
 
 function hostOf(url: string): string {
   const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(url);
-  return m ? m[1].toLowerCase().replace(/\.$/, '').replace(/^(?:www|m|music)\./, '') : '';
+  return m ? m[1].toLowerCase().replace(/\.$/, '').replace(/^(?:www|m)\./, '') : '';
 }
 
 /**
@@ -121,6 +121,7 @@ export function recognisedLink(text: string): string | null {
   if (!/\.[a-z]{2,}$/i.test(host)) return null;
   const share = shareSite(u);
   if (share) return recognisedCopy.share(share.site, share.folder);
+  if (host === 'music.youtube.com' && (isVideoLink(u) || isPlaylistUrl(u))) return recognisedCopy.song('YouTube Music');
   if (isVideoLink(u)) {
     const site = videoSiteName(u);
     if (site && isMusicLink(u)) {

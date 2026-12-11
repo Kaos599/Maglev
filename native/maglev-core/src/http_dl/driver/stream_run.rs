@@ -233,8 +233,8 @@ impl Downloads {
         let host = host_of(&url);
         let resolved = self.resolve_stream(id, &ctx, &url, &st.spec()).await.map_err(|e| probe_fail_of(e, &host))?;
         let base = plan::base_name(requested.as_deref(), &url);
-        // An audio save is named for what it ends as: `.mp3` when converted, else `.m4a` (the sound copied out of the
-        // stream without re-encoding, with or without tags). Left as `.ts` it would not play as a sound file in most apps.
+        // An audio save is named for what it ends as: `.mp3` when converted, `.opus` for Opus, else `.m4a` (the sound copied
+        // out of the stream without re-encoding, with or without tags). Left as `.ts` it would not play as a sound file in most apps.
         let (extract, convert) = self
             .update(id, |r, _| (r.extract_audio, r.audio_convert.as_ref().and_then(|c| convert_ext(Some(c.format.as_str())))))
             .unwrap_or((false, None));

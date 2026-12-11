@@ -32,7 +32,7 @@ object VideoSiteInfo {
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>,
         /** "German" when the video has more than one sound track and this one is the track the rows use; else null. As the Download options "You'll get" line names it. */
         val soundName: String? = null,
-        /** The channel or uploader, written into an Opus or MP3 as its artist. Null when the site gave none. */
+        /** The channel or artist, written into saved audio files. Null when the site gave none. */
         val uploader: String? = null,
         /** Every sound-only file of the chosen track in a codec Maglev saves (the sound ladder's input). Empty on sites that only offer whole files. */
         val audioSources: List<AudioLadder.Source> = emptyList(),
@@ -42,9 +42,9 @@ object VideoSiteInfo {
         val videoItems: List<PostVideo> = emptyList(),
         /** The song's performers as the site names them (yt-dlp's `artists`, else `artist`), joined with ", ". Null when it gave none. */
         val artist: String? = null,
-        /** The album a song is from (yt-dlp's `album`), written into an M4A. Null when the site gave none. */
+        /** The album a song is from (yt-dlp's `album`). Null when the site gave none. */
         val album: String? = null,
-        /** The song's place on its album (yt-dlp's `track_number`), written into an M4A. Null when unknown. */
+        /** The song's place on its album (yt-dlp's `track_number`). Null when unknown. */
         val trackNumber: Int? = null,
         /** The site's own subtitle track to try as the song's lyrics (see [lyricsCaptionsOf]). Null when there is none. */
         val lyricsCaptions: String? = null,
@@ -536,9 +536,16 @@ object VideoSiteInfo {
             null
         }
         val chosenKey = chosenLead?.let { if (ranked) trackKey(it) else "default" }
+        val isYtm = str(r, "extractor_key").equals("YoutubeMusic", ignoreCase = true) ||
+            VideoHosts.isYouTubeMusic(str(r, "webpage_url"))
+        val title = ((if (isYtm) str(r, "track") else null) ?: str(r, "title") ?: "").trim()
+        val rawUploader = str(r, "uploader")?.trim()?.ifEmpty { null }
+        val uploader = if (isYtm && rawUploader != null) rawUploader.replace(TOPIC_SUFFIX, "").trim().ifEmpty { rawUploader } else rawUploader
+        val thumb = (if (isYtm) VideoSites.squareThumbnail(r.optJSONArray("thumbnails")) else null)
+            ?: str(r, "thumbnail")?.ifEmpty { null }
         return Info(
-            (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options, soundName,
-            str(r, "uploader")?.trim()?.ifEmpty { null },
+            title, id, str(r, "extractor_key") ?: "", thumb, duration, options, soundName,
+            uploader,
             audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
             photosOf(r),
             videoItemsOf(r),
@@ -554,6 +561,8 @@ object VideoSiteInfo {
             chaptersOf(r),
         )
     }
+
+    private val TOPIC_SUFFIX = Regex("\\s+-\\s+Topic$", RegexOption.IGNORE_CASE)
 
     /** yt-dlp's `availability` values that say a video is not open to everyone. */
     private val NOT_PUBLIC = setOf("private", "unlisted", "needs_auth", "subscriber_only", "premium_only")

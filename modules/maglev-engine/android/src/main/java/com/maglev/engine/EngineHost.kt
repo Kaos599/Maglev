@@ -3052,7 +3052,7 @@ object EngineHost {
                             if (opus) {
                                 val r = OpusRoute.convert(
                                     c, job.id, src, o,
-                                    OpusRoute.Spec(spec.title, spec.artist, cover, lyrics),
+                                    OpusRoute.Spec(spec.title, spec.artist, cover, lyrics, spec.album, spec.track, spec.totalTracks),
                                     isCancelled = { !stillWanted() },
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
@@ -3061,7 +3061,7 @@ object EngineHost {
                             } else {
                                 val r = Mp3Route.convert(
                                     c, job.id, src, o,
-                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover, lyrics),
+                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover, lyrics, spec.album, spec.track, spec.totalTracks),
                                     isCancelled = { !stillWanted() },
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )

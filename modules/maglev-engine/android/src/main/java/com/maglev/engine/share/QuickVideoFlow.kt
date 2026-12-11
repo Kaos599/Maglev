@@ -144,6 +144,7 @@ class QuickVideoFlow(
     /** `YouShare`: a link on a known video host is read at once; [fromPage] links wait for a tap. */
     fun share(link: String, title: String?, viaPage: Boolean, fromPage: Boolean, viaAlias: Boolean = false) {
         url = link
+        if (VideoHosts.isYouTubeMusic(link)) audio = true
         openInBrowserLine = viaAlias
         sharedTitle = title?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) }
         via = if (viaPage) "page" else "host"
@@ -432,7 +433,8 @@ class QuickVideoFlow(
     /** "Get the playlist" on a video that is part of one. */
     fun getPlaylist() {
         val list = playlistOf(url) ?: return
-        val link = "https://www.youtube.com/playlist?list=" + Uri.encode(list)
+        val hostPrefix = if (VideoHosts.isYouTubeMusic(url)) "music.youtube.com" else "www.youtube.com"
+        val link = "https://$hostPrefix/playlist?list=" + Uri.encode(list)
         host.launch("maglev://choose-videos?url=" + Uri.encode(link), link)
     }
 
