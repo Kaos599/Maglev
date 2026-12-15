@@ -175,13 +175,21 @@ function staticChecks() {
   }
   for (const g of guideList()) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }
   checkLinks('404.html', fs.readFileSync(path.join(SITE, '404.html'), 'utf8'));
-  // One h1 each, and every <img> has alt, width and height.
+  // One h1 each, every <img> has alt, width and height, and the brand link has an accessible name.
   for (const name of [...pages, '404.html']) {
     const html = fs.readFileSync(path.join(SITE, name), 'utf8');
     const h1 = (html.match(/<h1[\s>]/g) || []).length;
     if (h1 !== 1) fail(`${name}: ${h1} h1`);
     for (const img of html.match(/<img\b[^>]*>/g) || []) {
       for (const a of ['alt=', 'width=', 'height=']) if (!img.includes(a)) fail(`${name}: <img> without ${a} ${img.slice(0, 80)}`);
+    }
+    const brand = html.match(/<a\b([^>]*\bclass="[^"]*\bbrand\b[^"]*"[^>]*)>([\s\S]*?)<\/a>/i);
+    if (!brand) {
+      fail(`${name}: missing <a class="brand">`);
+    } else {
+      const ariaLabel = norm(decode((brand[1].match(/\baria-label="([^"]*)"/i) || [])[1] || ''));
+      const text = norm(decode(brand[2]));
+      if (!ariaLabel && !text) fail(`${name}: <a class="brand"> has no visible text or aria-label`);
     }
   }
   // The sitemap lists every indexable page.
@@ -260,18 +268,41 @@ async function browserChecks(outDir) {
       const broken = await p.evaluate(() => [...document.images].filter((i) => !i.naturalWidth).map((i) => i.currentSrc || i.src));
       if (broken.length) fail(`${name}-${vp.width}: broken images ${broken.join(', ')}`);
       await p.waitForTimeout(200);
-      const info = await p.evaluate(() => ({
-        docW: document.documentElement.scrollWidth,
-        winW: window.innerWidth,
-        fonts: [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family),
-        // .btn.dl is 40px to the eye; its ::before stretches the hit area to 44px.
-        small: [...document.querySelectorAll('a.btn:not(.dl), button:not([hidden]), summary, nav a, .foot-links a, .crumbs a')]
-          .filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.height < 44; })
-          .map((e) => `${e.textContent.trim().slice(0, 24)} ${Math.round(e.getBoundingClientRect().height)}px`),
-      }));
+      const info = await p.evaluate(() => {
+        const accessibleText = (el) => {
+          if (!el) return '';
+          const walk = (node) => {
+            if (node.nodeType === Node.TEXT_NODE) return node.textContent || '';
+            if (node.nodeType !== Node.ELEMENT_NODE) return '';
+            if (node.getAttribute('aria-hidden') === 'true') return '';
+            const style = getComputedStyle(node);
+            if (style.display === 'none' || style.visibility === 'hidden') return '';
+            if (node.tagName === 'IMG') return node.getAttribute('alt') || '';
+            return [...node.childNodes].map(walk).join('');
+          };
+          return walk(el).replace(/\s+/g, ' ').trim();
+        };
+        const brand = document.querySelector('.brand');
+        const word = document.querySelector('.top .word');
+        return {
+          docW: document.documentElement.scrollWidth,
+          winW: window.innerWidth,
+          fonts: [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family),
+          // .btn.dl is 40px to the eye; its ::before stretches the hit area to 44px.
+          small: [...document.querySelectorAll('a.btn:not(.dl), button:not([hidden]), summary, nav a, .foot-links a, .crumbs a')]
+            .filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.height < 44; })
+            .map((e) => `${e.textContent.trim().slice(0, 24)} ${Math.round(e.getBoundingClientRect().height)}px`),
+          hasBrand: Boolean(brand),
+          brandName: ((brand && brand.getAttribute('aria-label')) || '').trim() || accessibleText(brand),
+          wordDisplay: word ? getComputedStyle(word).display : null,
+        };
+      });
       if (info.docW > info.winW) fail(`${tag}: page scrolls sideways (${info.docW} > ${info.winW})`);
       if (info.fonts.length) fail(`${tag}: fonts failed: ${info.fonts}`);
       if (info.small.length) fail(`${tag}: touch targets under 44px: ${info.small.join(', ')}`);
+      if (!info.hasBrand) fail(`${tag}: missing .brand link`);
+      else if (!info.brandName) fail(`${tag}: .brand has no computed accessible text or aria-label`);
+      if (info.wordDisplay === 'none') fail(`${tag}: .top .word uses display: none`);
       if (errs.length) fail(`${tag}: ${errs.join(' | ')}`);
       await p.screenshot({ path: path.join(outDir, `${PREFIX}-${tag}.png`), fullPage: true });
       await p.screenshot({ path: path.join(outDir, `${PREFIX}-${tag}-top.png`) });
