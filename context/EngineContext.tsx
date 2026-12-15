@@ -1298,12 +1298,26 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       sub.remove();
     };
   }, []);
-  // Offline only: look again every 10 s. The event normally reports the way back; this covers a phone where the
-  // native network callback could not be registered.
+  // Offline only: look again every 10 s while in the foreground. The event normally reports the way back,
+  // and the active listener above refreshes once on foreground return; this covers a phone where the native
+  // network callback could not be registered.
   useEffect(() => {
     if (networkOnline) return;
-    const poll = setInterval(() => refreshNetwork.current(), 10_000);
-    return () => clearInterval(poll);
+    let poll: ReturnType<typeof setInterval> | null = null;
+    const sync = (state: string | null | undefined) => {
+      if (state === 'active') {
+        if (!poll) poll = setInterval(() => refreshNetwork.current(), 10_000);
+      } else if (poll) {
+        clearInterval(poll);
+        poll = null;
+      }
+    };
+    sync(AppState.currentState);
+    const sub = AppState.addEventListener('change', sync);
+    return () => {
+      sub.remove();
+      if (poll) clearInterval(poll);
+    };
   }, [networkOnline]);
   const openLiveUpdateSettings = useCallback(() => maglevEngine.openLiveUpdateSettings(), []);
 
