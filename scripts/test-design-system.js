@@ -35,6 +35,7 @@ const rel = (f) => path.relative(root, f).split(path.sep).join('/');
 const read = (f) => fs.readFileSync(f, 'utf8');
 const isGenerated = (r) => /\.generated\.tsx?$/.test(r);
 const isCommentLine = (line) => /^\s*(\/\/|\/\*|\*)/.test(line);
+const DESIGN_EXCEPTION = /design-exception:/;
 
 function scan(dirs, { skip = () => false, test }) {
   const hits = [];
@@ -52,12 +53,201 @@ function scan(dirs, { skip = () => false, test }) {
   return hits;
 }
 
+// Ratcheted scanner: compares live per-file hit counts against a checked-in baseline map.
+// Fails both when a file exceeds its baseline (new drift) and when a file drops below it
+// (stale baseline entry that should be lowered or removed in the same PR).
+// Lines carrying `// design-exception: <why>` are exempt from the count.
+function scanRatcheted(dirs, { skip = () => false, test, baseline = {}, rule }) {
+  const hitsByFile = new Map();
+  for (const d of dirs) {
+    for (const f of walk(path.join(root, d))) {
+      const r = rel(f);
+      if (isGenerated(r) || skip(r)) continue;
+      read(f).split('\n').forEach((line, i) => {
+        if (isCommentLine(line) || DESIGN_EXCEPTION.test(line)) return;
+        const msg = test(line, r);
+        if (!msg) return;
+        if (!hitsByFile.has(r)) hitsByFile.set(r, []);
+        hitsByFile.get(r).push({ lineNum: i + 1, msg, snippet: line.trim().slice(0, 80) });
+      });
+    }
+  }
+
+  const problems = [];
+  for (const [r, hits] of [...hitsByFile.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const allowed = Object.prototype.hasOwnProperty.call(baseline, r) ? baseline[r] : 0;
+    if (hits.length > allowed) {
+      const note = allowed > 0 ? ` (baseline allows ${allowed}, found ${hits.length})` : '';
+      for (const h of hits) {
+        problems.push(`${r}:${h.lineNum}  ${h.msg}${note}  ${h.snippet}`);
+      }
+    }
+  }
+  for (const [r, expected] of Object.entries(baseline).sort((a, b) => a[0].localeCompare(b[0]))) {
+    const got = (hitsByFile.get(r) || []).length;
+    if (got < expected) {
+      const action =
+        got === 0
+          ? `remove '${r}' from BASELINE.${rule}`
+          : `lower BASELINE.${rule}['${r}'] to ${got}`;
+      problems.push(`${r}  stale baseline for ${rule}: allows ${expected}, found ${got} (${action})`);
+    }
+  }
+  return problems;
+}
+
 // Allowlist. Each entry says why it is there.
 const ALLOW = {
   // ErrorScreen is the crash fallback. It renders outside the providers, with no custom fonts loaded,
   // so its two fontWeight uses sit on system text, where fontWeight works.
   // TODO: give it the Inter faces if the fallback ever loads fonts.
   fontWeight: new Set(['components/ErrorScreen.tsx']),
+};
+
+// Ratcheted per-file baselines for legacy drift. Counts may only decrease: when you clean up a file,
+// lower or remove its entry here in the same PR. Do not add new entries; use the design token or
+// primitive instead, or annotate a justified one-off with `// design-exception: <reason>`.
+const BASELINE = {
+  activityIndicator: {},
+  sideBorder: {
+    'components/add/SelectionCard.tsx': 1,
+  },
+  rawModal: {
+    'components/assistant/JargonSheet.tsx': 1,
+    'components/browser/FloatingSheet.tsx': 1,
+    'components/search/CloudflareSolverSheet.tsx': 1,
+  },
+  customEmptyCard: {
+    'app/stats.tsx': 1,
+    'components/stats/cards.tsx': 1,
+    'components/transfers/TeachingEmptyState.tsx': 1,
+  },
+  touchMin: {
+    'app/browser-history.tsx': 1,
+    'app/stats.tsx': 2,
+    'components/detail/CheckingFiles.tsx': 1,
+    'components/stats/CargoSection.tsx': 1,
+    'components/stats/YearTicket.tsx': 1,
+    'components/stats/cards.tsx': 1,
+  },
+  radius: {
+    'app/stats.tsx': 2,
+    'components/PiecesMatrix.tsx': 2,
+    'components/SpeedChart.tsx': 3,
+    'components/add/SelectionCard.tsx': 1,
+    'components/assistant/JargonSheet.tsx': 1,
+    'components/detail/TimingRow.tsx': 2,
+    'components/stats/pictures.tsx': 1,
+    'components/ui/Sheet.tsx': 1,
+    'components/ui/Toggle.tsx': 2,
+  },
+  textFaint: {
+    'app/browser-history.tsx': 2,
+    'app/settings/about.tsx': 1,
+    'app/settings/interface.tsx': 1,
+    'app/settings/video-sites-sign-in.tsx': 2,
+    'app/stats.tsx': 1,
+    'components/add/AddFileRow.tsx': 1,
+    'components/assistant/Composer.tsx': 1,
+    'components/assistant/ProposalCard.tsx': 1,
+    'components/assistant/Trace.tsx': 1,
+    'components/assistant/WhatsInside.tsx': 1,
+    'components/detail/FileListRow.tsx': 1,
+    'components/detail/PrioritySheet.tsx': 1,
+    'components/files/FolderRow.tsx': 1,
+    'components/settings/NotificationPreview.tsx': 2,
+    'components/settings/SupportSheet.tsx': 2,
+    'components/stats/StatCard.tsx': 2,
+    'components/stats/ink.ts': 1,
+    'components/ui/ListRow.tsx': 1,
+  },
+  rawPressable: {
+    'app/(tabs)/_layout.tsx': 1,
+    'app/add-download.tsx': 1,
+    'app/browser.tsx': 4,
+    'app/choose-videos.tsx': 1,
+    'app/settings/browser-blocked-popups-site.tsx': 1,
+    'components/ErrorScreen.tsx': 1,
+    'components/assistant/AssistantChatView.tsx': 2,
+    'components/assistant/Collapsible.tsx': 1,
+    'components/assistant/Composer.tsx': 3,
+    'components/assistant/JargonSheet.tsx': 1,
+    'components/assistant/ResultCard.tsx': 1,
+    'components/brand/MaglevMark.tsx': 1,
+    'components/browser/ClearHistorySheet.tsx': 1,
+    'components/browser/FloatingSheet.tsx': 1,
+    'components/browser/HistorySuggestions.tsx': 1,
+    'components/browser/HostList.tsx': 1,
+    'components/search/ResultRow.tsx': 1,
+    'components/settings/BoostLimitPicker.tsx': 1,
+    'components/settings/SliderSetting.tsx': 1,
+    'components/transfers/MessageBar.tsx': 1,
+  },
+  spacing: {
+    'app/(tabs)/_layout.tsx': 1,
+    'app/(tabs)/search.tsx': 2,
+    'app/add-download.tsx': 2,
+    'app/add-links.tsx': 1,
+    'app/add-torrent.tsx': 1,
+    'app/browser.tsx': 1,
+    'app/choose-videos.tsx': 1,
+    'app/download-options.tsx': 2,
+    'app/download/[id].tsx': 1,
+    'app/free-space.tsx': 1,
+    'app/settings/browser-blocked-popups-site.tsx': 1,
+    'app/settings/subtitle-languages.tsx': 1,
+    'app/settings/updates.tsx': 1,
+    'components/HighlightSheet.tsx': 1,
+    'components/PiecesMatrix.tsx': 2,
+    'components/SpeedChart.tsx': 2,
+    'components/TransferCard.tsx': 1,
+    'components/add/AddFileRow.tsx': 3,
+    'components/add/SelectionCard.tsx': 1,
+    'components/assistant/CapabilitiesSheet.tsx': 1,
+    'components/assistant/ProposalCard.tsx': 2,
+    'components/assistant/ResultCard.tsx': 4,
+    'components/browser/FoundTray.tsx': 3,
+    'components/browser/GroupPage.tsx': 1,
+    'components/browser/GroupPicker.tsx': 1,
+    'components/browser/HostList.tsx': 1,
+    'components/detail/FileListRow.tsx': 2,
+    'components/detail/PrioritySheet.tsx': 1,
+    'components/detail/ProgressCard.tsx': 1,
+    'components/detail/StatGrid.tsx': 2,
+    'components/detail/StateBadge.tsx': 1,
+    'components/detail/TimingRow.tsx': 2,
+    'components/detail/rows.tsx': 1,
+    'components/files/FilesBar.tsx': 3,
+    'components/files/FolderRow.tsx': 1,
+    'components/files/UpRow.tsx': 1,
+    'components/search-providers/ProviderRow.tsx': 1,
+    'components/search/AddedTray.tsx': 1,
+    'components/search/ResultRow.tsx': 1,
+    'components/settings/FilterListRow.tsx': 2,
+    'components/settings/NotificationPreview.tsx': 1,
+    'components/settings/SiteStatusLine.tsx': 1,
+    'components/stats/OverviewSection.tsx': 1,
+    'components/stats/PixelCity.tsx': 1,
+    'components/stats/RecordsSection.tsx': 1,
+    'components/stats/SpeedSection.tsx': 1,
+    'components/stats/StatCard.tsx': 1,
+    'components/stats/YearTicket.tsx': 8,
+    'components/stats/cards.tsx': 2,
+    'components/stats/pictures.tsx': 9,
+    'components/subtitles/SubtitleCardIcon.tsx': 1,
+    'components/subtitles/SubtitleSheet.tsx': 1,
+    'components/subtitles/SubtitlesRow.tsx': 2,
+    'components/tabs/TabsSection.tsx': 1,
+    'components/transfers/BulkBar.tsx': 1,
+    'components/transfers/DebridCard.tsx': 1,
+    'components/transfers/DownloadCard.tsx': 1,
+    'components/transfers/MessageBar.tsx': 1,
+    'components/transfers/SwipeRow.tsx': 1,
+    'components/transfers/WhyHeld.tsx': 1,
+    'components/ui/Banner.tsx': 2,
+    'components/ui/ExperimentalTag.tsx': 1,
+    'components/ui/ListRow.tsx': 2,
+  },
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -289,7 +479,6 @@ function moduleLevelTypeUse(src) {
 // Every animation length is a token from constants/theme.ts (`motion.duration`, `motion.loop`), never a bare number.
 // A bare number is allowed only with `// design-exception: <why>` (or the block form) on the same line. Timers that are
 // not animation (setTimeout, setInterval, debounce) are not checked.
-const DESIGN_EXCEPTION = /design-exception:/;
 // Files allowed a bare duration. Empty: every animation reads `motion`. Add an entry only with a reason.
 const DURATION_ALLOW = new Set([]);
 const numericConsts = (text) => {
@@ -361,6 +550,101 @@ check(
   'no numeric fontSize: <number> in app/ or components/ without a // design-exception: on the line',
   scan(['app', 'components'], {
     test: (line) => (/\bfontSize:\s*\d/.test(line) && !/\/\/\s*design-exception:/.test(line) ? 'numeric fontSize' : null),
+  }),
+);
+
+// ---------------------------------------------------------------------------------------------
+console.log('Ratcheted primitives, tokens and contrast');
+check(
+  'no ActivityIndicator in app/ or components/ (use LoadingDots)',
+  scanRatcheted(['app', 'components'], {
+    rule: 'activityIndicator',
+    baseline: BASELINE.activityIndicator,
+    test: (line) => (/\bActivityIndicator\b/.test(line) ? 'ActivityIndicator (use LoadingDots)' : null),
+  }),
+);
+check(
+  'no side-border style keys (borderLeft*/borderRight*/borderStart*/borderEnd*) in app/ or components/ (or // design-exception:)',
+  scanRatcheted(['app', 'components'], {
+    rule: 'sideBorder',
+    baseline: BASELINE.sideBorder,
+    test: (line) =>
+      /\b(?:borderLeft|borderRight|borderStart|borderEnd)(?:Width|Color)?\s*:/.test(line)
+        ? 'side border key (keep surfaces flat)'
+        : null,
+  }),
+);
+check(
+  'no raw <Modal in app/ or components/ outside components/ui/ (use Sheet or Dialog)',
+  scanRatcheted(['app', 'components'], {
+    rule: 'rawModal',
+    baseline: BASELINE.rawModal,
+    skip: (r) => r.startsWith('components/ui/'),
+    test: (line) => (/<Modal\b/.test(line) ? 'raw <Modal (use Sheet or Dialog)' : null),
+  }),
+);
+check(
+  'no raw <Pressable in app/ or components/ outside components/ui/ (use PressableScale or a ui primitive)',
+  scanRatcheted(['app', 'components'], {
+    rule: 'rawPressable',
+    baseline: BASELINE.rawPressable,
+    skip: (r) => r.startsWith('components/ui/'),
+    test: (line) => (/<Pressable\b/.test(line) ? 'raw <Pressable (use PressableScale)' : null),
+  }),
+);
+check(
+  'no custom empty/disabled card components outside components/ui/EmptyBlock.tsx (use EmptyBlock)',
+  scanRatcheted(['app', 'components'], {
+    rule: 'customEmptyCard',
+    baseline: BASELINE.customEmptyCard,
+    skip: (r) => r === 'components/ui/EmptyBlock.tsx',
+    test: (line) =>
+      /\b(?:function|const)\s+[A-Za-z0-9_]*(?:Empty|Off|Disabled)[A-Za-z0-9_]*(?:Card|Block|State|View)\b/.test(line)
+        ? 'custom empty/disabled card (use EmptyBlock)'
+        : null,
+  }),
+);
+check(
+  'no literal 44 touch targets in app/ or components/ (use touch.min or // design-exception:)',
+  scanRatcheted(['app', 'components'], {
+    rule: 'touchMin',
+    baseline: BASELINE.touchMin,
+    test: (line) => (/\b(?:width|height|minWidth|minHeight)\s*:\s*44\b/.test(line) ? 'literal 44 target (use touch.min)' : null),
+  }),
+);
+check(
+  'no numeric spacing literals in app/ or components/ (use spacing.* or // design-exception:)',
+  scanRatcheted(['app', 'components'], {
+    rule: 'spacing',
+    baseline: BASELINE.spacing,
+    test: (line) =>
+      /\b(?:padding(?:Top|Bottom|Left|Right|Horizontal|Vertical|Start|End)?|margin(?:Top|Bottom|Left|Right|Horizontal|Vertical|Start|End)?|rowGap|columnGap|gap)\s*:\s*-?[1-9]\d*(?:\.\d+)?\b/.test(line)
+        ? 'numeric spacing literal (use spacing.*)'
+        : null,
+  }),
+);
+check(
+  'no numeric border*Radius literals in app/ or components/ (use radius.* or // design-exception:)',
+  scanRatcheted(['app', 'components'], {
+    rule: 'radius',
+    baseline: BASELINE.radius,
+    test: (line) =>
+      /\bborder(?:TopLeft|TopRight|BottomLeft|BottomRight|TopStart|TopEnd|BottomStart|BottomEnd)?Radius\s*:\s*[1-9]\d*(?:\.\d+)?\b/.test(line)
+        ? 'numeric radius literal (use radius.*)'
+        : null,
+  }),
+);
+check(
+  'no readable textFaint in app/ or components/ outside placeholderTextColor or disabled states (use textMuted or // design-exception:)',
+  scanRatcheted(['app', 'components'], {
+    rule: 'textFaint',
+    baseline: BASELINE.textFaint,
+    test: (line) => {
+      if (!/\b(?:colors|c)\.textFaint\b/.test(line)) return null;
+      if (/\b\w*[Pp]laceholder\w*\s*[:=]/.test(line)) return null;
+      if (/\b(?:is)?[Dd]isabled\b|\b\w*Disabled\b/.test(line)) return null;
+      return 'readable textFaint (use textMuted for readable copy)';
+    },
   }),
 );
 

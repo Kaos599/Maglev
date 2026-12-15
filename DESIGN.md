@@ -374,6 +374,14 @@ Words to avoid on screen: pipeline jargon, "Save configuration" buttons (setting
 - a module-level `StyleSheet.create` or object in `app/` or `components/` reads `type.*` (it would freeze the font style from app start),
 - a raw `<TextInput` appears in `app/` or `components/` outside `components/ui/` (use `TextField`),
 - a numeric `fontSize: <number>` appears in `app/` or `components/` without a `// design-exception:` comment on the same line (use `type.size.*`),
+- `ActivityIndicator` appears in `app/` or `components/` (use `LoadingDots`),
+- a side-border style key (`borderLeft*`, `borderRight*`, `borderStart*`, `borderEnd*`) appears in `app/` or `components/` without a `// design-exception:` comment,
+- a raw `<Modal` or `<Pressable` appears in `app/` or `components/` outside `components/ui/` (use `Sheet`/`Dialog` and `PressableScale` or a `components/ui` primitive),
+- a custom empty or disabled card component appears outside `components/ui/EmptyBlock.tsx` (use `EmptyBlock`),
+- a literal `44` appears in `width`, `height`, `minWidth` or `minHeight` in `app/` or `components/` without a `// design-exception:` comment (use `touch.min`),
+- a non-zero numeric spacing (`padding*`, `margin*`, `gap`, `rowGap`, `columnGap`) or `border*Radius` literal appears in `app/` or `components/` without a `// design-exception:` comment (use `spacing.*` and `radius.*`),
+- `colors.textFaint` or `c.textFaint` is used outside `placeholderTextColor` and disabled-state expressions in `app/` or `components/` without a `// design-exception:` comment (use `colors.textMuted` for readable copy),
+- a legacy file in `BASELINE` drops below its recorded count without lowering or removing the baseline entry in the same PR (ratcheted baselines only move down),
 - another icon library is imported,
 - this file names a `colors.<role>`, `spacing.<key>`, `radius.<key>` or `type.<slot>` that is not in `constants/theme.ts`, prints a spacing, radius or OLED colour value that differs from the code, or leaves out a colour role, a spacing or radius key, a type slot, or an export of `components/ui/index.ts`.
 
