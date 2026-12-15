@@ -830,6 +830,36 @@ class NoticeFollowTest {
         assertEquals(setOf("d:p", "d:r", "d:q"), NoticeFollow.pick(items, keys, emptyMap(), emptySet(), true).map { it.key }.toSet())
     }
 
+    @Test fun onePerDownloadOmitsPausedUnlessIncludePausedIsTrue() {
+        val items = listOf(
+            item("d:dl", DownloadNoticeModel.Phase.DOWNLOADING),
+            item("d:p", DownloadNoticeModel.Phase.PAUSED),
+            item("d:r", DownloadNoticeModel.Phase.PAUSED_RULE),
+        )
+        assertEquals(setOf("d:dl", "d:r"), NoticeFollow.pickEach(items, emptySet(), false, includePaused = false).map { it.key }.toSet())
+        assertEquals(setOf("d:dl", "d:r"), NoticeFollow.pickEach(items, emptySet(), false).map { it.key }.toSet())
+        assertEquals(setOf("d:dl", "d:p", "d:r"), NoticeFollow.pickEach(items, emptySet(), false, includePaused = true).map { it.key }.toSet())
+    }
+
+    @Test fun pausedBigDownloadIsOmittedWhenNotExplicitlyFollowedAndNotIncluded() {
+        val items = listOf(
+            item("t:bigPaused", DownloadNoticeModel.Phase.PAUSED, total = 2 * gib),
+            item("d:explicitPaused", DownloadNoticeModel.Phase.PAUSED, total = 100),
+            item("t:bigActive", DownloadNoticeModel.Phase.DOWNLOADING, total = 2 * gib),
+        )
+        val explicit = setOf("d:explicitPaused")
+        val eff = NoticeFollow.effective(items, explicit, emptySet(), bigOwn = true)
+        assertEquals(setOf("t:bigPaused", "d:explicitPaused", "t:bigActive"), eff)
+        assertEquals(
+            setOf("d:explicitPaused", "t:bigActive"),
+            NoticeFollow.pick(items, eff, emptyMap(), emptySet(), false, pausedAllowed = explicit).map { it.key }.toSet(),
+        )
+        assertEquals(
+            setOf("t:bigPaused", "d:explicitPaused", "t:bigActive"),
+            NoticeFollow.pick(items, eff, emptyMap(), emptySet(), false, pausedAllowed = eff).map { it.key }.toSet(),
+        )
+    }
+
     @Test fun whatEndedIsForgottenButAMovingTorrentIsNot() {
         val items = listOf(item("d:live"), item("t:seed", DownloadNoticeModel.Phase.SEEDING), item("d:bad", errored = true))
         assertEquals(setOf("d:live", "t:moving"), NoticeFollow.keep(items, setOf("t:moving")))

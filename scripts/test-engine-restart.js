@@ -223,6 +223,18 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   const drive = fnBody(host, 'private fun driveService(');
   ok('driveService does not treat holdForPaused as wanted (keeps user_paused_all intact)',
     /val realWork\s*=/.test(drive) && /setWanted\(c,\s*realWork\s*\|\|\s*s\.pausedBySchedule\s*>\s*0\)/.test(drive));
+  ok('driveService scopes the followShown pause hold to explicit follows rather than all followShown items',
+    /explicitFollowed:\s*Set<String>/.test(drive) &&
+    /followShown\.any\s*\{\s*it\.key in explicitFollowed\s*&&\s*it\.phase == DownloadNoticeModel\.Phase\.PAUSED\s*&&\s*it\.pausedBy != "schedule"\s*\}/.test(drive));
+  const fg = fnBody(host, 'fun onForeground()');
+  ok('onForeground clears holdForPaused before calling pollNow()',
+    fg.indexOf('holdForPaused = false') >= 0 && fg.indexOf('holdForPaused = false') < fg.indexOf('pollNow()'));
+  const poll = fnBody(host, 'private fun pollLocked()');
+  ok('pollLocked gates paused follow selection by holdForPaused and passes explicitFollowed (empty in each mode) to driveService',
+    /NoticeFollow\.onPoll\([^\n]*includePaused\s*=/.test(poll) &&
+    /NoticeFollow\.eachNow\([^\n]*includePaused\s*=/.test(poll) &&
+    /val explicitFollowed = if \(each\) emptySet\(\) else NoticeFollow\.explicitFollowed\(\)/.test(poll) &&
+    /driveService\(summary,\s*notice,\s*followShown,\s*explicitFollowed\)/.test(poll));
   const pauseAll = fnBody(host, 'fun pauseAll(');
   const heldByRule = fnBody(host, 'private fun heldByRule(');
   ok('pauseAll also holds rule-paused and schedule-paused torrents (keeps user, seed_limit and the health tags that wait for the user untouched)',

@@ -811,8 +811,8 @@ object EngineHost {
     fun onForeground() {
         appInForeground = true
         forceEmit = true
-        if (initialized) pollNow()
         holdForPaused = false
+        if (initialized) pollNow()
         val c = ctx ?: return
         // Opening Maglev starts the closed-app debrid checks again after they gave up on a job that made no progress.
         DebridWait.onAppOpened(c)
@@ -942,17 +942,19 @@ object EngineHost {
         // What the summary leaves out of its count is exactly what gets its own notice (swiped away or over the limit
         // counts in the summary again).
         val moving = torrents.filter { it["state"] == "MOVING" }.mapNotNull { (it["id"] as? String)?.let(DownloadNoticeModel::keyOfTorrent) }.toSet()
-        val followPicked = ctx?.let { NoticeFollow.onPoll(it, items, moving, summary.initializing == 0) } ?: emptyList()
+        val includePaused = holdForPaused
+        val followPicked = ctx?.let { NoticeFollow.onPoll(it, items, moving, summary.initializing == 0, includePaused = includePaused) } ?: emptyList()
         // One per download replaces the follows with the first five in the rows' order; the follows stay stored.
         val each = ctx?.let { NoticePrefs.eachDownload(it) } == true
-        val followShown = if (each) NoticeFollow.eachNow(items, summary.initializing == 0) else followPicked
+        val followShown = if (each) NoticeFollow.eachNow(items, summary.initializing == 0, includePaused = includePaused) else followPicked
+        val explicitFollowed = if (each) emptySet() else NoticeFollow.explicitFollowed()
         noticeFollowed = followShown.map { it.key }.toSet()
         val grouped = each && followShown.isNotEmpty() && MaglevTorrentService.instance?.isForeground == true
         val notice = DownloadNoticeModel.build(items, noticeFollowed, summary, noticeBatch.savedSnapshot()).copy(grouped = grouped)
         lastNotice = notice
         // Before the service decision: the poll that ends the last batch is often the one that stops the service.
         noticeBatch.observe(items, summary.initializing == 0, SystemClock.elapsedRealtime())?.let { deliverBatchDone(it) }
-        driveService(summary, notice, followShown)
+        driveService(summary, notice, followShown, explicitFollowed)
         postFollowed(followShown, grouped)
         healthTick(torrents, summary)
         copyStagedTorrents(torrents)
@@ -1403,18 +1405,24 @@ object EngineHost {
 
     // region service
 
-    private fun driveService(s: TransferSummary, notice: DownloadNoticeModel.Notice, followShown: List<DownloadNoticeModel.Item>) {
+    private fun driveService(
+        s: TransferSummary,
+        notice: DownloadNoticeModel.Notice,
+        followShown: List<DownloadNoticeModel.Item>,
+        explicitFollowed: Set<String> = emptySet(),
+    ) {
         val c = ctx ?: return
         if (!initialized) return
         val timedOut = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_FGS_TIMEOUT, false)
         if (s.active == 0 && s.pausedByUser == 0) holdForPaused = false
         val svc = MaglevTorrentService.instance
         val realWork = s.busy > 0 || s.pausedByRules > 0 || com.maglev.engine.videosites.VideoWork.busy(c)
-        // A followed download the user paused keeps the service up as long as it stays followed: its notice, and so its
-        // Resume button, exists only while the service runs, and opening the app must not take it away.
+        // An explicitly followed download the user paused keeps the service up as long as it stays followed: its
+        // notice, and so its Resume button, exists only while the service runs, and opening the app must not take it
+        // away. One per download and the big-download rule don't hold the service on their own once holdForPaused clears.
         // A schedule pause also reads as PAUSED, but it must let the service stop after its grace period.
         val holdingPaused = (holdForPaused && s.pausedByUser > 0) ||
-            followShown.any { it.phase == DownloadNoticeModel.Phase.PAUSED && it.pausedBy != "schedule" }
+            followShown.any { it.key in explicitFollowed && it.phase == DownloadNoticeModel.Phase.PAUSED && it.pausedBy != "schedule" }
         val others = realWork || holdingPaused
         // Schedule pause: keep the service ~10 s, then stop it and persist scheduleHeld.
         var scheduleGrace = false

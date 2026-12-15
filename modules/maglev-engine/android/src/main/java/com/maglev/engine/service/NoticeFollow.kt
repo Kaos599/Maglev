@@ -37,8 +37,9 @@ object NoticeFollow {
     private fun seedOnly(i: Item) = i.kind == Kind.TORRENT && i.finished
 
     /** Phases whose item gets a notice of its own: unfinished, not stopped for good, and known by name. */
-    private fun hasChildPhase(i: Item, initGivenUp: Boolean) = !i.errored && !seedOnly(i) && when (i.phase) {
-        Phase.DOWNLOADING, Phase.QUEUED, Phase.CHECKING, Phase.PAUSED, Phase.PAUSED_RULE -> true
+    private fun hasChildPhase(i: Item, initGivenUp: Boolean, includePaused: Boolean = true) = !i.errored && !seedOnly(i) && when (i.phase) {
+        Phase.DOWNLOADING, Phase.QUEUED, Phase.CHECKING, Phase.PAUSED_RULE -> true
+        Phase.PAUSED -> includePaused
         // The summary stops counting a torrent stuck without metadata after 10 minutes; so does its own notice.
         Phase.INITIALIZING -> !initGivenUp
         Phase.SEEDING, Phase.READING -> false
@@ -59,9 +60,16 @@ object NoticeFollow {
      * The items that get a notice now: followed, not swiped away, newest-followed first, at most [MAX_SHOWN]. A
      * follow with no time (the big rule's) sorts after explicit ones, then by when the item was added.
      */
-    fun pick(items: List<Item>, effective: Set<String>, followedAt: Map<String, Long>, dismissed: Set<String>, initGivenUp: Boolean): List<Item> =
+    fun pick(
+        items: List<Item>,
+        effective: Set<String>,
+        followedAt: Map<String, Long>,
+        dismissed: Set<String>,
+        initGivenUp: Boolean,
+        pausedAllowed: Set<String> = effective,
+    ): List<Item> =
         items
-            .filter { it.key in effective && it.key !in dismissed && hasChildPhase(it, initGivenUp) }
+            .filter { it.key in effective && it.key !in dismissed && hasChildPhase(it, initGivenUp, includePaused = it.key in pausedAllowed) }
             .sortedWith(compareByDescending<Item> { followedAt[it.key] ?: 0L }.thenByDescending { it.addedAt })
             .take(MAX_SHOWN)
 
@@ -70,8 +78,8 @@ object NoticeFollow {
      * user's follows and the big rule don't apply in this mode (they are kept for when the user switches back); a
      * notice swiped away stays away until the item ends, as a followed one does.
      */
-    fun pickEach(items: List<Item>, dismissed: Set<String>, initGivenUp: Boolean): List<Item> =
-        DownloadNoticeModel.inRowOrder(items.filter { hasChildPhase(it, initGivenUp) && it.key !in dismissed }).take(MAX_SHOWN)
+    fun pickEach(items: List<Item>, dismissed: Set<String>, initGivenUp: Boolean, includePaused: Boolean = false): List<Item> =
+        DownloadNoticeModel.inRowOrder(items.filter { hasChildPhase(it, initGivenUp, includePaused = includePaused) && it.key !in dismissed }).take(MAX_SHOWN)
 
     /**
      * The keys that may stay stored: still in the list and not finished, failed or seeding. [hold] are keys the list
@@ -135,7 +143,11 @@ object NoticeFollow {
     fun dismiss(key: String) = synchronized(lock) { dismissed.add(key) }
 
     /** One per download's children this poll. Call after [onPoll], which forgets the swipes of items that ended. */
-    fun eachNow(items: List<Item>, initGivenUp: Boolean): List<Item> = synchronized(lock) { pickEach(items, dismissed, initGivenUp) }
+    fun eachNow(items: List<Item>, initGivenUp: Boolean, includePaused: Boolean = false): List<Item> =
+        synchronized(lock) { pickEach(items, dismissed, initGivenUp, includePaused = includePaused) }
+
+    /** Keys the user explicitly toggled follow on (excluding the big-download rule). Call after [onPoll]. */
+    fun explicitFollowed(): Set<String> = synchronized(lock) { followed }
 
     /** What the menu's switch shows: every unfinished item that is followed, the big rule included. */
     fun effectiveNow(c: Context, items: List<Item>): Set<String> = synchronized(lock) {
@@ -147,7 +159,7 @@ object NoticeFollow {
      * One poll whose list call succeeded: forgets what ended, then says which items get a notice. Pruning only here,
      * so an empty list from a half-started engine can never wipe the user's choices.
      */
-    fun onPoll(c: Context, items: List<Item>, hold: Set<String>, initGivenUp: Boolean): List<Item> = synchronized(lock) {
+    fun onPoll(c: Context, items: List<Item>, hold: Set<String>, initGivenUp: Boolean, includePaused: Boolean = false): List<Item> = synchronized(lock) {
         load(c)
         val keepKeys = keep(items, hold)
         val f = followed.filter { it in keepKeys }.toSet()
@@ -160,7 +172,7 @@ object NoticeFollow {
         }
         dismissed.retainAll(keepKeys)
         val eff = effective(items, followed, unfollowed, bigOwn(c))
-        pick(items, eff, followedAt, dismissed, initGivenUp)
+        pick(items, eff, followedAt, dismissed, initGivenUp, pausedAllowed = if (includePaused) eff else followed)
     }
 
     // endregion
