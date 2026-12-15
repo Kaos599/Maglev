@@ -578,6 +578,122 @@ async function main() {
     check('milestones: night count reads folded parts', nightParts[0]?.key === 'night50' && nightParts[0].at === 777);
   }
   {
+    // milestone cache: warm commitPlan, empty finished carrying days, replayed rows, rollbacks, out-of-order night50, tz changes, addDaily invalidation
+    const GB = 1024 ** 3;
+    // 1. warm commitPlan + empty finished days deltas + replayed rows
+    const { s: st } = await mkS();
+    await st.commitPlan({ gen: st.gen(), tz: 0, now: NOW, finished: [row('w0', at(2026, 10, 1, 12))], days: [{ day: '2026-10-01', counts: { downloaded: 40 * GB } }], baseline: {} });
+    // Empty plan.finished carries plan.days deltas past gb100 and up to 999 finished
+    await st.commitPlan({ gen: st.gen(), tz: 0, now: NOW, finished: [], days: [{ day: '2026-10-02', counts: { downloaded: 70 * GB, finished: 998 } }], baseline: {} });
+    check('milestone cache: empty finished does not stamp yet', (await st.listMilestones()).length === 0);
+    await st.commitPlan({ gen: st.gen(), tz: 0, now: NOW, finished: [row('w1', at(2026, 10, 3, 12), { format: '2160p', via: 'debrid', host: 'TorBox' })], days: [], baseline: {} });
+    const ms1 = Object.fromEntries((await st.listMilestones()).map((m) => [m.key, m]));
+    check(
+      'milestone cache: warm commitPlan stamps exact timestamps for gb100, dl1000, first4k, firstDebrid',
+      ms1.gb100?.at === Ms.dayStamp('2026-10-02', 0) &&
+        ms1.dl1000?.at === Ms.dayStamp('2026-10-03', 0) &&
+        ms1.first4k?.at === at(2026, 10, 3, 12) &&
+        ms1.firstDebrid?.at === at(2026, 10, 3, 12),
+      JSON.stringify(ms1),
+    );
+    // 49 night downloads + 1 replay (must not trigger night50) + 50th night download
+    for (let i = 0; i < 49; i++) {
+      await st.commitPlan({ gen: st.gen(), tz: 0, now: NOW, finished: [row('n' + i, at(2026, 11, 1, 2) + i * 60)], days: [], baseline: {} });
+    }
+    await st.commitPlan({ gen: st.gen(), tz: 0, now: NOW, finished: [row('n48', at(2026, 11, 1, 2) + 48 * 60)], days: [], baseline: {} });
+    check('milestone cache: replayed night row does not increment night50', !(await st.listMilestones()).some((m) => m.key === 'night50'));
+    const night50At = at(2026, 11, 2, 3);
+    await st.commitPlan({ gen: st.gen(), tz: 0, now: NOW, finished: [row('n49', night50At)], days: [], baseline: {} });
+    check('milestone cache: warm night50 stamps exact 50th timestamp', (await st.listMilestones()).find((m) => m.key === 'night50')?.at === night50At);
+
+    // 2. rolled-back commitPlan does not mutate cache
+    const { s: stRb } = await mkS();
+    for (let i = 0; i < 49; i++) {
+      await stRb.commitPlan({ gen: stRb.gen(), tz: 0, now: NOW, finished: [row('rb' + i, at(2026, 11, 1, 2) + i * 60)], days: [], baseline: {} });
+    }
+    let rbThrew = false;
+    try {
+      await stRb.commitPlan({
+        gen: stRb.gen(),
+        tz: 0,
+        now: NOW,
+        finished: [row('rb50', at(2026, 11, 2, 2), { format: '2160p', via: 'debrid' })],
+        days: [{ day: '2026-11-02', counts: { downloaded: 200 * GB } }],
+        baseline: { bad: 1n },
+      });
+    } catch {
+      rbThrew = true;
+    }
+    await stRb.commitPlan({ gen: stRb.gen(), tz: 0, now: NOW, finished: [row('rb_day', at(2026, 11, 2, 12))], days: [], baseline: {} });
+    check('milestone cache: rolled-back tx leaves no leaked milestones or counts', rbThrew && (await stRb.listMilestones()).length === 0);
+    const real50At = at(2026, 11, 3, 1);
+    await stRb.commitPlan({ gen: stRb.gen(), tz: 0, now: NOW, finished: [row('rb_real50', real50At)], days: [], baseline: {} });
+    check('milestone cache: after rollback, real 50th night stamps accurately', (await stRb.listMilestones()).find((m) => m.key === 'night50')?.at === real50At);
+
+    // 3. out-of-order finishedAt on 50th night download matches checkMilestones
+    const { s: stOoo } = await mkS();
+    const oooBase = at(2026, 11, 10, 2);
+    for (let i = 0; i < 49; i++) {
+      await stOoo.commitPlan({ gen: stOoo.gen(), tz: 0, now: NOW, finished: [row('o' + i, oooBase + i * 60)], days: [], baseline: {} });
+    }
+    const earlierNight = at(2026, 11, 9, 1);
+    await stOoo.commitPlan({ gen: stOoo.gen(), tz: 0, now: NOW, finished: [row('o_early', earlierNight)], days: [], baseline: {} });
+    const wantOoo = oooBase + 48 * 60;
+    const gotOoo = (await stOoo.listMilestones()).find((m) => m.key === 'night50')?.at;
+    check('milestone cache: out-of-order 50th night matches sorted checkMilestones', gotOoo === wantOoo, `got ${gotOoo}, want ${wantOoo}`);
+
+    // 4. timezone change invalidates cache
+    const { s: stTz } = await mkS();
+    const eveBase = at(2026, 11, 15, 21); // 21:00 UTC (daytime in tz 0, 02:00 local in tz +300)
+    for (let i = 0; i < 49; i++) {
+      await stTz.commitPlan({ gen: stTz.gen(), tz: 0, now: NOW, finished: [row('tz' + i, eveBase + i * 10)], days: [], baseline: {} });
+    }
+    check('milestone cache: 21:00 UTC is not night in tz 0', (await stTz.listMilestones()).length === 0);
+    const tz50At = eveBase + 30 * 60;
+    await stTz.commitPlan({ gen: stTz.gen(), tz: 300, now: NOW, finished: [row('tz50', tz50At)], days: [], baseline: {} });
+    check('milestone cache: timezone change invalidates cache and stamps night50', (await stTz.listMilestones()).find((m) => m.key === 'night50')?.at === tz50At);
+
+    // 5. addDaily before commitPlan invalidates cache
+    const { s: stAd } = await mkS();
+    await stAd.commitPlan({ gen: stAd.gen(), tz: 0, now: NOW, finished: [row('ad0', at(2026, 11, 1, 12))], days: [], baseline: {} });
+    await stAd.addDaily('2026-10-05', { downloaded: 100 * GB });
+    await stAd.commitPlan({ gen: stAd.gen(), tz: 0, now: NOW, finished: [row('ad1', at(2026, 11, 2, 12))], days: [], baseline: {} });
+    check('milestone cache: addDaily before commitPlan invalidates cache', (await stAd.listMilestones()).find((m) => m.key === 'gb100')?.at === Ms.dayStamp('2026-10-05', 0));
+
+    // 6. query-count check & benchmark on 20,000 stats rows with unstamped milestones
+    const dBench = fakeDb();
+    await Schema.migrate(dBench);
+    dBench.raw.exec('BEGIN');
+    const insBench = dBench.raw.prepare("INSERT INTO stats (id, kind, name, size, active_secs, session_bytes, uploaded, bytes_wifi, bytes_mobile, added_at, finished_at, retries, via, media, format) VALUES (?, 'link', 'clip.mp4', 1000, 10, 1000, 0, 1000, 0, ?, ?, 0, 'video', 'video', '1080p')");
+    const benchBase = at(2026, 11, 1, 12); // 12:00 UTC (never night), 1080p (never 4k), video (never debrid)
+    for (let i = 0; i < 19949; i++) insBench.run('b' + i, benchBase + i - 30, benchBase + i);
+    dBench.raw.exec('COMMIT');
+    let statsScans = 0;
+    let milestoneTableReads = 0;
+    const origAll = dBench.all;
+    dBench.all = async (sql, p = []) => {
+      if (/\bFROM\s+stats\b/i.test(sql) && !/^SELECT\s+COUNT\(\*\)/i.test(sql.trim())) statsScans++;
+      if (/\bFROM\s+(stats_milestones|stats_daily|stats_monthly_part)\b/i.test(sql)) milestoneTableReads++;
+      return origAll(sql, p);
+    };
+    const stBench = Store.createStatsStore(dBench, () => ({ keepStats: true, mobileLimitMb: null }));
+    const tCold0 = performance.now();
+    await stBench.commitPlan({ gen: stBench.gen(), tz: 0, now: NOW, finished: [row('bcold', benchBase + 19950)], days: [], baseline: {} });
+    const coldMs = performance.now() - tCold0;
+    const coldScans = statsScans;
+    statsScans = 0;
+    milestoneTableReads = 0;
+    const warmCount = 50;
+    const tWarm0 = performance.now();
+    for (let i = 0; i < warmCount; i++) {
+      await stBench.commitPlan({ gen: stBench.gen(), tz: 0, now: NOW, finished: [row('bw' + i, benchBase + 19951 + i)], days: [], baseline: {} });
+    }
+    const warmTotalMs = performance.now() - tWarm0;
+    const warmAvgMs = warmTotalMs / warmCount;
+    console.log(`  bench 20k rows (unstamped milestones): cold=${coldMs.toFixed(2)}ms (${coldScans} stats scans), warm avg=${warmAvgMs.toFixed(2)}ms (${statsScans} stats scans across ${warmCount} commits)`);
+    check('milestone cache: zero stats scans on warm commitPlan (20k rows)', coldScans > 0 && statsScans === 0 && milestoneTableReads === 0, `coldScans=${coldScans}, warmScans=${statsScans}, tableReads=${milestoneTableReads}`);
+  }
+  {
     // backup v2: round trip through a folded month, merge rules, v1, cap
     const A = await mkS();
     await A.s.recordFinished(row('a-old', at(2025, 9, 9), { size: 777 }), 0);
