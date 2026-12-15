@@ -187,9 +187,14 @@ class NetworkGovernanceManager(
             val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
             val raw = wm.connectionInfo?.ssid ?: return null
             val ssid = raw.removeSurrounding("\"")
-            if (ssid.isEmpty() || ssid == WifiManager.UNKNOWN_SSID) null else ssid
+            if (ssid.isEmpty() || ssid == UNKNOWN_SSID) null else ssid
         } catch (_: Exception) {
             null
         }
+    }
+
+    private companion object {
+        // Matches WifiManager.UNKNOWN_SSID (added in API 30) for minSdk 24 compatibility.
+        private const val UNKNOWN_SSID = "<unknown ssid>"
     }
 }

@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.maglev.engine.EngineHost
+import com.maglev.engine.service.Notifications
 
 object PermissionHelper {
     private const val PREFS = "maglev_permissions"
@@ -114,15 +115,6 @@ object PermissionHelper {
                 // fall through to the app notification settings
             }
         }
-        return try {
-            context.startActivity(
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-            null
-        } catch (e: Exception) {
-            e.message ?: "Notification settings are not available"
-        }
+        return Notifications.openAppSettings(context)
     }
 }
