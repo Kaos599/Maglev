@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { FlatList, Linking, Share, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { AppState, FlatList, Linking, Share, StyleSheet, Text, View } from 'react-native';
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -143,7 +143,13 @@ export default function TorrentDetailScreen() {
   const { pauseTorrent, resumeTorrent, deleteTorrent, resumeHeldNotice } = useEngineActions();
 
   const [tab, setTab] = useState<Tab>('files');
-  const { detail, pieces, status, error, tick, retry } = useTorrentDetail(id, tab === 'pieces');
+  const { detail, pieces, status, error, tick, retry, refresh } = useTorrentDetail(id, tab === 'pieces');
+  const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => setAppActive(st === 'active'));
+    return () => sub.remove();
+  }, []);
 
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<any>(null);
@@ -219,6 +225,7 @@ export default function TorrentDetailScreen() {
               if (res.ok) {
                 send({ type: 'RESULT_OK', freedBytes: res.freedBytes });
                 send({ type: 'NOTICE_SHOWN' });
+                refresh();
               } else {
                 send({ type: 'RESULT_ERR', code: res.code, message: res.debugMessage });
               }
@@ -248,8 +255,12 @@ export default function TorrentDetailScreen() {
             maglevEngine
               .addTrackers(id, e.urls)
               .then((res) => {
-                if (res.ok) send({ type: 'OK', addedCount: res.added });
-                else send({ type: 'ERR', message: res.debugMessage || "Couldn't add the trackers." });
+                if (res.ok) {
+                  send({ type: 'OK', addedCount: res.added });
+                  refresh();
+                } else {
+                  send({ type: 'ERR', message: res.debugMessage || "Couldn't add the trackers." });
+                }
               })
               .catch(() => send({ type: 'ERR', message: "Couldn't add the trackers. Try again." }));
           } else {
@@ -260,6 +271,7 @@ export default function TorrentDetailScreen() {
                 if (res.ok) {
                   setHiddenTrackers((h) => [...h, url]);
                   send({ type: 'OK' });
+                  refresh();
                 } else {
                   send({ type: 'ERR', message: res.debugMessage || "Couldn't remove the tracker." });
                 }
@@ -295,7 +307,10 @@ export default function TorrentDetailScreen() {
           }
           maglevEngine
             .resolveFiles(id, e.action, e.indices, e.dir)
-            .then((res) => send(res.ok ? { type: 'RESULT_OK' } : { type: 'RESULT_ERR', code: res.code, message: res.debugMessage }))
+            .then((res) => {
+              send(res.ok ? { type: 'RESULT_OK' } : { type: 'RESULT_ERR', code: res.code, message: res.debugMessage });
+              if (res.ok) refresh();
+            })
             .catch(() => send({ type: 'RESULT_ERR', code: 'UNKNOWN', message: '' }));
           break;
       }
@@ -365,11 +380,17 @@ export default function TorrentDetailScreen() {
 
   // Tick once a second while the "Find more peers" cool-down is showing (in the menu, or on "Ask trackers again").
   useEffect(() => {
-    if (retryUntil <= Date.now()) return;
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    if (!retryUntil || !focused || !appActive) return undefined;
+    const current = Date.now();
+    setNow((prev) => (prev < retryUntil ? current : prev));
+    if (retryUntil <= current) return undefined;
+    const t = setInterval(() => {
+      const ts = Date.now();
+      setNow(ts);
+      if (ts >= retryUntil) clearInterval(t);
+    }, 1000);
     return () => clearInterval(t);
-  }, [retryUntil]);
+  }, [retryUntil, focused, appActive]);
   const retryInSecs = Math.max(0, Math.ceil((retryUntil - now) / 1000));
 
   // Drop optimistic priorities once the engine reports the same value.
@@ -571,7 +592,9 @@ export default function TorrentDetailScreen() {
       setSelection(null);
       setPending((p) => ({ ...p, ...Object.fromEntries(indices.map((i) => [i, priority])) }));
       const res = await maglevEngine.setFilePriorities(id, next);
-      if (!res.ok) {
+      if (res.ok) {
+        refresh();
+      } else {
         setPending((p) => {
           const rest = { ...p };
           for (const i of indices) delete rest[i];
@@ -580,7 +603,7 @@ export default function TorrentDetailScreen() {
         showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.priorityFailed });
       }
     },
-    [files, id, prioTarget, showNotice],
+    [files, id, prioTarget, refresh, showNotice],
   );
 
   // Asks before deleting. Removing every included file is fine: the torrent stays with all files skipped.
@@ -621,13 +644,14 @@ export default function TorrentDetailScreen() {
     if (res.ok) {
       setRetryUntil(Date.now() + 60_000);
       showNotice({ tone: 'info', text: notices.detail.lookingForPeers });
+      refresh();
     } else if (res.retryAfterSecs) {
       setRetryUntil(Date.now() + res.retryAfterSecs * 1000);
       showNotice({ tone: 'info', text: notices.detail.retryIn(res.retryAfterSecs) });
     } else {
       showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.peersFailed });
     }
-  }, [id, showNotice]);
+  }, [id, refresh, showNotice]);
 
   const handleCopyMagnet = useCallback(async () => {
     setMoreOpen(false);
@@ -673,12 +697,14 @@ export default function TorrentDetailScreen() {
       const own = on === stopGlobalRef.current ? null : on;
       setStopPending(own);
       const res = await maglevEngine.setTorrentStopWhenDone(id, own);
-      if (!res.ok) {
+      if (res.ok) {
+        refresh();
+      } else {
         setStopPending(undefined);
         showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stopWhenDoneFailed });
       }
     },
-    [id, showNotice],
+    [id, refresh, showNotice],
   );
 
   const handleLimits = useCallback(
@@ -686,12 +712,14 @@ export default function TorrentDetailScreen() {
       if (!id) return;
       setLimitPending(next);
       const res = await maglevEngine.setTorrentLimits(id, next);
-      if (!res.ok) {
+      if (res.ok) {
+        refresh();
+      } else {
         setLimitPending(null);
         showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.limitFailed });
       }
     },
-    [id, showNotice],
+    [id, refresh, showNotice],
   );
 
   const startMove = useCallback(
@@ -704,6 +732,7 @@ export default function TorrentDetailScreen() {
         if (res.ok) {
           setMoveOpen(false);
           showNotice({ tone: 'info', text: notices.detail.moving });
+          refresh();
         } else {
           setMoveError(moveFailure(res.code, res.debugMessage));
           haptic('fail');
@@ -712,7 +741,7 @@ export default function TorrentDetailScreen() {
         setMoveBusy(false);
       }
     },
-    [id, showNotice],
+    [id, refresh, showNotice],
   );
 
   const handlePickMove = useCallback(async () => {
@@ -731,8 +760,9 @@ export default function TorrentDetailScreen() {
     setFixOpen(false);
     if (!id) return;
     const res = await maglevEngine.recheck(id);
+    if (res.ok) refresh();
     showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.debugMessage });
-  }, [id, showNotice]);
+  }, [id, refresh, showNotice]);
 
   // Free up space opens the list of finished downloads, largest first.
   const handleFreeSpace = useCallback(async () => {
@@ -748,8 +778,11 @@ export default function TorrentDetailScreen() {
     const res = await playFile(id, playTarget, snap, () => resumeTorrent(id));
     setPlayBusy(false);
     if (!res.ok) showNotice({ tone: 'danger', text: res.message || playCopy.failed });
-    else if (res.resumed) showNotice({ tone: 'info', text: playCopy.resumedToPlay });
-  }, [snap, playTarget, id, resumeTorrent, showNotice]);
+    else if (res.resumed) {
+      showNotice({ tone: 'info', text: playCopy.resumedToPlay });
+      refresh();
+    }
+  }, [snap, playTarget, id, refresh, resumeTorrent, showNotice]);
 
   const handleDelete = useCallback(
     async (withFiles: boolean) => {
@@ -779,7 +812,8 @@ export default function TorrentDetailScreen() {
           resumeTriedAt.current = Date.now();
         });
     if (!ok) showNotice({ tone: 'danger', text: notices.detail.stateFailed });
-  }, [id, pauseTorrent, resumeTorrent, showNotice, btn, btnRunning]);
+    refresh();
+  }, [id, pauseTorrent, refresh, resumeTorrent, showNotice, btn, btnRunning]);
 
   // Runs this torrent once although a rule (Wi-Fi only, battery, charger, schedule) paused it.
   const handleResumeAnyway = useCallback(async () => {
@@ -787,20 +821,25 @@ export default function TorrentDetailScreen() {
     haptic('tap');
     const res = await maglevEngine.resumeAnyway(id);
     if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stateFailed });
-    else if (res.held) resumeHeldNotice(res.forOthers);
-  }, [id, showNotice, resumeHeldNotice]);
+    else {
+      if (res.held) resumeHeldNotice(res.forOthers);
+      refresh();
+    }
+  }, [id, refresh, showNotice, resumeHeldNotice]);
 
   const handleScanFiles = useCallback(async () => {
     const res = await maglevEngine.scanFileHealth();
+    if (res.ok) refresh();
     showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.debugMessage });
-  }, [showNotice]);
+  }, [refresh, showNotice]);
 
   const handleKeepTrying = useCallback(async () => {
     if (!id) return;
     haptic('tap');
     const res = await maglevEngine.setHealth(id, '');
-    if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.common.retryFailed });
-  }, [id, showNotice]);
+    if (res.ok) refresh();
+    else showNotice({ tone: 'danger', text: res.debugMessage || notices.common.retryFailed });
+  }, [id, refresh, showNotice]);
 
   // The stuck magnet is removed and the Add screen reads the .torrent link instead, so the file list can be chosen.
   const handleTryTorrent = useCallback(async () => {
@@ -1043,6 +1082,7 @@ export default function TorrentDetailScreen() {
         res = await maglevEngine.takeOverFiles(id, picked.uri);
       }
       if (!res.ok) showNotice({ tone: 'danger', text: existingFilesCopy.filesHere.failed });
+      else refresh();
     } catch {
       showNotice({ tone: 'danger', text: existingFilesCopy.filesHere.failed });
     } finally {
@@ -1052,7 +1092,7 @@ export default function TorrentDetailScreen() {
   // Cancel on the checking list: back to Needs your choice, without the question popping up again at once.
   const cancelTakeOver = () => {
     setChoiceOpen(false);
-    if (id) void maglevEngine.cancelTakeOver(id);
+    if (id) void maglevEngine.cancelTakeOver(id).then(() => refresh());
   };
   // The checking page, once the files that were already there are known: one row each, then the ones not here.
   const checkingRows =
@@ -1681,7 +1721,11 @@ export default function TorrentDetailScreen() {
         file={fileSheet}
         torrentState={snap.state}
         pausedBy={snap.pausedBy}
-        onResume={() => resumeTorrent(id)}
+        onResume={async () => {
+          const ok = await resumeTorrent(id);
+          refresh();
+          return ok;
+        }}
         onNotice={(text) => showNotice({ tone: 'info', text })}
         onClose={() => setFileSheet(null)}
         missing={!!fileSheet && missingSet.has(fileSheet.index)}
