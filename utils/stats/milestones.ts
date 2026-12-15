@@ -15,7 +15,7 @@ export const MILESTONE_BYTES = { gb100: 100 * GB, tb1: 1024 * GB } as const;
 export const MILESTONE_COUNTS = { dl1000: 1000, dl5000: 5000 } as const;
 export const NIGHT_TARGET = 50;
 /** First hour (0 to 4, local) counts as "after midnight". */
-const NIGHT_LAST_HOUR = 4;
+export const NIGHT_LAST_HOUR = 4;
 
 export interface MilestoneInput {
   /** Every daily row, any order. */
@@ -31,21 +31,35 @@ export interface MilestoneInput {
 export const isMilestoneKey = (k: string): k is MilestoneKey => (MILESTONE_KEYS as readonly string[]).includes(k);
 
 /** The pixel height of a format like `2160p`, or 0 when it is not a video height. */
-const heightOf = (format: string | null): number => {
+export const heightOf = (format: string | null): number => {
   const m = /^(\d{3,4})p$/.exec(format ?? '');
   return m ? Number(m[1]) : 0;
 };
 
 /** Noon of a local day as unix seconds, so the date reads right in any zone. */
-function dayStamp(day: string, tz?: number): number {
+export function dayStamp(day: string, tz?: number): number {
   const off = typeof tz === 'number' ? tz : -new Date(dayNumber(day) * 86_400_000 + 43_200_000).getTimezoneOffset();
   return dayNumber(day) * 86_400 + 43_200 - off * 60;
 }
 
-/** Running totals: the first day the running sum of `pick` reaches `target`, or null. */
+function sortedDaily(daily: MilestoneInput['daily']): MilestoneInput['daily'] {
+  for (let i = 1; i < daily.length; i++) {
+    if (daily[i].day < daily[i - 1].day) return [...daily].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+  }
+  return daily;
+}
+
+function sortedNums(nums: readonly number[]): readonly number[] {
+  for (let i = 1; i < nums.length; i++) {
+    if (nums[i] < nums[i - 1]) return [...nums].sort((a, b) => a - b);
+  }
+  return nums;
+}
+
+/** Running totals: the first day the running sum of `pick` reaches `target`, or null. Assumes `daily` is sorted by `day`. */
 function reachedOn(daily: MilestoneInput['daily'], pick: (d: MilestoneInput['daily'][number]) => number, target: number): string | null {
   let sum = 0;
-  for (const d of [...daily].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))) {
+  for (const d of daily) {
     sum += pick(d);
     if (sum >= target) return d.day;
   }
@@ -62,9 +76,11 @@ export function checkMilestones(input: MilestoneInput, stamped: ReadonlySet<stri
   const hit = (key: MilestoneKey, at: number | null) => {
     if (at !== null && !stamped.has(key)) out.push({ key, at });
   };
+  const needDaily = !stamped.has('gb100') || !stamped.has('dl1000') || !stamped.has('tb1') || !stamped.has('dl5000');
+  const daily = needDaily ? sortedDaily(input.daily) : [];
   const fromDay = (key: MilestoneKey, pick: (d: MilestoneInput['daily'][number]) => number, target: number) => {
     if (stamped.has(key)) return;
-    const day = reachedOn(input.daily, pick, target);
+    const day = reachedOn(daily, pick, target);
     hit(key, day === null ? null : dayStamp(day, tz));
   };
   fromDay('gb100', (d) => d.downloaded, MILESTONE_BYTES.gb100);
@@ -73,13 +89,19 @@ export function checkMilestones(input: MilestoneInput, stamped: ReadonlySet<stri
   fromDay('dl5000', (d) => d.finished, MILESTONE_COUNTS.dl5000);
 
   if (!stamped.has('first4k')) {
-    const rows = input.rows.filter((r) => heightOf(r.format) >= 2160).map((r) => r.finishedAt);
-    if (rows.length > 0) hit('first4k', Math.min(...rows));
+    let min = Infinity;
+    for (const r of input.rows) {
+      if (heightOf(r.format) >= 2160 && r.finishedAt < min) min = r.finishedAt;
+    }
+    if (min !== Infinity) hit('first4k', min);
     else if (input.parts.some((p) => p.dim === 'format' && heightOf(p.key) >= 2160 && p.count > 0)) hit('first4k', nowSec);
   }
   if (!stamped.has('firstDebrid')) {
-    const rows = input.rows.filter((r) => r.via === 'debrid').map((r) => r.finishedAt);
-    if (rows.length > 0) hit('firstDebrid', Math.min(...rows));
+    let min = Infinity;
+    for (const r of input.rows) {
+      if (r.via === 'debrid' && r.finishedAt < min) min = r.finishedAt;
+    }
+    if (min !== Infinity) hit('firstDebrid', min);
     else if (input.parts.some((p) => p.dim === 'via' && p.key === 'debrid' && p.count > 0)) hit('firstDebrid', nowSec);
   }
   if (!stamped.has('night50')) {
@@ -87,7 +109,7 @@ export function checkMilestones(input: MilestoneInput, stamped: ReadonlySet<stri
     if (base >= NIGHT_TARGET) hit('night50', nowSec);
     else {
       let n = base;
-      for (const at of [...input.finishes].sort((a, b) => a - b)) {
+      for (const at of sortedNums(input.finishes)) {
         if (localParts(at * 1000, tz).hour > NIGHT_LAST_HOUR) continue;
         if (++n >= NIGHT_TARGET) {
           hit('night50', at);
