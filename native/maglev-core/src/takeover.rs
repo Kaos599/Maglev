@@ -337,7 +337,7 @@ pub fn unchanged(stamp: &Stamp, fresh: &File, temp: &Path) -> bool {
 /// Renames `from` to `to` only while nothing is at `to`: the other app may have made the file again, and a plain
 /// rename would replace it. Fails with `AlreadyExists` then.
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "linux")]
     {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
@@ -356,6 +356,54 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
         }
         // Older kernels and some file systems lack the flag: fall through to link and unlink.
     }
+    #[cfg(target_os = "android")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::sync::OnceLock;
+
+        type Renameat2Fn = unsafe extern "C" fn(
+            libc::c_int,
+            *const libc::c_char,
+            libc::c_int,
+            *const libc::c_char,
+            libc::c_uint,
+        ) -> libc::c_int;
+
+        // Android Bionic introduced renameat2 in API 30 (Android 11); on API 26 to 29, seccomp-bpf traps raw
+        // SYS_renameat2 with SIGSYS instead of returning ENOSYS. Resolve the symbol once at runtime and fall
+        // through when it is absent.
+        static RENAMEAT2: OnceLock<Option<Renameat2Fn>> = OnceLock::new();
+        let renameat2 = *RENAMEAT2.get_or_init(|| {
+            // SAFETY: c"renameat2" is a valid NUL-terminated symbol name; RTLD_DEFAULT searches loaded libraries.
+            let sym = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"renameat2".as_ptr()) };
+            if sym.is_null() {
+                None
+            } else {
+                // SAFETY: Bionic exports renameat2(int, const char*, int, const char*, unsigned int) -> int.
+                Some(unsafe { std::mem::transmute::<*mut libc::c_void, Renameat2Fn>(sym) })
+            }
+        });
+
+        if let Some(f) = renameat2 {
+            let (a, b) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
+            const RENAME_NOREPLACE: libc::c_uint = 1;
+            // SAFETY: both paths are valid NUL-terminated strings; the call only reads them.
+            let rc = unsafe { f(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), RENAME_NOREPLACE) };
+            if rc == 0 {
+                return Ok(());
+            }
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                return Err(e);
+            }
+            // Older kernels and some file systems lack the flag: fall through to link and unlink.
+        }
+    }
+    rename_no_replace_fallback(from, to)
+}
+
+fn rename_no_replace_fallback(from: &Path, to: &Path) -> io::Result<()> {
     match std::fs::hard_link(from, to) {
         Ok(()) => std::fs::remove_file(from),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
@@ -720,6 +768,22 @@ mod tests {
         assert_eq!(std::fs::read(d.join("f")).unwrap(), b"theirs");
         std::fs::remove_file(d.join("f")).unwrap();
         rename_no_replace(&d.join("t"), &d.join("f")).unwrap();
+        assert_eq!(std::fs::read(d.join("f")).unwrap(), b"copy");
+        assert!(!d.join("t").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn rename_fallback_never_replaces_a_file_at_the_name() {
+        let d = tmp("rename-fallback");
+        std::fs::write(d.join("t"), b"copy").unwrap();
+        std::fs::write(d.join("f"), b"theirs").unwrap();
+        let err = rename_no_replace_fallback(&d.join("t"), &d.join("f")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(d.join("f")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(d.join("t")).unwrap(), b"copy");
+        std::fs::remove_file(d.join("f")).unwrap();
+        rename_no_replace_fallback(&d.join("t"), &d.join("f")).unwrap();
         assert_eq!(std::fs::read(d.join("f")).unwrap(), b"copy");
         assert!(!d.join("t").exists());
         let _ = std::fs::remove_dir_all(&d);
