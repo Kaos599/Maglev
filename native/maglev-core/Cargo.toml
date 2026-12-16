@@ -35,7 +35,7 @@ libc = "0.2"
 # HLS and DASH downloads. `roxmltree` parses the MPD: read-only, no unsafe, no
 # dependencies, MIT/Apache-2.0. `aes` + `cbc` (RustCrypto, MIT/Apache-2.0) decrypt HLS METHOD=AES-128 segments;
 # `cbc` needs `alloc` for the `*_vec_mut` helpers. Versions are pinned exactly (cipher 0.4 generation).
-roxmltree = "=0.21.2"
+roxmltree = "=0.21.3"
 aes = "=0.8.4"
 cbc = { version = "=0.1.2", features = ["alloc"] }
 # The browser's ad blocker (Brave's adblock-rust, MPL-2.0). `single-thread`, a default feature, makes the engine
@@ -44,7 +44,7 @@ cbc = { version = "=0.1.2", features = ["alloc"] }
 # `css-validation` is off by default and is what parses `:has-text(..)`, `:remove()` and the other procedural
 # operators; without it every such rule is read as plain CSS, which a page ignores.
 # https://docs.rs/crate/adblock/0.13.6/features
-adblock = { version = "=0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
+adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 # One pointer swap for the engine pages read. Already in the graph through librqbit.
 arc-swap = "1"
 # MP3 for "save sound as MP3". Android lists MP3 as decode-only, so the encoder is LAME (LGPL-2.0-or-later), compiled
