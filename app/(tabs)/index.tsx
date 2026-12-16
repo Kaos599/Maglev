@@ -1,3 +1,4 @@
+import '../../utils/startupProbe';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, Linking, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
@@ -63,8 +64,9 @@ import { empty, messageBarCopy, notices, playCopy, transfersMenuCopy } from '../
 import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy';
 import { dismissClip, isDismissedClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
-import { perfFirst } from '../../utils/perfMarks';
+import { perfFirst, perfMark } from '../../utils/perfMarks';
 
+perfMark('app/(tabs)/index module body start');
 const Separator = () => <View style={{ height: CARD_GAP }} />;
 const keyOfItem = (item: TransferItem<TransferTelemetry>) => item.key;
 const typeOfItem = (item: TransferItem<TransferTelemetry>) => item.kind;

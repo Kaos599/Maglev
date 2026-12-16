@@ -30,6 +30,7 @@ import { SettingsFocusProvider } from '../../components/settings/settingsFocus';
 import { SETTINGS_INDEX } from '../../utils/settingsIndex';
 import { StopMaglevDialog, StopMaglevRow } from '../../components/settings/StopMaglev';
 import { SettingsSearchField, SettingsSearchResults } from '../../components/settings/SettingsSearch';
+import { perfFirst } from '../../utils/perfMarks';
 
 const ACCENT_LABEL = {
   lime: 'Lime',
@@ -171,6 +172,7 @@ function NeedsAttention() {
 const APP_VERSION = Constants.expoConfig?.version ?? '';
 
 export default function SettingsIndex() {
+  perfFirst('SettingsIndex first render (tab)');
   const { settings } = useSettings();
   const { permissionStatus } = useEngine();
   const [searchPrefs] = useSearchPrefs();

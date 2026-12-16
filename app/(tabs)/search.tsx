@@ -50,6 +50,7 @@ import { useAddedTray } from '../../components/search/AddedTray';
 import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleEntry';
 import { bannerPlan, buildAsk } from '../../utils/addedTray';
 import { isVideoResult } from '../../utils/mediaKind';
+import { perfFirst } from '../../utils/perfMarks';
 
 const DEBOUNCE_MS = 400;
 const MIN_QUERY = 2;
@@ -78,6 +79,7 @@ type ListItem = MergedResult | FixHintItem;
 const FIX_AFTER = 3;
 
 export default function SearchScreen() {
+  perfFirst('SearchScreen first render (tab)');
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();

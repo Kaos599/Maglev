@@ -32,6 +32,7 @@ import { banners, empty } from '../../constants/copy';
 import { RefreshTrain, renderRefreshScroll } from '../../components/transfers/RefreshTrain';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
+import { perfFirst } from '../../utils/perfMarks';
 
 interface FeedState {
   status: 'loading' | 'ok' | 'error';
@@ -44,6 +45,7 @@ const ALL = 'all';
 const REFRESH_MIN_MS = 2 * 60 * 1000;
 
 export default function FeedsScreen() {
+  perfFirst('FeedsScreen first render (tab)');
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();

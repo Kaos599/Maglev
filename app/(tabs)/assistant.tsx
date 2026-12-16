@@ -10,6 +10,7 @@ import type { ToolRunner } from '../../utils/assistant/runtime';
 import { createAppToolRunner } from '../../utils/assistantApp/appToolRunner';
 import { useAssistantChat } from '../../utils/assistantApp/useAssistantChat';
 import { assistantPrefs, useAssistantPrefs } from '../../utils/prefs/assistantApp';
+import { perfFirst } from '../../utils/perfMarks';
 
 /** The usage notice: shown until accepted (Settings > Assistant can show it again). */
 const NOTICE: { icon: PixelIconName; title: string; body: string }[] = [
@@ -45,6 +46,7 @@ let runner: ToolRunner | null = null;
 const appRunner = () => (runner ??= createAppToolRunner());
 
 export default function AssistantTab() {
+  perfFirst('AssistantTab first render (tab)');
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
