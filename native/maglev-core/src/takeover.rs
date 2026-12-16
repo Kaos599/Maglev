@@ -343,16 +343,40 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
         use std::os::unix::ffi::OsStrExt;
         let (a, b) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
         const RENAME_NOREPLACE: libc::c_uint = 1;
-        // SAFETY: both paths are valid NUL-terminated strings; the call only reads them.
-        let rc = unsafe {
-            libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), RENAME_NOREPLACE)
+        // On Android the raw syscall is never made: the seccomp filter of Android 8 to 10 kills the process on
+        // `renameat2` instead of answering ENOSYS. libc only exports the wrapper where the filter lets it through,
+        // so a missing symbol (None) sends us to the link-and-unlink path below.
+        #[cfg(target_os = "android")]
+        let rc: Option<libc::c_int> = {
+            static RENAMEAT2: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+            let sym = *RENAMEAT2.get_or_init(|| {
+                // SAFETY: the name is a valid NUL-terminated string; dlsym only reads it.
+                unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"renameat2".as_ptr()) as usize }
+            });
+            if sym == 0 {
+                None
+            } else {
+                type Renameat2 = unsafe extern "C" fn(libc::c_int, *const libc::c_char, libc::c_int, *const libc::c_char, libc::c_uint) -> libc::c_int;
+                // SAFETY: the symbol is bionic's `renameat2`, which has exactly this signature; both paths are
+                // valid NUL-terminated strings that the call only reads.
+                let f: Renameat2 = unsafe { std::mem::transmute::<usize, Renameat2>(sym) };
+                Some(unsafe { f(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), RENAME_NOREPLACE) })
+            }
         };
-        if rc == 0 {
-            return Ok(());
-        }
-        let e = io::Error::last_os_error();
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            return Err(e);
+        #[cfg(not(target_os = "android"))]
+        // SAFETY: both paths are valid NUL-terminated strings; the call only reads them.
+        let rc = Some(unsafe {
+            libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), RENAME_NOREPLACE) as libc::c_int
+        });
+        // errno belongs to this call only when the call was made: without it, an older EEXIST would read as a taken name.
+        if let Some(rc) = rc {
+            if rc == 0 {
+                return Ok(());
+            }
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                return Err(e);
+            }
         }
         // Older kernels and some file systems lack the flag: fall through to link and unlink.
     }
