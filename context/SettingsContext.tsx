@@ -11,6 +11,7 @@ import {
 import { setHapticsEnabled } from '../constants/haptics';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
 import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
+import { perfFirst } from '../utils/perfMarks';
 
 interface SettingsContextType {
   settings: MaglevSettings;
@@ -25,6 +26,7 @@ interface SettingsContextType {
 const SettingsContext = createContext<SettingsContextType | null>(null);
 
 export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  perfFirst('SettingsProvider first render');
   const [settings, setSettings] = useState<MaglevSettings>(() => {
     const initial = settingsStore.getSettings();
     // Child effects run before this provider's effect, so set the flag now: an early buzz must obey a saved "off".

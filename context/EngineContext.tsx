@@ -49,9 +49,11 @@ import { noteRemoved, recordSnapshot } from '../utils/stats';
 import { getCatchCopiedLinks } from '../utils/prefs/clipboard';
 import { smoothDownloadsSpeed } from '../utils/downloadCopy';
 import { UNDO_BASE_MS, undoWindowMs } from '../utils/undoWindow';
+import { perfFirst, perfMark } from '../utils/perfMarks';
 
 /** Bundle-load time, the zero point for the cold-start log (UI spec S10.3). */
 const JS_LOADED_AT = Date.now();
+perfMark('EngineContext module evaluated');
 const NO_JOBS: readonly DebridJob[] = [];
 
 /** A torrent row as every screen sees it: smoothed speeds, optimistic state, cached marker. */
@@ -439,6 +441,7 @@ function engineError(code: string, message: string, id?: string, engineStopped?:
 }
 
 export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  perfFirst('EngineProvider first render');
   // The saved list is read once, on the first render, so the first frame can show it.
   const boot = useRef<{ cached: TransferAggregate | null } | null>(null);
   if (boot.current === null) {
@@ -900,14 +903,14 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // Hermes performance.now() counts from device boot, so measure from bundle load instead.
     console.log('[Maglev] boot', Date.now() - JS_LOADED_AT);
     // Device perf marker: read against the logcat timestamp of ActivityTaskManager's START line.
-    console.log('[maglev-perf] list-ready');
+    perfMark('list-ready');
   }, [telemetry.torrents.length]);
 
   const engineReadyLogged = useRef(false);
   useEffect(() => {
     if (engineReadyLogged.current || engineStatus.kind !== 'ready') return;
     engineReadyLogged.current = true;
-    console.log('[maglev-perf] engine-ready');
+    perfMark('engine-ready');
   }, [engineStatus.kind]);
 
   const nameOf = useCallback((id: string) => liveRef.current.torrents.find((t) => t.id === id)?.name ?? 'torrent', []);

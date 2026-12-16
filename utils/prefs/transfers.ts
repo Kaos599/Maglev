@@ -5,6 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
+import { perfSync } from '../perfMarks.ts';
 
 export type SortKey = 'name' | 'progress' | 'downSpeed' | 'upSpeed' | 'eta' | 'size' | 'added' | 'recent' | 'ratio';
 export type SortDir = 'asc' | 'desc';
@@ -29,10 +30,10 @@ let kv: SyncKv | null | undefined;
 function getKv(): SyncKv | null {
   if (kv !== undefined) return kv;
   try {
-    const mod = require('expo-sqlite/kv-store');
+    const mod = perfSync('require expo-sqlite/kv-store', () => require('expo-sqlite/kv-store'));
     const candidate = mod?.default ?? mod?.Storage ?? mod;
     if (candidate && typeof candidate.getItemSync === 'function' && typeof candidate.setItemSync === 'function') {
-      candidate.getItemSync('__probe__');
+      perfSync('kv probe', () => candidate.getItemSync('__probe__'));
       kv = candidate as SyncKv;
       return kv;
     }
@@ -47,7 +48,7 @@ export function loadTransferSort(): TransferSort {
   let raw: string | null = memory;
   try {
     const store = getKv();
-    if (store) raw = store.getItemSync(STORAGE_KEY);
+    if (store) raw = perfSync(`kv ${STORAGE_KEY}`, () => store.getItemSync(STORAGE_KEY));
   } catch {
     raw = memory;
   }

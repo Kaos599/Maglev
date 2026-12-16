@@ -20,6 +20,7 @@ import {
   touch,
   type,
 } from '../constants/theme';
+import { perfFirst } from '../utils/perfMarks';
 
 export interface Theme {
   colors: ThemeColors;
@@ -46,6 +47,7 @@ interface ExtendedAppearance {
 const ThemeContext = createContext<Theme | null>(null);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  perfFirst('ThemeProvider first render');
   const { settings } = useSettings();
   const system = useColorScheme();
   const appearance = settings.appearance as typeof settings.appearance & ExtendedAppearance;

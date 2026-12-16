@@ -4,6 +4,8 @@
  * mechanism a search result uses). A card whose feature is only on the video-sites branch carries `needs`.
  */
 import type { PixelIconName } from '../components/PixelIcon';
+import { perfModStart, perfModEnd } from '../utils/perfMarks.ts';
+perfModStart('constants/tipsCopy');
 
 export type TipTopicId = 'yours' | 'links' | 'browser' | 'finding' | 'subtitles' | 'downloads' | 'data' | 'phone';
 
@@ -163,3 +165,5 @@ export const TIPS: readonly Tip[] = [
   { id: 'updates', topic: 'phone', icon: 'download', title: 'Updates inside Maglev', body: 'Maglev can check for updates by itself and offers one only when its signed update information checks out. You can also check any time.', where: 'Settings › Updates › Check automatically', action: { label: 'Open Updates', route: '/settings/updates', focus: 'updates-auto-check' } },
   { id: 'support', topic: 'phone', icon: 'heart', title: 'Support Maglev', body: 'One row lists the ways to support the app. Maglev is free and has no ads.', where: 'Settings › About › Support Maglev', action: { label: 'Open About', route: '/settings/about', focus: 'about-support-maglev' } },
 ];
+
+perfModEnd('constants/tipsCopy');

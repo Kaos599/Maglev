@@ -24,6 +24,8 @@ import {
   DEFAULT_ANIME_EPISODE_RUNTIME_MIN, DEFAULT_EPISODE_RUNTIME_MIN, DEFAULT_FILM_RUNTIME_MIN, SMALL_FRACTION, TOO_SMALL_FRACTION, sizeBand,
 } from './sizeBands.ts';
 import type { BandCodec } from './sizeBands.ts';
+import { perfModStart, perfModEnd } from '../perfMarks.ts';
+perfModStart('utils/assistant/scoring');
 
 const GB = 1024 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -913,3 +915,5 @@ export function scoreResults(results: readonly MergedResult[], ctx: ScoreContext
   const notes = sorted.some((s) => s.ranked.result.seeders !== undefined) ? [SEEDER_NOTE] : [];
   return { ranked: sorted.map((s) => s.ranked), shortlist, excluded, notes };
 }
+
+perfModEnd('utils/assistant/scoring');

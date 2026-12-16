@@ -1,5 +1,6 @@
 // Watch list persistence with an injected storage, so it runs in Node tests. The app binds expo-sqlite in store.ts.
 import { addWatch, normalizeWatches, type AddResult, type Watch, type WatchInput } from './logic.ts';
+import { perfSync } from '../perfMarks.ts';
 
 const WATCH_KEY = 'maglev.watch.v1';
 
@@ -19,7 +20,7 @@ export interface WatchStore {
 export function createWatchStore(storage: SyncStorage, key = WATCH_KEY): WatchStore {
   const read = (): Watch[] => {
     try {
-      const raw = storage.getItemSync(key);
+      const raw = perfSync(`kv ${key}`, () => storage.getItemSync(key));
       return raw ? normalizeWatches(JSON.parse(raw)) : [];
     } catch {
       return [];

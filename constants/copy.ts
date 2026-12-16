@@ -1,4 +1,6 @@
 import { sizeLabel } from './format.ts';
+import { perfModStart, perfModEnd } from '../utils/perfMarks.ts';
+perfModStart('constants/copy');
 
 /**
  * One voice for notices, banners and empty states. Every string a notice, banner or empty state
@@ -2598,3 +2600,5 @@ export const folderViewCopy = {
   doneFilesOf: (k: number, n: number, skipped: number) => `${k} of ${n} files${skipped > 0 ? ` · ${skipped} skipped` : ''}`,
   done: 'Done',
 } as const;
+
+perfModEnd('constants/copy');

@@ -1,3 +1,5 @@
+import { perfModStart, perfModEnd } from '../perfMarks.ts';
+perfModStart('utils/assistant/releaseName');
 // Deterministic release-name parser.
 // Pure TypeScript: no React, no engine, no network. Never throws.
 // Every fact is read from the name; anything the name does not say stays unknown.
@@ -809,3 +811,5 @@ export function languageLabel(want: LanguageWant): string {
 function hasOwnKey<T extends object>(obj: T, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
+
+perfModEnd('utils/assistant/releaseName');

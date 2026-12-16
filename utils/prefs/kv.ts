@@ -2,6 +2,7 @@
  * Small synchronous string store over expo-sqlite/kv-store.
  * Falls back to memory when the native module is missing (Node tests, web).
  */
+import { perfSync } from '../perfMarks.ts';
 interface SyncKv {
   getItemSync(key: string): string | null;
   setItemSync(key: string, value: string): void;
@@ -14,10 +15,10 @@ let kv: SyncKv | null | undefined;
 function getKv(): SyncKv | null {
   if (kv !== undefined) return kv;
   try {
-    const mod = require('expo-sqlite/kv-store');
+    const mod = perfSync('require expo-sqlite/kv-store', () => require('expo-sqlite/kv-store'));
     const candidate = mod?.default ?? mod?.Storage ?? mod;
     if (candidate && typeof candidate.getItemSync === 'function' && typeof candidate.setItemSync === 'function') {
-      candidate.getItemSync('__probe__');
+      perfSync('kv probe', () => candidate.getItemSync('__probe__'));
       kv = candidate as SyncKv;
       return kv;
     }
@@ -31,7 +32,7 @@ function getKv(): SyncKv | null {
 export function kvGet(key: string): string | null {
   try {
     const store = getKv();
-    if (store) return store.getItemSync(key);
+    if (store) return perfSync(`kv ${key}`, () => store.getItemSync(key));
   } catch {
     // use the memory copy
   }

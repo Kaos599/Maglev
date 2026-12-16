@@ -12,6 +12,7 @@ import {
   type MaglevSettings,
 } from './MaglevSettings.types.ts';
 import { sanitizeSortByType } from './sortFolders.ts';
+import { perfSync } from '../../../utils/perfMarks.ts';
 
 /** Minimal sync key-value surface shared by expo-sqlite/kv-store and the in-memory fallback. */
 interface SyncKv {
@@ -37,10 +38,10 @@ const inMemoryKv: SyncKv = {
 function loadKv(): SyncKv {
   try {
     if (typeof require === 'function') {
-      const mod = require('expo-sqlite/kv-store');
+      const mod = perfSync('require expo-sqlite/kv-store', () => require('expo-sqlite/kv-store'));
       const kv = mod?.default ?? mod?.Storage ?? mod;
       if (kv && typeof kv.getItemSync === 'function' && typeof kv.setItemSync === 'function') {
-        kv.getItemSync('__probe__'); // throws if the native side is missing
+        perfSync('kv probe', () => kv.getItemSync('__probe__')); // throws if the native side is missing
         return kv as SyncKv;
       }
     }
@@ -314,7 +315,7 @@ export class MaglevSettingsStore {
 
   private load(): MaglevSettings {
     try {
-      const raw = this.kv.getItemSync(this.storageKey);
+      const raw = perfSync(`kv ${this.storageKey}`, () => this.kv.getItemSync(this.storageKey));
       if (raw) return migrateSettings(JSON.parse(raw), this.listenPort);
     } catch {
       // corrupt payload: start from defaults

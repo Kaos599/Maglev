@@ -23,6 +23,10 @@ import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
 import { watchRollup } from '../utils/stats';
 import { UiTraceHost } from '../components/debug/UiTraceHost';
 import { DebugActionHost } from '../components/debug/DebugActionHost';
+import { perfFirst, perfMark } from '../utils/perfMarks';
+
+// Everything _layout imports has been evaluated by this point.
+perfMark('app/_layout module evaluated');
 
 // Record uncaught JS errors on this phone, then let React Native handle them as before.
 installGlobalHandler();
@@ -64,6 +68,7 @@ function VideoSiteRefresher() {
 }
 
 function AppNavigation() {
+  perfFirst('AppNavigation first render');
   const { colors, dark } = useTheme();
   const screenOptions = useMemo(
     () => ({
@@ -98,7 +103,10 @@ function AppNavigation() {
   }, [starting]);
 
   useEffect(() => {
-    if (resolved) SplashScreen.hideAsync().catch(() => {});
+    if (resolved) {
+      perfMark('splash hide requested');
+      SplashScreen.hideAsync().catch(() => {});
+    }
   }, [resolved]);
 
   // H4 cold start: open history, then wipe or prune. Never blocks render; the History screen waits on it itself.
@@ -251,6 +259,7 @@ function AppNavigation() {
 }
 
 export default function RootLayout() {
+  perfFirst('RootLayout first render');
   // Fonts are embedded at build time (expo-font config plugin in app.json), so there is nothing to wait for here.
   // AppNavigation hides the native splash once the engine resolves.
   return (

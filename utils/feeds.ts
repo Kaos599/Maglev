@@ -1,5 +1,6 @@
 import Storage from 'expo-sqlite/kv-store';
 import { countNewFromStored, setFeedsNewCount } from './feedsBadge';
+import { perfSync } from './perfMarks.ts';
 
 export { badgeLabel, countNewFromStored, getFeedsNewCount, setFeedsNewCount, useFeedsNewCount } from './feedsBadge';
 
@@ -32,7 +33,7 @@ let memSeen: Record<string, string[]> | null = null;
 
 export function loadFeeds(): Feed[] {
   try {
-    const raw = Storage.getItemSync(FEEDS_KEY);
+    const raw = perfSync(`kv ${FEEDS_KEY}`, () => Storage.getItemSync(FEEDS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -57,7 +58,7 @@ export function saveFeeds(feeds: Feed[]): void {
 /** Ids of items the user has already seen, per feed id. */
 export function loadSeen(): Record<string, string[]> {
   try {
-    const raw = Storage.getItemSync(SEEN_KEY);
+    const raw = perfSync(`kv ${SEEN_KEY}`, () => Storage.getItemSync(SEEN_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') return parsed as Record<string, string[]>;
@@ -85,7 +86,7 @@ let memIds: Record<string, string[]> | null = null;
 /** Item ids last fetched for each feed. Lets the tab badge count new items before the network is touched. */
 export function loadFeedItemIds(): Record<string, string[]> {
   try {
-    const raw = Storage.getItemSync(IDS_KEY);
+    const raw = perfSync(`kv ${IDS_KEY}`, () => Storage.getItemSync(IDS_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') return parsed as Record<string, string[]>;

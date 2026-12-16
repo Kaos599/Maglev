@@ -3,6 +3,7 @@ import Storage from 'expo-sqlite/kv-store';
 import { maglevEngine } from 'maglev-engine';
 import type { FeedAutomationConfig, FeedRule } from 'maglev-engine';
 import { loadFeeds } from '../feeds';
+import { perfSync } from '../perfMarks.ts';
 
 /** Mirrors the feed automation config that Kotlin runs while the app is closed. */
 const KEY = 'maglev.feeds.automation.v1';
@@ -48,7 +49,7 @@ export function getFeedAutomation(): FeedAutomationPrefs {
   if (cache) return cache;
   let parsed: unknown = null;
   try {
-    const raw = Storage.getItemSync(KEY);
+    const raw = perfSync(`kv ${KEY}`, () => Storage.getItemSync(KEY));
     if (raw) parsed = JSON.parse(raw);
   } catch {
     // Storage unavailable: defaults for this session.

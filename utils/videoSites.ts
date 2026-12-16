@@ -6,6 +6,8 @@ import type { AudioCodec, AudioSource } from './audioLadder.ts';
 import type { VideoTags } from '../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
 import { snapchatCopy } from '../constants/copy.ts';
+import { perfModStart, perfModEnd } from './perfMarks.ts';
+perfModStart('utils/videoSites');
 
 /**
  * Hosts whose links can be video pages, not files. A subdomain counts (m.youtube.com, www.instagram.com). The list is
@@ -1693,3 +1695,5 @@ export function shareActionCaption(action: 'card' | 'download', askForVideo: boo
   if (!notificationsOn) return videoSitesCopy.shareAction.captionNoNotifications;
   return askForVideo ? videoSitesCopy.shareAction.captionAsk : videoSitesCopy.shareAction.captionDownload;
 }
+
+perfModEnd('utils/videoSites');

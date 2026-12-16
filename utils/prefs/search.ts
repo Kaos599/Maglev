@@ -5,6 +5,7 @@ import type { Category } from '../search/types';
 import { PROVIDERS } from '../search/aggregate.ts';
 import { clearAllClearances, hydrateClearances, listClearances, onClearancesChange } from '../search/clearance.ts';
 import type { Clearance } from '../search/clearance.ts';
+import { perfSync } from '../perfMarks.ts';
 
 /** One user-added Torznab source. */
 export interface TorznabConfig {
@@ -191,7 +192,7 @@ export function normalizeSearchPrefs(raw: unknown, legacyRecents: string[]): Sea
 
 function readLegacyRecents(): string[] {
   try {
-    const raw = Storage.getItemSync(LEGACY_RECENTS_KEY);
+    const raw = perfSync(`kv ${LEGACY_RECENTS_KEY}`, () => Storage.getItemSync(LEGACY_RECENTS_KEY));
     if (raw) return strings(JSON.parse(raw)).slice(0, MAX_RECENTS);
   } catch {
     // Legacy store unreadable: start with no recents.
@@ -207,7 +208,7 @@ function load(): SearchPrefs {
   let parsed: unknown = null;
   let found = false;
   try {
-    const raw = Storage.getItemSync(KEY);
+    const raw = perfSync(`kv ${KEY}`, () => Storage.getItemSync(KEY));
     if (raw) {
       parsed = JSON.parse(raw);
       found = true;

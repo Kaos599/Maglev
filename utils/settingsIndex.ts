@@ -1,3 +1,5 @@
+import { perfModStart, perfModEnd } from './perfMarks.ts';
+perfModStart('utils/settingsIndex');
 /**
  * Searchable index of the settings rows and controls on every page in app/settings.
  * Used by the search box on the Settings tab. Titles are the visible labels.
@@ -3611,3 +3613,5 @@ export function searchSettings(
   );
   return scored.slice(0, MAX_RESULTS).map((s) => s.entry);
 }
+
+perfModEnd('utils/settingsIndex');

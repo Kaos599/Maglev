@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import Storage from 'expo-sqlite/kv-store';
 import { maglevEngine } from 'maglev-engine';
 import type { ScheduleConfig, ScheduleRule } from 'maglev-engine';
+import { perfSync } from '../perfMarks.ts';
 
 /** Mirrors the config Kotlin evaluates. Days are 0 = Monday through 6 = Sunday. */
 const KEY = 'maglev.schedule.v1';
@@ -57,7 +58,7 @@ function getSchedule(): ScheduleConfig {
   if (cache) return cache;
   let parsed: unknown = null;
   try {
-    const raw = Storage.getItemSync(KEY);
+    const raw = perfSync(`kv ${KEY}`, () => Storage.getItemSync(KEY));
     if (raw) parsed = JSON.parse(raw);
   } catch {
     // Storage unavailable: defaults for this session.

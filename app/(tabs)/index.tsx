@@ -63,6 +63,7 @@ import { empty, messageBarCopy, notices, playCopy, transfersMenuCopy } from '../
 import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy';
 import { dismissClip, isDismissedClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
+import { perfFirst } from '../../utils/perfMarks';
 
 const Separator = () => <View style={{ height: CARD_GAP }} />;
 const keyOfItem = (item: TransferItem<TransferTelemetry>) => item.key;
@@ -145,6 +146,7 @@ async function openStorageSettings() {
 }
 
 export default function TransfersScreen() {
+  perfFirst('Transfers first render');
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
@@ -221,6 +223,7 @@ export default function TransfersScreen() {
   const [clearOpen, setClearOpen] = useState(false);
 
   const all = telemetry.torrents;
+  if (all.length > 0) perfFirst('Transfers first render with list');
   const hasDownloading = all.some((t) => t.state === 'DOWNLOADING') || downloads.some((d) => d.state === 'downloading');
   const cruising = focused && hasDownloading;
   // Link downloads obey the same filters and name filter as torrents, and share one sorted list with them.

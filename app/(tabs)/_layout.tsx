@@ -17,6 +17,9 @@ import { ThemeColors, fontFamily, motion, spacing, type, withAlpha } from '../..
 import { badgeLabel, useFeedsNewCount } from '../../utils/feeds';
 import { startFeedsBadge } from '../../utils/feedsBadgeStart';
 import { useUnseenReply } from '../../utils/assistantApp/unseenReply';
+import { perfFirst, perfMark } from '../../utils/perfMarks';
+
+perfMark('app/(tabs)/_layout module evaluated');
 
 const PILL_W = 56;
 const PILL_H = 28;
@@ -134,6 +137,7 @@ function TabButton({
 }
 
 export default function TabLayout() {
+  perfFirst('Tabs layout first render');
   const tabBarStyle = useTabBarStyle();
 
   const assistant = useAssistantPrefs();
