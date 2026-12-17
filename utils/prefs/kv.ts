@@ -5,6 +5,7 @@
 interface SyncKv {
   getItemSync(key: string): string | null;
   setItemSync(key: string, value: string): void;
+  setItem?(key: string, value: string): Promise<void>;
   removeItemSync?(key: string): boolean | void;
 }
 
@@ -51,6 +52,21 @@ export function kvSet(key: string, value: string): void {
   memory.set(key, value);
   try {
     getKv()?.setItemSync(key, value);
+  } catch {
+    // memory copy already holds it
+  }
+}
+
+export async function kvSetAsync(key: string, value: string): Promise<void> {
+  memory.set(key, value);
+  try {
+    const store = getKv();
+    if (!store) return;
+    if (typeof store.setItem === 'function') {
+      await store.setItem(key, value);
+    } else {
+      store.setItemSync(key, value);
+    }
   } catch {
     // memory copy already holds it
   }

@@ -43,6 +43,15 @@ const ALL = 'all';
 /** Opening the tab refreshes the feeds, but never more than once in this long. */
 const REFRESH_MIN_MS = 2 * 60 * 1000;
 
+function sameFeeds(a: readonly Feed[], b: readonly Feed[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].name !== b[i].name || a[i].url !== b[i].url) return false;
+  }
+  return true;
+}
+
 export default function FeedsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -118,7 +127,7 @@ export default function FeedsScreen() {
   useFocusEffect(
     useCallback(() => {
       const latest = loadFeeds();
-      setFeeds((prev) => (JSON.stringify(prev) === JSON.stringify(latest) ? prev : latest));
+      setFeeds((prev) => (sameFeeds(prev, latest) ? prev : latest));
       const fresh = latest.filter((f) => !statesRef.current[f.id]);
       if (fresh.length > 0) void refreshAll(fresh);
       // Come back after a while: check the feeds that were not just loaded.

@@ -4,7 +4,7 @@
  * Only facts the engine reported are stored; speeds and peers are never cached.
  */
 import type { TorrentState, TorrentTelemetry, PausedBy } from 'maglev-engine';
-import { kvGet, kvSet } from './prefs/kv';
+import { kvGet, kvSet, kvSetAsync } from './prefs/kv';
 
 export interface CachedTorrent {
   id: string;
@@ -22,6 +22,10 @@ export interface CachedTorrent {
 
 const KEY = 'maglev.transfers.cache.v1';
 const STATES: readonly string[] = ['INITIALIZING', 'QUEUED', 'DOWNLOADING', 'SEEDING', 'PAUSED', 'CHECKING', 'ERROR', 'COMPLETED', 'MOVING'];
+
+let lastSaved: CachedTorrent[] | null = null;
+let writeSeq = 0;
+let asyncPending = false;
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
 
@@ -41,34 +45,52 @@ function toCached(t: TorrentTelemetry): CachedTorrent {
   };
 }
 
-function parseCache(raw: string | null): CachedTorrent[] {
-  if (!raw) return [];
-  try {
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return [];
-    const out: CachedTorrent[] = [];
-    const seen = new Set<string>();
-    for (const e of arr) {
-      if (!e || typeof e.id !== 'string' || !e.id || seen.has(e.id) || typeof e.name !== 'string' || !STATES.includes(e.state)) continue;
-      seen.add(e.id);
-      out.push({
-        id: e.id,
-        name: e.name,
-        state: e.state,
-        pausedBy: typeof e.pausedBy === 'string' ? e.pausedBy : null,
-        progressPercent: Math.min(100, num(e.progressPercent)),
-        downloadedBytes: num(e.downloadedBytes),
-        uploadedBytes: num(e.uploadedBytes),
-        totalSizeBytes: num(e.totalSizeBytes),
-        ratio: num(e.ratio),
-        finished: e.finished === true,
-        addedAt: typeof e.addedAt === 'number' ? e.addedAt : null,
-      });
+function sameCachedList(prev: readonly CachedTorrent[], next: readonly TorrentTelemetry[]): boolean {
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.id !== b.id ||
+      a.name !== b.name ||
+      a.state !== b.state ||
+      a.pausedBy !== (b.pausedBy ?? null) ||
+      a.progressPercent !== b.progressPercent ||
+      a.downloadedBytes !== b.downloadedBytes ||
+      a.uploadedBytes !== b.uploadedBytes ||
+      a.totalSizeBytes !== b.totalSizeBytes ||
+      a.ratio !== b.ratio ||
+      a.finished !== (b.finished === true) ||
+      a.addedAt !== (b.addedAt ?? null)
+    ) {
+      return false;
     }
-    return out;
-  } catch {
-    return [];
   }
+  return true;
+}
+
+function sanitizeCache(arr: unknown[]): CachedTorrent[] {
+  const out: CachedTorrent[] = [];
+  const seen = new Set<string>();
+  for (const raw of arr) {
+    const e = raw as Record<string, unknown> | null | undefined;
+    if (!e || typeof e.id !== 'string' || !e.id || seen.has(e.id) || typeof e.name !== 'string' || typeof e.state !== 'string' || !STATES.includes(e.state)) continue;
+    seen.add(e.id);
+    out.push({
+      id: e.id,
+      name: e.name,
+      state: e.state as TorrentState,
+      pausedBy: typeof e.pausedBy === 'string' ? (e.pausedBy as PausedBy) : null,
+      progressPercent: Math.min(100, num(e.progressPercent)),
+      downloadedBytes: num(e.downloadedBytes),
+      uploadedBytes: num(e.uploadedBytes),
+      totalSizeBytes: num(e.totalSizeBytes),
+      ratio: num(e.ratio),
+      finished: e.finished === true,
+      addedAt: typeof e.addedAt === 'number' ? e.addedAt : null,
+    });
+  }
+  return out;
 }
 
 /** A cached row as a telemetry row. Rates are zero and the time left is unknown. */
@@ -101,17 +123,37 @@ export function fromCached(c: CachedTorrent): TorrentTelemetry {
 export function readTransferCache(): CachedTorrent[] | null {
   const raw = kvGet(KEY);
   if (raw === null) return null;
+  let parsed: unknown;
   try {
-    if (!Array.isArray(JSON.parse(raw))) return null;
+    parsed = JSON.parse(raw);
   } catch {
     return null;
   }
-  return parseCache(raw);
+  if (!Array.isArray(parsed)) return null;
+  const cached = sanitizeCache(parsed);
+  lastSaved = cached;
+  return cached;
 }
 
-export function saveTransferCache(list: readonly TorrentTelemetry[]): void {
+export function saveTransferCache(list: readonly TorrentTelemetry[], options?: { async?: boolean }): void {
+  const isAsync = options?.async === true;
+  if (lastSaved !== null && (isAsync || !asyncPending) && sameCachedList(lastSaved, list)) return;
   try {
-    kvSet(KEY, JSON.stringify(list.map(toCached)));
+    const next = list.map(toCached);
+    const payload = JSON.stringify(next);
+    if (isAsync) {
+      lastSaved = next;
+      const seq = ++writeSeq;
+      asyncPending = true;
+      void kvSetAsync(KEY, payload).finally(() => {
+        if (writeSeq === seq) asyncPending = false;
+      });
+    } else {
+      kvSet(KEY, payload);
+      lastSaved = next;
+      ++writeSeq;
+      asyncPending = false;
+    }
   } catch {
     // the cache is an optimisation only
   }

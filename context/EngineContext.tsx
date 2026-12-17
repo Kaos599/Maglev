@@ -588,18 +588,18 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   /** Saves the engine's list for the next cold start, at most once every 5 s. Background forces a write. */
-  const saveCacheNow = useCallback(() => {
+  const saveCacheNow = useCallback((asyncWrite = false) => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = null;
     if (!gotLive.current) return;
     lastSave.current = Date.now();
-    saveTransferCache(liveRef.current.torrents);
+    saveTransferCache(liveRef.current.torrents, asyncWrite ? { async: true } : undefined);
   }, []);
 
   const scheduleCacheSave = useCallback(() => {
     if (saveTimer.current) return;
     const wait = Math.max(0, CACHE_SAVE_EVERY_MS - (Date.now() - lastSave.current));
-    saveTimer.current = setTimeout(saveCacheNow, wait);
+    saveTimer.current = setTimeout(() => saveCacheNow(true), wait);
   }, [saveCacheNow]);
 
   /**

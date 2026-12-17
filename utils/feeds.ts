@@ -31,18 +31,21 @@ let memFeeds: Feed[] | null = null;
 let memSeen: Record<string, string[]> | null = null;
 
 export function loadFeeds(): Feed[] {
+  if (memFeeds !== null) return memFeeds;
   try {
     const raw = Storage.getItemSync(FEEDS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed.filter((f) => f && typeof f.id === 'string' && typeof f.url === 'string' && typeof f.name === 'string');
+        memFeeds = parsed.filter((f) => f && typeof f.id === 'string' && typeof f.url === 'string' && typeof f.name === 'string');
+        return memFeeds;
       }
     }
+    memFeeds = [];
+    return memFeeds;
   } catch {
-    // fall through to memory
+    return [];
   }
-  return memFeeds ?? [];
 }
 
 export function saveFeeds(feeds: Feed[]): void {
@@ -56,16 +59,21 @@ export function saveFeeds(feeds: Feed[]): void {
 
 /** Ids of items the user has already seen, per feed id. */
 export function loadSeen(): Record<string, string[]> {
+  if (memSeen !== null) return memSeen;
   try {
     const raw = Storage.getItemSync(SEEN_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') return parsed as Record<string, string[]>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        memSeen = parsed as Record<string, string[]>;
+        return memSeen;
+      }
     }
+    memSeen = {};
+    return memSeen;
   } catch {
-    // fall through
+    return {};
   }
-  return memSeen ?? {};
 }
 
 export function saveSeen(seen: Record<string, string[]>): void {
@@ -82,21 +90,44 @@ export function saveSeen(seen: Record<string, string[]>): void {
 const IDS_KEY = 'maglev.feeds.lastids.v1';
 let memIds: Record<string, string[]> | null = null;
 
+function sameIdMap(a: Record<string, string[]>, b: Record<string, string[]>): boolean {
+  if (a === b) return true;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    const listA = a[k];
+    const listB = b[k];
+    if (!Array.isArray(listA) || !Array.isArray(listB) || listA.length !== listB.length) return false;
+    for (let i = 0; i < listA.length; i++) {
+      if (listA[i] !== listB[i]) return false;
+    }
+  }
+  return true;
+}
+
 /** Item ids last fetched for each feed. Lets the tab badge count new items before the network is touched. */
 export function loadFeedItemIds(): Record<string, string[]> {
+  if (memIds !== null) return memIds;
   try {
     const raw = Storage.getItemSync(IDS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') return parsed as Record<string, string[]>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        memIds = parsed as Record<string, string[]>;
+        return memIds;
+      }
     }
+    memIds = {};
+    return memIds;
   } catch {
-    // fall through
+    return {};
   }
-  return memIds ?? {};
 }
 
 export function saveFeedItemIds(ids: Record<string, string[]>): void {
+  if (memIds !== null && sameIdMap(memIds, ids)) return;
   memIds = ids;
   try {
     Storage.setItemSync(IDS_KEY, JSON.stringify(ids));
