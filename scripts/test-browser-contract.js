@@ -187,6 +187,8 @@ check('service workers go through the same block check, in every profile, withou
   assert(/setServiceWorkerClient\(serviceWorkerClient\)/.test(view), 'client registered');
   assert(/if \(!watchedProfiles\.add\(name\)\) return/.test(view), 'once per profile');
   assert(/watchServiceWorkers\(w\)/.test(view), 'registered from createWebView');
+  const applyPriv = /private fun applyPrivate\(w: WebView\)[\s\S]*?\n    \}/.exec(view);
+  assert(applyPriv && (applyPriv[0].match(/watchServiceWorkers\(w\)/g) || []).length >= 2, 'registered after private profile switch');
   const client = /object : ServiceWorkerClient\(\) \{[\s\S]*?\n        \}/.exec(view);
   assert(client && /try \{\s*serviceWorkerAnswer\(request\)\s*\} catch \(_: Throwable\) \{\s*null\s*\}/.test(client[0]), 'the client never throws');
   const answer = /private fun serviceWorkerAnswer[\s\S]*?\n        \}/.exec(view);

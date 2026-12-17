@@ -616,26 +616,34 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun applyPrivate(w: WebView) {
         val kept = profileName
         if (kept != null) {
-            try {
-                WebViewCompat.setProfile(w, kept)
-                return
-            } catch (t: Throwable) {
-                Log.w(PRIVACY_TAG, "setProfile failed again: ${t.javaClass.simpleName}")
-                // The name goes along so the last view out deletes the profile the failed call may have created.
-                PrivateProfiles.viewClosed(kept)
-                profileName = null
-            }
+            val switched = ServiceWorkerWatch.switchProfile(
+                name = kept,
+                setProfile = { WebViewCompat.setProfile(w, it) },
+                onSwitched = { watchServiceWorkers(w) },
+                onError = { t ->
+                    Log.w(PRIVACY_TAG, "setProfile failed again: ${t.javaClass.simpleName}")
+                    // The name goes along so the last view out deletes the profile the failed call may have created.
+                    PrivateProfiles.viewClosed(kept)
+                    profileName = null
+                },
+            )
+            if (switched) return
         } else if (PrivateProfiles.supportedAfterBuild()) {
             val name = PrivateProfiles.viewOpened()
-            try {
-                WebViewCompat.setProfile(w, name)
-                profileName = name
-                return
-            } catch (t: Throwable) {
-                // Not private through a profile: the marker keeps the Default jar's reads honest instead.
-                Log.w(PRIVACY_TAG, "setProfile failed: ${t.javaClass.simpleName}")
-                PrivateProfiles.viewClosed(name)
-            }
+            val switched = ServiceWorkerWatch.switchProfile(
+                name = name,
+                setProfile = { WebViewCompat.setProfile(w, it) },
+                onSwitched = {
+                    profileName = name
+                    watchServiceWorkers(w)
+                },
+                onError = { t ->
+                    // Not private through a profile: the marker keeps the Default jar's reads honest instead.
+                    Log.w(PRIVACY_TAG, "setProfile failed: ${t.javaClass.simpleName}")
+                    PrivateProfiles.viewClosed(name)
+                },
+            )
+            if (switched) return
         }
         if (!markedFallback) {
             try {
@@ -2869,7 +2877,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         /** Profiles whose service workers already go through [serviceWorkerClient]. Main thread only. */
-        private val watchedProfiles = HashSet<String>()
+        private val watchedProfiles = ServiceWorkerWatch(DEFAULT_PROFILE)
 
         /**
          * WebViewClient.shouldInterceptRequest never sees what a service worker fetches, so a site's worker could load
@@ -2887,14 +2895,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         /** Sends the service workers of [w]'s profile through [serviceWorkerClient], once per profile. Main thread. */
         private fun watchServiceWorkers(w: WebView) {
             var name = DEFAULT_PROFILE
+            var added = false
             try {
                 val profile = if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) WebViewCompat.getProfile(w) else null
-                name = profile?.name ?: DEFAULT_PROFILE
+                name = watchedProfiles.profileKey(profile?.name)
                 if (!watchedProfiles.add(name)) return
+                added = true
                 val controller = profile?.serviceWorkerController ?: ServiceWorkerController.getInstance()
                 controller.setServiceWorkerClient(serviceWorkerClient)
             } catch (t: Throwable) {
-                watchedProfiles.remove(name)
+                if (added) watchedProfiles.remove(name)
                 Log.w(PRIVACY_TAG, "service worker client not set: ${t.javaClass.simpleName}")
             }
         }
