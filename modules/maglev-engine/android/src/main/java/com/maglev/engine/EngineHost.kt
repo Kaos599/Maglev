@@ -6,8 +6,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
 import android.os.StatFs
 import android.net.Uri
 import android.os.SystemClock
@@ -142,7 +140,10 @@ object EngineHost {
     private const val INIT_GIVE_UP_MS = 10 * 60_000L
     /** Poll period while something is busy, and the floor for any poll. */
     private const val BUSY_POLL_MS = 1000L
-    /** Poll period while nothing downloads, resolves, checks, streams or seeds. pollNow() wakes the loop at once. */
+    /**
+     * Poll period while nothing downloads, resolves, checks, streams or seeds, and in the background while only idle
+     * seeding or a waiting queue is left (see pollFast). pollNow() wakes the loop at once.
+     */
     private const val IDLE_POLL_MS = 5000L
     /** With the app out of sight, telemetry goes to JS at most this often. Coming back emits at once. */
     private const val BACKGROUND_EMIT_MS = 5000L
@@ -186,6 +187,8 @@ object EngineHost {
     @Volatile private var forceEmit = false
     @Volatile private var lastEmitAt = 0L
     @Volatile private var lastPollAt = 0L
+    /** When upload last ran fast (elapsedRealtime), 0 before that; picks the poll period like the service's locks. */
+    @Volatile private var lastFastUpAt = 0L
     private val prevFinished = HashMap<String, Boolean>()
     /** Rows that last poll had failed writing to the folder; see [noteFolderErrors]. Touched only under the poll lock. */
     private val folderErrorIds = HashSet<String>()
@@ -238,7 +241,7 @@ object EngineHost {
     private val batchDoneKeys = ConcurrentHashMap.newKeySet<String>()
     /** The batch-done notice showing now and its Open action, so a removed item can be taken out of its counts. */
     private var batchDoneShown: Pair<DownloadBatch.Done, PendingIntent?>? = null
-    /** Guards [batchDoneShown] and [batchDoneKeys]: the poll thread posts a new notice while a removal corrects the old one. */
+    /** Guards [batchDoneShown], [batchDoneKeys] and [finishOpen] handoff: the poll thread posts a new notice while a removal or SAF copy updates it. */
     private val batchDoneLock = Any()
     /** Memory copy of [KEY_PAUSED_BY_ALL]; null until first read. */
     @Volatile private var pausedByAllKeys: Set<String>? = null
@@ -458,8 +461,8 @@ object EngineHost {
      * What sign-in for video sites needs at every start (specs/video-sites-cookies):
      * - `SignInFiles.sweep` deletes every cookies file of an earlier run and every file in `run/` no live record owns;
      * - `SignInGrants.sweep` drops the grants of queues that aren't running (nothing else drops one a start owes);
-     * - on the main thread, before any WebView exists in this process: `CookieManager` is created once, so a headless read on
-     *   a worker thread never needs the main thread to start WebView (`WebViewSupport.probe`, which also records whether this
+     * - once the main thread is idle (`WebViewSupport.warmWhenIdle`): `CookieManager` is created once, so a headless read on
+     *   a worker thread rarely needs the main thread to start WebView (`WebViewSupport.probe`, which also records whether this
      *   phone has a working WebView at all); only when that worked are the private profiles of earlier sessions deleted;
      * - on a phone without profiles, a marker left set by a private session that never cleaned up runs the full cookie cleanup now.
      * Each step is its own try: one failing never keeps the engine from starting.
@@ -479,16 +482,8 @@ object EngineHost {
         } catch (t: Throwable) {
             Log.w(TAG, "link share sweep skipped: ${t.javaClass.simpleName}")
         }
-        val warm = Runnable {
-            try {
-                // The probe first: the sweep asks androidx.webkit, which must not run before the WebView is known to load.
-                if (com.maglev.engine.browser.WebViewSupport.probe()) com.maglev.engine.browser.PrivateProfiles.sweep()
-            } catch (t: Throwable) {
-                com.maglev.engine.browser.WebViewSupport.noteBroken(t)
-                Log.w(TAG, "webview warm-up skipped: ${t.javaClass.simpleName}")
-            }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) warm.run() else Handler(Looper.getMainLooper()).post(warm)
+        // Not on the startup path: the probe and the profile sweep run once when the main thread is idle.
+        com.maglev.engine.browser.WebViewSupport.warmWhenIdle()
         try {
             com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c) { done ->
                 com.maglev.engine.browser.BrowserData.clear(c, null, true, false) { done() }
@@ -811,6 +806,7 @@ object EngineHost {
     fun onForeground() {
         appInForeground = true
         forceEmit = true
+        // Cleared first: the poll is queued on another thread and must not see the hold from before the app opened.
         holdForPaused = false
         if (initialized) pollNow()
         val c = ctx ?: return
@@ -855,11 +851,23 @@ object EngineHost {
                     }
                 }
                 scheduleTick()
-                val period = if (lastSummary?.let { it.busy == 0 } == true) IDLE_POLL_MS else BUSY_POLL_MS
+                val period = if (pollFast(lastSummary)) BUSY_POLL_MS else IDLE_POLL_MS
                 val wait = (period - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(100)
                 withTimeoutOrNull(wait) { pollWake.receive() }
             }
         }
+    }
+
+    /**
+     * The 1 s poll is for moving bytes and for a screen showing them. In the background, idle seeding (or a queue that
+     * only waits) reads every 5 s, by the same test that lets the service's locks go: each poll asks Rust for every row
+     * as JSON, and a torrent seeding at 0 B/s overnight would otherwise do that every second. pollNow() still wakes the
+     * loop at once on an add or a resume.
+     */
+    private fun pollFast(s: TransferSummary?): Boolean {
+        if (s == null || s.busy == 0) return false
+        if (appInForeground) return true
+        return MaglevTorrentService.wantsLocks(s, lastFastUpAt, SystemClock.elapsedRealtime())
     }
 
     /** Re-evaluates the schedule once a minute while the engine runs, because alarms can be late. */
@@ -927,6 +935,7 @@ object EngineHost {
         val summary = summarize(transfers, res["streaming"] == true)
             .copy(pausedByAll = DownloadNoticeModel.pausedByAllCount(items, pausedByAll()))
         lastSummary = summary
+        if (summary.upBps > MaglevTorrentService.UPLOAD_LOCK_BPS) lastFastUpAt = SystemClock.elapsedRealtime()
         refreshTile(summary)
         val nowMs = SystemClock.elapsedRealtime()
         if (emitter != null && (appInForeground || forceEmit || nowMs - lastEmitAt >= BACKGROUND_EMIT_MS)) {
@@ -947,13 +956,14 @@ object EngineHost {
         // One per download replaces the follows with the first five in the rows' order; the follows stay stored.
         val each = ctx?.let { NoticePrefs.eachDownload(it) } == true
         val followShown = if (each) NoticeFollow.eachNow(items, summary.initializing == 0, includePaused = includePaused) else followPicked
-        val explicitFollowed = if (each) emptySet() else NoticeFollow.explicitFollowed()
         noticeFollowed = followShown.map { it.key }.toSet()
         val grouped = each && followShown.isNotEmpty() && MaglevTorrentService.instance?.isForeground == true
         val notice = DownloadNoticeModel.build(items, noticeFollowed, summary, noticeBatch.savedSnapshot()).copy(grouped = grouped)
         lastNotice = notice
         // Before the service decision: the poll that ends the last batch is often the one that stops the service.
         noticeBatch.observe(items, summary.initializing == 0, SystemClock.elapsedRealtime())?.let { deliverBatchDone(it) }
+        // One per download follows everything for as long as the service runs, so no download there holds it by being followed.
+        val explicitFollowed = if (each) emptySet() else NoticeFollow.explicitFollowed()
         driveService(summary, notice, followShown, explicitFollowed)
         postFollowed(followShown, grouped)
         healthTick(torrents, summary)
@@ -1319,10 +1329,10 @@ object EngineHost {
     private fun viewUri(c: Context, folder: String, rel: String, key: String? = null, sortedInto: String? = null): Uri? {
         val f = File(folder, rel)
         if (f.exists()) {
-            return try {
-                FileProvider.getUriForFile(c, FileActions.authority(c), f)
+            // A path no provider root covers falls through to the folder lookup below instead of giving up.
+            try {
+                return FileProvider.getUriForFile(c, FileActions.authority(c), f)
             } catch (_: IllegalArgumentException) {
-                null
             }
         }
         // A copy is looked up in the folder it was saved in, which may not be the folder picked now.
@@ -1409,7 +1419,7 @@ object EngineHost {
         s: TransferSummary,
         notice: DownloadNoticeModel.Notice,
         followShown: List<DownloadNoticeModel.Item>,
-        explicitFollowed: Set<String> = emptySet(),
+        explicitFollowed: Set<String>,
     ) {
         val c = ctx ?: return
         if (!initialized) return
@@ -1417,9 +1427,10 @@ object EngineHost {
         if (s.active == 0 && s.pausedByUser == 0) holdForPaused = false
         val svc = MaglevTorrentService.instance
         val realWork = s.busy > 0 || s.pausedByRules > 0 || com.maglev.engine.videosites.VideoWork.busy(c)
-        // An explicitly followed download the user paused keeps the service up as long as it stays followed: its
-        // notice, and so its Resume button, exists only while the service runs, and opening the app must not take it
-        // away. One per download and the big-download rule don't hold the service on their own once holdForPaused clears.
+        // A download the user chose to follow and then paused keeps the service up as long as it stays followed: its notice,
+        // and so its Resume button, exists only while the service runs, and opening the app must not take it away. One
+        // that only shows because of the big-download rule or One per download is not held: after opening the app, user
+        // pauses alone let the service stop.
         // A schedule pause also reads as PAUSED, but it must let the service stop after its grace period.
         val holdingPaused = (holdForPaused && s.pausedByUser > 0) ||
             followShown.any { it.key in explicitFollowed && it.phase == DownloadNoticeModel.Phase.PAUSED && it.pausedBy != "schedule" }
@@ -1476,9 +1487,6 @@ object EngineHost {
     fun setFollowed(key: String, on: Boolean) {
         val c = ctx ?: return
         NoticeFollow.set(c, key, on, System.currentTimeMillis())
-        // A download paused by you keeps no service up by itself, and its notice shows only while the service runs:
-        // following it holds the service the way Pause from a notice does.
-        if (on && lastNoticeItems.any { it.key == key && it.phase == DownloadNoticeModel.Phase.PAUSED }) holdForPaused = true
         pollNow()
     }
 
@@ -1510,9 +1518,12 @@ object EngineHost {
             }
             when (verb) {
                 "pause" -> {
-                    // The service must stay up to show "Paused" with Resume, as it does after Pause all.
-                    holdForPaused = true
-                    if (torrent) call { NativeCore.nativePause(id) } else call { NativeCore.nativePauseDownload(id) }
+                    // The service must stay up to show "Paused" with Resume, as it does after Pause all. Under the poll's
+                    // lock: a poll that still has the list from before the pause would clear the hold again.
+                    synchronized(pollLock) {
+                        holdForPaused = true
+                        if (torrent) call { NativeCore.nativePause(id) } else call { NativeCore.nativePauseDownload(id) }
+                    }
                 }
                 // A resume by hand: the download is no longer Pause all's for the summary's Resume all to start.
                 "resume" -> if (torrent) resumeTorrent(id) else resumeDownload(id)
@@ -1528,22 +1539,22 @@ object EngineHost {
 
     /** Hands a finished batch to the poster, with the file's Open action when exactly one file was saved. */
     private fun deliverBatchDone(done: DownloadBatch.Done) {
-        val open = if (done.saved.size == 1) finishOpen[done.saved[0].key] else null
         // While Transfers is on screen its rows turn Done in front of the person: "N saved" would say it twice. A batch
         // that also stopped or paused something is still posted, since those counts are news the rows don't sum up.
         if (done.stopped == 0 && done.paused == 0 && ctx?.let { NoticeGate.screenShows(it) } == true) {
-            done.saved.forEach { finishOpen.remove(it.key) }
+            synchronized(batchDoneLock) { done.saved.forEach { finishOpen.remove(it.key) } }
             return
         }
-        // One lock for read, update and post, so a late correction of the old notice can't land after this newer one.
+        // One lock for read, update and post, so a late correction of the old notice or a SAF Open refresh can't race with this newer one.
         synchronized(batchDoneLock) {
+            val open = if (done.saved.size == 1) finishOpen[done.saved[0].key] else null
             // The new notice replaces the old one in place, so only its own items can take it away.
             batchDoneKeys.clear()
             batchDoneKeys.addAll(done.saved.map { it.key })
             batchDoneShown = done to open
             NoticePoster.postBatchDone(done, open)
+            done.saved.forEach { finishOpen.remove(it.key) }
         }
-        done.saved.forEach { finishOpen.remove(it.key) }
     }
 
     /**
@@ -1820,7 +1831,11 @@ object EngineHost {
         val c = ctx ?: return source to null
         if (isLocalUri(source)) {
             val path = com.maglev.engine.share.QuickShareAdd.localize(c, source)
-            return if (path != null) path to null else source to Json.failure("INVALID_SOURCE", "could not read the local .torrent")
+            if (path != null) return path to null
+            // A file that cannot be opened at all (the sender's grant ended, or the path is not Maglev's to read) is told
+            // apart from one that opened but is not a torrent, so the screen can ask for the file again instead of Retry.
+            return if (com.maglev.engine.share.QuickShareAdd.canOpen(c, source)) source to Json.failure("INVALID_SOURCE", "could not read the local .torrent")
+            else source to Json.failure("FILE_UNREADABLE", "could not open the local .torrent")
         }
         if (!TorrentFetcher.isWeb(source)) return source to null
         // The core sends its own traffic through the user's proxy; this copy has to as well, or the link's server sees the phone.
@@ -1863,6 +1878,19 @@ object EngineHost {
     fun resolveActivity(infoHash: String): Map<String, Any?> = call { NativeCore.nativeResolveActivity(infoHash) }
 
     fun cancelResolve(infoHash: String): Map<String, Any?> = call { NativeCore.nativeCancelResolve(infoHash) }
+
+    /**
+     * The folder name a file of type [id] ("music", "documents"...) is sorted into under the root, or null when Sort by
+     * type is off or the core isn't loaded. The share card shows it so "Saves to" names where the file really lands.
+     */
+    fun typeFolderName(id: String): String? {
+        if (!NativeCore.loaded) return null
+        val sort = call { NativeCore.nativeGetEffectiveConfig() }["sort_by_type"] as? Map<*, *> ?: return null
+        if (sort["enabled"] != true) return null
+        val defaults = mapOf("videos" to "Videos", "music" to "Music", "documents" to "Documents", "archives" to "Archives", "apps" to "Apps", "images" to "Images", "other" to "Other")
+        val fallback = defaults[id] ?: return null
+        return ((sort["folders"] as? Map<*, *>)?.get(id) as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+    }
 
     private fun currentSortEnabled(): Boolean {
         if (!NativeCore.loaded) return false
@@ -3440,10 +3468,10 @@ object EngineHost {
         }
 
     /** Notification and media scan on the edge to `finished`. The first poll after a restart never notifies. */
-    /** The "Open" action of a finished download's notice: its staged path, else the copy Maglev made in the user's folder. */
+    /** The "Open" action of a finished download's notice: the copy Maglev made in the user's folder, else its staged path. */
     private fun openActionFor(c: Context, id: String, name: String, folder: String?, sortedInto: String?) = try {
-        val uri = (if (folder != null) viewUri(c, folder, name, DL_PREFIX + id, sortedInto) else null)
-            ?: StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
+        val uri = StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
+            ?: if (folder != null) viewUri(c, folder, name, DL_PREFIX + id, sortedInto) else null
         if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.intentMimeFor(name)) else null
     } catch (t: Throwable) { Log.w(TAG, "open action failed", t); null }
 
@@ -3729,7 +3757,30 @@ object EngineHost {
                 StorageManager.markSortFallback(c, key)
                 forceEmit = true
             }
-            if (copyFailedAt.remove(key) != null) Notifications.cancel(c, Notifications.copyFailedId(key.removePrefix(DL_PREFIX)))
+            val downloadId = key.removePrefix(DL_PREFIX)
+            val noticeKey = DownloadNoticeModel.keyOfDownload(downloadId)
+            val safOpen = try {
+                Notifications.openFileAction(c, downloadId, created, SafStorageManager.intentMimeFor(target))
+            } catch (t: Throwable) {
+                Log.w(TAG, "open action failed", t)
+                null
+            }
+            if (safOpen != null) {
+                synchronized(batchDoneLock) {
+                    if (noticeBatch.hasSaved(noticeKey) || finishOpen.containsKey(noticeKey)) {
+                        finishOpen[noticeKey] = safOpen
+                    } else {
+                        val shown = batchDoneShown
+                        if (shown != null && shown.first.saved.size == 1 && shown.first.saved[0].key == noticeKey) {
+                            batchDoneShown = shown.first to safOpen
+                            if (NoticePoster.isShowing(Notifications.ID_BATCH_DONE)) {
+                                NoticePoster.postBatchDone(shown.first, safOpen, quiet = true)
+                            }
+                        }
+                    }
+                }
+            }
+            if (copyFailedAt.remove(key) != null) Notifications.cancel(c, Notifications.copyFailedId(downloadId))
             lastCopyError = null
             val treePath = SafStorageManager.treeToPosixPath(tree)
             if (treePath != null && mediaScanned.add(key)) {
