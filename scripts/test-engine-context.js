@@ -41,7 +41,7 @@ check('no setDetailVersion state in the provider', !/setDetailVersion/.test(ctx)
 check('useDetailVersion hook exported', /export function useDetailVersion/.test(ctx));
 
 // ---- narrow hooks and the composed one
-for (const h of ['useMaglevEngine', 'useEngineActions', 'useEngineStatus', 'useEngineTelemetry', 'useEngineNotice', 'useEngineLastCompleted']) {
+for (const h of ['useMaglevEngine', 'useEngineActions', 'useEngineStatus', 'useEngineState', 'useEngineTelemetry', 'useEngineNotice', 'useEngineLastCompleted']) {
   check(`${h} exported`, new RegExp(`export function ${h}\\b`).test(ctx));
 }
 
@@ -60,6 +60,43 @@ check('_layout.tsx reads useEngineStatus', /useEngineStatus\(\)/.test(layout));
 check('Stack screenOptions is not inline', !/screenOptions=\{\{/.test(layout));
 check('NoticeHost uses useEngineNotice', /useEngineNotice\(\)/.test(noticeHost) && !/useMaglevEngine/.test(noticeHost));
 check('StarPrompt uses useEngineLastCompleted', /useEngineLastCompleted\(\)/.test(starPrompt) && !/useMaglevEngine/.test(starPrompt));
+
+// ---- migrated non-telemetry screens, sheets and components do not subscribe to useMaglevEngine
+const nonTelemetryFiles = [
+  'app/(tabs)/settings.tsx',
+  'app/browser-bookmarks.tsx',
+  'app/browser-history.tsx',
+  'app/download-options.tsx',
+  'app/engine-error.tsx',
+  'app/onboarding.tsx',
+  'app/settings/about.tsx',
+  'app/settings/browser.tsx',
+  'app/settings/browser-blocked-popups-site.tsx',
+  'app/settings/browser-blocklists.tsx',
+  'app/settings/browser-general.tsx',
+  'app/settings/notifications.tsx',
+  'app/settings/storage.tsx',
+  'app/settings/video-sites.tsx',
+  'components/browser/BatchSheet.tsx',
+  'components/browser/BookmarkSheet.tsx',
+  'components/browser/BookmarkToggle.tsx',
+  'components/browser/ClearHistorySheet.tsx',
+  'components/browser/FoundDownload.tsx',
+  'components/browser/FoundTray.tsx',
+  'components/browser/SaveToChoice.tsx',
+  'components/browser/StartPage.tsx',
+  'components/browser/StreamSheet.tsx',
+  'components/settings/DebridAccountSheet.tsx',
+  'components/settings/NetworkRestartBanner.tsx',
+  'components/settings/SignInSiteSheet.tsx',
+  'components/settings/SupportSheet.tsx',
+  'components/settings/VideoSiteUpdates.tsx',
+  'components/subtitles/SubtitleSheet.tsx',
+  'components/subtitles/SubtitlesRow.tsx',
+];
+for (const f of nonTelemetryFiles) {
+  check(`${f} does not use useMaglevEngine`, !/\buseMaglevEngine\b/.test(read(f)));
+}
 
 // ---- fonts embedded at build time
 const app = JSON.parse(read('app.json')).expo;
