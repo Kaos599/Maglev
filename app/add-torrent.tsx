@@ -83,6 +83,8 @@ function friendlyFolder(path: string): string {
   return parts.length > 2 ? parts.slice(-2).join('/') : parts.join('/') || path;
 }
 
+const addTorrentRowKey = (row: { key: string }) => row.key;
+
 export default function AddTorrentScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -952,12 +954,50 @@ export default function AddTorrentScreen() {
       : null;
   const doesntFit = admission?.result === 'DoesntFit';
   useSpaceRecheck((phase === 'preview' || phase === 'adding') && doesntFit, recheckSpace);
+  const room = admission ? roomBytes(admission, stagingFactor) : 0;
+
+  const renderFileRow = useCallback(
+    ({ item: row, index }: { item: (typeof browser.view.rows)[number]; index: number }) => {
+      if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
+      if (row.kind === 'folder') {
+        const node = row.node;
+        const ticked = tickTotals(node.all, selected);
+        const { line } = folderLine(node.bytes, ticked, node.all.length, !(debridOn && !sizesKnown), browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
+        return (
+          <FolderRow
+            name={node.name}
+            line={line}
+            state={tickState(node.all, selected)}
+            showBox
+            onToggle={() => toggleFolder(node.all)}
+            onPress={() => browser.enter(node.path)}
+            accessibilityLabel={folderSpoken(node.name, node.all.length, ticked.count, undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined)}
+            boxLabel={folderViewCopy.tickFolder(node.name)}
+            arrivalIndex={fresh ? index : undefined}
+          />
+        );
+      }
+      const item = row.file;
+      return (
+        <AddFileRow
+          file={item}
+          label={row.label}
+          arrivalIndex={fresh ? index : undefined}
+          checked={selected.has(item.index)}
+          first={firsts.has(item.index)}
+          fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}
+          onToggle={toggleFile}
+          onLongPress={debridOn ? noop : handleFileLongPress}
+        />
+      );
+    },
+    [browser, debridOn, doesntFit, firsts, fresh, handleFileLongPress, room, selected, selectedBytes, sizesKnown, toggleFile, toggleFolder],
+  );
 
   // ---------- Preview ----------
   if ((phase === 'preview' || phase === 'adding') && meta) {
     const adding = phase === 'adding' || sending;
     const boxState = tickState(browser.view.visible, selected);
-    const room = admission ? roomBytes(admission, stagingFactor) : 0;
     const biggestFirst = () => {
       haptic('select');
       setSelected((prev) => untickBiggestUntilFits(meta.files, prev, room));
@@ -1025,41 +1065,8 @@ export default function AddTorrentScreen() {
         <FlatList
           ref={listRef}
           data={browser.view.rows}
-          keyExtractor={(row) => row.key}
-          renderItem={({ item: row, index }) => {
-            if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
-            if (row.kind === 'folder') {
-              const node = row.node;
-              const ticked = tickTotals(node.all, selected);
-              const { line } = folderLine(node.bytes, ticked, node.all.length, !(debridOn && !sizesKnown), browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
-              return (
-                <FolderRow
-                  name={node.name}
-                  line={line}
-                  state={tickState(node.all, selected)}
-                  showBox
-                  onToggle={() => toggleFolder(node.all)}
-                  onPress={() => browser.enter(node.path)}
-                  accessibilityLabel={folderSpoken(node.name, node.all.length, ticked.count, undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined)}
-                  boxLabel={folderViewCopy.tickFolder(node.name)}
-                  arrivalIndex={fresh ? index : undefined}
-                />
-              );
-            }
-            const item = row.file;
-            return (
-              <AddFileRow
-                file={item}
-                label={row.label}
-                arrivalIndex={fresh ? index : undefined}
-                checked={selected.has(item.index)}
-                first={firsts.has(item.index)}
-                fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}
-                onToggle={toggleFile}
-                onLongPress={debridOn ? noop : handleFileLongPress}
-              />
-            );
-          }}
+          keyExtractor={addTorrentRowKey}
+          renderItem={renderFileRow}
           ListHeaderComponent={header}
           ListFooterComponent={footer}
           ListEmptyComponent={

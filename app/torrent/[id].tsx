@@ -929,6 +929,115 @@ export default function TorrentDetailScreen() {
     </>
   ) : null;
 
+  const data: readonly unknown[] = useMemo(
+    () => (tab === 'files' ? browser.view.rows : tab === 'peers' ? (detail?.peers ?? []) : tab === 'trackers' ? trackers : []),
+    [tab, browser.view.rows, detail?.peers, trackers],
+  );
+  // Peers and trackers can repeat (one address on two ports lists twice; a tracker can be added twice). Each row's key is
+  // its address or URL plus how many times that value appeared earlier in the list: stable, never the render index.
+  const rowKeys = useMemo(() => {
+    const keys = new Map<unknown, string>();
+    if (tab === 'peers' || tab === 'trackers') {
+      const seen = new Map<string, number>();
+      for (const item of data) {
+        const base = tab === 'peers' ? (item as { addr: string }).addr : (item as { url: string }).url;
+        const n = seen.get(base) ?? 0;
+        seen.set(base, n + 1);
+        keys.set(item, n === 0 ? base : `${base}#${n}`);
+      }
+    }
+    return keys;
+  }, [data, tab]);
+
+  const keyExtractor = useCallback(
+    (item: unknown) => (tab === 'files' ? (item as FileRow<DetailFile>).key : (rowKeys.get(item) ?? String(item))),
+    [rowKeys, tab],
+  );
+
+  const isPaused = snap?.state === 'PAUSED';
+  const isMoving = snap?.state === 'MOVING';
+  const handleRemoveTracker = useCallback(
+    (t: { url: string }) => sendTrk({ type: 'ASK_REMOVE', url: t.url }),
+    [sendTrk],
+  );
+
+  const renderItem = useCallback(
+    ({ item, index }: { item: unknown; index: number }) => {
+      if (tab === 'files') {
+        const row = item as FileRow<DetailFile>;
+        if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
+        if (row.kind === 'folder') {
+          const node = row.node;
+          const wanted = tickTotals(node.all, includedSet);
+          const prog = tickedProgress(node.all, includedSet, bytesOf);
+          const missingHere = missingSet.size > 0 ? node.all.reduce((n, f) => n + (missingSet.has(f.index) ? 1 : 0), 0) : 0;
+          const picked0 = selection ? tickTotals(node.all, selection).count : 0;
+          const { line } = folderDoneLine(node.bytes, wanted, node.all.length, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
+          const pct = Math.floor(prog.fraction * 100);
+          const lead = wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : `${pct}%`;
+          const spokenExtra = [
+            wanted.count > 0 ? lead?.replace('%', ' percent') : undefined,
+            selection ? (picked0 === node.all.length ? folderViewCopy.selection.all : picked0 === 0 ? folderViewCopy.selection.none : folderViewCopy.selection.some(picked0, node.all.length)) : undefined,
+            missingHere > 0 ? folderViewCopy.missing(missingHere) : undefined,
+          ]
+            .filter(Boolean)
+            .join(', ');
+          const picked = selection ? tickState(node.all, selection) : tickState(node.all, includedSet);
+          return (
+            <FolderRow
+              name={node.name}
+              line={line}
+              lead={lead}
+              leadDone={prog.allDone}
+              state={picked}
+              skipped={wanted.count === 0}
+              showBox={!!selection}
+              selected={!!selection && picked === 'all'}
+              missing={missingHere}
+              progress={wanted.count === 0 ? undefined : prog.fraction}
+              paused={isPaused}
+              onToggle={() => {
+                haptic('select');
+                setSelection((prev) => {
+                  const next = toggleFiles(prev ?? NO_SELECTION, node.all);
+                  return next.size === 0 ? null : next;
+                });
+              }}
+              onPress={() => browser.enter(node.path)}
+              onLongPress={() => {
+                haptic('select');
+                setSelection((prev) => prev ?? new Set(node.all.map((f) => f.index)));
+              }}
+              accessibilityLabel={folderSpoken(node.name, node.all.length, wanted.count, spokenExtra || undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined, 'wanted')}
+              boxLabel={folderViewCopy.selectFolder(node.name)}
+              arrivalIndex={filesArriving ? index : undefined}
+            />
+          );
+        }
+        const file = fileByIndex.get(row.file.index) ?? row.file;
+        return (
+          <ArrivalSlide index={filesArriving ? index : undefined}>
+            <FileListRow
+              file={file}
+              label={row.label}
+              selecting={!!selection}
+              selected={!!selection?.has(file.index)}
+              paused={isPaused}
+              missing={missingSet.has(file.index)}
+              hasActions={file.length > 0 && (file.progressBytes >= file.length || isStreamable(file.path))}
+              onPress={handleFilePress}
+              onLongPress={handleFileLongPress}
+              onOpenActions={setFileSheet}
+            />
+          </ArrivalSlide>
+        );
+      }
+      if (tab === 'peers') return <PeerRow peer={item as never} />;
+      return <TrackerRow tracker={item as never} onRemove={isMoving ? undefined : handleRemoveTracker} />;
+    },
+    [browser, bytesOf, fileByIndex, filesArriving, handleFileLongPress, handleFilePress, handleRemoveTracker, includedSet, isMoving, isPaused, missingSet, selection, tab],
+  );
+
   if (!id || status === 'missing') {
     return (
       <Screen title="Torrent" onBack={goBack}>
@@ -1363,100 +1472,14 @@ export default function TorrentDetailScreen() {
     return null;
   };
 
-  const data: readonly unknown[] = tab === 'files' ? browser.view.rows : tab === 'peers' ? detail.peers : tab === 'trackers' ? trackers : [];
-  // Peers and trackers can repeat (one address on two ports lists twice; a tracker can be added twice). Each row's key is
-  // its address or URL plus how many times that value appeared earlier in the list: stable, never the render index.
-  const rowKeys = new Map<unknown, string>();
-  if (tab === 'peers' || tab === 'trackers') {
-    const seen = new Map<string, number>();
-    for (const item of data) {
-      const base = tab === 'peers' ? (item as { addr: string }).addr : (item as { url: string }).url;
-      const n = seen.get(base) ?? 0;
-      seen.set(base, n + 1);
-      rowKeys.set(item, n === 0 ? base : `${base}#${n}`);
-    }
-  }
-
   return (
     <Screen onBack={goBack} actions={headerActions} edges={EDGES_NO_BOTTOM}>
       <View ref={kbRef} style={[styles.listWrap, { paddingBottom: kbInset }]}>
       <FlatList
         ref={listRef}
         data={data}
-        keyExtractor={(item) => (tab === 'files' ? (item as FileRow<DetailFile>).key : (rowKeys.get(item) ?? String(item)))}
-        renderItem={({ item, index }) => {
-          if (tab === 'files') {
-            const row = item as FileRow<DetailFile>;
-            if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
-            if (row.kind === 'folder') {
-              const node = row.node;
-              const wanted = tickTotals(node.all, includedSet);
-              const prog = tickedProgress(node.all, includedSet, bytesOf);
-              const missingHere = missingSet.size > 0 ? node.all.reduce((n, f) => n + (missingSet.has(f.index) ? 1 : 0), 0) : 0;
-              const picked0 = selection ? tickTotals(node.all, selection).count : 0;
-              const { line } = folderDoneLine(node.bytes, wanted, node.all.length, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
-              const pct = Math.floor(prog.fraction * 100);
-              const lead = wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : `${pct}%`;
-              const spokenExtra = [
-                wanted.count > 0 ? lead?.replace('%', ' percent') : undefined,
-                selection ? (picked0 === node.all.length ? folderViewCopy.selection.all : picked0 === 0 ? folderViewCopy.selection.none : folderViewCopy.selection.some(picked0, node.all.length)) : undefined,
-                missingHere > 0 ? folderViewCopy.missing(missingHere) : undefined,
-              ]
-                .filter(Boolean)
-                .join(', ');
-              const picked = selection ? tickState(node.all, selection) : tickState(node.all, includedSet);
-              return (
-                <FolderRow
-                  name={node.name}
-                  line={line}
-                  lead={lead}
-                  leadDone={prog.allDone}
-                  state={picked}
-                  skipped={wanted.count === 0}
-                  showBox={!!selection}
-                  selected={!!selection && picked === 'all'}
-                  missing={missingHere}
-                  progress={wanted.count === 0 ? undefined : prog.fraction}
-                  paused={snap.state === 'PAUSED'}
-                  onToggle={() => {
-                    haptic('select');
-                    setSelection((prev) => {
-                      const next = toggleFiles(prev ?? NO_SELECTION, node.all);
-                      return next.size === 0 ? null : next;
-                    });
-                  }}
-                  onPress={() => browser.enter(node.path)}
-                  onLongPress={() => {
-                    haptic('select');
-                    setSelection((prev) => prev ?? new Set(node.all.map((f) => f.index)));
-                  }}
-                  accessibilityLabel={folderSpoken(node.name, node.all.length, wanted.count, spokenExtra || undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined, 'wanted')}
-                  boxLabel={folderViewCopy.selectFolder(node.name)}
-                  arrivalIndex={filesArriving ? index : undefined}
-                />
-              );
-            }
-            const file = fileByIndex.get(row.file.index) ?? row.file;
-            return (
-              <ArrivalSlide index={filesArriving ? index : undefined}>
-              <FileListRow
-                file={file}
-                label={row.label}
-                selecting={!!selection}
-                selected={!!selection?.has(file.index)}
-                paused={snap.state === 'PAUSED'}
-                missing={missingSet.has(file.index)}
-                hasActions={file.length > 0 && (file.progressBytes >= file.length || isStreamable(file.path))}
-                onPress={handleFilePress}
-                onLongPress={handleFileLongPress}
-                onOpenActions={setFileSheet}
-              />
-              </ArrivalSlide>
-            );
-          }
-          if (tab === 'peers') return <PeerRow peer={item as never} />;
-          return <TrackerRow tracker={item as never} onRemove={moving ? undefined : (t) => sendTrk({ type: 'ASK_REMOVE', url: t.url })} />;
-        }}
+        keyExtractor={keyExtractor}
+        renderItem={renderItem}
         ListHeaderComponent={header}
         ListEmptyComponent={tab === 'pieces' ? undefined : (emptyFor() ?? undefined)}
         ListFooterComponent={

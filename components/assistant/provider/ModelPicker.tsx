@@ -23,6 +23,29 @@ interface Row {
   detail: string;
 }
 
+const modelKey = (r: Row) => r.id;
+
+const ModelRow = React.memo(function ModelRow({
+  item,
+  selected,
+  onPick,
+}: {
+  item: Row;
+  selected: boolean;
+  onPick: (r: Row) => void;
+}) {
+  const handlePress = useCallback(() => onPick(item), [onPick, item]);
+  return (
+    <ListRow
+      title={item.name}
+      subtitle={item.detail}
+      selected={selected}
+      onPress={handlePress}
+      testID={`assistant-model-${item.id}`}
+    />
+  );
+});
+
 /**
  * OpenRouter's model picker: a row with the current model, opening a sheet with search, Free / Paid and one row
  * per model (name, memory size, "Uses tools"). The list is OpenRouter's live list, cached for a day (utils/assistant/models.ts).
@@ -86,6 +109,13 @@ export function ModelPicker({
     [onChange],
   );
 
+  const listStyle = useMemo(() => ({ maxHeight: height * 0.4 }), [height]);
+
+  const renderItem = useCallback(
+    ({ item }: { item: Row }) => <ModelRow item={item} selected={item.id === value} onPick={pick} />,
+    [pick, value],
+  );
+
   return (
     <View style={s.wrap}>
       <ListRow
@@ -111,20 +141,13 @@ export function ModelPicker({
             testID="assistant-model-tabs"
           />
           <FlatList
-            style={{ maxHeight: height * 0.4 }}
+            style={listStyle}
             data={rows}
-            keyExtractor={(r) => r.id}
+            extraData={value}
+            keyExtractor={modelKey}
             keyboardShouldPersistTaps="handled"
             ListEmptyComponent={<Text style={s.empty}>{list ? 'No models match.' : 'Loading models.'}</Text>}
-            renderItem={({ item }) => (
-              <ListRow
-                title={item.name}
-                subtitle={item.detail}
-                selected={item.id === value}
-                onPress={() => pick(item)}
-                testID={`assistant-model-${item.id}`}
-              />
-            )}
+            renderItem={renderItem}
           />
         </View>
       </Sheet>

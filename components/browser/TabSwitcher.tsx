@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, FlatList, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -61,6 +61,134 @@ type SheetState =
   | { mode: 'create'; tabId: string | null }
   | { mode: 'edit'; groupId: string; focus: 'name' | 'colour' };
 
+const entryKey = (e: SwitcherEntry) => (e.kind === 'tab' ? e.tab.id : e.group.id);
+const TAB_ROW_HEIGHT = touch.min + 2;
+const GROUP_ROW_HEIGHT = 56 + 2;
+const ROW_GAP = spacing.sm;
+
+const TabRow = React.memo(function TabRow({
+  item,
+  active,
+  groupable,
+  styles,
+  onSelect,
+  onClose,
+  onLongPress,
+}: {
+  item: Tab;
+  active: boolean;
+  groupable: boolean;
+  styles: ReturnType<typeof makeStyles>;
+  onSelect: (id: string) => void;
+  onClose: (id: string) => void;
+  onLongPress: (id: string) => void;
+}) {
+  const title = titleOf(item);
+  const host = isBlank(item) ? '' : hostOf(item.url);
+  const handlePress = useCallback(() => {
+    haptic('select');
+    onSelect(item.id);
+  }, [onSelect, item.id]);
+  const handleLongPress = useCallback(() => {
+    haptic('tap');
+    onLongPress(item.id);
+  }, [onLongPress, item.id]);
+  const handleClose = useCallback(() => {
+    haptic('tap');
+    onClose(item.id);
+  }, [onClose, item.id]);
+  const handleAction = useCallback(
+    (e: { nativeEvent: { actionName: string } }) => {
+      if (e.nativeEvent.actionName === 'longpress') onLongPress(item.id);
+    },
+    [onLongPress, item.id],
+  );
+  return (
+    <View style={[styles.row, styles.tabRow, active && styles.rowActive]}>
+      <PressableScale
+        onPress={handlePress}
+        onLongPress={handleLongPress}
+        accessibilityRole="button"
+        accessibilityLabel={host && host !== title ? `${title}, ${host}` : title}
+        accessibilityState={{ selected: active }}
+        accessibilityActions={groupable ? [{ name: 'longpress', label: G.addToGroup }] : []}
+        onAccessibilityAction={handleAction}
+        style={[styles.rowMain, styles.tabMain]}
+      >
+        {/* One line: the title takes the room and ends in "…", the host sits after it at up to 40% of the row. */}
+        <View style={styles.tabLine}>
+          <Text style={styles.title} numberOfLines={1}>
+            {title}
+          </Text>
+          {host ? (
+            <Text style={styles.host} numberOfLines={1}>
+              {host}
+            </Text>
+          ) : null}
+        </View>
+      </PressableScale>
+      <IconButton
+        icon="close"
+        accessibilityLabel={browserTabs.switcher.closeTabLabel(title)}
+        onPress={handleClose}
+      />
+    </View>
+  );
+});
+
+const GroupRow = React.memo(function GroupRow({
+  group,
+  tabs,
+  active,
+  styles,
+  onOpen,
+  onDelete,
+}: {
+  group: TabGroup;
+  tabs: Tab[];
+  active: boolean;
+  styles: ReturnType<typeof makeStyles>;
+  onOpen: (groupId: string) => void;
+  onDelete: (groupId: string) => void;
+}) {
+  const title = groupTitle(group, tabs.length);
+  const handlePress = useCallback(() => {
+    haptic('select');
+    onOpen(group.id);
+  }, [onOpen, group.id]);
+  const handleDelete = useCallback(() => {
+    haptic('warn');
+    onDelete(group.id);
+  }, [onDelete, group.id]);
+  return (
+    <View style={[styles.row, active && styles.rowActive]}>
+      <PressableScale
+        onPress={handlePress}
+        accessibilityRole="button"
+        accessibilityLabel={G.cardLabel(group.name, tabs.length, colourName(group))}
+        accessibilityState={{ selected: active }}
+        style={styles.rowMain}
+      >
+        <View style={styles.groupLine}>
+          <GroupDot group={group} />
+          <Text style={styles.groupName} numberOfLines={1}>
+            {title}
+          </Text>
+          {group.name ? <Text style={styles.count}>{G.count(tabs.length)}</Text> : null}
+        </View>
+        <Text style={styles.host} numberOfLines={1}>
+          {hostsOf(tabs)}
+        </Text>
+      </PressableScale>
+      <IconButton
+        icon="close"
+        accessibilityLabel={G.deleteGroupLabel(group.name)}
+        onPress={handleDelete}
+      />
+    </View>
+  );
+});
+
 /** The full-screen tab list, and the group page over it. The parent unmounts it when closed. */
 export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNewTab, onCloseAll, onDismiss, initialGroup, groups, canGroup }: TabSwitcherProps) {
   const { colors } = useTheme();
@@ -116,91 +244,60 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
     }
   };
 
-  const renderTab = (item: Tab) => {
-    const title = titleOf(item);
-    const host = isBlank(item) ? '' : hostOf(item.url);
-    const active = item.id === activeId;
-    return (
-      <View style={[styles.row, styles.tabRow, active && styles.rowActive]}>
-        <PressableScale
-          onPress={() => {
-            haptic('select');
-            onSelect(item.id);
-          }}
-          onLongPress={() => {
-            haptic('tap');
-            setTabMenu(item.id);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={host && host !== title ? `${title}, ${host}` : title}
-          accessibilityState={{ selected: active }}
-          accessibilityActions={canGroup(item.id) ? [{ name: 'longpress', label: G.addToGroup }] : []}
-          onAccessibilityAction={(e) => {
-            if (e.nativeEvent.actionName === 'longpress') setTabMenu(item.id);
-          }}
-          style={[styles.rowMain, styles.tabMain]}
-        >
-          {/* One line: the title takes the room and ends in "…", the host sits after it at up to 40% of the row. */}
-          <View style={styles.tabLine}>
-            <Text style={styles.title} numberOfLines={1}>
-              {title}
-            </Text>
-            {host ? (
-              <Text style={styles.host} numberOfLines={1}>
-                {host}
-              </Text>
-            ) : null}
-          </View>
-        </PressableScale>
-        <IconButton
-          icon="close"
-          accessibilityLabel={browserTabs.switcher.closeTabLabel(title)}
-          onPress={() => {
-            haptic('tap');
-            onClose(item.id);
-          }}
-        />
-      </View>
-    );
-  };
+  const handleOpenGroup = useCallback((groupId: string) => setPage(groupId), []);
+  const handleDeleteGroup = useCallback((groupId: string) => groups.deleteGroup(groupId), [groups]);
 
-  const renderGroup = (group: TabGroup, tabs: Tab[]) => {
-    const active = tabs.some((t) => t.id === activeId);
-    const title = groupTitle(group, tabs.length);
-    return (
-      <View style={[styles.row, active && styles.rowActive]}>
-        <PressableScale
-          onPress={() => {
-            haptic('select');
-            setPage(group.id);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={G.cardLabel(group.name, tabs.length, colourName(group))}
-          accessibilityState={{ selected: active }}
-          style={styles.rowMain}
-        >
-          <View style={styles.groupLine}>
-            <GroupDot group={group} />
-            <Text style={styles.groupName} numberOfLines={1}>
-              {title}
-            </Text>
-            {group.name ? <Text style={styles.count}>{G.count(tabs.length)}</Text> : null}
-          </View>
-          <Text style={styles.host} numberOfLines={1}>
-            {hostsOf(tabs)}
-          </Text>
-        </PressableScale>
-        <IconButton
-          icon="close"
-          accessibilityLabel={G.deleteGroupLabel(group.name)}
-          onPress={() => {
-            haptic('warn');
-            groups.deleteGroup(group.id);
-          }}
+  const rowLayouts = useMemo(() => {
+    const out: { length: number; offset: number }[] = new Array(entries.length);
+    let offset = 0;
+    for (let i = 0; i < entries.length; i++) {
+      const length = entries[i].kind === 'tab' ? TAB_ROW_HEIGHT : GROUP_ROW_HEIGHT;
+      out[i] = { length, offset };
+      offset += length + ROW_GAP;
+    }
+    return out;
+  }, [entries]);
+
+  const fixedLayout = PixelRatio.getFontScale() <= 1;
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<SwitcherEntry> | null | undefined, index: number) => {
+      const slot = rowLayouts[index];
+      if (slot) return { length: slot.length, offset: slot.offset, index };
+      return { length: TAB_ROW_HEIGHT, offset: index * (TAB_ROW_HEIGHT + ROW_GAP), index };
+    },
+    [rowLayouts],
+  );
+
+  const renderItem = useCallback(
+    ({ item: entry }: { item: SwitcherEntry }) => {
+      if (entry.kind === 'tab') {
+        const item = entry.tab;
+        return (
+          <TabRow
+            item={item}
+            active={item.id === activeId}
+            groupable={canGroup(item.id)}
+            styles={styles}
+            onSelect={onSelect}
+            onClose={onClose}
+            onLongPress={setTabMenu}
+          />
+        );
+      }
+      const active = entry.tabs.some((t) => t.id === activeId);
+      return (
+        <GroupRow
+          group={entry.group}
+          tabs={entry.tabs}
+          active={active}
+          styles={styles}
+          onOpen={handleOpenGroup}
+          onDelete={handleDeleteGroup}
         />
-      </View>
-    );
-  };
+      );
+    },
+    [activeId, canGroup, handleDeleteGroup, handleOpenGroup, onClose, onSelect, styles],
+  );
 
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -214,10 +311,11 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
       </View>
       <FlatList
         data={entries}
-        keyExtractor={(e) => (e.kind === 'tab' ? e.tab.id : e.group.id)}
+        keyExtractor={entryKey}
         extraData={activeId}
+        getItemLayout={fixedLayout ? getItemLayout : undefined}
         contentContainerStyle={styles.list}
-        renderItem={({ item }) => (item.kind === 'tab' ? renderTab(item.tab) : renderGroup(item.group, item.tabs))}
+        renderItem={renderItem}
       />
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={browserTabs.switcher.menuLabel} returnFocusRef={menuRef}>
         <ListRow

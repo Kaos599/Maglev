@@ -49,6 +49,8 @@ import { formatEta } from '../../utils/rates';
 /** The code a stopped phase reads when Rust sent none. */
 const PHASE_CODE: Partial<Record<DebridJob['phase'], string>> = { limit: 'DEBRID_LIMIT', sign_in: 'DEBRID_SIGN_IN', failed: 'DEBRID_FAILED' };
 
+const debridItemKey = (x: FileRow<TreeFile> | DebridJobFile) => x.key;
+
 /**
  * The page of one torrent sent to a debrid service. Everything comes from the job in the engine's snapshot and the link
  * downloads it started; the handlers are `useDebridActions`.
@@ -156,6 +158,50 @@ export default function DebridScreen() {
     [row, busy, actions, goBack],
   );
 
+  const childById = useMemo(
+    () => new Map<string, DownloadSnapshot>((row?.children ?? []).map((d) => [d.id, d])),
+    [row],
+  );
+  const sizesKnown = useMemo(() => (job ? job.files.every((f) => f.size != null) : false), [job]);
+  const openChild = useCallback(
+    (childId: string) => router.push({ pathname: '/download/[id]', params: { id: childId } }),
+    [router],
+  );
+  const renderItem = useCallback(
+    ({ item, index: i }: { item: FileRow<TreeFile> | DebridJobFile; index: number }) => {
+      if (!choosing) {
+        const f = item as DebridJobFile;
+        return (
+          <View style={styles.fileGap}>
+            <FileLine file={f} child={f.downloadId ? childById.get(f.downloadId) ?? null : null} onOpen={openChild} />
+          </View>
+        );
+      }
+      const r = item as FileRow<TreeFile>;
+      if (r.kind === 'up') return <UpRow parentName={dirName(r.parent)} onPress={browser.goUp} />;
+      if (r.kind === 'folder') {
+        const node = r.node;
+        const ticked = tickTotals(node.all, picked);
+        const { line } = folderLine(node.bytes, ticked, node.all.length, sizesKnown, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
+        return (
+          <FolderRow
+            name={node.name}
+            line={line}
+            state={tickState(node.all, picked)}
+            showBox
+            onToggle={() => toggleFolder(node.all)}
+            onPress={() => browser.enter(node.path)}
+            accessibilityLabel={folderSpoken(node.name, node.all.length, ticked.count, undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined)}
+            boxLabel={folderViewCopy.tickFolder(node.name)}
+            arrivalIndex={fresh ? i : undefined}
+          />
+        );
+      }
+      return <AddFileRow file={r.file} label={r.label} checked={picked.has(r.file.index)} onToggle={toggleFile} arrivalIndex={fresh ? i : undefined} />;
+    },
+    [browser, childById, choosing, fresh, openChild, picked, sizesKnown, styles.fileGap, toggleFile, toggleFolder],
+  );
+
   // A cold start from a notification lands here before the engine's first list: wait for it rather than say "gone".
   if (id && !job && !listsLive) {
     return (
@@ -195,11 +241,9 @@ export default function DebridScreen() {
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const archiveLine = job.phase === 'done' ? debridArchiveLine(job) : null;
   const removeNote = debridRemoveNote(job);
-  const childById = new Map<string, DownloadSnapshot>(row.children.map((d) => [d.id, d]));
   const sized = row.children.reduce((n, d) => n + d.downloaded, 0);
   const pickedBytes = job.files.reduce((n, f, i) => (picked.has(i) ? n + (f.size ?? 0) : n), 0);
   const totalBytes = job.files.reduce((n, f) => n + (f.size ?? 0), 0);
-  const sizesKnown = job.files.every((f) => f.size != null);
 
   const headerActions = (
     <>
@@ -215,41 +259,11 @@ export default function DebridScreen() {
       {/* The file list is virtualised: a torrent can hold thousands of files. Everything above it is the list's header. */}
       <FlatList
         data={(choosing ? browser.view.rows : job.files) as readonly (FileRow<TreeFile> | DebridJobFile)[]}
-        keyExtractor={(x) => (choosing ? (x as FileRow<TreeFile>).key : (x as DebridJobFile).key)}
+        keyExtractor={debridItemKey}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         initialNumToRender={20}
-        renderItem={({ item, index: i }) => {
-          if (!choosing) {
-            const f = item as DebridJobFile;
-            return (
-              <View style={styles.fileGap}>
-                <FileLine file={f} child={f.downloadId ? childById.get(f.downloadId) ?? null : null} onOpen={(childId) => router.push({ pathname: '/download/[id]', params: { id: childId } })} />
-              </View>
-            );
-          }
-          const row = item as FileRow<TreeFile>;
-          if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
-          if (row.kind === 'folder') {
-            const node = row.node;
-            const ticked = tickTotals(node.all, picked);
-            const { line } = folderLine(node.bytes, ticked, node.all.length, sizesKnown, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
-            return (
-              <FolderRow
-                name={node.name}
-                line={line}
-                state={tickState(node.all, picked)}
-                showBox
-                onToggle={() => toggleFolder(node.all)}
-                onPress={() => browser.enter(node.path)}
-                accessibilityLabel={folderSpoken(node.name, node.all.length, ticked.count, undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined)}
-                boxLabel={folderViewCopy.tickFolder(node.name)}
-                arrivalIndex={fresh ? i : undefined}
-              />
-            );
-          }
-          return <AddFileRow file={row.file} label={row.label} checked={picked.has(row.file.index)} onToggle={toggleFile} arrivalIndex={fresh ? i : undefined} />;
-        }}
+        renderItem={renderItem}
         ListEmptyComponent={<Text style={styles.hint}>{copy.noFiles}</Text>}
         ListFooterComponent={
           choosing && job.files.length > 0 ? (

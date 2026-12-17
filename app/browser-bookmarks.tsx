@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { FlatList, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
@@ -13,6 +13,49 @@ import { removeWithUndo } from '../components/browser/bookmarkActions';
 import { filterBookmarks, moveBookmark, useBookmarks, type Bookmark } from '../utils/browser/bookmarks';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { exportBookmarksToFile, importBookmarksFromFile } from '../utils/browser/bookmarkTransfer';
+
+const BOOKMARK_ROW_HEIGHT = 56;
+const bookmarkKey = (b: Bookmark) => b.id;
+const getBookmarkItemLayout = (_data: ArrayLike<Bookmark> | null | undefined, index: number) => ({
+  length: BOOKMARK_ROW_HEIGHT,
+  offset: BOOKMARK_ROW_HEIGHT * index,
+  index,
+});
+
+const BookmarkRow = React.memo(function BookmarkRow({
+  item,
+  styles,
+  onOpen,
+  onOpenMenu,
+}: {
+  item: Bookmark;
+  styles: ReturnType<typeof makeStyles>;
+  onOpen: (url: string) => void;
+  onOpenMenu: (b: Bookmark) => void;
+}) {
+  const handlePress = useCallback(() => onOpen(item.url), [onOpen, item.url]);
+  const handleMenu = useCallback(() => onOpenMenu(item), [onOpenMenu, item]);
+  return (
+    <View style={styles.row}>
+      <PressableScale
+        onPress={handlePress}
+        onLongPress={handleMenu}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.title}, ${item.host}`}
+        accessibilityHint={bookmarkCopy.tileHint}
+        style={styles.rowMain}
+      >
+        <Text style={styles.title} numberOfLines={1}>
+          {item.title}
+        </Text>
+        <Text style={styles.meta} numberOfLines={1}>
+          {item.host}
+        </Text>
+      </PressableScale>
+      <IconButton icon="more" accessibilityLabel={bookmarkCopy.moreLabel(item.title)} onPress={handleMenu} />
+    </View>
+  );
+});
 
 /** Every bookmark in stored order, with search. States: Empty (none saved), List, NoResults (search matched nothing). */
 export default function BrowserBookmarksScreen() {
@@ -43,10 +86,17 @@ export default function BrowserBookmarksScreen() {
     },
     [router],
   );
-  const openMenu = (b: Bookmark) => {
+  const openMenu = useCallback((b: Bookmark) => {
     haptic('select');
     setMenuFor(b);
-  };
+  }, []);
+
+  const renderItem = useCallback(
+    ({ item }: { item: Bookmark }) => <BookmarkRow item={item} styles={styles} onOpen={open} onOpenMenu={openMenu} />,
+    [open, openMenu, styles],
+  );
+
+  const getItemLayout = PixelRatio.getFontScale() <= 1 ? getBookmarkItemLayout : undefined;
 
   const body = () => {
     if (bookmarks.length === 0) {
@@ -65,28 +115,10 @@ export default function BrowserBookmarksScreen() {
     return (
       <FlatList
         data={shown}
-        keyExtractor={(b) => b.id}
+        keyExtractor={bookmarkKey}
+        getItemLayout={getItemLayout}
         keyboardShouldPersistTaps="handled"
-        renderItem={({ item }) => (
-          <View style={styles.row}>
-            <PressableScale
-              onPress={() => open(item.url)}
-              onLongPress={() => openMenu(item)}
-              accessibilityRole="button"
-              accessibilityLabel={`${item.title}, ${item.host}`}
-              accessibilityHint={bookmarkCopy.tileHint}
-              style={styles.rowMain}
-            >
-              <Text style={styles.title} numberOfLines={1}>
-                {item.title}
-              </Text>
-              <Text style={styles.meta} numberOfLines={1}>
-                {item.host}
-              </Text>
-            </PressableScale>
-            <IconButton icon="more" accessibilityLabel={bookmarkCopy.moreLabel(item.title)} onPress={() => openMenu(item)} />
-          </View>
-        )}
+        renderItem={renderItem}
       />
     );
   };

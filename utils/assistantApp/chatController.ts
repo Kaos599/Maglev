@@ -369,7 +369,7 @@ export function createChatController(deps: ChatDeps): ChatController {
       retry: retryLast,
       askAbout,
       answer,
-      sourceFor: (handle) => runner.sourceFor(handle),
+      sourceFor,
     };
   }
 
@@ -1035,6 +1035,10 @@ export function createChatController(deps: ChatDeps): ChatController {
       warningAccepted: p.warningAcceptedAt !== null,
       hasKey: hasKey(),
     });
+  }
+
+  function sourceFor(handle: string): string | undefined {
+    return runner.sourceFor(handle);
   }
 
   const controller: ChatController = {

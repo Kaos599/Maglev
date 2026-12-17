@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { FoundItem } from 'maglev-engine';
@@ -29,7 +29,9 @@ function iconFor(item: FoundItem): PixelIconName {
   return KIND_ICON[item.kind];
 }
 
-function Row({
+const foundKey = (i: FoundItem) => i.id;
+
+const Row = React.memo(function Row({
   item,
   userAgent,
   onPress,
@@ -46,14 +48,17 @@ function Row({
   /** The file is already a download in Transfers: the row says so and a tap opens it. */
   inTransfers?: boolean;
   userAgent: string;
-  onPress: () => void;
-  onLongPress: () => void;
-  onRemove: () => void;
+  onPress: (item: FoundItem) => void;
+  onLongPress: (item: FoundItem) => void;
+  onRemove: (item: FoundItem) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { probeStream } = useMaglevEngine();
   const [thumbFailed, setThumbFailed] = useState(false);
+  const handlePress = useCallback(() => onPress(item), [onPress, item]);
+  const handleLongPress = useCallback(() => onLongPress(item), [onLongPress, item]);
+  const handleRemove = useCallback(() => onRemove(item), [onRemove, item]);
   const installer = isInstaller(item);
   // While ticking, a stream can't be ticked (it is saved from its own sheet): it is dimmed and takes no tap.
   const unavailable = selecting && !canSelect(item);
@@ -66,8 +71,8 @@ function Row({
   return (
     <View style={styles.rowWrap}>
       <PressableScale
-        onPress={onPress}
-        onLongPress={onLongPress}
+        onPress={handlePress}
+        onLongPress={handleLongPress}
         disabled={unavailable}
         accessibilityRole="button"
         accessibilityLabel={`${item.name}, ${meta}${inTransfers ? `, ${foundTray.inTransfers}` : ''}`}
@@ -102,7 +107,7 @@ function Row({
       </PressableScale>
       {selecting ? null : (
         <PressableScale
-          onPress={onRemove}
+          onPress={handleRemove}
           haptic="select"
           feedback="sink"
           hitSlop={8}
@@ -115,7 +120,7 @@ function Row({
       )}
     </View>
   );
-}
+});
 
 export interface FoundTrayProps {
   visible: boolean;
@@ -163,6 +168,8 @@ export function FoundTray({ visible, items, onClose, onPick, onPickStream, onRem
 
   // null = not selecting. A long press on a row starts it.
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
   const selecting = picked != null;
   const pickedItems = useMemo(() => (picked ? shown.filter((i) => picked.has(i.id)) : []), [picked, shown]);
   const selectable = useMemo(() => shown.filter(canSelect).length, [shown]);
@@ -172,6 +179,42 @@ export function FoundTray({ visible, items, onClose, onPick, onPickStream, onRem
     setPicked(null);
     onClose();
   };
+
+  const listStyle = useMemo(() => ({ maxHeight: height * 0.55 }), [height]);
+
+  const handleRowPress = useCallback(
+    (item: FoundItem) => {
+      if (pickedRef.current) {
+        if (canSelect(item)) setPicked((prev) => (prev ? toggleSelected(prev, item.id) : prev));
+        return;
+      }
+      const dl = transfers?.get(item.id);
+      if (dl && onOpenTransfer) onOpenTransfer(dl);
+      else if (item.stream) onPickStream(item);
+      else onPick(item);
+    },
+    [transfers, onOpenTransfer, onPickStream, onPick],
+  );
+
+  const handleRowLongPress = useCallback((item: FoundItem) => {
+    if (!pickedRef.current && canSelect(item)) setPicked(new Set([item.id]));
+  }, []);
+
+  const renderItem = useCallback(
+    ({ item }: { item: FoundItem }) => (
+      <Row
+        item={item}
+        userAgent={userAgent}
+        inTransfers={transfers?.has(item.id) ?? false}
+        selecting={selecting}
+        checked={picked?.has(item.id) ?? false}
+        onPress={handleRowPress}
+        onLongPress={handleRowLongPress}
+        onRemove={onRemove}
+      />
+    ),
+    [handleRowLongPress, handleRowPress, onRemove, picked, selecting, transfers, userAgent],
+  );
 
   const copyLink = async (item: FoundItem) => {
     try {
@@ -287,31 +330,9 @@ export function FoundTray({ visible, items, onClose, onPick, onPickStream, onRem
           <FlatList
             data={shown}
             extraData={picked}
-            keyExtractor={(i) => i.id}
-            style={{ maxHeight: height * 0.55 }}
-            renderItem={({ item }) => (
-              <Row
-                item={item}
-                userAgent={userAgent}
-                inTransfers={transfers?.has(item.id) ?? false}
-                selecting={selecting}
-                checked={picked?.has(item.id) ?? false}
-                onPress={() => {
-                  if (picked) {
-                    if (canSelect(item)) setPicked(toggleSelected(picked, item.id));
-                    return;
-                  }
-                  const dl = transfers?.get(item.id);
-                  if (dl && onOpenTransfer) onOpenTransfer(dl);
-                  else if (item.stream) onPickStream(item);
-                  else onPick(item);
-                }}
-                onLongPress={() => {
-                  if (!picked && canSelect(item)) setPicked(new Set([item.id]));
-                }}
-                onRemove={() => onRemove(item)}
-              />
-            )}
+            keyExtractor={foundKey}
+            style={listStyle}
+            renderItem={renderItem}
           />
           <PressableScale
             onPress={onScanAgain}

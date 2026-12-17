@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
@@ -11,8 +11,8 @@ import { Shimmer } from './Shimmer';
 export interface ProposalCardProps {
   view: ProposalCardView;
   state: CardState;
-  onConfirm: () => void;
-  onDismiss: () => void;
+  onConfirm: (cardId: string) => void;
+  onDismiss: (cardId: string) => void;
 }
 
 /**
@@ -23,6 +23,13 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [riskyOpen, setRiskyOpen] = useState(false);
+
+  const handleConfirm = useCallback(() => onConfirm(view.cardId), [onConfirm, view.cardId]);
+  const handleDismiss = useCallback(() => onDismiss(view.cardId), [onDismiss, view.cardId]);
+  const onConfirmPress = useCallback(() => {
+    if (view.risky) setRiskyOpen(true);
+    else onConfirm(view.cardId);
+  }, [onConfirm, view.cardId, view.risky]);
 
   switch (state.kind) {
     case 'done':
@@ -52,11 +59,6 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
   const working = state.kind === 'confirming' || state.kind === 'executing';
   const confirmLabel = state.kind === 'confirming' ? 'Checking…' : state.kind === 'executing' ? 'Working…' : state.kind === 'failed' ? 'Try again' : view.confirmLabel;
   const problem = state.kind === 'failed' ? state.error : state.reason;
-
-  const onConfirmPress = () => {
-    if (view.risky) setRiskyOpen(true);
-    else onConfirm();
-  };
 
   return (
     <View style={[styles.card, view.danger && styles.cardDanger]}>
@@ -123,7 +125,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
           disabled={working}
           onPress={onConfirmPress}
         />
-        <Button label={view.dismissLabel} variant="secondary" disabled={working} onPress={onDismiss} />
+        <Button label={view.dismissLabel} variant="secondary" disabled={working} onPress={handleDismiss} />
       </View>
 
       {/* Same copy as the risky-source confirmation in the Search tab. */}
@@ -135,7 +137,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
               fullWidth
               onPress={() => {
                 setRiskyOpen(false);
-                onConfirm();
+                handleConfirm();
               }}
             />
             <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />

@@ -121,6 +121,79 @@ function group(rows: HistoryEntry[], now: number, collapsed: ReadonlySet<number>
   return out;
 }
 
+const historyKey = (i: HistoryEntry) => i.url;
+
+const HistorySectionHeader = React.memo(function HistorySectionHeader({
+  section,
+  isCollapsed,
+  iconColor,
+  styles,
+  onToggle,
+}: {
+  section: DaySection;
+  isCollapsed: boolean;
+  iconColor: string;
+  styles: ReturnType<typeof makeStyles>;
+  onToggle: (day: number) => void;
+}) {
+  const count = historyCopy.pageCount(section.count, section.more);
+  const handlePress = useCallback(() => onToggle(section.day), [onToggle, section.day]);
+  return (
+    <PressableScale
+      onPress={handlePress}
+      accessibilityRole="button"
+      accessibilityLabel={`${section.title}, ${count}`}
+      accessibilityState={{ expanded: !isCollapsed }}
+      accessibilityHint={isCollapsed ? historyCopy.expandHint : historyCopy.collapseHint}
+      style={styles.header}
+    >
+      <Text style={styles.headerTitle} numberOfLines={1}>
+        {section.title}
+      </Text>
+      <Text style={styles.headerCount}>{count}</Text>
+      <PixelIcon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={16} color={iconColor} />
+    </PressableScale>
+  );
+});
+
+const HistoryRow = React.memo(function HistoryRow({
+  item,
+  styles,
+  onOpen,
+  onOpenMenu,
+}: {
+  item: HistoryEntry;
+  styles: ReturnType<typeof makeStyles>;
+  onOpen: (url: string) => void;
+  onOpenMenu: (entry: HistoryEntry) => void;
+}) {
+  const handlePress = useCallback(() => onOpen(item.url), [onOpen, item.url]);
+  const handleMenu = useCallback(() => onOpenMenu(item), [onOpenMenu, item]);
+  const time = timeLabel(item.lastVisited);
+  return (
+    <View style={styles.row}>
+      <PressableScale
+        onPress={handlePress}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.title || item.host}, ${item.host}, ${time}`}
+        style={styles.rowMain}
+      >
+        <Text style={styles.title} numberOfLines={1}>
+          {item.title || item.host}
+        </Text>
+        <Text style={styles.meta} numberOfLines={1}>
+          {item.host} · {time}
+        </Text>
+      </PressableScale>
+      <IconButton
+        icon="more"
+        accessibilityLabel={historyCopy.rowMenuLabel(item.title || item.host)}
+        onPress={handleMenu}
+      />
+    </View>
+  );
+});
+
 export default function BrowserHistoryScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -275,6 +348,29 @@ export default function BrowserHistoryScreen() {
       return next;
     });
   }, []);
+
+  const handleEndReached = useCallback(() => {
+    void loadMore();
+  }, [loadMore]);
+
+  const renderSectionHeader = useCallback(
+    ({ section }: { section: DaySection }) => (
+      <HistorySectionHeader
+        section={section}
+        isCollapsed={collapsed.has(section.day)}
+        iconColor={colors.textFaint}
+        styles={styles}
+        onToggle={toggleDay}
+      />
+    ),
+    [collapsed, colors.textFaint, styles, toggleDay],
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: HistoryEntry }) => <HistoryRow item={item} styles={styles} onOpen={open} onOpenMenu={setMenuFor} />,
+    [open, styles],
+  );
+
   const searching = query !== '';
 
   const body = () => {
@@ -310,56 +406,16 @@ export default function BrowserHistoryScreen() {
     return (
       <SectionList
         sections={sections}
-        keyExtractor={(i) => i.url}
+        keyExtractor={historyKey}
         stickySectionHeadersEnabled
         keyboardShouldPersistTaps="handled"
         initialNumToRender={20}
         windowSize={7}
-        onEndReached={() => void loadMore()}
+        onEndReached={handleEndReached}
         onEndReachedThreshold={0.5}
         ListFooterComponent={loadingMore ? <Text style={styles.more}>{historyCopy.loadMore}</Text> : undefined}
-        renderSectionHeader={({ section }) => {
-          const isCollapsed = collapsed.has(section.day);
-          const count = historyCopy.pageCount(section.count, section.more);
-          return (
-            <PressableScale
-              onPress={() => toggleDay(section.day)}
-              accessibilityRole="button"
-              accessibilityLabel={`${section.title}, ${count}`}
-              accessibilityState={{ expanded: !isCollapsed }}
-              accessibilityHint={isCollapsed ? historyCopy.expandHint : historyCopy.collapseHint}
-              style={styles.header}
-            >
-              <Text style={styles.headerTitle} numberOfLines={1}>
-                {section.title}
-              </Text>
-              <Text style={styles.headerCount}>{count}</Text>
-              <PixelIcon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={16} color={colors.textFaint} />
-            </PressableScale>
-          );
-        }}
-        renderItem={({ item }) => (
-          <View style={styles.row}>
-            <PressableScale
-              onPress={() => open(item.url)}
-              accessibilityRole="button"
-              accessibilityLabel={`${item.title || item.host}, ${item.host}, ${timeLabel(item.lastVisited)}`}
-              style={styles.rowMain}
-            >
-              <Text style={styles.title} numberOfLines={1}>
-                {item.title || item.host}
-              </Text>
-              <Text style={styles.meta} numberOfLines={1}>
-                {item.host} · {timeLabel(item.lastVisited)}
-              </Text>
-            </PressableScale>
-            <IconButton
-              icon="more"
-              accessibilityLabel={historyCopy.rowMenuLabel(item.title || item.host)}
-              onPress={() => setMenuFor(item)}
-            />
-          </View>
-        )}
+        renderSectionHeader={renderSectionHeader}
+        renderItem={renderItem}
       />
     );
   };

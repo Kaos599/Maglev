@@ -87,6 +87,8 @@ interface Row {
   line: string;
 }
 
+const linkRowKey = (r: Row) => r.link.key;
+
 /**
  * Review links. The text was already read into a list of links; the person ticks what to add. Add hands the ticked
  * links to the batch queue in the engine, which keeps going when this screen is gone.
@@ -354,7 +356,7 @@ export default function AddLinksScreen() {
         </View>
         {links.length > MAX_LINKS ? <Banner tone="warning" title={C.capNote(MAX_LINKS)} /> : null}
       </View>
-      <FlatList data={shown} keyExtractor={(r) => r.link.key} renderItem={renderItem} style={styles.list} initialNumToRender={20} windowSize={9} />
+      <FlatList data={shown} keyExtractor={linkRowKey} renderItem={renderItem} style={styles.list} initialNumToRender={20} windowSize={9} />
       <View style={styles.foot}>
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         {addError ? (

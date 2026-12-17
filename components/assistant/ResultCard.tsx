@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useCallback, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
@@ -12,8 +12,8 @@ export interface ResultCardProps {
   view: ResultCardView;
   /** Whether a magnet or .torrent URL is known for this result. */
   canChoose: boolean;
-  onChooseFiles: () => void;
-  onAskAbout: () => void;
+  onChooseFiles: (handle: string) => void;
+  onAskAbout: (handle: string) => void;
   onChip: (key: TokenKey) => void;
 }
 
@@ -24,6 +24,8 @@ const FIT_TEXT = { fits: 'Fits', tight: 'Tight', too_big: 'Too big' } as const;
 export const ResultCard = memo(function ResultCard({ view, canChoose, onChooseFiles, onAskAbout, onChip }: ResultCardProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const handleChooseFiles = useCallback(() => onChooseFiles(view.handle), [onChooseFiles, view.handle]);
+  const handleAskAbout = useCallback(() => onAskAbout(view.handle), [onAskAbout, view.handle]);
   const fitTint = view.fit === 'fits' ? colors.accentText : view.fit === 'tight' ? colors.warning : colors.danger;
   const meta = [view.sizeText, view.sharingText, view.sourcesText].filter(Boolean).join(' · ');
 
@@ -101,8 +103,8 @@ export const ResultCard = memo(function ResultCard({ view, canChoose, onChooseFi
 
       <View style={styles.actions}>
         {/* R1-8: a red result can't be added, from a card or from here. */}
-        <Button label="Choose files" variant="secondary" disabled={!canChoose || !!view.expired || view.safety?.level === 'red'} onPress={onChooseFiles} />
-        <Button label="Ask about this" variant="ghost" disabled={!!view.expired} onPress={onAskAbout} />
+        <Button label="Choose files" variant="secondary" disabled={!canChoose || !!view.expired || view.safety?.level === 'red'} onPress={handleChooseFiles} />
+        <Button label="Ask about this" variant="ghost" disabled={!!view.expired} onPress={handleAskAbout} />
       </View>
     </View>
   );

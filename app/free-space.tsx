@@ -12,6 +12,8 @@ import { Checkbox } from '../components/detail/Checkbox';
 import { DeleteSheet } from '../components/transfers/DeleteSheet';
 import { buildFinishedRows, guardReserveOf, selectedBytes, usableFree, type FinishedRow } from '../components/transfers/freeSpace';
 
+const freeSpaceKey = (r: FinishedRow) => r.key;
+
 /**
  * Free up space: free space against the reserve, then finished
  * torrents and finished link downloads, largest first. Sizes come from the engine; an unknown one shows a dash.
@@ -129,7 +131,7 @@ export default function FreeSpaceScreen() {
                 onPress={() => setSelected(selected.size === rows.length ? new Set() : new Set(rows.map((r) => r.id)))}
             />
           </View>
-          <FlatList data={rows} keyExtractor={(r) => r.key} renderItem={renderRow} extraData={selected} contentContainerStyle={styles.list} />
+          <FlatList data={rows} keyExtractor={freeSpaceKey} renderItem={renderRow} extraData={selected} contentContainerStyle={styles.list} />
         </>
       )}
       {selected.size > 0 ? (

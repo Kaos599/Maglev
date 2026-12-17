@@ -43,6 +43,8 @@ const ALL = 'all';
 /** Opening the tab refreshes the feeds, but never more than once in this long. */
 const REFRESH_MIN_MS = 2 * 60 * 1000;
 
+const feedItemKey = (i: FeedItem) => `${i.feedId}:${i.id}`;
+
 export default function FeedsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -387,7 +389,7 @@ export default function FeedsScreen() {
       <RefreshTrain onRefresh={onRefresh}>
       <FlatList
         data={items}
-        keyExtractor={(i) => `${i.feedId}:${i.id}`}
+        keyExtractor={feedItemKey}
         renderItem={renderItem}
         ListHeaderComponent={header}
         ListEmptyComponent={

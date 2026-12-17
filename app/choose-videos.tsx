@@ -68,6 +68,86 @@ const RowThumb = React.memo(function RowThumb({ uri, style }: { uri: string | nu
   );
 });
 
+const pickerEntryKey = (e: VideoPlaylistEntry) => e.url;
+const queueEntryKey = (e: VideoQueue['entries'][number], i: number) => `${e.id}-${i}`;
+
+const PickerRow = React.memo(function PickerRow({
+  item,
+  index,
+  checked,
+  arriving,
+  unavailableLabel,
+  styles,
+  onToggle,
+}: {
+  item: VideoPlaylistEntry;
+  index: number;
+  checked: boolean;
+  arriving: boolean;
+  unavailableLabel: string;
+  styles: ReturnType<typeof makeStyles>;
+  onToggle: (e: VideoPlaylistEntry, on: boolean) => void;
+}) {
+  const dur = formatPlaylistDuration(item.durationSec);
+  const handleCheckbox = useCallback((next: boolean) => onToggle(item, next), [onToggle, item]);
+  const handlePress = useCallback(() => onToggle(item, !checked), [onToggle, item, checked]);
+  return (
+    <ArrivalSlide index={arriving ? index : undefined}>
+      <View style={styles.row}>
+        <Checkbox checked={checked} disabled={item.unavailable} onChange={handleCheckbox} accessibilityLabel={`${index + 1}. ${item.title}`} />
+        <Pressable
+          style={styles.rowPress}
+          onPress={handlePress}
+          disabled={item.unavailable}
+          importantForAccessibility="no"
+          accessibilityElementsHidden
+        >
+          <RowThumb uri={item.thumbnail} style={styles.thumb} />
+          <View style={styles.rowText}>
+            <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
+            {item.unavailable ? <Text style={styles.rowMeta}>{unavailableLabel}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}
+          </View>
+        </Pressable>
+      </View>
+    </ArrivalSlide>
+  );
+});
+
+const QueueRow = React.memo(function QueueRow({
+  entryId,
+  index,
+  title,
+  resultLabel,
+  failed,
+  canRetryOne,
+  busy,
+  retryLabel,
+  styles,
+  onRetryOne,
+}: {
+  entryId: string;
+  index: number;
+  title: string;
+  resultLabel: string;
+  failed: boolean;
+  canRetryOne: boolean;
+  busy: boolean;
+  retryLabel: string;
+  styles: ReturnType<typeof makeStyles>;
+  onRetryOne: (entryId: string) => void;
+}) {
+  const handleRetry = useCallback(() => onRetryOne(entryId), [onRetryOne, entryId]);
+  return (
+    <View style={[styles.resultRow, canRetryOne && styles.resultRowInline]}>
+      <View style={styles.resultText}>
+        <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${title}`}</Text>
+        <Text style={[styles.rowMeta, failed && styles.failed]}>{resultLabel}</Text>
+      </View>
+      {canRetryOne ? <Button label={retryLabel} variant="secondary" disabled={busy} onPress={handleRetry} /> : null}
+    </View>
+  );
+});
+
 function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   // A music site's album or set is songs: the words say so there, and stay "videos" on video sites.
   const C = playlistCopy(isMusicLink(url));
@@ -220,7 +300,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     setMore(info.truncated);
   };
 
-  const toggle = (e: VideoPlaylistEntry, on: boolean) => {
+  const toggle = useCallback((e: VideoPlaylistEntry, on: boolean) => {
     if (e.unavailable) return;
     haptic('select');
     setPicked((set) => {
@@ -229,7 +309,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       else next.delete(e.url);
       return next;
     });
-  };
+  }, []);
 
   const selectAll = () => {
     haptic('tap');
@@ -303,6 +383,21 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     router.replace({ pathname: '/choose-videos', params: { queue: res.id } });
   };
 
+  const renderPickerItem = useCallback(
+    ({ item, index }: { item: VideoPlaylistEntry; index: number }) => (
+      <PickerRow
+        item={item}
+        index={index}
+        checked={picked.has(item.url)}
+        arriving={arriving}
+        unavailableLabel={C.unavailable}
+        styles={styles}
+        onToggle={toggle}
+      />
+    ),
+    [C.unavailable, arriving, picked, styles, toggle],
+  );
+
   if (phase === 'reading') {
     return (
       <Screen title={C.title} onBack={onClose}>
@@ -370,34 +465,11 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     <Screen title={C.title} onBack={onClose}>
       <FlatList
         data={entries}
-        keyExtractor={(e) => e.url}
+        keyExtractor={pickerEntryKey}
         ListHeaderComponent={header}
         ListFooterComponent={footer}
         extraData={picked}
-        renderItem={({ item, index }) => {
-          const on = picked.has(item.url);
-          const dur = formatPlaylistDuration(item.durationSec);
-          return (
-            <ArrivalSlide index={arriving ? index : undefined}>
-            <View style={styles.row}>
-              <Checkbox checked={on} disabled={item.unavailable} onChange={(next) => toggle(item, next)} accessibilityLabel={`${index + 1}. ${item.title}`} />
-              <Pressable
-                style={styles.rowPress}
-                onPress={() => toggle(item, !on)}
-                disabled={item.unavailable}
-                importantForAccessibility="no"
-                accessibilityElementsHidden
-              >
-                <RowThumb uri={item.thumbnail} style={styles.thumb} />
-                <View style={styles.rowText}>
-                  <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
-                  {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}
-                </View>
-              </Pressable>
-            </View>
-            </ArrivalSlide>
-          );
-        }}
+        renderItem={renderPickerItem}
       />
       <View style={styles.bottom}>
         {accountSite ? (
@@ -539,20 +611,58 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   };
 
   // A finished list runs its failed videos again where it is, so the ones that went in keep their place in the list.
-  const retryFailedHere = async (entryId?: string) => {
-    if (busy) return;
-    setBusy(true);
-    haptic('tap');
-    const res = await maglevEngine.videoQueueRetryFailed(id, entryId ?? null);
-    setBusy(false);
-    if (!res.ok) {
-      haptic('fail');
-      setRefused(true);
-      return;
-    }
-    setRefused(false);
-    reload.current();
-  };
+  const retryFailedHere = useCallback(
+    async (entryId?: string) => {
+      if (busy) return;
+      setBusy(true);
+      haptic('tap');
+      const res = await maglevEngine.videoQueueRetryFailed(id, entryId ?? null);
+      setBusy(false);
+      if (!res.ok) {
+        haptic('fail');
+        setRefused(true);
+        return;
+      }
+      setRefused(false);
+      reload.current();
+    },
+    [busy, id],
+  );
+
+  const handleRetryOne = useCallback(
+    (entryId: string) => {
+      void retryFailedHere(entryId);
+    },
+    [retryFailedHere],
+  );
+
+  const queueState = queue?.state;
+  const renderQueueItem = useCallback(
+    ({ item, index }: { item: VideoQueue['entries'][number]; index: number }) => {
+      const failed = item.result === 'failed';
+      // One failed video can run again by itself once the list has ended.
+      const canRetryOne = !isBatch && settled && queueState === 'done' && (failed || item.result === 'timeout');
+      const resultLabel =
+        isBatch && failed
+          ? batchFailureLabel(item.code) ?? entryResultLabel(item, BC.results, BC.failedByKind)
+          : entryResultLabel(item, isBatch ? BC.results : C.results);
+      return (
+        <QueueRow
+          entryId={item.id}
+          index={index}
+          title={item.title}
+          resultLabel={resultLabel}
+          failed={failed}
+          canRetryOne={canRetryOne}
+          busy={busy}
+          retryLabel={C.tryAgain}
+          styles={styles}
+          onRetryOne={handleRetryOne}
+        />
+      );
+    },
+    [busy, handleRetryOne, isBatch, queueState, settled, styles],
+  );
 
   const retry = async () => {
     if (!queue || busy) return;
@@ -630,7 +740,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     <Screen title={isBatch ? BC.detailsTitle : queue.title || C.title} onBack={onClose}>
       <FlatList
         data={queue.entries}
-        keyExtractor={(e, i) => `${e.id}-${i}`}
+        keyExtractor={queueEntryKey}
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.count} accessibilityLiveRegion="polite">{headline}</Text>
@@ -641,20 +751,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
             {running ? <Button label={stopping ? C.stopping : C.stopAdding} variant="secondary" disabled={stopping} onPress={() => void stop()} /> : null}
           </View>
         }
-        renderItem={({ item, index }) => {
-          const failed = item.result === 'failed';
-          // One failed video can run again by itself once the list has ended.
-          const canRetryOne = !isBatch && settled && queue.state === 'done' && (failed || item.result === 'timeout');
-          return (
-            <View style={[styles.resultRow, canRetryOne && styles.resultRowInline]}>
-              <View style={styles.resultText}>
-              <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
-              <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed ? batchFailureLabel(item.code) ?? entryResultLabel(item, BC.results, BC.failedByKind) : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
-              </View>
-              {canRetryOne ? <Button label={C.tryAgain} variant="secondary" disabled={busy} onPress={() => void retryFailedHere(item.id)} /> : null}
-            </View>
-          );
-        }}
+        renderItem={renderQueueItem}
       />
       {settled ? (
         <View style={styles.bottom}>
