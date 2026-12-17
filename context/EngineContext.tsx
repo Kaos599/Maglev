@@ -49,6 +49,8 @@ import { noteRemoved, recordSnapshot } from '../utils/stats';
 import { getCatchCopiedLinks } from '../utils/prefs/clipboard';
 import { smoothDownloadsSpeed } from '../utils/downloadCopy';
 import { UNDO_BASE_MS, undoWindowMs } from '../utils/undoWindow';
+import { prefetchAllowed } from '../components/search/prefetch';
+import { pendingNeedOf } from '../utils/admission';
 
 /** Bundle-load time, the zero point for the cold-start log (UI spec S10.3). */
 const JS_LOADED_AT = Date.now();
@@ -198,6 +200,8 @@ interface EngineContextType {
   /** Result carries `retryAfterSecs` when rate limited. */
   reannounce: (id: string) => Promise<EngineResult<{ retryAfterSecs?: number }>>;
   getFreeSpace: () => Promise<EngineResult<FreeSpace>>;
+  /** Bytes unfinished torrents and link downloads still have to write, read on demand from live refs. */
+  getPendingNeed: () => number;
   /** True while the phone is on mobile data (any link that is not unmetered Wi-Fi or Ethernet). Refreshed when the app comes back. */
   onMeteredNetwork: boolean;
   /** False only when the phone itself reports no connection. Unknown counts as online. */
@@ -259,7 +263,7 @@ type ActionKeys =
   | 'checkClipboard' | 'clearClipboardMagnet' | 'pauseTorrent' | 'resumeTorrent' | 'pauseAll' | 'resumeAll' | 'resumeHeldNotice'
   | 'deleteTorrent' | 'removeTorrents' | 'removeTransfers' | 'undoRemove' | 'dismissNotice' | 'showNotice'
   | 'startTorrent' | 'addTorrent' | 'resolveMetadata' | 'setFilePriority' | 'setFilePriorities' | 'reannounce'
-  | 'getFreeSpace' | 'openLiveUpdateSettings' | 'getPieceBitfield' | 'getTorrentDetail' | 'watchDetail'
+  | 'getFreeSpace' | 'getPendingNeed' | 'openLiveUpdateSettings' | 'getPieceBitfield' | 'getTorrentDetail' | 'watchDetail'
   | 'startHttpStream' | 'refreshPermissions' | 'refreshTransfers' | 'retryEngine' | 'restartEngine' | 'probeUrl' | 'probeStream' | 'resolveFreshStreamLink'
   | 'startDownload' | 'pauseDownload' | 'resumeDownload' | 'retryDownload' | 'setDownloadLimits'
   | 'removeDownload' | 'refreshDownloadUrl';
@@ -351,6 +355,84 @@ const tapViewStore = (() => {
 export function useTapView(id: string | undefined): TapView | null {
   const get = useCallback(() => (id ? tapViewStore.get(id) : null), [id]);
   return useSyncExternalStore(tapViewStore.subscribe, get, get);
+}
+
+const noopSubscribe = () => () => {};
+const returnTrue = () => true;
+
+/**
+ * Lowercase torrent ids outside React state: notifies subscribers only when torrent membership
+ * changes, not on 1-second speed/progress ticks.
+ */
+const torrentIdSetStore = (() => {
+  let ids: ReadonlySet<string> = new Set();
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    getSnapshot: (): ReadonlySet<string> => ids,
+    publish(rows: readonly TransferTelemetry[]) {
+      const next = new Set<string>();
+      for (const r of rows) next.add(r.id.toLowerCase());
+      if (next.size === ids.size) {
+        let same = true;
+        for (const id of next) {
+          if (!ids.has(id)) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return;
+      }
+      ids = next;
+      listeners.forEach((fn) => fn());
+    },
+  };
+})();
+
+/** Lowercase set of torrent ids currently in Transfers. Re-renders only when membership changes. */
+export function useTorrentIdSet(): ReadonlySet<string> {
+  return useSyncExternalStore(torrentIdSetStore.subscribe, torrentIdSetStore.getSnapshot, torrentIdSetStore.getSnapshot);
+}
+
+/**
+ * Whether background metadata prefetch is allowed under Wi-Fi-only rules, outside React state:
+ * notifies subscribers only when the boolean result flips.
+ */
+const prefetchNetworkStore = (() => {
+  let allowed = false;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    getSnapshot: (): boolean => allowed,
+    publish(torrents: readonly TransferTelemetry[], downloads: readonly DownloadSnapshot[]) {
+      const next = prefetchAllowed({ wifiOnly: true, torrents, downloads });
+      if (next === allowed) return;
+      allowed = next;
+      listeners.forEach((fn) => fn());
+    },
+  };
+})();
+
+/**
+ * Whether background metadata prefetch may use the network right now. Re-renders only when the
+ * boolean flips; when `wifiOnly` is false it always returns true without subscribing.
+ */
+export function usePrefetchNetworkAllowed(wifiOnly: boolean): boolean {
+  return useSyncExternalStore(
+    wifiOnly ? prefetchNetworkStore.subscribe : noopSubscribe,
+    wifiOnly ? prefetchNetworkStore.getSnapshot : returnTrue,
+    wifiOnly ? prefetchNetworkStore.getSnapshot : returnTrue,
+  );
 }
 
 const EMPTY_AGGREGATE: TransferAggregate = {
@@ -878,7 +960,16 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     () => (linkDown > 0 ? { ...torrentTelemetry, totalDownloadSpeedBytes: torrentTelemetry.totalDownloadSpeedBytes + linkDown } : torrentTelemetry),
     [torrentTelemetry, linkDown],
   );
-  useEffect(() => tapViewStore.publish(telemetry.torrents), [telemetry.torrents]);
+  useEffect(() => {
+    tapViewStore.publish(telemetry.torrents);
+    torrentIdSetStore.publish(telemetry.torrents);
+  }, [telemetry.torrents]);
+  useEffect(() => prefetchNetworkStore.publish(telemetry.torrents, downloads), [telemetry.torrents, downloads]);
+
+  const telemetryTorrentsRef = useRef(telemetry.torrents);
+  telemetryTorrentsRef.current = telemetry.torrents;
+  const visibleDownloadsRef = useRef(downloads);
+  visibleDownloadsRef.current = downloads;
 
   // A pending tap ends when engine telemetry agrees (settled in `ingest`), or when it is older than
   // OVERRIDE_TIMEOUT_MS: then telemetry is trusted again, silently. A failed engine call says so
@@ -1259,6 +1350,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const reannounce = useCallback((id: string) => maglevEngine.reannounce(id), []);
   const getFreeSpace = useCallback(() => maglevEngine.getFreeSpace(), []);
+  const getPendingNeed = useCallback(() => pendingNeedOf(telemetryTorrentsRef.current, visibleDownloadsRef.current), []);
 
   // Mobile data: asked once at start, again each time the app becomes active, and kept live by the native network
   // event while this screen tree is mounted. Unknown counts as not metered.
@@ -1419,6 +1511,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setFilePriorities,
       reannounce,
       getFreeSpace,
+      getPendingNeed,
       openLiveUpdateSettings,
       getPieceBitfield,
       getTorrentDetail,
@@ -1442,7 +1535,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [
       checkClipboard, clearClipboardMagnet, pauseTorrent, resumeTorrent, pauseAll, resumeAll, showHeldNotice, deleteTorrent,
       removeTorrents, removeTransfers, undoRemove, dismissNotice, showNotice, startTorrent, addTorrent,
-      resolveMetadata, setFilePriority, setFilePriorities, reannounce, getFreeSpace, openLiveUpdateSettings,
+      resolveMetadata, setFilePriority, setFilePriorities, reannounce, getFreeSpace, getPendingNeed, openLiveUpdateSettings,
       getPieceBitfield, getTorrentDetail, watchDetail, startHttpStream, refreshPermissions, refreshTransfers, retryEngine,
       restartEngine, probeUrl, probeStream, resolveFreshStreamLink, startDownload, pauseDownload, resumeDownload, retryDownload,
       setDownloadLimits, removeDownload, refreshDownloadUrl,

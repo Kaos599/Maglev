@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { useEngineActions, useEngineState, useTorrentIdSet } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -42,12 +42,15 @@ interface FeedState {
 const ALL = 'all';
 /** Opening the tab refreshes the feeds, but never more than once in this long. */
 const REFRESH_MIN_MS = 2 * 60 * 1000;
+const feedItemKey = (i: FeedItem) => `${i.feedId}:${i.id}`;
 
 export default function FeedsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { startTorrent, restartEngine, telemetry, onMeteredNetwork } = useMaglevEngine();
+  const { startTorrent, restartEngine } = useEngineActions();
+  const { onMeteredNetwork } = useEngineState();
+  const inList = useTorrentIdSet();
   const { settings } = useSettings();
   // A one-tap add reaches peers at once. With a debrid default it goes through Add torrent, where the choice is made.
   const { accounts: debridAccounts, loaded: debridLoaded, failed: debridFailed, reload: reloadDebrid } = useDebridAccounts();
@@ -201,7 +204,6 @@ export default function FeedsScreen() {
   );
 
   const feedById = useMemo(() => new Map(feeds.map((f) => [f.id, f])), [feeds]);
-  const inList = useMemo(() => new Set(telemetry.torrents.map((t) => t.id.toLowerCase())), [telemetry.torrents]);
 
   const newCount = useMemo(() => {
     let n = 0;
@@ -229,17 +231,17 @@ export default function FeedsScreen() {
 
   const isNew = useCallback((item: FeedItem) => !(seen[item.feedId] ?? []).includes(item.id), [seen]);
 
-  const visibleFeeds = selected === ALL ? feeds : feeds.filter((f) => f.id === selected);
+  const visibleFeeds = useMemo(() => (selected === ALL ? feeds : feeds.filter((f) => f.id === selected)), [feeds, selected]);
   const items = useMemo(() => {
     const all: FeedItem[] = [];
     for (const f of visibleFeeds) all.push(...(states[f.id]?.items ?? []));
     return all.sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0));
   }, [visibleFeeds, states]);
-  const errored = visibleFeeds.filter((f) => states[f.id]?.status === 'error');
-  const loadingAny = visibleFeeds.some((f) => !states[f.id] || states[f.id].status === 'loading');
+  const errored = useMemo(() => visibleFeeds.filter((f) => states[f.id]?.status === 'error'), [visibleFeeds, states]);
+  const loadingAny = useMemo(() => visibleFeeds.some((f) => !states[f.id] || states[f.id].status === 'loading'), [visibleFeeds, states]);
 
   const isAdded = useCallback(
-    (item: FeedItem) => sessionAdded.has(`${item.feedId}:${item.id}`) || (!!item.infoHash && inList.has(item.infoHash)),
+    (item: FeedItem) => sessionAdded.has(`${item.feedId}:${item.id}`) || (!!item.infoHash && inList.has(item.infoHash.toLowerCase())),
     [inList, sessionAdded],
   );
 
@@ -280,6 +282,7 @@ export default function FeedsScreen() {
   const renderItem = useCallback(
     ({ item }: { item: FeedItem }) => (
       <FeedItemRow
+        item={item}
         title={item.title}
         feedName={feedById.get(item.feedId)?.name ?? ''}
         sizeBytes={item.sizeBytes}
@@ -287,11 +290,42 @@ export default function FeedsScreen() {
         hasSource={!!item.source}
         added={isAdded(item)}
         busy={busyId === `${item.feedId}:${item.id}`}
-        onAdd={() => handleAdd(item)}
+        onAdd={handleAdd}
         isNew={isNew(item)}
       />
     ),
     [busyId, feedById, handleAdd, isAdded, isNew],
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <View>
+        {notice ? <NoticeBanner notice={notice} onDismiss={dismiss} /> : null}
+        {errored.map((f) => (
+          <View key={f.id} style={styles.errorWrap}>
+            <Banner
+              tone="danger"
+              title={banners.feeds.loadFailed(f.name).title}
+              body={states[f.id]?.error}
+              actionLabel="Retry"
+              onAction={() => void loadOne(f)}
+              actionBeside
+            />
+          </View>
+        ))}
+      </View>
+    ),
+    [notice, dismiss, errored, styles.errorWrap, states, loadOne],
+  );
+
+  const listEmpty = useMemo(
+    () =>
+      loadingAny ? (
+        <SkeletonRows />
+      ) : errored.length > 0 ? undefined : (
+        <EmptyBlock icon="feeds" title={empty.feeds.nothingNew.title} body={empty.feeds.nothingNew.body} />
+      ),
+    [loadingAny, errored.length],
   );
 
   const sheet = (
@@ -334,24 +368,6 @@ export default function FeedsScreen() {
 
   const selectedFeed = selected === ALL ? null : feedById.get(selected) ?? null;
 
-  const header = (
-    <View>
-      {notice ? <NoticeBanner notice={notice} onDismiss={dismiss} /> : null}
-      {errored.map((f) => (
-        <View key={f.id} style={styles.errorWrap}>
-          <Banner
-            tone="danger"
-            title={banners.feeds.loadFailed(f.name).title}
-            body={states[f.id]?.error}
-            actionLabel="Retry"
-            onAction={() => void loadOne(f)}
-            actionBeside
-          />
-        </View>
-      ))}
-    </View>
-  );
-
   return (
     <Screen title="Feeds" edges={EDGES_NO_BOTTOM}>
       <View style={styles.sub}>
@@ -387,16 +403,10 @@ export default function FeedsScreen() {
       <RefreshTrain onRefresh={onRefresh}>
       <FlatList
         data={items}
-        keyExtractor={(i) => `${i.feedId}:${i.id}`}
+        keyExtractor={feedItemKey}
         renderItem={renderItem}
-        ListHeaderComponent={header}
-        ListEmptyComponent={
-          loadingAny ? (
-            <SkeletonRows />
-          ) : errored.length > 0 ? undefined : (
-            <EmptyBlock icon="feeds" title={empty.feeds.nothingNew.title} body={empty.feeds.nothingNew.body} />
-          )
-        }
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={listEmpty}
         contentContainerStyle={styles.list}
         // The pull is the train's own gesture, as in Transfers; this scroll view lets it start at the top.
         renderScrollComponent={renderRefreshScroll}

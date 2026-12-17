@@ -1,12 +1,13 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useCallback, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
-import { relativeTime } from '../../utils/feeds';
+import { type FeedItem, relativeTime } from '../../utils/feeds';
 import { IconButton } from '../ui';
 
 export interface FeedItemRowProps {
+  item: FeedItem;
   title: string;
   feedName: string;
   sizeBytes: number | null;
@@ -14,14 +15,15 @@ export interface FeedItemRowProps {
   hasSource: boolean;
   added: boolean;
   busy?: boolean;
-  onAdd: () => void;
+  onAdd: (item: FeedItem) => void;
   /** Not seen yet: stays marked until the user acts on it or taps Mark all seen. */
   isNew?: boolean;
 }
 
-function FeedItemRowImpl({ title, feedName, sizeBytes, publishedAt, hasSource, added, busy, onAdd, isNew }: FeedItemRowProps) {
+function FeedItemRowImpl({ item, title, feedName, sizeBytes, publishedAt, hasSource, added, busy, onAdd, isNew }: FeedItemRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const handleAdd = useCallback(() => onAdd(item), [onAdd, item]);
   const meta = [sizeBytes ? formatBytes(sizeBytes) : null, relativeTime(publishedAt) || null, feedName]
     .filter(Boolean)
     .join(' · ');
@@ -43,7 +45,7 @@ function FeedItemRowImpl({ title, feedName, sizeBytes, publishedAt, hasSource, a
           icon="download"
           color={colors.accentText}
           accessibilityLabel={hasSource ? `Add ${title}` : `${title}, no torrent link`}
-          onPress={onAdd}
+          onPress={handleAdd}
           disabled={!hasSource || busy}
         />
       )}

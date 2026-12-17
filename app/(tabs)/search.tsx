@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, AppState, Dimensions, ScrollView, StyleSheet, Text, View, findNodeHandle, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { usePrefetchNetworkAllowed, useTorrentIdSet } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -11,7 +11,6 @@ import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Scree
 import { ResultRow } from '../../components/search/ResultRow';
 import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../components/search/SkeletonRows';
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
-import { prefetchAllowed } from '../../components/search/prefetch';
 import { magnetHash, metadataPrefetch } from '../../components/search/metadataCache';
 import { infoHashFromMagnet, withTorrentSource } from '../../utils/search/magnet';
 import { noteAddedFrom } from '../../utils/search/addedFrom';
@@ -69,12 +68,13 @@ interface FixHintItem {
 }
 type ListItem = MergedResult | FixHintItem;
 const FIX_AFTER = 3;
+const listKeyExtractor = (item: ListItem) => ('fixHint' in item ? 'fix-hint' : keyOfResult(item));
+const listItemType = (item: ListItem) => ('fixHint' in item ? 'fix' : 'result');
 
 export default function SearchScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { telemetry, downloads } = useMaglevEngine();
   const { settings } = useSettings();
   const [prefs, updatePrefs] = useSearchPrefs();
 
@@ -271,9 +271,8 @@ export default function SearchScreen() {
     if (q.trim().length >= MIN_QUERY) setRecents(addRecentSearch(q));
   }, []);
 
-  // Keyed by the ids, not the array: telemetry ticks every second, and a new Set would re-render every row.
-  const inListKey = useMemo(() => telemetry.torrents.map((t) => t.id.toLowerCase()).join(','), [telemetry.torrents]);
-  const inList = useMemo(() => new Set(inListKey ? inListKey.split(',') : []), [inListKey]);
+  // External store: updates only when torrent membership changes, never on 1-second speed ticks.
+  const inList = useTorrentIdSet();
   // Magnets fetched from a detail page, by info hash, so Share, Copy and Add never fetch the same result twice.
   const resolvedMagnets = useRef(new Map<string, string>());
   // A row shows as added only once the torrent is in Transfers, never while its Add torrent screen is still open.
@@ -459,10 +458,8 @@ export default function SearchScreen() {
     unusableDefault(debridDefault, debridAccounts, debridFailed, DEBRID_SERVICES),
     debridEnabled ? debridLoaded : true,
   );
-  const netOk = useMemo(
-    () => peersFirst && prefetchAllowed({ wifiOnly: settings.network.wifiOnly, torrents: telemetry.torrents, downloads }),
-    [peersFirst, settings.network.wifiOnly, telemetry.torrents, downloads],
-  );
+  const prefetchNetAllowed = usePrefetchNetworkAllowed(settings.network.wifiOnly);
+  const netOk = peersFirst && prefetchNetAllowed;
   const top = shown[0];
   const topMagnet = top && top.magnet && !isAdded(top.infoHash) ? withTorrentSource(top.magnet, top.torrentUrl) : null;
   const topKey = topMagnet ? magnetHash(topMagnet) : null;
@@ -540,27 +537,30 @@ export default function SearchScreen() {
   }, [shown, showFix]);
 
   const renderItem = useCallback(
-    ({ item }: { item: ListItem }) =>
-      'fixHint' in item ? (
-        fixBanner
-      ) : (
-      <ResultRow
-        name={item.name}
-        category={item.category}
-        sizeBytes={item.sizeBytes}
-        seeders={item.seeders}
-        leechers={item.leechers}
-        age={formatAgeLong(item.publishedAt)}
-        via={item.sources.map(nameOf).join(' · ')}
-        risky={riskySources(item, providers, prefs.warnUnsafe)}
-        added={isAdded(item.infoHash)}
-        busy={busyHashes.has(item.infoHash)}
-        onAdd={() => requestAdd(item)}
-        onOpen={() => setPreview(item)}
-        onFollow={followTargetOf(item) ? () => setFollowing(followTargetOf(item)) : undefined}
-      />
-      ),
-    [fixBanner, followTargetOf, busyHashes, requestAdd, setPreview, isAdded, nameOf, providers, prefs.warnUnsafe],
+    ({ item }: { item: ListItem }) => {
+      if ('fixHint' in item) return fixBanner;
+      const risky = riskySources(item, providers, prefs.warnUnsafe);
+      return (
+        <ResultRow
+          item={item}
+          name={item.name}
+          category={item.category}
+          sizeBytes={item.sizeBytes}
+          seeders={item.seeders}
+          leechers={item.leechers}
+          age={formatAgeLong(item.publishedAt)}
+          via={item.sources.map(nameOf).join(' · ')}
+          risky={risky ? risky.join(', ') : null}
+          added={isAdded(item.infoHash)}
+          busy={busyHashes.has(item.infoHash)}
+          onAdd={requestAdd}
+          onOpen={setPreview}
+          followTarget={followTargetOf(item)}
+          onFollow={setFollowing}
+        />
+      );
+    },
+    [fixBanner, followTargetOf, busyHashes, requestAdd, isAdded, nameOf, providers, prefs.warnUnsafe],
   );
 
   const watchThisSearch = useCallback(() => {
@@ -605,6 +605,38 @@ export default function SearchScreen() {
 
   const enabledCount = prefs.enabled.length;
   const offCount = useMemo(() => countOffSources([...providers.values()], prefs.enabled, prefs.adult), [providers, prefs.enabled, prefs.adult]);
+  const retrySearch = useCallback(() => setRetryTick((n) => n + 1), []);
+  const showMoreSkeleton = searching && shown.length > 0;
+  const listFooter = useMemo(() => (showMoreSkeleton ? <SkeletonRows count={SKELETON_MORE_COUNT} /> : null), [showMoreSkeleton]);
+  const noAnswer = !!update && answered === 0;
+  const listEmpty = useMemo(() => {
+    if (searching) return <SkeletonRows count={SKELETON_FIRST_COUNT} />;
+    const emptyResults = noAnswer ? (
+      <EmptyBlock
+        icon="warning"
+        error
+        title={empty.search.noAnswer.title}
+        body={empty.search.noAnswer.body}
+        primary={{ label: 'Retry', icon: 'retry', onPress: retrySearch }}
+      />
+    ) : (
+      // Sources that are off could have answered. Changing them restarts the search through `searchKey`.
+      <EmptyBlock
+        icon="search"
+        title={empty.search.noResults(trimmed, offCount).title}
+        body={empty.search.noResults(trimmed, offCount).body}
+        primary={offCount > 0 ? { label: SEARCH_TURN_ON_MORE, onPress: openProviders } : undefined}
+      />
+    );
+    return showFix ? (
+      <>
+        {fixBanner}
+        {emptyResults}
+      </>
+    ) : (
+      emptyResults
+    );
+  }, [searching, noAnswer, retrySearch, trimmed, offCount, openProviders, showFix, fixBanner]);
   let body: React.ReactNode;
   if (idle) {
     body =
@@ -649,50 +681,19 @@ export default function SearchScreen() {
       />
     );
   } else {
-    const emptyResults =
-      update && answered === 0 ? (
-        <EmptyBlock
-          icon="warning"
-          error
-          title={empty.search.noAnswer.title}
-          body={empty.search.noAnswer.body}
-          primary={{ label: 'Retry', icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
-        />
-      ) : (
-        // Sources that are off could have answered. Changing them restarts the search through `searchKey`.
-        <EmptyBlock
-          icon="search"
-          title={empty.search.noResults(trimmed, offCount).title}
-          body={empty.search.noResults(trimmed, offCount).body}
-          primary={offCount > 0 ? { label: SEARCH_TURN_ON_MORE, onPress: openProviders } : undefined}
-        />
-      );
     const list = (
       <View style={styles.listWrap} onLayout={onListLayout}>
         <FlashList
           key={rankKey}
           data={listData}
-          keyExtractor={(item: ListItem) => ('fixHint' in item ? 'fix-hint' : keyOfResult(item))}
-          getItemType={(item: ListItem) => ('fixHint' in item ? 'fix' : 'result')}
+          keyExtractor={listKeyExtractor}
+          getItemType={listItemType}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
           keyboardShouldPersistTaps="handled"
           onScroll={onListScroll}
-          ListFooterComponent={searching && shown.length > 0 ? <SkeletonRows count={SKELETON_MORE_COUNT} /> : null}
-          ListEmptyComponent={
-            searching ? (
-              <SkeletonRows count={SKELETON_FIRST_COUNT} />
-            ) : (
-              showFix ? (
-                <>
-                  {fixBanner}
-                  {emptyResults}
-                </>
-              ) : (
-                emptyResults
-              )
-            )
-          }
+          ListFooterComponent={listFooter}
+          ListEmptyComponent={listEmpty}
         />
       </View>
     );

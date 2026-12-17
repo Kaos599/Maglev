@@ -1,16 +1,19 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type, touch } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { MEDIA_WORD, mediaKind, type MediaKind } from '../../utils/search/mediaType';
+import type { MergedResult } from '../../utils/search/types';
+import type { FollowTarget } from '../../utils/follow';
 import { IconButton, LoadingDots } from '../ui';
 import { haptic } from '../../constants/haptics';
 import { useSearchPrefs } from '../../utils/prefs/search';
 import { isLowShare, sharingBadge } from './sharing';
 
 export interface ResultRowProps {
+  item: MergedResult;
   name: string;
   /** The search category the result came from, when known. */
   category?: string;
@@ -21,15 +24,16 @@ export interface ResultRowProps {
   /** Age written out, e.g. "3 months ago". Empty when unknown. */
   age: string;
   via: string;
-  /** Names of the flagged sources when every source is known for fake or harmful uploads. */
-  risky?: string[] | null;
+  /** Comma-joined names of flagged sources when every source is known for fake or harmful uploads. */
+  risky?: string | null;
   added: boolean;
   busy?: boolean;
-  onAdd: () => void;
+  onAdd: (item: MergedResult) => void;
   /** Tapping or holding the row opens the preview, which has Add, Share, Copy and Open in browser. */
-  onOpen: () => void;
+  onOpen: (item: MergedResult) => void;
   /** Set only for TV and anime episodes or season packs. */
-  onFollow?: () => void;
+  followTarget?: FollowTarget | null;
+  onFollow?: (target: FollowTarget) => void;
 }
 
 const count = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString('en-US'));
@@ -45,7 +49,7 @@ const KIND_ICON: Record<MediaKind, PixelIconName> = {
   unknown: 'file',
 };
 
-function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via, risky, added, busy, onAdd, onOpen, onFollow }: ResultRowProps) {
+function ResultRowImpl({ item, name, category, sizeBytes, seeders, leechers, age, via, risky, added, busy, onAdd, onOpen, followTarget, onFollow }: ResultRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [{ resultNameLines }] = useSearchPrefs();
@@ -57,15 +61,21 @@ function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via,
   const badge = sharingBadge(seeders);
   // The whole card lights up while a finger is on it (same colour as a pressed ListRow), and stays lit while held.
   const [pressed, setPressed] = useState(false);
+  const handleOpen = useCallback(() => onOpen(item), [onOpen, item]);
+  const handleLongPress = useCallback(() => {
+    haptic('select');
+    onOpen(item);
+  }, [onOpen, item]);
+  const handleAdd = useCallback(() => onAdd(item), [onAdd, item]);
+  const handleFollow = useCallback(() => {
+    if (followTarget && onFollow) onFollow(followTarget);
+  }, [followTarget, onFollow]);
   return (
     <View style={[styles.row, pressed && styles.pressed, isLowShare(seeders) && !added && styles.dim]}>
       <Pressable
         style={styles.main}
-        onPress={onOpen}
-        onLongPress={() => {
-          haptic('select');
-          onOpen();
-        }}
+        onPress={handleOpen}
+        onLongPress={handleLongPress}
         accessibilityHint="Press and hold for the same details"
         onPressIn={() => setPressed(true)}
         onPressOut={() => setPressed(false)}
@@ -108,16 +118,16 @@ function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via,
             </View>
           ) : null}
           {risky ? (
-            <View style={styles.risk} accessible accessibilityLabel={`Risky source: ${risky.join(', ')}`}>
+            <View style={styles.risk} accessible accessibilityLabel={`Risky source: ${risky}`}>
               <PixelIcon name="warning" size={16} color={colors.warning} />
               <Text style={styles.riskText} numberOfLines={1}>
-                Risky source: {risky.join(', ')}
+                Risky source: {risky}
               </Text>
             </View>
           ) : null}
         </View>
       </Pressable>
-      {onFollow ? <IconButton icon="bell" color={colors.textMuted} accessibilityLabel={`Follow ${name}`} onPress={onFollow} /> : null}
+      {followTarget && onFollow ? <IconButton icon="bell" color={colors.textMuted} accessibilityLabel={`Follow ${name}`} onPress={handleFollow} /> : null}
       {added ? (
         <IconButton icon="check" color={colors.accentText} accessibilityLabel={`${name}, added`} disabled />
       ) : busy ? (
@@ -126,7 +136,7 @@ function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via,
           <LoadingDots color={colors.download} />
         </View>
       ) : (
-        <IconButton icon="download" color={colors.accentText} accessibilityLabel={`Add ${name}`} onPress={onAdd} />
+        <IconButton icon="download" color={colors.accentText} accessibilityLabel={`Add ${name}`} onPress={handleAdd} />
       )}
     </View>
   );

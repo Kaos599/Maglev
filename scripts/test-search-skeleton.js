@@ -190,16 +190,23 @@ async function main() {
 
   // ---- wiring (source checks)
   const search = read('app/(tabs)/search.tsx');
+  const engine = read('context/EngineContext.tsx');
   const transfers = read('app/(tabs)/index.tsx');
   const skeleton = read('components/search/SkeletonRows.tsx');
   const add = read('app/add-torrent.tsx');
   check('search: results use FlashList, not FlatList', /<FlashList\b/.test(search) && !/\bFlatList\b/.test(search));
-  check('search: skeleton rows before the first result', /ListEmptyComponent=\{\s*searching \?\s*\(\s*<SkeletonRows count=\{SKELETON_FIRST_COUNT\}/.test(search));
+  check(
+    'search: skeleton rows before the first result',
+    /ListEmptyComponent=\{listEmpty\}/.test(search) && /if \(searching\) return <SkeletonRows count=\{SKELETON_FIRST_COUNT\}/.test(search),
+  );
   check('search: stable order applied to the shown rows', /stableOrder\(shownKeys\.current/.test(search));
   // 0.15: the scoreboard is gone; one line says how many sources have answered while results stream in.
   check('search: progress line while sources answer', /Searching… \$\{answered\} of \$\{/.test(search));
   check('search: the read waits for the top row to hold its place', /PREFETCH_STABLE_MS = 1500/.test(search) && /metadataPrefetch\.start\(/.test(search));
-  check('search: the read obeys the network rule', /prefetchAllowed\(/.test(search) && /settings\.network\.wifiOnly/.test(search));
+  check(
+    'search: the read obeys the network rule',
+    /usePrefetchNetworkAllowed\(settings\.network\.wifiOnly\)/.test(search) && /prefetchAllowed\(/.test(engine),
+  );
   check('search: Add opens Add torrent and leaves the read for it to take', /pathname: '\/add-torrent', params: \{ source: ready\.magnet \}/.test(search) && !/cancelIf\(readHash\)/.test(search));
   check('transfers: list uses FlashList, not FlatList', /<FlashList\b/.test(transfers) && !/<FlatList\b/.test(transfers));
   check('transfers: steadyRow still shapes each card', /torrent=\{steadyRow\(item\.torrent\)\}/.test(transfers));
