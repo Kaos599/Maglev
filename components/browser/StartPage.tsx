@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
@@ -46,11 +46,11 @@ export const siteInitial = (host: string) => ((host ?? '').replace(/^www\./i, ''
  * or one empty block when there is nothing at all. Tap opens; long-press on a bookmark offers Open in new tab,
  * Rename and Remove (with Undo).
  */
-export function StartPage({ onOpen, privateMode = false, frequent }: StartPageProps) {
+export const StartPage = React.memo(function StartPage({ onOpen, privateMode = false, frequent }: StartPageProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { showNotice } = useMaglevEngine();
+  const { showNotice } = useEngineActions();
   const [prefs] = useBrowserPrefs();
   const version = useHistoryVersion();
   const bookmarks = useBookmarks();
@@ -226,7 +226,7 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
       <BookmarkSheet visible={renaming != null} onClose={() => setRenaming(null)} url={renaming?.url ?? ''} title={renaming?.title ?? ''} />
     </ScrollView>
   );
-}
+});
 
 function Tile({
   title,
