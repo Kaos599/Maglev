@@ -770,6 +770,12 @@ fn persisted_page_url(url: &str) -> Option<String> {
     (!kept.trim().is_empty()).then_some(kept)
 }
 
+/// Builds a resume record for `rec`, carrying its video `origin` when it came from a video-site read so a later add of
+/// the same video and quality can recognise the partial file even after signed URLs rotate.
+pub(super) fn sidecar_for_record(rec: &DlRecord, url: &str, name: &str, total: Option<u64>, validator: Option<String>) -> Sidecar {
+    Sidecar::new(url, name, total, validator).with_origin(rec.video.as_ref().and_then(|v| v.sidecar_origin()))
+}
+
 /// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
 /// over several connections.
 fn write_record_sidecar(rec: &DlRecord, live: &Live) {
@@ -777,7 +783,7 @@ fn write_record_sidecar(rec: &DlRecord, live: &Live) {
         return;
     }
     let path = sidecar_path(Path::new(&rec.folder), &rec.name);
-    let mut sc = Sidecar::new(&sidecar_url(rec), &rec.name, rec.size, rec.validator.clone());
+    let mut sc = sidecar_for_record(rec, &sidecar_url(rec), &rec.name, rec.size, rec.validator.clone());
     match &live.parts {
         Some(p) => sc.segments = p.snapshot(),
         None => match single_pos_to_write(Sidecar::load(&path).as_ref(), rec.held) {
@@ -1899,3 +1905,6 @@ mod sort_tests;
 
 #[cfg(test)]
 mod share_tests;
+
+#[cfg(test)]
+mod video_origin_tests;

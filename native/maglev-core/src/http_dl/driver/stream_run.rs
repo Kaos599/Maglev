@@ -522,18 +522,18 @@ impl Downloads {
             for r in runs {
                 let _ = r.file.sync_data();
             }
-            let mut sc = Sidecar::new(c.url, c.name, c.est, None);
-            sc.stream = Some(StreamSide {
+            let stream = StreamSide {
                 tracks: runs
                     .iter()
                     .zip(c.tracks.iter())
                     .map(|(r, t)| TrackSide { done: r.done, bytes: r.bytes, total: t.items.len(), last_len: Some(r.last_len).filter(|n| *n > 0) })
                     .collect(),
-            });
+            };
             // Skipped when the download was removed meanwhile.
             let guard = self.inner.lock();
-            sc.origin = guard.records.get(c.id).and_then(|r| r.video.as_ref()).and_then(|v| v.sidecar_origin());
-            if guard.records.contains_key(c.id) {
+            if let Some(rec) = guard.records.get(c.id) {
+                let mut sc = sidecar_for_record(rec, c.url, c.name, c.est, None);
+                sc.stream = Some(stream);
                 let _ = sc.save(&sidecar_path(c.folder, c.name));
             }
         });

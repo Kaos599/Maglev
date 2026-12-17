@@ -487,13 +487,13 @@ impl Downloads {
         typed_host: &str,
         may_refresh: bool,
     ) -> PartsEnd {
-        let Some((folder, name, total, validator, url, limit, has_direct)) = self.update(id, |r, l| {
+        let Some((folder, name, total, validator, mut side, limit, has_direct)) = self.update(id, |r, l| {
             (
                 PathBuf::from(&r.folder),
                 r.name.clone(),
                 r.size,
                 r.validator.clone(),
-                sidecar_url(r),
+                sidecar_for_record(r, &sidecar_url(r), &r.name, r.size, r.validator.clone()),
                 r.down_limit_bps,
                 l.direct.is_some(),
             )
@@ -554,7 +554,6 @@ impl Downloads {
             }
         };
         let side_path = sidecar_path(&folder, &name);
-        let mut side = Sidecar::new(&url, &name, Some(total), validator);
         let mobile_bytes = self
             .update(id, |_, live| {
                 live.mobile_bytes.store(0, Ordering::Relaxed);
