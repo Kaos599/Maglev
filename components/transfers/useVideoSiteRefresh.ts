@@ -4,9 +4,6 @@ import { maglevEngine, type DownloadOptions, type DownloadSnapshot, type EngineR
 import { useEngineActions, useEngineState, useEngineTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useUpdatePrefs } from '../../utils/prefs/update';
-import { buildVideoSiteInfo, engineHeaders, partsOption, postLink } from '../../utils/videoSites';
-import { isVideoSiteUrl } from '../../utils/videoSites';
-import { isPhotoName, noteRefreshFailed, noteRefreshWorked, optionMatchesDownloadKind, pickSameOption, pickSamePhoto, shouldRefresh } from '../../utils/videoSiteRefresh';
 
 type RefreshUrl = (id: string, url: string, options?: import('maglev-engine').DownloadOptions) => Promise<EngineResult>;
 
@@ -27,6 +24,7 @@ type RefreshUrl = (id: string, url: string, options?: import('maglev-engine').Do
  * the same with `restart` (the pasted page itself is no file the engine could start).
  */
 export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst = false, page?: string): Promise<RefreshAnswer> {
+  const { noteRefreshFailed, noteRefreshWorked } = require('../../utils/videoSiteRefresh') as typeof import('../../utils/videoSiteRefresh');
   const res = await readAgain(d, refreshDownloadUrl, updateFirst, page);
   if (res.ok) noteRefreshWorked(d.id);
   else if (!page) noteRefreshFailed(d);
@@ -52,6 +50,11 @@ function videoOf(info: { site: string; id: string }): Pick<DownloadOptions, 'vid
 async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst: boolean, page?: string): Promise<RefreshAnswer> {
   const pageUrl = page ?? d.pageUrl;
   if (!pageUrl) return READ_FAILED;
+  // Loaded on demand so cold launches without a download needing a refresh skip utils/videoSites.ts.
+  const { buildVideoSiteInfo, engineHeaders, isVideoSiteUrl, partsOption, postLink } =
+    require('../../utils/videoSites') as typeof import('../../utils/videoSites');
+  const { isPhotoName, optionMatchesDownloadKind, pickSameOption, pickSamePhoto } =
+    require('../../utils/videoSiteRefresh') as typeof import('../../utils/videoSiteRefresh');
   // The default sign-in mode uses your account only for a site on your sign-in list that asks for it, the same rule
   // the download's first read followed, so a refresh never reaches further than the add did. Sites off the video-host
   // list can be on the sign-in list too (the any-site path asks for an account), so they get the same default.
@@ -117,8 +120,13 @@ export function useVideoSiteRefresh(): void {
   const run = useCallback(
     (list: DownloadSnapshot[]) => {
       if (AppState.currentState !== 'active' || blocked) return;
+      const candidates = list.filter(
+        (d) => d.state === 'needs_link' && (d.error?.code === 'LINK_REFUSED' || d.error?.code === 'LINK_EXPIRED'),
+      );
+      if (candidates.length === 0) return;
+      const { shouldRefresh } = require('../../utils/videoSiteRefresh') as typeof import('../../utils/videoSiteRefresh');
       const now = Date.now();
-      for (const d of list) {
+      for (const d of candidates) {
         if (!shouldRefresh(d, tries.current.get(d.id), now)) continue;
         tries.current.set(d.id, now);
         void refreshVideoSiteDownload(d, refreshDownloadUrl);

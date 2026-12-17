@@ -14,6 +14,8 @@ import { OverlayScope } from '../../utils/debug/debugControls';
 export interface FloatingSheetProps {
   visible: boolean;
   onClose: () => void;
+  /** Called once the closing animation finishes and the sheet unmounts. */
+  onExited?: () => void;
   title: string;
   subtitle?: string;
   children?: React.ReactNode;
@@ -33,7 +35,7 @@ const MIN_CARD = 160;
  *
  * A Modal is its own native window on Android, so the card is rendered inside it.
  */
-export function FloatingSheet({ visible, onClose, title, subtitle, children, testID }: FloatingSheetProps) {
+export function FloatingSheet({ visible, onClose, onExited, title, subtitle, children, testID }: FloatingSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
@@ -63,7 +65,12 @@ export function FloatingSheet({ visible, onClose, title, subtitle, children, tes
 
   useEffect(() => () => { if (focusTimer.current) clearTimeout(focusTimer.current); }, []);
 
-  const unmount = useCallback(() => setMounted(false), []);
+  const exited = useRef(onExited);
+  exited.current = onExited;
+  const unmount = useCallback(() => {
+    setMounted(false);
+    exited.current?.();
+  }, []);
 
   const show = useCallback(() => {
     cancelAnimation(progress);

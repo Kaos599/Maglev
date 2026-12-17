@@ -18,7 +18,7 @@ import { syncScheduleToNative } from '../utils/prefs/schedule';
 import { syncFeedAutomationToNative } from '../utils/prefs/feedAutomation';
 import { initHistory } from '../utils/history';
 import { endPrivateSiteChoices, privateSession } from '../utils/browser/privateSession';
-import { startUpdates } from '../utils/update';
+import { afterFirstFrame } from '../utils/afterFirstFrame';
 import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
 import { watchRollup } from '../utils/stats';
@@ -102,17 +102,26 @@ function AppNavigation() {
     if (resolved) SplashScreen.hideAsync().catch(() => {});
   }, [resolved]);
 
-  // H4 cold start: open history, then wipe or prune. Never blocks render; the History screen waits on it itself.
-  useEffect(() => {
+  // H4 cold start: open history, then wipe or prune. Scheduled after first paint; the History screen waits on it itself.
+  useEffect(() => afterFirstFrame(() => {
     initHistory().catch(() => {});
     // A private session that was killed leaves its host list behind: wipe those cookies now.
     void privateSession.wipe();
     // Site choices from that session go back as they were too.
     endPrivateSiteChoices();
-  }, []);
+  }), []);
 
   // Stats rollup: once when the app comes back and the local month has changed since the last one.
-  useEffect(() => watchRollup(), []);
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    const cancel = afterFirstFrame(() => {
+      stop = watchRollup();
+    });
+    return () => {
+      cancel();
+      stop?.();
+    };
+  }, []);
 
   // Push the saved schedule and feed rules to Kotlin once the engine is up.
   const engineReady = engineStatus.kind === 'ready';
@@ -125,6 +134,7 @@ function AppNavigation() {
   // In-app updates: the daily check when the app becomes active, and the download and install triggers.
   useEffect(() => {
     if (!engineReady) return;
+    const { startUpdates } = require('../utils/update') as typeof import('../utils/update');
     return startUpdates();
   }, [engineReady]);
 

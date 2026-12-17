@@ -11,10 +11,6 @@ import Animated from 'react-native-reanimated';
 import { Button, Dialog, ExperimentalTag } from './ui';
 import { DIALOG_GUTTER, DIALOG_MAX_WIDTH } from './ui/Dialog';
 import { PixelIcon } from './PixelIcon';
-import { Station } from './highlight/Station';
-import { useEntrance, useStagger } from './highlight/useEntrance';
-import { cardAt, scrimAt } from './highlight/timeline';
-import { cardUnit } from './highlight/timing';
 import { highlightPlan, isPlainLaunch } from '../utils/highlights';
 import { clearSharedLaunch, onSharedLinkTaken, sharedLaunchFlag } from '../utils/shareHandoff';
 import { getLastSeenVersion, setLastSeenVersion } from '../utils/prefs/highlights';
@@ -133,6 +129,11 @@ export function HighlightSheet() {
 }
 
 function Body({ highlight, version, open, onExited, onTry, onNotNow, onNotes }: { highlight: Highlight; version: string; open: boolean; onExited: () => void; onTry: () => void; onNotNow: () => void; onNotes: () => void }) {
+  // Loaded on demand so normal launches without an unseen highlight skip Station and its animation modules.
+  const { Station } = require('./highlight/Station') as typeof import('./highlight/Station');
+  const { useEntrance, useStagger } = require('./highlight/useEntrance') as typeof import('./highlight/useEntrance');
+  const { cardAt, scrimAt } = require('./highlight/timeline') as typeof import('./highlight/timeline');
+  const { cardUnit } = require('./highlight/timing') as typeof import('./highlight/timing');
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const { width } = useWindowDimensions();

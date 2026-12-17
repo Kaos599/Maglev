@@ -9,6 +9,7 @@ import {
   settingsStore,
 } from 'maglev-engine';
 import { setHapticsEnabled } from '../constants/haptics';
+import { afterFirstFrame } from '../utils/afterFirstFrame';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
 import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 
@@ -39,8 +40,14 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [vibration]);
 
   useEffect(() => {
-    // Subscribe to store updates (< 1ms dispatch)
+    // Subscribe to store updates (< 1ms dispatch). Skip the synchronous replay on first subscribe:
+    // state already initialized from settingsStore.getSettings() and engine startup reads persisted settings.
+    let initial = true;
     const unsubscribe = settingsStore.subscribe((newSettings) => {
+      if (initial) {
+        initial = false;
+        return;
+      }
       setSettings(newSettings);
       maglevEngine.applySettings(newSettings);
     });
@@ -49,7 +56,8 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => {
     // The Video sites defaults live with the browser's prefs (the stream sheet reads the quality too) and set what
-    // the Quick card for a shared video link does, which Kotlin reads with no JS running: send them now and on every change.
+    // the Quick card for a shared video link does, which Kotlin reads with no JS running: send them after first paint
+    // and immediately on every change.
     const push = () => {
       const p = getBrowserPrefs();
       void maglevEngine.setVideoSitePrefs(p.streamQuality, p.videoType, p.soundLanguage, {
@@ -61,14 +69,18 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         embedInVideo: p.embedInVideo,
       });
     };
-    push();
-    return subscribeBrowserPrefs(push);
+    const cancel = afterFirstFrame(push);
+    const unsubscribe = subscribeBrowserPrefs(push);
+    return () => {
+      cancel();
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
-    // "Open links from other apps" is a manifest alias that Android keeps, so it must be put in line with the pref at start
-    // and whenever the pref changes, whoever changed it: the switch, or a backup restored in this session (or after a
-    // reinstall, which brings the alias back on). The native side skips a call that would change nothing.
+    // "Open links from other apps" is a manifest alias that Android keeps, so it must be put in line with the pref
+    // after first paint and whenever the pref changes, whoever changed it: the switch, or a backup restored in this
+    // session (or after a reinstall, which brings the alias back on). The native side skips a call that would change nothing.
     let sent: boolean | null = null;
     const push = () => {
       const on = getBrowserPrefs().openLinksFromApps;
@@ -76,20 +88,28 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       sent = on;
       if (!setOpenLinks(on)) sent = null; // try again on the next change
     };
-    push();
-    return subscribeBrowserPrefs(push);
+    const cancel = afterFirstFrame(push);
+    const unsubscribe = subscribeBrowserPrefs(push);
+    return () => {
+      cancel();
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
     // The Parts and Video stream chunks settings are also the default for every download added with no count of its own (Quick card, playlists,
-    // feeds), and Kotlin adds those with no JS running: send it now and on every change.
+    // feeds), and Kotlin adds those with no JS running: send them after first paint and immediately on every change.
     const push = () => {
       const p = getLinkDownloadPrefs();
       void maglevEngine.setDownloadParts(p.downloadParts);
       void maglevEngine.setStreamChunks(p.streamChunks);
     };
-    push();
-    return subscribeLinkDownloadPrefs(push);
+    const cancel = afterFirstFrame(push);
+    const unsubscribe = subscribeLinkDownloadPrefs(push);
+    return () => {
+      cancel();
+      unsubscribe();
+    };
   }, []);
 
   // A build from before the "Use debrid" switch may already have an account connected: for those users it starts on. Once

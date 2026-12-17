@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, StyleSheet, View } from 'react-native';
 import { FloatingSheet } from './browser/FloatingSheet';
 import { Button, ButtonPair } from './ui';
@@ -7,6 +7,7 @@ import { useEngineLastCompleted } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
 import { starCopy } from '../constants/copy';
 import { spacing } from '../constants/theme';
+import { afterFirstFrame } from '../utils/afterFirstFrame';
 import { anyOverlayOpen } from '../utils/overlayTracker';
 import { ensureFirstSeen, getStarState, updateStarState } from '../utils/prefs/star';
 import { STAR_DELAY_MS, afterCompleted, afterNever, afterNotNow, afterStarred, shouldAskForStar } from '../utils/star';
@@ -19,15 +20,16 @@ import { STAR_DELAY_MS, afterCompleted, afterNever, afterNotNow, afterStarred, s
 export function StarPrompt() {
   const { lastCompleted } = useEngineLastCompleted();
   const { settings } = useSettings();
+  const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
   const shown = useRef(false);
   const seen = useRef(lastCompleted);
   const onboardedRef = useRef(settings.onboarded);
   onboardedRef.current = settings.onboarded;
 
-  useEffect(() => {
+  useEffect(() => afterFirstFrame(() => {
     ensureFirstSeen();
-  }, []);
+  }), []);
 
   useEffect(() => {
     if (!lastCompleted || lastCompleted === seen.current) return;
@@ -43,12 +45,14 @@ export function StarPrompt() {
       });
       if (!ok) return;
       shown.current = true;
+      setMounted(true);
       setVisible(true);
     }, STAR_DELAY_MS);
     return () => clearTimeout(t);
   }, [lastCompleted]);
 
   const close = () => setVisible(false);
+  const exited = useCallback(() => setMounted(false), []);
   const notNow = () => {
     updateStarState((s) => afterNotNow(s, Date.now()));
     close();
@@ -63,8 +67,10 @@ export function StarPrompt() {
     close();
   };
 
+  if (!mounted) return null;
+
   return (
-    <FloatingSheet visible={visible} onClose={notNow} title={starCopy.title} subtitle={starCopy.body} testID="star-prompt">
+    <FloatingSheet visible={visible} onClose={notNow} onExited={exited} title={starCopy.title} subtitle={starCopy.body} testID="star-prompt">
       <View style={styles.actions}>
         <Button label={starCopy.star} icon="github" onPress={star} />
         <ButtonPair>

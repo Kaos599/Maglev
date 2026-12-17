@@ -5,13 +5,14 @@
 import { clearBrowserData, clearCookies, maglevEngine } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import { getBrowserPrefs, updateBrowserPrefs } from '../prefs/browser';
-import { getSearchPrefs } from '../prefs/search';
-import { PROVIDERS } from '../search/aggregate';
 import { createPrivateSession, searchKeepHosts } from './privateHosts';
 import { noteBefore, parseSiteChoices, PRIVATE_SITE_CHOICES_KEY, restoreLists, type SiteChoiceRecord } from './privateSiteChoices';
 
 /** Hosts to leave alone when expiring cookies: Search's sources and site checks. */
 export function keepHosts(): string[] {
+  // Loaded on demand so normal launches with an empty private host list skip the search provider catalog.
+  const { getSearchPrefs } = require('../prefs/search') as typeof import('../prefs/search');
+  const { PROVIDERS } = require('../search/aggregate') as typeof import('../search/aggregate');
   const p = getSearchPrefs();
   const enabled = new Set(p.enabled);
   return searchKeepHosts({
