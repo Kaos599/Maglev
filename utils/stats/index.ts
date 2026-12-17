@@ -5,7 +5,7 @@
 import type { DownloadSnapshot, Snapshot } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { openStatsDb } from './db.ts';
 import { getStatsPrefs } from './prefs.ts';
-import { createRecorder, type LiveCounts } from './recorder.ts';
+import { createRecorder, toItems, type LiveCounts } from './recorder.ts';
 import { originTags } from './sourceStore.ts';
 import { AppState } from 'react-native';
 import { attachBlockerStore } from './blocker.ts';
@@ -19,6 +19,8 @@ let lastTorrents: Snapshot[] = [];
 const removedIds = new Set<string>();
 /** True once a stale baseline was cleared while Stats are off, so the check runs once. */
 let offCleared = false;
+/** True when Stats were observed off (or forgotten before snapshots arrived) before a recorder existed. */
+let resumedPending = false;
 const liveListeners = new Set<() => void>();
 
 /** Call when the engine confirms the user removed these items: an unfinished one counts as cancelled. */
@@ -71,9 +73,10 @@ export async function recordSnapshot(torrents: readonly Snapshot[], downloads?: 
     if (!lastDownloads) return;
     rememberSnapshots(torrents, lastDownloads);
     if (!getStatsPrefs().keepStats && !recorder) {
+      resumedPending = true;
       if (!offCleared) {
         const store = await getStatsStore();
-        if ((await store.getBaseline()) !== null) await store.setBaseline(null);
+        await store.setBaseline(null);
         offCleared = true;
       }
       return;
@@ -86,7 +89,9 @@ export async function recordSnapshot(torrents: readonly Snapshot[], downloads?: 
         origin: (kind, id, urlDisplay) => originTags.lookup(kind, id, urlDisplay),
         now: () => Date.now(),
         removed: removedIds,
+        resumed: resumedPending,
       });
+      resumedPending = false;
       recorder.subscribeLive(() => liveListeners.forEach((l) => l()));
     }
     await recorder.onSnapshot(torrents, lastDownloads);
@@ -119,7 +124,13 @@ export function watchRollup(): () => void {
  */
 export async function forgetHistory(): Promise<void> {
   const store = await getStatsStore();
-  if (recorder) await recorder.forget(lastDownloads ? lastTorrents : null, lastDownloads);
-  else await store.forget(null);
+  if (recorder) {
+    await recorder.forget(lastDownloads ? lastTorrents : null, lastDownloads);
+  } else {
+    const seen = lastDownloads ? toItems(lastTorrents, lastDownloads) : null;
+    await store.forget(seen);
+    if (seen === null) resumedPending = true;
+    if (!getStatsPrefs().keepStats) offCleared = false;
+  }
   originTags.clear();
 }

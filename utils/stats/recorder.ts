@@ -207,7 +207,7 @@ export function shouldFlush(lastFlushAt: number, now: number, hasEvents: boolean
 }
 
 export interface RecorderDeps {
-  store: Pick<StatsStore, 'commitPlan' | 'getBaseline' | 'setBaseline' | 'gen'> & Partial<Pick<StatsStore, 'bumpGen' | 'forget'>>;
+  store: Pick<StatsStore, 'commitPlan' | 'getBaseline' | 'setBaseline' | 'gen'> & Partial<Pick<StatsStore, 'bumpGen' | 'forget' | 'isBaselineResumed'>>;
   prefs: () => StatsPrefs;
   origin: PlanContext['origin'];
   now: () => number;
@@ -216,6 +216,8 @@ export interface RecorderDeps {
   removed?: Set<string>;
   /** Snapshot interval in ms, for the 2x cap on one tick's seconds. Default 1000. */
   tickMs?: number;
+  /** True when Keep stats was observed off (or forgotten with no snapshots) before this recorder was created. */
+  resumed?: boolean;
 }
 
 /** What is counted but not yet written, by local day, for the Stats screen to show now. `running`: something downloaded on the last tick. */
@@ -245,8 +247,8 @@ export function createRecorder(deps: RecorderDeps) {
   let baseline: Baseline | null | undefined;
   let lastFlushAt = 0;
   let lastTickAt = 0;
-  /** Keep stats was off since the last look: the next first look must not count what moved meanwhile. */
-  let wasOff = false;
+  /** Keep stats was off (or history was forgotten without snapshots) since the last look: the next first look must not count what moved meanwhile. */
+  let wasOff = Boolean(deps.resumed);
   let downloadingNow = 0;
   let busy: Promise<void> = Promise.resolve();
   /** Item-seconds counted but not written, by local day. Whole seconds are written; the fraction stays. */
@@ -300,7 +302,10 @@ export function createRecorder(deps: RecorderDeps) {
       emit();
       return;
     }
-    if (baseline === undefined) baseline = await deps.store.getBaseline();
+    if (baseline === undefined) {
+      baseline = await deps.store.getBaseline();
+      if (baseline === null && (await deps.store.isBaselineResumed?.())) wasOff = true;
+    }
     const now = deps.now();
     const tz = deps.tz?.();
     const items = toItems(torrents, downloads);
@@ -309,14 +314,15 @@ export function createRecorder(deps: RecorderDeps) {
     lastTickAt = now;
     if (secs > 0) pending.set(dayKey(now, tz), (pending.get(dayKey(now, tz)) ?? 0) + secs);
     const plan = planWrites(baseline, items, { now, tz, origin: deps.origin, removed: deps.removed, resumed: wasOff });
-    wasOff = false;
     if (baseline === null) {
       // First look: only a baseline is saved, nothing is counted.
       await deps.store.setBaseline(plan.baseline);
       baseline = plan.baseline;
+      wasOff = false;
       lastFlushAt = now;
       return;
     }
+    wasOff = false;
     const gen = deps.store.gen();
     latest = { plan, now, tz, gen };
     if (shouldFlush(lastFlushAt, now, plan.hasEvents)) await commit(plan, now, tz, gen);
@@ -345,6 +351,7 @@ export function createRecorder(deps: RecorderDeps) {
         await deps.store.forget?.(seen);
         // Read the baseline back from the store on the next snapshot.
         baseline = undefined;
+        if (seen === null) wasOff = true;
       });
       busy = p.catch(() => {});
       return p;

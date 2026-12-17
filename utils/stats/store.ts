@@ -18,6 +18,7 @@ export const ROW_CAP = 20_000;
 /** One rollup call folds at most this many months, so the first run after an update stays short. */
 export const MAX_FOLD_MONTHS = 24;
 const CHUNK = 300;
+const BASELINE_RESUMED_KEY = 'baseline_resumed';
 
 const ROW_SQL = `INSERT OR IGNORE INTO stats (id, kind, name, size, category, source, active_secs, session_bytes, uploaded, bytes_wifi, bytes_mobile, added_at, finished_at, retries,
   via, host, media, format, duration_secs, batch, boost_mobile_bytes, no_site) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
@@ -114,6 +115,11 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
   async function writeMeta(t: StatsDb, key: string, value: string | null): Promise<void> {
     if (value === null) await t.run('DELETE FROM stats_meta WHERE key = ?', [key]);
     else await t.run('INSERT INTO stats_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, value]);
+  }
+
+  async function writeBaselineIn(t: StatsDb, b: Baseline | null): Promise<void> {
+    await writeMeta(t, 'baseline', b ? JSON.stringify(b) : null);
+    await writeMeta(t, BASELINE_RESUMED_KEY, b === null ? '1' : null);
   }
 
   /* ---------------------------------------------------------------- milestones */
@@ -246,7 +252,7 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
         for (const r of plan.finished) await insertFinishedIn(t, r, plan.tz);
         for (const w of plan.days) await addDailyIn(t, w.day, w.counts);
         if (plan.finished.length > 0) await stampMilestonesIn(t, Math.floor(now / 1000), plan.tz);
-        await writeMeta(t, 'baseline', plan.baseline ? JSON.stringify(plan.baseline) : null);
+        await writeBaselineIn(t, plan.baseline);
         return Number((await t.all<{ n: number }>('SELECT COUNT(*) AS n FROM stats'))[0]?.n ?? 0) > ROW_CAP;
       });
       if (over) await foldCore(now, plan.tz);
@@ -269,7 +275,8 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
       return null;
     }
   }
-  const setBaseline = (b: Baseline | null): Promise<void> => setMeta('baseline', b ? JSON.stringify(b) : null);
+  const setBaseline = (b: Baseline | null): Promise<void> => serial(() => db.tx((t) => writeBaselineIn(t, b)));
+  const isBaselineResumed = async (): Promise<boolean> => (await getMeta(BASELINE_RESUMED_KEY)) === '1';
 
   const listRecords = async (): Promise<StatsRecord[]> => (await db.all<RecRow>('SELECT * FROM stats ORDER BY finished_at, id')).map(toRecord);
   const listDaily = async (): Promise<DailyRow[]> => (await db.all<DayRow>('SELECT * FROM stats_daily ORDER BY day')).map(toDaily);
@@ -312,11 +319,12 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
    */
   const forget = (items: readonly StatsItem[] | null): Promise<void> =>
     serial(async () => {
-      const baseline = items === null ? null : planWrites(null, items, { now: Date.now(), origin: () => ({ source: null, category: null }) }).baseline;
+      const baseline =
+        items === null ? null : planWrites(null, items, { now: Date.now(), origin: () => ({ source: null, category: null }), resumed: true }).baseline;
       await db.tx(async (t) => {
         for (const tbl of ['stats', 'stats_daily', 'stats_monthly', 'stats_monthly_part', 'stats_monthly_best', 'stats_milestones']) await t.run(`DELETE FROM ${tbl}`);
         await t.run("DELETE FROM stats_meta WHERE key <> 'baseline'");
-        await writeMeta(t, 'baseline', baseline ? JSON.stringify(baseline) : null);
+        await writeBaselineIn(t, baseline);
       });
       notify();
     });
@@ -416,6 +424,7 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
     commitPlan,
     getBaseline,
     setBaseline,
+    isBaselineResumed,
     getMeta,
     setMeta,
     serial,

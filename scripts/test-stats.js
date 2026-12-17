@@ -558,6 +558,77 @@ async function main() {
     check('after forget the same finished item stays out', (await st.listRecords()).length === 0);
   }
   {
+    // Forget with active items: baseline marks already-transferred bytes as counted; finishing adds only post-forget bytes
+    const { d, s: st } = await mkS();
+    await st.forget(Rec.toItems([tsnap({ id: 't1', sessionBytes: 500, bytesWifi: 300, bytesMobile: 200 })], [lsnap({ id: 'l1', sessionBytes: 400, bytesWifi: 100, bytesMobile: 300 })]));
+    const fb = await st.getBaseline();
+    check('forget(items): active baseline marks cd/cw/cm as already counted', fb?.t1?.cd === 500 && fb?.t1?.cw === 300 && fb?.t1?.cm === 200 && fb?.l1?.cd === 400 && fb?.l1?.cw === 100 && fb?.l1?.cm === 300, JSON.stringify(fb));
+    check('forget(items): resumed marker is cleared', (await st.isBaselineResumed()) === false);
+
+    let now = T0;
+    const recr = Rec.createRecorder({ store: st, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => now, tz: () => 0 });
+    await recr.onSnapshot([tsnap({ id: 't1', sessionBytes: 500, bytesWifi: 300, bytesMobile: 200 })], [lsnap({ id: 'l1', sessionBytes: 400, bytesWifi: 100, bytesMobile: 300 })]);
+    now += 5000;
+    await recr.forget([tsnap({ id: 't1', sessionBytes: 500, bytesWifi: 300, bytesMobile: 200 })], [lsnap({ id: 'l1', sessionBytes: 400, bytesWifi: 100, bytesMobile: 300 })]);
+    now += 5000;
+    await recr.onSnapshot(
+      [tsnap({ id: 't1', sessionBytes: 800, bytesWifi: 500, bytesMobile: 300, finishedAt: S(now), activeSecs: 10, state: 'SEEDING' })],
+      [lsnap({ id: 'l1', sessionBytes: 550, bytesWifi: 200, bytesMobile: 350, finishedAt: S(now), activeSecs: 10, state: 'done' })],
+    );
+    const day = (await d.all('SELECT downloaded, wifi, mobile, torrent_downloaded AS td, finished FROM stats_daily'))[0];
+    check('active items finishing after recorder.forget add only post-forget bytes', day && day.downloaded === 450 && day.wifi === 300 && day.mobile === 150 && day.td === 300 && day.finished === 2, JSON.stringify(day));
+  }
+  {
+    // Null-forget recovery: store.forget(null) before snapshots persists resumed state across store reload
+    const { d, s: st } = await mkS();
+    await st.forget(null);
+    check('forget(null) sets persisted resumed marker', (await st.getBaseline()) === null && (await st.isBaselineResumed()) === true);
+    const stReloaded = Store.createStatsStore(d, () => ({ keepStats: true, mobileLimitMb: null }));
+    let now = T0;
+    const recr = Rec.createRecorder({ store: stReloaded, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => now, tz: () => 0 });
+    await recr.onSnapshot([tsnap({ id: 't1', sessionBytes: 600, bytesWifi: 400, bytesMobile: 200 })], []);
+    const b1 = await stReloaded.getBaseline();
+    check('null-forget after reload produces resumed baseline on first snapshot', b1?.t1?.cd === 600 && b1?.t1?.cw === 400 && b1?.t1?.cm === 200 && (await stReloaded.isBaselineResumed()) === false, JSON.stringify(b1));
+    now += 5000;
+    await recr.onSnapshot([tsnap({ id: 't1', sessionBytes: 750, bytesWifi: 500, bytesMobile: 250, finishedAt: S(now), activeSecs: 5, state: 'SEEDING' })], []);
+    const day = (await d.all('SELECT downloaded, wifi, mobile, torrent_downloaded AS td FROM stats_daily'))[0];
+    check('null-forget after reload adds only post-baseline bytes on finish', day && day.downloaded === 150 && day.wifi === 100 && day.mobile === 50 && day.td === 150, JSON.stringify(day));
+  }
+  {
+    // Cold-start keepStats off -> re-enabled in same session (and across reload) counts only post-enable bytes
+    const { d, s: st } = await mkS();
+    await st.setBaseline(null);
+    check('cold-start opt-out persists resumed marker when clearing baseline', (await st.isBaselineResumed()) === true);
+    let now = T0;
+    const recr = Rec.createRecorder({ store: st, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => now, tz: () => 0, resumed: true });
+    await recr.onSnapshot([tsnap({ id: 't2', sessionBytes: 1000, bytesWifi: 700, bytesMobile: 300 })], []);
+    now += 5000;
+    await recr.onSnapshot([tsnap({ id: 't2', sessionBytes: 1250, bytesWifi: 900, bytesMobile: 350, finishedAt: S(now), activeSecs: 10, state: 'SEEDING' })], []);
+    const day = (await d.all('SELECT downloaded, wifi, mobile, torrent_downloaded AS td FROM stats_daily'))[0];
+    check('cold-start keepStats re-enable adds only post-enable bytes on finish', day && day.downloaded === 250 && day.wifi === 200 && day.mobile === 50 && day.td === 250, JSON.stringify(day));
+  }
+  {
+    // Uninterrupted first-ever Stats run with keepStats on keeps finish-time reconciliation
+    const { d, s: st } = await mkS();
+    let now = T0;
+    const recr = Rec.createRecorder({ store: st, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => now, tz: () => 0 });
+    await recr.onSnapshot([tsnap({ id: 't3', sessionBytes: 600, bytesWifi: 400, bytesMobile: 200 })], []);
+    const b0 = await st.getBaseline();
+    check('first-ever Stats run initializes unfinished cd/cw/cm to 0', b0?.t3?.cd === 0 && b0?.t3?.cw === 0 && b0?.t3?.cm === 0, JSON.stringify(b0));
+    now += 5000;
+    await recr.onSnapshot([tsnap({ id: 't3', sessionBytes: 900, bytesWifi: 600, bytesMobile: 300, finishedAt: S(now), activeSecs: 8, state: 'SEEDING' })], []);
+    const day = (await d.all('SELECT downloaded, wifi, mobile, torrent_downloaded AS td FROM stats_daily'))[0];
+    check('first-ever Stats run reconciles pre-baseline bytes at finish', day && day.downloaded === 900 && day.wifi === 600 && day.mobile === 300 && day.td === 900, JSON.stringify(day));
+  }
+  {
+    // Runtime wiring in utils/stats/index.ts passes resumed state and latest transfer lists on forgetHistory
+    const fs = require('fs');
+    const path = require('path');
+    const idxSrc = fs.readFileSync(path.join(__dirname, '../utils/stats/index.ts'), 'utf8');
+    check('index.ts passes resumed into createRecorder', /createRecorder\([\s\S]*resumed:\s*resumedPending/.test(idxSrc));
+    check('index.ts forgetHistory passes toItems(lastTorrents, lastDownloads) when available', /lastDownloads\s*\?\s*toItems\(lastTorrents,\s*lastDownloads\)\s*:\s*null/.test(idxSrc));
+  }
+  {
     // milestones: stamped once, dates stay, derived from rows and parts
     const { s: st } = await mkS();
     await st.addDaily('2026-10-01', { downloaded: 60 * 1024 ** 3, finished: 600 });
