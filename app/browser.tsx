@@ -219,6 +219,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     fn(getTabData(id));
     notifyTabData();
   }, []);
+  const clearTabCache = useCallback((id: string) => {
+    tabData.delete(id);
+    initialUrls.delete(id);
+    initialReferrers.delete(id);
+    notifyTabData();
+  }, []);
 
   useEffect(() => {
     let changed = false;
@@ -447,14 +453,16 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => () => tabs.closeSignIn(null), []);
 
-  // A tab that sleeps or closes loses its page state and any waiting pop-up (a waiting card counts as Blocked).
+  // A tab that sleeps, blanks, or closes loses its page state and any waiting pop-up (a waiting card counts as Blocked).
   useEffect(() => {
     if (!tabsState) return;
-    const live = new Set(liveTabs(tabsState).map((t) => t.id));
+    const live = new Set(liveTabs(tabsState).filter((t) => !isBlank(t)).map((t) => t.id));
+    const before = tabData.size;
     for (const id of [...tabData.keys()]) if (id && !live.has(id)) tabData.delete(id);
+    if (tabData.size !== before) notifyTabData();
     for (const id of [...initialUrls.keys()]) if (!live.has(id)) initialUrls.delete(id);
-    // A background tab that has not mounted yet still needs its Referer, so this one goes only when the tab is gone.
-    const all = new Set(tabsState.tabs.map((t) => t.id));
+    // A background tab that has not mounted yet still needs its Referer, so this one goes only when the tab is gone or blank.
+    const all = new Set(tabsState.tabs.filter((t) => !isBlank(t)).map((t) => t.id));
     for (const id of [...initialReferrers.keys()]) if (!all.has(id)) initialReferrers.delete(id);
     const ids = new Set([...Object.keys(getPopups().prompts), ...Object.keys(getPopups().blocked)]);
     for (const id of ids) if (!live.has(id)) setPopups((p) => popupsApi.drop(p, id, 'closed').state);
@@ -1340,9 +1348,13 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const leaveBlockedPage = () => {
     haptic('tap');
     const id = activeIdRef.current;
-    patch(id, (d) => void (d.blockedPage = null));
-    if (page?.canGoBack) view()?.goBack();
-    else tabs.update(id, { url: '', title: '' });
+    if (page?.canGoBack) {
+      patch(id, (d) => void (d.blockedPage = null));
+      view()?.goBack();
+    } else {
+      clearTabCache(id);
+      tabs.update(id, { url: '', title: '' });
+    }
   };
   const openBlockedAnyway = () => {
     if (!blockedPage) return;
@@ -1361,9 +1373,13 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const leaveLoadError = () => {
     haptic('tap');
     const id = activeIdRef.current;
-    patch(id, (d) => void ((d.loadError = null), (d.loadRetrying = false)));
-    if (page?.canGoBack) view()?.goBack();
-    else tabs.update(id, { url: '', title: '' });
+    if (page?.canGoBack) {
+      patch(id, (d) => void ((d.loadError = null), (d.loadRetrying = false)));
+      view()?.goBack();
+    } else {
+      clearTabCache(id);
+      tabs.update(id, { url: '', title: '' });
+    }
   };
   const retryLoadError = () => {
     haptic('tap');

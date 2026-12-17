@@ -37,6 +37,9 @@ check('the view takes the pop-up policy and allow list', /popupPolicy=\{popupPol
 check('the initial address never follows the page', /initialUrls/.test(scr) && !/url=\{page\.url/.test(scr));
 check('per-tab state is keyed by tab id (page, found, dismissed, blocked)', /new Map<string, TabData>/.test(shared) && /dismissed: ReadonlySet<string>/.test(shared) && /blocked: number/.test(shared));
 check('a tab that sleeps or closes loses its page state', /!live\.has\(id\)\) tabData\.delete\(id\)/.test(scr));
+check('a blank tab is excluded from live cleanup and drops cached referrers', /const live = new Set\(liveTabs\(tabsState\)\.filter\(\(t\) => !isBlank\(t\)\)\.map\(\(t\) => t\.id\)\)/.test(scr) && /const all = new Set\(tabsState\.tabs\.filter\(\(t\) => !isBlank\(t\)\)\.map\(\(t\) => t\.id\)\)/.test(scr));
+check('cleanup notifies subscribers when tabData entries are removed', /!live\.has\(id\)\) tabData\.delete\(id\);[\s\S]{0,80}notifyTabData\(\)/.test(scr));
+check('blanking a tab from a blocked or failed page clears cached tab state', /const clearTabCache = [\s\S]{0,160}tabData\.delete\(id\)[\s\S]{0,80}initialUrls\.delete\(id\)[\s\S]{0,80}initialReferrers\.delete\(id\)[\s\S]{0,80}notifyTabData\(\)/.test(scr) && /const leaveBlockedPage = \(\) => \{[\s\S]{0,240}clearTabCache\(id\);[\s\S]{0,80}tabs\.update\(id, \{ url: '', title: '' \}\)/.test(scr) && /const leaveLoadError = \(\) => \{[\s\S]{0,280}clearTabCache\(id\);[\s\S]{0,80}tabs\.update\(id, \{ url: '', title: '' \}\)/.test(scr));
 
 console.log('tab state and saving');
 check('first open restores through loadTabs and restoreTabs, else one blank tab', /deps\.load\(\)/.test(store) && /restoreTabs\(/.test(store) && /createTabsState\(/.test(store) && /load: loadTabs/.test(hook));
