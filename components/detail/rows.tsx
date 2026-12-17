@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { DetailPeer, DetailTracker } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -7,7 +7,7 @@ import { formatSpeed } from '../../constants/format';
 import { IconButton } from '../ui';
 
 
-export function PeerRow({ peer }: { peer: DetailPeer }) {
+function PeerRowBase({ peer }: { peer: DetailPeer }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -22,7 +22,9 @@ export function PeerRow({ peer }: { peer: DetailPeer }) {
   );
 }
 
-export function TrackerRow({ tracker, onRemove }: { tracker: DetailTracker; onRemove?: (tracker: DetailTracker) => void }) {
+export const PeerRow = memo(PeerRowBase);
+
+function TrackerRowBase({ tracker, onRemove }: { tracker: DetailTracker; onRemove?: (tracker: DetailTracker) => void }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -39,6 +41,8 @@ export function TrackerRow({ tracker, onRemove }: { tracker: DetailTracker; onRe
     </View>
   );
 }
+
+export const TrackerRow = memo(TrackerRowBase);
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({

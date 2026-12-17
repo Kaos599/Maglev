@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } 
 import { FlatList, Linking, Share, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
+import { maglevEngine, type DetailFile, type DetailPeer, type DetailTracker, type FilePriority, type TorrentLimits } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useTapView } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -87,6 +87,10 @@ type Tab = 'files' | 'peers' | 'trackers' | 'pieces';
 /** The Remove files and File health machines say success or warning; both warnings are failures. */
 /** Stands in for "nothing selected" where a selection may be null. */
 const NO_SELECTION: ReadonlySet<number> = new Set();
+const EMPTY_FILES: DetailFile[] = [];
+const EMPTY_PEERS: DetailPeer[] = [];
+const EMPTY_TRACKERS: DetailTracker[] = [];
+const EMPTY_DATA: readonly unknown[] = [];
 const EFFECT_HAPTIC = { success: 'done', warning: 'fail' } as const;
 
 /**
@@ -379,19 +383,26 @@ export default function TorrentDetailScreen() {
   }, [retryUntil, focused]);
   const retryInSecs = Math.max(0, Math.ceil((retryUntil - now) / 1000));
 
+  const hasDetail = detail !== null;
+  const detailFiles = detail?.files ?? EMPTY_FILES;
+  const detailPeers = detail?.peers ?? EMPTY_PEERS;
+  const detailTrackers = detail?.trackers ?? EMPTY_TRACKERS;
+
   // Drop optimistic priorities once the engine reports the same value.
   useEffect(() => {
-    if (!detail) return;
+    if (!hasDetail) return;
     setPending((prev) => {
       const keys = Object.keys(prev);
       if (keys.length === 0) return prev;
       const next = { ...prev };
-      for (const f of detail.files) if (f.index in next && next[f.index] === f.priority) delete next[f.index];
+      for (const f of detailFiles) if (f.index in next && next[f.index] === f.priority) delete next[f.index];
       return Object.keys(next).length === keys.length ? prev : next;
     });
-  }, [detail]);
+  }, [hasDetail, detailFiles]);
 
   const snap = detail?.snapshot ?? null;
+  const paused = snap?.state === 'PAUSED';
+  const moving = snap?.state === 'MOVING';
   // Show in notifications only makes sense for a torrent that is still on its way.
   // One per download gives every download its own notification, so the switch has nothing to do there.
   const canFollow = settings.notifications.downloads !== 'each' && snap != null && !snap.finished && snap.state !== 'SEEDING' && snap.state !== 'COMPLETED' && snap.state !== 'ERROR';
@@ -405,15 +416,16 @@ export default function TorrentDetailScreen() {
   const blockCtx = useLiveBlockContext();
   // Forget a hidden tracker once the engine no longer lists it.
   useEffect(() => {
-    if (!detail) return;
+    if (!hasDetail) return;
     setHiddenTrackers((prev) => {
-      const next = prev.filter((u) => detail.trackers.some((t) => t.url === u));
+      if (prev.length === 0) return prev;
+      const next = prev.filter((u) => detailTrackers.some((t) => t.url === u));
       return next.length === prev.length ? prev : next;
     });
-  }, [detail]);
+  }, [hasDetail, detailTrackers]);
   const trackers = useMemo(
-    () => (detail ? detail.trackers.filter((t) => !hiddenTrackers.includes(t.url)) : []),
-    [detail, hiddenTrackers],
+    () => (hiddenTrackers.length === 0 ? detailTrackers : detailTrackers.filter((t) => !hiddenTrackers.includes(t.url))),
+    [detailTrackers, hiddenTrackers],
   );
 
   // The shared flow clock says how long no data has arrived, the same record the card reads.
@@ -490,11 +502,20 @@ export default function TorrentDetailScreen() {
     };
   }, [scheduled]);
   // Subtitle files that are already on disk, for "This video already has English subtitles".
-  const downloadedFiles = useMemo(() => (detail ? detail.files.filter((f) => f.length > 0 && f.progressBytes >= f.length) : []), [detail]);
-  const files = useMemo(
-    () => (detail ? detail.files.map((f) => (f.index in pending ? { ...f, priority: pending[f.index], included: pending[f.index] !== 'skip' } : f)) : []),
-    [detail, pending],
-  );
+  const downloadedFiles = useMemo(() => detailFiles.filter((f) => f.length > 0 && f.progressBytes >= f.length), [detailFiles]);
+  const files = useMemo(() => {
+    if (Object.keys(pending).length === 0) return detailFiles;
+    let changed = false;
+    const next = detailFiles.map((f) => {
+      if (!(f.index in pending)) return f;
+      const priority = pending[f.index];
+      const included = priority !== 'skip';
+      if (f.priority === priority && f.included === included) return f;
+      changed = true;
+      return { ...f, priority, included };
+    });
+    return changed ? next : detailFiles;
+  }, [detailFiles, pending]);
   // Folders, search, Show chip and sort of the Files tab. Android back goes up a folder while that tab is open.
   // The tree, counts and sort depend on names, sizes and priorities only. Bytes on disk change every tick, so they are read
   // from a map at render and the list handed to the tree stays the same object until one of those fields changes.
@@ -522,7 +543,10 @@ export default function TorrentDetailScreen() {
   // The files that are wanted (not skipped): what a folder's size, count and progress are worked out from.
   const includedSet = useMemo(() => new Set(structFiles.filter((f) => f.included).map((f) => f.index)), [structFiles]);
   // A fresh array every render told the list its rows had changed on every tick, so all of them re-rendered each second.
-  const listExtra = useMemo(() => [selection, missingSet, fileByIndex], [selection, missingSet, fileByIndex]);
+  const listExtra = useMemo(
+    () => (tab === 'files' ? [selection, missingSet, fileByIndex, paused, filesArriving] : tab === 'trackers' ? moving : null),
+    [tab, selection, missingSet, fileByIndex, paused, filesArriving, moving],
+  );
   // A selection survives moving between folders. What a search or Show chip hides must not stay selected, or Remove
   // could delete a file the user can no longer see.
   const matchedFiles = browser.view.matched;
@@ -929,6 +953,127 @@ export default function TorrentDetailScreen() {
     </>
   ) : null;
 
+  const handleRemoveTracker = useCallback((t: DetailTracker) => sendTrk({ type: 'ASK_REMOVE', url: t.url }), [sendTrk]);
+
+  const data: readonly unknown[] = useMemo(
+    () => (tab === 'files' ? browser.view.rows : tab === 'peers' ? detailPeers : tab === 'trackers' ? trackers : EMPTY_DATA),
+    [tab, browser.view.rows, detailPeers, trackers],
+  );
+
+  // Peers and trackers can repeat (one address on two ports lists twice; a tracker can be added twice). Each row's key is
+  // its address or URL plus how many times that value appeared earlier in the list: stable, never the render index.
+  const rowKeys = useMemo(() => {
+    const map = new Map<unknown, string>();
+    if (tab === 'peers' || tab === 'trackers') {
+      const seen = new Map<string, number>();
+      for (const item of data) {
+        const base = tab === 'peers' ? (item as { addr: string }).addr : (item as { url: string }).url;
+        const n = seen.get(base) ?? 0;
+        seen.set(base, n + 1);
+        map.set(item, n === 0 ? base : `${base}#${n}`);
+      }
+    }
+    return map;
+  }, [tab, data]);
+
+  const keyExtractor = useCallback(
+    (item: unknown) => (tab === 'files' ? (item as FileRow<DetailFile>).key : (rowKeys.get(item) ?? String(item))),
+    [tab, rowKeys],
+  );
+
+  const renderItem = useCallback(
+    ({ item, index }: { item: unknown; index: number }) => {
+      if (tab === 'files') {
+        const row = item as FileRow<DetailFile>;
+        if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
+        if (row.kind === 'folder') {
+          const node = row.node;
+          const wanted = tickTotals(node.all, includedSet);
+          const prog = tickedProgress(node.all, includedSet, bytesOf);
+          const missingHere = missingSet.size > 0 ? node.all.reduce((n, f) => n + (missingSet.has(f.index) ? 1 : 0), 0) : 0;
+          const picked0 = selection ? tickTotals(node.all, selection).count : 0;
+          const { line } = folderDoneLine(node.bytes, wanted, node.all.length, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
+          const pct = Math.floor(prog.fraction * 100);
+          const lead = wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : `${pct}%`;
+          const spokenExtra = [
+            wanted.count > 0 ? lead?.replace('%', ' percent') : undefined,
+            selection ? (picked0 === node.all.length ? folderViewCopy.selection.all : picked0 === 0 ? folderViewCopy.selection.none : folderViewCopy.selection.some(picked0, node.all.length)) : undefined,
+            missingHere > 0 ? folderViewCopy.missing(missingHere) : undefined,
+          ]
+            .filter(Boolean)
+            .join(', ');
+          const picked = selection ? tickState(node.all, selection) : tickState(node.all, includedSet);
+          return (
+            <FolderRow
+              name={node.name}
+              line={line}
+              lead={lead}
+              leadDone={prog.allDone}
+              state={picked}
+              skipped={wanted.count === 0}
+              showBox={!!selection}
+              selected={!!selection && picked === 'all'}
+              missing={missingHere}
+              progress={wanted.count === 0 ? undefined : prog.fraction}
+              paused={paused}
+              onToggle={() => {
+                haptic('select');
+                setSelection((prev) => {
+                  const next = toggleFiles(prev ?? NO_SELECTION, node.all);
+                  return next.size === 0 ? null : next;
+                });
+              }}
+              onPress={() => browser.enter(node.path)}
+              onLongPress={() => {
+                haptic('select');
+                setSelection((prev) => prev ?? new Set(node.all.map((f) => f.index)));
+              }}
+              accessibilityLabel={folderSpoken(node.name, node.all.length, wanted.count, spokenExtra || undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined, 'wanted')}
+              boxLabel={folderViewCopy.selectFolder(node.name)}
+              arrivalIndex={filesArriving ? index : undefined}
+            />
+          );
+        }
+        const file = fileByIndex.get(row.file.index) ?? row.file;
+        return (
+          <ArrivalSlide index={filesArriving ? index : undefined}>
+          <FileListRow
+            file={file}
+            label={row.label}
+            selecting={!!selection}
+            selected={!!selection?.has(file.index)}
+            paused={paused}
+            missing={missingSet.has(file.index)}
+            hasActions={file.length > 0 && (file.progressBytes >= file.length || isStreamable(file.path))}
+            onPress={handleFilePress}
+            onLongPress={handleFileLongPress}
+            onOpenActions={setFileSheet}
+          />
+          </ArrivalSlide>
+        );
+      }
+      if (tab === 'peers') return <PeerRow peer={item as never} />;
+      return <TrackerRow tracker={item as never} onRemove={moving ? undefined : handleRemoveTracker} />;
+    },
+    [
+      tab,
+      browser.goUp,
+      browser.enter,
+      browser.show,
+      includedSet,
+      bytesOf,
+      missingSet,
+      selection,
+      paused,
+      filesArriving,
+      fileByIndex,
+      handleFilePress,
+      handleFileLongPress,
+      moving,
+      handleRemoveTracker,
+    ],
+  );
+
   if (!id || status === 'missing') {
     return (
       <Screen title="Torrent" onBack={goBack}>
@@ -1070,7 +1215,6 @@ export default function TorrentDetailScreen() {
     snap.state === 'INITIALIZING' && snap.resolvingSecs != null ? { peersSeen: snap.peersSeen, secs: snap.resolvingSecs } : null;
   const storageGone = snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable';
 
-  const moving = snap.state === 'MOVING';
   const frac = moving
     ? Math.min(1, Math.max(0, snap.moveProgress ?? 0))
     : snap.totalBytes > 0
@@ -1363,100 +1507,14 @@ export default function TorrentDetailScreen() {
     return null;
   };
 
-  const data: readonly unknown[] = tab === 'files' ? browser.view.rows : tab === 'peers' ? detail.peers : tab === 'trackers' ? trackers : [];
-  // Peers and trackers can repeat (one address on two ports lists twice; a tracker can be added twice). Each row's key is
-  // its address or URL plus how many times that value appeared earlier in the list: stable, never the render index.
-  const rowKeys = new Map<unknown, string>();
-  if (tab === 'peers' || tab === 'trackers') {
-    const seen = new Map<string, number>();
-    for (const item of data) {
-      const base = tab === 'peers' ? (item as { addr: string }).addr : (item as { url: string }).url;
-      const n = seen.get(base) ?? 0;
-      seen.set(base, n + 1);
-      rowKeys.set(item, n === 0 ? base : `${base}#${n}`);
-    }
-  }
-
   return (
     <Screen onBack={goBack} actions={headerActions} edges={EDGES_NO_BOTTOM}>
       <View ref={kbRef} style={[styles.listWrap, { paddingBottom: kbInset }]}>
       <FlatList
         ref={listRef}
         data={data}
-        keyExtractor={(item) => (tab === 'files' ? (item as FileRow<DetailFile>).key : (rowKeys.get(item) ?? String(item)))}
-        renderItem={({ item, index }) => {
-          if (tab === 'files') {
-            const row = item as FileRow<DetailFile>;
-            if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
-            if (row.kind === 'folder') {
-              const node = row.node;
-              const wanted = tickTotals(node.all, includedSet);
-              const prog = tickedProgress(node.all, includedSet, bytesOf);
-              const missingHere = missingSet.size > 0 ? node.all.reduce((n, f) => n + (missingSet.has(f.index) ? 1 : 0), 0) : 0;
-              const picked0 = selection ? tickTotals(node.all, selection).count : 0;
-              const { line } = folderDoneLine(node.bytes, wanted, node.all.length, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
-              const pct = Math.floor(prog.fraction * 100);
-              const lead = wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : `${pct}%`;
-              const spokenExtra = [
-                wanted.count > 0 ? lead?.replace('%', ' percent') : undefined,
-                selection ? (picked0 === node.all.length ? folderViewCopy.selection.all : picked0 === 0 ? folderViewCopy.selection.none : folderViewCopy.selection.some(picked0, node.all.length)) : undefined,
-                missingHere > 0 ? folderViewCopy.missing(missingHere) : undefined,
-              ]
-                .filter(Boolean)
-                .join(', ');
-              const picked = selection ? tickState(node.all, selection) : tickState(node.all, includedSet);
-              return (
-                <FolderRow
-                  name={node.name}
-                  line={line}
-                  lead={lead}
-                  leadDone={prog.allDone}
-                  state={picked}
-                  skipped={wanted.count === 0}
-                  showBox={!!selection}
-                  selected={!!selection && picked === 'all'}
-                  missing={missingHere}
-                  progress={wanted.count === 0 ? undefined : prog.fraction}
-                  paused={snap.state === 'PAUSED'}
-                  onToggle={() => {
-                    haptic('select');
-                    setSelection((prev) => {
-                      const next = toggleFiles(prev ?? NO_SELECTION, node.all);
-                      return next.size === 0 ? null : next;
-                    });
-                  }}
-                  onPress={() => browser.enter(node.path)}
-                  onLongPress={() => {
-                    haptic('select');
-                    setSelection((prev) => prev ?? new Set(node.all.map((f) => f.index)));
-                  }}
-                  accessibilityLabel={folderSpoken(node.name, node.all.length, wanted.count, spokenExtra || undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined, 'wanted')}
-                  boxLabel={folderViewCopy.selectFolder(node.name)}
-                  arrivalIndex={filesArriving ? index : undefined}
-                />
-              );
-            }
-            const file = fileByIndex.get(row.file.index) ?? row.file;
-            return (
-              <ArrivalSlide index={filesArriving ? index : undefined}>
-              <FileListRow
-                file={file}
-                label={row.label}
-                selecting={!!selection}
-                selected={!!selection?.has(file.index)}
-                paused={snap.state === 'PAUSED'}
-                missing={missingSet.has(file.index)}
-                hasActions={file.length > 0 && (file.progressBytes >= file.length || isStreamable(file.path))}
-                onPress={handleFilePress}
-                onLongPress={handleFileLongPress}
-                onOpenActions={setFileSheet}
-              />
-              </ArrivalSlide>
-            );
-          }
-          if (tab === 'peers') return <PeerRow peer={item as never} />;
-          return <TrackerRow tracker={item as never} onRemove={moving ? undefined : (t) => sendTrk({ type: 'ASK_REMOVE', url: t.url })} />;
-        }}
+        keyExtractor={keyExtractor}
+        renderItem={renderItem}
         ListHeaderComponent={header}
         ListEmptyComponent={tab === 'pieces' ? undefined : (emptyFor() ?? undefined)}
         ListFooterComponent={
