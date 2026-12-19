@@ -35,6 +35,9 @@ object QuickShareText {
     const val COPY_DETAILS = "Copy details"
     const val DETAILS_COPIED = "Copied. Paste it into your bug report."
     const val ALREADY_IN = "Already in Maglev"
+    const val ADD_TO_QUEUE = "Add to queue"
+    const val ADDED_TO_QUEUE = "Added to queue"
+    const val ADDING_TO_QUEUE = "Adding to queue"
     const val ADDED = "Added to Maglev"
     const val ADDED_SERVICE_LATER = "Added to Maglev. It starts when you open the app."
     const val COULD_NOT_ADD = "Couldn't add that. Try again."
@@ -146,6 +149,10 @@ object QuickShareText {
     }
     const val NO_AUDIO = "This video has no sound Maglev can save."
     const val TALLEST = "The tallest this video has"
+    /** The picked height has no decoder on this phone (every other height is the same, or it was picked by hand). */
+    const val WONT_PLAY = "This phone's player can't play this format."
+    /** The Video quality setting reaches a taller height, but this phone can't play it, so a shorter one is picked. */
+    const val TALLER_WONT_PLAY = "Taller sizes won't play on this phone"
 
     /** "You'll get 1080p video · 252 MB", "You'll get 1080p video · ~252 MB", "You'll get M4A audio · size unknown": what the read says the file will be. */
     /** [size] is already a size label from `VideoSiteInfo.sizeLabel`, null when the site gave none. */
@@ -214,7 +221,11 @@ object QuickShareText {
             if (post) "Your ${if (site != null) "$site " else ""}account can't see this post. It may be for members only or private."
             else "Your ${if (site != null) "$site " else ""}account can't watch this video. It may be for members only or private."
         "SITE_BLOCKED_WITH_SIGN_IN" -> "YouTube blocked this video even with your account. Signing in again won't help. Try again later."
-        "SITE_RATE_LIMITED" -> "YouTube is limiting your account or connection for up to an hour. Try again later."
+        "SITE_RATE_LIMITED" -> {
+            val s = site?.trim()?.ifEmpty { null }
+            if (s != null && s != "youtube.com") "$s is limiting your account or connection for now. Try again later."
+            else "YouTube is limiting your account or connection for up to an hour. Try again later."
+        }
         "SIGN_IN_PRIVATE" -> "Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser."
         "SIGN_IN_BROWSER_UNSUPPORTED" -> "Maglev's browser can't share its sign-in on this phone."
         "SIGN_IN_MISSING" ->
