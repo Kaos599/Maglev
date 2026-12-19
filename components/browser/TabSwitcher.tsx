@@ -74,6 +74,13 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
   const [sheet, setSheet] = useState<SheetState>(null);
   const dotRef = useRef<any>(null);
   const titleRef = useRef<any>(null);
+  // Each tab row's node by tab id. The list re-renders rows while the menu is up, so the node pressed to open the menu can
+  // be gone by the time it closes; the menu and the group picker hand TalkBack focus back to the tab's row as it is now.
+  const rowRefs = useRef(new Map<string, any>());
+  const focusTab = useRef<string | null>(null);
+  if (tabMenu) focusTab.current = tabMenu;
+  if (picker) focusTab.current = picker;
+  const tabRowRef = useMemo(() => ({ get current() { return rowRefs.current.get(focusTab.current ?? '') ?? null; } }), []);
   // Large text: the words "New tab" would leave no room for the heading.
   const narrow = useNarrowText();
 
@@ -105,6 +112,16 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
   }, [page, initialGroup]);
 
   const menuTab = tabMenu ? getTab(state, tabMenu) : undefined;
+  // On a group page the menu also moves the tab one place, the same as a drag or the screen reader's actions. Focus then
+  // goes back to the row's ⋮ button, whose label says the new position, so nothing is announced over it.
+  const pageTabs = pageGroup ? groupTabs(state, pageGroup.id) : [];
+  const menuAt = menuTab ? pageTabs.findIndex((t) => t.id === menuTab.id) : -1;
+  const moveMenuTab = (to: number) => {
+    const tab = menuTab;
+    setTabMenu(null);
+    if (!tab) return;
+    groups.moveInGroup(tab.id, to);
+  };
   const pickerTab = picker ? getTab(state, picker) : undefined;
   const editGroup = sheet?.mode === 'edit' ? getGroup(state, sheet.groupId) : undefined;
   const sheetInitial = editGroup ? { name: editGroup.name, color: editGroup.color } : { name: '', color: nextGroupColor(state) };
@@ -128,6 +145,10 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
     return (
       <View style={[styles.row, styles.tabRow, active && styles.rowActive]}>
         <PressableScale
+          pressableRef={(node: any) => {
+            if (node) rowRefs.current.set(item.id, node);
+            else rowRefs.current.delete(item.id);
+          }}
           onPress={() => {
             haptic('select');
             onSelect(item.id);
@@ -255,7 +276,7 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
       {pageGroup ? (
         <GroupPage
           group={pageGroup}
-          tabs={groupTabs(state, pageGroup.id)}
+          tabs={pageTabs}
           activeId={activeId}
           onBack={back}
           onSelect={onSelect}
@@ -290,10 +311,14 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
           if (tabMenu) onClose(tabMenu);
           setTabMenu(null);
         }}
+        onMoveUp={menuAt > 0 ? () => moveMenuTab(menuAt - 1) : undefined}
+        onMoveDown={menuAt >= 0 && menuAt < pageTabs.length - 1 ? () => moveMenuTab(menuAt + 1) : undefined}
         onClose={() => setTabMenu(null)}
+        returnFocusRef={tabRowRef}
       />
       <GroupPicker
         visible={!!pickerTab}
+        returnFocusRef={tabRowRef}
         tabTitle={pickerTab ? titleOf(pickerTab) : ''}
         groups={pickerTab ? pickerGroups(state, pickerTab.id).map((group) => ({ group, count: groupTabs(state, group.id).length })) : []}
         currentId={pickerTab?.group ?? null}

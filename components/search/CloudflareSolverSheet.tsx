@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Modal, StyleSheet, Text, View, findNodeHandle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
@@ -11,6 +11,7 @@ import { useReduceMotion } from '../motion/useReduceMotion';
 import { noWebView } from '../../constants/copy';
 import { clearanceValue, hostOf, isCheckPageTitle, solveVerdict } from '../../utils/search/challenge';
 import { setClearance } from '../../utils/search/clearance';
+import { overlayOpened, returnFocusTo } from '../../utils/lastPressed';
 
 /** The WebView gives up after this long. */
 const SOLVE_TIMEOUT_MS = 60_000;
@@ -59,6 +60,35 @@ export function CloudflareSolverSheet({
   const [ready, setReady] = useState(false);
   // No working WebView on this phone: the check can't be shown, so the sheet says why instead of mounting one.
   const hasWebView = useWebViewAvailable();
+
+  // TalkBack focus goes to the title once the window is up, and again when the check moves on to the next source, so
+  // the new "Check <name>" is read. The screen that shows the check gives focus back itself when it closes (to its Fix
+  // button), so this only marks the window open and closed: an older sheet's late hand-back then leaves it alone.
+  const titleRef = useRef<any>(null);
+  const shown = useRef(false);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const focusTitle = useCallback(() => {
+    shown.current = true;
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => {
+      const tag = titleRef.current ? findNodeHandle(titleRef.current) : null;
+      if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+    }, 100);
+  }, []);
+  useEffect(() => {
+    if (!visible) {
+      shown.current = false;
+      return;
+    }
+    const overlay = overlayOpened();
+    return () => returnFocusTo(false, overlay);
+  }, [visible]);
+  useEffect(() => {
+    if (visible && shown.current) focusTitle();
+  }, [providerName, visible, focusTitle]);
+  useEffect(() => () => {
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+  }, []);
 
   const check = useCallback(
     async (url: string) => {
@@ -128,10 +158,10 @@ export function CloudflareSolverSheet({
   );
 
   return (
-    <Modal visible={visible} animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={visible} animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={onClose} onShow={focusTitle} statusBarTranslucent navigationBarTranslucent>
       <View style={[styles.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, spacing.md) }]} accessibilityViewIsModal>
         <View style={styles.head}>
-          <Text style={styles.title} accessibilityRole="header">
+          <Text ref={titleRef} style={styles.title} accessibilityRole="header">
             {`Check ${providerName}`}
           </Text>
           {hasWebView ? <Text style={styles.caption}>Cloudflare is checking that you're a person. If a box appears, tick it.</Text> : null}
