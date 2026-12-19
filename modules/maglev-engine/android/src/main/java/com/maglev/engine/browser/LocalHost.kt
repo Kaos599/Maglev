@@ -1,9 +1,11 @@
 package com.maglev.engine.browser
 
+import java.net.InetAddress
+
 /**
- * "Is this host on the local network?" for main-frame navigation.
+ * "Is this host on the local network?" for main-frame navigation and native page reads.
  * Mirrors `is_lan_host` / `is_local_ip` / `looks_like_lan_name` in native/maglev-core/src/http_dl/rules.rs.
- * Pure Kotlin. It never resolves names: a public name that points at a LAN address is not caught here.
+ * Pure Kotlin/JVM. [isLanHost] never resolves names; [resolvesLocally] checks DNS resolution results.
  */
 object LocalHost {
     /** True for a LAN IP literal or a LAN-looking name. [host] may be a bracketed IPv6 literal. */
@@ -17,6 +19,51 @@ object LocalHost {
         val v4 = parseV4(h)
         if (v4 != null) return isLocalV4(v4)
         return looksLikeLanName(h)
+    }
+
+    /**
+     * True when [addr] is loopback, any-local, link-local, site-local, IPv6 unique-local (`fc00::/7`),
+     * IPv4 CGNAT (`100.64.0.0/10`), NAT64-local, multicast, or reserved.
+     */
+    fun isLocalAddress(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress || addr.isMulticastAddress
+        ) {
+            return true
+        }
+        val b = addr.address
+        return when (b.size) {
+            4 -> isLocalV4(
+                ((b[0].toLong() and 0xff) shl 24) or
+                    ((b[1].toLong() and 0xff) shl 16) or
+                    ((b[2].toLong() and 0xff) shl 8) or
+                    (b[3].toLong() and 0xff),
+            )
+            16 -> {
+                val g = IntArray(8) { i ->
+                    ((b[i * 2].toInt() and 0xff) shl 8) or (b[i * 2 + 1].toInt() and 0xff)
+                }
+                isLocalV6(g)
+            }
+            else -> true
+        }
+    }
+
+    /**
+     * True when [host] is blank, fails to resolve, or resolves to any local, private, link-local,
+     * unique-local, CGNAT, multicast, or reserved IP address (including dual-stack responses where any record is local).
+     */
+    fun resolvesLocally(host: String?): Boolean = resolvesLocally(host) { InetAddress.getAllByName(it) }
+
+    internal fun resolvesLocally(host: String?, resolver: (String) -> Array<InetAddress>): Boolean {
+        val h = host?.trim()?.trimStart('[')?.trimEnd(']')?.trimEnd('.') ?: return true
+        if (h.isEmpty()) return true
+        return try {
+            val addrs = resolver(h)
+            addrs.isEmpty() || addrs.any { isLocalAddress(it) }
+        } catch (_: Exception) {
+            true
+        }
     }
 
     /** `localhost`, `*.local`, `*.localhost`, `*.lan`, `*.home.arpa`, `*.localdomain` or a single word. */

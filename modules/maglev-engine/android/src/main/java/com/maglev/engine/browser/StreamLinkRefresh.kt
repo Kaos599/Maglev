@@ -37,7 +37,7 @@ object StreamLinkRefresh {
         val page = outer ?: frameUrl
         val sites = listOfNotNull(hostOf(frameUrl), hostOf(page))
         val html = try {
-            fetch(page, userAgent, if (RegistrableHost.same(hostOf(page), hostOf(frameUrl))) cookie else null, if (outer != null) null else referer, readMs)
+            fetch(page, userAgent, if (RegistrableHost.sameSite(hostOf(page), hostOf(frameUrl))) cookie else null, if (outer != null) null else referer, readMs)
         } catch (e: IllegalArgumentException) {
             return Json.failure("INVALID_SOURCE", "That page address isn't one Maglev can read.")
         } catch (e: java.net.SocketTimeoutException) {
@@ -49,7 +49,7 @@ object StreamLinkRefresh {
         // The player is often an iframe of the page: read those too, a few at most, the player's own site first.
         for (src in iframeSources(html, page, sites).take(MAX_IFRAMES)) {
             val inner = try {
-                fetch(src, userAgent, if (RegistrableHost.same(hostOf(src), hostOf(frameUrl))) cookie else null, page, readMs)
+                fetch(src, userAgent, if (RegistrableHost.sameSite(hostOf(src), hostOf(frameUrl))) cookie else null, page, readMs)
             } catch (e: Exception) {
                 continue
             }
@@ -70,7 +70,7 @@ object StreamLinkRefresh {
         return iframeRe.findAll(html).mapNotNull { m ->
             try {
                 val u = URL(baseUrl, unescape(m.groupValues[1]).trim())
-                val rank = wanted.indexOfFirst { RegistrableHost.same(u.host, it) }
+                val rank = wanted.indexOfFirst { RegistrableHost.sameSite(u.host, it) }
                 if ((u.protocol == "http" || u.protocol == "https") && rank >= 0) rank to u.toString() else null
             } catch (_: Exception) { null }
         }.toList().sortedBy { it.first }.map { it.second }.distinct()
@@ -107,13 +107,77 @@ object StreamLinkRefresh {
     private fun pathOf(url: String): String? = try { URI(url).rawPath?.takeIf { it.isNotEmpty() } } catch (_: Exception) { null }
     private fun hostOf(url: String): String? = try { URI(url).host?.lowercase() } catch (_: Exception) { null }
 
-    private fun fetch(start: String, ua: String, cookie: String?, referer: String?, readMs: Int): String {
+    internal fun isSameOrigin(a: URL, b: URL): Boolean {
+        val portA = if (a.port != -1) a.port else a.defaultPort
+        val portB = if (b.port != -1) b.port else b.defaultPort
+        return a.protocol.equals(b.protocol, ignoreCase = true) &&
+            a.host.equals(b.host, ignoreCase = true) &&
+            portA == portB
+    }
+
+    internal fun isSameSiteHost(a: String?, b: String?): Boolean {
+        val x = a?.trim()?.lowercase()?.trimEnd('.') ?: return false
+        val y = b?.trim()?.lowercase()?.trimEnd('.') ?: return false
+        if (x.isEmpty() || y.isEmpty()) return false
+        return x == y || RegistrableHost.sameSite(x, y)
+    }
+
+    /**
+     * `strict-origin-when-cross-origin` for [referer] sent to [target]:
+     * - same-origin: keep full [referer];
+     * - cross-origin `https` -> `http`: strip completely;
+     * - cross-origin otherwise: trim to origin (`scheme://host[:port]/`).
+     */
+    internal fun refererForTarget(referer: String?, target: URL): String? {
+        val raw = referer?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val refUrl = try { URL(raw) } catch (_: Exception) { return null }
+        if (refUrl.protocol != "http" && refUrl.protocol != "https") return null
+        if (isSameOrigin(refUrl, target)) return raw
+        if (refUrl.protocol == "https" && target.protocol == "http") return null
+        val portSuffix = if (refUrl.port != -1 && refUrl.port != refUrl.defaultPort) ":${refUrl.port}" else ""
+        return "${refUrl.protocol}://${refUrl.host}$portSuffix/"
+    }
+
+    internal fun nextHopUrl(current: URL, location: String): URL {
+        val next = URL(current, location)
+        require(next.protocol == "http" || next.protocol == "https")
+        require(next.host.isNotBlank())
+        if (current.protocol.equals("https", ignoreCase = true) && next.protocol.equals("http", ignoreCase = true)) {
+            throw IllegalArgumentException("redirect from https to http")
+        }
+        return next
+    }
+
+    internal fun fetch(
+        start: String,
+        ua: String,
+        cookie: String?,
+        referer: String?,
+        readMs: Int,
+        checkLocal: Boolean = true,
+    ): String {
         var url = start
+        var startHost: String? = null
+        var prevScheme: String? = null
+        var activeCookie = cookie?.takeIf { it.isNotBlank() }
         for (hop in 0..MAX_REDIRECTS) {
             val u = URL(url)
             require(u.protocol == "http" || u.protocol == "https")
-            // A page address that points at the local network is never read.
-            require(!LocalHost.isLanHost(u.host))
+            require(u.host.isNotBlank())
+            if (prevScheme == "https" && u.protocol == "http") {
+                throw IllegalArgumentException("redirect from https to http")
+            }
+            if (checkLocal) {
+                // A page address that points at the local network (by literal, name, or DNS) is never read.
+                require(!LocalHost.isLanHost(u.host))
+                require(!LocalHost.resolvesLocally(u.host))
+            }
+            if (startHost == null) {
+                startHost = u.host
+            } else if (!isSameSiteHost(startHost, u.host)) {
+                activeCookie = null
+            }
+            val hopReferer = refererForTarget(referer, u)
             val conn = u.openConnection() as HttpURLConnection
             try {
                 conn.connectTimeout = CONNECT_MS
@@ -121,12 +185,14 @@ object StreamLinkRefresh {
                 conn.instanceFollowRedirects = false
                 conn.setRequestProperty("User-Agent", ua)
                 conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
-                if (!referer.isNullOrBlank()) conn.setRequestProperty("Referer", referer)
-                if (!cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
+                if (!hopReferer.isNullOrBlank()) conn.setRequestProperty("Referer", hopReferer)
+                if (!activeCookie.isNullOrBlank()) conn.setRequestProperty("Cookie", activeCookie)
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val loc = conn.getHeaderField("Location") ?: throw IllegalStateException("redirect without target")
-                    url = URL(u, loc).toString()
+                    val next = nextHopUrl(u, loc)
+                    prevScheme = u.protocol
+                    url = next.toString()
                     continue
                 }
                 if (code !in 200..299) throw IllegalStateException("status $code")
