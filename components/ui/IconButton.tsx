@@ -78,7 +78,7 @@ export function IconButton({
       <Animated.View style={{ transform: [{ scale: snap }] }}>
         {on ? (
           // Already accent, so there is nothing to crossfade.
-          <PixelIcon name={icon} size={iconSize} color={colors.accentText} />
+          <PixelIcon name={icon} size={iconSize} color={color ?? colors.accentText} />
         ) : (
           <>
             <Animated.View style={{ opacity: pressOff }}>
