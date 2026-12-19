@@ -369,6 +369,11 @@ object VideoSites {
             val began = ReadTiming.now()
             try {
                 YtDlpInstall.recover(context)
+                // The first YouTube read asks whether the JavaScript engine runs, which starts it once (a process start,
+                // 60 to 230 ms on a test phone). Asked now, on a thread of its own, that start overlaps the library's own
+                // and no longer adds to the read. The answer is the same; it is kept for the process either way.
+                val app = context.applicationContext
+                Thread({ try { JsEngine.works(app) } catch (_: Throwable) { } }, "maglev-js-probe").apply { isDaemon = true }.start()
                 try {
                     YoutubeDL.init(context)
                 } catch (e: NoSuchMethodError) {
