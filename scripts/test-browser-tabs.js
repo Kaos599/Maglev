@@ -511,6 +511,53 @@ async function main() {
     check('a tab save that rolls back does not bring cleared history back', ok === false && n === 1 && base.raw.prepare('SELECT COUNT(*) AS c FROM pages').get().c === 0);
   }
 
+  console.log('Tab save via db.tx');
+  {
+    const base = nodeDb();
+    let txCalls = 0;
+    let failActive = false;
+    const txDb = {
+      exec: base.exec,
+      all: base.all,
+      run: base.run,
+      tx: async (fn) => {
+        txCalls++;
+        base.raw.exec('BEGIN IMMEDIATE');
+        try {
+          const inner = {
+            exec: base.exec,
+            all: base.all,
+            run: async (sql, params) => {
+              if (failActive && /active_tab/.test(sql)) throw new Error('disk');
+              return base.run(sql, params);
+            },
+            tx: (f) => f(inner),
+          };
+          const out = await fn(inner);
+          base.raw.exec('COMMIT');
+          return out;
+        } catch (e) {
+          base.raw.exec('ROLLBACK');
+          throw e;
+        }
+      },
+    };
+    const st = createHistoryStore(txDb, () => ({ saveHistory: true, suggestFromHistory: true, clearHistoryOnClose: false }));
+    await st.init(1);
+    const r1 = T.toRows(T.openTab(T.createTabsState(env(1)), { url: 'https://first.test/' }, env(2)).state);
+    check('saveTabs uses db.tx and commits', (await st.saveTabs(r1.rows, r1.activeId, r1.groups)) === true && txCalls === 1);
+    const r2 = T.toRows(T.openTab(T.createTabsState(env(3)), { url: 'https://second.test/' }, env(4)).state);
+    failActive = true;
+    check('saveTabs rolls back via db.tx on failure and keeps prior rows', (await st.saveTabs(r2.rows, r2.activeId, r2.groups)) === false && eq((await st.loadTabs()).tabs, r1.rows));
+    failActive = false;
+    check('a single failure is retried and resets failure count', (await st.saveTabs(r2.rows, r2.activeId, r2.groups)) === true && eq((await st.loadTabs()).tabs, r2.rows));
+    failActive = true;
+    check('two consecutive failures trip tabsBroken', (await st.saveTabs(r1.rows, r1.activeId, r1.groups)) === false && (await st.saveTabs(r1.rows, r1.activeId, r1.groups)) === false);
+    const callsAfterBroken = txCalls;
+    failActive = false;
+    check('once tabsBroken, further saves are no-ops', (await st.saveTabs(r1.rows, r1.activeId, r1.groups)) === false && txCalls === callsAfterBroken);
+  }
+
   console.log('Tab rows deletion');
   {
     const dbx = nodeDb();

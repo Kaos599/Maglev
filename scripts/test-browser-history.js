@@ -3,6 +3,7 @@
 // Needs Node 22.18+ (runs the TypeScript source directly).
 process.removeAllListeners('warning');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const root = path.join(__dirname, '..');
@@ -23,12 +24,23 @@ const stubs = {
   'expo-sqlite/kv-store': `export default { getItemSync: (k) => globalThis.__kv.has(k) ? globalThis.__kv.get(k) : null, setItemSync: (k, v) => { globalThis.__kv.set(k, v); } };`,
   'expo-sqlite': `export async function openDatabaseAsync(name) {
     const d = globalThis.__openDb();
-    return {
+    const conn = {
       name,
       execAsync: async (sql) => { d.exec(sql); },
       runAsync: async (sql, params = []) => { const r = d.prepare(sql).run(...params); return { changes: Number(r.changes) }; },
       getAllAsync: async (sql, params = []) => d.prepare(sql).all(...params),
+      withExclusiveTransactionAsync: async (fn) => {
+        d.exec('BEGIN IMMEDIATE');
+        try {
+          await fn(conn);
+          d.exec('COMMIT');
+        } catch (e) {
+          try { d.exec('ROLLBACK'); } catch {}
+          throw e;
+        }
+      },
     };
+    return conn;
   }`,
   'maglev-engine': `export const setHistoryWipeOnClose = async (v) => { globalThis.__wipeCalls.push(v); };`,
   react: `export const useSyncExternalStore = () => 0;`,
@@ -230,6 +242,197 @@ async function main() {
     for (let i = 0; i < 1200; i++) big.push(`https://bulk.com/${i}`);
     for (const u of big) await db.run('INSERT INTO pages VALUES (?,?,?,?,?,?)', [u, '', 'bulk.com', T0, T0, 1]);
     check('removePages handles more urls than one statement takes', (await store.removePages(big)).length === 1200);
+  }
+
+  console.log('restorePages batching, rollback, and empty no-op');
+  {
+    const mkRows = (n, host = 'batch.com') =>
+      Array.from({ length: n }, (_, i) => ({
+        url: `https://${host}/${i}`,
+        title: `T${i}`,
+        host,
+        firstVisited: T0 + i,
+        lastVisited: T0 + i,
+        visits: 1,
+      }));
+
+    // 1) Single-transaction batching via db.tx
+    {
+      const base = nodeDb();
+      let txCalls = 0;
+      let txnRuns = 0;
+      let outerRuns = 0;
+      const txDb = {
+        exec: base.exec,
+        all: base.all,
+        run: async (sql, params) => { outerRuns++; return base.run(sql, params); },
+        tx: async (fn) => {
+          txCalls++;
+          base.raw.exec('BEGIN IMMEDIATE');
+          try {
+            const inner = {
+              exec: base.exec,
+              all: base.all,
+              run: async (sql, params) => { txnRuns++; return base.run(sql, params); },
+              tx: (f) => f(inner),
+            };
+            const out = await fn(inner);
+            base.raw.exec('COMMIT');
+            return out;
+          } catch (e) {
+            base.raw.exec('ROLLBACK');
+            throw e;
+          }
+        },
+      };
+      const store = createHistoryStore(txDb, () => ({ saveHistory: true, suggestFromHistory: true, clearHistoryOnClose: false }));
+      await store.init(T0);
+      outerRuns = 0;
+      let notifications = 0;
+      store.subscribe(() => { notifications++; });
+      await store.restorePages(mkRows(50));
+      check('restorePages with db.tx batches all inserts in one transaction', txCalls === 1 && txnRuns === 50 && outerRuns === 0 && (await count(base)) === 50);
+      check('restorePages notifies once after commit', notifications === 1);
+
+      // Empty restore is a no-op (no tx, no writes, no notify)
+      await store.restorePages([]);
+      check('empty restorePages([]) is a no-op with db.tx', txCalls === 1 && txnRuns === 50 && outerRuns === 0 && notifications === 1);
+    }
+
+    // 2) Single-transaction batching fallback (no db.tx)
+    {
+      const base = nodeDb();
+      const execLog = [];
+      const fallbackDb = {
+        exec: async (sql) => { execLog.push(sql); return base.exec(sql); },
+        run: base.run,
+        all: base.all,
+      };
+      const store = createHistoryStore(fallbackDb, () => ({ saveHistory: true, suggestFromHistory: true, clearHistoryOnClose: false }));
+      await store.init(T0);
+      execLog.length = 0;
+      await store.restorePages(mkRows(25, 'fallback.com'));
+      const begins = execLog.filter((s) => s === 'BEGIN').length;
+      const commits = execLog.filter((s) => s === 'COMMIT').length;
+      check('restorePages without db.tx batches in one BEGIN/COMMIT', begins === 1 && commits === 1 && (await count(base)) === 25);
+
+      execLog.length = 0;
+      let notifications = 0;
+      store.subscribe(() => { notifications++; });
+      await store.restorePages([]);
+      check('empty restorePages([]) does not begin a transaction or notify', execLog.length === 0 && notifications === 0);
+    }
+
+    // 3) Atomic rollback on mid-loop failure (with db.tx)
+    {
+      const base = nodeDb();
+      let failOn = 2;
+      let seen = 0;
+      const txDb = {
+        exec: base.exec,
+        all: base.all,
+        run: base.run,
+        tx: async (fn) => {
+          base.raw.exec('BEGIN IMMEDIATE');
+          try {
+            const inner = {
+              exec: base.exec,
+              all: base.all,
+              run: async (sql, params) => {
+                seen++;
+                if (seen === failOn) throw new Error('disk full');
+                return base.run(sql, params);
+              },
+              tx: (f) => f(inner),
+            };
+            const out = await fn(inner);
+            base.raw.exec('COMMIT');
+            return out;
+          } catch (e) {
+            base.raw.exec('ROLLBACK');
+            throw e;
+          }
+        },
+      };
+      const store = createHistoryStore(txDb, () => ({ saveHistory: true, suggestFromHistory: true, clearHistoryOnClose: false }));
+      await store.init(T0);
+      const v0 = store.version();
+      let notifications = 0;
+      store.subscribe(() => { notifications++; });
+      let threw = false;
+      try {
+        await store.restorePages(mkRows(5, 'fail-tx.com'));
+      } catch {
+        threw = true;
+      }
+      check('mid-loop failure with db.tx rolls back all rows and skips notify', threw && (await count(base)) === 0 && notifications === 0 && store.version() === v0);
+    }
+
+    // 4) Atomic rollback on mid-loop failure (fallback without db.tx)
+    {
+      const base = nodeDb();
+      let seen = 0;
+      const execLog = [];
+      const fallbackDb = {
+        exec: async (sql) => { execLog.push(sql); return base.exec(sql); },
+        all: base.all,
+        run: async (sql, params) => {
+          if (/INSERT OR REPLACE INTO pages/.test(sql)) {
+            seen++;
+            if (seen === 2) throw new Error('disk full');
+          }
+          return base.run(sql, params);
+        },
+      };
+      const store = createHistoryStore(fallbackDb, () => ({ saveHistory: true, suggestFromHistory: true, clearHistoryOnClose: false }));
+      await store.init(T0);
+      execLog.length = 0;
+      const v0 = store.version();
+      let notifications = 0;
+      store.subscribe(() => { notifications++; });
+      let threw = false;
+      try {
+        await store.restorePages(mkRows(5, 'fail-fb.com'));
+      } catch {
+        threw = true;
+      }
+      check('mid-loop failure without db.tx rolls back all rows and skips notify', threw && execLog.includes('ROLLBACK') && (await count(base)) === 0 && notifications === 0 && store.version() === v0);
+    }
+  }
+
+  console.log('openHistoryDb WAL and tx');
+  {
+    const { openHistoryDb } = await import('../utils/history/db.ts');
+    const tmpFile = path.join(os.tmpdir(), `maglev-history-wal-test-${process.pid}-${Date.now()}.db`);
+    let raw = null;
+    try {
+      globalThis.__openDb = () => (raw = new DatabaseSync(tmpFile));
+      const hdb = await openHistoryDb();
+      const jm = (await hdb.all('PRAGMA journal_mode'))[0].journal_mode;
+      const bt = (await hdb.all('PRAGMA busy_timeout'))[0].timeout;
+      check('openHistoryDb enables WAL journal_mode', String(jm).toLowerCase() === 'wal', String(jm));
+      check('openHistoryDb sets busy_timeout = 3000', Number(bt) === 3000, String(bt));
+      check('openHistoryDb exposes tx helper', typeof hdb.tx === 'function');
+      await hdb.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+      const out = await hdb.tx(async (txn) => {
+        await txn.run('INSERT INTO t VALUES (?)', [1]);
+        return 'ok';
+      });
+      check('openHistoryDb tx commits and returns value', out === 'ok' && (await hdb.all('SELECT id FROM t')).length === 1);
+      let rolled = false;
+      try {
+        await hdb.tx(async (txn) => {
+          await txn.run('INSERT INTO t VALUES (?)', [2]);
+          throw new Error('boom');
+        });
+      } catch {
+        rolled = true;
+      }
+      check('openHistoryDb tx rolls back on error', rolled && (await hdb.all('SELECT id FROM t')).length === 1);
+    } finally {
+      if (raw) { try { raw.close(); } catch {} }
+      for (const suffix of ['', '-wal', '-shm']) { try { fs.unlinkSync(tmpFile + suffix); } catch {} }
+    }
   }
 
   console.log('clearing ranges');

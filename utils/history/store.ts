@@ -7,6 +7,11 @@ export interface HistoryDb {
   exec(sql: string): Promise<void>;
   run(sql: string, params?: (string | number | null)[]): Promise<{ changes: number }>;
   all<T = Record<string, unknown>>(sql: string, params?: (string | number)[]): Promise<T[]>;
+  /**
+   * Runs `fn` as one exclusive transaction: all of it commits, or none of it does. Other queries cannot join it, so a rollback
+   * only ever takes back what `fn` itself wrote. Returns what `fn` returns.
+   */
+  tx?<T>(fn: (db: HistoryDb) => Promise<T>): Promise<T>;
 }
 
 export type HistoryEntry = {
@@ -133,6 +138,23 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     const job = writes.then(fn);
     writes = job.catch(() => {});
     return job;
+  }
+
+  async function withTransaction<T>(fn: (d: HistoryDb) => Promise<T>): Promise<T> {
+    if (db.tx) return db.tx(fn);
+    await db.exec('BEGIN');
+    try {
+      const out = await fn(db);
+      await db.exec('COMMIT');
+      return out;
+    } catch (e) {
+      try {
+        await db.exec('ROLLBACK');
+      } catch {
+        // Nothing to roll back.
+      }
+      throw e;
+    }
   }
 
   const notify = () => {
@@ -296,18 +318,21 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
   const restorePages = (rows: HistoryEntry[]): Promise<void> => serial(() => restorePagesNow(rows));
 
   async function restorePagesNow(rows: HistoryEntry[]): Promise<void> {
+    if (rows.length === 0) return;
     await init();
-    for (const r of rows) {
-      await db.run('INSERT OR REPLACE INTO pages (url, title, host, first_visited, last_visited, visits) VALUES (?, ?, ?, ?, ?, ?)', [
-        r.url,
-        r.title,
-        r.host,
-        r.firstVisited,
-        r.lastVisited,
-        r.visits,
-      ]);
-    }
-    if (rows.length) notify();
+    await withTransaction(async (txn) => {
+      for (const r of rows) {
+        await txn.run('INSERT OR REPLACE INTO pages (url, title, host, first_visited, last_visited, visits) VALUES (?, ?, ?, ?, ?, ?)', [
+          r.url,
+          r.title,
+          r.host,
+          r.firstVisited,
+          r.lastVisited,
+          r.visits,
+        ]);
+      }
+    });
+    notify();
   }
 
   function clearRange(range: HistoryRange, now: number = Date.now()): Promise<number> {
@@ -352,42 +377,33 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
       const keep = groups.filter((g) => used.has(g.id));
       const known = new Set(keep.map((g) => g.id));
       try {
-        await db.exec('BEGIN');
-      } catch {
-        return tabsFailed();
-      }
-      try {
-        for (const g of keep) {
-          await db.run('INSERT OR REPLACE INTO tab_groups (id, name, color, position) VALUES (?, ?, ?, ?)', [g.id, g.name, g.color, g.position]);
-        }
-        for (const r of rows) {
-          await db.run('INSERT OR REPLACE INTO tabs (id, url, title, position, opener, last_active, group_id) VALUES (?, ?, ?, ?, ?, ?, ?)', [
-            r.id,
-            r.url,
-            r.title,
-            r.position,
-            r.opener,
-            r.lastActive,
-            r.group && known.has(r.group) ? r.group : null,
-          ]);
-        }
-        const ids = rows.map((r) => r.id);
-        if (ids.length) await db.run(`DELETE FROM tabs WHERE id NOT IN (${ids.map(() => '?').join(',')})`, ids);
-        else await db.run('DELETE FROM tabs');
-        const gids = keep.map((g) => g.id);
-        if (gids.length) await db.run(`DELETE FROM tab_groups WHERE id NOT IN (${gids.map(() => '?').join(',')})`, gids);
-        else await db.run('DELETE FROM tab_groups');
-        if (activeId) await db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('active_tab', ?)", [activeId]);
-        else await db.run("DELETE FROM meta WHERE key = 'active_tab'");
-        await db.exec('COMMIT');
+        await withTransaction(async (txn) => {
+          for (const g of keep) {
+            await txn.run('INSERT OR REPLACE INTO tab_groups (id, name, color, position) VALUES (?, ?, ?, ?)', [g.id, g.name, g.color, g.position]);
+          }
+          for (const r of rows) {
+            await txn.run('INSERT OR REPLACE INTO tabs (id, url, title, position, opener, last_active, group_id) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+              r.id,
+              r.url,
+              r.title,
+              r.position,
+              r.opener,
+              r.lastActive,
+              r.group && known.has(r.group) ? r.group : null,
+            ]);
+          }
+          const ids = rows.map((r) => r.id);
+          if (ids.length) await txn.run(`DELETE FROM tabs WHERE id NOT IN (${ids.map(() => '?').join(',')})`, ids);
+          else await txn.run('DELETE FROM tabs');
+          const gids = keep.map((g) => g.id);
+          if (gids.length) await txn.run(`DELETE FROM tab_groups WHERE id NOT IN (${gids.map(() => '?').join(',')})`, gids);
+          else await txn.run('DELETE FROM tab_groups');
+          if (activeId) await txn.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('active_tab', ?)", [activeId]);
+          else await txn.run("DELETE FROM meta WHERE key = 'active_tab'");
+        });
         tabFailures = 0;
         return true;
       } catch {
-        try {
-          await db.exec('ROLLBACK');
-        } catch {
-          // Nothing to roll back.
-        }
         return tabsFailed();
       }
     });
