@@ -347,7 +347,7 @@ const REDUCE_ALLOW = {
   check('every file that animates reads reduce motion (useReduceMotion, useMotion, animateTo or a reduce param)', problems);
 }
 
-console.log('One text input, token font sizes');
+console.log('One text input, token sizes, spacing, radius and touch targets');
 check(
   'no raw <TextInput in app/ or components/ outside components/ui/ (use TextField)',
   scan(['app', 'components'], {
@@ -360,7 +360,49 @@ check(
 check(
   'no numeric fontSize: <number> in app/ or components/ without a // design-exception: on the line',
   scan(['app', 'components'], {
-    test: (line) => (/\bfontSize:\s*\d/.test(line) && !/\/\/\s*design-exception:/.test(line) ? 'numeric fontSize' : null),
+    test: (line) => (/\bfontSize:\s*\d/.test(line) && !DESIGN_EXCEPTION.test(line) ? 'numeric fontSize' : null),
+  }),
+);
+// Touch targets use `touch.min`, not a hardcoded 44 dp literal.
+check(
+  'no hardcoded 44 dp touch targets in app/ or components/ without a // design-exception: on the line',
+  scan(['app', 'components'], {
+    test: (line) =>
+      /\b(?:minHeight|minWidth|height|width)\s*:\s*44\b/.test(line) && !DESIGN_EXCEPTION.test(line)
+        ? 'hardcoded 44 dp (use touch.min)'
+        : null,
+  }),
+);
+// Spacing comes from `spacing.*` (0 is allowed; intentional micro-geometry needs `// design-exception:` on the line).
+const SPACING_KEY =
+  '(?:padding(?:Top|Bottom|Left|Right|Horizontal|Vertical|Start|End)?|margin(?:Top|Bottom|Left|Right|Horizontal|Vertical|Start|End)?|gap|rowGap|columnGap)';
+const SPACING_NUM_RE = new RegExp(`\\b${SPACING_KEY}\\s*:\\s*(-?\\d+(?:\\.\\d+)?)\\b`, 'g');
+const SPACING_ARITH_RE = new RegExp(`\\b${SPACING_KEY}\\s*:\\s*[^,}\\n]*\\bspacing\\.\\w+\\s*[+-]\\s*\\d`);
+check(
+  'no non-zero numeric spacing literals in app/ or components/ without a // design-exception: on the line',
+  scan(['app', 'components'], {
+    test: (line) => {
+      if (DESIGN_EXCEPTION.test(line)) return null;
+      for (const m of line.matchAll(SPACING_NUM_RE)) {
+        if (Number(m[1]) !== 0) return `numeric spacing (${m[0].trim()})`;
+      }
+      if (SPACING_ARITH_RE.test(line)) return 'off-grid spacing arithmetic';
+      return null;
+    },
+  }),
+);
+// Border radii come from `radius.*` (0 is allowed; intentional micro-geometry needs `// design-exception:` on the line).
+const RADIUS_NUM_RE = /\bborder(?:(?:Top|Bottom)(?:Left|Right)|(?:Start|End)(?:Start|End))?Radius\s*:\s*(\d+(?:\.\d+)?)\b/g;
+check(
+  'no non-zero numeric borderRadius literals in app/ or components/ without a // design-exception: on the line',
+  scan(['app', 'components'], {
+    test: (line) => {
+      if (DESIGN_EXCEPTION.test(line)) return null;
+      for (const m of line.matchAll(RADIUS_NUM_RE)) {
+        if (Number(m[1]) !== 0) return `numeric borderRadius (${m[0].trim()})`;
+      }
+      return null;
+    },
   }),
 );
 

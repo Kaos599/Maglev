@@ -384,6 +384,7 @@ Words to avoid on screen: pipeline jargon, "Save configuration" buttons (setting
 - a module-level `StyleSheet.create` or object in `app/` or `components/` reads `type.*` (it would freeze the font style from app start),
 - a raw `<TextInput` appears in `app/` or `components/` outside `components/ui/` (use `TextField`),
 - a numeric `fontSize: <number>` appears in `app/` or `components/` without a `// design-exception:` comment on the same line (use `type.size.*`),
+- a hardcoded `44` dp dimension (`width`, `height`, `minWidth`, `minHeight`), a non-zero numeric spacing literal, or a non-zero numeric `borderRadius` literal appears in `app/` or `components/` without a `// design-exception:` comment on the same line (use `touch.min`, `spacing.*`, and `radius.*`),
 - another icon library is imported,
 - this file names a `colors.<role>`, `spacing.<key>`, `radius.<key>` or `type.<slot>` that is not in `constants/theme.ts`, prints a spacing, radius or OLED colour value that differs from the code, or leaves out a colour role, a spacing or radius key, a type slot, or an export of `components/ui/index.ts`.
 
