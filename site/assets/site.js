@@ -39,4 +39,23 @@
   });
   window.addEventListener('hashchange', openTarget);
   openTarget();
+
+  // Keep keyboard-focused elements clear of the sticky header during reverse-tabbing.
+  var reduceMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  document.addEventListener('focusin', function (e) {
+    var el = e.target;
+    if (!el || el.nodeType !== 1 || typeof el.matches !== 'function') return;
+    try { if (!el.matches(':focus-visible')) return; } catch (_) { return; }
+    var header = document.querySelector('header.top');
+    if (!header || header.contains(el) || (el.closest && el.closest('dialog'))) return;
+    var headerRect = header.getBoundingClientRect();
+    var clearance = Math.ceil(headerRect.height) + 16;
+    var rect = el.getBoundingClientRect();
+    if (rect.top >= clearance) return;
+    var targetY = Math.max(0, Math.round(window.scrollY + rect.top - clearance));
+    if (targetY === Math.round(window.scrollY)) return;
+    var behavior = reduceMotion && reduceMotion.matches ? 'instant' : 'smooth';
+    try { window.scrollTo({ top: targetY, behavior: behavior }); }
+    catch (_) { window.scrollTo(0, targetY); }
+  });
 })();

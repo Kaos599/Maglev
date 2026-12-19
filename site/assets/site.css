@@ -19,11 +19,13 @@
   --gutter: 16px;
   --radius: 16px;
   --sans: 'Inter', 'Inter Fallback', system-ui, sans-serif;
+  --header-h: 61px;
+  --scroll-clear: calc(var(--header-h) + 16px);
   color-scheme: dark;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 76px; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: var(--scroll-clear); }
 body {
   margin: 0;
   background: var(--void);
@@ -39,6 +41,7 @@ p { margin: 0; text-wrap: pretty; }
 a { color: var(--lime); text-underline-offset: 3px; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 6px; }
+a, button, summary, input, select, textarea, [tabindex] { scroll-margin-top: var(--scroll-clear); }
 code { font: 0.9em/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--text); background: var(--raised); border: 1px solid var(--hairline); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -96,6 +99,9 @@ code { font: 0.9em/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; colo
 /* The words sit on a solid plate, so the dither frames them instead of running under them. */
 .plate { display: inline-flex; align-items: center; gap: 8px; background: var(--void); color: var(--text); }
 .strip .plate { padding: 4px 12px; border-radius: 6px; }
+a.maker-link.strip.dither:focus-visible { outline: 2px solid var(--cyan); outline-offset: -3px; border-radius: 0; box-shadow: inset 0 0 0 5px var(--void); }
+a.maker-link.strip.dither:focus-visible::before, a.maker-link.strip.dither:focus-visible::after { inset: 5px; }
+a.maker-link.strip.dither:focus-visible .plate { box-shadow: 0 0 0 2px var(--cyan), 0 0 0 3px var(--void); }
 /* Compact primary: 40px to the eye, 44px to the finger. */
 .btn.dl { position: relative; min-height: 40px; padding: 0 14px; margin-left: 6px; gap: 8px; font-size: 0.875rem; border-radius: 10px; }
 .btn.dl::before { content: ''; position: absolute; inset: -2px 0; }
@@ -323,6 +329,7 @@ section { padding: 56px 0; }
 .dlg { padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: hidden; color: var(--copy); background: var(--card); border: 1px solid var(--hairline-strong); border-radius: var(--radius); }
 .dlg::backdrop { background: rgb(5 7 10 / 0.8); }
 .dlg-in { position: relative; max-height: calc(100dvh - 50px); overflow-y: auto; overscroll-behavior: contain; padding: 20px; }
+.dlg :is(a, button, summary, [tabindex]) { scroll-margin-top: 16px; }
 .dlg-close { position: absolute; top: 12px; right: 12px; }
 .dlg h2 { padding-right: 84px; margin-top: 4px; font-size: clamp(1.5rem, 1.2rem + 1.4vw, 1.75rem); line-height: 1.2; }
 .dlg p { margin-top: 8px; }

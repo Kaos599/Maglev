@@ -1160,6 +1160,7 @@ const notFound = (cmp) => `${head({ title: 'Page not found | Maglev', desc: 'Thi
 </head>
 <body class="nf-body">
 ${header(A, HOME, { compare: !!cmp })}
+<script src="${A}assets/site.js" defer></script>
 <main id="main" class="nf">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap nf-in">
