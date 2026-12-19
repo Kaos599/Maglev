@@ -1,7 +1,9 @@
 package com.maglev.engine.browser
 
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
+import java.io.BufferedReader
+import java.io.Closeable
+import java.io.InputStreamReader
+import java.net.ServerSocket
 import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -12,17 +14,72 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StreamLinkRefreshTest {
-    private fun startServer(handler: (com.sun.net.httpserver.HttpExchange) -> Unit): HttpServer {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { ex ->
-            try {
-                handler(ex)
-            } finally {
-                ex.close()
+    private data class Request(val path: String, val headers: Map<String, String>) {
+        fun header(name: String): String? = headers[name.lowercase()]
+    }
+
+    private data class Response(
+        val status: Int,
+        val body: String = "",
+        val headers: Map<String, String> = emptyMap(),
+    )
+
+    private class TinyHttpServer(handler: (Request) -> Response) : Closeable {
+        private val server = ServerSocket(0)
+        val port: Int get() = server.localPort
+        @Volatile private var stopped = false
+        private val thread = Thread {
+            while (!stopped) {
+                val socket = try {
+                    server.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                socket.use { s ->
+                    s.soTimeout = 2000
+                    val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.ISO_8859_1))
+                    val requestLine = reader.readLine() ?: return@use
+                    val path = requestLine.split(' ').getOrNull(1)?.substringBefore('?') ?: "/"
+                    val headers = HashMap<String, String>()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        val colon = line.indexOf(':')
+                        if (colon > 0) {
+                            headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+                        }
+                    }
+                    val resp = handler(Request(path, headers))
+                    val bodyBytes = resp.body.toByteArray(Charsets.UTF_8)
+                    val reason = when (resp.status) {
+                        200 -> "OK"
+                        302 -> "Found"
+                        else -> "Status"
+                    }
+                    val sb = StringBuilder()
+                    sb.append("HTTP/1.1 ").append(resp.status).append(' ').append(reason).append("\r\n")
+                    sb.append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+                    sb.append("Connection: close\r\n")
+                    for ((k, v) in resp.headers) {
+                        sb.append(k).append(": ").append(v).append("\r\n")
+                    }
+                    sb.append("\r\n")
+                    val out = s.getOutputStream()
+                    out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+                    if (bodyBytes.isNotEmpty()) out.write(bodyBytes)
+                    out.flush()
+                }
             }
+        }.apply {
+            isDaemon = true
+            start()
         }
-        server.start()
-        return server
+
+        override fun close() {
+            stopped = true
+            try { server.close() } catch (_: Exception) {}
+            try { thread.join(1000) } catch (_: Exception) {}
+        }
     }
 
     @Test fun crossOriginRedirectDropsCookieAndTrimsReferer() {
@@ -31,58 +88,48 @@ class StreamLinkRefreshTest {
         val originCookie = AtomicReference<String?>()
         val originReferer = AtomicReference<String?>()
 
-        val collector = startServer { ex ->
-            collectorCookie.set(ex.requestHeaders.getFirst("Cookie"))
-            collectorReferer.set(ex.requestHeaders.getFirst("Referer"))
-            val body = "<html>https://cdn.example/live/playlist.m3u8?fresh=1</html>".toByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.write(body)
-        }
-        val origin = startServer { ex ->
-            originCookie.set(ex.requestHeaders.getFirst("Cookie"))
-            originReferer.set(ex.requestHeaders.getFirst("Referer"))
-            ex.responseHeaders.add("Location", "http://localhost:${collector.address.port}/collect")
-            ex.sendResponseHeaders(302, -1)
-        }
-        try {
-            val startUrl = "http://127.0.0.1:${origin.address.port}/player"
-            val referer = "http://127.0.0.1:${origin.address.port}/tab/secret?tok=1"
-            val html = StreamLinkRefresh.fetch(
-                start = startUrl,
-                ua = "MaglevTestUA/1.0",
-                cookie = "session=canary-cookie-marker",
-                referer = referer,
-                readMs = 2000,
-                checkLocal = false,
-            )
-            assertTrue(html.contains("playlist.m3u8?fresh=1"))
-            assertEquals("session=canary-cookie-marker", originCookie.get())
-            assertEquals(referer, originReferer.get())
-            assertNull("Cross-origin redirect must not forward Cookie", collectorCookie.get())
-            assertEquals("http://127.0.0.1:${origin.address.port}/", collectorReferer.get())
-        } finally {
-            origin.stop(0)
-            collector.stop(0)
+        TinyHttpServer { req ->
+            collectorCookie.set(req.header("Cookie"))
+            collectorReferer.set(req.header("Referer"))
+            Response(200, "<html>https://cdn.example/live/playlist.m3u8?fresh=1</html>")
+        }.use { collector ->
+            TinyHttpServer { req ->
+                originCookie.set(req.header("Cookie"))
+                originReferer.set(req.header("Referer"))
+                Response(302, headers = mapOf("Location" to "http://localhost:${collector.port}/collect"))
+            }.use { origin ->
+                val startUrl = "http://127.0.0.1:${origin.port}/player"
+                val referer = "http://127.0.0.1:${origin.port}/tab/secret?tok=1"
+                val html = StreamLinkRefresh.fetch(
+                    start = startUrl,
+                    ua = "MaglevTestUA/1.0",
+                    cookie = "session=canary-cookie-marker",
+                    referer = referer,
+                    readMs = 2000,
+                    checkLocal = false,
+                )
+                assertTrue(html.contains("playlist.m3u8?fresh=1"))
+                assertEquals("session=canary-cookie-marker", originCookie.get())
+                assertEquals(referer, originReferer.get())
+                assertNull("Cross-origin redirect must not forward Cookie", collectorCookie.get())
+                assertEquals("http://127.0.0.1:${origin.port}/", collectorReferer.get())
+            }
         }
     }
 
     @Test fun sameOriginRedirectPreservesCookieAndReferer() {
         val hop2Cookie = AtomicReference<String?>()
         val hop2Referer = AtomicReference<String?>()
-        val server = startServer { ex ->
-            if (ex.requestURI.path == "/player") {
-                ex.responseHeaders.add("Location", "/player-v2")
-                ex.sendResponseHeaders(302, -1)
+        TinyHttpServer { req ->
+            if (req.path == "/player") {
+                Response(302, headers = mapOf("Location" to "/player-v2"))
             } else {
-                hop2Cookie.set(ex.requestHeaders.getFirst("Cookie"))
-                hop2Referer.set(ex.requestHeaders.getFirst("Referer"))
-                val body = "<html>ok</html>".toByteArray()
-                ex.sendResponseHeaders(200, body.size.toLong())
-                ex.responseBody.write(body)
+                hop2Cookie.set(req.header("Cookie"))
+                hop2Referer.set(req.header("Referer"))
+                Response(200, "<html>ok</html>")
             }
-        }
-        try {
-            val port = server.address.port
+        }.use { server ->
+            val port = server.port
             val referer = "http://127.0.0.1:$port/tab"
             val html = StreamLinkRefresh.fetch(
                 start = "http://127.0.0.1:$port/player",
@@ -95,45 +142,37 @@ class StreamLinkRefreshTest {
             assertEquals("<html>ok</html>", html)
             assertEquals("session=keep-me", hop2Cookie.get())
             assertEquals(referer, hop2Referer.get())
-        } finally {
-            server.stop(0)
         }
     }
 
     @Test fun crossSiteBounceBackDoesNotRestoreCookie() {
         val midCookie = AtomicReference<String?>()
         val endCookie = AtomicReference<String?>()
-        lateinit var origin: HttpServer
-        val bounce = startServer { ex ->
-            midCookie.set(ex.requestHeaders.getFirst("Cookie"))
-            ex.responseHeaders.add("Location", "http://127.0.0.1:${origin.address.port}/end")
-            ex.sendResponseHeaders(302, -1)
-        }
-        origin = startServer { ex ->
-            if (ex.requestURI.path == "/start") {
-                ex.responseHeaders.add("Location", "http://localhost:${bounce.address.port}/mid")
-                ex.sendResponseHeaders(302, -1)
-            } else {
-                endCookie.set(ex.requestHeaders.getFirst("Cookie"))
-                val body = "<html>done</html>".toByteArray()
-                ex.sendResponseHeaders(200, body.size.toLong())
-                ex.responseBody.write(body)
+        lateinit var origin: TinyHttpServer
+        TinyHttpServer { req ->
+            midCookie.set(req.header("Cookie"))
+            Response(302, headers = mapOf("Location" to "http://127.0.0.1:${origin.port}/end"))
+        }.use { bounce ->
+            origin = TinyHttpServer { req ->
+                if (req.path == "/start") {
+                    Response(302, headers = mapOf("Location" to "http://localhost:${bounce.port}/mid"))
+                } else {
+                    endCookie.set(req.header("Cookie"))
+                    Response(200, "<html>done</html>")
+                }
             }
-        }
-        try {
-            StreamLinkRefresh.fetch(
-                start = "http://127.0.0.1:${origin.address.port}/start",
-                ua = "MaglevTestUA/1.0",
-                cookie = "session=secret",
-                referer = null,
-                readMs = 2000,
-                checkLocal = false,
-            )
-            assertNull(midCookie.get())
-            assertNull(endCookie.get())
-        } finally {
-            origin.stop(0)
-            bounce.stop(0)
+            origin.use {
+                StreamLinkRefresh.fetch(
+                    start = "http://127.0.0.1:${origin.port}/start",
+                    ua = "MaglevTestUA/1.0",
+                    cookie = "session=secret",
+                    referer = null,
+                    readMs = 2000,
+                    checkLocal = false,
+                )
+                assertNull(midCookie.get())
+                assertNull(endCookie.get())
+            }
         }
     }
 
@@ -188,14 +227,11 @@ class StreamLinkRefreshTest {
 
     @Test fun localAndPrivateTargetsReturnInvalidSourceWithoutConnecting() {
         val hits = AtomicInteger(0)
-        val server = startServer { ex ->
+        TinyHttpServer {
             hits.incrementAndGet()
-            val body = "internal".toByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.write(body)
-        }
-        try {
-            val port = server.address.port
+            Response(200, "internal")
+        }.use { server ->
+            val port = server.port
             val blocked = listOf(
                 "http://127.0.0.1:$port/internal",
                 "http://localhost:$port/internal",
@@ -221,8 +257,6 @@ class StreamLinkRefreshTest {
                 assertEquals("code for $url", "INVALID_SOURCE", res["code"])
             }
             assertEquals("Loopback server must never be contacted", 0, hits.get())
-        } finally {
-            server.stop(0)
         }
     }
 }
