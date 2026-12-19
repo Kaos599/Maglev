@@ -2119,7 +2119,7 @@ const makeStyles = (c: ThemeColors) =>
     tabButton: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     tabBox: {
       paddingHorizontal: 6, // design-exception: count pill inside the 44 px tab glyph
-      paddingVertical: 2,
+      paddingVertical: 2, // design-exception: count pill inside the 44 px tab glyph
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: radius.sm,

@@ -8,7 +8,7 @@ import { findNodeHandle, StyleSheet, Text, useWindowDimensions, View, type Layou
 import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { maglevEngine } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
-import { ThemeColors, alpha, shareCardColors as K, shareCardType as F, spacing, type } from '../../constants/theme';
+import { ThemeColors, alpha, shareCardColors as K, shareCardType as F, spacing, touch, type } from '../../constants/theme';
 import { notices, statsCopy as C } from '../../constants/copy';
 import { Button, Sheet } from '../ui';
 import { PressableScale } from '../ui/PressableScale';
@@ -455,7 +455,7 @@ const styles = StyleSheet.create({
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     preview: { alignItems: 'center', gap: spacing.sm },
-    opt: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 44 },
+    opt: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: touch.min },
     optText: { ...type.body, fontSize: type.size.base, flex: 1, color: c.text },
   });
 
@@ -464,22 +464,22 @@ const makeCardStyles = (k: number) =>
   StyleSheet.create({
     card: { overflow: 'hidden', flexDirection: 'column', backgroundColor: K.skyTop },
     moon: { position: 'absolute', right: 26 * k, top: 22 * k },
-    head: { paddingTop: 22 * k, paddingHorizontal: 24 * k },
+    head: { paddingTop: 22 * k, paddingHorizontal: 24 * k }, // design-exception: scaled share-card canvas layout (k dp per canvas unit)
     kick: { ...F.bold, fontSize: SZ.kick * k, lineHeight: SZ.kick * 1.25 * k, letterSpacing: SZ.kick * 0.12 * k, color: K.kicker, textTransform: 'uppercase' },
-    bigRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 * k, marginTop: 8 * k },
+    bigRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 * k, marginTop: 8 * k }, // design-exception: scaled share-card canvas layout
     bigN: { ...F.hero, fontSize: SZ.hero * k, lineHeight: SZ.hero * 0.95 * k, letterSpacing: -SZ.hero * 0.035 * k, color: K.hero, includeFontPadding: false },
     bigU: { ...F.hero, fontSize: SZ.heroUnit * k, letterSpacing: -SZ.heroUnit * 0.01 * k, color: K.hero, includeFontPadding: false },
-    story: { ...F.medium, fontSize: SZ.story * k, lineHeight: SZ.story * 1.42 * k, color: K.story, marginTop: 10 * k },
+    story: { ...F.medium, fontSize: SZ.story * k, lineHeight: SZ.story * 1.42 * k, color: K.story, marginTop: 10 * k }, // design-exception: scaled share-card canvas layout
     storyB: { ...F.semi, color: K.strong },
-    grid: { paddingTop: 18 * k, paddingHorizontal: 24 * k, rowGap: 12 * k },
-    row: { flexDirection: 'row', columnGap: 16 * k },
+    grid: { paddingTop: 18 * k, paddingHorizontal: 24 * k, rowGap: 12 * k }, // design-exception: scaled share-card canvas layout
+    row: { flexDirection: 'row', columnGap: 16 * k }, // design-exception: scaled share-card canvas layout
     fig: { flex: 1, minWidth: 0 },
     figV: { flexDirection: 'row', alignItems: 'baseline' },
     figN: { ...F.bold, flexShrink: 1, fontSize: SZ.fig * k, lineHeight: SZ.fig * 1.1 * k, letterSpacing: -SZ.fig * 0.02 * k, color: K.strong, includeFontPadding: false },
-    figU: { ...F.bold, fontSize: SZ.figUnit * k, marginLeft: 3 * k, color: K.unit, includeFontPadding: false },
-    figL: { ...F.medium, fontSize: SZ.label * k, lineHeight: SZ.label * 1.25 * k, marginTop: 4 * k, color: K.label },
+    figU: { ...F.bold, fontSize: SZ.figUnit * k, marginLeft: 3 * k, color: K.unit, includeFontPadding: false }, // design-exception: scaled share-card canvas layout
+    figL: { ...F.medium, fontSize: SZ.label * k, lineHeight: SZ.label * 1.25 * k, marginTop: 4 * k, color: K.label }, // design-exception: scaled share-card canvas layout
     scene: { flex: 1, minHeight: SCENE_MIN * k },
-    foot: { position: 'absolute', left: 0, right: 0, bottom: 0, height: FOOT_H * k, flexDirection: 'row', alignItems: 'center', gap: 9 * k, paddingHorizontal: 24 * k },
+    foot: { position: 'absolute', left: 0, right: 0, bottom: 0, height: FOOT_H * k, flexDirection: 'row', alignItems: 'center', gap: 9 * k, paddingHorizontal: 24 * k }, // design-exception: scaled share-card canvas layout
     word: { ...type.brand, fontSize: SZ.word * k, letterSpacing: SZ.word * 0.02 * k, color: K.unit },
     tag: { ...F.medium, marginLeft: 'auto', fontSize: SZ.tag * k, color: K.tagline },
   });
