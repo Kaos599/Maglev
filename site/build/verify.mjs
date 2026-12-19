@@ -159,7 +159,55 @@ function checkSponsor() {
   if (country) fail(`${name}: names a country or currency: ${country[0]}`);
 }
 
+/** WCAG 2.x relative luminance of a #RRGGBB color. */
+function luminance(hex) {
+  const ch = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const [r, g, b] = ch.map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG 2.x contrast ratio between two #RRGGBB colors. */
+function contrastRatio(a, b) {
+  const x = luminance(a);
+  const y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** Parses :root hex tokens from site/assets/site.css and enforces >= 3:1 non-text contrast for interactive borders. */
+function checkContrast() {
+  const css = fs.readFileSync(path.join(SITE, 'assets/site.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const tokens = {};
+  for (const m of css.matchAll(/:root\s*\{([^}]*)\}/g)) {
+    for (const d of m[1].matchAll(/(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\b/g)) {
+      tokens[d[1]] = d[2];
+    }
+  }
+  const borders = ['--control-border', '--control-border-hover'];
+  const surfaces = ['--void', '--card', '--raised'];
+  let missing = false;
+  for (const name of [...borders, ...surfaces]) {
+    if (!tokens[name]) {
+      fail(`site.css: :root token ${name} missing`);
+      missing = true;
+    }
+  }
+  if (missing) return;
+  for (const border of borders) {
+    for (const surface of surfaces) {
+      const ratio = contrastRatio(tokens[border], tokens[surface]);
+      if (ratio < 3) {
+        fail(`site.css: ${border} (${tokens[border]}) on ${surface} (${tokens[surface]}) has contrast ${ratio.toFixed(2)}:1 (want >= 3:1)`);
+      }
+    }
+  }
+  const summary = borders
+    .map((b) => `${b} (${surfaces.map((s) => `${contrastRatio(tokens[b], tokens[s]).toFixed(2)}:1 on ${s}`).join(', ')})`)
+    .join('; ');
+  console.log(`static: site.css contrast: ${summary}`);
+}
+
 function staticChecks() {
+  checkContrast();
   const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');

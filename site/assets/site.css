@@ -11,6 +11,8 @@
   --raised: #161B22;
   --hairline: #1F2937;
   --hairline-strong: #374151;
+  --control-border: #6B7280;
+  --control-border-hover: #9CA3AF;
   --lime: #CCFF00;
   --cyan: #00E5FF;
   --text: #F3F4F6;
@@ -67,7 +69,7 @@ code { font: 0.9em/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; colo
 .menu .faq summary::-webkit-details-marker { display: none; }
 .menu summary { font-weight: 700; color: var(--text); }
 .menu[open] summary { color: var(--text); background: var(--card); }
-.menu nav { position: absolute; right: var(--gutter); top: calc(100% + 8px); display: grid; min-width: 200px; padding: 6px; background: var(--card); border: 1px solid var(--hairline); border-radius: 12px; }
+.menu nav { position: absolute; right: var(--gutter); top: calc(100% + 8px); display: grid; min-width: 200px; padding: 6px; background: var(--card); border: 1px solid var(--control-border); border-radius: 12px; }
 .menu nav a { justify-content: flex-start; }
 /* The maker's site: its own button on wide screens, the last menu item below that. */
 /* Dither: a 4x4 Bayer pattern in 2px dots, masked over the lime token. Rest shows 4/16 of the dots, hover 8/16
@@ -129,12 +131,12 @@ section { padding: 56px 0; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
   min-height: 48px; padding: 0 18px;
-  border: 1px solid var(--hairline); border-radius: 12px;
+  border: 1px solid var(--control-border); border-radius: 12px;
   background: var(--card); color: var(--text);
   font: 700 0.9375rem/1.2 var(--sans); text-decoration: none; cursor: pointer;
   transition: border-color 0.15s ease, transform 0.15s ease, background-color 0.15s ease;
 }
-.btn:hover { border-color: var(--hairline-strong); text-decoration: none; }
+.btn:hover { border-color: var(--control-border-hover); background: var(--raised); text-decoration: none; }
 .btn:active { transform: scale(0.98); }
 .btn.primary { background: var(--lime); border-color: var(--lime); color: var(--void); }
 .btn.primary:hover { background: #d8ff3d; border-color: #d8ff3d; }
@@ -311,7 +313,9 @@ section { padding: 56px 0; }
 /* One row of quiet secondary actions under the steps. An opened one takes the full row. */
 .dl-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 16px; }
 .dl-row > .btn { min-height: 48px; }
-.more { flex: 1 1 100%; background: var(--card); border: 1px solid var(--hairline); border-radius: 12px; }
+.more { flex: 1 1 100%; background: var(--card); border: 1px solid var(--control-border); border-radius: 12px; transition: border-color 0.15s ease, background-color 0.15s ease; }
+.more:hover { border-color: var(--control-border-hover); }
+.more:not([open]):hover { background: var(--raised); }
 .more summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 16px; cursor: pointer; list-style: none; color: var(--text); font-weight: 700; font-size: 0.9375rem; }
 .more summary::-webkit-details-marker { display: none; }
 .more-body { padding: 0 16px 16px; }
@@ -320,7 +324,7 @@ section { padding: 56px 0; }
 
 /* Download dialog (download.js builds it after a click) */
 .dlg-lock { overflow: hidden; }
-.dlg { padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: hidden; color: var(--copy); background: var(--card); border: 1px solid var(--hairline-strong); border-radius: var(--radius); }
+.dlg { padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: hidden; color: var(--copy); background: var(--card); border: 1px solid var(--control-border); border-radius: var(--radius); }
 .dlg::backdrop { background: rgb(5 7 10 / 0.8); }
 .dlg-in { position: relative; max-height: calc(100dvh - 50px); overflow-y: auto; overscroll-behavior: contain; padding: 20px; }
 .dlg-close { position: absolute; top: 12px; right: 12px; }
@@ -336,8 +340,8 @@ section { padding: 56px 0; }
 .dlg-qr p { margin: 0; font-size: 0.875rem; }
 .dlg-qr .dlg-qr-title { color: var(--text); font-weight: 700; font-size: 1rem; margin-bottom: 4px; }
 .dlg-files { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
-.dlg-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 10px 14px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--void); text-decoration: none; color: var(--copy); }
-.dlg-row:hover { border-color: var(--hairline-strong); }
+.dlg-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 10px 14px; border: 1px solid var(--control-border); border-radius: 12px; background: var(--void); text-decoration: none; color: var(--copy); transition: border-color 0.15s ease; }
+.dlg-row:hover { border-color: var(--control-border-hover); }
 .dlg-row.picked { border-color: var(--lime); }
 .dlg-row-main { display: grid; gap: 2px; min-width: 0; }
 .dlg-row-main strong { color: var(--text); font-size: 0.9375rem; line-height: 1.3; }
