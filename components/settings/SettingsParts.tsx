@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View, StyleProp, ViewStyle } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View, StyleProp, ViewStyle } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SETTINGS_INDEX } from '../../utils/settingsIndex';
 import { FocusAnchor, SettingsFocusProvider, rowKey } from './settingsFocus';
@@ -7,6 +8,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { Button, Chip, Screen, SectionHeader, Sheet, TextField } from '../ui';
 import type { TextFieldRef } from '../ui/TextField';
+import { useMotion } from '../ui/useMotion';
+import { useKeyboardInset } from '../assistant/useKeyboardInset';
 
 /** Sub-screen shell: header with back, scrolling body, instant-apply content. */
 export function SettingsPage({
@@ -47,15 +50,29 @@ export function SettingsPage({
       // Not mounted yet.
     }
   }, [router]);
+  const m = useMotion();
+  // Edge-to-edge Android does not resize for the keyboard, so shrink the scroll area by what the keyboard covers.
+  const { ref: kbRef, inset } = useKeyboardInset(Platform.OS === 'android');
+  const kb = Platform.OS === 'android' ? inset : 0;
+  const kbPad = useSharedValue(0);
+  useEffect(() => {
+    if (m.disabled) kbPad.value = kb;
+    else kbPad.value = withTiming(kb, { duration: m.fast, easing: m.easing });
+  }, [kb, m, kbPad]);
+  const kbPadStyle = useAnimatedStyle(() => ({ paddingBottom: kbPad.value }));
   return (
     <Screen title={title} onBack={() => router.back()} edges={['top', 'left', 'right', 'bottom']}>
-      <ScrollView ref={scrollRef} style={pageFill} keyboardShouldPersistTaps="handled">
-        <View ref={contentRef} collapsable={false} style={pageStyle}>
-          <SettingsFocusProvider target={target} contentRef={contentRef} scrollTo={scrollTo} onDone={onDone}>
-            {children}
-          </SettingsFocusProvider>
-        </View>
-      </ScrollView>
+      <View ref={kbRef} style={pageFill}>
+        <Animated.View style={[pageFill, kbPadStyle]}>
+          <ScrollView ref={scrollRef} style={pageFill} keyboardShouldPersistTaps="handled">
+            <View ref={contentRef} collapsable={false} style={pageStyle}>
+              <SettingsFocusProvider target={target} contentRef={contentRef} scrollTo={scrollTo} onDone={onDone}>
+                {children}
+              </SettingsFocusProvider>
+            </View>
+          </ScrollView>
+        </Animated.View>
+      </View>
     </Screen>
   );
 }

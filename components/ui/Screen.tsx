@@ -1,9 +1,11 @@
-import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View, ViewStyle, StyleProp } from 'react-native';
+import React, { useEffect, useMemo } from 'react';
+import { Platform, ScrollView, StyleSheet, Text, View, ViewStyle, StyleProp } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { IconButton } from './IconButton';
+import { useMotion } from './useMotion';
 import { ScreenTitleTrace } from '../debug/UiTraceHost';
 import { uiTraceOn } from '../../utils/debug/uiTrace';
 import { useKeyboardInset } from '../assistant/useKeyboardInset';
@@ -85,15 +87,28 @@ export function Screen({
 
 /** Edge-to-edge Android does not resize for the keyboard, so the list shrinks by what it covers: its last field and button stay reachable. */
 function ScrollBody({ contentStyle, children }: Pick<ScreenProps, 'contentStyle' | 'children'>) {
-  const { ref, inset } = useKeyboardInset();
+  const m = useMotion();
+  const { ref: kbRef, inset } = useKeyboardInset(Platform.OS === 'android');
+  const kb = Platform.OS === 'android' ? inset : 0;
+  // The keyboard event arrives once the keyboard is already up, so ease the padding in instead of jumping.
+  const kbPad = useSharedValue(0);
+  useEffect(() => {
+    if (m.disabled) kbPad.value = kb;
+    else kbPad.value = withTiming(kb, { duration: m.fast, easing: m.easing });
+  }, [kb, m, kbPad]);
+  const kbPadStyle = useAnimatedStyle(() => ({ paddingBottom: kbPad.value }));
   return (
-    <View ref={ref} style={{ flex: 1, paddingBottom: inset }}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={contentStyle} keyboardShouldPersistTaps="handled">
-        {children}
-      </ScrollView>
+    <View ref={kbRef} style={scrollFill}>
+      <Animated.View style={[scrollFill, kbPadStyle]}>
+        <ScrollView style={scrollFill} contentContainerStyle={contentStyle} keyboardShouldPersistTaps="handled">
+          {children}
+        </ScrollView>
+      </Animated.View>
     </View>
   );
 }
+
+const scrollFill: StyleProp<ViewStyle> = { flex: 1 };
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
