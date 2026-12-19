@@ -44,6 +44,8 @@ export interface SearchOptions extends ProviderPrefs {
   page?: number;
   signal?: AbortSignal;
   onUpdate?: (update: SearchUpdate) => void;
+  /** When false, intermediate onUpdate calls carry live sources with an empty results array; full results are computed only on done: true. Default true. */
+  streamResults?: boolean;
 }
 
 /**
@@ -115,47 +117,87 @@ export function availableCategories(prefs: ProviderPrefs): Category[] {
 
 const rank = (n: number | undefined) => (n === undefined ? -Infinity : n);
 
-export function mergeResults(rows: SearchResult[], priority: string[]): MergedResult[] {
-  const prio = (id: string) => {
-    const i = priority.indexOf(id);
-    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+function buildPriorityMap(priority: readonly string[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (let i = 0; i < priority.length; i++) {
+    if (!map.has(priority[i])) map.set(priority[i], i);
+  }
+  return map;
+}
+
+function priorityOf(map: ReadonlyMap<string, number>, id: string): number {
+  return map.get(id) ?? Number.MAX_SAFE_INTEGER;
+}
+
+function decodeRow(raw: SearchResult): SearchResult {
+  // JSON providers (e.g. Internet Archive) return HTML-escaped titles too.
+  return raw.name.includes('&') ? { ...raw, name: decodeEntities(raw.name) } : raw;
+}
+
+function mergeGroup(g: readonly SearchResult[], prioMap: ReadonlyMap<string, number>): MergedResult {
+  if (g.length === 1) {
+    const r = g[0];
+    return {
+      ...r,
+      seeders: r.seeders,
+      leechers: r.leechers,
+      publishedAt: r.publishedAt,
+      sizeBytes: r.sizeBytes,
+      torrentUrl: r.torrentUrl,
+      sources: [r.providerId],
+    };
+  }
+  const ordered = g
+    .slice()
+    .sort((a, b) => rank(b.seeders) - rank(a.seeders) || priorityOf(prioMap, a.providerId) - priorityOf(prioMap, b.providerId));
+  const best = ordered[0];
+  const sources = Array.from(
+    new Set(
+      g
+        .slice()
+        .sort((a, b) => priorityOf(prioMap, a.providerId) - priorityOf(prioMap, b.providerId))
+        .map((r) => r.providerId),
+    ),
+  );
+  let seeders: number | undefined;
+  let leechers: number | undefined;
+  let publishedAt: number | undefined;
+  let sizeBytes = best.sizeBytes;
+  for (const r of g) {
+    if (r.seeders !== undefined && (seeders === undefined || r.seeders > seeders)) seeders = r.seeders;
+    if (r.leechers !== undefined && (leechers === undefined || r.leechers > leechers)) leechers = r.leechers;
+    if (r.publishedAt !== undefined && (publishedAt === undefined || r.publishedAt < publishedAt)) publishedAt = r.publishedAt;
+    if (sizeBytes === undefined && r.sizeBytes !== undefined) sizeBytes = r.sizeBytes;
+  }
+  return {
+    ...best,
+    seeders,
+    leechers,
+    publishedAt,
+    sizeBytes,
+    // The winning row may lack the .torrent link another source gave for the same hash.
+    torrentUrl: best.torrentUrl ?? ordered.find((r) => r.torrentUrl)?.torrentUrl,
+    sources,
   };
+}
+
+export function mergeResults(rows: SearchResult[], priority: string[]): MergedResult[] {
+  const prioMap = buildPriorityMap(priority);
   const groups = new Map<string, SearchResult[]>();
   for (const raw of rows) {
-    // JSON providers (e.g. Internet Archive) return HTML-escaped titles too.
-    const r = raw.name.includes('&') ? { ...raw, name: decodeEntities(raw.name) } : raw;
+    const r = decodeRow(raw);
     const g = groups.get(r.infoHash);
     if (g) g.push(r);
     else groups.set(r.infoHash, [r]);
   }
   const out: MergedResult[] = [];
-  for (const g of groups.values()) {
-    const ordered = g.slice().sort((a, b) => rank(b.seeders) - rank(a.seeders) || prio(a.providerId) - prio(b.providerId));
-    const best = ordered[0];
-    const sources = Array.from(new Set(g.slice().sort((a, b) => prio(a.providerId) - prio(b.providerId)).map((r) => r.providerId)));
-    const seeds = g.map((r) => r.seeders).filter((n): n is number => n !== undefined);
-    const leech = g.map((r) => r.leechers).filter((n): n is number => n !== undefined);
-    const dates = g.map((r) => r.publishedAt).filter((n): n is number => n !== undefined);
-    out.push({
-      ...best,
-      seeders: seeds.length ? Math.max(...seeds) : undefined,
-      leechers: leech.length ? Math.max(...leech) : undefined,
-      publishedAt: dates.length ? Math.min(...dates) : undefined,
-      sizeBytes: best.sizeBytes ?? g.find((r) => r.sizeBytes !== undefined)?.sizeBytes,
-      // The winning row may lack the .torrent link another source gave for the same hash.
-      torrentUrl: best.torrentUrl ?? ordered.find((r) => r.torrentUrl)?.torrentUrl,
-      sources,
-    });
-  }
+  for (const g of groups.values()) out.push(mergeGroup(g, prioMap));
   return out;
 }
 
 /** Adds one provider's late rows (for example after a solved check) to an existing merged list. */
 export function mergeInto(existing: MergedResult[], rows: SearchResult[], priority: string[]): MergedResult[] {
-  const prio = (id: string) => {
-    const i = priority.indexOf(id);
-    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
-  };
+  const prioMap = buildPriorityMap(priority);
   const byHash = new Map(existing.map((m) => [m.infoHash, m]));
   for (const r of rows) {
     const m = byHash.get(r.infoHash);
@@ -164,7 +206,7 @@ export function mergeInto(existing: MergedResult[], rows: SearchResult[], priori
       continue;
     }
     const pick = (a?: number, b?: number, f: (x: number, y: number) => number = Math.max) => (a === undefined ? b : b === undefined ? a : f(a, b));
-    const sources = Array.from(new Set([...m.sources, r.providerId])).sort((a, b) => prio(a) - prio(b));
+    const sources = Array.from(new Set([...m.sources, r.providerId])).sort((a, b) => priorityOf(prioMap, a) - priorityOf(prioMap, b));
     const better = rank(r.seeders) > rank(m.seeders);
     byHash.set(r.infoHash, {
       ...(better ? r : m),
@@ -330,12 +372,100 @@ export async function searchAll(q: string, category: Category, opts: SearchOptio
   const page = opts.page ?? 1;
 
   const statuses = new Map<string, SourceStatus>();
-  const rows = new Map<string, SearchResult[]>();
   for (const p of providers) statuses.set(p.id, { providerId: p.id, state: 'searching', count: 0, ms: 0 });
 
-  const snapshot = (done: boolean): SearchUpdate => ({
-    results: sortResults(mergeResults(providers.flatMap((p) => rows.get(p.id) ?? []), opts.enabled), opts.sort, q),
-    sources: providers.map((p) => ({ ...statuses.get(p.id)! })),
+  const hasListener = typeof opts.onUpdate === 'function';
+  const streamResults = opts.streamResults ?? true;
+  const prioMap = buildPriorityMap(opts.enabled);
+  const sortMode: SortKey = opts.sort ?? 'best';
+
+  interface IndexedRow {
+    providerIdx: number;
+    rowIdx: number;
+    row: SearchResult;
+  }
+  interface HashGroup {
+    entries: IndexedRow[];
+    merged: MergedResult;
+  }
+
+  const groups = new Map<string, HashGroup>();
+  let wantTokens: readonly string[] | null = null;
+  const tierCache = new Map<string, number>();
+  let dirty = false;
+  let cachedSorted: MergedResult[] | null = null;
+
+  const addProviderRows = (providerIdx: number, incoming: SearchResult[]) => {
+    if (incoming.length === 0) return;
+    dirty = true;
+    const touched = new Set<HashGroup>();
+    for (let rowIdx = 0; rowIdx < incoming.length; rowIdx++) {
+      const row = decodeRow(incoming[rowIdx]);
+      const existing = groups.get(row.infoHash);
+      if (!existing) {
+        groups.set(row.infoHash, {
+          entries: [{ providerIdx, rowIdx, row }],
+          merged: mergeGroup([row], prioMap),
+        });
+      } else {
+        const entries = existing.entries;
+        const entry: IndexedRow = { providerIdx, rowIdx, row };
+        let idx = entries.length;
+        while (
+          idx > 0 &&
+          (entries[idx - 1].providerIdx > providerIdx ||
+            (entries[idx - 1].providerIdx === providerIdx && entries[idx - 1].rowIdx > rowIdx))
+        ) {
+          idx--;
+        }
+        entries.splice(idx, 0, entry);
+        touched.add(existing);
+      }
+    }
+    for (const group of touched) {
+      group.merged = mergeGroup(
+        group.entries.map((e) => e.row),
+        prioMap,
+      );
+    }
+  };
+
+  const buildSortedResults = (): MergedResult[] => {
+    if (!dirty && cachedSorted !== null) return cachedSorted.slice();
+    if (groups.size === 0) {
+      cachedSorted = [];
+      dirty = false;
+      return [];
+    }
+    const list = Array.from(groups.values());
+    const tieBreak = (a: HashGroup, b: HashGroup) =>
+      a.entries[0].providerIdx - b.entries[0].providerIdx || a.entries[0].rowIdx - b.entries[0].rowIdx;
+    const bySeeders = (a: HashGroup, b: HashGroup) => rank(b.merged.seeders) - rank(a.merged.seeders);
+    if (sortMode === 'best') {
+      if (wantTokens === null) wantTokens = titleTokens(q);
+      for (const g of list) {
+        const name = g.merged.name;
+        if (!tierCache.has(name)) tierCache.set(name, matchTier(wantTokens, name));
+      }
+      list.sort((a, b) => tierCache.get(a.merged.name)! - tierCache.get(b.merged.name)! || bySeeders(a, b) || tieBreak(a, b));
+    } else {
+      const cmp: Record<Exclude<SortKey, 'best'>, (a: HashGroup, b: HashGroup) => number> = {
+        seeders: (a, b) => bySeeders(a, b) || tieBreak(a, b),
+        newest: (a, b) => rank(b.merged.publishedAt) - rank(a.merged.publishedAt) || bySeeders(a, b) || tieBreak(a, b),
+        size: (a, b) => rank(b.merged.sizeBytes) - rank(a.merged.sizeBytes) || bySeeders(a, b) || tieBreak(a, b),
+        name: (a, b) => a.merged.name.localeCompare(b.merged.name) || bySeeders(a, b) || tieBreak(a, b),
+      };
+      list.sort(cmp[sortMode] ?? ((a, b) => bySeeders(a, b) || tieBreak(a, b)));
+    }
+    cachedSorted = list.map((g) => g.merged);
+    dirty = false;
+    return cachedSorted.slice();
+  };
+
+  const snapshotSources = (): SourceStatus[] => providers.map((p) => ({ ...statuses.get(p.id)! }));
+  const snapshot = (done: boolean, includeResults = true): SearchUpdate => ({
+    results: includeResults ? buildSortedResults() : [],
+    sources: snapshotSources(),
     done,
   });
   const emit = (u: SearchUpdate) => {
@@ -348,14 +478,14 @@ export async function searchAll(q: string, category: Category, opts: SearchOptio
 
   const trimmed = q.trim();
   if (!trimmed || providers.length === 0) {
-    const u = snapshot(true);
-    emit(u);
+    const u = snapshot(true, false);
+    if (hasListener) emit(u);
     return u;
   }
 
-  emit(snapshot(false));
+  if (hasListener) emit(snapshot(false, false));
   await Promise.all(
-    providers.map(async (p) => {
+    providers.map(async (p, providerIdx) => {
       const out = await runProvider({
         provider: p,
         q: trimmed,
@@ -370,12 +500,12 @@ export async function searchAll(q: string, category: Category, opts: SearchOptio
         cancel: opts.signal,
       });
       statuses.set(p.id, out.status);
-      rows.set(p.id, out.results);
-      emit(snapshot(false));
+      addProviderRows(providerIdx, out.results);
+      if (hasListener) emit(snapshot(false, streamResults));
     }),
   );
-  const final = snapshot(true);
-  emit(final);
+  const final = snapshot(true, true);
+  if (hasListener) emit(final);
   return final;
 }
 

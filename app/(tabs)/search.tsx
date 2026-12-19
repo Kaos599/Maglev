@@ -101,6 +101,8 @@ export default function SearchScreen() {
   const [searching, setSearching] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [update, setUpdate] = useState<SearchUpdate | null>(null);
+  // Tracks the sort key and query that produced the current update.results; null when unsorted (e.g. after mergeInto).
+  const updateSortRef = useRef<{ sort: SortKey; query: string } | null>(null);
   const [failed, setFailed] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const [sortOpen, setSortOpen] = useState(false);
@@ -210,6 +212,7 @@ export default function SearchScreen() {
     const mine = reqId.current;
     shownKeys.current = [];
     highWater.current = viewportH.current || Dimensions.get('window').height;
+    updateSortRef.current = null;
     setUpdate(null);
     setFailed(false);
     setStopped(false);
@@ -234,6 +237,7 @@ export default function SearchScreen() {
           signal: ctl.signal,
           onUpdate: (u: SearchUpdate) => {
             if (reqId.current !== mine) return;
+            updateSortRef.current = { sort: current.sort, query: trimmed };
             setUpdate(u);
             if (u.done) setSearching(false);
           },
@@ -276,6 +280,7 @@ export default function SearchScreen() {
       .then((extraProviders) => rerunProvider(id, trimmed, category, { ...getSearchPrefs(), extraProviders }))
       .then((out) => {
         if (!out || reqId.current !== mine) return;
+        updateSortRef.current = null;
         setUpdate((u) =>
           u
             ? {
@@ -513,7 +518,8 @@ export default function SearchScreen() {
     const base = update?.results ?? [];
     const bySource = sourceFilter ? base.filter((r) => r.sources.includes(sourceFilter)) : base;
     const filtered = bySource.filter((r) => passesResultFilter(r, { hideDead: hideNoShare, ...sizeFilter }));
-    const ranked = sortResults(filtered, prefs.sort, trimmed);
+    const alreadySorted = updateSortRef.current?.sort === prefs.sort && updateSortRef.current?.query === trimmed;
+    const ranked = alreadySorted ? filtered : sortResults(filtered, prefs.sort, trimmed);
     if (lastRankKey.current !== rankKey) return ranked;
     return stableOrder(shownKeys.current, ranked, seenRowCount(highWater.current), keyOfResult);
   }, [update, sourceFilter, prefs.sort, trimmed, rankKey, hideNoShare, sizeFilter]);

@@ -27,6 +27,7 @@ export function createAppToolRunner(): ToolRunner {
         extraProviders,
         signal: opts.signal,
         onUpdate: opts.onUpdate,
+        streamResults: false,
       });
     },
     async browse(kind, order, period, opts) {

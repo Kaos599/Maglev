@@ -554,6 +554,196 @@ async function main() {
   );
   check('answered: no note when all answered', ans.unansweredNote(ans.tallySources([stt('done'), stt('empty')])) === '');
 
+  // 7. Incremental merge equivalence, lazy snapshots, streamResults: false, and titleTokens cache.
+  console.log('\n[incremental merge, cache & lazy snapshots]');
+  const assert = require('assert');
+  const matchMod = await import('../utils/search/match.ts');
+
+  const H1 = '1111111111111111111111111111111111111111';
+  const H2 = '2222222222222222222222222222222222222222';
+  const H3 = '3333333333333333333333333333333333333333';
+  const H4 = '4444444444444444444444444444444444444444';
+  const H5 = '5555555555555555555555555555555555555555';
+  const mkRow = (providerId, infoHash, extra = {}) => ({
+    providerId,
+    name: `Release ${infoHash.slice(0, 4)}`,
+    infoHash,
+    magnet: `magnet:?xt=urn:btih:${infoHash}`,
+    ...extra,
+  });
+
+  // Intentionally settle providers out of priority order (p3 -> p1 -> p2 -> p0) with overlapping hashes,
+  // HTML entities, missing seeders, fallback sizeBytes/torrentUrl, duplicate hash within a provider, and tied sort keys.
+  const rowsByProvider = {
+    p0: [
+      mkRow('p0', H1, { name: 'Dune &amp; Part Two 2160p', seeders: 20, leechers: 4, publishedAt: 5000, sizeBytes: undefined }),
+      mkRow('p0', H4, { name: 'Dune Part Two Tied A', seeders: 10, publishedAt: 3000, sizeBytes: 500 }),
+    ],
+    p1: [
+      mkRow('p1', H1, { name: 'Dune &ndash; Part Two 1080p', seeders: 20, leechers: 9, publishedAt: 4000, sizeBytes: 1200, torrentUrl: 'https://p1.test/h1.torrent' }),
+      mkRow('p1', H2, { name: 'Dune Part One &amp; Extras', seeders: undefined, publishedAt: 2000, sizeBytes: 900 }),
+      mkRow('p1', H2, { name: 'Dune Part One &amp; Extras DUP', seeders: 5, publishedAt: 1500, torrentUrl: 'https://p1.test/h2.torrent' }),
+    ],
+    p2: [
+      mkRow('p2', H1, { name: 'Dune Part Two Low', seeders: 15, leechers: 12, publishedAt: 6000, sizeBytes: 9999, torrentUrl: 'https://p2.test/h1.torrent' }),
+      mkRow('p2', H3, { name: 'Unrelated Release &eacute;', seeders: 50, publishedAt: 1000, sizeBytes: 400 }),
+      mkRow('p2', H5, { name: 'Dune Part Two Tied B', seeders: 10, publishedAt: 3000, sizeBytes: 500 }),
+    ],
+    p3: [
+      mkRow('p3', H2, { name: 'Dune Part One Lower Prio', seeders: 5, leechers: 2, publishedAt: 1800, sizeBytes: 777 }),
+    ],
+  };
+  const delays = { p0: 25, p1: 10, p2: 18, p3: 2 };
+  const makeTestProviders = (prefix, tag = '') =>
+    ['p0', 'p1', 'p2', 'p3'].map((baseId) => {
+      const id = `${prefix}_${baseId}`;
+      const rows = rowsByProvider[baseId].map((r) => ({
+        ...r,
+        providerId: id,
+        name: tag ? `${r.name} ${tag}` : r.name,
+      }));
+      return {
+        id,
+        name: id,
+        abbr: id,
+        homepage: `https://${id}.test`,
+        mirrors: [`https://${id}.test`],
+        categories: ['all'],
+        nsfw: false,
+        enabledByDefault: true,
+        method: 'json',
+        canPage: false,
+        async search() {
+          await new Promise((resolve) => setTimeout(resolve, delays[baseId]));
+          return rows;
+        },
+      };
+    });
+
+  const eqProviders = makeTestProviders('eq');
+  const eqEnabled = eqProviders.map((p) => p.id);
+  const eqFlat = ['p0', 'p1', 'p2', 'p3'].flatMap((baseId) =>
+    rowsByProvider[baseId].map((r) => ({ ...r, providerId: `eq_${baseId}` })),
+  );
+  const eqQuery = 'dune part two';
+  for (const sortKey of ['best', 'seeders', 'newest', 'size', 'name']) {
+    health.resetHealth();
+    const expected = agg.sortResults(agg.mergeResults(eqFlat, eqEnabled), sortKey, eqQuery);
+    const streamed = [];
+    const actual = await agg.searchAll(eqQuery, 'all', {
+      enabled: eqEnabled,
+      extraProviders: eqProviders,
+      sort: sortKey,
+      waitSeconds: 2,
+      onUpdate: (u) => streamed.push(u),
+    });
+    let eqOk = true;
+    let eqErr = '';
+    try {
+      assert.deepStrictEqual(actual.results, expected);
+    } catch (e) {
+      eqOk = false;
+      eqErr = e.message;
+    }
+    check(`searchAll === sortResults(mergeResults(...)) for sort=${sortKey}`, eqOk, eqErr);
+    if (sortKey === 'best') {
+      // Unchanged hash group (H3 from p2) should keep the same object reference when p0 settles later without touching H3.
+      const withH3 = streamed.filter((u) => !u.done && u.results.some((r) => r.infoHash === H3));
+      const reused = withH3.length >= 2 && withH3[0].results.find((r) => r.infoHash === H3) === withH3[withH3.length - 1].results.find((r) => r.infoHash === H3);
+      check('incremental merge reuses unchanged MergedResult objects across settlements', reused);
+    }
+  }
+
+  // Verify String.prototype.normalize call counts for no onUpdate and streamResults: false.
+  const origNormalize = String.prototype.normalize;
+  let normCount = 0;
+  String.prototype.normalize = function (...args) {
+    normCount++;
+    return origNormalize.apply(this, args);
+  };
+  try {
+    // Without onUpdate: normalize runs only once per unique title + once for query (3 calls per string).
+    health.resetHealth();
+    const noCbTag = 'nocb-unique-tag';
+    const noCbProviders = makeTestProviders('nocb', noCbTag);
+    normCount = 0;
+    const noCbRes = await agg.searchAll(`dune part two ${noCbTag}`, 'all', {
+      enabled: noCbProviders.map((p) => p.id),
+      extraProviders: noCbProviders,
+      sort: 'best',
+      waitSeconds: 2,
+    });
+    const uniqueNoCbTitles = new Set(noCbRes.results.map((r) => r.name)).size;
+    check(
+      'searchAll without onUpdate normalizes each unique title + query only once at completion',
+      normCount === (uniqueNoCbTitles + 1) * 3,
+      `got ${normCount}, expected ${(uniqueNoCbTitles + 1) * 3}`,
+    );
+
+    // With streamResults: false: intermediate updates carry live sources and empty results with 0 normalize calls;
+    // final done: true update carries full results and normalizes each unique title + query once.
+    health.resetHealth();
+    const progTag = 'prog-unique-tag';
+    const progProviders = makeTestProviders('prog', progTag);
+    normCount = 0;
+    const progUpdates = [];
+    const normDuringIntermediate = [];
+    const progRes = await agg.searchAll(`dune part two ${progTag}`, 'all', {
+      enabled: progProviders.map((p) => p.id),
+      extraProviders: progProviders,
+      sort: 'best',
+      waitSeconds: 2,
+      streamResults: false,
+      onUpdate: (u) => {
+        progUpdates.push(u);
+        if (!u.done) normDuringIntermediate.push(normCount);
+      },
+    });
+    const uniqueProgTitles = new Set(progRes.results.map((r) => r.name)).size;
+    const inter = progUpdates.slice(0, -1);
+    check(
+      'streamResults: false emits live sources with empty results until done: true',
+      inter.length === progProviders.length + 1 &&
+        inter.every((u) => !u.done && u.results.length === 0) &&
+        inter.some((u) => u.sources.some((s) => s.state === 'done')) &&
+        progUpdates[progUpdates.length - 1].done &&
+        progUpdates[progUpdates.length - 1].results.length === 5,
+    );
+    check(
+      'streamResults: false runs 0 normalizations during intermediate updates and 1x per unique title + query at completion',
+      normDuringIntermediate.every((c) => c === 0) && normCount === (uniqueProgTitles + 1) * 3,
+      `inter=${JSON.stringify(normDuringIntermediate)}, total=${normCount}, expected=${(uniqueProgTitles + 1) * 3}`,
+    );
+
+    // titleTokens cache: hit skips normalize, frozen against mutation, bounded at 2048 entries.
+    normCount = 0;
+    const t1 = matchMod.titleTokens('Cache Test Café Title 123');
+    const firstNorm = normCount;
+    const t2 = matchMod.titleTokens('Cache Test Café Title 123');
+    check('titleTokens cache returns same frozen array with 0 repeat normalizations', t1 === t2 && Object.isFrozen(t1) && firstNorm === 3 && normCount === 3, `first=${firstNorm}, after=${normCount}`);
+
+    // Fill cache past 2048 entries so the earliest key is evicted.
+    const oldestKey = 'evict-oldest-key-0';
+    matchMod.titleTokens(oldestKey);
+    for (let i = 1; i <= 2050; i++) matchMod.titleTokens(`evict-fill-key-${i}`);
+    normCount = 0;
+    matchMod.titleTokens(oldestKey);
+    check('titleTokens cache evicts oldest key past 2048 bound', normCount === 3, `got ${normCount}`);
+  } finally {
+    String.prototype.normalize = origNormalize;
+  }
+
+  // Wiring checks for appToolRunner and SearchScreen.
+  const appToolRunnerSrc = fs.readFileSync(path.join(__dirname, '..', 'utils', 'assistantApp', 'appToolRunner.ts'), 'utf8');
+  check('appToolRunner passes streamResults: false to searchAll', /streamResults:\s*false/.test(appToolRunnerSrc));
+  const searchScreenSrc = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'search.tsx'), 'utf8');
+  check(
+    'SearchScreen skips sortResults when updateSortRef matches prefs.sort and trimmed, and resets on handleSolved',
+    /updateSortRef\.current\?\.sort === prefs\.sort && updateSortRef\.current\?\.query === trimmed/.test(searchScreenSrc) &&
+      /alreadySorted \? filtered : sortResults\(filtered, prefs\.sort, trimmed\)/.test(searchScreenSrc) &&
+      /updateSortRef\.current = null;\s*setUpdate\(\(u\) =>/.test(searchScreenSrc),
+  );
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

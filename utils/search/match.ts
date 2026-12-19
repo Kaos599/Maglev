@@ -5,7 +5,12 @@ const ARTICLES = new Set(['the', 'a', 'an']);
 /** Scripts written without spaces between words: a title in them is one long token, so it is matched by substring. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
+const TITLE_TOKENS_CACHE_MAX = 2048;
+const titleTokensCache = new Map<string, string[]>();
+
 export function titleTokens(s: string): string[] {
+  const cached = titleTokensCache.get(s);
+  if (cached !== undefined) return cached;
   const tokens = s
     .normalize('NFKC')
     // Fold Latin accents only (combining marks U+0300-036F); marks that belong to other scripts stay.
@@ -23,6 +28,12 @@ export function titleTokens(s: string): string[] {
     if ((t === 's' || t === 't') && out.length > 0) out[out.length - 1] += t;
     else out.push(t);
   }
+  Object.freeze(out);
+  if (titleTokensCache.size >= TITLE_TOKENS_CACHE_MAX) {
+    const oldest = titleTokensCache.keys().next().value;
+    if (oldest !== undefined) titleTokensCache.delete(oldest);
+  }
+  titleTokensCache.set(s, out);
   return out;
 }
 
