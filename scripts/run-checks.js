@@ -85,6 +85,7 @@ test-ux-015|transfers,ui|Empty Transfers, the star ticket in About, the More-bel
 test-search-ux|search|Media kinds, result age, fix line, needs-check prefs, Search tab wiring.
 test-search-title-lines|search,settings|Result name lines setting (1, 2, 3, Full) persists and applies live.
 test-a11y-015|ui|TalkBack focus, announcements, roles, tokens and motion in the source.
+test-focus-indicators|ui|Keyboard/switch focus rings: colors.focus contrast (>= 3:1) and useFocusRing wiring in UI primitives.
 test-016-more|search,settings|Source category filter, About first in Settings, Browser tab glyph.
 test-crash-safety|engine|Local crash log, redaction, report, global handler and route error boundaries.
 test-018-bugs|engine|A call made during engine start waits for it; before any start it fails fast; no mock fallback in release.
