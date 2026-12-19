@@ -1,10 +1,24 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.browser.LocalHost
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketAddress
 import java.net.URL
 import java.net.URLEncoder
+import javax.net.ssl.HandshakeCompletedListener
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLParameters
+import javax.net.ssl.SSLSession
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * Reads the photos of a post on a site where yt-dlp finds no video: X, Bluesky, Tumblr and Flickr. Each site has its own rule for full-size photos, from the site's own public data and never with an account,
@@ -21,6 +35,8 @@ object PhotoReader {
     private const val TIMEOUT_MS = 15_000
     private const val MAX_BYTES = 3 * 1024 * 1024
     private const val MAX_PHOTOS = 20
+    private const val MAX_REDIRECTS = 5
+    private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     private const val UA = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
     /** The sites this reads, by the name `videoHosts.json` gives them. */
@@ -162,18 +178,212 @@ object PhotoReader {
 
     // region fetch
 
+    /** Overridable DNS lookup hook for unit tests; production resolves once via [InetAddress.getAllByName]. */
+    internal var resolveHost: (String) -> Array<InetAddress> = { host -> InetAddress.getAllByName(host) }
+
+    /** Overridable guarded connection opener for unit tests. */
+    internal var openConnection: (URL, InetAddress) -> HttpURLConnection? = { url, addr -> openPinnedHttps(url, addr) }
+
+    internal fun resetNetworkHooks() {
+        resolveHost = { host -> InetAddress.getAllByName(host) }
+        openConnection = { url, addr -> openPinnedHttps(url, addr) }
+    }
+
+    /**
+     * Resolves [host] once and returns a validated public [InetAddress] carrying the original hostname (so SNI
+     * and hostname verification stay bound to [host] without a second DNS lookup). Returns null if [host] is a
+     * LAN/non-public name or literal, fails to resolve, or returns any non-public A/AAAA record.
+     */
+    internal fun resolvePublic(host: String): InetAddress? {
+        if (host.isBlank() || LocalHost.isLanHost(host) || LocalHost.isNonPublicHost(host)) return null
+        val addrs = try {
+            resolveHost(host)
+        } catch (_: Exception) {
+            return null
+        }
+        if (addrs.isEmpty() || addrs.any { LocalHost.isNonPublicIp(it) }) return null
+        return try {
+            InetAddress.getByAddress(host, addrs[0].address)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Opens an HTTPS connection pinned to a single validated public IP address with automatic redirects disabled.
+     * When [pinned] is supplied (e.g. from [pdsOf]), no second DNS lookup is performed.
+     */
+    private fun openGuarded(url: URL, pinned: InetAddress? = null): HttpURLConnection? {
+        if (!url.protocol.equals("https", ignoreCase = true)) return null
+        val host = url.host
+        if (host.isBlank() || LocalHost.isLanHost(host) || LocalHost.isNonPublicHost(host)) return null
+        val addr = if (pinned != null) {
+            if (LocalHost.isNonPublicIp(pinned)) return null
+            try {
+                InetAddress.getByAddress(host, pinned.address)
+            } catch (_: Exception) {
+                return null
+            }
+        } else {
+            resolvePublic(host) ?: return null
+        }
+        return openConnection(url, addr)?.also { conn ->
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = TIMEOUT_MS
+            conn.readTimeout = TIMEOUT_MS
+        }
+    }
+
+    private fun openPinnedHttps(url: URL, pinned: InetAddress): HttpsURLConnection? {
+        val conn = url.openConnection() as? HttpsURLConnection ?: return null
+        val defaultPort = url.port.takeIf { it > 0 } ?: 443
+        conn.sslSocketFactory = pinnedSocketFactory(
+            host = url.host,
+            pinned = pinned,
+            delegate = HttpsURLConnection.getDefaultSSLSocketFactory(),
+            defaultPort = defaultPort,
+        )
+        return conn
+    }
+
+    /**
+     * Wraps [delegate] so every TLS socket connects strictly to [pinned] while preserving SNI and hostname
+     * verification for [host].
+     */
+    internal fun pinnedSocketFactory(
+        host: String,
+        pinned: InetAddress,
+        delegate: SSLSocketFactory,
+        defaultPort: Int = 443,
+    ): SSLSocketFactory = object : SSLSocketFactory() {
+        private val pinnedWithHost = try {
+            InetAddress.getByAddress(host, pinned.address)
+        } catch (_: Exception) {
+            pinned
+        }
+
+        private fun applySni(socket: SSLSocket) {
+            val cleanHost = host.trim().trimStart('[').trimEnd(']').trimEnd('.')
+            if (cleanHost.isEmpty() || LocalHost.parseV4(cleanHost) != null || LocalHost.parseV6(cleanHost) != null) return
+            try {
+                val params = socket.sslParameters
+                params.serverNames = listOf(SNIHostName(cleanHost))
+                socket.sslParameters = params
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+
+        private fun connectPinned(port: Int, localAddr: InetAddress? = null, localPort: Int = 0): Socket {
+            val plain = Socket()
+            if (localAddr != null) plain.bind(InetSocketAddress(localAddr, localPort))
+            plain.connect(InetSocketAddress(pinnedWithHost, port), TIMEOUT_MS)
+            val ssl = delegate.createSocket(plain, host, port, true) as SSLSocket
+            applySni(ssl)
+            return ssl
+        }
+
+        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+
+        override fun createSocket(): Socket =
+            PinnedSSLSocket(delegate.createSocket() as SSLSocket, pinnedWithHost, defaultPort, ::applySni)
+
+        override fun createSocket(s: Socket, h: String, port: Int, autoClose: Boolean): Socket {
+            val connectedAddr = s.inetAddress
+            if (connectedAddr != null && connectedAddr.address.contentEquals(pinnedWithHost.address)) {
+                val ssl = delegate.createSocket(s, host, port, autoClose) as SSLSocket
+                applySni(ssl)
+                return ssl
+            }
+            if (autoClose) try { s.close() } catch (_: Throwable) { }
+            return connectPinned(port)
+        }
+
+        override fun createSocket(h: String, port: Int): Socket = connectPinned(port)
+
+        override fun createSocket(h: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+            connectPinned(port, localHost, localPort)
+
+        override fun createSocket(address: InetAddress, port: Int): Socket = connectPinned(port)
+
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+            connectPinned(port, localAddress, localPort)
+    }
+
+    /** Delegates an unconnected [SSLSocket] so [connect] always targets [pinned] and sets SNI before handshaking. */
+    private class PinnedSSLSocket(
+        private val delegate: SSLSocket,
+        private val pinned: InetAddress,
+        private val defaultPort: Int,
+        private val applySni: (SSLSocket) -> Unit,
+    ) : SSLSocket() {
+        override fun connect(endpoint: SocketAddress) = connect(endpoint, 0)
+
+        override fun connect(endpoint: SocketAddress, timeout: Int) {
+            val port = (endpoint as? InetSocketAddress)?.port?.takeIf { it > 0 } ?: defaultPort
+            applySni(delegate)
+            delegate.connect(InetSocketAddress(pinned, port), timeout)
+        }
+
+        override fun close() = delegate.close()
+        override fun getInputStream(): InputStream = delegate.inputStream
+        override fun getOutputStream(): OutputStream = delegate.outputStream
+        override fun getInetAddress(): InetAddress? = delegate.inetAddress
+        override fun getLocalAddress(): InetAddress = delegate.localAddress
+        override fun getPort(): Int = delegate.port
+        override fun getLocalPort(): Int = delegate.localPort
+        override fun getRemoteSocketAddress(): SocketAddress? = delegate.remoteSocketAddress
+        override fun getLocalSocketAddress(): SocketAddress? = delegate.localSocketAddress
+        override fun isConnected(): Boolean = delegate.isConnected
+        override fun isBound(): Boolean = delegate.isBound
+        override fun isClosed(): Boolean = delegate.isClosed
+        override fun isInputShutdown(): Boolean = delegate.isInputShutdown
+        override fun isOutputShutdown(): Boolean = delegate.isOutputShutdown
+        override fun shutdownInput() = delegate.shutdownInput()
+        override fun shutdownOutput() = delegate.shutdownOutput()
+        override fun setSoTimeout(timeout: Int) { delegate.soTimeout = timeout }
+        override fun getSoTimeout(): Int = delegate.soTimeout
+        override fun setTcpNoDelay(on: Boolean) { delegate.tcpNoDelay = on }
+        override fun getTcpNoDelay(): Boolean = delegate.tcpNoDelay
+        override fun setKeepAlive(on: Boolean) { delegate.keepAlive = on }
+        override fun getKeepAlive(): Boolean = delegate.keepAlive
+        override fun getSSLParameters(): SSLParameters = delegate.sslParameters
+        override fun setSSLParameters(params: SSLParameters) { delegate.sslParameters = params }
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+        override fun getEnabledCipherSuites(): Array<String> = delegate.enabledCipherSuites
+        override fun setEnabledCipherSuites(suites: Array<String>) { delegate.enabledCipherSuites = suites }
+        override fun getSupportedProtocols(): Array<String> = delegate.supportedProtocols
+        override fun getEnabledProtocols(): Array<String> = delegate.enabledProtocols
+        override fun setEnabledProtocols(protocols: Array<String>) { delegate.enabledProtocols = protocols }
+        override fun getSession(): SSLSession = delegate.session
+        override fun addHandshakeCompletedListener(listener: HandshakeCompletedListener) = delegate.addHandshakeCompletedListener(listener)
+        override fun removeHandshakeCompletedListener(listener: HandshakeCompletedListener) = delegate.removeHandshakeCompletedListener(listener)
+        override fun startHandshake() {
+            applySni(delegate)
+            delegate.startHandshake()
+        }
+        override fun setUseClientMode(mode: Boolean) { delegate.useClientMode = mode }
+        override fun getUseClientMode(): Boolean = delegate.useClientMode
+        override fun setNeedClientAuth(need: Boolean) { delegate.needClientAuth = need }
+        override fun getNeedClientAuth(): Boolean = delegate.needClientAuth
+        override fun setWantClientAuth(want: Boolean) { delegate.wantClientAuth = want }
+        override fun getWantClientAuth(): Boolean = delegate.wantClientAuth
+        override fun setEnableSessionCreation(flag: Boolean) { delegate.enableSessionCreation = flag }
+        override fun getEnableSessionCreation(): Boolean = delegate.enableSessionCreation
+    }
+
     /** A GET of a fixed public address (never one taken whole from the shared link). Null on any failure or a non-200. */
     /** Whether [url] answers a one-byte read now (200 or 206), without taking its body. */
-    private fun reachable(url: String): Boolean {
+    internal fun reachable(url: String, pinned: InetAddress? = null): Boolean {
         if (!url.startsWith("https://", ignoreCase = true)) return false
         val stop = current.get()
         if (stop?.over() == true) return false
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val parsed = try { URL(url) } catch (_: Exception) { return false }
+        val conn = openGuarded(parsed, pinned) ?: return false
         stop?.track(conn)
         // A redirect could lead to a local address the host check never saw: it counts as not reachable.
         conn.instanceFollowRedirects = false
-        conn.connectTimeout = TIMEOUT_MS
-        conn.readTimeout = TIMEOUT_MS
         conn.setRequestProperty("User-Agent", UA)
         conn.setRequestProperty("Range", "bytes=0-0")
         return try {
@@ -186,37 +396,51 @@ object PhotoReader {
         }
     }
 
-    private fun get(url: String, ua: String = UA, headers: Map<String, String> = emptyMap()): String? {
-        if (!url.startsWith("https://", ignoreCase = true)) return null
+    internal fun get(url: String, ua: String = UA, headers: Map<String, String> = emptyMap()): String? {
         val stop = current.get()
-        if (stop?.over() == true) return null
-        val conn = URL(url).openConnection() as HttpURLConnection
-        stop?.track(conn)
-        conn.connectTimeout = TIMEOUT_MS
-        conn.readTimeout = TIMEOUT_MS
-        conn.setRequestProperty("User-Agent", ua)
-        conn.setRequestProperty("Accept-Language", "en")
-        for ((k, v) in headers) conn.setRequestProperty(k, v)
-        return try {
-            if (conn.responseCode != 200) return null
-            // An https address may only redirect to https (HttpURLConnection never follows a change of protocol).
-            if (!conn.url.protocol.equals("https", ignoreCase = true)) return null
-            val bytes = conn.inputStream.use { s ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val n = s.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    if (out.size() > MAX_BYTES || stop?.over() == true) return null
+        var currentUrl = url
+        for (hop in 0..MAX_REDIRECTS) {
+            if (!currentUrl.startsWith("https://", ignoreCase = true)) return null
+            if (stop?.over() == true) return null
+            val parsed = try { URL(currentUrl) } catch (_: Exception) { return null }
+            val conn = openGuarded(parsed) ?: return null
+            stop?.track(conn)
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", ua)
+            conn.setRequestProperty("Accept-Language", "en")
+            for ((k, v) in headers) conn.setRequestProperty(k, v)
+            var nextUrl: String?
+            try {
+                val code = conn.responseCode
+                if (code in REDIRECT_CODES) {
+                    if (hop == MAX_REDIRECTS) return null
+                    val location = conn.getHeaderField("Location")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                    val resolved = try { URL(parsed, location) } catch (_: Exception) { return null }
+                    if (!resolved.protocol.equals("https", ignoreCase = true)) return null
+                    nextUrl = resolved.toString()
+                } else {
+                    if (code != 200) return null
+                    if (!conn.url.protocol.equals("https", ignoreCase = true)) return null
+                    val bytes = conn.inputStream.use { s ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = s.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > MAX_BYTES || stop?.over() == true) return null
+                        }
+                        out.toByteArray()
+                    }
+                    return String(bytes, Charsets.UTF_8)
                 }
-                out.toByteArray()
+            } finally {
+                stop?.untrack(conn)
+                conn.disconnect()
             }
-            String(bytes, Charsets.UTF_8)
-        } finally {
-            stop?.untrack(conn)
-            conn.disconnect()
+            currentUrl = nextUrl ?: return null
         }
+        return null
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
@@ -329,8 +553,8 @@ object PhotoReader {
             val blob = blobs.getOrNull(i)
             // The file type travels in the fragment (never sent to the server) so the saved name matches the bytes. The original is
             // offered only when its server answers now, so a server that is down or refuses leaves the copy, which then works.
-            val original = if (pds != null && blob != null) "$pds/xrpc/com.atproto.sync.getBlob?did=${enc(did)}&cid=${enc(blob.first)}#format=${blob.second}" else null
-            val usable = original?.takeIf { reachable(it.substringBefore('#')) }
+            val original = if (pds != null && blob != null) "${pds.endpoint}/xrpc/com.atproto.sync.getBlob?did=${enc(did)}&cid=${enc(blob.first)}#format=${blob.second}" else null
+            val usable = original?.takeIf { reachable(it.substringBefore('#'), pds?.address) }
             // A reachable original is the only choice: left beside the copy, the builders' "a jpg wins a tie" rule would pick the
             // re-encoded jpg over a png or webp original of the same size.
             items += Item(listOf(Size(usable ?: img.optString("fullsize"), w, h)))
@@ -340,8 +564,11 @@ object PhotoReader {
         return answer("Bluesky", titleOf(text, if (handle.isNotEmpty()) "Post by @$handle" else "Post on Bluesky"), url, items)
     }
 
-    /** The author's server (`AtprotoPersonalDataServer` in the DID document), https only, or null. */
-    private fun pdsOf(did: String): String? {
+    /** A validated Bluesky PDS endpoint paired with the single resolved public IP to pin for [reachable]. */
+    private data class PinnedPds(val endpoint: String, val address: InetAddress)
+
+    /** The author's server (`AtprotoPersonalDataServer` in the DID document), https only, pinned to a public IP, or null. */
+    private fun pdsOf(did: String): PinnedPds? {
         if (!did.startsWith("did:plc:")) return null
         val doc = JSONObject(get("https://plc.directory/${enc(did)}") ?: return null)
         val services = doc.optJSONArray("service") ?: return null
@@ -351,24 +578,19 @@ object PhotoReader {
             val end = sv.optString("serviceEndpoint").trimEnd('/')
             // The host comes from the author's own document: never one on the local network.
             val host = end.removePrefix("https://")
-            // A public-looking name can still point at a phone on the local network, so the name is looked up too.
-            if (Regex("^https://[\\w.-]+$").matches(end) && !com.maglev.engine.browser.LocalHost.isLanHost(host) && !resolvesLocally(host)) return end
+            if (!Regex("^https://[\\w.-]+$").matches(end)) continue
+            // Resolve once and pin the validated public address for [reachable].
+            val addr = resolvePublic(host) ?: continue
+            return PinnedPds(end, addr)
         }
         return null
     }
 
-    /** True when [host] resolves to this phone or to any address on a local network, or does not resolve at all. */
-    private fun resolvesLocally(host: String): Boolean = try {
-        java.net.InetAddress.getAllByName(host).any { a ->
-            val b = a.address
-            a.isAnyLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress || a.isSiteLocalAddress || a.isMulticastAddress ||
-                // Unique-local IPv6 (fc00::/7) and shared carrier-grade IPv4 (100.64.0.0/10) are not covered by the checks above.
-                (b.size == 16 && (b[0].toInt() and 0xFE) == 0xFC) ||
-                (b.size == 4 && b[0].toInt() == 100 && (b[1].toInt() and 0xC0) == 64)
-        }
-    } catch (_: Exception) {
-        true
-    }
+    /** True when [host] is neither a LAN host nor resolves to any non-public address. */
+    internal fun isPublicHost(host: String): Boolean = !LocalHost.isLanHost(host) && !resolvesLocally(host)
+
+    /** True when [host] resolves to any non-public address, or does not resolve at all. */
+    internal fun resolvesLocally(host: String): Boolean = resolvePublic(host) == null
 
     /** The blob ids and file types of the post's own images, in order (`record.embed.images[].image`). */
     private fun blobsOf(embed: JSONObject?): List<Pair<String, String>> {

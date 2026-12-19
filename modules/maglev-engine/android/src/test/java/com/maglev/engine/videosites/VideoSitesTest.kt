@@ -671,4 +671,244 @@ class VideoSitesTest {
         assertEquals(null, BatchRules.heightOf("audio"))
         assertEquals("timeout", BatchRules.resultFor("METADATA_TIMEOUT"))
     }
+
+    private class FakeHttpConnection(
+        url: java.net.URL,
+        private val code: Int,
+        private val body: String = "",
+        private val headersMap: Map<String, String> = emptyMap(),
+    ) : java.net.HttpURLConnection(url) {
+        var disconnected = false
+        override fun connect() { connected = true }
+        override fun disconnect() { disconnected = true }
+        override fun usingProxy(): Boolean = false
+        override fun getResponseCode(): Int = code
+        override fun getHeaderField(name: String?): String? =
+            headersMap.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+        override fun getInputStream(): java.io.InputStream = body.byteInputStream(Charsets.UTF_8)
+    }
+
+    @Test fun photoReaderRejectsNonPublicAddresses() {
+        val rejected = listOf(
+            "0.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::c612:1",
+            "64:ff9b:1::1",
+            "240.0.0.1",
+            "198.18.0.1",
+            "192.0.0.1",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "2002:7f00:1::",
+            "2001:db8::1",
+            "100::1",
+            "fc00::1",
+            "127.0.0.1",
+            "10.0.0.1",
+            "169.254.1.1",
+            "100.64.0.1",
+            "224.0.0.1",
+        )
+        try {
+            for (ip in rejected) {
+                val addr = java.net.InetAddress.getByName(ip)
+                assertTrue("isNonPublicIp should reject $ip", com.maglev.engine.browser.LocalHost.isNonPublicIp(addr))
+                PhotoReader.resolveHost = { arrayOf(addr) }
+                assertNull("resolvePublic should reject $ip", PhotoReader.resolvePublic("public.example"))
+                assertTrue("resolvesLocally should reject $ip", PhotoReader.resolvesLocally("public.example"))
+            }
+            // Dual-stack host with one public and one loopback record must be rejected.
+            val pub = java.net.InetAddress.getByName("93.184.216.34")
+            val lo = java.net.InetAddress.getByName("127.0.0.1")
+            PhotoReader.resolveHost = { arrayOf(pub, lo) }
+            assertNull(PhotoReader.resolvePublic("dual.example"))
+
+            // Legitimate public IPv4, IPv6, and NAT64-of-public-IPv4 addresses are accepted.
+            for (ip in listOf("93.184.216.34", "2606:4700:4700::1111", "64:ff9b::5db8:d822")) {
+                val addr = java.net.InetAddress.getByName(ip)
+                assertFalse("isNonPublicIp should allow $ip", com.maglev.engine.browser.LocalHost.isNonPublicIp(addr))
+                PhotoReader.resolveHost = { arrayOf(addr) }
+                assertEquals(addr.hostAddress, PhotoReader.resolvePublic("public.example")?.hostAddress)
+            }
+        } finally {
+            PhotoReader.resetNetworkHooks()
+        }
+    }
+
+    @Test fun photoReaderBlocksUnsafeRedirectsAndFollowsPublicOnes() {
+        val pubAddr = java.net.InetAddress.getByName("93.184.216.34")
+        val opened = ArrayList<Pair<String, FakeHttpConnection>>()
+        try {
+            PhotoReader.resolveHost = { host ->
+                when (host) {
+                    "blog.tumblr.com", "custom.example.com" -> arrayOf(pubAddr)
+                    "reserved.example" -> arrayOf(java.net.InetAddress.getByName("198.18.0.1"))
+                    else -> arrayOf(java.net.InetAddress.getByName("127.0.0.1"))
+                }
+            }
+
+            fun runRedirectTest(code: Int, location: String): String? {
+                opened.clear()
+                PhotoReader.openConnection = { url, _ ->
+                    val conn = if (url.host == "blog.tumblr.com") {
+                        FakeHttpConnection(url, code, headersMap = mapOf("Location" to location))
+                    } else {
+                        FakeHttpConnection(url, 200, body = "ok:${url}")
+                    }
+                    opened += url.toString() to conn
+                    conn
+                }
+                return PhotoReader.get("https://blog.tumblr.com/post/1")
+            }
+
+            // Redirects to loopback, LAN names, HTTP downgrades, and reserved IPs are blocked.
+            assertNull(runRedirectTest(302, "https://127.0.0.1/admin"))
+            assertEquals(1, opened.size)
+            assertFalse(opened[0].second.instanceFollowRedirects)
+            assertTrue(opened[0].second.disconnected)
+
+            assertNull(runRedirectTest(301, "https://router.local/secret"))
+            assertEquals(1, opened.size)
+
+            assertNull(runRedirectTest(307, "http://custom.example.com/post/1"))
+            assertEquals(1, opened.size)
+
+            assertNull(runRedirectTest(308, "https://reserved.example/post/1"))
+            assertEquals(1, opened.size)
+
+            // Relative and public cross-host HTTPS redirects succeed and disconnect every hop.
+            assertEquals("ok:https://custom.example.com/post/1", runRedirectTest(302, "https://custom.example.com/post/1"))
+            assertEquals(2, opened.size)
+            assertTrue(opened.all { !it.second.instanceFollowRedirects && it.second.disconnected })
+
+            opened.clear()
+            PhotoReader.openConnection = { url, _ ->
+                val conn = if (url.path == "/post/1") {
+                    FakeHttpConnection(url, 303, headersMap = mapOf("Location" to "/moved/1"))
+                } else {
+                    FakeHttpConnection(url, 200, body = "rel:${url.path}")
+                }
+                opened += url.toString() to conn
+                conn
+            }
+            assertEquals("rel:/moved/1", PhotoReader.get("https://blog.tumblr.com/post/1"))
+            assertEquals(2, opened.size)
+            assertTrue(opened.all { it.second.disconnected })
+
+            // More than 5 redirects is rejected.
+            opened.clear()
+            var hops = 0
+            PhotoReader.openConnection = { url, _ ->
+                hops += 1
+                val conn = FakeHttpConnection(url, 302, headersMap = mapOf("Location" to "https://blog.tumblr.com/hop/$hops"))
+                opened += url.toString() to conn
+                conn
+            }
+            assertNull(PhotoReader.get("https://blog.tumblr.com/hop/0"))
+            assertEquals(6, opened.size)
+            assertTrue(opened.all { it.second.disconnected })
+        } finally {
+            PhotoReader.resetNetworkHooks()
+        }
+    }
+
+    @Test fun photoReaderPinsDnsAgainstTwoLookupRebinding() {
+        val pubBytes = byteArrayOf(93, 184.toByte(), 216.toByte(), 34)
+        val loBytes = byteArrayOf(127, 0, 0, 1)
+        val lookups = HashMap<String, Int>()
+        val connectedIps = ArrayList<Pair<String, String>>()
+        try {
+            PhotoReader.resolveHost = { host ->
+                val count = (lookups[host] ?: 0) + 1
+                lookups[host] = count
+                if (host == "pds.rebind.example" || host == "rebind.example") {
+                    // First lookup answers public, second lookup rebinds to loopback.
+                    val bytes = if (count == 1) pubBytes else loBytes
+                    arrayOf(java.net.InetAddress.getByAddress(host, bytes))
+                } else {
+                    arrayOf(java.net.InetAddress.getByAddress(host, pubBytes))
+                }
+            }
+            PhotoReader.openConnection = { url, pinned ->
+                connectedIps += url.host to pinned.hostAddress
+                when (url.host) {
+                    "rebind.example" -> FakeHttpConnection(url, 200, body = "pinned-ok")
+                    "public.api.bsky.app" -> FakeHttpConnection(
+                        url,
+                        200,
+                        body = """{"thread":{"post":{"author":{"handle":"a.bsky.social"},"embed":{"${"$"}type":"app.bsky.embed.images#view","images":[{"fullsize":"https://cdn.bsky.app/fallback.jpg","aspectRatio":{"width":100,"height":100}}]},"record":{"text":"hi","embed":{"${"$"}type":"app.bsky.embed.images","images":[{"image":{"ref":{"${"$"}link":"bafkreiabc"},"mimeType":"image/png"}}]}}}}}""",
+                    )
+                    "plc.directory" -> FakeHttpConnection(
+                        url,
+                        200,
+                        body = """{"service":[{"type":"AtprotoPersonalDataServer","serviceEndpoint":"https://pds.rebind.example"}]}""",
+                    )
+                    "pds.rebind.example" -> FakeHttpConnection(url, 206)
+                    else -> FakeHttpConnection(url, 404)
+                }
+            }
+
+            // Direct get() resolves once and connects only to the validated public IP.
+            assertEquals("pinned-ok", PhotoReader.get("https://rebind.example/post"))
+            assertEquals(1, lookups["rebind.example"])
+            assertEquals(listOf("rebind.example" to "93.184.216.34"), connectedIps)
+
+            // Full Bluesky PDS flow resolves pds.rebind.example once in pdsOf and reuses the pinned IP in reachable().
+            connectedIps.clear()
+            val post = PhotoReader.read("https://bsky.app/profile/did:plc:abc123/post/3xyz")
+            assertEquals(1, lookups["pds.rebind.example"])
+            assertEquals(listOf("93.184.216.34"), connectedIps.filter { it.first == "pds.rebind.example" }.map { it.second })
+            val firstUrl = post!!.getJSONArray("images").getJSONObject(0).getJSONArray("candidates").getJSONObject(0).getString("url")
+            assertTrue(firstUrl.startsWith("https://pds.rebind.example/xrpc/com.atproto.sync.getBlob"))
+
+            // Pinned SSLSocketFactory overrides any rebound address passed to connect() and preserves SNI.
+            var recordedEndpoint: java.net.InetSocketAddress? = null
+            var recordedParams: javax.net.ssl.SSLParameters? = null
+            val recordingDelegate = object : javax.net.ssl.SSLSocketFactory() {
+                override fun getDefaultCipherSuites(): Array<String> = emptyArray()
+                override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+                override fun createSocket(): java.net.Socket = object : javax.net.ssl.SSLSocket() {
+                    private var params = javax.net.ssl.SSLParameters()
+                    override fun connect(endpoint: java.net.SocketAddress, timeout: Int) {
+                        recordedEndpoint = endpoint as java.net.InetSocketAddress
+                    }
+                    override fun getSSLParameters(): javax.net.ssl.SSLParameters = params
+                    override fun setSSLParameters(p: javax.net.ssl.SSLParameters) { params = p; recordedParams = p }
+                    override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+                    override fun getEnabledCipherSuites(): Array<String> = emptyArray()
+                    override fun setEnabledCipherSuites(suites: Array<String>) {}
+                    override fun getSupportedProtocols(): Array<String> = emptyArray()
+                    override fun getEnabledProtocols(): Array<String> = emptyArray()
+                    override fun setEnabledProtocols(protocols: Array<String>) {}
+                    override fun getSession(): javax.net.ssl.SSLSession = throw UnsupportedOperationException()
+                    override fun addHandshakeCompletedListener(listener: javax.net.ssl.HandshakeCompletedListener) {}
+                    override fun removeHandshakeCompletedListener(listener: javax.net.ssl.HandshakeCompletedListener) {}
+                    override fun startHandshake() {}
+                    override fun setUseClientMode(mode: Boolean) {}
+                    override fun getUseClientMode(): Boolean = true
+                    override fun setNeedClientAuth(need: Boolean) {}
+                    override fun getNeedClientAuth(): Boolean = false
+                    override fun setWantClientAuth(want: Boolean) {}
+                    override fun getWantClientAuth(): Boolean = false
+                    override fun setEnableSessionCreation(flag: Boolean) {}
+                    override fun getEnableSessionCreation(): Boolean = true
+                }
+                override fun createSocket(s: java.net.Socket, host: String, port: Int, autoClose: Boolean): java.net.Socket = throw UnsupportedOperationException()
+                override fun createSocket(host: String, port: Int): java.net.Socket = throw UnsupportedOperationException()
+                override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): java.net.Socket = throw UnsupportedOperationException()
+                override fun createSocket(host: java.net.InetAddress, port: Int): java.net.Socket = throw UnsupportedOperationException()
+                override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): java.net.Socket = throw UnsupportedOperationException()
+            }
+            val pinnedAddr = java.net.InetAddress.getByAddress("rebind.example", pubBytes)
+            val factory = PhotoReader.pinnedSocketFactory("rebind.example", pinnedAddr, recordingDelegate)
+            val sock = factory.createSocket()
+            sock.connect(java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 443), 1000)
+            assertEquals("93.184.216.34", recordedEndpoint?.address?.hostAddress)
+            assertEquals(443, recordedEndpoint?.port)
+            assertEquals(listOf(javax.net.ssl.SNIHostName("rebind.example")), recordedParams?.serverNames)
+        } finally {
+            PhotoReader.resetNetworkHooks()
+        }
+    }
 }
