@@ -216,6 +216,7 @@ function check(name, cond) {
     check('a Search add of a non-video writes nothing (no ask, no request)', tryAdd(null, 'mmm', 'Hans Zimmer - Interstellar (Original Soundtrack)').items.length === 1 && !MK.isVideoResult({ name: 'Hans Zimmer - Interstellar (Original Soundtrack)' }) && !read('app/(tabs)/search.tsx').includes('markNotThisOne'));
 
     console.log('[what counts as new]');
+    const KV = await import('../utils/prefs/kv.ts');
     R.syncAutoBaseline(false, null);
     check('switched on before the lists are live: waits for the first live load', R.syncAutoBaseline(true, null) === 'pending' && R.getAutoBaseline() === null);
     check('the first live load stores the ids present', R.syncAutoBaseline(true, ['t:aa', 'd:1']) === 'taken' && R.getAutoBaseline().has('d:1'));
@@ -223,6 +224,55 @@ function check(name, cond) {
     check('new = not in the baseline; no baseline = nothing new; no clock or addedAt', R.isNewTransfer('t:new', R.getAutoBaseline()) && !R.isNewTransfer('t:aa', R.getAutoBaseline()) && !R.isNewTransfer('t:x', null) && !/addedAt/.test(runner));
     R.syncAutoBaseline(false, null);
     check('off clears it', R.getAutoBaseline() === null);
+
+    // Tri-state autoBaseline cache: cold load parses once, repeated ticks parse and write zero times
+    const countJson = (fn) => {
+      const origParse = JSON.parse;
+      const origStringify = JSON.stringify;
+      let parses = 0;
+      let stringifies = 0;
+      JSON.parse = (...args) => {
+        parses++;
+        return origParse(...args);
+      };
+      JSON.stringify = (...args) => {
+        stringifies++;
+        return origStringify(...args);
+      };
+      try {
+        fn();
+        return { parses, stringifies };
+      } finally {
+        JSON.parse = origParse;
+        JSON.stringify = origStringify;
+      }
+    };
+    R.resetRequestsForTests();
+    KV.kvSet('subtitles.autoBaseline', JSON.stringify(['t:aa', 'd:1']));
+    const coldBaseline = countJson(() => {
+      check('autoBaseline cold load hydrates from kv', R.getAutoBaseline()?.has('t:aa') && R.getAutoBaseline()?.has('d:1'));
+    });
+    check('autoBaseline cold load parses kv once', coldBaseline.parses === 1);
+    const warmOnTicks = countJson(() => {
+      for (let i = 0; i < 20; i++) {
+        R.syncAutoBaseline(true, ['t:aa', 'd:1', 't:new']);
+        R.getAutoBaseline();
+      }
+    });
+    check('repeated telemetry ticks while on execute zero JSON.parse and zero JSON.stringify calls', warmOnTicks.parses === 0 && warmOnTicks.stringifies === 0);
+    R.syncAutoBaseline(false, null);
+    const warmOffTicks = countJson(() => {
+      for (let i = 0; i < 20; i++) {
+        R.syncAutoBaseline(false, null);
+        R.getAutoBaseline();
+      }
+    });
+    check('repeated telemetry ticks while off execute zero JSON.parse and zero JSON.stringify calls', warmOffTicks.parses === 0 && warmOffTicks.stringifies === 0 && R.getAutoBaseline() === null);
+    const takeTransition = countJson(() => {
+      check('transition from empty to populated takes baseline and writes once', R.syncAutoBaseline(true, ['t:bb']) === 'taken' && R.getAutoBaseline()?.has('t:bb'));
+    });
+    check('transition writes baseline once and does not re-parse', takeTransition.parses === 0 && takeTransition.stringifies === 1);
+    R.syncAutoBaseline(false, null);
 
     console.log('[same-looking rows]');
     check('ordinals in add order', copy.ordinalSuffix(2) === ' · 2nd' && copy.ordinalSuffix(3) === ' · 3rd' && copy.ordinalSuffix(4) === ' · 4th' && copy.ordinalSuffix(11) === ' · 11th' && copy.ordinalSuffix(21) === ' · 21st');

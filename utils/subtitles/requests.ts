@@ -307,13 +307,21 @@ export function isNewTransfer(key: string, baseline: ReadonlySet<string> | null)
 }
 
 const BASELINE_KEY = 'subtitles.autoBaseline';
+let autoBaselineCache: Set<string> | null | undefined = undefined;
+
 export function getAutoBaseline(): Set<string> | null {
+  if (autoBaselineCache !== undefined) return autoBaselineCache;
   try {
     const raw = kvGet(BASELINE_KEY);
-    if (!raw) return null;
+    if (!raw) {
+      autoBaselineCache = null;
+      return null;
+    }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === 'string')) : null;
+    autoBaselineCache = Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === 'string')) : null;
+    return autoBaselineCache;
   } catch {
+    autoBaselineCache = null;
     return null;
   }
 }
@@ -323,12 +331,25 @@ export function getAutoBaseline(): Set<string> | null {
  */
 export function syncAutoBaseline(on: boolean, present: readonly string[] | null): 'off' | 'kept' | 'pending' | 'taken' {
   if (!on) {
-    if (getAutoBaseline() !== null) kvSet(BASELINE_KEY, '');
+    if (getAutoBaseline() !== null) {
+      autoBaselineCache = null;
+      try {
+        kvSet(BASELINE_KEY, '');
+      } catch {
+        // memory only
+      }
+    }
     return 'off';
   }
   if (getAutoBaseline() !== null) return 'kept';
   if (present === null) return 'pending';
-  kvSet(BASELINE_KEY, JSON.stringify([...new Set(present)]));
+  const next = new Set(present);
+  autoBaselineCache = next;
+  try {
+    kvSet(BASELINE_KEY, JSON.stringify([...next]));
+  } catch {
+    // memory only
+  }
   return 'taken';
 }
 
@@ -598,10 +619,12 @@ export function setPresentKeys(keys: ReadonlySet<string> | null): void {
 export function resetRequestsForTests(): void {
   resetAbortersForTests();
   cache = {};
+  autoBaselineCache = undefined;
   typedNames.clear();
   presentKeys = null;
   try {
     kvSet(KEY, '{}');
+    kvSet(BASELINE_KEY, '');
   } catch {
     // memory only
   }

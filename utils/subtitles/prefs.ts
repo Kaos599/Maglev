@@ -96,7 +96,10 @@ function clean(raw: unknown): SubtitleState | null {
   return { lang: o.lang, file: typeof o.file === 'string' ? o.file : '', savedAt: o.savedAt, state: o.state };
 }
 
-function readAll(): Record<string, SubtitleState> {
+let stateCache: Record<string, SubtitleState> | null = null;
+
+function loadStates(): Record<string, SubtitleState> {
+  if (stateCache) return stateCache;
   const out: Record<string, SubtitleState> = {};
   try {
     const raw = kvGet(STATE_KEY);
@@ -110,15 +113,17 @@ function readAll(): Record<string, SubtitleState> {
   } catch {
     // unreadable: start empty
   }
-  return out;
+  stateCache = out;
+  return stateCache;
 }
 
-function writeAll(all: Record<string, SubtitleState>): void {
+function commitStates(all: Record<string, SubtitleState>): void {
   const keys = Object.keys(all);
   if (keys.length > MAX_STATES) {
     keys.sort((a, b) => all[b].savedAt - all[a].savedAt);
     for (const k of keys.slice(MAX_STATES)) delete all[k];
   }
+  stateCache = all;
   try {
     kvSet(STATE_KEY, JSON.stringify(all));
   } catch {
@@ -126,22 +131,51 @@ function writeAll(all: Record<string, SubtitleState>): void {
   }
 }
 
+/** For tests: drop the in-memory state cache so the next read hydrates from kv again. */
+export function resetSubtitleStateCacheForTests(): void {
+  stateCache = null;
+}
+
 /** The state for a video path or URI, or null. Doesn't apply the 24 h rule; use stateVisible. */
 export function getSubtitleState(videoKey: string): SubtitleState | null {
-  return readAll()[videoKey] ?? null;
+  return loadStates()[videoKey] ?? null;
 }
 
 export function setSubtitleState(videoKey: string, entry: SubtitleState): void {
-  const all = readAll();
+  const all = loadStates();
   all[videoKey] = entry;
-  writeAll(all);
+  commitStates(all);
+}
+
+/** Applies multiple state updates to the cached map and persists them in a single kv write. */
+export function setSubtitleStates(entries: readonly (readonly [string, SubtitleState])[]): void {
+  if (entries.length === 0) return;
+  const all = loadStates();
+  for (const [videoKey, entry] of entries) {
+    all[videoKey] = entry;
+  }
+  commitStates(all);
 }
 
 export function clearSubtitleState(videoKey: string): void {
-  const all = readAll();
-  if (!(videoKey in all)) return;
+  const all = loadStates();
+  if (!Object.prototype.hasOwnProperty.call(all, videoKey)) return;
   delete all[videoKey];
-  writeAll(all);
+  commitStates(all);
+}
+
+/** Removes multiple keys from the cached map and persists at most one kv write when any key was removed. */
+export function clearSubtitleStates(videoKeys: readonly string[]): void {
+  if (videoKeys.length === 0) return;
+  const all = loadStates();
+  let removed = false;
+  for (const videoKey of videoKeys) {
+    if (videoKey && Object.prototype.hasOwnProperty.call(all, videoKey)) {
+      delete all[videoKey];
+      removed = true;
+    }
+  }
+  if (removed) commitStates(all);
 }
 
 /**
@@ -149,7 +183,7 @@ export function clearSubtitleState(videoKey: string): void {
  * that already expired are dropped too. Returns how many were removed.
  */
 export function clearStaleStates(now: number): number {
-  const all = readAll();
+  const all = loadStates();
   let removed = 0;
   for (const k of Object.keys(all)) {
     if (all[k].state === 'getting' || !stateVisible(all[k], now)) {
@@ -157,6 +191,6 @@ export function clearStaleStates(now: number): number {
       removed++;
     }
   }
-  if (removed > 0) writeAll(all);
+  if (removed > 0) commitStates(all);
   return removed;
 }

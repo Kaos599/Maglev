@@ -231,6 +231,7 @@ const nativeErr = (code) => Object.assign(new Error(code), { code });
 
   console.log('[state store]');
   const S = await import('../components/subtitles/stateStore.ts');
+  const KV = await import('../utils/prefs/kv.ts');
   let ticks = 0;
   const off2 = S.subscribeStates(() => ticks++);
   const tgt = { videoPath: '/a/b.mkv', fileName: 'b.mkv', videoBytes: 9, complete: true, ownerKey: 't:zzz' };
@@ -240,6 +241,100 @@ const nativeErr = (code) => Object.assign(new Error(code), { code });
   check('the card can recall the video it stands for', S.recallTarget('t:zzz')?.videoPath === '/a/b.mkv' && S.recallTarget('t:zzz')?.complete === true);
   S.forgetState(tgt);
   check('forgetState clears both keys', S.stateFor('t:zzz') === null && P.getSubtitleState('/a/b.mkv') === null && ticks === 2);
+
+  // Cached lookups and batched KV writes regression tests
+  const countJson = (fn) => {
+    const origParse = JSON.parse;
+    const origStringify = JSON.stringify;
+    let parses = 0;
+    let stateStringifies = 0;
+    let totalStringifies = 0;
+    JSON.parse = (...args) => {
+      parses++;
+      return origParse(...args);
+    };
+    JSON.stringify = (val, ...rest) => {
+      totalStringifies++;
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        const vals = Object.values(val);
+        if (vals.length === 0 || vals.some((v) => v && typeof v === 'object' && 'savedAt' in v)) stateStringifies++;
+      }
+      return origStringify(val, ...rest);
+    };
+    try {
+      fn();
+      return { parses, stateStringifies, totalStringifies };
+    } finally {
+      JSON.parse = origParse;
+      JSON.stringify = origStringify;
+    }
+  };
+
+  const seed300 = {};
+  for (let i = 0; i < 300; i++) seed300[`/pack/ep${i}.mkv`] = entry('saved', now + i);
+  KV.kvSet('subtitles.state', JSON.stringify(seed300));
+  P.resetSubtitleStateCacheForTests();
+  const coldRead = countJson(() => {
+    check('cold lookup hydrates from kv', P.getSubtitleState('/pack/ep0.mkv')?.savedAt === now);
+  });
+  check('cold lookup parses kv exactly once', coldRead.parses === 1);
+
+  for (const n of [20, 50, 100]) {
+    const warm = countJson(() => {
+      for (let i = 0; i < n; i++) P.getSubtitleState(`/pack/ep${i % 300}.mkv`);
+    });
+    check(`${n} warm getSubtitleState lookups execute zero JSON.parse calls`, warm.parses === 0);
+  }
+
+  KV.kvSet('subtitles.state', JSON.stringify({ '/pack/ep0.mkv': entry('needs-look', now + 999) }));
+  check('warm cache serves from memory without re-reading kv', P.getSubtitleState('/pack/ep0.mkv')?.state === 'saved');
+  P.resetSubtitleStateCacheForTests();
+  check('resetSubtitleStateCacheForTests re-hydrates from kv on next read', P.getSubtitleState('/pack/ep0.mkv')?.state === 'needs-look');
+
+  KV.kvSet('subtitles.state', '{}');
+  P.resetSubtitleStateCacheForTests();
+  const recTgt = { videoPath: '/batch/movie.mkv', fileName: 'movie.mkv', videoBytes: 100, complete: true, ownerKey: 't:ABC' };
+  const recCounts = countJson(() => {
+    S.recordState(recTgt, entry('saved', now));
+  });
+  check('recordState persists subtitles.state in 1 write (not 2)', recCounts.stateStringifies === 1 && S.stateFor('t:abc')?.state === 'saved' && P.getSubtitleState('/batch/movie.mkv')?.state === 'saved');
+
+  const forgetCounts = countJson(() => {
+    S.forgetState(recTgt);
+  });
+  check('forgetState persists subtitles.state in 1 write (not 2)', forgetCounts.totalStringifies === 1 && S.stateFor('t:abc') === null && P.getSubtitleState('/batch/movie.mkv') === null);
+  const forgetNoop = countJson(() => {
+    S.forgetState(recTgt);
+  });
+  check('forgetState skips kv write when keys are already absent', forgetNoop.totalStringifies === 0);
+
+  const epPaths = Array.from({ length: 24 }, (_, i) => `/season/S01E${String(i + 1).padStart(2, '0')}.mkv`);
+  const packEntries = [['t:pack1', entry('saved', now)], ...epPaths.map((p, i) => [p, entry('saved', now + i)])];
+  const batchSetCounts = countJson(() => {
+    P.setSubtitleStates(packEntries);
+  });
+  check('setSubtitleStates writes 25 entries in 1 kv write', batchSetCounts.totalStringifies === 1 && P.getSubtitleState(epPaths[23])?.state === 'saved');
+  const ticksBeforeForgetAll = ticks;
+  const forgetAllCounts = countJson(() => {
+    S.forgetAll('t:PACK1', epPaths);
+  });
+  check(
+    'forgetAll clears 24 episodes and owner key in 1 kv write and 1 bump',
+    forgetAllCounts.totalStringifies === 1 &&
+      ticks === ticksBeforeForgetAll + 1 &&
+      S.stateFor('t:pack1') === null &&
+      epPaths.every((p) => P.getSubtitleState(p) === null),
+  );
+  const forgetAllNoop = countJson(() => {
+    S.forgetAll('t:PACK1', epPaths);
+  });
+  check('forgetAll skips kv write when nothing was present', forgetAllNoop.totalStringifies === 0);
+
+  // MAX_STATES = 300 cap preserved by setSubtitleStates
+  P.setSubtitleStates(Array.from({ length: 305 }, (_, i) => [`/cap/v${i}.mkv`, entry('saved', now + i)]));
+  check('setSubtitleStates enforces MAX_STATES = 300 keeping newest entries', P.getSubtitleState('/cap/v0.mkv') === null && P.getSubtitleState('/cap/v4.mkv') === null && P.getSubtitleState('/cap/v5.mkv') !== null && P.getSubtitleState('/cap/v304.mkv') !== null);
+  KV.kvSet('subtitles.state', '{}');
+  P.resetSubtitleStateCacheForTests();
   off2();
 
   console.log('[wiring]');
