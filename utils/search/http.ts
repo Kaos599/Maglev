@@ -5,6 +5,7 @@
 import { hostOf, isCloudflareChallenge } from './challenge.ts';
 import { clearanceFor, dropClearance } from './clearance.ts';
 import { decodeWindows1251, isWindows1251 } from './charset.ts';
+import { originOf, safeFetch } from '../network/safeFetch.ts';
 
 export const APP_VERSION = '0.1.0';
 export const USER_AGENT = `Maglev/${APP_VERSION} (Android)`;
@@ -35,6 +36,8 @@ export interface HttpOptions {
   headers?: Record<string, string>;
   /** True when the request carries a key the user entered for this source (a user-added Torznab source). */
   hasApiKey?: boolean;
+  /** True only for user-configured self-hosted LAN indexers (Torznab). */
+  allowLanHost?: boolean;
 }
 
 /** The plain notice for a source that answered a search with a refusal (a 401/403 that is no bot check). */
@@ -46,17 +49,42 @@ export const API_KEY_REFUSED_MESSAGE = 'This source refused the search. Check it
 const BOT_CHECK_MARKERS = /ddos-guard|ddos guard|cloudflare|cf-chl|challenge-platform|just a moment|checking your browser|captcha|attention required|enable javascript and cookies|sucuri|verify you are human/i;
 
 export async function httpText(url: string, opts: HttpOptions): Promise<string> {
-  const cleared = clearanceFor(url);
-  const headers: Record<string, string> = { ...opts.headers, 'User-Agent': cleared?.userAgent ?? USER_AGENT, Accept: opts.accept };
-  if (opts.contentType) headers['Content-Type'] = opts.contentType;
+  const baseHeaders: Record<string, string> = { ...opts.headers, 'User-Agent': USER_AGENT, Accept: opts.accept };
+  if (opts.contentType) baseHeaders['Content-Type'] = opts.contentType;
+  let initialClearedHost: string | null = null;
+  let lastHopUsedClearance = false;
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await safeFetch(url, {
       method: opts.method ?? 'GET',
       signal: opts.signal,
-      headers,
+      headers: baseHeaders,
       body: opts.body,
-      credentials: cleared ? 'include' : 'omit',
+      credentials: 'omit',
+      allowLanHost: opts.allowLanHost,
+      prepareHop: ({ url: hopUrl, initialUrl, hopIndex, headers }) => {
+        if (hopIndex === 0) {
+          const initialCleared = clearanceFor(initialUrl.toString());
+          initialClearedHost = initialCleared ? initialCleared.host : null;
+        }
+        const hopCleared = clearanceFor(hopUrl.toString());
+        const useClearance = Boolean(
+          initialClearedHost &&
+          hopCleared &&
+          hopCleared.host === initialClearedHost &&
+          originOf(hopUrl) === originOf(initialUrl),
+        );
+        lastHopUsedClearance = useClearance;
+        const nextHeaders: Record<string, string> = { ...headers };
+        for (const k of Object.keys(nextHeaders)) {
+          if (k.toLowerCase() === 'user-agent') delete nextHeaders[k];
+        }
+        nextHeaders['User-Agent'] = useClearance && hopCleared ? hopCleared.userAgent : USER_AGENT;
+        return {
+          headers: nextHeaders,
+          credentials: useClearance ? 'include' : 'omit',
+        };
+      },
     });
   } catch (e) {
     if (opts.signal.aborted) throw new ProviderError('cancelled', 'Canceled');
@@ -73,7 +101,7 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
   }
   if (isCloudflareChallenge(res.status, res.headers, text)) {
     // A cleared host that is challenged again has lost its clearance: the chip must come back.
-    if (cleared) dropClearance(hostOf(url));
+    if (lastHopUsedClearance) dropClearance(hostOf(url));
     throw new ProviderError('challenge', 'Needs a quick check', res.status);
   }
   const isHtml = /html/i.test(type) || /^\s*<(!doctype|html)/i.test(text);
