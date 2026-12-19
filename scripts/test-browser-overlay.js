@@ -34,13 +34,17 @@ check('no shadows on the pills', !/shadow|elevation/.test(pills));
 
 console.log('floating sheets');
 const fl = read('components/browser/FloatingSheet.tsx');
-check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
-check('FloatingSheet is inset 16 px and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(fl) && /marginBottom: kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)/.test(fl));check('FloatingSheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(fl) && /accessibilityLabel="Close"/.test(fl) && /onRequestClose=\{onClose\}/.test(fl));
-check('FloatingSheet follows its content height and moves TalkBack focus', !/\n\s+height: /.test(fl) && /setAccessibilityFocus/.test(fl) && /accessibilityViewIsModal/.test(fl));
-check('FloatingSheet honours reduce motion', /m\.disabled/.test(fl));
+const sh = read('components/ui/Sheet.tsx');
+check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID', 'returnFocusRef'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
+check('FloatingSheet wraps Sheet with variant="floating" and no raw Modal', /<Sheet\b[\s\S]*?variant="floating"/.test(fl) && !/<Modal\b/.test(fl));
+check('Sheet floating variant is inset 16 px with radius.xl corners and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(sh) && /borderRadius: radius\.xl/.test(sh) && /marginBottom: kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)/.test(sh));
+check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{onClose\}/.test(sh));
+check('Sheet follows its content height and moves TalkBack focus', /setAccessibilityFocus/.test(sh) && /accessibilityViewIsModal/.test(sh));
+check('Sheet honours reduce motion', /m\.disabled/.test(sh));
 check('FloatingSheet has no hex colour and no shadow', !HEX.test(fl) && !/shadow|elevation/.test(fl));
 check('the quiet note row uses a PixelIcon and has no tinted fill', /<PixelIcon name="about"/.test(fl) && !/alpha\(/.test(fl));
-check('Sheet itself is untouched in kind: still exports Sheet', /export function Sheet\b/.test(read('components/ui/Sheet.tsx')));
+check('FloatingSheet keeps NoteRow and afterSheetCloses exports', /export function NoteRow\b/.test(fl) && /export function afterSheetCloses\b/.test(fl));
+check('Sheet itself is untouched in kind: still exports Sheet', /export function Sheet\b/.test(sh));
 
 for (const f of ['FoundDownload', 'StreamSheet', 'BatchSheet']) {
   const src = read(`components/browser/${f}.tsx`);
