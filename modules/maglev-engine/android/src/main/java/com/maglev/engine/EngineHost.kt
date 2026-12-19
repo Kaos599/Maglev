@@ -2908,6 +2908,11 @@ object EngineHost {
                 val done = ArrayList<com.maglev.engine.feeds.PendingAdd>()
                 var added = 0
                 for (p in pending) {
+                    if (!com.maglev.engine.feeds.FeedParser.isAllowedSource(p.source)) {
+                        Log.w(TAG, "feed add dropped: disallowed source scheme")
+                        done.add(p)
+                        continue
+                    }
                     val fits = feedFits(p.source)
                     val res = addTorrent(p.source, mapOf("paused" to (p.startPaused || !fits)))
                     // A match that does not fit is kept, paused, and marked as out of space.

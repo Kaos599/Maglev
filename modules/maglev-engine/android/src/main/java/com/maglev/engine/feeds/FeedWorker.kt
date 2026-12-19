@@ -8,6 +8,7 @@ import androidx.work.WorkerParameters
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.service.Notifications
+import com.maglev.engine.util.PublicUrlCheck
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -23,32 +24,49 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         private const val TIMEOUT_MS = 15_000
         private const val MAX_BYTES = 2 * 1024 * 1024
 
-        /** Downloads at most [MAX_BYTES]. Returns null on any failure or when the cap is exceeded. */
-        fun fetch(url: String): ByteArray? {
-            var conn: HttpURLConnection? = null
+        /** Downloads at most [MAX_BYTES]. Returns null on any failure, disallowed target, or when the cap is exceeded. */
+        fun fetch(url: String): ByteArray? = fetch(url, PublicUrlCheck::isAllowedPublicHost)
+
+        internal fun fetch(url: String, isAllowedHost: (String?) -> Boolean): ByteArray? {
             return try {
-                conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = TIMEOUT_MS
-                    readTimeout = TIMEOUT_MS
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Maglev")
-                }
-                if (conn.responseCode !in 200..299) return null
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(16 * 1024)
-                conn.inputStream.use { input ->
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        if (out.size() > MAX_BYTES) return null
+                var current = URL(url)
+                for (hop in 0..PublicUrlCheck.MAX_REDIRECTS) {
+                    if (!PublicUrlCheck.isHttpScheme(current) || !isAllowedHost(current.host)) return null
+                    var conn: HttpURLConnection? = null
+                    try {
+                        conn = (current.openConnection() as HttpURLConnection).apply {
+                            connectTimeout = TIMEOUT_MS
+                            readTimeout = TIMEOUT_MS
+                            instanceFollowRedirects = false
+                            setRequestProperty("User-Agent", "Maglev")
+                        }
+                        val code = conn.responseCode
+                        if (code in PublicUrlCheck.REDIRECT_CODES) {
+                            if (hop == PublicUrlCheck.MAX_REDIRECTS) return null
+                            val loc = conn.getHeaderField("Location")?.trim()
+                            if (loc.isNullOrEmpty()) return null
+                            current = URL(current, loc)
+                            continue
+                        }
+                        if (code !in 200..299) return null
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        conn.inputStream.use { input ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                if (out.size() > MAX_BYTES) return null
+                            }
+                        }
+                        return out.toByteArray()
+                    } finally {
+                        conn?.disconnect()
                     }
                 }
-                out.toByteArray()
+                null
             } catch (e: Exception) {
                 null
-            } finally {
-                conn?.disconnect()
             }
         }
 

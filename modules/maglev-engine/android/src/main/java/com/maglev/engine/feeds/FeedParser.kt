@@ -51,19 +51,24 @@ object FeedParser {
                         "title" -> title = text(p).also { depth-- }.trim()
                         "guid", "id" -> guid = text(p).also { depth-- }.trim()
                         "link" -> {
-                            val href = attr(p, "href")
+                            val href = attr(p, "href")?.trim()
                             if (href != null) {
                                 // Atom. rel defaults to "alternate".
-                                if (attr(p, "rel") == "enclosure") enclosure = enclosure ?: href
-                                else if (link.isEmpty() || attr(p, "rel") == null || attr(p, "rel") == "alternate") link = href
+                                if (attr(p, "rel") == "enclosure") {
+                                    if (isAllowedSource(href)) enclosure = enclosure ?: href
+                                } else if (link.isEmpty() || attr(p, "rel") == null || attr(p, "rel") == "alternate") {
+                                    link = href
+                                }
                             } else {
                                 link = text(p).also { depth-- }.trim()
                             }
                         }
                         "enclosure" -> {
-                            val url = attr(p, "url")
+                            val url = attr(p, "url")?.trim()
                             val type = attr(p, "type")?.lowercase() ?: ""
-                            if (url != null && (type.contains("bittorrent") || isTorrentish(url))) enclosure = enclosure ?: url
+                            if (url != null && isAllowedSource(url) && (type.contains("bittorrent") || isTorrentish(url))) {
+                                enclosure = enclosure ?: url
+                            }
                         }
                         "attr" -> {
                             // torznab:attr and newznab-style attr elements
@@ -110,16 +115,28 @@ object FeedParser {
         return sb.toString()
     }
 
+    /** True only for schemes a feed is allowed to queue: `magnet:`, `http://`, or `https://`. */
+    fun isAllowedSource(s: String?): Boolean {
+        val t = s?.trim() ?: return false
+        return isMagnet(t) || isHttp(t)
+    }
+
     private fun isMagnet(s: String) = s.startsWith("magnet:", ignoreCase = true)
-    private fun isTorrentish(s: String) = isMagnet(s) || s.substringBefore('?').endsWith(".torrent", ignoreCase = true)
+    private fun isHttp(s: String) = s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true)
+    private fun isTorrentish(s: String) =
+        isMagnet(s) || (isHttp(s) && s.substringBefore('?').substringBefore('#').endsWith(".torrent", ignoreCase = true))
 
     private fun pickSource(
         title: String, magnetAttr: String?, enclosure: String?, link: String, guid: String, infoHash: String?,
     ): String? {
-        if (!magnetAttr.isNullOrBlank() && isMagnet(magnetAttr)) return magnetAttr
-        if (!enclosure.isNullOrBlank()) return enclosure
-        if (link.isNotEmpty() && isTorrentish(link)) return link
-        if (isMagnet(guid)) return guid
+        val magnet = magnetAttr?.trim()
+        if (!magnet.isNullOrEmpty() && isMagnet(magnet)) return magnet
+        val enc = enclosure?.trim()
+        if (!enc.isNullOrEmpty() && isAllowedSource(enc)) return enc
+        val lnk = link.trim()
+        if (lnk.isNotEmpty() && isTorrentish(lnk)) return lnk
+        val g = guid.trim()
+        if (isMagnet(g)) return g
         val hash = infoHash?.trim()
         if (hash != null && Regex("^[0-9a-fA-F]{40}$").matches(hash)) {
             val dn = java.net.URLEncoder.encode(title, "UTF-8")

@@ -148,4 +148,54 @@ class FeedParserTest {
         assertEquals("magnet:?xt=urn:btih:5555555555555555555555555555555555555555", items[2].source)
         assertEquals("magnet:?xt=urn:btih:6666666666666666666666666666666666666666", items[3].source)
     }
+
+    @Test fun disallowedSchemesAndLocalPathsAreRejected() {
+        val rssItems = parse(
+            """<rss><channel>
+            <item><title>File</title><guid>bad-file</guid><enclosure url="file:///tmp/canary.torrent" type="application/x-bittorrent"/></item>
+            <item><title>Path</title><guid>bad-path</guid><link>/tmp/canary.torrent</link></item>
+            <item><title>ContentLink</title><guid>bad-content-link</guid><link>content://com.maglev.test/canary.torrent</link></item>
+            <item><title>Ftp</title><guid>bad-ftp</guid><enclosure url="ftp://example.com/a.torrent" type="application/x-bittorrent"/></item>
+            <item><title>FallbackValid</title><guid>good-fallback</guid>
+            <enclosure url="file:///tmp/canary.torrent" type="application/x-bittorrent"/>
+            <enclosure url="https://x.test/good.torrent" type="application/x-bittorrent"/></item>
+            <item><title>ValidHttp</title><guid>good-http</guid><link>http://x.test/a.torrent?token=1</link></item>
+            </channel></rss>""",
+        )
+        assertEquals(6, rssItems.size)
+        assertNull(rssItems[0].source)
+        assertNull(rssItems[1].source)
+        assertNull(rssItems[2].source)
+        assertNull(rssItems[3].source)
+        assertEquals("https://x.test/good.torrent", rssItems[4].source)
+        assertEquals("http://x.test/a.torrent?token=1", rssItems[5].source)
+
+        val atomItems = parse(
+            """<feed xmlns="http://www.w3.org/2005/Atom">
+            <entry><title>Content</title><id>bad-content</id><link rel="enclosure" href="content://com.maglev.test/canary.torrent"/></entry>
+            <entry><title>FileAtom</title><id>bad-file-atom</id><link rel="enclosure" href="file:///tmp/canary.torrent"/></entry>
+            <entry><title>BareAtom</title><id>bad-bare-atom</id><link href="/tmp/canary.torrent"/></entry>
+            <entry><title>GoodAtom</title><id>good-atom</id><link rel="enclosure" href="https://x.test/dl/2.torrent"/></entry>
+            <entry><title>GoodMagnet</title><id>good-magnet</id><link href="magnet:?xt=urn:btih:8888888888888888888888888888888888888888"/></entry>
+            </feed>""",
+        )
+        assertEquals(5, atomItems.size)
+        assertNull(atomItems[0].source)
+        assertNull(atomItems[1].source)
+        assertNull(atomItems[2].source)
+        assertEquals("https://x.test/dl/2.torrent", atomItems[3].source)
+        assertEquals("magnet:?xt=urn:btih:8888888888888888888888888888888888888888", atomItems[4].source)
+    }
+
+    @Test fun isAllowedSourceOnlyPermitsMagnetHttpHttps() {
+        assertEquals(true, FeedParser.isAllowedSource("magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        assertEquals(true, FeedParser.isAllowedSource("https://example.com/a.torrent"))
+        assertEquals(true, FeedParser.isAllowedSource("HTTP://example.com/a.torrent"))
+        assertEquals(false, FeedParser.isAllowedSource("file:///tmp/canary.torrent"))
+        assertEquals(false, FeedParser.isAllowedSource("content://com.maglev.test/canary.torrent"))
+        assertEquals(false, FeedParser.isAllowedSource("/tmp/canary.torrent"))
+        assertEquals(false, FeedParser.isAllowedSource("javascript:alert(1)"))
+        assertEquals(false, FeedParser.isAllowedSource(""))
+        assertEquals(false, FeedParser.isAllowedSource(null))
+    }
 }

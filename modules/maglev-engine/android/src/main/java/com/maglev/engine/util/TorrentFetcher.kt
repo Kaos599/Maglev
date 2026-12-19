@@ -1,6 +1,7 @@
 package com.maglev.engine.util
 
 import android.content.Context
+import com.maglev.engine.browser.LocalHost
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.Authenticator
@@ -68,45 +69,83 @@ object TorrentFetcher {
     private val authLock = Any()
 
     private fun fetchNow(context: Context, url: String, socks: Socks?): Pair<String?, Map<String, Any?>?> {
-        var conn: HttpURLConnection? = null
-        try {
-            val deadline = System.currentTimeMillis() + TIMEOUT_MS
-            conn = (URL(url).let { if (socks != null) it.openConnection(socks.proxy) else it.openConnection() } as HttpURLConnection).apply {
-                connectTimeout = TIMEOUT_MS
-                readTimeout = TIMEOUT_MS
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Maglev")
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) return null to Json.failure("NETWORK", "The server answered with error $code.")
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
-            conn.inputStream.use { input ->
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    if (out.size() > MAX_BYTES) return null to Json.failure("INVALID_SOURCE", "That file is too large to be a torrent.")
-                    if (System.currentTimeMillis() > deadline) return null to Json.failure("NETWORK", "The download took too long.")
-                }
-            }
-            val bytes = out.toByteArray()
-            if (bytes.isEmpty() || bytes[0] != 'd'.code.toByte()) {
-                return null to Json.failure("INVALID_SOURCE", "That link is not a torrent file.")
-            }
+        val (bytes, failure) = fetchBytes(url, socks)
+        if (bytes == null) return null to failure
+        return try {
             val dir = File(context.cacheDir, "torrents").also { it.mkdirs() }
             prune(dir)
             val f = File(dir, "${url.hashCode().toUInt()}-${System.currentTimeMillis()}.torrent")
             f.writeBytes(bytes)
-            return f.absolutePath to null
+            f.absolutePath to null
+        } catch (e: Exception) {
+            null to Json.failure("NETWORK", "Could not download the torrent file.")
+        }
+    }
+
+    internal fun fetchBytes(
+        url: String,
+        socks: Socks? = null,
+        isAllowedHost: (String?) -> Boolean = PublicUrlCheck::isAllowedPublicHost,
+    ): Pair<ByteArray?, Map<String, Any?>?> {
+        try {
+            val deadline = System.currentTimeMillis() + TIMEOUT_MS
+            var current = URL(url)
+            for (hop in 0..PublicUrlCheck.MAX_REDIRECTS) {
+                if (!PublicUrlCheck.isHttpScheme(current)) {
+                    return null to Json.failure("INVALID_SOURCE", "That link is not valid.")
+                }
+                val hostOk = if (socks == null) {
+                    isAllowedHost(current.host)
+                } else {
+                    !current.host.isNullOrBlank() && !LocalHost.isLanHost(current.host)
+                }
+                if (!hostOk) {
+                    return null to Json.failure("INVALID_SOURCE", "That link cannot be downloaded from the local network.")
+                }
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (if (socks != null) current.openConnection(socks.proxy) else current.openConnection()) as HttpURLConnection
+                    conn.connectTimeout = TIMEOUT_MS
+                    conn.readTimeout = TIMEOUT_MS
+                    conn.instanceFollowRedirects = false
+                    conn.setRequestProperty("User-Agent", "Maglev")
+                    val code = conn.responseCode
+                    if (code in PublicUrlCheck.REDIRECT_CODES) {
+                        if (hop == PublicUrlCheck.MAX_REDIRECTS) return null to Json.failure("NETWORK", "Too many redirects.")
+                        val loc = conn.getHeaderField("Location")?.trim()
+                        if (loc.isNullOrEmpty()) return null to Json.failure("NETWORK", "The server answered with error $code.")
+                        if (System.currentTimeMillis() > deadline) return null to Json.failure("NETWORK", "The download took too long.")
+                        current = URL(current, loc)
+                        continue
+                    }
+                    if (code !in 200..299) return null to Json.failure("NETWORK", "The server answered with error $code.")
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    conn.inputStream.use { input ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > MAX_BYTES) return null to Json.failure("INVALID_SOURCE", "That file is too large to be a torrent.")
+                            if (System.currentTimeMillis() > deadline) return null to Json.failure("NETWORK", "The download took too long.")
+                        }
+                    }
+                    val bytes = out.toByteArray()
+                    if (bytes.isEmpty() || bytes[0] != 'd'.code.toByte()) {
+                        return null to Json.failure("INVALID_SOURCE", "That link is not a torrent file.")
+                    }
+                    return bytes to null
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+            return null to Json.failure("NETWORK", "Too many redirects.")
         } catch (e: java.net.SocketTimeoutException) {
             return null to Json.failure("NETWORK", "The server took too long to answer.")
         } catch (e: java.net.MalformedURLException) {
             return null to Json.failure("INVALID_SOURCE", "That link is not valid.")
         } catch (e: Exception) {
             return null to Json.failure("NETWORK", "Could not download the torrent file.")
-        } finally {
-            conn?.disconnect()
         }
     }
 
