@@ -23,11 +23,9 @@ export function FilterPills({ value, counts, onChange }: FilterPillsProps) {
   // A fade on the right edge says there are more pills until the row is scrolled to its end.
   const [atEnd, setAtEnd] = useState(false);
   return (
-    <View>
+    <View accessibilityRole="radiogroup" accessibilityLabel="Filter transfers">
       <ScrollView
         horizontal
-        accessibilityRole="radiogroup"
-        accessibilityLabel="Filter"
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.row}
         style={styles.scroll}

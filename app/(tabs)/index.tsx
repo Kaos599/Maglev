@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Linking, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { AppState, BackHandler, Linking, StyleSheet, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { FlashList } from '@shopify/flash-list';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -55,7 +57,8 @@ import { haptic } from '../../constants/haptics';
 import { useEngineActions, useEngineState, useEngineTelemetry, type TransferTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
+import { useReduceMotion } from '../../components/motion/useReduceMotion';
+import { ThemeColors, motion, spacing, type } from '../../constants/theme';
 import { pickMainFile } from '../../utils/mainFile';
 import { openWithHelp } from '../../utils/openFile';
 import { takeNextShared } from '../../utils/shareQueue';
@@ -68,6 +71,9 @@ import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy
 import { dismissClip, isDismissedClip } from '../../utils/prefs/clipboard';
 import { isAddableLink } from '../../utils/addableLink';
 import { openBrowser } from '../../utils/browser/openBrowser';
+
+/** Ease-out cubic for the search bar reveal and hide. */
+const SEARCH_EASING = Easing.out(Easing.cubic);
 
 const Separator = () => <View style={{ height: CARD_GAP }} />;
 type ListItem = TransferItem<TransferTelemetry> | NotStartedItem;
@@ -154,6 +160,9 @@ export default function TransfersScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
+  const { fontScale, width } = useWindowDimensions();
+  const stackClearRow = fontScale >= 1.29 || (width < 360 && fontScale >= 1.15);
+  const reduceMotion = useReduceMotion();
   const router = useRouter();
   const { settings } = useSettings();
   const [searchPrefs] = useSearchPrefs();
@@ -220,6 +229,7 @@ export default function TransfersScreen() {
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
+  const sortRef = useRef<any>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<any>(null);
   const [stopOpen, setStopOpen] = useState(false);
@@ -242,6 +252,43 @@ export default function TransfersScreen() {
   // The card buttons run the same handlers as the download page. "Paste new link" opens the page.
   const onDownloadAction = useCallback((d: DownloadSnapshot, action: DownloadAction) => downloadActions.run(d, action), [downloadActions]);
   const selectionMode = selectedIds.size > 0;
+  const showSearch = searchOpen && !selectionMode;
+  const [searchMounted, setSearchMounted] = useState(showSearch);
+  const searchMountedRef = useRef(showSearch);
+  const searchProgress = useSharedValue(showSearch ? 1 : 0);
+  const finishSearchHide = useCallback(() => {
+    searchMountedRef.current = false;
+    setSearchMounted(false);
+  }, []);
+  useEffect(() => {
+    cancelAnimation(searchProgress);
+    if (showSearch) {
+      searchMountedRef.current = true;
+      setSearchMounted(true);
+      if (reduceMotion) {
+        searchProgress.value = 1;
+      } else {
+        searchProgress.value = withTiming(1, { duration: motion.duration.base, easing: SEARCH_EASING });
+      }
+      return;
+    }
+    if (!searchMountedRef.current) {
+      searchProgress.value = 0;
+      return;
+    }
+    if (reduceMotion || selectionMode) {
+      searchProgress.value = 0;
+      finishSearchHide();
+      return;
+    }
+    searchProgress.value = withTiming(0, { duration: motion.duration.exit, easing: SEARCH_EASING }, (finished) => {
+      if (finished) scheduleOnRN(finishSearchHide);
+    });
+  }, [showSearch, reduceMotion, selectionMode, searchProgress, finishSearchHide]);
+  const searchAnimStyle = useAnimatedStyle(() => ({
+    opacity: searchProgress.value,
+    transform: [{ translateY: (1 - searchProgress.value) * -spacing.sm }],
+  }));
   const finished = useMemo(() => finishedTransfers(all, plainDownloads, debridRows), [all, plainDownloads, debridRows]);
   const finishedCount = finished.torrents.length + finished.downloads.length + finished.debrid.length;
 
@@ -865,7 +912,7 @@ export default function TransfersScreen() {
         }
         actions={
           <>
-            <IconButton icon="sort" accessibilityLabel="Sort transfers" onPress={() => setSortOpen(true)} />
+            <IconButton icon="sort" accessibilityLabel="Sort transfers" pressableRef={sortRef} onPress={() => setSortOpen(true)} />
             <IconButton
               icon="search"
               accessibilityLabel={searchOpen ? 'Close filter' : 'Filter transfers by name'}
@@ -878,8 +925,13 @@ export default function TransfersScreen() {
         }
       />
 
-      {searchOpen && !selectionMode ? (
-        <View style={styles.searchWrap}>
+      {searchMounted ? (
+        <Animated.View
+          style={[styles.searchWrap, searchAnimStyle]}
+          pointerEvents={showSearch ? 'auto' : 'none'}
+          accessibilityElementsHidden={!showSearch}
+          importantForAccessibility={showSearch ? 'auto' : 'no-hide-descendants'}
+        >
           <TextField
             leadingIcon="search"
             clearable
@@ -893,7 +945,7 @@ export default function TransfersScreen() {
             returnKeyType="search"
             accessibilityLabel="Filter transfers by name"
           />
-        </View>
+        </Animated.View>
       ) : null}
 
       <MessageBar shown={bar.shown} items={bar.items} lead={bar.lead} rail={bar.rail} arrival={arrival} onDismiss={bar.dismiss} onDismissArrival={dismissArrival} />
@@ -916,9 +968,9 @@ export default function TransfersScreen() {
         <ProgressMotionContext.Provider value={progressMotion}>
           <FilterPills value={filter} counts={counts} onChange={setFilter} />
           {filter === 'done' && finishedCount > 0 && !selectionMode ? (
-            <View style={styles.clearRow}>
+            <View style={[styles.clearRow, stackClearRow && styles.clearRowStacked]}>
               <Text style={styles.clearCount}>{transfersMenuCopy.finishedCount(finishedCount)}</Text>
-              <Button label="Clear finished" icon="trash" variant="secondary" onPress={() => setClearOpen(true)} />
+              <Button label="Clear finished" icon="trash" variant="secondary" fullWidth={stackClearRow} onPress={() => setClearOpen(true)} />
             </View>
           ) : null}
           {visible.length === 0 && shownDownloads.length === 0 && shownDebrid.length === 0 && workRows.length === 0 ? (
@@ -1031,6 +1083,7 @@ export default function TransfersScreen() {
         sort={sort}
         onChange={changeSort}
         onClose={() => setSortOpen(false)}
+        returnFocusRef={sortRef}
         finishedCount={finishedCount}
         onClearFinished={() => {
           setSortOpen(false);
@@ -1059,6 +1112,7 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: c.bg },
     clearRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+    clearRowStacked: { flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start', gap: spacing.sm },
     clearCount: { ...type.body, flexShrink: 1, fontSize: type.size.md, color: c.textMuted },
     searchWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
     noMatch: { flex: 1, justifyContent: 'center' },
