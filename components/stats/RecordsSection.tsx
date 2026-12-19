@@ -148,7 +148,7 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     fireRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     big: { ...type.heading, fontSize: type.size.xl, color: c.text, fontVariant: ['tabular-nums'] },
-    strip: { flexDirection: 'row', gap: 2 },
+    strip: { flexDirection: 'row', gap: 2 }, // design-exception: 2 px gap between pixel streak squares
     sq: { flex: 1, aspectRatio: 1 },
     boardBtn: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 56, paddingHorizontal: spacing.lg },
     board: { borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg, paddingHorizontal: spacing.md, paddingBottom: spacing.md },

@@ -52,5 +52,5 @@ const makeStyles = (c: ThemeColors) =>
     },
     body: { flex: 1, minHeight: touch.min, justifyContent: 'center' },
     name: { ...type.mono, fontSize: type.size.md, color: c.text },
-    line: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: 2 },
+    line: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: spacing.xs },
   });

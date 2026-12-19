@@ -160,7 +160,7 @@ const makeStyles = (c: ThemeColors) =>
     body: { flex: 1 },
     name: { ...type.mono, fontSize: type.size.md, color: c.text },
     nameOff: { color: c.textMuted },
-    line: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: 2 },
+    line: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: spacing.xs },
     leadDone: { color: c.success },
     missing: { color: c.danger },
     bar: { paddingHorizontal: spacing.sm, paddingBottom: spacing.sm },

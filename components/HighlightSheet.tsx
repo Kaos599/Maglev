@@ -221,7 +221,7 @@ const makeStyles = (c: ThemeColors) =>
     points: { marginTop: spacing.sm, gap: spacing.xs },
     point: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
     // The same small accent square as the release notes page, centred on the first line of text.
-    bullet: { width: 6, height: 6, marginTop: 6, backgroundColor: c.accent },
+    bullet: { width: 6, height: 6, marginTop: 6, backgroundColor: c.accent }, // design-exception: 6 px square bullet centred on the first line of text
     pointText: { ...type.body, flex: 1, fontSize: type.size.md, color: c.text },
     footer: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.sm },
   });

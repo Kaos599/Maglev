@@ -131,19 +131,19 @@ export function NotificationPreview({ kind, bigOwn = false }: { kind: Notificati
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    stack: { gap: spacing.xs + 2 },
+    stack: { gap: spacing.sm },
     frame: { overflow: 'hidden' },
     layer: { position: 'absolute', top: 0, left: 0, right: 0 },
-    shade: { gap: spacing.xs + 2, padding: spacing.sm, borderRadius: radius.md, backgroundColor: c.bg, borderWidth: 1, borderColor: c.border },
-    notice: { gap: 2, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
-    head: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs + 2 },
+    shade: { gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, backgroundColor: c.bg, borderWidth: 1, borderColor: c.border },
+    notice: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    head: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     app: { ...type.body, fontSize: type.size.sm, color: c.textFaint },
     title: { ...type.bodyStrong, fontSize: type.size.sm, color: c.text },
     text: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     track: { height: 4, marginTop: spacing.xs, backgroundColor: c.border, borderRadius: radius.pill, overflow: 'hidden' },
     fill: { height: 4, backgroundColor: c.download },
-    tight: { gap: 1, paddingVertical: spacing.xs + 2 },
-    actionsTight: { marginTop: 2 },
+    tight: { gap: 1, paddingVertical: spacing.xs }, // design-exception: 1 px gap inside compact notification preview
+    actionsTight: { marginTop: spacing.xs },
     actions: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.xs },
     action: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText },
   });

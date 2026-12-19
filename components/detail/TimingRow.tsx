@@ -148,7 +148,7 @@ const makeStyles = (c: ThemeColors) =>
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 56, paddingVertical: spacing.md, paddingHorizontal: spacing.md },
     cellBox: { flex: 1, minWidth: 0 },
     chev: { width: 20 },
-    k: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginBottom: 2 },
+    k: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginBottom: spacing.xs },
     v: { ...type.monoBold, fontSize: type.size.md, color: c.text },
     trow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: c.border },
     first: { borderTopWidth: 0 },
@@ -157,11 +157,11 @@ const makeStyles = (c: ThemeColors) =>
     strip: { paddingVertical: spacing.md, gap: spacing.md, borderTopWidth: 1, borderTopColor: c.border },
     hd: { flexDirection: 'row', justifyContent: 'space-between' },
     hv: { ...type.mono, fontSize: type.size.md, color: c.text },
-    lane: { height: 10, flexDirection: 'row', gap: 2 },
-    seg: { height: 10, borderRadius: 2 },
+    lane: { height: 10, flexDirection: 'row', gap: 2 }, // design-exception: 2 px gap between timing bar segments
+    seg: { height: 10, borderRadius: 2 }, // design-exception: 10 px timing segment corner radius
     keys: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.lg, rowGap: spacing.sm },
     key: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    sw: { width: 8, height: 8, borderRadius: 2 },
+    sw: { width: 8, height: 8, borderRadius: 2 }, // design-exception: 8 px legend swatch corner radius
     kt: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     kv: { ...type.mono, fontSize: type.size.sm, color: c.text },
   });

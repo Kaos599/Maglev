@@ -883,7 +883,7 @@ const makeStyles = (c: ThemeColors) =>
     rowsFolding: { position: 'absolute', top: '100%', left: 0, right: 0 },
     item: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: c.border },
     title: { ...type.bodyStrong, fontSize: type.size.md, fontVariant: ['tabular-nums'] },
-    body: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2, fontVariant: ['tabular-nums'] },
+    body: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs, fontVariant: ['tabular-nums'] },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
     track: { position: 'absolute', left: 0, right: 0, bottom: 0, height: RAIL, backgroundColor: c.surfaceRaised }, // design-exception: the rail is a 2 dp line
     fill: { height: RAIL }, // design-exception: the rail is a 2 dp line

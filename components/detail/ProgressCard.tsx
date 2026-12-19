@@ -64,7 +64,7 @@ const makeStyles = (c: ThemeColors) =>
       gap: spacing.md,
     },
     summaryTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.md },
-    badge: { flexShrink: 1, alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.sm, borderWidth: 1 },
+    badge: { flexShrink: 1, alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1 },
     badgeText: { ...type.bodyStrong, fontSize: type.size.sm },
     percent: { flexShrink: 0, ...type.monoBold, fontSize: type.size.xxl, color: c.text },
   });

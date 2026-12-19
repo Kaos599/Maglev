@@ -135,7 +135,7 @@ const makeStyles = (c: ThemeColors) =>
     main: { flex: 1 },
     name: { ...type.mono, fontSize: type.size.md, color: c.text },
     nameSkipped: { color: c.textMuted },
-    meta: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: 2 },
+    meta: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: spacing.xs },
     metaDone: { color: c.success },
     metaPaused: { color: c.paused },
     chipFirst: {
@@ -147,7 +147,7 @@ const makeStyles = (c: ThemeColors) =>
       backgroundColor: c.firstBg,
       borderRadius: radius.sm,
       paddingHorizontal: spacing.sm,
-      paddingVertical: 2,
+      paddingVertical: spacing.xs,
     },
     chipFirstText: { ...type.mono, fontSize: type.size.xs, color: c.firstFg },
     kebab: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },

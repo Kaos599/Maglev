@@ -64,7 +64,7 @@ const makeStyles = (c: ThemeColors) =>
     },
     nameStrip: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: c.border },
     cells: { flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
-    cell: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', gap: 2, borderRadius: radius.md },
+    cell: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', gap: spacing.xs, borderRadius: radius.md },
     cellPressed: { backgroundColor: c.surfaceRaised },
     cellDisabled: { opacity: 0.4 },
     label: { ...type.bodyStrong, fontSize: type.size.sm },

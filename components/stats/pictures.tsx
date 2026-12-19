@@ -242,7 +242,7 @@ function Wagon({ wagon, selected, onPress, ink, label }: { wagon: CargoWagon; se
     >
       <View
         onLayout={(e) => setW(e.nativeEvent.layout.width)}
-        style={[{ height: WAGON_H }, selected ? { borderWidth: 2, borderColor: ink.text, margin: -2 } : null]}
+        style={[{ height: WAGON_H }, selected ? { borderWidth: 2, borderColor: ink.text, margin: -2 } : null]} // design-exception: 2 px negative margin offsets selection border on pixel wagon
       >
         {w > 0 ? (
           <Svg width={w} height={WAGON_H} viewBox={`0 0 ${Math.round(w)} ${WAGON_H}`} {...crisp}>
@@ -300,7 +300,7 @@ export function CargoTrain({ wagons, selected, onSelect, label, ink: given }: Ca
           <Wagon key={`${w.kind}${i}`} wagon={w} selected={selected === i} onPress={onSelect ? () => onSelect(i) : undefined} ink={ink} label={`${w.label} ${w.pct}%`} />
         ))}
       </View>
-      <View style={{ width: Math.round(locoH * MARK_RATIO), height: 30, marginLeft: 3, justifyContent: 'flex-start', paddingTop: 8 }}>
+      <View style={{ width: Math.round(locoH * MARK_RATIO), height: 30, marginLeft: 3, justifyContent: 'flex-start', paddingTop: spacing.sm }}> {/* design-exception: 3 px coupling gap between locomotive and wagons */}
         <MaglevMark height={locoH} />
       </View>
     </View>
@@ -309,7 +309,7 @@ export function CargoTrain({ wagons, selected, onSelect, label, ink: given }: Ca
 
 const cargoStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-end', marginTop: spacing.sm, marginBottom: spacing.xs },
-  wagons: { flex: 1, flexDirection: 'row', gap: 3, height: 30, minWidth: 0 },
+  wagons: { flex: 1, flexDirection: 'row', gap: 3, height: 30, minWidth: 0 }, // design-exception: 3 px coupling gap between pixel wagons
 });
 
 export interface RouteStop {
@@ -462,7 +462,7 @@ export function MilestoneTickets({ tickets, label, ink: given }: { tickets: read
   const { colors } = useTheme();
   const ink = useMemo(() => given ?? statsInk(colors), [given, colors]);
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="list" accessibilityLabel={label} contentContainerStyle={{ gap: spacing.sm, paddingVertical: spacing.xs, paddingHorizontal: 2 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="list" accessibilityLabel={label} contentContainerStyle={{ gap: spacing.sm, paddingVertical: spacing.xs, paddingHorizontal: spacing.xs }}>
       {tickets.map(({ key, ...t }) => (
         <TicketStub key={key} {...t} ink={ink} />
       ))}
@@ -475,16 +475,16 @@ const makeStyles = (c: ThemeColors) =>
     route: { marginTop: spacing.sm, position: 'relative' },
     rail: { position: 'absolute', left: 10, top: 22, bottom: 22, width: 2 },
     stopRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
-    stop: { width: 12, height: 12, marginLeft: 5, borderWidth: 2 },
+    stop: { width: 12, height: 12, marginLeft: 5, borderWidth: 2 }, // design-exception: centres 12 px stop square on the 2 px route rail at left: 10
     mid: { flex: 1, minWidth: 0 },
     name: { color: c.text, fontSize: type.size.md, ...type.mono },
     note: { color: c.textMuted, fontSize: type.size.xs, ...type.body },
     bar: { height: 6, borderRadius: radius.sm / 2, marginTop: spacing.xs, overflow: 'hidden' },
     value: { minWidth: 64, textAlign: 'right', color: c.text, fontSize: type.size.md, ...type.mono },
-    flap: { flexDirection: 'row', gap: 1 },
-    flapCell: { minWidth: 9, textAlign: 'center', paddingVertical: 1, borderRadius: 1, fontSize: type.size.md, ...type.mono },
-    stub: { width: 118, minHeight: 84, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, gap: 2, justifyContent: 'flex-start' },
-    notch: { position: 'absolute', top: '50%', width: 8, height: 8, marginTop: -4, borderWidth: 1 },
+    flap: { flexDirection: 'row', gap: 1 }, // design-exception: 1 px split-flap digit gap
+    flapCell: { minWidth: 9, textAlign: 'center', paddingVertical: 1, borderRadius: 1, fontSize: type.size.md, ...type.mono }, // design-exception: split-flap cell micro-geometry
+    stub: { width: 118, minHeight: 84, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, gap: spacing.xs, justifyContent: 'flex-start' },
+    notch: { position: 'absolute', top: '50%', width: 8, height: 8, marginTop: -spacing.xs, borderWidth: 1 },
     stubTitle: { color: c.text, fontSize: type.size.lg, ...type.monoBold },
     stubSub: { color: c.textMuted, fontSize: type.size.xs, ...type.body },
     stateTag: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: spacing.xs, marginTop: 'auto', borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: spacing.xs, minHeight: 20 },

@@ -186,11 +186,11 @@ const makeBarStyles = (c: ThemeColors) =>
       borderWidth: 1,
       borderColor: c.border,
       backgroundColor: c.surfaceRaised,
-      borderRadius: 2,
+      borderRadius: 2, // design-exception: 2 px pixel-grid storage bar geometry
       overflow: 'hidden',
     },
     fill: { position: 'absolute', left: 0, top: 0, bottom: 0 },
-    pole: { position: 'absolute', top: -6, bottom: -4, width: 2, marginLeft: -1, backgroundColor: c.text },
+    pole: { position: 'absolute', top: -6, bottom: -4, width: 2, marginLeft: -1, backgroundColor: c.text }, // design-exception: 2 px pixel-grid flag pole centred on fill edge
     pennant: { position: 'absolute', left: 2, top: 0, width: 6, height: 6, backgroundColor: c.text },
     labels: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
     label: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },

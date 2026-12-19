@@ -56,5 +56,5 @@ const makeStyles = (c: ThemeColors) =>
     row: { flexDirection: 'row', alignItems: 'center', minHeight: 64, gap: spacing.xs },
     text: { flex: 1, paddingVertical: spacing.sm },
     title: { ...type.body, fontSize: type.size.lg, color: c.text },
-    subtitle: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
+    subtitle: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },
   });

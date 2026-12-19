@@ -83,9 +83,9 @@ const makeStyles = (c: ThemeColors) =>
     headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
     title: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    grid: { gap: 2, padding: spacing.xs, backgroundColor: c.bg, borderRadius: radius.md },
-    row: { flexDirection: 'row', gap: 2 },
-    cell: { flex: 1, aspectRatio: 1, borderRadius: 1 },
+    grid: { gap: 2, padding: spacing.xs, backgroundColor: c.bg, borderRadius: radius.md }, // design-exception: 2 px gap between pixel-matrix cells
+    row: { flexDirection: 'row', gap: 2 }, // design-exception: 2 px gap between pixel-matrix cells
+    cell: { flex: 1, aspectRatio: 1, borderRadius: 1 }, // design-exception: 1 px corner radius on tiny piece-matrix cells
     legend: {
       flexDirection: 'row',
       flexWrap: 'wrap',
@@ -96,6 +96,6 @@ const makeStyles = (c: ThemeColors) =>
       borderTopColor: c.border,
     },
     legendItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    swatch: { width: 10, height: 10, borderRadius: 2, borderWidth: 1, borderColor: c.border },
+    swatch: { width: 10, height: 10, borderRadius: 2, borderWidth: 1, borderColor: c.border }, // design-exception: 10 px legend swatch corner radius
     legendText: { ...type.mono, fontSize: type.size.xs, color: c.textMuted },
   });

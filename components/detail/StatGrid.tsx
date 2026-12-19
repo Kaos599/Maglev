@@ -66,7 +66,7 @@ const makeStyles = (c: ThemeColors) =>
       paddingHorizontal: spacing.md,
     },
     cellHalf: { flexBasis: '47%' },
-    label: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginBottom: 2 },
+    label: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginBottom: spacing.xs },
     value: { ...type.monoBold, fontSize: type.size.md, color: c.text },
-    note: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginTop: 2 },
+    note: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginTop: spacing.xs },
   });

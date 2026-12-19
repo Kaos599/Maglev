@@ -100,8 +100,8 @@ const makeStyles = (c: ThemeColors) =>
     name: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text, flexShrink: 1 },
     note: { ...type.body, fontSize: type.size.sm, lineHeight: 16 },
     badge: {
-      paddingHorizontal: spacing.sm - 2,
-      paddingVertical: 1,
+      paddingHorizontal: spacing.xs,
+      paddingVertical: 1, // design-exception: 1 px vertical inset for compact inline status badge
       borderRadius: radius.sm - 2,
       borderWidth: 1,
       borderColor: c.warning,

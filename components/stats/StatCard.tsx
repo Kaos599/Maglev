@@ -148,6 +148,6 @@ export const makeStyles = (c: ThemeColors) =>
     box: { alignItems: 'flex-end', justifyContent: 'flex-end' },
     big: { ...type.monoBold, fontSize: type.size.xxl, lineHeight: 28, minHeight: 28 },
     unit: { ...type.bodyStrong, fontSize: type.size.sm },
-    subRow: { minHeight: 16, marginTop: -4, justifyContent: 'center' },
+    subRow: { minHeight: 16, marginTop: -spacing.xs, justifyContent: 'center' },
     sub: { ...type.body, fontSize: type.size.sm, lineHeight: 16, color: c.textMuted },
   });

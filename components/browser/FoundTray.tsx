@@ -419,7 +419,7 @@ const makeStyles = (c: ThemeColors) =>
     thumbImage: { width: 40, height: 40 },
     main: { flex: 1, minWidth: touch.min },
     name: { ...type.mono, fontSize: type.size.md, color: c.text },
-    meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
-    tag: { ...type.mono, fontSize: type.size.sm, color: c.accent, marginTop: 2 },
-    warning: { ...type.body, fontSize: type.size.sm, lineHeight: 17, color: c.warning, marginTop: 2 },
+    meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },
+    tag: { ...type.mono, fontSize: type.size.sm, color: c.accent, marginTop: spacing.xs },
+    warning: { ...type.body, fontSize: type.size.sm, lineHeight: 17, color: c.warning, marginTop: spacing.xs },
   });

@@ -161,10 +161,10 @@ const makeStyles = (c: ThemeColors) =>
     },
     cardColumn: { marginBottom: spacing.md },
     cardRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, paddingRight: spacing.sm, minHeight: 56 },
-    moreButton: { minHeight: touch.min, paddingLeft: 28 + spacing.md, paddingRight: spacing.md, justifyContent: 'center', alignSelf: 'flex-start' },
+    moreButton: { minHeight: touch.min, paddingLeft: 28 + spacing.md, paddingRight: spacing.md, justifyContent: 'center', alignSelf: 'flex-start' }, // design-exception: aligns under the 28 dp icon plus spacing.md gap
     icon: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
     ring: { position: 'absolute', width: 28, height: 28, borderRadius: radius.lg, borderWidth: 1, borderStyle: 'dotted' },
-    text: { flex: 1, gap: 2 },
+    text: { flex: 1, gap: spacing.xs },
     label: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     line: { ...type.body, fontSize: type.size.md, color: c.text },
     // The button's hit area is at least 44 dp; tapping the row does the same.

@@ -121,5 +121,5 @@ const makeStyles = (c: ThemeColors) =>
     main: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.sm },
     text: { flex: 1, justifyContent: 'center' },
     host: { ...type.mono, fontSize: type.size.sm, color: c.text },
-    sub: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginTop: 2 },
+    sub: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginTop: spacing.xs },
   });

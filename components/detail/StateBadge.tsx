@@ -39,7 +39,7 @@ const makeStyles = (_c: ThemeColors) =>
       flexShrink: 1,
       alignSelf: 'flex-start',
       paddingHorizontal: spacing.sm,
-      paddingVertical: 2,
+      paddingVertical: spacing.xs,
       borderRadius: radius.sm,
       borderWidth: 1,
     },

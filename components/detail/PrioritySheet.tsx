@@ -98,7 +98,7 @@ const makeStyles = (c: ThemeColors) =>
       backgroundColor: c.firstBg,
       borderRadius: radius.sm,
       paddingHorizontal: spacing.sm,
-      paddingVertical: 2,
+      paddingVertical: spacing.xs,
     },
     chipText: { ...type.mono, fontSize: type.size.xs, color: c.firstFg },
   });

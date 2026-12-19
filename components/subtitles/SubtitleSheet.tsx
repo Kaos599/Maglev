@@ -687,7 +687,7 @@ const makeStyles = (c: ThemeColors) =>
     row: { minHeight: 56, justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface },
     rowOn: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
     release: { ...type.mono, fontSize: type.size.md, color: c.text },
-    meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
+    meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },
     nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
     nameText: { flex: 1, justifyContent: 'center' },
     searchText: { ...type.mono, fontSize: type.size.md, color: c.text },

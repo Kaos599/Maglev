@@ -335,7 +335,7 @@ const makeStyles = (c: ThemeColors) =>
     },
     rowMain: { flex: 1, minHeight: ROW_HEIGHT, justifyContent: 'center', paddingVertical: spacing.sm },
     title: { ...type.mono, fontSize: type.size.md, color: c.text },
-    host: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
+    host: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },
     remove: {
       flexDirection: 'row',
       alignItems: 'center',

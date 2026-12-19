@@ -98,7 +98,7 @@ const makeStyles = (c: ThemeColors) =>
     previewRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     previewLabel: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     kindSwitch: { width: 188 },
-    cards: { flexDirection: 'row', gap: spacing.sm + 2, alignItems: 'stretch' },
+    cards: { flexDirection: 'row', gap: spacing.sm, alignItems: 'stretch' },
     cardOuter: { flex: 1, minWidth: 0 },
     card: { borderRadius: radius.lg, padding: spacing.sm, borderWidth: 1, backgroundColor: c.surface, gap: spacing.sm },
     titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 24 },

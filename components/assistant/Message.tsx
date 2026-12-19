@@ -68,7 +68,7 @@ export const Message = memo(function Message({ item, onTerm, onOpenSettings, onR
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    bubble: { maxWidth: '92%', paddingHorizontal: spacing.md, paddingVertical: spacing.sm + 2, borderRadius: radius.md, borderWidth: 1 },
+    bubble: { maxWidth: '92%', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.md, borderWidth: 1 },
     user: { alignSelf: 'flex-end', borderColor: c.accent, backgroundColor: 'transparent' },
     assistant: { alignSelf: 'flex-start', borderColor: c.border, backgroundColor: c.surface },
     text: { ...type.body, fontSize: type.size.lg, lineHeight: 21, color: c.text },

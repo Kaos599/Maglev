@@ -66,8 +66,8 @@ const makeStyles = (c: ThemeColors) =>
     },
     text: { flex: 1 },
     name: { ...type.body, fontSize: type.size.lg, color: c.text },
-    line: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
-    meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: 4 },
+    line: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },
+    meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },
     danger: { color: c.danger },
     download: { color: c.download },
   });

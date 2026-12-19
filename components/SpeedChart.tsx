@@ -95,17 +95,17 @@ const makeStyles = (c: ThemeColors) =>
       height: CHART_HEIGHT + spacing.sm,
       flexDirection: 'row',
       alignItems: 'flex-end',
-      gap: 2,
+      gap: 2, // design-exception: 2 px gap between chart columns
       backgroundColor: c.bg,
       borderRadius: radius.md,
       padding: spacing.xs,
     },
     empty: { ...type.body, fontSize: type.size.sm, color: c.textMuted, alignSelf: 'center', marginLeft: spacing.sm },
-    col: { flex: 1, height: '100%', flexDirection: 'row', alignItems: 'flex-end', gap: 1 },
-    barDown: { flex: 1, backgroundColor: c.download, borderRadius: 1 },
-    barUp: { flex: 1, backgroundColor: c.upload, borderRadius: 1 },
+    col: { flex: 1, height: '100%', flexDirection: 'row', alignItems: 'flex-end', gap: 1 }, // design-exception: 1 px gap between paired download/upload bars
+    barDown: { flex: 1, backgroundColor: c.download, borderRadius: 1 }, // design-exception: 1 px cap radius on narrow chart bar
+    barUp: { flex: 1, backgroundColor: c.upload, borderRadius: 1 }, // design-exception: 1 px cap radius on narrow chart bar
     legend: { flexDirection: 'row', gap: spacing.lg, marginTop: spacing.md },
     legendItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    swatch: { width: 10, height: 10, borderRadius: 2 },
+    swatch: { width: 10, height: 10, borderRadius: 2 }, // design-exception: 10 px legend swatch corner radius
     legendText: { ...type.mono, fontSize: type.size.xs },
   });

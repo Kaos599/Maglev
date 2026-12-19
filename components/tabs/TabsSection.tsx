@@ -253,6 +253,6 @@ const makeStyles = (c: ThemeColors) =>
     grip: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     text: { flex: 1 },
     title: { ...type.body, fontSize: type.size.lg, color: c.text },
-    subtitle: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
+    subtitle: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },
     caption: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, gap: spacing.xs },
   });

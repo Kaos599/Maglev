@@ -56,7 +56,7 @@ const makeStyles = (c: ThemeColors) =>
     body: { flex: 1 },
     name: { ...type.mono, fontSize: type.size.md, color: c.text },
     skipped: { color: c.textMuted },
-    meta: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: 2 },
+    meta: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: spacing.xs },
     bar: { marginTop: spacing.sm },
     listItem: {
       backgroundColor: c.surface,

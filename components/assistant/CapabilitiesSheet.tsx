@@ -83,7 +83,7 @@ const makeStyles = (c: ThemeColors) =>
     label: { ...type.bodyStrong, fontSize: type.size.base, color: c.text },
     gap: { marginTop: spacing.sm },
     row: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
-    icon: { width: 20, minHeight: 20, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+    icon: { width: 20, minHeight: 20, alignItems: 'center', justifyContent: 'center', marginTop: 1 }, // design-exception: 1 px optical alignment with first line of text
     copy: { ...type.body, fontSize: type.size.base, lineHeight: 20, color: c.text, flex: 1 },
     note: { marginTop: spacing.sm },
     techLabel: { ...type.bodyStrong, fontSize: type.size.base, color: c.textMuted },

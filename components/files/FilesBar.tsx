@@ -154,12 +154,12 @@ const makeStyles = (c: ThemeColors) =>
     // No fill, border or radius: the bar sits on the screen. Its left inset is a folder card's border plus padding (the box sits over the row boxes below), so the
     // title lines up with the file names below (the box takes the place of a row's checkbox, the spacer that of its glyph). The right inset matches, and the
     // children (room bar, tools) sit inside the same insets.
-    bar: { paddingHorizontal: 1 + spacing.xs, gap: spacing.xs },
+    bar: { paddingHorizontal: 1 + spacing.xs, gap: spacing.xs }, // design-exception: matches folder card 1 px border + spacing.xs padding
     head: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 56 },
-    body: { flex: 1, justifyContent: 'center', gap: 2 },
-    wordsRow: { gap: 2, paddingBottom: spacing.xs },
+    body: { flex: 1, justifyContent: 'center', gap: spacing.xs },
+    wordsRow: { gap: spacing.xs, paddingBottom: spacing.xs },
     // Folder rows and Add torrent rows put a 20 dp icon between the box and the name.
-    bodyAfterBox: { paddingLeft: 20 },
+    bodyAfterBox: { paddingLeft: spacing.xl },
     title: { ...type.mono, fontSize: type.size.md, color: c.text },
     sub: { ...type.body, fontSize: type.size.sm },
     field: { flex: 1, justifyContent: 'center' },

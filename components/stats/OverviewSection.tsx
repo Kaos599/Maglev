@@ -188,7 +188,7 @@ const makeStyles = (c: ThemeColors) =>
     cap: { ...type.body, fontSize: type.size.md, color: c.text, marginTop: spacing.xs },
     vs: { ...type.body, fontSize: type.size.md, color: c.textMuted, fontVariant: ['tabular-nums'] },
     readRow: { flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: 2, minHeight: 64 }, // design-exception: 2 px optical inset for the readout dividers, 64 px row is chart geometry
-    readout: { flex: 1, paddingVertical: spacing.md, paddingHorizontal: spacing.xs, alignItems: 'center', gap: 2 },
+    readout: { flex: 1, paddingVertical: spacing.md, paddingHorizontal: spacing.xs, alignItems: 'center', gap: spacing.xs },
     flip: { transform: [{ scaleX: -1 }] },
     r1: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, textAlign: 'center' },
     r2: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },

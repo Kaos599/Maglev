@@ -77,5 +77,5 @@ const makeStyles = (c: ThemeColors) =>
     dotBox: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     text: { flex: 1, paddingVertical: spacing.sm },
     name: { ...type.bodyStrong, fontSize: type.size.base, color: c.text },
-    count: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
+    count: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },
   });

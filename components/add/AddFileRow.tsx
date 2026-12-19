@@ -99,8 +99,8 @@ const makeStyles = (c: ThemeColors) =>
     body: { flex: 1 },
     name: { ...type.mono, fontSize: type.size.md, color: c.text },
     off: { color: c.textMuted },
-    size: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: 2 },
-    hint: { ...type.body, fontSize: type.size.xs, color: c.accentText, marginTop: 2 },
+    size: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: spacing.xs },
+    hint: { ...type.body, fontSize: type.size.xs, color: c.accentText, marginTop: spacing.xs },
     chip: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -110,7 +110,7 @@ const makeStyles = (c: ThemeColors) =>
       backgroundColor: c.firstBg,
       borderRadius: radius.sm,
       paddingHorizontal: spacing.sm,
-      paddingVertical: 2,
+      paddingVertical: spacing.xs,
     },
     chipText: { ...type.mono, fontSize: type.size.xs, color: c.firstFg },
   });

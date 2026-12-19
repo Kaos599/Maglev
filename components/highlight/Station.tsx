@@ -54,7 +54,7 @@ export function Station({ version, clock, cq }: { version: string; clock: Shared
   const step = PixelRatio.roundToNearestPixel(Math.max(2, BADGE.step * cq));
   const verStep = PixelRatio.roundToNearestPixel(Math.max(1, BADGE.verStep * cq));
   const parts = badgeParts(version);
-  const pad = (p: readonly number[]) => ({ paddingTop: p[0] * cq, paddingRight: p[1] * cq, paddingBottom: p[2] * cq, paddingLeft: p[3] * cq });
+  const pad = (p: readonly number[]) => ({ paddingTop: p[0] * cq, paddingRight: p[1] * cq, paddingBottom: p[2] * cq, paddingLeft: p[3] * cq }); // design-exception: scaled highlight station canvas layout in cq units
 
   return (
     <View style={s.station} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

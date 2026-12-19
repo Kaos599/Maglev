@@ -154,7 +154,7 @@ const makeStyles = (c: ThemeColors) =>
     pressed: { backgroundColor: c.surfaceRaised, borderColor: c.borderStrong },
     dim: { opacity: 0.6 },
     adding: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
-    badge: { alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
+    badge: { alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
     badgeText: { ...type.body, fontSize: type.size.xs, color: c.textMuted },
     main: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: touch.min },
     tile: {

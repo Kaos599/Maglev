@@ -19,6 +19,6 @@ export function SiteStatusLine({ label, warning }: { label: string; warning: boo
 
 const makeStyles = (_c: ThemeColors) =>
   StyleSheet.create({
-    row: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: 2 },
+    row: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.xs },
     text: { ...type.body, fontSize: type.size.sm },
   });

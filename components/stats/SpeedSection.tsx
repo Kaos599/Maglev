@@ -129,7 +129,7 @@ export function SpeedSection({ cards }: SectionProps) {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
-    topL: { flex: 1, gap: 2 },
+    topL: { flex: 1, gap: spacing.xs },
     big: { ...type.heading, fontSize: type.size.xl, color: c.text, fontVariant: ['tabular-nums'] },
     sub: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     boostBar: { flexDirection: 'row', height: 10, borderRadius: radius.sm, overflow: 'hidden', backgroundColor: c.surfaceRaised },

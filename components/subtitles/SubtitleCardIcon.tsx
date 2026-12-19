@@ -82,6 +82,6 @@ const makeStyles = (c: ThemeColors) =>
     cell: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
     ring: { position: 'absolute', width: 28, height: 28, borderRadius: radius.lg, borderWidth: 1, borderStyle: 'dotted' },
     // A card-coloured patch under the badge keeps it readable over the glyph.
-    badge: { position: 'absolute', top: -2, right: -2, padding: 1, backgroundColor: c.surface },
+    badge: { position: 'absolute', top: -2, right: -2, padding: 1, backgroundColor: c.surface }, // design-exception: 1 px halo patch around corner badge over glyph
     row: { flexDirection: 'row' },
   });
