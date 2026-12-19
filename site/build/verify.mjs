@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Checks the built site (index.html, compare/index.html, privacy/index.html, sponsor/index.html, brand/index.html, 404.html). Exits 1 on any problem.
 //   node site/build/verify.mjs                 static checks only (no browser)
+//   node site/build/verify.mjs --resize-check  also checks header and skip link at 100% and 200% text scale
 //   node site/build/verify.mjs --shots <dir> [--prefix v4]   also renders index and 404 at 390x844 and 1440x900 with
-//                                              Playwright, checks layout, and writes screenshots to <dir>
+//                                              Playwright, checks layout and text resize, and writes screenshots to <dir>
 // Playwright is found the way store/render.js finds it (node_modules, then the npx cache, or
 // PLAYWRIGHT_CORE). Nothing is added to package.json.
 import fs from 'node:fs';
@@ -234,12 +235,101 @@ function serve() {
   });
 }
 
+async function headerResizeChecks(browser, base) {
+  const pages = [['index', base], ['compare', `${base}/compare`], ['sponsor', `${base}/sponsor`]];
+  const widths = [820, 1024, 1280];
+  const scales = [
+    { label: '100%', standard: 16, fixed: 13 },
+    { label: '200%', standard: 32, fixed: 26 },
+  ];
+  for (const [name, url] of pages) {
+    for (const width of widths) {
+      for (const scale of scales) {
+        const ctx = await browser.newContext({ viewport: { width, height: 800 } });
+        const p = await ctx.newPage();
+        const cdp = await ctx.newCDPSession(p);
+        await cdp.send('Page.setFontSizes', { fontSizes: { standard: scale.standard, fixed: scale.fixed } });
+        const tag = `${name}-${width}-${scale.label}`;
+        await p.goto(url, { waitUntil: 'networkidle' });
+        await p.evaluate(() => document.fonts.ready);
+
+        const res = await p.evaluate(() => {
+          const overlaps = (a, b) => !(a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5);
+          const rectOf = (el) => {
+            const r = el.getBoundingClientRect();
+            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+          };
+          const winW = window.innerWidth;
+          const brandEl = document.querySelector('.top-in .brand');
+          const dlEl = document.querySelector('.top-in .btn.dl');
+          const skipEl = document.querySelector('.skip');
+          const menuEl = document.querySelector('.top-in details.menu');
+          const brandRect = brandEl ? rectOf(brandEl) : null;
+          const dlRect = dlEl ? rectOf(dlEl) : null;
+          const skipUnfocused = skipEl ? rectOf(skipEl) : null;
+
+          const items = [...document.querySelectorAll('.top-in > *')]
+            .filter((el) => {
+              const s = getComputedStyle(el);
+              const r = el.getBoundingClientRect();
+              return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+            })
+            .map((el) => ({ cls: el.className || el.tagName.toLowerCase(), rect: rectOf(el) }));
+
+          const brandOverlaps = [];
+          if (brandRect) {
+            for (const item of items) {
+              if (item.cls === brandEl.className) continue;
+              if (overlaps(brandRect, item.rect)) brandOverlaps.push(item.cls);
+            }
+          }
+
+          let skipFocused = null;
+          if (skipEl) {
+            skipEl.focus();
+            skipFocused = rectOf(skipEl);
+            skipEl.blur();
+          }
+
+          let menuNavRect = null;
+          if (menuEl && getComputedStyle(menuEl).display !== 'none') {
+            menuEl.open = true;
+            const nav = menuEl.querySelector('nav');
+            if (nav) menuNavRect = rectOf(nav);
+            menuEl.open = false;
+          }
+
+          return { winW, brandOverlaps, dlRect, skipUnfocused, skipFocused, menuNavRect };
+        });
+
+        if (res.brandOverlaps.length) fail(`${tag}: .brand overlaps ${res.brandOverlaps.join(', ')}`);
+        if (!res.dlRect || res.dlRect.left < 0 || res.dlRect.right > res.winW + 0.5) {
+          fail(`${tag}: .btn.dl clipped horizontally (${JSON.stringify(res.dlRect)} in ${res.winW}px)`);
+        }
+        if (!res.skipUnfocused || res.skipUnfocused.bottom > 0.5) {
+          fail(`${tag}: unfocused .skip visible (bottom=${res.skipUnfocused?.bottom})`);
+        }
+        if (!res.skipFocused || res.skipFocused.top < 0 || res.skipFocused.right > res.winW + 0.5) {
+          fail(`${tag}: focused .skip out of viewport (${JSON.stringify(res.skipFocused)})`);
+        }
+        if (res.menuNavRect && (res.menuNavRect.left < 0 || res.menuNavRect.right > res.winW + 0.5)) {
+          fail(`${tag}: open .menu nav overflows viewport (${JSON.stringify(res.menuNavRect)} in ${res.winW}px)`);
+        }
+        console.log(`resize: ${tag} checked`);
+        await ctx.close();
+      }
+    }
+  }
+}
+
 async function browserChecks(outDir) {
   fs.mkdirSync(outDir, { recursive: true });
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch();
   const srv = await serve();
   const base = `http://localhost:${srv.address().port}${BASE_PATH}`;
+
+  await headerResizeChecks(browser, base);
 
   const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ['404', `${base}/no/such/page`]];
   for (const [name, url] of targets) {
@@ -285,7 +375,20 @@ async function browserChecks(outDir) {
 
 staticChecks();
 const i = process.argv.indexOf('--shots');
-if (i > 0) await browserChecks(path.resolve(process.argv[i + 1] || path.join(os.tmpdir(), 'maglev-site-shots')));
+if (i > 0) {
+  await browserChecks(path.resolve(process.argv[i + 1] || path.join(os.tmpdir(), 'maglev-site-shots')));
+} else if (process.argv.includes('--resize-check')) {
+  const { chromium } = loadPlaywright();
+  const browser = await chromium.launch();
+  const srv = await serve();
+  const base = `http://localhost:${srv.address().port}${BASE_PATH}`;
+  try {
+    await headerResizeChecks(browser, base);
+  } finally {
+    srv.close();
+    await browser.close();
+  }
+}
 if (problems.length) {
   console.error(`\n${problems.length} problem(s):\n- ${problems.join('\n- ')}`);
   process.exit(1);
