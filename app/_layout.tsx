@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { Linking, View } from 'react-native';
 import { Stack, SplashScreen, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -7,23 +7,28 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SettingsProvider, useSettings } from '../context/SettingsContext';
 import { ThemeProvider, useTheme } from '../context/ThemeContext';
 import { EngineProvider, useEngineStatus } from '../context/EngineContext';
-import { useVideoSiteRefresh } from '../components/transfers/useVideoSiteRefresh';
 import NavigationBarSync from '../components/NavigationBarSync';
 import NavigationBarBackdrop from '../components/NavigationBarBackdrop';
 import { NoticeHost } from '../components/ui/NoticeHost';
-import { StarPrompt } from '../components/StarPrompt';
-import { HighlightSheet } from '../components/HighlightSheet';
-import { ShareHandoff } from '../components/ShareHandoff';
+import { AfterFirstPaint, lazyHost } from '../components/AfterFirstPaint';
 import { syncScheduleToNative } from '../utils/prefs/schedule';
 import { syncFeedAutomationToNative } from '../utils/prefs/feedAutomation';
-import { initHistory } from '../utils/history';
 import { endPrivateSiteChoices, privateSession } from '../utils/browser/privateSession';
-import { startUpdates } from '../utils/update';
-import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
+import { afterFirstFrame } from '../utils/afterFirstFrame';
+import { dropPendingShare } from '../utils/shareHandoff';
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
 import { watchRollup } from '../utils/stats';
+import { useVideoSiteRefresh } from '../components/transfers/useVideoSiteRefresh';
+import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
 import { UiTraceHost } from '../components/debug/UiTraceHost';
 import { DebugActionHost } from '../components/debug/DebugActionHost';
+
+// Hosts the first screen does not need. Their code loads after the first frame (see AfterFirstPaint), so the
+// star, highlight and share code is not evaluated on the way to the first paint. (The subtitle and video-site
+// runners stay eager: the first screen imports the same modules for its cards, so deferring them saves nothing.)
+const StarPrompt = lazyHost(() => import('../components/StarPrompt'), 'StarPrompt');
+const HighlightSheet = lazyHost(() => import('../components/HighlightSheet'), 'HighlightSheet');
+const ShareHandoff = lazyHost(() => import('../components/ShareHandoff'), 'ShareHandoff');
 
 // Record uncaught JS errors on this phone, then let React Native handle them as before.
 installGlobalHandler();
@@ -102,13 +107,28 @@ function AppNavigation() {
     if (resolved) SplashScreen.hideAsync().catch(() => {});
   }, [resolved]);
 
-  // H4 cold start: open history, then wipe or prune. Never blocks render; the History screen waits on it itself.
+  // H4 cold start: open history, then wipe or prune. Never blocks render; the History screen waits on it itself
+  // (initHistory is idempotent), so it can wait for the first frame and load its code then.
+  useEffect(
+    () =>
+      afterFirstFrame(() => {
+        const { initHistory } = require('../utils/history') as typeof import('../utils/history');
+        initHistory().catch(() => {});
+      }),
+    [],
+  );
   useEffect(() => {
-    initHistory().catch(() => {});
     // A private session that was killed leaves its host list behind: wipe those cookies now.
     void privateSession.wipe();
     // Site choices from that session go back as they were too.
     endPrivateSiteChoices();
+  }, []);
+
+  // A link that reaches the app while it runs is newer than one waiting in the share store: drop that one. Kept here,
+  // not in the lazily loaded ShareHandoff, so it listens from the first frame.
+  useEffect(() => {
+    const sub = Linking.addEventListener('url', dropPendingShare);
+    return () => sub.remove();
   }, []);
 
   // Stats rollup: once when the app comes back and the local month has changed since the last one.
@@ -125,7 +145,16 @@ function AppNavigation() {
   // In-app updates: the daily check when the app becomes active, and the download and install triggers.
   useEffect(() => {
     if (!engineReady) return;
-    return startUpdates();
+    let stop: (() => void) | undefined;
+    // Loaded here, after the frame, so the updater's code is not evaluated on the way to the first paint.
+    const cancel = afterFirstFrame(() => {
+      const { startUpdates } = require('../utils/update') as typeof import('../utils/update');
+      stop = startUpdates();
+    });
+    return () => {
+      cancel();
+      stop?.();
+    };
   }, [engineReady]);
 
   // Native splash stays up (see preventAutoHideAsync); render the background only, no navigator, until resolved.
@@ -141,7 +170,6 @@ function AppNavigation() {
       <NavigationBarSync />
       <UiTraceHost />
       <DebugActionHost />
-      {main ? <VideoSiteRefresher /> : null}
       <Stack screenOptions={screenOptions}>
         <Stack.Protected guard={unavailable}>
           <Stack.Screen name="engine-error" options={{ gestureEnabled: false, animation: 'none' }} />
@@ -242,12 +270,17 @@ function AppNavigation() {
         </Stack.Protected>
       </Stack>
       <NavigationBarBackdrop />
-      {main ? <SubtitleRequestRunner /> : null}
       {main ? <NoticeHost /> : null}
-      {main ? <StarPrompt /> : null}
-      {main ? <HighlightSheet /> : null}
-      {/* After HighlightSheet: its effect must be listening before a waiting link is taken. */}
-      {main ? <ShareHandoff /> : null}
+      {main ? <VideoSiteRefresher /> : null}
+      {main ? <SubtitleRequestRunner /> : null}
+      {main ? (
+        <AfterFirstPaint>
+          <StarPrompt />
+          <HighlightSheet />
+          {/* After HighlightSheet: its effect must be listening before a waiting link is taken. */}
+          <ShareHandoff />
+        </AfterFirstPaint>
+      ) : null}
     </>
   );
 }
