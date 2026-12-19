@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { FlatList, Linking, Share, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Linking, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
@@ -133,6 +133,8 @@ interface Notice {
 
 export default function TorrentDetailScreen() {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const stackInfo = fontScale >= 1.29;
   const { settings } = useSettings();
   // Compact or Detailed, from Settings > Appearance > Download page look.
   const compact = settings.appearance.telemetryDensity === 'COMPACT';
@@ -1291,10 +1293,10 @@ export default function TorrentDetailScreen() {
           <InfoRow
             label="Speed"
             valueNode={
-              <Text style={styles.speedValue} numberOfLines={1}>
-                <Text style={{ color: colors.download }}>{`↓ ${formatSpeed(snap.downBps)}`}</Text>
+              <Text style={[styles.speedValue, stackInfo && styles.valueLeft]}>
+                <Text style={{ color: colors.download }}>{`↓\u00A0${formatSpeed(snap.downBps)}`}</Text>
                 {' · '}
-                <Text style={{ color: colors.upload }}>{`↑ ${formatSpeed(snap.upBps)}`}</Text>
+                <Text style={{ color: colors.upload }}>{`↑\u00A0${formatSpeed(snap.upBps)}`}</Text>
               </Text>
             }
             expanded={speedOpen}
@@ -1754,6 +1756,7 @@ const makeStyles = (c: ThemeColors) =>
     noticeDock: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
     nameRow: { paddingTop: spacing.xs, marginBottom: spacing.md },
     speedValue: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, textAlign: 'right' },
+    valueLeft: { textAlign: 'left' },
     speedChart: { marginBottom: spacing.xs },
     hidden: { display: 'none' },
     errorActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
