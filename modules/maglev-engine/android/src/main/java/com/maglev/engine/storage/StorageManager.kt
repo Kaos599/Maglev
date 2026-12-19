@@ -44,6 +44,129 @@ object StorageManager {
 
     fun sessionDir(context: Context): File = File(context.filesDir, "session").also { it.mkdirs() }
 
+    /** Top-level Android system and app-private roots that a user/backup folder may never target. */
+    private val BLOCKED_TOP_DIRS = setOf(
+        "data",
+        "data_mirror",
+        "proc",
+        "sys",
+        "system",
+        "vendor",
+        "dev",
+        "etc",
+        "root",
+        "apex",
+        "product",
+        "odm",
+    )
+
+    private val PRIMARY_EMULATED_ROOT = Regex("^/storage/emulated/[0-9]+(/|$)")
+
+    /**
+     * Pure syntax check for explicit folder paths: rejects relative paths, URIs (`file://`, `content://`),
+     * null/control bytes, `.` or `..` traversal segments, and blocked system/app-private prefixes.
+     */
+    fun hasValidFolderSyntax(path: String): Boolean {
+        if (!path.startsWith("/")) return false
+        for (ch in path) {
+            if (ch < ' ' || ch == '\u007f') return false
+        }
+        val segments = path.split('/')
+        if (segments.any { it == "." || it == ".." }) return false
+        val first = segments.firstOrNull { it.isNotEmpty() }?.lowercase() ?: return false
+        return first !in BLOCKED_TOP_DIRS
+    }
+
+    private fun isSameOrInside(root: File, candidate: File): Boolean {
+        val r = try { root.canonicalPath } catch (_: Exception) { return false }
+        val c = try { candidate.canonicalPath } catch (_: Exception) { return false }
+        return c == r || c.startsWith(r + File.separator)
+    }
+
+    private fun isUnderAllowedExternalRoot(context: Context, canonical: File): Boolean {
+        try {
+            @Suppress("DEPRECATION")
+            val primary = Environment.getExternalStorageDirectory()
+            if (primary != null && isSameOrInside(primary, canonical)) return true
+        } catch (_: Exception) {
+            // continue checking other roots
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val sm = context.getSystemService(Context.STORAGE_SERVICE) as? android.os.storage.StorageManager
+                val volumes = sm?.storageVolumes ?: emptyList()
+                for (vol in volumes) {
+                    val dir = vol.directory ?: continue
+                    if (isSameOrInside(dir, canonical)) return true
+                }
+            } catch (_: Exception) {
+                // continue checking other roots
+            }
+        }
+        try {
+            for (extDir in context.getExternalFilesDirs(null)) {
+                if (extDir == null) continue
+                if (isSameOrInside(extDir, canonical)) return true
+                val extCanon = try { extDir.canonicalPath } catch (_: Exception) { continue }
+                val marker = "/Android/data/"
+                val idx = extCanon.indexOf(marker)
+                if (idx > 0 && isSameOrInside(File(extCanon.substring(0, idx)), canonical)) return true
+            }
+        } catch (_: Exception) {
+            // continue checking standard storage patterns
+        }
+        val canonPath = canonical.path
+        if (PRIMARY_EMULATED_ROOT.containsMatchIn(canonPath)) return true
+        if (canonPath.startsWith("/storage/")) {
+            val vol = canonPath.removePrefix("/storage/").substringBefore('/')
+            if (vol.isNotEmpty() && vol != "emulated" && vol != "self") return true
+        }
+        return false
+    }
+
+    /**
+     * True when an explicit/untrusted folder path resolves (after canonicalizing symlinks) inside an allowed
+     * user-accessible external storage root and strictly outside Maglev's internal private directories and staging dir.
+     */
+    fun isAllowedUserFolder(context: Context, path: String): Boolean {
+        if (!hasValidFolderSyntax(path)) return false
+        val canonical = try {
+            File(path).canonicalFile
+        } catch (_: Exception) {
+            return false
+        }
+        if (!hasValidFolderSyntax(canonical.path)) return false
+
+        val forbidden = ArrayList<File>(8)
+        context.filesDir?.let {
+            forbidden.add(it)
+            it.parentFile?.let { parent -> forbidden.add(parent) }
+        }
+        context.noBackupFilesDir?.let { forbidden.add(it) }
+        context.cacheDir?.let { forbidden.add(it) }
+        context.codeCacheDir?.let { forbidden.add(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            context.dataDir?.let { forbidden.add(it) }
+        }
+        context.applicationInfo?.dataDir?.takeIf { it.isNotEmpty() }?.let { forbidden.add(File(it)) }
+        val stagingBase = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        if (stagingBase != null) forbidden.add(File(stagingBase, "Staging"))
+
+        if (forbidden.any { isSameOrInside(it, canonical) }) return false
+        return isUnderAllowedExternalRoot(context, canonical)
+    }
+
+    /** True when [path] is an existing directory that passes [isAllowedUserFolder]. */
+    fun isUsableExternalFolder(context: Context, path: String): Boolean {
+        if (!isAllowedUserFolder(context, path)) return false
+        return try {
+            val dir = File(path).canonicalFile
+            dir.exists() && dir.isDirectory
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Public `Download/Maglev`, only when it exists or can be created, and a write probe passes. */
     fun resolveDefaultDownloadDir(context: Context): Pair<File, Boolean> {
         val canTryPublic = Build.VERSION.SDK_INT > Build.VERSION_CODES.P ||

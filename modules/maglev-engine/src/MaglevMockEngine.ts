@@ -1925,6 +1925,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return this.pickDownloadFolder();
   }
 
+  public async folderExists(path: string): Promise<boolean> {
+    return typeof path === 'string' && path.startsWith('/storage/') && !path.split('/').some((s) => s === '.' || s === '..');
+  }
+
   /** Mock: a plausible mid-range phone. Marked `mock: true`. Dev and web only. */
   public async getPlaybackSupport(): Promise<PlaybackSupport> {
     return {

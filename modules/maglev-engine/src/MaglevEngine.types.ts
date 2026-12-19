@@ -1478,6 +1478,8 @@ export interface MaglevEngineApi {
    * the picker at that folder (Pick a folder starts at the torrent's own folder); the person can still choose another one.
    */
   pickFolder(initialPath?: string | null): Promise<PickFolderResult>;
+  /** True only when `path` is an existing directory under an allowed user-accessible external storage root. */
+  folderExists(path: string): Promise<boolean>;
   getStorageStatus(): Promise<StorageStatus>;
   openFile(id: string, fileIndex: number): Promise<EngineResult>;
   shareFile(id: string, fileIndex: number): Promise<EngineResult>;

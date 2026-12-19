@@ -11,6 +11,7 @@ import com.maglev.engine.share.ShareKind
 import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.share.QuickShareAdd
 import com.maglev.engine.share.QuickSharePrefs
+import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.util.Json
 import com.maglev.engine.videosites.signin.SignInException
 import com.maglev.engine.videosites.signin.SignInGrants
@@ -161,7 +162,7 @@ object PlaylistQueue {
         // The Audio settings at the moment the queue starts, so changing them later doesn't change a running queue. An
         // `audio` object in the spec wins; a value missing from it or not known takes the current setting.
         if (quality == "audio") q.put("audio", audioSnapshot(c, spec))
-        (spec["folder"] as? String)?.takeIf { it.isNotBlank() }?.let { q.put("folder", it) }
+        (spec["folder"] as? String)?.trim()?.takeIf { it.isNotEmpty() && StorageManager.isAllowedUserFolder(c, it) }?.let { q.put("folder", it) }
         // The playlist's or album's own folder, kept with the queue so every entry (and a Try again) saves into it. The
         // engine cleans the name again where it makes the folder.
         (spec["subfolder"] as? String)?.trim()?.take(200)?.takeIf { it.isNotEmpty() }?.let { q.put("subfolder", it) }
@@ -238,7 +239,7 @@ object PlaylistQueue {
             .put("createdAt", System.currentTimeMillis())
             .put("entries", arr)
         if (quality == "audio") q.put("audio", audioSnapshot(c, spec))
-        (spec["folder"] as? String)?.takeIf { it.isNotBlank() }?.let { q.put("folder", it) }
+        (spec["folder"] as? String)?.trim()?.takeIf { it.isNotEmpty() && StorageManager.isAllowedUserFolder(c, it) }?.let { q.put("folder", it) }
         try {
             synchronized(VideoWork.lock) { VideoWork.save(c, q) }
         } catch (t: Throwable) {
@@ -839,7 +840,8 @@ object PlaylistQueue {
     private fun batchExtra(q: JSONObject, qid: String, eid: String): Map<String, Any?> =
         if (!q.optBoolean("batch")) emptyMap() else linkedMapOf("origin" to BatchRules.mark(qid, eid))
 
-    private fun folderOf(q: JSONObject): String? = q.optString("folder").ifEmpty { null }
+    private fun folderOf(q: JSONObject): String? =
+        q.optString("folder").trim().takeIf { it.isNotEmpty() && StorageManager.hasValidFolderSyntax(it) }
 
     /**
      * The track number and size a song's tags get from its place in the list it was picked from, added after the read's own
@@ -1305,7 +1307,7 @@ object PlaylistQueue {
         synchronized(VideoWork.lock) {
             val fresh = VideoWork.load(c, qid) ?: return
             if (fresh.optString("state") != "running") return
-            val folder = q.optString("folder").ifEmpty { null }
+            val folder = folderOf(q)
             val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder, fresh.optBoolean("noSite", false)) + playlistExtra(q, e) + holdOf(fresh))
             val x = entries(fresh).first { it.optString("id") == eid }
             when {

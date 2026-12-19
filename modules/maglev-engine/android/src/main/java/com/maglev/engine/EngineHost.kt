@@ -1892,9 +1892,18 @@ object EngineHost {
         val (src, failure) = localizeSource(source)
         if (failure != null) return failure
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
-        val explicitFolder = (opts["output_folder"] as? String)?.trim()?.isNotEmpty() == true
-        if (!explicitFolder && c != null) {
+        val rawFolder = (opts["output_folder"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val validFolder = rawFolder?.takeIf {
+            if (c != null) StorageManager.isAllowedUserFolder(c, it) else StorageManager.hasValidFolderSyntax(it)
+        }
+        val explicitFolder = validFolder != null
+        if (explicitFolder) {
+            opts["output_folder"] = validFolder
+        } else if (c != null) {
+            if (rawFolder != null) Log.w(TAG, "rejected unsafe output_folder, falling back to default")
             opts["output_folder"] = StorageManager.activeTarget(c).path
+        } else if (rawFolder != null) {
+            return Json.failure("INVALID_ARGUMENT", "That folder can't be used.")
         }
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
@@ -3148,12 +3157,20 @@ object EngineHost {
     fun addDownload(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
-        val rawFolder = opts["folder"] as? String
-        val explicitFolder = rawFolder != null && rawFolder.trim().isNotEmpty()
-        if (opts["folder"] == null && c != null) {
-            opts["folder"] = StorageManager.activeTarget(c).path
-        } else if (rawFolder != null && rawFolder.trim().isEmpty() && c != null) {
-            opts["folder"] = StorageManager.activeTarget(c).path
+        val rawFolder = (opts["folder"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val validFolder = rawFolder?.takeIf {
+            if (c != null) StorageManager.isAllowedUserFolder(c, it) else StorageManager.hasValidFolderSyntax(it)
+        }
+        val explicitFolder = validFolder != null
+        if (opts["folder"] == null || !explicitFolder) {
+            if (c != null) {
+                if (rawFolder != null) Log.w(TAG, "rejected unsafe folder, falling back to default")
+                opts["folder"] = StorageManager.activeTarget(c).path
+            } else if (rawFolder != null) {
+                return Json.failure("INVALID_ARGUMENT", "That folder can't be used.")
+            }
+        } else {
+            opts["folder"] = validFolder
         }
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()

@@ -73,6 +73,8 @@ export interface BackupTorrent {
   name: string;
   /** Absolute path the files were saved to on the phone that made the backup, or null. */
   folder: string | null;
+  /** Runtime parse note when a saved folder failed storage-boundary validation and reverted to default. Never exported. */
+  folderRejected?: boolean;
   /** Included file indices, or null when every file is included. */
   onlyFiles: number[] | null;
   paused: boolean;
@@ -96,6 +98,8 @@ export interface BackupDownload {
   video?: BackupVideo;
   name: string;
   folder: string | null;
+  /** Runtime parse note when a saved folder failed storage-boundary validation and reverted to default. Never exported. */
+  folderRejected?: boolean;
   paused: boolean;
   state: string;
   addedAt: number;
@@ -120,6 +124,36 @@ export interface Backup {
 
 export function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Top-level Android system and app-private roots that a restored backup folder may never target. */
+const BLOCKED_TOP_DIRS = new Set([
+  'data',
+  'data_mirror',
+  'proc',
+  'sys',
+  'system',
+  'vendor',
+  'dev',
+  'etc',
+  'root',
+  'apex',
+  'product',
+  'odm',
+]);
+
+/**
+ * Pure path check for backup folders: rejects relative paths, `file://` or other URIs, null/control bytes,
+ * `.` or `..` traversal segments, and Android system / app-private prefixes.
+ */
+export function isSafeBackupFolder(v: unknown): v is string {
+  if (typeof v !== 'string') return false;
+  if (!v.startsWith('/') || /[\x00-\x1f\x7f]/.test(v)) return false;
+  const segments = v.split('/');
+  if (segments.some((s) => s === '.' || s === '..')) return false;
+  const first = segments.find((s) => s.length > 0)?.toLowerCase();
+  if (!first || BLOCKED_TOP_DIRS.has(first)) return false;
+  return true;
 }
 
 // ---- Secrets -------------------------------------------------------------------------------

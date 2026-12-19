@@ -33,7 +33,7 @@ import { buildStatsSection } from '../stats/backup';
 import { backupFileName, buildBackup, serializeBackup } from './export';
 import { parseBackup, type ParseResult } from './migrate';
 import { restoreBackup, restoreVideoQuality, type RestoreResult } from './import';
-import { PREF_KEYS, isPlainObject, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
+import { PREF_KEYS, isPlainObject, isSafeBackupFolder, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
 
 const LAST_BACKUP_KEY = 'maglev.backup.lastAt.v1';
 
@@ -224,9 +224,10 @@ export function applyPref(key: PrefKey, value: unknown): void {
   }
 }
 
-function folderExists(path: string): boolean {
+async function folderExists(path: string): Promise<boolean> {
+  if (!isSafeBackupFolder(path)) return false;
   try {
-    return new Directory(path.startsWith('file://') ? path : `file://${path}`).exists;
+    return await maglevEngine.folderExists(path);
   } catch {
     return false;
   }

@@ -12,6 +12,7 @@ import {
   PREF_KEY_LIST,
   buildMagnet,
   isPlainObject,
+  isSafeBackupFolder,
   scrubSecrets,
   stripDeviceBound,
   type Backup,
@@ -36,8 +37,9 @@ const fail = (reason: 'not_backup' | 'too_new'): ParseResult => ({
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
 
-function folderOf(v: unknown): string | null {
-  return typeof v === 'string' && v.trim() ? v : null;
+function folderOf(v: unknown): { folder: string | null; rejected: boolean } {
+  if (typeof v !== 'string' || !v.trim()) return { folder: null, rejected: false };
+  return isSafeBackupFolder(v) ? { folder: v, rejected: false } : { folder: null, rejected: true };
 }
 
 function indicesOf(v: unknown): number[] | null {
@@ -65,11 +67,13 @@ function normalizeTorrent(raw: unknown): BackupTorrent | null {
       }
     }
   }
+  const f = folderOf(raw.folder);
   return {
     magnet: buildMagnet(hash, name, trackers),
     infoHash: hash,
     name,
-    folder: folderOf(raw.folder),
+    folder: f.folder,
+    ...(f.rejected ? { folderRejected: true } : {}),
     onlyFiles: indicesOf(raw.onlyFiles),
     paused: raw.paused === true,
     state: str(raw.state),
@@ -99,11 +103,13 @@ function normalizeDownload(raw: unknown): BackupDownload | null {
   const url = str(raw.url).trim();
   if (!WEB.test(url)) return null;
   const video = normalizeVideo(raw.video);
+  const f = folderOf(raw.folder);
   return {
     url,
     ...(video ? { video } : {}),
     name: str(raw.name),
-    folder: folderOf(raw.folder),
+    folder: f.folder,
+    ...(f.rejected ? { folderRejected: true } : {}),
     paused: raw.paused === true,
     state: str(raw.state),
     addedAt: num(raw.addedAt),

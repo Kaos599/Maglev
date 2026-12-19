@@ -12,6 +12,7 @@ import {
 } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import {
   PART_PREFS,
+  isSafeBackupFolder,
   mergeDeviceBound,
   scrubUrl,
   type Backup,
@@ -89,8 +90,14 @@ export interface Plan<T> {
   defaultFolder: number;
 }
 
-async function resolveFolder(folder: string | null, exists: ImportDeps['folderExists']): Promise<{ folder: string | null; fellBack: boolean }> {
+async function resolveFolder(
+  folder: string | null,
+  exists: ImportDeps['folderExists'],
+  rejected = false,
+): Promise<{ folder: string | null; fellBack: boolean }> {
+  if (rejected) return { folder: null, fellBack: true };
   if (!folder) return { folder: null, fellBack: false };
+  if (!isSafeBackupFolder(folder)) return { folder: null, fellBack: true };
   let ok = false;
   try {
     ok = await exists(folder);
@@ -111,7 +118,7 @@ async function planTorrents(
       plan.duplicates++;
       continue;
     }
-    const r = await resolveFolder(entry.folder, folderExists);
+    const r = await resolveFolder(entry.folder, folderExists, entry.folderRejected === true);
     if (r.fellBack) plan.defaultFolder++;
     plan.toAdd.push({ entry, folder: r.folder, usesDefaultFolder: r.folder === null });
   }
@@ -145,7 +152,7 @@ async function planDownloads(
         continue;
       }
       fileVideos.add(choice);
-      const r = await resolveFolder(entry.folder, folderExists);
+      const r = await resolveFolder(entry.folder, folderExists, entry.folderRejected === true);
       if (r.fellBack) plan.defaultFolder++;
       plan.videos.push({ entry, folder: r.folder });
       continue;
@@ -156,7 +163,7 @@ async function planDownloads(
       continue;
     }
     have.add(key);
-    const r = await resolveFolder(entry.folder, folderExists);
+    const r = await resolveFolder(entry.folder, folderExists, entry.folderRejected === true);
     if (r.fellBack) plan.defaultFolder++;
     plan.toAdd.push({ entry, folder: r.folder });
   }

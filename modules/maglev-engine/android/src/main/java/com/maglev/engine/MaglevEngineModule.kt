@@ -624,6 +624,17 @@ class MaglevEngineModule : Module() {
         AsyncFunction("pickFolder") { initialPath: String?, promise: Promise ->
             startFolderPicker(promise, saveAsDefault = false, initialPath = initialPath)
         }
+        AsyncFunction("folderExists") { path: String, promise: Promise ->
+            EngineHost.ioScope.launch {
+                val c = context
+                val ok = try {
+                    c != null && StorageManager.isUsableExternalFolder(c, path)
+                } catch (_: Throwable) {
+                    false
+                }
+                promise.resolve(ok)
+            }
+        }
         AsyncFunction("getStorageStatus") { promise: Promise ->
             engine(promise) { EngineHost.storageStatus() }
         }

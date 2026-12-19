@@ -356,6 +356,133 @@ async function main() {
   check('every NEVER_BACK_UP entry still exists in the code (no stale entries)', Object.keys(F.NEVER_BACK_UP).every((k) => found.has(k)), Object.keys(F.NEVER_BACK_UP).filter((k) => !found.has(k)).join(', '));
   check('no secret-named key is ever backed up', [...covered].every((k) => !/(apikey|token|secret|password)/i.test(k)));
 
+  // ---- Storage boundary validation (reject app-private, traversal, and non-user paths) --------
+  for (const bad of [
+    '/data/user/0/com.maglev/files/session',
+    '/data/user/0/com.maglev/no_backup/youtubedl-android/yt-dlp',
+    '/data/data/com.maglev/files',
+    '//data/user/0/com.maglev/files',
+    '/DATA/user/0/com.maglev/files',
+    '/data_mirror/data_ce/null/0/com.maglev/files',
+    '/proc/self/fd',
+    '/sys/class',
+    '/system/bin',
+    '/vendor/lib',
+    '/storage/emulated/0/Download/Maglev/../../../../data/user/0/com.maglev/files',
+    '/storage/emulated/0/./Download',
+    '/storage/emulated/0/Download/..',
+    'file:///data/user/0/com.maglev/files',
+    'relative/path',
+    '/storage/emulated/0/Download\0evil',
+    '/',
+  ]) {
+    check(`isSafeBackupFolder rejects "${bad.replace(/\0/g, '\\0')}"`, !F.isSafeBackupFolder(bad));
+  }
+  for (const good of [
+    '/storage/emulated/0/Download/Maglev',
+    '/storage/emulated/0/Download/Maglev/',
+    '/storage/1234-ABCD/Movies',
+    '/sdcard/Downloads/My.Folder',
+    '/storage/emulated/0/Download/.hidden/a..b',
+  ]) {
+    check(`isSafeBackupFolder allows "${good}"`, F.isSafeBackupFolder(good));
+  }
+
+  // Crafted backup targeting app-private and traversal paths across torrents, downloads and video queues
+  const crafted = M.parseBackup(JSON.stringify({
+    format: 'maglev-backup', v: 2, app: '1.5.0', created: 1700000000000,
+    settings: null, prefs: {},
+    torrents: [
+      { infoHash: H1, magnet: `magnet:?xt=urn:btih:${H1}`, name: 'canary', folder: '/data/user/0/com.maglev/no_backup/youtubedl-android/yt-dlp', onlyFiles: null, paused: true, state: 'paused', addedAt: 1700000000000 },
+      { infoHash: H2, magnet: `magnet:?xt=urn:btih:${H2}`, name: 'ok-sd', folder: '/storage/1234-ABCD/Torrents', onlyFiles: null, paused: true, state: 'paused', addedAt: 1700000000002 },
+    ],
+    downloads: [
+      { url: 'https://example.test/canary.txt', name: 'canary.txt', folder: '/data/user/0/com.maglev/files/session', paused: true, state: 'paused', addedAt: 1700000000000 },
+      { url: 'https://example.test/traversal.txt', name: 'traversal.txt', folder: '/storage/emulated/0/Download/Maglev/../../../../data/user/0/com.maglev/files', paused: true, state: 'paused', addedAt: 1700000000001 },
+      { url: 'https://example.test/legacy-data.txt', name: 'legacy-data.txt', folder: '/data/data/com.maglev/files', paused: true, state: 'paused', addedAt: 1700000000002 },
+      { url: 'https://video.example/watch?v=unsafe1', name: 'unsafe-vid.mp4', folder: '/data/user/0/com.maglev/files/session', paused: true, state: 'paused', addedAt: 1700000000003, video: { page: 'https://video.example/watch?v=unsafe1', kind: 'video' } },
+    ],
+  }));
+  check('crafted backup parses with unsafe folders cleared to null',
+    crafted.ok &&
+    crafted.backup.torrents[0].folder === null &&
+    crafted.backup.torrents[1].folder === '/storage/1234-ABCD/Torrents' &&
+    crafted.backup.downloads.every((d) => d.folder === null));
+
+  const craftedCalls = [];
+  const craftedQueues = [];
+  const probedPaths = [];
+  const craftedEngine = {
+    ...engine,
+    addTorrent: async (src, o) => { craftedCalls.push(['addTorrent', src, o]); const h = parseMagnet(src).infoHash; return { ok: true, id: h, infoHash: h }; },
+    addDownload: async (url, o) => { craftedCalls.push(['addDownload', url, o]); return { ok: true, id: `dl-${craftedCalls.length}` }; },
+    videoQueueStart: async (q) => { craftedQueues.push(q); return { ok: true, id: `q-${craftedQueues.length}` }; },
+  };
+  const craftedRes = await I.restoreBackup(
+    crafted.backup,
+    new Set(['torrents', 'downloads']),
+    mk({
+      engine: craftedEngine,
+      folderExists: (p) => { probedPaths.push(p); return true; },
+      existingHashes: new Set(),
+      existingUrls: [],
+      existingPageUrls: [],
+    }),
+  );
+  const tCanary = craftedCalls.find((c) => c[0] === 'addTorrent' && c[1].includes(H1));
+  const tOkSd = craftedCalls.find((c) => c[0] === 'addTorrent' && c[1].includes(H2));
+  const dlCalls = craftedCalls.filter((c) => c[0] === 'addDownload');
+  check('crafted restore: unsafe torrent folder falls back to null', tCanary && tCanary[2].outputFolder === null);
+  check('crafted restore: legitimate SD card folder is preserved', tOkSd && tOkSd[2].outputFolder === '/storage/1234-ABCD/Torrents');
+  check('crafted restore: all 3 unsafe download folders fall back to null', dlCalls.length === 3 && dlCalls.every((c) => c[2].folder === null));
+  check('crafted restore: unsafe video queue folder falls back to default (omitted)', craftedQueues.length === 1 && craftedQueues[0].folder === undefined);
+  check('crafted restore: folderExists is never probed with unsafe paths', probedPaths.length === 1 && probedPaths[0] === '/storage/1234-ABCD/Torrents', probedPaths.join(', '));
+  check('crafted restore: all 5 unsafe folders counted in defaultFolderCount', craftedRes.defaultFolderCount === 5, String(craftedRes.defaultFolderCount));
+
+  // Direct restoreBackup call (bypassing parseBackup) still rejects unsafe folders in resolveFolder
+  const directCalls = [];
+  const directRes = await I.restoreBackup(
+    {
+      ...crafted.backup,
+      torrents: [{ infoHash: H3, magnet: `magnet:?xt=urn:btih:${H3}`, name: 'direct', folder: '/data/data/com.maglev/files', onlyFiles: null, paused: true, state: 'paused', addedAt: 1 }],
+      downloads: [{ url: 'https://example.test/direct.txt', name: 'direct.txt', folder: '/storage/emulated/0/Download/../../data/user/0/com.maglev/files', paused: true, state: 'paused', addedAt: 1 }],
+    },
+    new Set(['torrents', 'downloads']),
+    mk({
+      engine: {
+        ...engine,
+        addTorrent: async (src, o) => { directCalls.push(['addTorrent', o]); return { ok: true, id: H3, infoHash: H3 }; },
+        addDownload: async (url, o) => { directCalls.push(['addDownload', o]); return { ok: true, id: 'dl-direct' }; },
+      },
+      folderExists: () => true,
+      existingHashes: new Set(),
+      existingUrls: [],
+    }),
+  );
+  check('direct restoreBackup rejects unsafe folders even without parseBackup',
+    directRes.defaultFolderCount === 2 &&
+    directCalls.find((c) => c[0] === 'addTorrent')[1].outputFolder === null &&
+    directCalls.find((c) => c[0] === 'addDownload')[1].folder === null);
+
+  // Native defense-in-depth wiring checks
+  const storageKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/StorageManager.kt');
+  const engineHostKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
+  const playlistKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+  const backupIoTs = read('utils/backup/io.ts');
+  check('StorageManager enforces canonical external storage bounds and rejects internal dirs',
+    /fun isAllowedUserFolder\(/.test(storageKt) &&
+    /fun isUsableExternalFolder\(/.test(storageKt) &&
+    /canonicalFile/.test(storageKt) &&
+    /noBackupFilesDir/.test(storageKt) &&
+    /codeCacheDir/.test(storageKt) &&
+    /context\.dataDir/.test(storageKt));
+  check('EngineHost and PlaylistQueue enforce StorageManager.isAllowedUserFolder',
+    /StorageManager\.isAllowedUserFolder/.test(engineHostKt) &&
+    /StorageManager\.isAllowedUserFolder/.test(playlistKt));
+  check('utils/backup/io.ts delegates folderExists to maglevEngine.folderExists',
+    /maglevEngine\.folderExists\(path\)/.test(backupIoTs) &&
+    /isSafeBackupFolder\(path\)/.test(backupIoTs));
+
   // ---- Wiring -------------------------------------------------------------------------------
   const screen = read('app/settings/backup.tsx');
   check('screen reads copy from constants/copy.ts', /backupCopy/.test(screen));
