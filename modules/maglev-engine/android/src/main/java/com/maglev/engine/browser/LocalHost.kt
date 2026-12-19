@@ -1,11 +1,24 @@
 package com.maglev.engine.browser
 
+import java.net.InetAddress
+
 /**
  * "Is this host on the local network?" for main-frame navigation.
  * Mirrors `is_lan_host` / `is_local_ip` / `looks_like_lan_name` in native/maglev-core/src/http_dl/rules.rs.
  * Pure Kotlin. It never resolves names: a public name that points at a LAN address is not caught here.
  */
 object LocalHost {
+    /** True when a resolved [addr] is loopback, private, link-local, multicast, IPv6 ULA (fc00::/7), CGNAT (100.64.0.0/10), or otherwise local. */
+    fun isLocalAddress(addr: InetAddress): Boolean {
+        val b = addr.address
+        return addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress || addr.isMulticastAddress ||
+            // Unique-local IPv6 (fc00::/7) and shared carrier-grade IPv4 (100.64.0.0/10) are not covered by InetAddress helpers.
+            (b.size == 16 && (b[0].toInt() and 0xFE) == 0xFC) ||
+            (b.size == 4 && (b[0].toInt() and 0xFF) == 100 && (b[1].toInt() and 0xC0) == 64) ||
+            isLanHost(addr.hostAddress)
+    }
+
     /** True for a LAN IP literal or a LAN-looking name. [host] may be a bracketed IPv6 literal. */
     fun isLanHost(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
