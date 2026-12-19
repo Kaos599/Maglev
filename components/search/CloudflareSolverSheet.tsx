@@ -5,7 +5,7 @@ import type { WebViewMessageEvent } from 'react-native-webview';
 import { clearCookies, getCookies, useWebViewAvailable } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { noWebView } from '../../constants/copy';
 import { clearanceValue, hostOf, isCheckPageTitle, solveVerdict } from '../../utils/search/challenge';
 import { setClearance } from '../../utils/search/clearance';
@@ -138,10 +138,14 @@ export function CloudflareSolverSheet({
       footer={
         <View style={styles.foot}>
           {timedOut && hasWebView ? <Text style={styles.error}>Didn't finish. Try again or close.</Text> : null}
-          <View style={styles.actions}>
-            {timedOut && hasWebView ? <Button label="Try again" variant="secondary" onPress={() => setAttempt((n) => n + 1)} /> : null}
-            <Button label="Close" variant={!hasWebView ? 'primary' : timedOut ? 'ghost' : 'secondary'} onPress={onClose} />
-          </View>
+          {timedOut && hasWebView ? (
+            <ButtonPair>
+              <Button label="Try again" variant="secondary" onPress={() => setAttempt((n) => n + 1)} />
+              <Button label="Close" variant="ghost" onPress={onClose} />
+            </ButtonPair>
+          ) : (
+            <Button label="Close" variant={!hasWebView ? 'primary' : 'secondary'} onPress={onClose} />
+          )}
         </View>
       }
     >
@@ -176,5 +180,4 @@ const makeStyles = (c: ThemeColors) =>
     noWebView: { ...type.body, fontSize: type.size.md, color: c.textMuted, padding: spacing.lg },
     foot: { gap: spacing.sm },
     error: { ...type.body, fontSize: type.size.md, color: c.danger },
-    actions: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'flex-end' },
   });
