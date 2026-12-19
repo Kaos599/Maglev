@@ -633,6 +633,9 @@ export default function TransfersScreen() {
   }, [selectedIds, all, plainDownloads, debridRows]);
   // The bar floats over the list and grows with that name, so the list's end clears whatever height it has.
   const [bulkBarHeight, setBulkBarHeight] = useState(0);
+  useEffect(() => {
+    if (!selectionMode) setBulkBarHeight(0);
+  }, [selectionMode]);
   const listContentStyle = useMemo(
     () => (selectionMode && bulkBarHeight + spacing.lg > LIST_END ? [styles.listContent, { paddingBottom: bulkBarHeight + spacing.lg }] : styles.listContent),
     [selectionMode, bulkBarHeight, styles.listContent],
@@ -964,22 +967,7 @@ export default function TransfersScreen() {
         </ProgressMotionContext.Provider>
       )}
 
-      {selectionMode ? (
-        <BulkBar
-          disabled={false}
-          name={selectedName}
-          onHeight={setBulkBarHeight}
-          onPause={() => void bulk('Paused', pauseTorrent, pauseDownload, undefined, (r) => debrid.setPaused(r, true))}
-          onResume={() =>
-            // A torrent held by a file health tag needs Recheck, so Resume skips it.
-            void bulk('Resumed', resumeTorrent, resumeDownload, (id) => {
-              const t = all.find((x) => x.id === id);
-              return !!t && isHeldByFiles(t);
-            }, (r) => debrid.setPaused(r, false))
-          }
-          onDelete={() => setDeleteOpen(true)}
-        />
-      ) : (
+      {!selectionMode ? (
         <>
           <FloatingActionButton buttonRef={addFabRef} onPress={() => setAddMenuOpen(true)} />
           <AddMenuSheet
@@ -995,7 +983,22 @@ export default function TransfersScreen() {
             onBrowse={() => openBrowser(router)}
           />
         </>
-      )}
+      ) : null}
+      <BulkBar
+        visible={selectionMode}
+        disabled={false}
+        name={selectedName}
+        onHeight={setBulkBarHeight}
+        onPause={() => void bulk('Paused', pauseTorrent, pauseDownload, undefined, (r) => debrid.setPaused(r, true))}
+        onResume={() =>
+          // A torrent held by a file health tag needs Recheck, so Resume skips it.
+          void bulk('Resumed', resumeTorrent, resumeDownload, (id) => {
+            const t = all.find((x) => x.id === id);
+            return !!t && isHeldByFiles(t);
+          }, (r) => debrid.setPaused(r, false))
+        }
+        onDelete={() => setDeleteOpen(true)}
+      />
 
       <SubtitleSheet target={subtitleTarget} onClose={() => setSubtitleTarget(null)} />
       <ClearFinishedSheet
