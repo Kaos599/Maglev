@@ -143,6 +143,7 @@ function checkSponsor() {
     if (!html.includes(`href="${url.replace(/&/g, '&amp;')}"`)) fail(`${name}: no link for ${label}`);
   }
   if (!html.includes('id="upi-id"') || !html.includes('data-copy="upi-id"')) fail(`${name}: UPI ID or its copy button missing`);
+  if (!html.includes('role="status"') || !html.includes('data-copy-status')) fail(`${name}: UPI copy button status live region missing`);
   for (const [file, data] of [['qr-upi.svg', upiUrl], ['qr-kofi.svg', kofi]]) {
     const f = path.join(SITE, 'assets', file);
     if (!fs.existsSync(f)) { fail(`${file} missing`); continue; }
@@ -159,16 +160,36 @@ function checkSponsor() {
   if (country) fail(`${name}: names a country or currency: ${country[0]}`);
 }
 
+/** Every [data-copy] button has a sibling polite live status region (role="status" + data-copy-status) inside its .fp container. */
+function checkCopyStatus(name, html) {
+  const copyButtons = [...html.matchAll(/<button\b[^>]*\bdata-copy="([^"]+)"[^>]*>/g)];
+  if (!copyButtons.length) return;
+  const containers = [...html.matchAll(/<div class="fp">([\s\S]*?)<\/div>/g)].map((m) => m[1]);
+  for (const m of copyButtons) {
+    const id = m[1];
+    const box = containers.find((c) => c.includes(`data-copy="${id}"`));
+    if (!box) { fail(`${name}: data-copy="${id}" is not inside a .fp container`); continue; }
+    const statusTag = (box.match(/<span\b[^>]*\bdata-copy-status\b[^>]*>/) || [])[0];
+    if (!statusTag) { fail(`${name}: data-copy="${id}" is missing a [data-copy-status] live region`); continue; }
+    for (const attr of ['role="status"', 'aria-live="polite"', 'aria-atomic="true"', 'class="vh"']) {
+      if (!statusTag.includes(attr)) fail(`${name}: data-copy="${id}" status live region is missing ${attr}`);
+    }
+  }
+}
+
 function staticChecks() {
   const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
   if (!pages.includes('sponsor/index.html')) fail('sponsor/index.html missing (content.json needs a sponsor section)');
   else checkSponsor();
+  const homeHtml = fs.readFileSync(path.join(SITE, 'index.html'), 'utf8');
+  if (!homeHtml.includes('id="fingerprint"') || !homeHtml.includes('data-copy="fingerprint"')) fail('index.html: fingerprint or its copy button missing');
   for (const name of pages) {
     const html = fs.readFileSync(path.join(SITE, name), 'utf8');
     const f = checkFaq(name, html);
     const n = checkLinks(name, html);
+    checkCopyStatus(name, html);
     const canon = (html.match(/<link rel="canonical" href="([^"]+)"/) || [])[1];
     if (!canon || canon.endsWith('/')) fail(`${name}: canonical missing or ends with a slash: ${canon}`);
     console.log(`static: ${name}: ${f.blocks} JSON-LD blocks, ${f.faq} FAQ items, ${n} links and sources`);

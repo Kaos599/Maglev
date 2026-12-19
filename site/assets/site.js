@@ -5,16 +5,48 @@
     a.addEventListener('click', function () { a.closest('details').open = false; });
   });
 
-  // Copy buttons (the signing fingerprint).
+  // Copy buttons (the signing fingerprint and UPI ID).
   document.querySelectorAll('[data-copy]').forEach(function (btn) {
     var src = document.getElementById(btn.dataset.copy);
     if (!src || !navigator.clipboard) return;
     btn.hidden = false;
     var label = btn.querySelector('span');
+    var container = btn.closest('.fp') || btn.parentElement;
+    var status = container ? container.querySelector('[data-copy-status]') : null;
+    if (!status && container) {
+      status = document.createElement('span');
+      status.className = 'vh';
+      status.setAttribute('role', 'status');
+      status.setAttribute('aria-live', 'polite');
+      status.setAttribute('aria-atomic', 'true');
+      status.setAttribute('data-copy-status', '');
+      container.appendChild(status);
+    }
+    var timer = null;
+    var announceTimer = null;
+    function announce(msg) {
+      if (!status) return;
+      clearTimeout(announceTimer);
+      status.textContent = '';
+      announceTimer = setTimeout(function () { status.textContent = msg; }, 0);
+    }
     btn.addEventListener('click', function () {
       navigator.clipboard.writeText(src.textContent.trim()).then(
-        function () { label.textContent = 'Copied'; setTimeout(function () { label.textContent = 'Copy'; }, 2000); },
-        function () { label.textContent = 'Select and copy'; },
+        function () {
+          clearTimeout(timer);
+          if (label) label.textContent = 'Copied';
+          announce('Copied to clipboard');
+          timer = setTimeout(function () {
+            if (label) label.textContent = 'Copy';
+            clearTimeout(announceTimer);
+            if (status) status.textContent = '';
+          }, 2000);
+        },
+        function () {
+          clearTimeout(timer);
+          if (label) label.textContent = 'Select and copy';
+          announce('Copy failed. Select and copy.');
+        },
       );
     });
   });

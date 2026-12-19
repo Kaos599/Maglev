@@ -492,7 +492,7 @@ ${cmp ? `
         <summary>Check it's the real Maglev</summary>
         <div class="more-body">
           <p>Official APKs are built by GitHub Actions from the public source and signed with one key. Its SHA-256 fingerprint is:</p>
-          <div class="fp"><code id="fingerprint">${FINGERPRINT}</code><button type="button" class="btn small copy" data-copy="fingerprint" hidden>${icon('copy')}<span>Copy</span></button></div>
+          <div class="fp"><code id="fingerprint">${FINGERPRINT}</code><button type="button" class="btn small copy" data-copy="fingerprint" hidden>${icon('copy')}<span>Copy</span></button><span class="vh" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
           <p>To check a file on a computer with the Android SDK, run <code>apksigner verify --print-certs</code> on the APK and compare the line "Signer #1 certificate SHA-256 digest" with the fingerprint above. If it doesn't match, don't install it.</p>
         </div>
       </details>
@@ -1011,7 +1011,7 @@ ${header(A, HOME, { compare: !!cmp, current: 'sponsor' })}
         <h2 class="h3">${icon('upi')}<span>${esc(c.upi.title)}</span></h2>
         <p>${esc(c.upi.text)}</p>
         ${qr('qr-upi.svg', c.upi.qrAlt)}
-        <div class="fp"><code id="upi-id">${esc(UPI_ID)}</code><button type="button" class="btn small copy" data-copy="upi-id" hidden>${icon('copy')}<span>Copy</span></button></div>
+        <div class="fp"><code id="upi-id">${esc(UPI_ID)}</code><button type="button" class="btn small copy" data-copy="upi-id" hidden>${icon('copy')}<span>Copy</span></button><span class="vh" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
         <div class="ctas"><a class="btn" href="${esc(UPI_URL)}" data-upi-link hidden>${icon('upi')}<span>${esc(c.upi.button)}</span></a></div>
         <p class="note">${esc(c.upi.note)}</p>
       </div>
