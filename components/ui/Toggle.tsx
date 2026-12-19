@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Pressable, StyleSheet } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, motion } from '../../constants/theme';
+import { ThemeColors, motion, radius } from '../../constants/theme';
 import { animateTo, useReduceMotion } from '../motion';
 import { haptic } from '../../constants/haptics';
 import { useDebugSwitch } from '../../utils/debug/debugControls';
@@ -59,9 +59,9 @@ export function Toggle({ value, onValueChange, accessibilityLabel, disabled = fa
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    track: { width: W, height: H, borderRadius: 6, borderWidth: 1, justifyContent: 'center', paddingHorizontal: PAD - 1 },
+    track: { width: W, height: H, borderRadius: radius.sm, borderWidth: 1, justifyContent: 'center', paddingHorizontal: PAD - 1 },
     on: { backgroundColor: c.accent, borderColor: c.accent },
     off: { backgroundColor: c.surfaceRaised, borderColor: c.borderStrong },
     disabled: { opacity: 0.4 },
-    knob: { width: KNOB, height: KNOB, borderRadius: 4 },
+    knob: { width: KNOB, height: KNOB, borderRadius: 4 }, // design-exception: knob radius is concentric inside the radius.sm track
   });

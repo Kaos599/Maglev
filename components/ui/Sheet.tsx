@@ -425,7 +425,7 @@ const makeStyles = (c: ThemeColors) =>
     // Not a tap target (the title is its TalkBack label), so the 44 dp rule does not apply.
     grabberOnly: { height: 20, justifyContent: 'center' },
     grabberNoMargin: { marginBottom: 0 },
-    grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: c.borderStrong, marginBottom: spacing.lg },
+    grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: c.borderStrong, marginBottom: spacing.lg }, // design-exception: 4 dp grabber pill, radius is half its height
     title: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text },
     subtitle: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: spacing.xs },
     content: { marginTop: spacing.lg, flexShrink: 1 },

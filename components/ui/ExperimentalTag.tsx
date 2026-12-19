@@ -19,7 +19,7 @@ const makeStyles = (c: ThemeColors) =>
     tag: {
       alignSelf: 'flex-start',
       paddingHorizontal: spacing.sm,
-      paddingVertical: 2,
+      paddingVertical: spacing.xs,
       borderRadius: radius.pill,
       borderWidth: 1,
       borderColor: c.border,

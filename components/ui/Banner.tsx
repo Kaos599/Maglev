@@ -154,10 +154,10 @@ const makeStyles = (c: ThemeColors) =>
     oneRow: { alignItems: 'center', paddingVertical: spacing.md },
     // Title and body beside the button: the icon and the button centre on the text block.
     beside: { alignItems: 'center' },
-    icon: { paddingTop: 1 },
+    icon: { paddingTop: 1 }, // design-exception: 1 px optical alignment with first line of text
     text: { flex: 1 },
     title: { ...type.bodyStrong, fontSize: type.size.base, color: c.text },
-    body: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: 2, lineHeight: 18 },
+    body: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: spacing.xs, lineHeight: 18 },
     action: { marginTop: spacing.md, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
     compact: {
       minHeight: touch.min + spacing.sm,
