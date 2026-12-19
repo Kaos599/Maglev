@@ -3,7 +3,6 @@ package com.maglev.engine.videosites
 import android.content.Context
 import android.util.Log
 import java.io.File
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -78,6 +77,12 @@ object JsEngine {
     private fun probe(f: File): Boolean = try {
         // quickjs's --help exits 1, so only the output counts, as in yt-dlp.
         val p = ProcessBuilder(f.absolutePath, "--help").redirectErrorStream(true).start()
+        probeProcess(p, PROBE_MS)
+    } catch (t: Throwable) {
+        false
+    }
+
+    internal fun probeProcess(p: Process, timeoutMs: Long = PROBE_MS): Boolean = try {
         p.outputStream.close()
         val out = StringBuilder()
         // A reader thread keeps a full pipe from stalling the process past the time limit.
@@ -96,14 +101,22 @@ object JsEngine {
         }
         reader.isDaemon = true
         reader.start()
-        if (!p.waitFor(PROBE_MS, TimeUnit.MILLISECONDS)) {
-            p.destroyForcibly()
+        // Process.waitFor(timeout, unit) and destroyForcibly() are API 26+, while minSdk is 24.
+        // Wait on the pipe reader instead and terminate with API 1 Process.destroy().
+        reader.join(timeoutMs)
+        if (reader.isAlive) {
+            p.destroy()
+            reader.join(500)
             false
         } else {
-            reader.join(500)
+            p.destroy()
             looksLikeQuickJs(synchronized(out) { out.toString() })
         }
     } catch (t: Throwable) {
+        try {
+            p.destroy()
+        } catch (_: Throwable) {
+        }
         false
     }
 
