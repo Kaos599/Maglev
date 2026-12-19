@@ -23,12 +23,21 @@ fn token_value(token: &str) -> bool {
     TRUE_TOKENS.contains(&token)
 }
 
+/// Maximum nesting depth for parenthesized `!#if` sub-expressions.
+const MAX_CONDITION_DEPTH: usize = 64;
+
+/// Maximum number of tokens accepted in a single `!#if` condition.
+const MAX_CONDITION_TOKENS: usize = 1024;
+
 /// Evaluates one `!#if` condition. A condition that can't be read is false, so its block is dropped.
 pub fn eval_condition(expr: &str) -> bool {
-    let tokens = tokenize(expr);
+    let Some(tokens) = tokenize(expr) else {
+        return false;
+    };
     let mut p = Parser {
         tokens: &tokens,
         pos: 0,
+        depth: 0,
     };
     match p.or() {
         Some(v) if p.pos == tokens.len() => v,
@@ -36,64 +45,68 @@ pub fn eval_condition(expr: &str) -> bool {
     }
 }
 
-#[derive(Debug, PartialEq)]
-enum Tok {
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Tok<'a> {
     Not,
     And,
     Or,
     Open,
     Close,
-    Word(String),
+    Word(&'a str),
 }
 
-fn tokenize(s: &str) -> Vec<Tok> {
+fn tokenize(s: &str) -> Option<Vec<Tok<'_>>> {
     let b = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
-        match b[i] {
-            b' ' | b'\t' => i += 1,
-            b'!' => {
-                out.push(Tok::Not);
+        let tok = match b[i] {
+            b' ' | b'\t' => {
                 i += 1;
+                continue;
+            }
+            b'!' => {
+                i += 1;
+                Tok::Not
             }
             b'(' => {
-                out.push(Tok::Open);
                 i += 1;
+                Tok::Open
             }
             b')' => {
-                out.push(Tok::Close);
                 i += 1;
+                Tok::Close
             }
             b'&' if b.get(i + 1) == Some(&b'&') => {
-                out.push(Tok::And);
                 i += 2;
+                Tok::And
             }
             b'|' if b.get(i + 1) == Some(&b'|') => {
-                out.push(Tok::Or);
                 i += 2;
+                Tok::Or
             }
             c if c.is_ascii_alphanumeric() || c == b'_' => {
                 let start = i;
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                     i += 1;
                 }
-                out.push(Tok::Word(s[start..i].to_string()));
+                Tok::Word(&s[start..i])
             }
             // Anything else makes the condition unreadable.
-            _ => {
-                out.push(Tok::Word(String::new()));
-                out.push(Tok::Close);
-                return out;
-            }
+            _ => return None,
+        };
+        if out.len() >= MAX_CONDITION_TOKENS {
+            return None;
         }
+        out.push(tok);
     }
-    out
+    Some(out)
 }
 
 struct Parser<'a> {
-    tokens: &'a [Tok],
+    tokens: &'a [Tok<'a>],
     pos: usize,
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -118,30 +131,38 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self) -> Option<bool> {
-        match self.tokens.get(self.pos)? {
-            Tok::Not => {
-                self.pos += 1;
-                Some(!self.unary()?)
-            }
+        let mut negate = false;
+        while self.tokens.get(self.pos) == Some(&Tok::Not) {
+            self.pos += 1;
+            negate = !negate;
+        }
+        let v = match self.tokens.get(self.pos)? {
             Tok::Open => {
+                self.depth += 1;
+                if self.depth > MAX_CONDITION_DEPTH {
+                    self.depth -= 1;
+                    return None;
+                }
                 self.pos += 1;
-                let v = self.or()?;
+                let inner = self.or();
+                self.depth -= 1;
+                let v = inner?;
                 if self.tokens.get(self.pos) != Some(&Tok::Close) {
                     return None;
                 }
                 self.pos += 1;
-                Some(v)
+                v
             }
             Tok::Word(w) => {
                 self.pos += 1;
                 if w.is_empty() {
-                    None
-                } else {
-                    Some(token_value(w))
+                    return None;
                 }
+                token_value(w)
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        Some(if negate { !v } else { v })
     }
 }
 
@@ -258,5 +279,90 @@ b
     fn text_without_directives_is_unchanged() {
         let t = "||ads.example^\n! comment\n";
         assert_eq!(preprocess(t), t);
+    }
+
+    #[test]
+    fn condition_depth_limit_is_enforced() {
+        let at_limit = format!(
+            "{}env_mobile{}",
+            "(".repeat(MAX_CONDITION_DEPTH),
+            ")".repeat(MAX_CONDITION_DEPTH)
+        );
+        assert!(eval_condition(&at_limit));
+
+        let over_limit = format!(
+            "{}env_mobile{}",
+            "(".repeat(MAX_CONDITION_DEPTH + 1),
+            ")".repeat(MAX_CONDITION_DEPTH + 1)
+        );
+        assert!(!eval_condition(&over_limit));
+
+        // Sibling parenthesized groups at depth 1 must not accumulate depth.
+        let siblings = vec!["(env_mobile)"; MAX_CONDITION_DEPTH + 10].join(" && ");
+        assert!(eval_condition(&siblings));
+    }
+
+    #[test]
+    fn repeated_negation_preserves_parity_and_caps_tokens() {
+        assert!(eval_condition("!!env_mobile"));
+        assert!(!eval_condition("!!!env_mobile"));
+        assert!(!eval_condition("!"));
+        assert!(!eval_condition("!!"));
+
+        // Up to MAX_CONDITION_TOKENS tokens total (1023 `!` + 1 word = 1024).
+        let odd_max = format!("{}env_mobile", "!".repeat(MAX_CONDITION_TOKENS - 1));
+        assert!(!eval_condition(&odd_max));
+
+        let even_max = format!("{}env_mobile", "!".repeat(MAX_CONDITION_TOKENS - 2));
+        assert!(eval_condition(&even_max));
+
+        // Exceeding MAX_CONDITION_TOKENS (1024 `!` + 1 word = 1025) evaluates to false.
+        let over_tokens = format!("{}env_mobile", "!".repeat(MAX_CONDITION_TOKENS));
+        assert!(!eval_condition(&over_tokens));
+
+        // Directly verify Parser::unary handles huge runs of `!` iteratively without recursion.
+        let mut tokens = vec![Tok::Not; 100_000];
+        tokens.push(Tok::Word("env_mobile"));
+        let mut p = Parser {
+            tokens: &tokens,
+            pos: 0,
+            depth: 0,
+        };
+        assert_eq!(p.or(), Some(true));
+        assert_eq!(p.pos, tokens.len());
+    }
+
+    #[test]
+    fn deeply_nested_parens_do_not_overflow_stack() {
+        let depth = 100_000;
+        let expr = format!("{}env_mobile{}", "(".repeat(depth), ")".repeat(depth));
+        let list = format!("!#if {expr}\n||example.com^\n!#endif\n");
+
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                assert!(!eval_condition(&expr));
+                crate::filters::inspect_texts(&list, "standard", None)
+            })
+            .unwrap();
+        let inspect = handle.join().unwrap();
+        assert_eq!(inspect.rules, 0);
+    }
+
+    #[test]
+    fn deeply_repeated_not_does_not_overflow_stack() {
+        let count = 100_000;
+        let expr = format!("{}env_mobile", "!".repeat(count));
+        let list = format!("!#if {expr}\n||example.com^\n!#endif\n");
+
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                assert!(!eval_condition(&expr));
+                crate::filters::inspect_texts(&list, "standard", None)
+            })
+            .unwrap();
+        let inspect = handle.join().unwrap();
+        assert_eq!(inspect.rules, 0);
     }
 }
