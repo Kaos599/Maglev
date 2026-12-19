@@ -2061,3 +2061,227 @@ fn new_folder_after_multi_file_takeover_mismatch_preserves_skipped_files_and_use
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Builds a valid multi-file `.torrent` whose `file_count` files (64 bytes each, 16 KiB piece) all share
+/// deterministic bytes so librqbit verifies them as finished while scans and ticks must stat every file.
+fn multi_file_torrent(name: &str, file_count: usize, fill: u8) -> (Vec<u8>, Vec<u8>) {
+    const FILE_LEN: usize = 64;
+    const PIECE_LEN: usize = 16_384;
+    assert_eq!((file_count * FILE_LEN) % PIECE_LEN, 0);
+    let data = vec![fill; file_count * FILE_LEN];
+    let mut t = b"d4:infod5:filesl".to_vec();
+    for i in 0..file_count {
+        let fname = format!("f{i:03}.bin");
+        t.extend_from_slice(
+            format!("d6:lengthi{FILE_LEN}e4:pathl{}:{fname}ee", fname.len()).as_bytes(),
+        );
+    }
+    t.extend_from_slice(format!("e4:name{}:{name}12:piece lengthi{PIECE_LEN}e6:pieces", name.len()).as_bytes());
+    let num_pieces = data.len() / PIECE_LEN;
+    t.extend_from_slice(format!("{}:", num_pieces * 20).as_bytes());
+    for chunk in data.chunks_exact(PIECE_LEN) {
+        t.extend_from_slice(&sha1_of(chunk));
+    }
+    t.extend_from_slice(b"ee");
+    (t, data)
+}
+
+#[test]
+fn scan_and_tick_keep_two_worker_runtime_responsive_on_multi_file_library() {
+    let (engine, base) = debrid_test_engine("scan-responsive");
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let dl = base.join("dl");
+
+    // Two 256-file torrents (512 files total on disk) so scans and ticks stat hundreds of files.
+    let mut ids = Vec::new();
+    for (idx, (name, fill)) in [("LibA", 0x11u8), ("LibB", 0x22u8)].into_iter().enumerate() {
+        let dir = dl.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (torrent_bytes, _) = multi_file_torrent(name, 256, fill);
+        let file_bytes = vec![fill; 64];
+        for i in 0..256 {
+            std::fs::write(dir.join(format!("f{i:03}.bin")), &file_bytes).unwrap();
+        }
+        let tpath = base.join(format!("lib-{idx}.torrent"));
+        std::fs::write(&tpath, torrent_bytes).unwrap();
+        let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+        let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+        let (_, hash) = MaglevEngine::parse_id(&added.id).unwrap();
+        wait_added(&engine, hash).expect("torrent added");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let h = engine.find(hash).unwrap();
+            let stats = h.stats();
+            let checked = matches!(rq_state(&stats), RqState::Live | RqState::Paused)
+                && stats.finished
+                && !stats.file_progress.is_empty();
+            let gate_done = engine.meta.lock().get(&added.id).is_some_and(|m| m.gate.is_empty());
+            if checked && gate_done {
+                break;
+            }
+            assert!(Instant::now() < deadline, "torrent {name} never finished checking");
+            let _ = engine.run(OP_TIMEOUT, engine.tick());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        ids.push(added.id);
+    }
+
+    // Run one tick so both finished torrents take their file-health snapshot via spawn_blocking.
+    engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+    for id in &ids {
+        assert!(engine.filehealth.lock().has(id), "expected file snapshot for {id}");
+    }
+
+    // Spawn a concurrent latency-probe task on the 2-worker Tokio runtime while running multiple
+    // scan_file_health and tick passes over the 512-file library.
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_probe = stop.clone();
+    let probe_task = engine.handle.spawn(async move {
+        let target = Duration::from_millis(2);
+        let mut delays = Vec::new();
+        while !stop_probe.load(Ordering::Relaxed) {
+            let t0 = Instant::now();
+            tokio::time::sleep(target).await;
+            delays.push(t0.elapsed().saturating_sub(target));
+        }
+        delays
+    });
+
+    engine
+        .run(Duration::from_secs(30), async {
+            for _ in 0..5 {
+                let changed = engine.scan_file_health().await;
+                assert_eq!(changed, 0);
+                engine.tick().await;
+            }
+            // Delete one file from LibA and verify the offloaded scan detects files_missing accurately.
+            let missing_file = dl.join("LibA").join("f042.bin");
+            tokio::task::spawn_blocking(move || std::fs::remove_file(missing_file))
+                .await
+                .unwrap()
+                .unwrap();
+            let changed = engine.scan_file_health().await;
+            assert_eq!(changed, 1);
+            engine.tick().await;
+        })
+        .unwrap();
+
+    stop.store(true, Ordering::Relaxed);
+    let mut delays = engine.run(OP_TIMEOUT, probe_task).unwrap().unwrap();
+    assert!(!delays.is_empty(), "latency probe never ran during scans");
+    delays.sort();
+    let median = delays[delays.len() / 2];
+    let p95 = delays[(delays.len() * 95 / 100).min(delays.len() - 1)];
+    assert!(
+        median < Duration::from_millis(10),
+        "2-worker runtime median probe jitter too high: median={median:?}, p95={p95:?}, samples={}",
+        delays.len()
+    );
+    assert_eq!(
+        engine.meta.lock().get(&ids[0]).and_then(|m| m.health.as_deref()),
+        Some(HEALTH_FILES_MISSING),
+        "offloaded scan must still detect deleted file as files_missing"
+    );
+
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn overlapping_async_saves_never_overwrite_newer_state_with_older_snapshot() {
+    let (engine, base) = debrid_test_engine("async-save-order");
+    let sess = base.join("session");
+    let tid = "0123456789abcdef0123456789abcdef01234567";
+    engine.meta.lock().insert(
+        tid,
+        TorrentMeta { added_at: now_secs(), max_progress_bytes: 0, ..Default::default() },
+    );
+
+    // 1. Deterministic ordering test: hold meta_write_lock (simulating a slow write_atomic in flight),
+    // queue two overlapping saves after updating meta to v1 then v2, release the lock, and verify
+    // disk ends up with v2 (never v1).
+    engine
+        .run(OP_TIMEOUT, async {
+            let guard = engine.meta_write_lock.lock().await;
+
+            engine.meta.lock().update(tid, |m| m.max_progress_bytes = 100);
+            let e1 = engine.clone();
+            let t1 = tokio::spawn(async move { e1.save_meta_async().await });
+            tokio::task::yield_now().await;
+
+            engine.meta.lock().update(tid, |m| m.max_progress_bytes = 200);
+            let e2 = engine.clone();
+            let t2 = tokio::spawn(async move { e2.save_meta_async().await });
+            tokio::task::yield_now().await;
+
+            drop(guard);
+            t1.await.unwrap();
+            t2.await.unwrap();
+        })
+        .unwrap();
+
+    let reloaded = MetaStore::load(&sess);
+    assert_eq!(
+        reloaded.get(tid).map(|m| m.max_progress_bytes),
+        Some(200),
+        "older overlapping meta save overwrote newer state"
+    );
+
+    // 2. High-concurrency stress test: 32 overlapping updates + async saves must leave the final
+    // monotonic value persisted on disk.
+    engine
+        .run(OP_TIMEOUT, async {
+            let mut tasks = Vec::new();
+            for step in 1u64..=32 {
+                engine.meta.lock().update(tid, |m| m.max_progress_bytes = 200 + step);
+                let e = engine.clone();
+                tasks.push(tokio::spawn(async move { e.save_meta_async().await }));
+            }
+            for t in tasks {
+                t.await.unwrap();
+            }
+        })
+        .unwrap();
+
+    let reloaded = MetaStore::load(&sess);
+    assert_eq!(
+        reloaded.get(tid).map(|m| m.max_progress_bytes),
+        Some(232),
+        "concurrent async meta saves did not persist the newest snapshot"
+    );
+
+    // 3. Same deterministic ordering guarantee for maglev-filehealth.json.
+    engine
+        .run(OP_TIMEOUT, async {
+            let guard = engine.filehealth_write_lock.lock().await;
+
+            let mut s1 = BTreeMap::new();
+            s1.insert(0u32, FileStamp { size: 111, mtime_ms: 1 });
+            engine.filehealth.lock().set(tid, &s1);
+            let e1 = engine.clone();
+            let t1 = tokio::spawn(async move { e1.save_filehealth_async().await });
+            tokio::task::yield_now().await;
+
+            let mut s2 = BTreeMap::new();
+            s2.insert(0u32, FileStamp { size: 222, mtime_ms: 2 });
+            engine.filehealth.lock().set(tid, &s2);
+            let e2 = engine.clone();
+            let t2 = tokio::spawn(async move { e2.save_filehealth_async().await });
+            tokio::task::yield_now().await;
+
+            drop(guard);
+            t1.await.unwrap();
+            t2.await.unwrap();
+        })
+        .unwrap();
+
+    let fh = HealthStore::load(&sess);
+    assert_eq!(
+        fh.get(tid).and_then(|s| s.by_index().get(&0).copied()),
+        Some(FileStamp { size: 222, mtime_ms: 2 }),
+        "older overlapping filehealth save overwrote newer snapshot"
+    );
+
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}

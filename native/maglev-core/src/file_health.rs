@@ -389,9 +389,15 @@ impl HealthStore {
         self.map.remove(id).is_some()
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
+    /// Serializes the current file-health snapshots for off-thread persistence.
+    pub fn prepare_save(&self) -> std::io::Result<(PathBuf, Vec<u8>)> {
         let bytes = serde_json::to_vec(&self.map).map_err(std::io::Error::other)?;
-        write_atomic(&self.path, &bytes)
+        Ok((self.path.clone(), bytes))
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let (path, bytes) = self.prepare_save()?;
+        write_atomic(&path, &bytes)
     }
 }
 

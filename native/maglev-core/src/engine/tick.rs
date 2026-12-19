@@ -60,9 +60,9 @@ impl MaglevEngine {
         *self.tick_task.lock() = Some(jh);
     }
 
-    /// Output folder join of every included, non-padding file: the indices of the ones gone from disk although
-    /// the torrent had verified data in them before. The paths that tag `files_missing` count these for the card.
-    pub(super) fn missing_files_now(&self, id: &str, h: &Handle20) -> Vec<u32> {
+    /// Snapshots the `(index, path)` pairs for included, non-padding files that had verified data
+    /// (or were recorded lost at start) so disk existence checks can run synchronously or on the blocking pool.
+    fn missing_file_candidates(&self, id: &str, h: &Handle20) -> Vec<(u32, PathBuf)> {
         let had_progress = self
             .meta
             .lock()
@@ -89,11 +89,38 @@ impl MaglevEngine {
                         && (progress.is_empty()
                             || progress.get(*i).copied().unwrap_or(0) > 0
                             || lost.contains(&(*i as u32)))
-                        && !folder.join(&fi.relative_filename).exists()
                 })
-                .map(|(i, _)| i as u32)
+                .map(|(i, fi)| (i as u32, folder.join(&fi.relative_filename)))
                 .collect()
         })
+        .unwrap_or_default()
+    }
+
+    /// Output folder join of every included, non-padding file: the indices of the ones gone from disk although
+    /// the torrent had verified data in them before. The paths that tag `files_missing` count these for the card.
+    pub(super) fn missing_files_now(&self, id: &str, h: &Handle20) -> Vec<u32> {
+        self.missing_file_candidates(id, h)
+            .into_iter()
+            .filter(|(_, p)| !p.exists())
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Async counterpart to `missing_files_now`: snapshots candidate paths and runs `Path::exists`
+    /// on the blocking pool.
+    pub(super) async fn files_missing_async(&self, id: &str, h: &Handle20) -> Vec<u32> {
+        let candidates = self.missing_file_candidates(id, h);
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        tokio::task::spawn_blocking(move || {
+            candidates
+                .into_iter()
+                .filter(|(_, p)| !p.exists())
+                .map(|(i, _)| i)
+                .collect()
+        })
+        .await
         .unwrap_or_default()
     }
 
@@ -101,8 +128,8 @@ impl MaglevEngine {
     /// before the plan, so the pass right after the tick (`set_included_files` runs one) also queues it. Only a torrent
     /// with no health tag is released, and only with its folder there and its downloaded files in place: a missing SD
     /// card leaves it stopped, and files gone (a staged copy freed at the stop, say) send it to Needs your choice, never
-    /// to a silent download of everything again. `missing_files_now` takes the metadata lock itself, so this runs outside it.
-    fn release_seed_stops(&self, handles: &[Handle20], gated: &HashSet<String>) {
+    /// to a silent download of everything again. `files_missing_async` takes the metadata lock itself, so this runs outside it.
+    async fn release_seed_stops(&self, handles: &[Handle20], gated: &HashSet<String>) {
         let moving: HashSet<String> = self.moves.lock().keys().cloned().collect();
         for h in handles {
             let id = h.info_hash().as_string();
@@ -123,10 +150,14 @@ impl MaglevEngine {
             if !releases_seed_stop(Some(PAUSED_BY_SEED_LIMIT), stats.finished, rq_state(&stats)) {
                 continue;
             }
-            if !folder_scannable(h.output_folder()) {
+            let folder = h.output_folder().to_path_buf();
+            let scannable = tokio::task::spawn_blocking(move || folder_scannable(&folder))
+                .await
+                .unwrap_or(false);
+            if !scannable {
                 continue;
             }
-            let gone = self.missing_files_now(&id, h);
+            let gone = self.files_missing_async(&id, h).await;
             self.meta.lock().update(&id, |m| {
                 if m.paused_by.as_deref() != Some(PAUSED_BY_SEED_LIMIT) || m.health.is_some() {
                     return;
@@ -182,7 +213,7 @@ impl MaglevEngine {
             if rq == RqState::Paused {
                 // A file deleted from outside keeps a handle to the deleted file; drop it so the next
                 // write makes the file again.
-                self.close_absent_handles(h);
+                self.close_absent_handles_async(h).await;
             }
             if let Err(e) = self.session.unpause(h).await {
                 let (code, message) = classify_runtime_error(&format!("{e:#}"));
@@ -235,7 +266,7 @@ impl MaglevEngine {
                     return;
                 }
                 if held {
-                    self.save_meta();
+                    self.save_meta_async().await;
                 }
                 if let Some(h) = by_id.get(&id) {
                     self.ensure_paused(h).await;
@@ -253,7 +284,7 @@ impl MaglevEngine {
                         return;
                     }
                     // Files gone: Needs your choice, never a silent restart that makes them again.
-                    let gone = self.missing_files_now(&id, h);
+                    let gone = self.files_missing_async(&id, h).await;
                     if !gone.is_empty() {
                         self.meta.lock().update(&id, |m| {
                             if m.user_gen == expected {
@@ -269,7 +300,7 @@ impl MaglevEngine {
                         return;
                     }
                     if held {
-                        self.save_meta();
+                        self.save_meta_async().await;
                         self.ensure_paused(h).await;
                         return;
                     }
@@ -318,7 +349,7 @@ impl MaglevEngine {
         // Torrents whose check hasn't ended yet and that hold files of Maglev's own: judged first, and left out of
         // the plan until they are.
         let gated = self.run_gates(&handles).await;
-        self.release_seed_stops(&handles, &gated);
+        self.release_seed_stops(&handles, &gated).await;
         let now = now_secs();
         let cfg = self.config.lock().clone();
         let blocked = self.blocked.lock().clone();
@@ -582,10 +613,10 @@ impl MaglevEngine {
             self.apply_action(a, &by_id, &snap_gen).await;
         }
         for id in &to_unsnapshot {
-            self.forget_file_snapshot(id);
+            self.forget_file_snapshot_async(id).await;
         }
         for (id, h) in &to_snapshot {
-            self.snapshot_files(id, h);
+            self.snapshot_files_async(id, h).await;
         }
 
         let should_save = {
@@ -593,7 +624,7 @@ impl MaglevEngine {
             meta.is_dirty() && (structural || self.last_save.lock().elapsed() >= SOFT_SAVE_INTERVAL)
         };
         if should_save {
-            self.save_meta();
+            self.save_meta_async().await;
         }
     }
 }

@@ -500,6 +500,8 @@ pub struct MaglevEngine {
     session: Arc<Session>,
     api: Api,
     meta: Mutex<MetaStore>,
+    /// Serializes async atomic writes to `maglev_meta.json` so an older snapshot never renames over a newer one.
+    meta_write_lock: tokio::sync::Mutex<()>,
     config: Mutex<NativeConfig>,
     /// The config this session was built with. `restart_pending` compares it with `config`.
     session_config: NativeConfig,
@@ -530,6 +532,8 @@ pub struct MaglevEngine {
     resolves: Arc<ResolveRegistry>,
     /// File size and time snapshots taken when a torrent finishes, `maglev-filehealth.json`.
     filehealth: Mutex<HealthStore>,
+    /// Serializes async atomic writes to `maglev-filehealth.json` so an older snapshot never renames over a newer one.
+    filehealth_write_lock: tokio::sync::Mutex<()>,
     /// True while a file health scan runs, so scans never overlap.
     scanning: AtomicBool,
     /// Downloads from http(s) links, persisted in `maglev-downloads.json`.
@@ -1123,6 +1127,7 @@ impl MaglevEngine {
             api: Api::new(session.clone(), None),
             session,
             meta: Mutex::new(meta),
+            meta_write_lock: tokio::sync::Mutex::new(()),
             session_config: cfg.clone(),
             config: Mutex::new(cfg),
             blocked: Mutex::new(blocked),
@@ -1144,6 +1149,7 @@ impl MaglevEngine {
             moves: Mutex::new(HashMap::new()),
             resolves: Arc::new(ResolveRegistry::new()),
             filehealth: Mutex::new(filehealth),
+            filehealth_write_lock: tokio::sync::Mutex::new(()),
             scanning: AtomicBool::new(false),
             downloads,
             debrid,
@@ -1216,6 +1222,58 @@ impl MaglevEngine {
             warn!("could not save maglev meta: {e}");
         }
         *self.last_save.lock() = Instant::now();
+    }
+
+    /// Persists `maglev_meta.json` on the blocking pool without holding `self.meta` across disk I/O.
+    /// Acquiring `meta_write_lock` before serializing ensures an older snapshot never renames over a newer one.
+    pub(super) async fn save_meta_async(&self) {
+        let _write = self.meta_write_lock.lock().await;
+        let prepared = {
+            let mut m = self.meta.lock();
+            m.prepare_save()
+        };
+        match prepared {
+            Ok((path, bytes)) => {
+                match tokio::task::spawn_blocking(move || write_atomic(&path, &bytes)).await {
+                    Ok(Ok(())) => {
+                        *self.last_save.lock() = Instant::now();
+                    }
+                    Ok(Err(e)) => {
+                        self.meta.lock().mark_dirty();
+                        warn!("could not save maglev meta: {e}");
+                    }
+                    Err(e) => {
+                        self.meta.lock().mark_dirty();
+                        warn!("could not save maglev meta: {e}");
+                    }
+                }
+            }
+            Err(e) => {
+                warn!("could not serialize maglev meta: {e}");
+            }
+        }
+    }
+
+    /// Persists `maglev-filehealth.json` on the blocking pool without holding `self.filehealth` across disk I/O.
+    /// Acquiring `filehealth_write_lock` before serializing ensures an older snapshot never renames over a newer one.
+    pub(super) async fn save_filehealth_async(&self) {
+        let _write = self.filehealth_write_lock.lock().await;
+        let prepared = {
+            let store = self.filehealth.lock();
+            store.prepare_save()
+        };
+        match prepared {
+            Ok((path, bytes)) => {
+                match tokio::task::spawn_blocking(move || write_atomic(&path, &bytes)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!("could not save the file snapshot: {e}"),
+                    Err(e) => warn!("could not save the file snapshot: {e}"),
+                }
+            }
+            Err(e) => {
+                warn!("could not serialize the file snapshot: {e}");
+            }
+        }
     }
 
     // ---- shutdown -------------------------------------------------------------------------------

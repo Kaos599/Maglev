@@ -3,36 +3,102 @@
 use super::*;
 use super::control::Admitted;
 
+/// Owned metadata snapshot for probing one file on the blocking pool.
+struct ProbeTarget {
+    index: u32,
+    included: bool,
+    padding: bool,
+    had_data: bool,
+    path: Option<PathBuf>,
+}
+
+fn snapshot_probe_targets(h: &Handle20, stats: &TorrentStats) -> Vec<ProbeTarget> {
+    let folder = h.output_folder().to_path_buf();
+    let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
+    h.with_metadata(|md| {
+        md.file_infos
+            .iter()
+            .enumerate()
+            .map(|(i, fi)| {
+                let included = only.as_ref().map(|o| o.contains(&i)).unwrap_or(true);
+                let path = (included && !fi.attrs.padding).then(|| folder.join(&fi.relative_filename));
+                ProbeTarget {
+                    index: i as u32,
+                    included,
+                    padding: fi.attrs.padding,
+                    had_data: stats.file_progress.get(i).copied().unwrap_or(0) > 0,
+                    path,
+                }
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn probe_targets(targets: Vec<ProbeTarget>) -> Vec<FileProbe> {
+    targets
+        .into_iter()
+        .map(|t| {
+            let on_disk = match t.path {
+                Some(path) => stat_path(&path),
+                None => OnDisk::Unknown,
+            };
+            FileProbe {
+                index: t.index,
+                included: t.included,
+                padding: t.padding,
+                had_data: t.had_data,
+                on_disk,
+            }
+        })
+        .collect()
+}
+
+fn snapshot_stamp_targets(h: &Handle20) -> Vec<(u32, PathBuf)> {
+    let folder = h.output_folder().to_path_buf();
+    let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
+    h.with_metadata(|md| {
+        md.file_infos
+            .iter()
+            .enumerate()
+            .filter(|(i, fi)| {
+                !fi.attrs.padding && only.as_ref().map(|o| o.contains(i)).unwrap_or(true)
+            })
+            .map(|(i, fi)| (i as u32, folder.join(&fi.relative_filename)))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn collect_stamps(targets: Vec<(u32, PathBuf)>) -> BTreeMap<u32, FileStamp> {
+    targets
+        .into_iter()
+        .filter_map(|(i, path)| match stat_path(&path) {
+            OnDisk::Present(stamp) => Some((i, stamp)),
+            _ => None,
+        })
+        .collect()
+}
+
 impl MaglevEngine {
     // ---- health: files, storage, no peers ----------------------------
 
     /// What the torrent knows about each file and what is on disk. A skipped or padding file is never
     /// looked up on disk.
     fn probe_files(&self, h: &Handle20, stats: &TorrentStats) -> Vec<FileProbe> {
-        let folder = h.output_folder().to_path_buf();
-        let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
-        h.with_metadata(|md| {
-            md.file_infos
-                .iter()
-                .enumerate()
-                .map(|(i, fi)| {
-                    let included = only.as_ref().map(|o| o.contains(&i)).unwrap_or(true);
-                    let on_disk = if included && !fi.attrs.padding {
-                        stat_path(&folder.join(&fi.relative_filename))
-                    } else {
-                        OnDisk::Unknown
-                    };
-                    FileProbe {
-                        index: i as u32,
-                        included,
-                        padding: fi.attrs.padding,
-                        had_data: stats.file_progress.get(i).copied().unwrap_or(0) > 0,
-                        on_disk,
-                    }
-                })
-                .collect::<Vec<FileProbe>>()
-        })
-        .unwrap_or_default()
+        probe_targets(snapshot_probe_targets(h, stats))
+    }
+
+    /// Async counterpart to `probe_files`: snapshots target paths under metadata access and runs
+    /// `stat_path` on the blocking pool.
+    async fn probe_files_async(&self, h: &Handle20, stats: &TorrentStats) -> Vec<FileProbe> {
+        let targets = snapshot_probe_targets(h, stats);
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        tokio::task::spawn_blocking(move || probe_targets(targets))
+            .await
+            .unwrap_or_default()
     }
 
     /// The probes and the per-file states of a torrent, or `None` when it can't be judged right now:
@@ -82,11 +148,57 @@ impl MaglevEngine {
         Some((probes, states))
     }
 
+    /// Async counterpart to `judge_files`: snapshots target paths, runs `folder_scannable` and `stat_path`
+    /// on the blocking pool, and persists any mtime refreshes via `save_filehealth_async`.
+    pub(super) async fn judge_files_async(
+        &self,
+        id: &str,
+        h: &Handle20,
+        stats: &TorrentStats,
+    ) -> Option<(Vec<FileProbe>, Vec<(u32, FileState)>)> {
+        if !matches!(rq_state(stats), RqState::Live | RqState::Paused) || stats.file_progress.is_empty() {
+            return None;
+        }
+        let had_progress = self
+            .meta
+            .lock()
+            .get(id)
+            .map(|m| m.max_progress_bytes > 0)
+            .unwrap_or(false);
+        let lost = self.lost_files(id);
+        if !had_progress && stats.progress_bytes == 0 && lost.is_empty() {
+            return None;
+        }
+        let folder = h.output_folder().to_path_buf();
+        let targets = snapshot_probe_targets(h, stats);
+        let mut probes = tokio::task::spawn_blocking(move || {
+            if !folder_scannable(&folder) {
+                return None;
+            }
+            Some(probe_targets(targets))
+        })
+        .await
+        .ok()??;
+        for p in probes.iter_mut().filter(|p| lost.contains(&p.index)) {
+            p.had_data = true;
+        }
+        let mut snapshot = self.filehealth.lock().get(id).map(|s| s.by_index());
+        if let Some(snap) = snapshot.as_ref() {
+            if let Some(next) = refresh_mtimes(&probes, stats.finished, snap) {
+                self.filehealth.lock().set(id, &next);
+                self.save_filehealth_async().await;
+                snapshot = Some(next);
+            }
+        }
+        let states = classify_files(&probes, stats.finished, snapshot.as_ref());
+        Some((probes, states))
+    }
+
     /// Drops the open handle of every included file that is gone from disk, so the next write makes
     /// the file again instead of writing into the deleted file.
-    pub(super) fn close_absent_handles(&self, h: &Handle20) {
+    pub(super) async fn close_absent_handles_async(&self, h: &Handle20) {
         let stats = h.stats();
-        for p in self.probe_files(h, &stats) {
+        for p in self.probe_files_async(h, &stats).await {
             if p.included && !p.padding && p.on_disk == OnDisk::Absent {
                 if let Err(e) = h.close_file(p.index as usize) {
                     warn!("could not close the handle of file {}: {e:#}", p.index);
@@ -97,28 +209,23 @@ impl MaglevEngine {
 
     /// Takes the size and time of every included file that exists and stores them in the sidecar.
     pub(super) fn snapshot_files(&self, id: &str, h: &Handle20) {
-        let folder = h.output_folder().to_path_buf();
-        let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
-        let stamps: BTreeMap<u32, FileStamp> = h
-            .with_metadata(|md| {
-                md.file_infos
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, fi)| {
-                        !fi.attrs.padding && only.as_ref().map(|o| o.contains(i)).unwrap_or(true)
-                    })
-                    .filter_map(|(i, fi)| match stat_path(&folder.join(&fi.relative_filename)) {
-                        OnDisk::Present(stamp) => Some((i as u32, stamp)),
-                        _ => None,
-                    })
-                    .collect::<BTreeMap<u32, FileStamp>>()
-            })
-            .unwrap_or_default();
+        let stamps = collect_stamps(snapshot_stamp_targets(h));
         let mut store = self.filehealth.lock();
         store.set(id, &stamps);
         if let Err(e) = store.save() {
             warn!("could not save the file snapshot: {e}");
         }
+    }
+
+    /// Async counterpart to `snapshot_files`: stats included files on the blocking pool and persists
+    /// the sidecar via `save_filehealth_async`.
+    pub(super) async fn snapshot_files_async(&self, id: &str, h: &Handle20) {
+        let targets = snapshot_stamp_targets(h);
+        let Ok(stamps) = tokio::task::spawn_blocking(move || collect_stamps(targets)).await else {
+            return;
+        };
+        self.filehealth.lock().set(id, &stamps);
+        self.save_filehealth_async().await;
     }
 
     /// Brings the snapshot in line after Maglev changed files itself (Remove file or Move), but only for
@@ -148,6 +255,13 @@ impl MaglevEngine {
         }
     }
 
+    pub(super) async fn forget_file_snapshot_async(&self, id: &str) {
+        let removed = self.filehealth.lock().remove(id);
+        if removed {
+            self.save_filehealth_async().await;
+        }
+    }
+
     pub(super) fn set_meta_health(&self, id: &str, tag: Option<&str>) {
         self.meta.lock().update(id, |m| {
             m.health = tag.map(str::to_string);
@@ -157,6 +271,17 @@ impl MaglevEngine {
             }
         });
         self.save_meta();
+    }
+
+    async fn set_meta_health_async(&self, id: &str, tag: Option<&str>) {
+        self.meta.lock().update(id, |m| {
+            m.health = tag.map(str::to_string);
+            if tag != Some(HEALTH_FILES_MISSING) {
+                m.lost_files.clear();
+                m.missing.clear();
+            }
+        });
+        self.save_meta_async().await;
     }
 
     /// A scan's verdict, written only if it still describes the torrent. A Recheck or Pick a folder forgets
@@ -190,7 +315,7 @@ impl MaglevEngine {
         });
         drop(_tick);
         if written {
-            self.save_meta();
+            self.save_meta_async().await;
         }
         written
     }
@@ -238,7 +363,7 @@ impl MaglevEngine {
             return false;
         }
         let stats = h.stats();
-        let Some((probes, states)) = self.judge_files(id, h, &stats) else {
+        let Some((probes, states)) = self.judge_files_async(id, h, &stats).await else {
             return false;
         };
         for p in probes
@@ -266,7 +391,7 @@ impl MaglevEngine {
                 // Still missing: the count is what this scan found, so a file that went since the last scan joins it
                 // and one that was put back leaves it.
                 if health.as_deref() == Some(HEALTH_FILES_MISSING) && found == Some(HEALTH_FILES_MISSING) {
-                    self.remember_missing(id, &missing, &unknown);
+                    self.remember_missing_async(id, &missing, &unknown).await;
                 }
                 false
             }
@@ -275,7 +400,7 @@ impl MaglevEngine {
                     return false;
                 }
                 if tag == HEALTH_FILES_MISSING {
-                    self.remember_missing(id, &missing, &unknown);
+                    self.remember_missing_async(id, &missing, &unknown).await;
                 }
                 self.tick_soon().await;
                 true
@@ -293,7 +418,7 @@ impl MaglevEngine {
                     tokio::time::timeout(DELETE_TIMEOUT, self.recheck_async(id, h.info_hash(), h, None, None, false)).await;
                 match rechecked {
                     Ok(Ok(())) => {
-                        self.set_meta_health(id, None);
+                        self.set_meta_health_async(id, None).await;
                         self.tick_soon().await;
                         true
                     }
@@ -310,13 +435,13 @@ impl MaglevEngine {
     /// missing") for files deleted while Maglev was open too. Only the count (`missing`) is written, never
     /// `lost_files`, and only while the tag still holds: a Recheck that cleared it must not get the count back.
     /// `unknown` are the files the scan couldn't look at (see `refresh_missing`).
-    pub(super) fn remember_missing(&self, id: &str, missing: &[u32], unknown: &[u32]) {
+    async fn remember_missing_async(&self, id: &str, missing: &[u32], unknown: &[u32]) {
         let mut changed = false;
         self.meta.lock().update(id, |m| {
             changed = refresh_missing(m, missing, unknown);
         });
         if changed {
-            self.save_meta();
+            self.save_meta_async().await;
         }
     }
 

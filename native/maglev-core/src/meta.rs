@@ -231,6 +231,14 @@ impl MetaStore {
         self.data.torrents.contains_key(id)
     }
 
+    /// Serializes the current metadata for off-thread persistence and clears the dirty flag.
+    /// Callers that fail to write the returned bytes should call `mark_dirty()`.
+    pub fn prepare_save(&mut self) -> std::io::Result<(PathBuf, Vec<u8>)> {
+        let bytes = serde_json::to_vec(&self.data).map_err(std::io::Error::other)?;
+        self.dirty = false;
+        Ok((self.path.clone(), bytes))
+    }
+
     /// Atomic write: temp file, flush to disk, rename over the real file.
     pub fn save(&mut self) -> std::io::Result<()> {
         let bytes = serde_json::to_vec(&self.data).map_err(std::io::Error::other)?;

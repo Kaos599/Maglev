@@ -402,7 +402,11 @@ impl MaglevEngine {
                     .collect()
             })
             .unwrap_or_default();
-        if longer_file_in(Path::new(&folder), &included) {
+        let check_folder = PathBuf::from(&folder);
+        let has_longer = tokio::task::spawn_blocking(move || longer_file_in(&check_folder, &included))
+            .await
+            .unwrap_or(false);
+        if has_longer {
             return Err(if picked {
                 longer_folder_error()
             } else {
@@ -439,12 +443,12 @@ impl MaglevEngine {
         };
         // Saved before the wait for the check below (up to `RECHECK_SETTLE`): Android closing Maglev during it must not
         // bring the old tag and count back on the next start.
-        self.save_meta();
-        self.forget_file_snapshot(id);
+        self.save_meta_async().await;
+        self.forget_file_snapshot_async(id).await;
         if added.is_ok() {
             self.settle_after_check(id, hash).await;
         }
-        self.save_meta();
+        self.save_meta_async().await;
         added
     }
 
@@ -465,7 +469,7 @@ impl MaglevEngine {
         }
         let finished = real_finished(&h, &stats);
         if finished {
-            self.snapshot_files(id, &h);
+            self.snapshot_files_async(id, &h).await;
         }
         self.meta.lock().update(id, |m| {
             settle_recheck(m, finished);

@@ -93,7 +93,7 @@ impl MaglevEngine {
                     m.queued = false;
                 }
             });
-            self.save_meta();
+            self.save_meta_async().await;
         }
         waiting
     }
