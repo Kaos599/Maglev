@@ -75,6 +75,8 @@ check('formatSize: junk -> empty', dl.formatSize(undefined) === '' && dl.formatS
 check('versionOf strips the v', dl.versionOf('v0.25') === '0.25' && dl.versionOf('v0.19-beta') === '0.19-beta');
 check('buttonLabel is always "Download latest"', dl.buttonLabel(latest, r1.asset) === 'Download latest');
 check('buttonTitle: Download Maglev 0.25, 24 MB', dl.buttonTitle(latest, r1.asset) === 'Download Maglev 0.25, 24 MB');
+check('buttonAriaLabel: Download latest, Maglev 0.25, 24 MB', dl.buttonAriaLabel(latest, r1.asset) === 'Download latest, Maglev 0.25, 24 MB');
+check('buttonAriaLabel: omits size when missing and starts with buttonLabel', dl.buttonAriaLabel(latest, {}) === 'Download latest, Maglev 0.25' && dl.buttonAriaLabel(latest, r1.asset).startsWith(dl.buttonLabel()));
 check('recentReleases: at most 5, newest first, only usable', (() => { const l = dl.recentReleases(releases, 5); return l.length === 5 && l[0].tag_name === 'v0.25'; })());
 check('fileLabel: plain English', /most phones/i.test(dl.fileLabel('arm64')) && /any device/i.test(dl.fileLabel('universal')));
 
@@ -119,6 +121,10 @@ check('index.html: no button text says arm64 any more', !dlButtons.some((a) => /
 check('index.html: "All releases on GitHub" link exists', /<a[^>]*href="https:\/\/github\.com\/Kaos599\/Maglev\/releases"[^>]*>[^<]*All releases on GitHub/.test(html));
 check('index.html: static fallback lists the baked version\'s four APKs', ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'universal'].every((k) => html.includes(`/download/v${version}/Maglev-v${version}-${k}.apk"`)));
 check('index.html: main button label is "Download latest"', /data-dl="main"[^>]*>[\s\S]*?<span data-dl-label>Download latest<\/span>/.test(html));
+const mainButtons = anchors.filter((a) => /data-dl="main"/.test(a));
+check('index.html: every main button aria-label starts with "Download latest"', mainButtons.length > 0 && mainButtons.every((a) => /aria-label="Download latest\b/.test(a)));
+const obtainiumAria = anchors.filter((a) => /<span>Add to Obtainium<\/span>/.test(a));
+check('index.html: Obtainium link aria-label starts with "Add to Obtainium"', obtainiumAria.length > 0 && obtainiumAria.every((a) => /aria-label="Add to Obtainium\b/.test(a)));
 check('index.html: includes download.js with defer', /<script src="\/maglev\/assets\/download\.js" defer><\/script>/.test(html));
 check('QR svg is committed and download.js uses it', fs.existsSync(path.join(ROOT, 'site/assets/qr-maglev.svg')) && fs.readFileSync(path.join(ROOT, 'site/assets/download.js'), 'utf8').includes('qr-maglev.svg'));
 check('index.html: no Other-files block left in the install section', !html.includes('id="other-files"') && !html.includes('data-dl-versions'));

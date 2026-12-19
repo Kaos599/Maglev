@@ -95,6 +95,11 @@
     return 'Download Maglev ' + versionOf(release.tag_name) + (size ? ', ' + size : '');
   }
 
+  function buttonAriaLabel(release, asset) {
+    var size = formatSize(asset && asset.size);
+    return buttonLabel() + ', Maglev ' + versionOf(release.tag_name) + (size ? ', ' + size : '');
+  }
+
   function fileLabel(kind) {
     var f = FILES.filter(function (x) { return x.kind === kind; })[0];
     return f ? f.label : kind;
@@ -264,8 +269,9 @@
         var row = el('ul', 'ver-row');
         r.files.forEach(function (f) {
           var li = el('li');
-          var a = link(f.url, f.part + ' \u00b7 ' + f.size);
-          a.title = f.label; a.setAttribute('aria-label', f.label + ' (' + f.part + '), ' + f.size);
+          var text = f.part + ' \u00b7 ' + f.size;
+          var a = link(f.url, text);
+          a.title = f.label; a.setAttribute('aria-label', text + ', ' + f.label);
           li.appendChild(a); row.appendChild(li);
         });
         v.appendChild(row);
@@ -320,7 +326,7 @@
         var label = a.querySelector('[data-dl-label]');
         if (label) label.textContent = buttonLabel();
         a.title = buttonTitle(release, asset);
-        a.setAttribute('aria-label', a.title);
+        a.setAttribute('aria-label', buttonAriaLabel(release, asset));
       }
     });
   }
@@ -350,7 +356,7 @@
 
   return {
     pickLatest: pickLatest, pickAsset: pickAsset, detectEnv: detectEnv, formatSize: formatSize,
-    recentReleases: recentReleases, buildDialog: buildDialog, fallbackDialog: fallbackDialog, formatDate: formatDate, versionOf: versionOf, buttonLabel: buttonLabel, buttonTitle: buttonTitle, fileLabel: fileLabel,
+    recentReleases: recentReleases, buildDialog: buildDialog, fallbackDialog: fallbackDialog, formatDate: formatDate, versionOf: versionOf, buttonLabel: buttonLabel, buttonTitle: buttonTitle, buttonAriaLabel: buttonAriaLabel, fileLabel: fileLabel,
     classify: classify, init: init,
   };
 });

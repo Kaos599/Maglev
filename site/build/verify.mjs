@@ -28,6 +28,18 @@ const decode = (s) =>
   s.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
 
+/** WCAG 2.5.3 Label in Name: every interactive element with an aria-label must include its visible text. */
+function checkAriaLabels(name, html) {
+  for (const m of html.matchAll(/<(a|button|summary)\b([^>]*\baria-label="([^"]*)"[^>]*)>([\s\S]*?)<\/\1>/gi)) {
+    const ariaLabel = norm(decode(m[3])).toLowerCase();
+    const visible = norm(decode(m[4].replace(/<svg\b[\s\S]*?<\/svg>/gi, ''))).toLowerCase();
+    if (!/[a-z0-9]/i.test(visible)) continue;
+    if (!ariaLabel.includes(visible)) {
+      fail(`${name}: <${m[1]}> aria-label "${norm(decode(m[3]))}" does not contain visible text "${visible}"`);
+    }
+  }
+}
+
 function checkFaq(name, html) {
   const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
   const parsed = [];
@@ -175,9 +187,10 @@ function staticChecks() {
   }
   for (const g of guideList()) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }
   checkLinks('404.html', fs.readFileSync(path.join(SITE, '404.html'), 'utf8'));
-  // One h1 each, and every <img> has alt, width and height.
+  // One h1 each, every <img> has alt, width and height, and every aria-label contains its visible text.
   for (const name of [...pages, '404.html']) {
     const html = fs.readFileSync(path.join(SITE, name), 'utf8');
+    checkAriaLabels(name, html);
     const h1 = (html.match(/<h1[\s>]/g) || []).length;
     if (h1 !== 1) fail(`${name}: ${h1} h1`);
     for (const img of html.match(/<img\b[^>]*>/g) || []) {
