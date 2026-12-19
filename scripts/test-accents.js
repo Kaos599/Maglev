@@ -60,10 +60,12 @@ const hueGap = (a, b) => {
         const onBg = contrast(c.accentText, c.bg);
         const onSurface = contrast(c.accentText, c.surface);
         const onRaised = contrast(c.accentText, p.surfaceRaised);
+        const textOnRaised = contrast(c.text, p.surfaceRaised);
         check(`${tag}: onAccent on fill`, onFill >= MIN, onFill.toFixed(2));
         check(`${tag}: accent text on bg`, onBg >= MIN, onBg.toFixed(2));
         check(`${tag}: accent text on surface`, onSurface >= MIN, onSurface.toFixed(2));
         check(`${tag}: accent text on raised surface`, onRaised >= MIN, onRaised.toFixed(2));
+        check(`${tag}: text on raised surface`, textOnRaised >= MIN, textOnRaised.toFixed(2));
         if (!pureBlack) rows.push(`${name.padEnd(7)} ${mode.padEnd(5)} fill ${c.accent} onAccent ${c.onAccent} ${onFill.toFixed(2)}  text ${c.accentText} on bg ${onBg.toFixed(2)}`);
       }
     }
@@ -129,6 +131,12 @@ const hueGap = (a, b) => {
   for (const bad of ['teal', '', 7, null, 'constructor', 'LIME']) {
     check(`saved ${JSON.stringify(bad)} falls back to lime`, migrateSettings({ appearance: { accent: bad } }).appearance.accent === 'lime');
   }
+
+  console.log('selected chip contrast');
+  const chip = read('components/ui/Chip.tsx');
+  check('selected chip uses solid c.accent fill', /selected:\s*\{[^}]*backgroundColor:\s*c\.accent\b/.test(chip));
+  check('selected chip label uses colors.onAccent', /selected\s*\?\s*colors\.onAccent\s*:\s*colors\.text/.test(chip));
+  check('selected chip does not layer alpha(c.accent, ...) behind accentText', !/alpha\(c\.accent\b/.test(chip) && !/colors\.accentText\b/.test(chip));
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

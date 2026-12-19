@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constants/theme';
+import { ThemeColors, radius, spacing, type, touch } from '../../constants/theme';
 import { PressableScale } from './PressableScale';
 
 export interface ChipProps {
@@ -34,12 +34,12 @@ export function Chip({ label, selected = false, onPress, count, disabled = false
         disabled && styles.disabled,
       ]}
     >
-      <Text style={[styles.label, { color: selected ? colors.accentText : colors.text }]}>
+      <Text style={[styles.label, { color: selected ? colors.onAccent : colors.text }]}>
         {label}
       </Text>
       {hasCount ? (
-        <View style={[styles.count, selected && styles.countSelected]}>
-          <Text style={[styles.countText, { color: selected ? colors.accentText : colors.textMuted }]}>{count}</Text>
+        <View style={styles.count}>
+          <Text style={[styles.countText, { color: selected ? colors.text : colors.textMuted }]}>{count}</Text>
         </View>
       ) : null}
     </PressableScale>
@@ -60,7 +60,7 @@ const makeStyles = (c: ThemeColors) =>
     },
     idle: { backgroundColor: c.surface, borderColor: c.border },
     pressed: { backgroundColor: c.surfaceRaised, borderColor: c.border },
-    selected: { backgroundColor: alpha(c.accent, 0.15), borderColor: c.accent },
+    selected: { backgroundColor: c.accent, borderColor: c.accent },
     disabled: { opacity: 0.4 },
     label: { ...type.bodyStrong, fontSize: type.size.md, flexShrink: 1 },
     count: {
@@ -72,6 +72,5 @@ const makeStyles = (c: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    countSelected: { backgroundColor: alpha(c.accent, 0.2) },
     countText: { ...type.mono, fontSize: type.size.xs },
   });
