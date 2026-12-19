@@ -410,18 +410,21 @@ enum Outcome {
 impl Downloads {
     /// Decides between one connection and several, and cleans the sidecar for the one chosen. Blocking file IO.
     pub(super) fn choose_parts(&self, id: &str) -> Parts {
-        let Some((folder, name, total, validator, resumable, parts_ok, split_off, requested)) = self.update(id, |r, _| {
-            (
-                PathBuf::from(&r.folder),
-                r.name.clone(),
-                r.size,
-                r.validator.clone(),
-                r.resumable,
-                r.parts_ok,
-                r.split_off,
-                r.segments,
-            )
-        }) else {
+        let Some((folder, name, total, validator, resumable, parts_ok, split_off, requested, io_lock)) =
+            self.update(id, |r, l| {
+                (
+                    PathBuf::from(&r.folder),
+                    r.name.clone(),
+                    r.size,
+                    r.validator.clone(),
+                    r.resumable,
+                    r.parts_ok,
+                    r.split_off,
+                    r.segments,
+                    l.io_lock.clone(),
+                )
+            })
+        else {
             return Parts::Single;
         };
         let want = split_count(&SplitFacts {
@@ -459,8 +462,8 @@ impl Downloads {
                 }
                 // Not splitting (any more): one connection continues from the bytes that are all there.
                 s.collapse_to_prefix();
-                let guard = self.inner.lock();
-                if guard.records.contains_key(id) {
+                let _io = io_lock.lock();
+                if self.inner.lock().records.contains_key(id) {
                     let _ = s.save(&side_path);
                 }
                 return Parts::Single;
@@ -787,7 +790,7 @@ impl Downloads {
                         }
                         if last_flush.elapsed() >= SIDECAR_FLUSH {
                             last_flush = Instant::now();
-                            self.flush_parts(id, &shared, &mut side, &side_path);
+                            self.flush_parts_async(id, &shared, &mut side, &side_path).await;
                         }
                         if mobile.is_some() {
                             // Each part's own speed, from how far its written position moved.
@@ -935,21 +938,21 @@ impl Downloads {
         for_good: bool,
     ) -> PartsEnd {
         let prefix = contiguous_prefix(&shared.snapshot());
-        let alive = self.update(id, |rec, live| {
+        let Some(io_lock) = self.update(id, |rec, live| {
             if for_good {
                 rec.split_off = true;
             }
             rec.held = prefix;
             live.bps = 0;
-        });
-        if alive.is_none() {
+            live.io_lock.clone()
+        }) else {
             return PartsEnd::Stop;
-        }
+        };
         tokio::task::block_in_place(|| {
+            let _io = io_lock.lock();
             let _ = shared.file.sync_data();
             side.segments = vec![Segment { start: 0, end: shared.total.saturating_sub(1), pos: prefix }];
-            let guard = self.inner.lock();
-            if guard.records.contains_key(id) {
+            if self.inner.lock().records.contains_key(id) {
                 let _ = side.save(side_path);
             }
         });
@@ -961,16 +964,40 @@ impl Downloads {
     }
 
     fn flush_parts(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path) {
+        let Some(io_lock) = self.io_lock_for(id) else {
+            return;
+        };
         tokio::task::block_in_place(|| {
+            let _io = io_lock.lock();
             // Snapshot first, then sync: a position only advances after its bytes are written, so every byte the
             // snapshot claims is on disk once sync_data returns. Syncing first could record bytes written after it.
             side.segments = shared.snapshot();
             let _ = shared.file.sync_data();
-            let guard = self.inner.lock();
-            if guard.records.contains_key(id) {
+            if self.inner.lock().records.contains_key(id) {
                 let _ = side.save(path);
             }
         });
+    }
+
+    async fn flush_parts_async(self: &Arc<Self>, id: &str, shared: &Arc<PartsShared>, side: &mut Sidecar, path: &Path) {
+        let Some(io_lock) = self.io_lock_for(id) else {
+            return;
+        };
+        // Snapshot first, then sync inside the blocking task so every byte the snapshot claims is on disk once sync_data returns.
+        side.segments = shared.snapshot();
+        let me = self.clone();
+        let id = id.to_string();
+        let shared = shared.clone();
+        let side = side.clone();
+        let path = path.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _io = io_lock.lock();
+            let _ = shared.file.sync_data();
+            if me.inner.lock().records.contains_key(&id) {
+                let _ = side.save(&path);
+            }
+        })
+        .await;
     }
 
     /// The ranged GET of one segment, with the same headers as every other request of the download.

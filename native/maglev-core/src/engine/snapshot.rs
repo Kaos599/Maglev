@@ -333,11 +333,13 @@ impl MaglevEngine {
                 out.push(self.moving_snapshot(&id, m, &e));
             }
         }
+        drop(meta);
         out.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
+        let downloads = self.downloads.snapshots();
         Ok(serde_json::json!({
             "torrents": out,
             "streaming": stream_active(),
-            "downloads": self.downloads.snapshots(),
+            "downloads": downloads,
             "debrid_jobs": debrid_jobs,
             "debrid_accounts": debrid_accounts,
         }))
@@ -587,3 +589,117 @@ fn held_files(p: &PendingAdd) -> Vec<FileDetail> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod list_bench_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    #[ignore]
+    fn bench_engine_list_under_slow_fsync() {
+        let base = std::env::temp_dir().join(format!("maglev-bench-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let session_dir = base.join("session");
+        let dl_dir = base.join("dl");
+        std::fs::create_dir_all(&session_dir).unwrap();
+        std::fs::create_dir_all(&dl_dir).unwrap();
+
+        let engine = MaglevEngine::new("{}", session_dir.to_str().unwrap(), dl_dir.to_str().unwrap()).unwrap();
+        // Start a local HTTP server that trickles bytes slowly so sidecar flushes fire.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let srv = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            listener.set_nonblocking(true).unwrap();
+            let mut conns = Vec::new();
+            while !stop_srv.load(Ordering::Relaxed) {
+                if let Ok((mut s, _)) = listener.accept() {
+                    let stop_c = stop_srv.clone();
+                    conns.push(std::thread::spawn(move || {
+                        let _ = s.set_nonblocking(false);
+                        let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut buf = [0u8; 2048];
+                        let n = s.read(&mut buf).unwrap_or(0);
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        if req.starts_with("HEAD") {
+                            let hdr = "HTTP/1.1 200 OK\r\nContent-Length: 10000000\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Disposition: attachment; filename=\"big.bin\"\r\n\r\n";
+                            let _ = s.write_all(hdr.as_bytes());
+                        } else {
+                            let hdr = "HTTP/1.1 200 OK\r\nContent-Length: 10000000\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\n\r\n";
+                            let _ = s.write_all(hdr.as_bytes());
+                            let chunk = vec![b'x'; 4096];
+                            while !stop_c.load(Ordering::Relaxed) {
+                                if s.write_all(&chunk).is_err() {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
+                        }
+                    }));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            for c in conns {
+                let _ = c.join();
+            }
+        });
+
+        // Release startup hold so downloads can start.
+        let _ = engine.set_transfers_allowed(true, STARTUP_HOLD);
+        let opts = serde_json::json!({ "allow_lan": true, "segments": 1 }).to_string();
+        let mut ids = Vec::new();
+        for i in 0..3 {
+            let url = format!("http://{addr}/file{i}.bin");
+            let added = engine.add_download(&url, &opts).unwrap();
+            ids.push(added.id);
+        }
+        // Wait until downloads are actively downloading and flush interval (2s) is approaching.
+        std::thread::sleep(Duration::from_millis(1800));
+
+        // Poll engine.list() across 2 full flush intervals (~5s total) while also measuring meta lock latency.
+        let mut list_samples_us = Vec::new();
+        let mut meta_samples_us = Vec::new();
+        let t_start = Instant::now();
+        while t_start.elapsed() < Duration::from_secs(5) {
+            let t0 = Instant::now();
+            let _ = engine.list().unwrap();
+            list_samples_us.push(t0.elapsed().as_micros() as u64);
+
+            let t1 = Instant::now();
+            let _m = engine.meta.lock();
+            meta_samples_us.push(t1.elapsed().as_micros() as u64);
+            drop(_m);
+
+            std::thread::sleep(Duration::from_millis(15));
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = engine.shutdown();
+        let _ = srv.join();
+        let _ = std::fs::remove_dir_all(&base);
+
+        list_samples_us.sort_unstable();
+        meta_samples_us.sort_unstable();
+        let pct = |v: &[u64], p: usize| v[v.len() * p / 100] as f64 / 1000.0;
+        eprintln!(
+            "BENCH MaglevEngine::list (n={}): p50={:.3}ms p95={:.3}ms p99={:.3}ms max={:.3}ms",
+            list_samples_us.len(),
+            pct(&list_samples_us, 50),
+            pct(&list_samples_us, 95),
+            pct(&list_samples_us, 99),
+            *list_samples_us.last().unwrap() as f64 / 1000.0,
+        );
+        eprintln!(
+            "BENCH MaglevEngine::meta.lock (n={}): p50={:.3}ms p95={:.3}ms p99={:.3}ms max={:.3}ms",
+            meta_samples_us.len(),
+            pct(&meta_samples_us, 50),
+            pct(&meta_samples_us, 95),
+            pct(&meta_samples_us, 99),
+            *meta_samples_us.last().unwrap() as f64 / 1000.0,
+        );
+    }
+}
+

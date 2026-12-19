@@ -518,7 +518,11 @@ impl Downloads {
     }
 
     fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) {
+        let Some(io_lock) = self.io_lock_for(c.id) else {
+            return;
+        };
         tokio::task::block_in_place(|| {
+            let _io = io_lock.lock();
             for r in runs {
                 let _ = r.file.sync_data();
             }
@@ -531,12 +535,59 @@ impl Downloads {
                     .collect(),
             });
             // Skipped when the download was removed meanwhile.
-            let guard = self.inner.lock();
-            sc.origin = guard.records.get(c.id).and_then(|r| r.video.as_ref()).and_then(|v| v.sidecar_origin());
-            if guard.records.contains_key(c.id) {
+            let (present, origin) = {
+                let guard = self.inner.lock();
+                match guard.records.get(c.id) {
+                    Some(rec) => (true, rec.video.as_ref().and_then(|v| v.sidecar_origin())),
+                    None => (false, None),
+                }
+            };
+            if present {
+                sc.origin = origin;
                 let _ = sc.save(&sidecar_path(c.folder, c.name));
             }
         });
+    }
+
+    async fn flush_stream_side_async(self: &Arc<Self>, c: &StreamCtx<'_>, runs: &[TrackRun]) {
+        let Some(io_lock) = self.io_lock_for(c.id) else {
+            return;
+        };
+        let files: Vec<Arc<File>> = runs.iter().map(|r| r.file.clone()).collect();
+        let mut sc = Sidecar::new(c.url, c.name, c.est, None);
+        sc.stream = Some(StreamSide {
+            tracks: runs
+                .iter()
+                .zip(c.tracks.iter())
+                .map(|(r, t)| TrackSide {
+                    done: r.done,
+                    bytes: r.bytes,
+                    total: t.items.len(),
+                    last_len: Some(r.last_len).filter(|n| *n > 0),
+                })
+                .collect(),
+        });
+        let path = sidecar_path(c.folder, c.name);
+        let me = self.clone();
+        let id = c.id.to_string();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _io = io_lock.lock();
+            for f in &files {
+                let _ = f.sync_data();
+            }
+            let (present, origin) = {
+                let guard = me.inner.lock();
+                match guard.records.get(&id) {
+                    Some(rec) => (true, rec.video.as_ref().and_then(|v| v.sidecar_origin())),
+                    None => (false, None),
+                }
+            };
+            if present {
+                sc.origin = origin;
+                let _ = sc.save(&path);
+            }
+        })
+        .await;
     }
 
     /// The transfer task of a stream download.
@@ -1207,7 +1258,7 @@ impl Downloads {
             }
             if last_flush.elapsed() >= SIDECAR_FLUSH {
                 last_flush = Instant::now();
-                self.flush_stream_side(c, runs);
+                self.flush_stream_side_async(c, runs).await;
             }
             if limit > 0 {
                 let got = runs[ti].bytes;

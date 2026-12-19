@@ -1701,3 +1701,192 @@ fn a_record_with_no_id_takes_a_short_link_of_its_own_site_and_learns_the_id() {
     assert_eq!(site_of("vm.tiktok.com"), "tiktok.com");
     assert_eq!(site_of("www.bbc.co.uk"), "bbc.co.uk");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn snapshots_do_not_stall_while_io_lock_is_held_for_slow_sidecar_write() {
+    let dir = tmp("snap_io_lock");
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&["wifi_only"]));
+    put(&d, "dl_a", State::Downloading, |r| {
+        r.name = "a.bin".into();
+        r.size = Some(100);
+        r.resumable = true;
+        r.validator = Some("\"v1\"".into());
+    });
+    let file = File::create(dir.join("a.bin.part")).unwrap();
+    let side_path = sidecar_path(&dir, "a.bin");
+    let io_lock = d.io_lock_for("dl_a").expect("io_lock present");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _io = io_lock.lock();
+        tx.send(()).unwrap();
+        // Simulate a slow sidecar fsync holding this download's io_lock.
+        std::thread::sleep(Duration::from_millis(150));
+    });
+    rx.recv().unwrap();
+
+    // Start a real sidecar flush that must wait on `io_lock`; if it held `Downloads::inner`,
+    // `snapshots()` below would block for the full 150 ms.
+    let d_flush = d.clone();
+    let sp_flush = side_path.clone();
+    let flusher = std::thread::spawn(move || {
+        let mut sc = Sidecar::new("https://x.test/a.bin", "a.bin", Some(100), Some("\"v1\"".into()));
+        d_flush.flush_side("dl_a", &mut sc, &sp_flush, &file, 42, true);
+    });
+    std::thread::sleep(Duration::from_millis(15));
+
+    let t0 = Instant::now();
+    let snaps = d.snapshots();
+    let elapsed = t0.elapsed();
+    assert_eq!(snaps.len(), 1);
+    assert!(
+        elapsed < Duration::from_millis(50),
+        "Downloads::snapshots() stalled for {:?} while io_lock was held",
+        elapsed
+    );
+
+    holder.join().unwrap();
+    flusher.join().unwrap();
+    let saved = Sidecar::load(&side_path).expect("sidecar saved after io_lock released");
+    assert_eq!(saved.resume_offset(), 42);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remove_while_slow_flush_holds_io_lock_does_not_resurrect_sidecar() {
+    let dir = tmp("rm_io_lock");
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&["wifi_only"]));
+    put(&d, "dl_a", State::Downloading, |r| {
+        r.name = "a.bin".into();
+        r.size = Some(100);
+        r.resumable = true;
+        r.validator = Some("\"v1\"".into());
+    });
+    let file = File::create(dir.join("a.bin.part")).unwrap();
+    let side_path = sidecar_path(&dir, "a.bin");
+    let io_lock = d.io_lock_for("dl_a").expect("io_lock present");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _io = io_lock.lock();
+        tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+    });
+    rx.recv().unwrap();
+
+    // Queue a flush behind `io_lock`, then remove the download while `io_lock` is still held.
+    let d_flush = d.clone();
+    let sp_flush = side_path.clone();
+    let flusher = std::thread::spawn(move || {
+        let mut sc = Sidecar::new("https://x.test/a.bin", "a.bin", Some(100), Some("\"v1\"".into()));
+        d_flush.flush_side("dl_a", &mut sc, &sp_flush, &file, 55, true);
+    });
+    std::thread::sleep(Duration::from_millis(10));
+
+    let d_rm = d.clone();
+    let remover = std::thread::spawn(move || {
+        d_rm.remove("dl_a", false).unwrap();
+    });
+
+    holder.join().unwrap();
+    flusher.join().unwrap();
+    remover.join().unwrap();
+
+    assert_eq!(d.state_of("dl_a"), None);
+    assert!(!side_path.exists(), "late flush recreated sidecar after remove");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn rename_part_effect_finalizes_or_sets_permission_error_outside_inner_lock() {
+    let dir = tmp("rename_effect");
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&["wifi_only"]));
+    // Success path: part file exists -> renamed to final file, sidecar removed, state Finished.
+    put(&d, "dl_ok", State::Verifying, |r| {
+        r.name = "ok.bin".into();
+        r.size = Some(5);
+        r.held = 5;
+    });
+    std::fs::write(part_path(&dir, "ok.bin"), b"hello").unwrap();
+    std::fs::write(sidecar_path(&dir, "ok.bin"), b"{}").unwrap();
+    let (st, _) = d.dispatch("dl_ok", Event::HashOk);
+    assert_eq!(st, State::Finished);
+    assert!(final_path(&dir, "ok.bin").exists());
+    assert!(!sidecar_path(&dir, "ok.bin").exists());
+
+    // Failure path: part file missing -> transitions to State::Error(DlError::Permission).
+    put(&d, "dl_err", State::Verifying, |r| {
+        r.name = "missing.bin".into();
+        r.size = Some(5);
+        r.held = 5;
+    });
+    let (st_err, _) = d.dispatch("dl_err", Event::HashOk);
+    assert_eq!(st_err, State::Error(DlError::Permission));
+    assert_eq!(d.state_of("dl_err"), Some(State::Error(DlError::Permission)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn bench_snapshots_under_slow_fsync() {
+    let dir = tmp("bench_snap");
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&["wifi_only"]));
+    let mut files = Vec::new();
+    for i in 0..3 {
+        let id = format!("dl_{i}");
+        let name = format!("f{i}.bin");
+        put(&d, &id, State::Downloading, |r| {
+            r.name = name.clone();
+            r.size = Some(10_000);
+            r.resumable = true;
+            r.validator = Some("\"v1\"".into());
+        });
+        let f = File::create(dir.join(format!("{name}.part"))).unwrap();
+        files.push((id, name, f));
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut workers = Vec::new();
+    for (id, name, file) in files {
+        let d2 = d.clone();
+        let dir2 = dir.clone();
+        let stop2 = stop.clone();
+        workers.push(std::thread::spawn(move || {
+            let side_path = sidecar_path(&dir2, &name);
+            let mut sc = Sidecar::new("https://x.test/f.bin", &name, Some(10_000), Some("\"v1\"".into()));
+            let mut pos = 100u64;
+            while !stop2.load(Ordering::Relaxed) {
+                d2.flush_side(&id, &mut sc, &side_path, &file, pos, true);
+                pos += 100;
+            }
+        }));
+    }
+    std::thread::sleep(Duration::from_millis(60));
+    let mut samples_us = Vec::with_capacity(200);
+    for _ in 0..200 {
+        let t0 = Instant::now();
+        let snap = d.snapshots();
+        let elapsed_us = t0.elapsed().as_micros() as u64;
+        assert_eq!(snap.len(), 3);
+        samples_us.push(elapsed_us);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    stop.store(true, Ordering::Relaxed);
+    for w in workers {
+        w.join().unwrap();
+    }
+    samples_us.sort_unstable();
+    let p50 = samples_us[samples_us.len() * 50 / 100];
+    let p95 = samples_us[samples_us.len() * 95 / 100];
+    let p99 = samples_us[samples_us.len() * 99 / 100];
+    let max = *samples_us.last().unwrap();
+    eprintln!(
+        "BENCH Downloads::snapshots (n={}): p50={:.3}ms p95={:.3}ms p99={:.3}ms max={:.3}ms",
+        samples_us.len(),
+        p50 as f64 / 1000.0,
+        p95 as f64 / 1000.0,
+        p99 as f64 / 1000.0,
+        max as f64 / 1000.0
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+

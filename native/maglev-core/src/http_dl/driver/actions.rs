@@ -567,6 +567,7 @@ impl Downloads {
         // The checks took a while. Under one lock: still paused (it may have been resumed), still the same file and
         // bytes as the record holds now, then the link and the transition together.
         let mut refusal: Option<EngineError> = None;
+        let mut relink_sidecar: Option<(Arc<Mutex<()>>, PathBuf, Sidecar)> = None;
         let stepped = self.dispatch_if(id, None, None, |rec, live| {
             if !matches!(rec.state, State::Paused(_)) || plan.as_ref().is_some_and(|p| !p.still_holds(rec)) {
                 refusal = Some(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
@@ -589,10 +590,16 @@ impl Downloads {
                 let folder = PathBuf::from(&rec.folder);
                 let mut sc = Sidecar::new(&reply.final_url, &rec.name, rec.size, rec.validator.clone());
                 sc.segments = p.segments.clone();
-                let _ = sc.save(&sidecar_path(&folder, &rec.name));
+                relink_sidecar = Some((live.io_lock.clone(), sidecar_path(&folder, &rec.name), sc));
             }
             Some(Event::NewLink { matches: true })
         });
+        if let Some((io_lock, path, sc)) = relink_sidecar {
+            let _io = io_lock.lock();
+            if self.inner.lock().records.contains_key(id) {
+                let _ = sc.save(&path);
+            }
+        }
         match (stepped, refusal) {
             (_, Some(e)) => Err(e),
             (Some(_), None) => Ok(()),
@@ -834,21 +841,20 @@ impl Downloads {
     pub fn shutdown(self: &Arc<Self>) {
         let ids: Vec<String> = self.inner.lock().records.keys().cloned().collect();
         for id in ids {
-            let working = matches!(self.state_of(&id), Some(State::Downloading));
-            if working {
-                // The state stays `Downloading` on disk, and `Restore` turns it into `Queued` at the next start.
-                self.update(&id, |rec, live| {
+            let to_flush = self
+                .update(&id, |rec, live| {
                     if let Some(t) = live.task.take() {
                         t.abort();
                     }
-                    write_record_sidecar(rec, live);
-                });
-            } else {
-                self.update(&id, |_, live| {
-                    if let Some(t) = live.task.take() {
-                        t.abort();
-                    }
-                });
+                    // The state stays `Downloading` on disk, and `Restore` turns it into `Queued` at the next start.
+                    (rec.state == State::Downloading).then(|| (live.io_lock.clone(), rec.clone(), live.parts.clone()))
+                })
+                .flatten();
+            if let Some((io_lock, rec, parts)) = to_flush {
+                let _io = io_lock.lock();
+                if self.inner.lock().records.contains_key(&id) {
+                    write_record_sidecar_parts(&rec, parts.as_ref());
+                }
             }
         }
         self.save();

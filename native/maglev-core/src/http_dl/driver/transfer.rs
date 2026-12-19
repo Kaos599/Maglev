@@ -669,9 +669,17 @@ impl Downloads {
     /// Creates the folder, decides whether the part file can be continued and opens it.
     /// `Err` carries the event to feed the machine.
     fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
-        let (folder, name, total, validator, resumable, url) = self
-            .update(id, |r, _| {
-                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r))
+        let (folder, name, total, validator, resumable, url, io_lock) = self
+            .update(id, |r, l| {
+                (
+                    PathBuf::from(&r.folder),
+                    r.name.clone(),
+                    r.size,
+                    r.validator.clone(),
+                    r.resumable,
+                    sidecar_url(r),
+                    l.io_lock.clone(),
+                )
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
         std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
@@ -709,12 +717,12 @@ impl Downloads {
         if can_resume(resumable, validator.as_deref(), total) {
             let mut sc = Sidecar::new(&url, &name, total, validator);
             sc.set_single_pos(held);
+            // Lock ordering: acquire `io_lock` before briefly checking `Downloads::inner`.
             // Skipped when the download was removed meanwhile (see `flush_side`).
-            let guard = self.inner.lock();
-            if guard.records.contains_key(id) {
+            let _io = io_lock.lock();
+            if self.inner.lock().records.contains_key(id) {
                 let _ = sc.save(&side_path);
             }
-            drop(guard);
         }
         self.update(id, |r, _| r.held = held);
         Ok((file, held))
@@ -933,7 +941,7 @@ impl Downloads {
                 if let Err(e) = wb.flush(&mut write) {
                     return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
                 }
-                self.flush_side(id, &mut side, &side_path, file, wb.written(), resumable);
+                self.flush_side_async(id, &mut side, &side_path, file, wb.written(), resumable).await;
             }
             if limit > 0 {
                 let got = wb.received();
@@ -1049,14 +1057,50 @@ impl Downloads {
         if !resumable {
             return;
         }
+        let Some(io_lock) = self.io_lock_for(id) else {
+            return;
+        };
         tokio::task::block_in_place(|| {
+            let _io = io_lock.lock();
             let _ = file.sync_data();
             side.set_single_pos(pos);
-            let guard = self.inner.lock();
-            if guard.records.contains_key(id) {
+            if self.inner.lock().records.contains_key(id) {
                 let _ = side.save(path);
             }
         });
+    }
+
+    async fn flush_side_async(
+        self: &Arc<Self>,
+        id: &str,
+        side: &mut Sidecar,
+        path: &Path,
+        file: &File,
+        pos: u64,
+        resumable: bool,
+    ) {
+        if !resumable {
+            return;
+        }
+        side.set_single_pos(pos);
+        let Some(io_lock) = self.io_lock_for(id) else {
+            return;
+        };
+        let me = self.clone();
+        let id = id.to_string();
+        let side = side.clone();
+        let path = path.to_path_buf();
+        let file = file.try_clone().ok();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _io = io_lock.lock();
+            if let Some(f) = file {
+                let _ = f.sync_data();
+            }
+            if me.inner.lock().records.contains_key(&id) {
+                let _ = side.save(&path);
+            }
+        })
+        .await;
     }
 
     /// `finish` after the last look at a link with no ETag or date. Resuming such a link was only ever vouched for by

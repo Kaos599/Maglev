@@ -288,6 +288,16 @@ impl Downloads {
             live.stalled = false;
         }
 
+        enum DiskEffect {
+            FlushSidecar { rec: DlRecord, parts: Option<Arc<PartsShared>> },
+            RenamePart { rec: DlRecord },
+            DeletePartIf { rec: DlRecord, delete: bool, was_finished: bool },
+        }
+
+        let io_lock = live.io_lock.clone();
+        let mut disk_effects: Vec<DiskEffect> = Vec::new();
+        let mut has_rename = false;
+
         for e in &effects {
             match e {
                 Effect::Probe => {
@@ -320,38 +330,99 @@ impl Downloads {
                         t.abort();
                     }
                 }
-                Effect::FlushSidecar => write_record_sidecar(rec, live),
+                Effect::FlushSidecar => {
+                    disk_effects.push(DiskEffect::FlushSidecar { rec: rec.clone(), parts: live.parts.clone() });
+                }
                 Effect::Notice(Notice::ServerSentWholeFile) => rec.notice = Some(WHOLE_FILE_NOTICE.to_string()),
                 Effect::Notice(Notice::DiskFull) => rec.notice = None,
                 Effect::RenamePart => {
-                    if let Err(msg) = finish_files(rec) {
-                        warn!("could not finish the download: {msg}");
-                        rec.state = State::Error(DlError::Permission);
-                        rec.error = Some(DlErrInfo {
-                            code: DlError::Permission.as_str().to_string(),
-                            message: error_message(DlError::Permission, None),
-                            http_status: None,
-                        });
-                    }
+                    has_rename = true;
+                    disk_effects.push(DiskEffect::RenamePart { rec: rec.clone() });
                 }
                 Effect::DeletePartIf(delete) => {
-                    delete_files(rec, *delete, before == State::Finished);
+                    disk_effects.push(DiskEffect::DeletePartIf {
+                        rec: rec.clone(),
+                        delete: *delete,
+                        was_finished: before == State::Finished,
+                    });
                 }
                 _ => {}
             }
         }
 
-        account_settle(rec, live, now_secs());
-        let final_state = rec.state;
+        if !has_rename {
+            account_settle(rec, live, now_secs());
+        }
+        let mut final_state = rec.state;
         if final_state == State::Gone {
             inner.records.remove(id);
             inner.live.remove(id);
         }
         drop(guard);
+
+        if !disk_effects.is_empty() {
+            // Lock ordering: always acquire `io_lock` before `Downloads::inner`.
+            let _io = io_lock.lock();
+            for de in disk_effects {
+                match de {
+                    DiskEffect::FlushSidecar { rec, parts } => {
+                        if self.inner.lock().records.contains_key(id) {
+                            write_record_sidecar_parts(&rec, parts.as_ref());
+                        }
+                    }
+                    DiskEffect::RenamePart { mut rec } => {
+                        let res = finish_files(&mut rec);
+                        let mut guard = self.inner.lock();
+                        let inner = &mut *guard;
+                        if let Some(stored) = inner.records.get_mut(id) {
+                            let live = inner.live.entry(id.to_string()).or_default();
+                            match res {
+                                Ok(()) => {
+                                    stored.name = rec.name;
+                                    stored.size = rec.size;
+                                    stored.held = rec.held;
+                                    stored.mux_needed = rec.mux_needed;
+                                    stored.mux_progress = rec.mux_progress;
+                                    stored.remux_to_mp4 = rec.remux_to_mp4;
+                                    stored.ts_fallback = rec.ts_fallback;
+                                }
+                                Err(msg) => {
+                                    warn!("could not finish the download: {msg}");
+                                    stored.state = State::Error(DlError::Permission);
+                                    stored.error = Some(DlErrInfo {
+                                        code: DlError::Permission.as_str().to_string(),
+                                        message: error_message(DlError::Permission, None),
+                                        http_status: None,
+                                    });
+                                }
+                            }
+                            account_settle(stored, live, now_secs());
+                            final_state = stored.state;
+                        } else {
+                            final_state = State::Gone;
+                        }
+                    }
+                    DiskEffect::DeletePartIf { rec, delete, was_finished } => {
+                        delete_files(&rec, delete, was_finished);
+                    }
+                }
+            }
+        }
+
         if before != next || !effects.is_empty() {
             self.save();
         }
         Some((final_state, effects))
+    }
+
+    /// Returns the per-download I/O lock if the record still exists. Never call while holding `Downloads::inner`
+    /// to then lock the returned mutex; always drop `Downloads::inner` before locking `io_lock`.
+    pub(super) fn io_lock_for(&self, id: &str) -> Option<Arc<Mutex<()>>> {
+        let mut guard = self.inner.lock();
+        if !guard.records.contains_key(id) {
+            return None;
+        }
+        Some(guard.live.entry(id.to_string()).or_default().io_lock.clone())
     }
 
     pub(super) fn update<R>(&self, id: &str, f: impl FnOnce(&mut DlRecord, &mut Live) -> R) -> Option<R> {

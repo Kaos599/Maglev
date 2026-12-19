@@ -220,6 +220,9 @@ struct Live {
     /// Memory only: the host signs it and the signature runs out, so it is read again after a restart, a refusal,
     /// Retry and Change link (`specs/cloud-share-links`). `None` for any other link.
     direct: Option<Resolved>,
+    /// Serializes disk I/O (sidecar writes, file renames/deletes) for this download outside `Downloads::inner`.
+    /// Lock ordering: always acquire `io_lock` BEFORE `Downloads::inner`; never acquire `io_lock` while holding `Downloads::inner`.
+    io_lock: Arc<Mutex<()>>,
 }
 
 /// The address a request for bytes goes to: the share link's file address when one was found, else the link itself.
@@ -772,13 +775,19 @@ fn persisted_page_url(url: &str) -> Option<String> {
 
 /// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
 /// over several connections.
+#[cfg(test)]
 fn write_record_sidecar(rec: &DlRecord, live: &Live) {
+    write_record_sidecar_parts(rec, live.parts.as_ref());
+}
+
+/// Same as `write_record_sidecar`, taking cloned parts so callers can run disk I/O outside `Downloads::inner`.
+fn write_record_sidecar_parts(rec: &DlRecord, parts: Option<&Arc<PartsShared>>) {
     if !(can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty()) {
         return;
     }
     let path = sidecar_path(Path::new(&rec.folder), &rec.name);
     let mut sc = Sidecar::new(&sidecar_url(rec), &rec.name, rec.size, rec.validator.clone());
-    match &live.parts {
+    match parts {
         Some(p) => sc.segments = p.snapshot(),
         None => match single_pos_to_write(Sidecar::load(&path).as_ref(), rec.held) {
             Some(pos) => sc.set_single_pos(pos),
