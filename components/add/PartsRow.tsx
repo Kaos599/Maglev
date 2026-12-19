@@ -32,6 +32,7 @@ export function PartsRow({ defaultParts, picked, onPick, decided = null, disable
   const read = decided ? partsRow.readDecided(1, partsRow.decided[decided]) : picked != null ? partsRow.readPicked(value) : partsRow.readDefault(value);
   const shown = decided ? 1 : value;
 
+  // The value reads "Parts, 8, your default" as one sentence, so the title beside it is not read again on its own.
   const valueNode = (
     <View style={styles.valueWrap} accessible accessibilityLabel={read}>
       <Text style={styles.value}>
@@ -60,14 +61,18 @@ export function PartsRow({ defaultParts, picked, onPick, decided = null, disable
         // Large text: Parts and Change share the first line, the value takes the next.
         <>
           <View style={styles.line}>
-            <Text style={styles.title}>{partsRow.title}</Text>
+            <Text style={styles.title} importantForAccessibility="no">
+              {partsRow.title}
+            </Text>
             {changeNode}
           </View>
           {valueNode}
         </>
       ) : (
         <View style={styles.line}>
-          <Text style={styles.title}>{partsRow.title}</Text>
+          <Text style={styles.title} importantForAccessibility="no">
+              {partsRow.title}
+            </Text>
           <View style={styles.spacer} />
           {valueNode}
           {changeNode}
@@ -106,6 +111,6 @@ const makeStyles = (c: ThemeColors) =>
     tag: { ...type.body, fontSize: type.size.lg, color: c.textMuted },
     changeHit: { minHeight: touch.min, minWidth: touch.min, justifyContent: 'center', alignItems: 'flex-end' },
     change: { minHeight: touch.min, minWidth: touch.min, justifyContent: 'center', alignItems: 'flex-end' },
-    changeText: { ...type.bodyStrong, fontSize: type.size.base, color: c.accent },
+    changeText: { ...type.bodyStrong, fontSize: type.size.base, color: c.accentText },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   });
