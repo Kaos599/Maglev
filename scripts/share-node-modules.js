@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 /**
- * Point a worktree at another checkout's node_modules instead of installing a
- * second copy. The default source is the repository's main worktree.
+ * Share one checkout's node_modules with another worktree, package by package.
+ *
+ * A whole-directory symlink is not used: node_modules contains relative links into
+ * the repository (maglev-engine -> ../modules/maglev-engine), and through a symlinked
+ * node_modules those resolve inside the checkout that owns the real directory. Every
+ * entry is mirrored instead, so in-repo links point at the worktree that is asking.
  *
  * It never deletes anything: a real node_modules is renamed to
- * node_modules.bak.<timestamp> before the link is made. It refuses when
+ * node_modules.bak.<timestamp> before the mirror is made. It refuses when
  * package-lock.json differs, because the two trees would not match.
  *
  *   node scripts/share-node-modules.js --target ../wt-1234
@@ -24,6 +28,19 @@ function fail(message) {
 
 function hash(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function exists(entry) {
+  try {
+    fs.lstatSync(entry);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isUnder(child, parent) {
+  return child === parent || child.startsWith(parent + path.sep);
 }
 
 function parse(argv) {
@@ -78,20 +95,21 @@ let stat = null;
 try {
   stat = fs.lstatSync(targetModules);
 } catch {
-  // Missing: link it below.
+  // Missing: mirror it below.
 }
 
 if (stat) {
   if (stat.isSymbolicLink()) {
-    const current = path.resolve(target, fs.readlinkSync(targetModules));
-    if (current === sourceModules) {
-      console.log('Already shared: ' + targetModules + ' -> ' + sourceModules);
-      process.exit(0);
+    if (!options.replace) {
+      fail(
+        targetModules + ' is a whole-directory symlink, which breaks in-repo links like maglev-engine.\n' +
+          'Pass --replace to convert it to a per-package mirror.',
+      );
     }
-    if (!options.replace) fail(targetModules + ' links to ' + current + '. Pass --replace to repoint it.');
     fs.unlinkSync(targetModules);
-  } else if (stat.isDirectory()) {
-    // Some worktrees share package by package: node_modules/<pkg> -> main checkout.
+  } else if (!stat.isDirectory()) {
+    fail(targetModules + ' is not a directory.');
+  } else {
     const entries = fs.readdirSync(targetModules);
     const links = entries.filter((entry) => {
       try {
@@ -100,18 +118,45 @@ if (stat) {
         return false;
       }
     });
-    if (entries.length && links.length >= entries.length * 0.9) {
-      console.log('Already shares ' + sourceModules + ' through entry symlinks: ' + targetModules);
-      process.exit(0);
+    if (entries.length && links.length < entries.length * 0.9) {
+      if (!options.replace) {
+        fail(targetModules + ' is a real install. Pass --replace to move it aside (it is renamed, never deleted).');
+      }
+      const backup = targetModules + '.bak.' + Date.now();
+      fs.renameSync(targetModules, backup);
+      console.log('Moved the old tree to ' + backup + '. Delete it when the mirror works.');
     }
-    if (!options.replace) {
-      fail(targetModules + ' is a real directory. Pass --replace to move it aside (it is renamed, never deleted).');
-    }
-    const backup = targetModules + '.bak.' + Date.now();
-    fs.renameSync(targetModules, backup);
-    console.log('Moved the old tree to ' + backup + '. Delete it when the shared link works.');
   }
 }
 
-fs.symlinkSync(sourceModules, targetModules, 'dir');
-console.log('Shared: ' + targetModules + ' -> ' + sourceModules);
+fs.mkdirSync(targetModules, { recursive: true });
+
+let linked = 0;
+let kept = 0;
+for (const entry of fs.readdirSync(sourceModules)) {
+  const from = path.join(sourceModules, entry);
+  const to = path.join(targetModules, entry);
+  if (exists(to)) {
+    kept++;
+    continue;
+  }
+  let real = from;
+  try {
+    real = fs.realpathSync(from);
+  } catch {
+    // A broken source link is mirrored as it is.
+  }
+  let linkTo = from;
+  if (isUnder(real, source) && !isUnder(real, sourceModules)) {
+    // An in-repo package (maglev-engine): point at this worktree's own copy.
+    const inTarget = path.join(target, real.slice(source.length));
+    if (fs.existsSync(inTarget)) linkTo = inTarget;
+  }
+  fs.symlinkSync(linkTo, to, 'dir');
+  linked++;
+}
+
+console.log(
+  'Shared ' + linked + ' entries into ' + targetModules + ' from ' + sourceModules +
+    (kept ? ' (' + kept + ' already present)' : '') + '.',
+);
