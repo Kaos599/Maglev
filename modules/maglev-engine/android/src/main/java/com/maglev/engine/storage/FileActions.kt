@@ -12,8 +12,6 @@ import java.io.File
 
 /** Open, share and reveal files through FileProvider (POSIX paths) or document URIs (SAF). */
 object FileActions {
-    private const val EXTERNAL_DOCS = "com.android.externalstorage.documents"
-
     fun authority(context: Context) = context.packageName + ".maglev.fileprovider"
 
     /** Resolves a content URI for a torrent file (or candidate SAF relative paths), or null. */
@@ -125,7 +123,8 @@ object FileActions {
 
     /**
      * Opens the folder. Tries ACTION_VIEW on the folder's document URI (the system Files app and most file
-     * managers open it), then the system Downloads list. Returns null on success, else a plain message.
+     * managers open it), then the folder picker opened at that folder, then the system Downloads list.
+     * Returns null on success, else a plain message.
      * Before Android 10 the stock Files app takes the intent, then crashes inside itself on a folder document URI
      * ("Invalid URI") and drops the user on the launcher. That happens after startActivity returns, so it cannot be
      * caught; those versions go straight to the Downloads list, which always opens.
@@ -137,7 +136,14 @@ object FileActions {
                 .setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (start(context, view, "") == null) return null
-            // Not ACTION_OPEN_DOCUMENT_TREE: that is a "grant access to this folder" picker, not a file browser.
+        }
+        // No app took the folder VIEW. The folder picker is a picker, not a browser, but it opens at the
+        // folder itself (EXTRA_INITIAL_URI), which beats the Downloads list showing the wrong place.
+        if (docUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val pick = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .putExtra(DocumentsContract.EXTRA_INITIAL_URI, docUri)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (start(context, pick, "") == null) return null
         }
         val fallback = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return if (start(context, fallback, "") == null) null else "No file manager could open this folder"
@@ -149,12 +155,8 @@ object FileActions {
             val t = Uri.parse(tree)
             return DocumentsContract.buildDocumentUriUsingTree(t, DocumentsContract.getTreeDocumentId(t))
         }
-        val prefix = "/storage/emulated/0/"
-        if (outputFolder.startsWith(prefix)) {
-            val rel = outputFolder.removePrefix(prefix).trimEnd('/')
-            return DocumentsContract.buildDocumentUri(EXTERNAL_DOCS, "primary:$rel")
-        }
-        return null
+        // The same volume mapping the picker uses: primary storage, an SD card or USB drive, or none.
+        return SafStorageManager.documentUriForPath(outputFolder)
     }
 
     private fun start(context: Context, intent: Intent, notFound: String): String? {

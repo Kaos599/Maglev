@@ -3,6 +3,7 @@ package com.maglev.engine.storage
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
@@ -492,24 +493,34 @@ object SafStorageManager {
      * becomes `primary:Download/X`, and `/storage/1234-ABCD/X` (an SD card) becomes `1234-ABCD:X`. Null for a path on no
      * shared volume (app-private folders), which the picker can't open at.
      */
-    fun documentUriForPath(path: String): Uri? {
-        val clean = path.trimEnd('/')
-        val primary = "/storage/emulated/0"
-        val docId = when {
-            clean == primary -> "primary:"
-            clean.startsWith("$primary/") -> "primary:" + clean.removePrefix("$primary/")
-            clean.startsWith("/storage/") -> {
-                val rest = clean.removePrefix("/storage/")
-                val volume = rest.substringBefore('/')
-                if (volume.isEmpty() || volume == "emulated" || volume == "self") return null
-                "$volume:" + rest.substringAfter('/', "")
-            }
-            else -> return null
-        }
+    @Suppress("DEPRECATION") // The per-user primary root; Environment has no undeprecated getter for it.
+    fun documentUriForPath(path: String, primary: String = Environment.getExternalStorageDirectory().absolutePath): Uri? {
+        val docId = documentIdForPath(path, primary) ?: return null
         return try {
             DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * The document id [documentUriForPath] builds: `primary:Download/X` under [primary] (the current user's
+     * emulated storage, not always /storage/emulated/0), `1234-ABCD:X` on a card, and null for a path on no
+     * shared volume. Pure, so the mapping can be tested off-device.
+     */
+    fun documentIdForPath(path: String, primary: String): String? {
+        val clean = path.trimEnd('/')
+        val root = primary.trimEnd('/')
+        return when {
+            clean == root -> "primary:"
+            clean.startsWith("$root/") -> "primary:" + clean.removePrefix("$root/")
+            clean.startsWith("/storage/") -> {
+                val rest = clean.removePrefix("/storage/")
+                val volume = rest.substringBefore('/')
+                if (volume.isEmpty() || volume == "emulated" || volume == "self") null
+                else "$volume:" + rest.substringAfter('/', "")
+            }
+            else -> null
         }
     }
 
