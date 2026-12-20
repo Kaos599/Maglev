@@ -17,7 +17,7 @@ function check(name, cond, extra) {
 }
 
 async function main() {
-  const { admit, pendingNeedOf } = await import('../utils/admission.ts');
+  const { admit, pendingNeedOf, stagingFactorOf } = await import('../utils/admission.ts');
   const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'admission-vectors.json'), 'utf8'));
   check('at least 10 vectors', vectors.length >= 10, String(vectors.length));
   for (const v of vectors) {
@@ -35,10 +35,16 @@ async function main() {
       pendingNeed = pendingNeedOf(v.torrents, downloads);
       check(`${v.name}: pendingNeed is ${v.expectPendingNeed}`, pendingNeed === v.expectPendingNeed, String(pendingNeed));
     }
+    // A vector gives either a ready stagingFactor or the free-space answer it is computed from.
+    let stagingFactor = v.stagingFactor;
+    if (stagingFactor === undefined) {
+      stagingFactor = stagingFactorOf(v.space);
+      check(`${v.name}: stagingFactor is ${v.expectStagingFactor}`, stagingFactor === v.expectStagingFactor, String(stagingFactor));
+    }
     const out = admit({
       freeBytes: v.freeBytes,
       pendingNeed,
-      stagingFactor: v.stagingFactor,
+      stagingFactor,
       selectionBytes: v.selectionBytes,
     });
     check(`${v.name} -> ${v.expect}`, out.result === v.expect, `got ${out.result}, need ${out.need}, budget ${out.budget}`);
@@ -86,6 +92,16 @@ async function main() {
   }
   const feed = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt'), 'utf8');
   check('feed admission takes off the storage reserve too', /StorageGuard\.shareCardFree\(free, /.test(feed));
+  // A staged file on the phone and its copy on an SD card each need the size once, not twice on the smaller drive
+  // (a 50 GB file with 60 GB on the phone and 200 GB on the card was refused). Every caller asks the one rule.
+  for (const f of ['app/add-torrent.tsx', 'utils/useDownloadAdmission.ts', 'utils/assistant/toolRunner.ts']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    check(`${f}: the staging factor comes from stagingFactorOf`, /stagingFactorOf\(/.test(src) && !/mode === 'staging' \? 2 : 1/.test(src));
+  }
+  const share = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt'), 'utf8');
+  for (const [name, src] of [['EngineHost.feedFits', feed], ['QuickShareAdd.lowSpace', share]]) {
+    check(`${name}: the staging factor comes from Admission.stagingFactorOf`, /Admission\.stagingFactorOf\(space\)/.test(src) && !/if \(staged\) 2 else 1/.test(src));
+  }
   const hook = fs.readFileSync(path.join(__dirname, '..', 'utils', 'useDownloadAdmission.ts'), 'utf8');
   check('the admission hook returns the no-space body', /noSpaceBody\(/.test(hook));
   for (const f of ['app/add-download.tsx', 'app/download-options.tsx', 'components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx', 'components/browser/BatchSheet.tsx']) {

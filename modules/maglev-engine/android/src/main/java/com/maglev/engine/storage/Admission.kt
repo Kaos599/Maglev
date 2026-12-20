@@ -29,7 +29,7 @@ object Admission {
     /**
      * Fits: need <= budget - 1 GB. Tight: need <= budget. Else DoesntFit.
      * [freeBytes] is the smaller of the folder and the SAF target when staged, [pendingNeed] is what unfinished
-     * torrents and link downloads still have to write ([pendingNeedFromList]), [stagingFactor] is 2 when staged else 1.
+     * torrents and link downloads still have to write ([pendingNeedFromList]), [stagingFactor] is [stagingFactorOf].
      */
     fun admit(freeBytes: Long, pendingNeed: Long, stagingFactor: Int, selectionBytes: Long): Outcome {
         val need = selectionBytes * stagingFactor
@@ -40,6 +40,39 @@ object Admission {
             else -> Result.DoesntFit
         }
         return Outcome(result, need, budget, budget - need)
+    }
+
+    /**
+     * How many times a new download's size has to fit in the smaller free space of the folder and the SAF target.
+     * A staged download is written in the staging folder on the phone and copied to the chosen folder when it
+     * finishes. On another drive (an SD card) each drive needs the file once, and the smaller free space already
+     * stands for both: 1. On one drive the file and its copy sit there together: 2, and so does a chosen folder whose
+     * drive or free space can't be told. Not staged: 1. Port of `stagingFactorOf` in `utils/admission.ts`.
+     */
+    fun stagingFactor(mode: String?, stagingRoot: String?, targetPath: String?, targetFreeKnown: Boolean): Int {
+        if (mode != "staging") return 1
+        if (!targetFreeKnown) return 2
+        val own = driveOf(stagingRoot)
+        val target = driveOf(targetPath)
+        return if (own != null && target != null && own != target) 1 else 2
+    }
+
+    /** [stagingFactor] of a `freeSpace()` answer (`mode`, `stagingRoot` or `path`, `targetPath`, `targetFreeBytes`). */
+    fun stagingFactorOf(space: Map<String, Any?>): Int = stagingFactor(
+        space["mode"] as? String,
+        (space["stagingRoot"] as? String) ?: (space["path"] as? String),
+        space["targetPath"] as? String,
+        space["targetFreeBytes"] is Number,
+    )
+
+    private val INTERNAL_PATH = Regex("^/(data|sdcard|storage/(emulated|self))(/|$)")
+    private val VOLUME_PATH = Regex("^/(?:storage|mnt/media_rw)/([^/]+)")
+
+    /** The drive a path is on: `internal`, an SD card's or USB drive's name, or null. Port of `driveOf`. */
+    fun driveOf(path: String?): String? {
+        if (path.isNullOrEmpty()) return null
+        if (INTERNAL_PATH.containsMatchIn(path)) return "internal"
+        return VOLUME_PATH.find(path)?.groupValues?.get(1)?.lowercase(java.util.Locale.ROOT)
     }
 
     /** Same set as `AutoRetry.RETRY_STATUSES`: an HTTP error worth another try. */

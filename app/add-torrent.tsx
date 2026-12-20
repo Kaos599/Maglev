@@ -25,7 +25,7 @@ import { SelectionCard } from '../components/add/SelectionCard';
 import { DebridChoice, type DebridStatus } from '../components/add/DebridChoice';
 import { Card } from '../components/settings/SettingsParts';
 import { PrioritySheet } from '../components/detail/PrioritySheet';
-import { admissionFree, admit, pendingNeedOf, pendingOnDrive, type AdmissionOutcome } from '../utils/admission';
+import { admissionFree, admit, pendingNeedOf, pendingOnDrive, stagingFactorOf, type AdmissionOutcome } from '../utils/admission';
 import { useFreeSpace, useSpaceRecheck } from '../utils/useDownloadAdmission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
@@ -938,7 +938,7 @@ export default function AddTorrentScreen() {
   const freeBytes = freeSpace ? admissionFree(freeSpace) : null;
   const pending = pendingOnDrive(freeSpace?.path, telemetry.torrents, downloads, freeSpace);
   const pendingNeed = pendingNeedOf(pending.torrents, pending.downloads);
-  const stagingFactor = freeSpace?.mode === 'staging' ? 2 : 1;
+  const stagingFactor = stagingFactorOf(freeSpace);
   const admission: AdmissionOutcome | null =
     // A TorBox file list without sizes has nothing to measure against free space.
     meta && freeBytes !== null && selectedBytes > 0 && !(debridOn && !sizesKnown)

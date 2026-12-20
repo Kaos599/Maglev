@@ -229,7 +229,7 @@ object QuickShareAdd {
         // Judge against what the storage rule keeps free (StorageGuard), or the card offers Download for a
         // transfer that is paused as Storage full the moment it starts. The text shows the space Maglev can use.
         val usable = StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
-        val out = Admission.admit(usable, pending, if (staged) 2 else 1, needBytes)
+        val out = Admission.admit(usable, pending, Admission.stagingFactorOf(space), needBytes)
         if (out.result != Admission.Result.DoesntFit) return null
         val mib = 1024L * 1024
         val shortfall = (out.need - out.budget).coerceAtLeast(1L)

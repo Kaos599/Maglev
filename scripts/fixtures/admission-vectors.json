@@ -531,5 +531,107 @@
     "selectionBytes": 5905580032,
     "expectPendingNeed": 4294967296,
     "expect": "Tight"
+  },
+  {
+    "name": "staged to an SD card: 50 GB checked once on each drive (60 GB phone, 200 GB card)",
+    "freeBytes": 64424509440,
+    "pendingNeed": 0,
+    "space": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "targetFreeBytes": 214748364800
+    },
+    "expectStagingFactor": 1,
+    "selectionBytes": 53687091200,
+    "expect": "Fits"
+  },
+  {
+    "name": "staged to an SD card that is the smaller drive: the card must hold it",
+    "freeBytes": 42949672960,
+    "pendingNeed": 0,
+    "space": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "targetFreeBytes": 42949672960
+    },
+    "expectStagingFactor": 1,
+    "selectionBytes": 53687091200,
+    "expect": "DoesntFit"
+  },
+  {
+    "name": "staged to a card named by its media_rw path is another drive too",
+    "freeBytes": 64424509440,
+    "pendingNeed": 0,
+    "space": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/mnt/media_rw/1234-ABCD/Movies",
+      "targetFreeBytes": 214748364800
+    },
+    "expectStagingFactor": 1,
+    "selectionBytes": 53687091200,
+    "expect": "Fits"
+  },
+  {
+    "name": "staged to a phone folder: the file and its copy share one drive, twice the size",
+    "freeBytes": 64424509440,
+    "pendingNeed": 0,
+    "space": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/emulated/0/Movies",
+      "targetFreeBytes": 64424509440
+    },
+    "expectStagingFactor": 2,
+    "selectionBytes": 53687091200,
+    "expect": "DoesntFit"
+  },
+  {
+    "name": "staged, the chosen folder has no path: twice the size, a doubt never lets too much in",
+    "freeBytes": 64424509440,
+    "pendingNeed": 0,
+    "space": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": null,
+      "targetFreeBytes": null
+    },
+    "expectStagingFactor": 2,
+    "selectionBytes": 53687091200,
+    "expect": "DoesntFit"
+  },
+  {
+    "name": "staged to a card whose free space could not be read: twice the size",
+    "freeBytes": 64424509440,
+    "pendingNeed": 0,
+    "space": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "targetFreeBytes": null
+    },
+    "expectStagingFactor": 2,
+    "selectionBytes": 53687091200,
+    "expect": "DoesntFit"
+  },
+  {
+    "name": "a card folder written straight to is never doubled",
+    "freeBytes": 64424509440,
+    "pendingNeed": 0,
+    "space": {
+      "mode": "direct",
+      "path": "/storage/1234-ABCD/Download/Maglev"
+    },
+    "expectStagingFactor": 1,
+    "selectionBytes": 53687091200,
+    "expect": "Fits"
   }
 ]

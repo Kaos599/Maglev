@@ -19,7 +19,7 @@ import type {
   Detail, DetailFile, DownloadSnapshot, EngineResult, FilePriorityEntry, FreeSpace, MaglevEngineApi, Metadata,
   MetadataFile, PlaybackSupport, Snapshot,
 } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
-import { ADMISSION_RESERVE_BYTES, admissionFree, admit, pendingNeedOf } from '../admission.ts';
+import { ADMISSION_RESERVE_BYTES, admissionFree, admit, pendingNeedOf, stagingFactorOf } from '../admission.ts';
 import type { AdmissionOutcome } from '../admission.ts';
 import { buildMagnet, infoHashFromMagnet, normalizeInfoHash, withTorrentSource } from '../search/magnet.ts';
 import { browseArgsFromQuery, collapseWorks, filterForBrowse, orderBrowse, workKey } from '../search/browse.ts';
@@ -448,7 +448,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       freeBytes: Math.min(fsRes.freeBytes, fsRes.targetFreeBytes ?? fsRes.freeBytes),
       usableBytes: admissionFree(fsRes),
       pendingNeed,
-      stagingFactor: fsRes.mode === 'staging' ? 2 : 1,
+      stagingFactor: stagingFactorOf(fsRes),
       mode: fsRes.mode,
       path: fsRes.path,
       unfinished,

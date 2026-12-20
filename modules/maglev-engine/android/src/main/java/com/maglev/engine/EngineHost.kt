@@ -3421,7 +3421,7 @@ object EngineHost {
         val pending = if (isOk(list)) Admission.pendingNeedFromList(list) else 0L
         // Less the storage rule's reserve, as the share card and the app do, so a feed match isn't paused at once.
         val usable = com.maglev.engine.service.StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
-        val out = Admission.admit(usable, pending, if (staged) 2 else 1, selection)
+        val out = Admission.admit(usable, pending, Admission.stagingFactorOf(space), selection)
         if (out.result == Admission.Result.DoesntFit) Log.i(TAG, "feed match does not fit: need ${out.need}, budget ${out.budget}")
         return out.result != Admission.Result.DoesntFit
     }

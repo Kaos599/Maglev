@@ -53,8 +53,22 @@ class AdmissionTest {
                 assertEquals("vector $i (${v.getString("name")}) pending need", v.getLong("expectPendingNeed"), need)
                 need
             }
+            // A vector gives either a ready stagingFactor or the free-space answer it is computed from.
+            val factor = if (v.has("stagingFactor")) v.getInt("stagingFactor") else {
+                val s = v.getJSONObject("space")
+                fun str(k: String) = if (!s.has(k) || s.isNull(k)) null else s.getString(k)
+                val f = Admission.stagingFactorOf(
+                    mapOf(
+                        "mode" to str("mode"), "path" to str("path"), "stagingRoot" to str("stagingRoot"),
+                        "targetPath" to str("targetPath"),
+                        "targetFreeBytes" to (if (!s.has("targetFreeBytes") || s.isNull("targetFreeBytes")) null else s.getLong("targetFreeBytes")),
+                    ),
+                )
+                assertEquals("vector $i (${v.getString("name")}) staging factor", v.getInt("expectStagingFactor"), f)
+                f
+            }
             val out = Admission.admit(
-                v.getLong("freeBytes"), pending, v.getInt("stagingFactor"), v.getLong("selectionBytes"),
+                v.getLong("freeBytes"), pending, factor, v.getLong("selectionBytes"),
             )
             assertEquals("vector $i (${v.getString("name")})", v.getString("expect"), out.result.name)
         }

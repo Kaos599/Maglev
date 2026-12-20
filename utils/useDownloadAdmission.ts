@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import { useFocusEffect, useIsFocused } from 'expo-router';
 import { maglevEngine, type FreeSpace } from 'maglev-engine';
 import { useEngineTelemetry } from '../context/EngineContext';
-import { admissionFree, admit, biggestPending, pendingNeedOf, pendingOnDrive, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';
+import { admissionFree, admit, biggestPending, pendingNeedOf, pendingOnDrive, stagingFactorOf, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';
 import { noSpaceBody } from './admissionCopy';
 
 /** How often a sheet that says "Not enough space" looks again, so space freed in another app lets the download go. */
@@ -94,7 +94,7 @@ export function useDownloadAdmission(size: number | null | undefined, active: bo
       ? admit({
           freeBytes,
           pendingNeed,
-          stagingFactor: free?.mode === 'staging' ? 2 : 1,
+          stagingFactor: stagingFactorOf(free),
           selectionBytes: selection,
         })
       : null;

@@ -36,7 +36,7 @@ export interface AdmissionInput {
   freeBytes: number;
   /** What unfinished torrents and link downloads still have to write (`pendingNeedOf`). */
   pendingNeed: number;
-  /** 2 when the folder is SAF-staged, else 1. */
+  /** `stagingFactorOf`: 2 when a staged file and its copy sit on one drive, else 1. */
   stagingFactor: number;
   /** Bytes of the selection being added. */
   selectionBytes: number;
@@ -87,6 +87,24 @@ function driveOf(path: string | null | undefined): string | null {
   if (!path) return null;
   if (/^\/(data|sdcard|storage\/(emulated|self))(\/|$)/.test(path)) return 'internal';
   return /^\/(?:storage|mnt\/media_rw)\/([^/]+)/.exec(path)?.[1].toLowerCase() ?? null;
+}
+
+/**
+ * How many times a new download's size has to fit in the free space `admissionFree` gives. A staged download is
+ * written in the staging folder on the phone and copied to the chosen folder when it finishes. When that folder is on
+ * another drive (an SD card), each drive needs the file once, and `admissionFree` already takes the smaller of the two
+ * free spaces, so the size is checked against each drive on its own: 1. When both are on one drive, the file and its
+ * copy sit there together: 2. A chosen folder whose drive or free space can't be told also counts 2, so a doubt never
+ * lets too much in. Not staged: 1. Kotlin `Admission.stagingFactorOf` matches (`admission-vectors.json`).
+ */
+export function stagingFactorOf(
+  fs: { mode?: string; path?: string | null; stagingRoot?: string | null; targetPath?: string | null; targetFreeBytes?: number | null } | null | undefined,
+): 1 | 2 {
+  if (fs?.mode !== 'staging') return 1;
+  if (typeof fs.targetFreeBytes !== 'number') return 2;
+  const own = driveOf(fs.stagingRoot ?? fs.path);
+  const target = driveOf(fs.targetPath);
+  return own && target && own !== target ? 1 : 2;
 }
 
 /**
@@ -164,7 +182,7 @@ export function downloadNeedOf(d: PendingDownload): number {
  * A torrent or link download the user paused counts as 0 (see `torrentNeedOf`, `downloadStillWrites`).
  * Streams count with their estimated size, and an unknown size counts as 0.
  * Both lists are required: leaving the downloads out lets two big links be admitted against the same free space.
- * No staging factor here, for either kind: only the new selection is doubled.
+ * No staging factor here, for either kind: only the new selection can be doubled (`stagingFactorOf`).
  */
 export function pendingNeedOf(torrents: readonly PendingTorrent[], downloads: readonly PendingDownload[]): number {
   let need = 0;
