@@ -100,10 +100,18 @@ if (maglevBuildLabel && !(maglevBuildLabel ==~ /(dev|pr)\.\d+/)) {
     throw new GradleException("MAGLEV_BUILD_LABEL \"${maglevBuildLabel}\" must look like dev.123 or pr.45")
 }
 
-android {
-    // Pull request and branch builds install next to the real app instead of over it (see defaultConfig below).
-    def maglevAppVariant = (System.getenv("MAGLEV_APP_VARIANT") ?: '').trim().toLowerCase()
+// "pr" makes a separate installable app called "Maglev PR" (com.maglev.pr) with debugging hooks;
+// every other value is the real app. How many hooks a pull request build carries is
+// MAGLEV_DEBUG_LEVEL: 0/off none, 1/on the state dump and action receivers, 2/trace also the level
+// marker. Only a pull request build reads it: any other build has level 0 whatever the variable says.
+def maglevAppVariant = (System.getenv("MAGLEV_APP_VARIANT") ?: '').trim().toLowerCase()
+def maglevDebugLevel = 0
+if (maglevAppVariant == 'pr') {
+    def debugLevel = (System.getenv("MAGLEV_DEBUG_LEVEL") ?: '').trim().toLowerCase()
+    maglevDebugLevel = (debugLevel == '0' || debugLevel == 'off') ? 0 : ((debugLevel == '2' || debugLevel == 'trace') ? 2 : 1)
+}
 
+android {
     // Release signing comes from the environment, so no secret is stored in the repository: CI exports the
     // keystore path and its three credentials. Without a keystore (local builds, forks, pull requests) the
     // release build keeps the template's debug key, which still installs.
@@ -161,10 +169,10 @@ android {
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
 
-        // Only the application id changes for a pull request build: the namespace stays com.maglev, and every
-        // package name read at run time comes from context.packageName or the ${applicationId} manifest
-        // placeholder, so it follows the suffix. Two apps with different ids keep separate data, settings,
-        // notification channels and background work.
+        // The application id is the only part of a pull request build's identity the manifest's package
+        // names need: the namespace stays com.maglev, and every package name read at run time comes from
+        // context.packageName or the ${applicationId} manifest placeholder, so it follows the suffix.
+        // Two apps with different ids keep separate data, settings, notification channels and work.
         if (maglevAppVariant == 'pr') {
             applicationIdSuffix ".pr"
         }
@@ -216,6 +224,69 @@ android {
     }
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+}
+
+/**
+ * The manifest a pull request build merges on top of the app's: the marker that turns on WebView
+ * inspection and the two receivers only the shell can call (android.permission.DUMP), plus the
+ * level marker at trace. It is generated for one build, never checked in, so the real app's manifest
+ * has none of these nodes.
+ */
+def prDebugManifestXml(int level) {
+    def lines = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
+        '    <application>',
+        '        <meta-data android:name="com.maglev.engine.PR_DEBUG_HOOKS" android:value="true" />',
+    ]
+    if (level >= 2) {
+        lines << '        <meta-data android:name="com.maglev.engine.PR_DEBUG_LEVEL" android:value="2" />'
+    }
+    lines.addAll([
+        '        <receiver android:name="com.maglev.engine.debug.DebugDumpReceiver" android:exported="true" android:permission="android.permission.DUMP">',
+        '            <intent-filter>',
+        '                <action android:name="com.maglev.pr.DEBUG_DUMP" />',
+        '            </intent-filter>',
+        '        </receiver>',
+        '        <receiver android:name="com.maglev.engine.debug.DebugActionReceiver" android:exported="true" android:permission="android.permission.DUMP">',
+        '            <intent-filter>',
+        '                <action android:name="com.maglev.pr.DEBUG_ACTION" />',
+        '            </intent-filter>',
+        '        </receiver>',
+        '    </application>',
+        '</manifest>',
+    ])
+    return lines.join('\n') + '\n'
+}
+
+// A pull request build is a separate app: "Maglev PR" as the launcher name and, above level 0, the
+// debug manifest. Both are added only when MAGLEV_APP_VARIANT=pr, so the real app keeps its name and
+// its manifest carries no hook at any level.
+if (maglevAppVariant == 'pr') {
+    def prRes = file('src/pr/res')
+    def prDebugManifest = layout.buildDirectory.file('generated/prDebug/AndroidManifest.xml').get().asFile
+    // The name applies to every build type, so a local debug build is told apart too.
+    ['debug', 'release'].each { type ->
+        android.sourceSets.getByName(type).res.srcDir prRes
+    }
+    if (maglevDebugLevel > 0) {
+        def writePrDebugManifest = tasks.register('writePrDebugManifest') {
+            def out = prDebugManifest
+            def text = prDebugManifestXml(maglevDebugLevel)
+            // The level is the only input: a build with another one rewrites the file instead of
+            // reusing the previous build's manifest.
+            inputs.property('level', maglevDebugLevel)
+            outputs.file(out)
+            doLast {
+                out.parentFile.mkdirs()
+                out.text = text
+            }
+        }
+        // Only the release build gets the hooks: that is the APK CI hands out. The debug source set
+        // keeps its own manifest (cleartext traffic, SYSTEM_ALERT_WINDOW), which srcFile would replace.
+        android.sourceSets.getByName('release').manifest.srcFile prDebugManifest
+        tasks.matching { it.name ==~ /processRelease.*Manifest/ }.configureEach { dependsOn writePrDebugManifest }
     }
 }
 
