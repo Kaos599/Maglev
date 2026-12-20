@@ -1,5 +1,5 @@
 import React from 'react';
-import { Stack } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
 import { empty } from '../../constants/copy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { Caption, SettingsPage } from '../../components/settings/SettingsParts';

@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Stack, useFocusEffect } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { useFocusEffect } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { openLinksState, setOpenLinks } from 'maglev-engine';
 import { textSizeCopy, browserTabs } from '../../constants/copy';
 import { browserSettingsCopy, searchEngineNames } from '../../constants/browserSettingsCopy';

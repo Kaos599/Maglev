@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
 import { historyCopy } from '../../constants/copy';
 import { browserSettingsCopy, hubSummaries } from '../../constants/browserSettingsCopy';

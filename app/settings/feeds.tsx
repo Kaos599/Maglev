@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
-import { Stack, useIsFocused, useRouter } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { useIsFocused, useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { maglevEngine } from 'maglev-engine';
 import type { FeedAutomationStatus, FeedRule } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';

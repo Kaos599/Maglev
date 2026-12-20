@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
-import { Stack, useRouter, type Href } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
+import type { Href } from '../../modules/maglev-engine/src/platform/nav.ts';
 import { Constants } from 'maglev-engine';
 import { maglevEngine } from 'maglev-engine';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
