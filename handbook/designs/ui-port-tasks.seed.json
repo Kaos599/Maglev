@@ -1,0 +1,1057 @@
+{
+  "version": 1,
+  "goal": "Port the Maglev UI to Jetpack Compose (separate branch, never merged into the Expo port)",
+  "integration_branch": "spike/compose-ui",
+  "max_agents": 8,
+  "tasks": [
+    {
+      "id": "U0.1",
+      "title": "Compose host inside the Kotlin navigation host",
+      "files": [
+        "modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/"
+      ],
+      "depends_on": [],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "U0.2",
+      "title": "Theme bridge: colors, spacing, type and font styles in Compose",
+      "files": [
+        "constants/theme.ts",
+        "constants/fontStyles.ts"
+      ],
+      "depends_on": [],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "U0.3",
+      "title": "Data access: engine bridge, settings and screen state holders",
+      "files": [
+        "modules/maglev-engine/src/"
+      ],
+      "depends_on": [],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "U0.4",
+      "title": "Shared Compose kit: rows, buttons, sheets, icons, text fields",
+      "files": [
+        "components/"
+      ],
+      "depends_on": [],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "U0.5",
+      "title": "Navigation: route registry, back handling, deep links, tabs",
+      "files": [
+        "modules/maglev-engine/src/platform/navigationState.ts"
+      ],
+      "depends_on": [],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "U0.6",
+      "title": "Test harness: Compose UI tests and an emulator contract",
+      "files": [
+        "modules/maglev-engine/android/src/androidTest/"
+      ],
+      "depends_on": [],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US01",
+      "title": "Compose · Assistant",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/(tabs)/assistant.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US02",
+      "title": "Compose · Browse",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/(tabs)/browse.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US03",
+      "title": "Compose · Feeds",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/(tabs)/feeds.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US04",
+      "title": "Compose · Home",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/(tabs)/index.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US05",
+      "title": "Compose · Search",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/(tabs)/search.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US06",
+      "title": "Compose · Settings",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/(tabs)/settings.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US07",
+      "title": "Compose · Add Download",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/add-download.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US08",
+      "title": "Compose · Add Links",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/add-links.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US09",
+      "title": "Compose · Add Torrent",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/add-torrent.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US10",
+      "title": "Compose · Browser Bookmarks",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/browser-bookmarks.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US11",
+      "title": "Compose · Browser History",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/browser-history.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US12",
+      "title": "Compose · Browser",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/browser.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US13",
+      "title": "Compose · Choose Videos",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/choose-videos.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US14",
+      "title": "Compose · Debrid · Detail",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/debrid/[id].tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US15",
+      "title": "Compose · Download Options",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/download-options.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US16",
+      "title": "Compose · Download · Detail",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/download/[id].tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US17",
+      "title": "Compose · Engine Error",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/engine-error.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US18",
+      "title": "Compose · Free Space",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/free-space.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US19",
+      "title": "Compose · Onboarding",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/onboarding.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US20",
+      "title": "Compose · Settings · About",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/about.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US21",
+      "title": "Compose · Settings · Assistant",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/assistant.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US22",
+      "title": "Compose · Settings · Backup",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/backup.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US23",
+      "title": "Compose · Settings · Browser Ad Sites",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-ad-sites.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US24",
+      "title": "Compose · Settings · Browser Blocked Popups Site",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-blocked-popups-site.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US25",
+      "title": "Compose · Settings · Browser Blocked Popups",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-blocked-popups.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US26",
+      "title": "Compose · Settings · Browser Blocking",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-blocking.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US27",
+      "title": "Compose · Settings · Browser Blocklists",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-blocklists.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US28",
+      "title": "Compose · Settings · Browser General",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-general.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US29",
+      "title": "Compose · Settings · Browser More",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-more.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US30",
+      "title": "Compose · Settings · Browser Popup Sites",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-popup-sites.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US31",
+      "title": "Compose · Settings · Browser Privacy",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-privacy.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US32",
+      "title": "Compose · Settings · Browser Site List",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-site-list.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US33",
+      "title": "Compose · Settings · Browser Site Rules",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-site-rules.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US34",
+      "title": "Compose · Settings · Browser Start",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser-start.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US35",
+      "title": "Compose · Settings · Browser",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/browser.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US36",
+      "title": "Compose · Settings · Debrid",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/debrid.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US37",
+      "title": "Compose · Settings · Downloads",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/downloads.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US38",
+      "title": "Compose · Settings · Feeds",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/feeds.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US39",
+      "title": "Compose · Settings · Interface",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/interface.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US40",
+      "title": "Compose · Settings · Licenses",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/licenses.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US41",
+      "title": "Compose · Settings · Network Advanced",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/network-advanced.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US42",
+      "title": "Compose · Settings · Network",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/network.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US43",
+      "title": "Compose · Settings · Notifications",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/notifications.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US44",
+      "title": "Compose · Settings · Opensubtitles",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/opensubtitles.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US45",
+      "title": "Compose · Settings · Power",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/power.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US46",
+      "title": "Compose · Settings · Saved Folders",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/saved-folders.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US47",
+      "title": "Compose · Settings · Scheduling",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/scheduling.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US48",
+      "title": "Compose · Settings · Search Providers",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/search-providers.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US49",
+      "title": "Compose · Settings · Speed",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/speed.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US50",
+      "title": "Compose · Settings · Storage",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/storage.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US51",
+      "title": "Compose · Settings · Subtitle Languages",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/subtitle-languages.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US52",
+      "title": "Compose · Settings · Subtitle Sources",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/subtitle-sources.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US53",
+      "title": "Compose · Settings · Subtitles",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/subtitles.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US54",
+      "title": "Compose · Settings · Tips",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/tips.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US55",
+      "title": "Compose · Settings · Updates",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/updates.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US56",
+      "title": "Compose · Settings · Video Sites Sign In",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/video-sites-sign-in.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US57",
+      "title": "Compose · Settings · Video Sites",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/video-sites.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US58",
+      "title": "Compose · Settings · Watch",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/watch.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US59",
+      "title": "Compose · Settings · Whats New",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/settings/whats-new.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US60",
+      "title": "Compose · Stats",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/stats.tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "US61",
+      "title": "Compose · Torrent · Detail",
+      "depends_on": [
+        "U0.1",
+        "U0.2",
+        "U0.4"
+      ],
+      "files": [
+        "app/torrent/[id].tsx"
+      ],
+      "verify": [
+        "./gradlew :app:assembleDebug"
+      ],
+      "status": "todo"
+    }
+  ]
+}

@@ -22,7 +22,9 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const SEED = path.join(ROOT, 'handbook', 'designs', 'expo-port-tasks.seed.json');
+const DEFAULT_SEED = path.join(ROOT, 'handbook', 'designs', 'expo-port-tasks.seed.json');
+// PORT_TASKS_SEED lets an independent goal (the UI port) keep its own task list and state.
+const SEED = process.env.PORT_TASKS_SEED ? path.resolve(process.env.PORT_TASKS_SEED) : DEFAULT_SEED;
 const STATUSES = ['todo', 'claimed', 'blocked', 'done'];
 
 function fail(message) {
@@ -44,7 +46,9 @@ function gitCommonDir() {
 
 function statePath() {
   if (process.env.PORT_TASKS_FILE) return path.resolve(process.env.PORT_TASKS_FILE);
-  return path.join(path.resolve(ROOT, gitCommonDir()), 'port-tasks.json');
+  // The default goal keeps its established file name; another seed gets its own state file.
+  const name = SEED === DEFAULT_SEED ? 'port-tasks.json' : path.basename(SEED).replace(/\.seed\.json$/, '.json');
+  return path.join(path.resolve(ROOT, gitCommonDir()), name);
 }
 
 function normalizeTask(task) {
