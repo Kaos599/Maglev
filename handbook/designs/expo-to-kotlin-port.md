@@ -1,9 +1,14 @@
 # Expo → native Kotlin port plan
 
-**Status:** planning (no code written). **Branch:** `feature/port-expo-to-kotlin`.
+**Status:** in progress. The branch is merged with `dev` and the platform layer is ported; the remaining work is the Expo module host, the screen batches, and removing Expo from the build.
+**Branch:** `feature/port-expo-to-kotlin`.
 **Scope:** every Expo surface in the Maglev repository, ported to native Android Kotlin behind the existing React Native UI, with dependencies, file ownership and verification for each task.
 
-This document is the single deliverable of the planning session. No production file is changed by it.
+**Current state (kept up to date):**
+- Phases 1–5 are implemented: clipboard, haptics, bars, constants, crypto, secure store, SQLite + kv-store, filesystem, document picker, streaming fetch, web browser, WorkManager background tasks and the watch worker.
+- Phase 6 infrastructure is in place: route registry (generated from `app/`, 62 destinations), navigation state, the `expo-router` hook facade, Stack/Tabs/Redirect shells, the Outlet host and the Kotlin-backed entry. Screen batches P6.10 and P6.11 are done; P6.12–P6.16 remain.
+- Phase 7 is not done: `expo-modules-core` is still the module host, the 10 config plugins and `app.json`/`eas.json` remain, and all 19 Expo packages are still in `package.json`.
+- The remaining Expo imports are tracked by `scripts/test-expo-inventory.js`, and the work by `handbook/designs/expo-port-tasks.seed.json` + `scripts/port-tasks.js` (live state in the git common dir, never pushed).
 
 ---
 
