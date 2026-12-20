@@ -209,7 +209,8 @@ export const banners = {
     streamFailed: { title: "Couldn't read this stream" },
   },
   addDownload: {
-    notEnoughSpace: { title: 'Not enough space', body: 'Free up some storage, then try again.' },  },
+    notEnoughSpace: { title: 'Not enough space', body: 'Free up some storage, then try again.' },
+  },
   addTorrent: {
     addFailed: { title: "Couldn't add this torrent" },
   },
