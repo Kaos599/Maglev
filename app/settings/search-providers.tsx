@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
@@ -56,6 +56,8 @@ export default function SearchProvidersSettings() {
   const [tests, setTests] = useState<Record<string, TestOutcome>>({});
   const [testing, setTesting] = useState<string | null>(null);
   const [solving, setSolving] = useState<string | null>(null);
+  const checkBtnRefs = useRef<Map<string, any>>(new Map());
+  const checkBtnRef = useRef<any>(null);
 
   // A new source list changes mirrors, warnings and which sources are turned off.
   const listsVersion = useListsVersion();
@@ -202,7 +204,14 @@ export default function SearchProvidersSettings() {
                 first={i === 0}
                 onOpen={() => setOpenId(p.id)}
                 onToggle={(on) => setEnabled(p.id, on)}
-                onCheck={() => setSolving(p.id)}
+                checkRef={(n) => {
+                  if (n) checkBtnRefs.current.set(p.id, n);
+                  else checkBtnRefs.current.delete(p.id);
+                }}
+                onCheck={() => {
+                  checkBtnRef.current = checkBtnRefs.current.get(p.id) ?? null;
+                  setSolving(p.id);
+                }}
               />
             ))}
           </Card>
@@ -374,6 +383,7 @@ export default function SearchProvidersSettings() {
           visible
           providerName={solvingProvider.name}
           solverUrl={solvingProvider.cloudflare.solverUrl}
+          returnFocusRef={checkBtnRef}
           onClose={() => setSolving(null)}
           onSolved={() => {
             const id = solving;

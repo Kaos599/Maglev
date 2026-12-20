@@ -870,10 +870,8 @@ export default function SearchScreen() {
           visible
           providerName={solvingProvider.name}
           solverUrl={solvingProvider.cloudflare.solverUrl}
-          onClose={() => {
-            setSolving(null);
-            focusView(fixBtnRef.current);
-          }}
+          returnFocusRef={fixBtnRef}
+          onClose={() => setSolving(null)}
           onSolved={handleSolved}
         />
       ) : null}

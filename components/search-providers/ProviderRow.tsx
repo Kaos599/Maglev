@@ -30,13 +30,15 @@ export interface ProviderRowProps {
   onToggle: (next: boolean) => void;
   /** Set when the source needs a quick check: shows a "?" button that opens the site once. */
   onCheck?: () => void;
+  /** Ref to the "?" check button, e.g. to return TalkBack focus after the solver closes. */
+  checkRef?: React.Ref<any>;
   /** The source list turned this source off: the toggle can't be used. */
   locked?: boolean;
   /** Switch label for TalkBack. Search sources by default. */
   toggleLabel?: string;
 }
 
-export function ProviderRow({ provider, enabled, position, note, noteTone = 'normal', first, onOpen, onToggle, onCheck, locked, toggleLabel }: ProviderRowProps) {
+export function ProviderRow({ provider, enabled, position, note, noteTone = 'normal', first, onOpen, onToggle, onCheck, checkRef, locked, toggleLabel }: ProviderRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const noteColor = noteTone === 'accent' ? colors.accentText : noteTone === 'danger' ? colors.danger : noteTone === 'warning' ? colors.warning : colors.textMuted;
@@ -75,6 +77,7 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
       </PressableScale>
       {onCheck ? (
         <PressableScale
+          pressableRef={checkRef}
           onPress={onCheck}
           style={styles.check}
           accessibilityRole="button"

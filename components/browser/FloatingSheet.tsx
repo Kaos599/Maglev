@@ -1,15 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions } from 'react-native';
-import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { ThemeColors, spacing, type } from '../../constants/theme';
 import { PixelIcon } from '../PixelIcon';
-import { useMotion } from '../ui/useMotion';
-import { useKeyboardInset } from '../assistant/useKeyboardInset';
-import { useOverlayTracking } from '../../utils/overlayTracker';
-import { OverlayScope } from '../../utils/debug/debugControls';
+import { Sheet } from '../ui/Sheet';
 
 export interface FloatingSheetProps {
   visible: boolean;
@@ -18,143 +12,35 @@ export interface FloatingSheetProps {
   subtitle?: string;
   children?: React.ReactNode;
   testID?: string;
+  returnFocusRef?: React.RefObject<any>;
 }
-
-/** Points the card travels while it fades in and out. */
-const RISE = 24;
-/** The card's smallest height limit, for a landscape or split-screen window with the keyboard up. */
-const MIN_CARD = 160;
 
 /**
- * A compact card that floats above the bottom edge, inset from the sides, over a dimmed scrim. Its height
- * follows its content (the content scrolls when it would not fit). Tapping the scrim ("Close") or pressing
- * Back closes it. It fades and rises in (the Sheet's duration and easing) and the same on the way out; with
- * reduce motion it appears and disappears at once. TalkBack focus moves to the title once it has settled.
- *
- * A Modal is its own native window on Android, so the card is rendered inside it.
+ * A compact card that floats above the bottom edge, inset from the sides, over a dimmed scrim.
+ * Delegates modal lifecycle, keyboard avoidance, drag dismissal, reduce motion, overlay tracking,
+ * and TalkBack focus return to the shared `Sheet` (`variant="floating"`).
  */
-export function FloatingSheet(props: FloatingSheetProps) {
-  const { visible } = props;
-  // The Modal stays mounted while the card fades out.
-  const [mounted, setMounted] = useState(visible);
-  if (visible && !mounted) setMounted(true);
-
-  const handleUnmounted = useCallback(() => setMounted(false), []);
-
-  if (!mounted) return null;
-
-  return <FloatingSheetContent {...props} onUnmounted={handleUnmounted} />;
-}
-
-function FloatingSheetContent({
+export function FloatingSheet({
   visible,
   onClose,
   title,
   subtitle,
   children,
   testID,
-  onUnmounted,
-}: FloatingSheetProps & { onUnmounted: () => void }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
-  const m = useMotion();
-  // Android with edge-to-edge does not resize the window for the keyboard, and KeyboardAvoidingView is unreliable in a
-  // Modal: lift the card by how much the keyboard covers its window, as Sheet does. iOS keeps KeyboardAvoidingView.
-  const { ref: kbRef, inset } = useKeyboardInset(Platform.OS === 'android');
-  const kb = Platform.OS === 'android' ? inset : 0;
-  const kbPad = useSharedValue(0);
-  useEffect(() => {
-    if (m.disabled) kbPad.value = kb;
-    else kbPad.value = withTiming(kb, { duration: m.fast, easing: m.easing });
-  }, [kb, m, kbPad]);
-  const kbPadStyle = useAnimatedStyle(() => ({ paddingBottom: kbPad.value }));
-  // Between the top of the screen and the keyboard, with the same gap above the card as below it. In a short window the
-  // card keeps room for its title and one field.
-  const maxH = Math.max(MIN_CARD, Math.min(height * 0.8, height - kb - insets.top - spacing.lg * 2));
-  useOverlayTracking(visible, 'card', testID);
-
-  // 0 = hidden, 1 = shown.
-  const progress = useSharedValue(0);
-  const titleRef = useRef<any>(null);
-  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => () => { if (focusTimer.current) clearTimeout(focusTimer.current); }, []);
-
-  const show = useCallback(() => {
-    cancelAnimation(progress);
-    if (m.disabled) progress.value = 1;
-    else progress.value = withTiming(1, { duration: m.base, easing: m.easing });
-    if (focusTimer.current) clearTimeout(focusTimer.current);
-    focusTimer.current = setTimeout(() => {
-      const tag = titleRef.current ? findNodeHandle(titleRef.current) : null;
-      if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
-    }, m.disabled ? 100 : m.base + 100);
-  }, [m, progress]);
-
-  useEffect(() => {
-    if (visible) {
-      show();
-      return;
-    }
-    if (focusTimer.current) {
-      clearTimeout(focusTimer.current);
-      focusTimer.current = null;
-    }
-    cancelAnimation(progress);
-    if (m.disabled) {
-      progress.value = 0;
-      onUnmounted();
-      return;
-    }
-    progress.value = withTiming(0, { duration: m.base, easing: m.easing }, (finished) => {
-      if (finished) scheduleOnRN(onUnmounted);
-    });
-    // Only the visible edge drives this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
-
-  const scrimStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
-  const cardStyle = useAnimatedStyle(() => ({
-    opacity: progress.value,
-    transform: [{ translateY: (1 - progress.value) * RISE }],
-  }));
-
+  returnFocusRef,
+}: FloatingSheetProps) {
   return (
-    <OverlayScope.Provider value>
-    <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View ref={kbRef} style={styles.root}>
-        <Animated.View style={[styles.scrim, scrimStyle]}>
-          <Pressable // design-exception: backdrop scrim
-            style={StyleSheet.absoluteFill}
-            onPress={onClose}
-            accessibilityRole="button"
-            accessibilityLabel="Close"
-          />
-        </Animated.View>
-        <Animated.View style={[styles.fill, kbPadStyle]} pointerEvents="box-none">
-        <Animated.View
-          testID={testID}
-          accessibilityViewIsModal
-          style={[styles.card, { maxHeight: maxH, marginBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg) }, cardStyle]}
-        >
-          <View style={styles.header}>
-            <Text ref={titleRef} style={styles.title} accessibilityRole="header">
-              {title}
-            </Text>
-            {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
-          </View>
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" bounces={false}>
-            {children}
-          </ScrollView>
-        </Animated.View>
-        </Animated.View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
-    </OverlayScope.Provider>
+    <Sheet
+      variant="floating"
+      visible={visible}
+      onClose={onClose}
+      title={title}
+      subtitle={subtitle}
+      testID={testID}
+      returnFocusRef={returnFocusRef}
+    >
+      {children}
+    </Sheet>
   );
 }
 
@@ -172,27 +58,11 @@ export function NoteRow({ text }: { text: string }) {
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    root: { flex: 1 },
-    fill: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: spacing.lg },
-    scrim: { ...StyleSheet.absoluteFill, backgroundColor: c.overlay },
-    card: {
-      backgroundColor: c.surface,
-      borderRadius: radius.xl,
-      borderWidth: 1,
-      borderColor: c.border,
-      paddingTop: spacing.lg,
-      overflow: 'hidden',
-    },
-    header: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
-    title: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text },
-    subtitle: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: spacing.xs },
-    scroll: { flexGrow: 0, flexShrink: 1 },
-    content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
     note: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingVertical: spacing.xs },
     noteText: { ...type.body, fontSize: type.size.md, lineHeight: 18, color: c.textMuted, flex: 1 },
   });
 
-/** A little longer than the fade out (motion `base`), so the Modal's window is gone before `fn` runs. */
+/** A little longer than the slide-out (motion `base`), so the Modal's window is gone before `fn` runs. */
 const AFTER_CLOSE_MS = 360;
 
 /**

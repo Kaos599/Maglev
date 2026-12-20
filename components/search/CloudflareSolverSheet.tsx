@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { clearCookies, getCookies, useWebViewAvailable } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button } from '../ui';
-import { useReduceMotion } from '../motion/useReduceMotion';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { noWebView } from '../../constants/copy';
 import { clearanceValue, hostOf, isCheckPageTitle, solveVerdict } from '../../utils/search/challenge';
 import { setClearance } from '../../utils/search/clearance';
@@ -36,6 +34,7 @@ export function CloudflareSolverSheet({
   solverUrl,
   onClose,
   onSolved,
+  returnFocusRef,
 }: {
   visible: boolean;
   providerName: string;
@@ -43,12 +42,11 @@ export function CloudflareSolverSheet({
   onClose: () => void;
   /** Called after the clearance is stored: re-run that provider's search once. */
   onSolved: () => void;
+  /** The control that opened the sheet, for TalkBack focus return on close. */
+  returnFocusRef?: React.RefObject<any>;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const insets = useSafeAreaInsets();
-  // The native slide is the system's, not ours: with reduce motion on it has to be turned off here.
-  const reduceMotion = useReduceMotion();
   const [timedOut, setTimedOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const ua = useRef<string | null>(null);
@@ -128,56 +126,58 @@ export function CloudflareSolverSheet({
   );
 
   return (
-    <Modal visible={visible} animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <View style={[styles.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, spacing.md) }]} accessibilityViewIsModal>
-        <View style={styles.head}>
-          <Text style={styles.title} accessibilityRole="header">
-            {`Check ${providerName}`}
-          </Text>
-          {hasWebView ? <Text style={styles.caption}>Cloudflare is checking that you're a person. If a box appears, tick it.</Text> : null}
-        </View>
-        <View style={styles.web}>
-          {!hasWebView ? (
-            <Text style={styles.noWebView}>{noWebView.solver}</Text>
-          ) : visible && ready ? (
-            <WebView
-              key={attempt}
-              source={{ uri: solverUrl }}
-              injectedJavaScript={READ_PAGE}
-              onMessage={onMessage}
-              onLoadEnd={(e: { nativeEvent: { url?: string } }) => {
-                lastUrl.current = e.nativeEvent.url || solverUrl;
-              }}
-              javaScriptEnabled
-              domStorageEnabled
-              thirdPartyCookiesEnabled
-              setSupportMultipleWindows={false}
-              style={styles.webview}
-            />
-          ) : null}
-        </View>
+    <Sheet
+      variant="full"
+      visible={visible}
+      onClose={onClose}
+      title={`Check ${providerName}`}
+      subtitle={hasWebView ? "Cloudflare is checking that you're a person. If a box appears, tick it." : undefined}
+      scroll={false}
+      returnFocusRef={returnFocusRef}
+      testID="cloudflare-solver-sheet"
+      footer={
         <View style={styles.foot}>
           {timedOut && hasWebView ? <Text style={styles.error}>Didn't finish. Try again or close.</Text> : null}
-          <View style={styles.actions}>
-            {timedOut && hasWebView ? <Button label="Try again" variant="secondary" onPress={() => setAttempt((n) => n + 1)} /> : null}
-            <Button label="Close" variant={!hasWebView ? 'primary' : timedOut ? 'ghost' : 'secondary'} onPress={onClose} />
-          </View>
+          {timedOut && hasWebView ? (
+            <ButtonPair>
+              <Button label="Try again" variant="secondary" onPress={() => setAttempt((n) => n + 1)} />
+              <Button label="Close" variant="ghost" onPress={onClose} />
+            </ButtonPair>
+          ) : (
+            <Button label="Close" variant={!hasWebView ? 'primary' : 'secondary'} onPress={onClose} />
+          )}
         </View>
+      }
+    >
+      <View style={styles.web}>
+        {!hasWebView ? (
+          <Text style={styles.noWebView}>{noWebView.solver}</Text>
+        ) : visible && ready ? (
+          <WebView
+            key={attempt}
+            source={{ uri: solverUrl }}
+            injectedJavaScript={READ_PAGE}
+            onMessage={onMessage}
+            onLoadEnd={(e: { nativeEvent: { url?: string } }) => {
+              lastUrl.current = e.nativeEvent.url || solverUrl;
+            }}
+            javaScriptEnabled
+            domStorageEnabled
+            thirdPartyCookiesEnabled
+            setSupportMultipleWindows={false}
+            style={styles.webview}
+          />
+        ) : null}
       </View>
-    </Modal>
+    </Sheet>
   );
 }
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    root: { flex: 1, backgroundColor: c.bg },
-    head: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs },
-    title: { ...type.heading, fontSize: type.size.xl, color: c.text },
-    caption: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     web: { flex: 1, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.border },
     webview: { flex: 1, backgroundColor: c.bg },
     noWebView: { ...type.body, fontSize: type.size.md, color: c.textMuted, padding: spacing.lg },
-    foot: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.sm },
+    foot: { gap: spacing.sm },
     error: { ...type.body, fontSize: type.size.md, color: c.danger },
-    actions: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'flex-end' },
   });

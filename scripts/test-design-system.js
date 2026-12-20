@@ -375,12 +375,19 @@ check(
   }),
 );
 
-console.log('One text input, token font sizes');
+console.log('One text input, one modal primitive, token font sizes');
 check(
   'no raw <TextInput in app/ or components/ outside components/ui/ (use TextField)',
   scan(['app', 'components'], {
     skip: (r) => r.startsWith('components/ui/'),
     test: (line) => (/<TextInput\b/.test(line) ? 'raw <TextInput' : null),
+  }),
+);
+check(
+  'no raw <Modal in app/ or components/ outside components/ui/ (use Sheet or Dialog)',
+  scan(['app', 'components'], {
+    skip: (r) => r.startsWith('components/ui/'),
+    test: (line) => (/<Modal\b/.test(line) ? 'raw <Modal' : null),
   }),
 );
 check(
