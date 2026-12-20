@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { SplashScreen } from 'expo-router';
+import { SplashScreen } from '../modules/maglev-engine/src/platform/router.tsx';
 import { DEFAULT_ACCENT, ThemeColors, buildColors, radius, spacing, touch, type } from '../constants/theme';
 import { errorScreenCopy } from '../constants/copy';
 import { ICON_PATHS, ICON_VIEWBOX } from './icons.generated';

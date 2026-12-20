@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter } from '../modules/maglev-engine/src/platform/navigation.tsx';
 import { Constants } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useSettings } from '../context/SettingsContext';

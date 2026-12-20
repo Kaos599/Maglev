@@ -2,12 +2,12 @@
  * Device glue for moving bookmarks in and out as a file. The parsing and merging are pure (bookmarkFile.ts, bookmarks.ts);
  * this file only picks the file, reads it and says what happened.
  *
- * Read: expo-document-picker `getDocumentAsync` with no cache copy, so a huge file picked by mistake costs nothing: the
+ * Read: `getDocumentAsync` with no cache copy, so a huge file picked by mistake costs nothing: the
  * size is checked first, then HTML is read from the content:// address with `File.text()`, and a Safari ZIP goes to the
  * engine's `readZipEntryText` with that same address. Nothing is copied or deleted here: the file is the user's own.
  * Save: `Directory.pickDirectoryAsync()`, `createFile`, `write` (the same as backup).
  */
-import * as DocumentPicker from 'expo-document-picker';
+import * as DocumentPicker from '../../modules/maglev-engine/src/platform/docpicker.ts';
 import { Directory, File } from 'expo-file-system';
 import { maglevEngine } from 'maglev-engine';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';

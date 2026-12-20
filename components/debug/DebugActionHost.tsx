@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useGlobalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
+import { useGlobalSearchParams, usePathname, useRouter, useSegments } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { useEngineActions } from '../../context/EngineContext';
 import type { RouteNow } from '../../utils/debug/debugActions';
 import { debugActionsOn } from '../../utils/debug/uiTrace';

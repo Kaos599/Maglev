@@ -2,7 +2,7 @@
 // AppState into createChatController. The controller is kept per runner so the chat survives leaving the screen
 // (the chat is also saved to the kv-store and restored when the controller is created).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { fetch as nativeFetch } from '../../modules/maglev-engine/src/platform/fetch.ts'; // Streaming fetch: response.body.getReader().
 import type { AssistantChat, ToolRunner } from '../assistant/runtime.ts';
 import { addTokensUsed, keyFor, type TaggedKey } from '../prefs/assistant.ts';

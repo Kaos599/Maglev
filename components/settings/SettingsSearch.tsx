@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Keyboard, StyleSheet, Text } from 'react-native';
-import { useRootNavigationState, useRouter } from 'expo-router';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
+import { useRootNavigationState } from '../../modules/maglev-engine/src/platform/router.tsx';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { ListRow, TextField } from '../ui';

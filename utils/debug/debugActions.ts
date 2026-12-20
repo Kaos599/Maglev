@@ -9,7 +9,7 @@
  */
 import { Keyboard, Linking } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import type { useRouter } from 'expo-router';
+import type { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { DEFAULT_SETTINGS, migrateSettings, settingsStore } from 'maglev-engine';
 import type { EngineActions } from '../../context/EngineContext';
 import { PART_CHOICES, type DownloadParts } from '../prefs/linkDownloads';

@@ -43,7 +43,7 @@ import {
   type PendingMap,
 } from '../utils/optimistic';
 import { sameJob, shareRows } from '../components/transfers/snapshots';
-import { router } from 'expo-router';
+import { router } from '../modules/maglev-engine/src/platform/navigation.tsx';
 import { notices, queueCopy, quickShareCopy, spaceCheckCopy } from '../constants/copy';
 import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice, type QueuedRow } from '../components/transfers/resumeRules';
 import { isAddableLink } from '../utils/addableLink';

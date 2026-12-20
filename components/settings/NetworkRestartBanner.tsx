@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { maglevEngine } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';

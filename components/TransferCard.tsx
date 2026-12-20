@@ -15,7 +15,7 @@ import { useBlockContext } from "../utils/blocks/useActiveBlocks";
 import { cardCanPlay } from "./detail/play";
 import { playCopy } from "../constants/copy";
 import { maglevEngine } from "maglev-engine";
-import { useRouter } from "expo-router";
+import { useRouter } from "../modules/maglev-engine/src/platform/navigation.tsx";
 import { SwipeRow } from "./transfers/SwipeRow";
 import { swipePlan, SELECT_HOLD_MS } from "./transfers/swipe";
 import { SubtitleCardIcon } from "./subtitles/SubtitleCardIcon";
