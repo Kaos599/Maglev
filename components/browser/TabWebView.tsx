@@ -6,6 +6,7 @@ import {
   MaglevBrowser,
   type BrowserBlockedCountEvent,
   type BrowserBlockedPageEvent,
+  type BrowserHttpAuthEvent,
   type BrowserLoadErrorEvent,
   type BrowserDownloadRequestEvent,
   type BrowserFindResultEvent,
@@ -22,6 +23,7 @@ import {
   type BrowserReloadStateEvent,
   type MaglevBrowserRef,
 } from 'maglev-engine';
+import { HttpAuthDialog } from './HttpAuthDialog';
 import type { PopupPolicy } from '../../utils/prefs/browser';
 import { mediaHitScript } from '../../utils/browser/mediaHitScript';
 
@@ -164,6 +166,14 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  */
 export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
+  const [auth, setAuth] = React.useState<Exclude<BrowserHttpAuthEvent, { cancelled: true }>>();
+  const closeAuth = React.useCallback(() => {
+    setAuth((current) => current?.id === auth?.id ? undefined : current);
+  }, [auth?.id]);
+  const onHttpAuth = React.useCallback((event: BrowserHttpAuthEvent) => {
+    if (event.cancelled) setAuth((current) => current?.id === event.id ? undefined : current);
+    else setAuth(event);
+  }, []);
   useEffect(() => {
     register(id, ref);
     return () => register(id, null);
@@ -194,6 +204,7 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
     <PageSlot slot={slot} offset={offset} pageWidth={pageWidth} pointerEvents={active ? 'auto' : 'none'}>
     <MaglevBrowser
       ref={ref}
+      onHttpAuth={onHttpAuth}
       url={url}
       urlSource={urlSource}
       referrer={referrer}
@@ -221,6 +232,9 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       style={styles.fill}
       {...boundHandlers}
     />
+    {auth && active && auth.privateMode === !!privateMode ? (
+      <HttpAuthDialog key={auth.id} request={auth} browser={ref} close={closeAuth} />
+    ) : null}
     </PageSlot>
   );
 });

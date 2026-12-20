@@ -952,10 +952,11 @@ class MaglevEngineModule : Module() {
         }
 
         View(MaglevBrowserView::class) {
-            Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
+            Events("onPage", "onFound", "onBlockedCount", "onHttpAuth", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
                 "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 
+            Prop("httpAuthEnabled") { view: MaglevBrowserView, enabled: Boolean -> view.httpAuthEnabled = enabled }
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }
             Prop("referrer") { view: MaglevBrowserView, value: String? -> view.setReferrer(value) }
@@ -981,6 +982,9 @@ class MaglevEngineModule : Module() {
             Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }
             Prop("mediaHitScript") { view: MaglevBrowserView, value: String -> view.setMediaHitScript(value) }
 
+            AsyncFunction("answerHttpAuth") { view: MaglevBrowserView, id: Int, username: String?, password: String ->
+                view.answerHttpAuth(id, username, password)
+            }
             AsyncFunction("goBack") { view: MaglevBrowserView -> view.goBack() }
             AsyncFunction("goForward") { view: MaglevBrowserView -> view.goForward() }
             AsyncFunction("reload") { view: MaglevBrowserView -> view.reload() }

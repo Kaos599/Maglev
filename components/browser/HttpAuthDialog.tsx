@@ -1,0 +1,157 @@
+import React, { useEffect, useState } from 'react';
+import { Text, ToastAndroid, View } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+import type { BrowserHttpAuthEvent, MaglevBrowserRef } from 'maglev-engine';
+import { spacing, type } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
+import { canRemember, httpAuthStore, type Login } from '../../utils/browser/httpAuth';
+import { Button, ButtonPair, Dialog, ListRow, TextField, Toggle } from '../ui';
+
+const logins = httpAuthStore(SecureStore);
+type Challenge = Exclude<BrowserHttpAuthEvent, { cancelled: true }>;
+
+function Note({ children }: { children: React.ReactNode }) {
+  const { colors } = useTheme();
+  return <Text style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}>{children}</Text>;
+}
+
+function LoginForm({ site, initial, warning, onClose, submit, remove }: {
+  site: Login | Challenge;
+  initial?: Login;
+  warning?: string;
+  onClose(): void;
+  submit(login: Login, remember: boolean): Promise<void>;
+  remove?(): Promise<void>;
+}) {
+  const [username, setUsername] = useState(initial?.username ?? '');
+  const [password, setPassword] = useState(initial?.password ?? '');
+  const [remember, setRemember] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState('');
+  const { origin, realm } = site;
+  const invalid = username.includes(':');
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (confirm && remove) await remove();
+      else await submit({ origin, realm, username, password }, remember);
+    } catch {
+      setError("Couldn't update this sign-in. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      visible
+      title={confirm ? 'Remove sign-in?' : initial ? 'Edit sign-in' : 'Sign in'}
+      onClose={() => { if (!busy) onClose(); }}
+      actions={
+        <>
+          <ButtonPair>
+            <Button fullWidth label={confirm ? 'Remove' : initial ? 'Save' : 'Sign in'} variant={confirm ? 'danger' : 'primary'}
+              loading={busy} disabled={busy || (!confirm && (!username || invalid))} onPress={save} />
+            <Button fullWidth label="Cancel" variant="secondary" disabled={busy} onPress={onClose} />
+          </ButtonPair>
+          {remove && !confirm ? <Button fullWidth label="Remove sign-in" variant="danger" disabled={busy} onPress={() => setConfirm(true)} /> : null}
+        </>
+      }
+    >
+      <View style={{ gap: spacing.sm }}>
+        <Note>{origin}</Note>
+        {realm ? <Note>Area: {realm}</Note> : null}
+        {confirm ? <Note>Maglev will forget this password. The site may keep you signed in until you restart the app.</Note> : (
+          <>
+            {warning ? <Note>{warning}</Note> : null}
+            {!origin.startsWith('https://') ? <Note>This connection is not secure. Others may see your password.</Note> : null}
+            <TextField label="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false}
+              autoComplete="off" error={invalid ? "Use a username without a colon." : undefined} />
+            <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none"
+              autoComplete="off" autoCorrect={false} />
+            {'privateMode' in site && canRemember(site) ? (
+              <ListRow title="Save sign-in" accessory={<Toggle value={remember} onValueChange={setRemember} accessibilityLabel="Save sign-in" />} />
+            ) : null}
+          </>
+        )}
+        {error ? <Note>{error}</Note> : null}
+      </View>
+    </Dialog>
+  );
+}
+
+export function HttpAuthDialog({ request, browser, close }: {
+  request: Challenge;
+  browser: React.RefObject<MaglevBrowserRef | null>;
+  close(): void;
+}) {
+  const [prompt, setPrompt] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    logins.lookup(request).then(async (saved) => {
+      if (!live) return;
+      if (!saved) return setPrompt(true);
+      await browser.current?.answerHttpAuth(request.id, saved.username, saved.password);
+      if (live) close();
+    }).catch(() => {
+      if (live) {
+        setFailed(true);
+        setPrompt(true);
+      }
+    });
+    return () => { live = false; };
+  }, [request, browser, close]);
+
+  if (!prompt) return null;
+  return (
+    <LoginForm
+      site={request}
+      warning={failed ? "Couldn't read saved sign-ins." : !request.reuse ? 'The site rejected that sign-in. Try again.' : undefined}
+      onClose={() => {
+        browser.current?.answerHttpAuth(request.id, null, '').catch(() => {});
+        close();
+      }}
+      submit={async (login, remember) => {
+        const sent = await browser.current?.answerHttpAuth(request.id, login.username, login.password);
+        close();
+        if (sent && remember && canRemember(request)) {
+          try {
+            await logins.save(login);
+          } catch {
+            ToastAndroid.show("Couldn't save this sign-in.", ToastAndroid.LONG);
+          }
+        }
+      }}
+    />
+  );
+}
+
+export function SavedSignIns({ onClose }: { onClose(): void }) {
+  const [rows, setRows] = useState<Login[]>();
+  const [editing, setEditing] = useState<Login>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    logins.list().then(setRows).catch(() => setFailed(true));
+  }, []);
+  const reload = async () => {
+    setRows(await logins.list());
+    setEditing(undefined);
+  };
+  if (editing) return (
+    <LoginForm site={editing} initial={editing} onClose={() => setEditing(undefined)}
+      submit={async (login) => { await logins.save(login); await reload(); }}
+      remove={async () => { await logins.remove(editing); await reload(); }} />
+  );
+  return (
+    <Dialog visible title="Saved sign-ins" onClose={onClose} actions={<Button fullWidth label="Close" variant="secondary" onPress={onClose} />}>
+      {failed ? <Note>Couldn’t read sign-ins. Close and try again.</Note> : !rows ? <Note>Loading…</Note> : !rows.length ?
+        <Note>No saved sign-ins. When a secure site asks for a username and password, turn on Save sign-in.</Note> :
+        rows.map((login) => (
+          <ListRow key={JSON.stringify([login.origin, login.realm])} title={login.origin}
+            subtitle={[login.username, login.realm].filter(Boolean).join(' · ')} onPress={() => setEditing(login)} />
+        ))}
+    </Dialog>
+  );
+}

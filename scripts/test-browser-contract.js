@@ -608,6 +608,18 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(/blockFrame[^\n]*whenSpent = false/.test(bridge), 'spent budget leaves frames alone');
 });
 
+check('HTTP sign-in belongs to the active browser tab and consumes a matching challenge once', () => {
+  assert(mod.includes('"onHttpAuth"') && mod.includes('AsyncFunction("answerHttpAuth")'));
+  assert(ts.includes('httpAuthEnabled={!!onHttpAuth}'));
+  const challenge = view.slice(view.indexOf('override fun onReceivedHttpAuthRequest'), view.indexOf('override fun shouldInterceptRequest'));
+  assert(challenge.includes('!active') && challenge.includes('view !== webView') && challenge.includes('!authNavigation'));
+  assert(challenge.includes('site.equals(host, ignoreCase = true)') && challenge.includes('handler.useHttpAuthUsernamePassword()'));
+  const answer = view.slice(view.indexOf('fun answerHttpAuth'), view.indexOf('private fun browserClient'));
+  assert(/it.id == id[\s\S]*pendingAuth = null[\s\S]*handler.proceed/.test(answer));
+  assert(/fun tearDown[^{]+\{\s*cancelHttpAuth\(\)/.test(view));
+  assert(/active = value\s+if \(!value\) cancelHttpAuth\(\)/.test(view));
+});
+
 if (failed) {
   console.log(`\n${failed} check(s) failed`);
   process.exit(1);

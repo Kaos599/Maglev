@@ -272,6 +272,14 @@ The browser's ad blocker: Brave's adblock-rust in Rust, the lists and the update
 
 `UpdateResult`: `{kind, lists, hosts}`. `kind` is `upToDate` (every list answered 304), `updated` (at least one list went live; the new `updatedAt` times are the answer), `failed` (a host didn't answer: `hosts` names them, `lists` the lists) or `refused` (a list failed a check or a canary: `lists` names them; a change held by the change cap is not reported). A run that both refused and failed reports `failed`.
 
+The browser tab handles a WebView HTTP sign-in with these view calls. Other embedded views leave it disabled.
+
+| Kind | Name | Notes |
+|---|---|---|
+| Prop | `httpAuthEnabled` | Set only by TabWebView. |
+| Event | `onHttpAuth` | `{id, origin, realm, privateMode, reuse}` for a challenge on the active tab. A cancellation sends `{id, cancelled: true}`. No credentials in events. |
+| Call | `answerHttpAuth(id, username, password)` | Null username cancels. The view consumes its pending Android handler once, on the UI thread. Returns false for a stale answer. Only the browser UI accesses saved sign-ins in SecureStore. |
+
 The view `MaglevBrowserView` has these for blocking:
 
 | Kind | Name | Notes |

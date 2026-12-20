@@ -16,7 +16,56 @@ function check(name, cond, extra) {
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
+async function checkHttpAuth() {
+  const { httpAuthStore, canRemember } = await import('../utils/browser/httpAuth.ts');
+  const assert = require('node:assert/strict');
+  let value = null;
+  let reads = 0;
+  const store = httpAuthStore({
+    getItemAsync: async () => { reads++; return value; },
+    setItemAsync: async (_, text) => { value = text; },
+    deleteItemAsync: async () => { value = null; },
+  });
+  const login = { origin: 'https://files.example', realm: 'Library', username: 'reader', password: ' a:b ' };
+  const other = { ...login, realm: 'Photos', password: 'other' };
+  const challenge = { origin: login.origin, realm: login.realm, privateMode: false, reuse: true };
+  await Promise.all([store.save(login), store.save(other)]);
+  assert.deepEqual(await store.lookup(challenge), login);
+  assert.deepEqual(await store.lookup({ ...challenge, realm: other.realm }), other);
+  for (const origin of ['https://sub.files.example', 'https://files.example:444', 'https://files.example.test']) {
+    assert.equal(await store.lookup({ ...challenge, origin }), undefined);
+  }
+  assert.equal(await store.lookup({ ...challenge, realm: 'library' }), undefined);
+  check('sign-ins match the exact origin and realm, even with simultaneous saves', true);
+
+  const before = reads;
+  for (const blocked of [{ privateMode: true }, { origin: 'http://files.example' }]) {
+    assert.equal(canRemember({ ...challenge, ...blocked }), false);
+    assert.equal(await store.lookup({ ...challenge, ...blocked }), undefined);
+  }
+  assert.equal(await store.lookup({ ...challenge, reuse: false }), undefined);
+  check('private tabs, cleartext sites and rejected sign-ins skip even the saved lookup', before === reads);
+
+  const edited = { ...login, username: 'new', password: 'replacement' };
+  await store.save(edited);
+  assert.deepEqual(await store.lookup(challenge), edited);
+  await store.remove(edited);
+  assert.deepEqual(await store.list(), [other]);
+  await store.remove(other);
+  assert.equal(value, null);
+  check('edits replace just one sign-in and removing the last deletes the secure item', true);
+
+  value = 'unreadable';
+  await assert.rejects(store.save(login));
+  assert.equal(value, 'unreadable');
+  value = null;
+  await store.save(login);
+  assert.deepEqual(await store.list(), [login]);
+  check('a failed read does not overwrite sign-ins or block later saves', true);
+}
+
 async function main() {
+  await checkHttpAuth();
   const u = await import('../utils/browserUrl.ts');
   const prefs = await import('../utils/prefs/browser.ts');
   const f = await import('../components/browser/foundFilter.ts');
