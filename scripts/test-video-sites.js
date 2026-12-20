@@ -440,7 +440,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /awaitReadSlot\(c, id\) \|\| !startRead\(c, id\)/.test(jobs) && /max_active_downloads/.test(jobs));
     const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
     check('videoWorkCancel reaches VideoJobs.cancel through the module, the bridge and the mock',
-      /AsyncFunction\("videoWorkCancel"\)[\s\S]{0,120}VideoJobs\.cancel\(it, id\)/.test(mod) &&
+      /fun videoWorkCancel\([\s\S]{0,400}VideoJobs\.cancel\(it, id\)/.test(mod) &&
         read('modules/maglev-engine/src/MaglevNativeBridge.ts').includes("callNative('videoWorkCancel', id)") &&
         read('modules/maglev-engine/src/MaglevMockEngine.ts').includes('videoWorkCancel(') &&
         read('handbook/engine-boundary.md').includes('`videoWorkCancel(id)`'));
@@ -454,9 +454,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('kotlin validates URL before running yt-dlp', /Regex\("\^https\?:\/\/"/.test(kt) && kt.includes('isWhitespace()') && kt.includes('host.isNullOrBlank()') && !kt.includes('addOption("--")'));
   check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}optJSONArray\("formats"\)/.test(kt));
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
-  check('module exposes videoSitesResolve and videoSitesVersion', mod.includes('AsyncFunction("videoSitesResolve")') && mod.includes('AsyncFunction("videoSitesVersion")'));
-  check('module resolves off the main thread', /private fun videoSitesLookup[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && /AsyncFunction\("videoSitesResolve"\)[\s\S]{0,300}videoSitesLookup/.test(mod));
-  check('module can kill a read and list a playlist', mod.includes('AsyncFunction("videoSitesCancel")') && mod.includes('AsyncFunction("videoSitesResolvePlaylist")'));
+  check('module exposes videoSitesResolve and videoSitesVersion', mod.includes('fun videoSitesResolve(') && mod.includes('fun videoSitesVersion('));
+  check('module resolves off the main thread', /private fun videoSitesLookup[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && /fun videoSitesResolve\([\s\S]{0,400}videoSitesLookup/.test(mod));
+  check('module can kill a read and list a playlist', mod.includes('fun videoSitesCancel(') && mod.includes('fun videoSitesResolvePlaylist('));
   {
     const cv = read('app/choose-videos.tsx');
     check('Choose videos gives every playlist read an id and later pages keep the first page account mode',
@@ -814,8 +814,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const upd = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSitesUpdater.kt');
   check('kotlin: daily unique periodic work, unmetered unless mobile data is allowed, cancelled when off',
     /PeriodicWorkRequest\.Builder\(VideoSitesUpdateWorker::class\.java, 1, TimeUnit\.DAYS\)/.test(upd) && upd.includes('ExistingPeriodicWorkPolicy.KEEP') && /if \(mobileData\) NetworkType\.CONNECTED else NetworkType\.UNMETERED/.test(upd) && upd.includes('cancelUniqueWork(UNIQUE_PERIODIC)'));
-  check('module exposes videoSitesStatus and videoSitesConfigure', mod.includes('AsyncFunction("videoSitesStatus")') && mod.includes('AsyncFunction("videoSitesConfigure")') && /public async videoSitesConfigure/.test(bridge));
-  check('module exposes videoSitesUpdate off the main thread', /AsyncFunction\("videoSitesUpdate"\)[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && mod.includes('VideoSites.versionLabel'));
+  check('module exposes videoSitesStatus and videoSitesConfigure', mod.includes('fun videoSitesStatus(') && mod.includes('fun videoSitesConfigure(') && /public async videoSitesConfigure/.test(bridge));
+  check('module exposes videoSitesUpdate off the main thread', /fun videoSitesUpdate\([\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && mod.includes('VideoSites.versionLabel'));
   check('bridge and mock expose videoSitesUpdate', /public async videoSitesUpdate/.test(bridge) && /videoSitesUpdate\(\)[\s\S]{0,200}status: 'current'/.test(mock) && read('modules/maglev-engine/src/MaglevEngine.types.ts').includes('videoSitesUpdate()'));
   check('refreshDownloadUrl passes options through', /refreshDownloadUrl = useCallback\(\(id: string, url: string, options: DownloadOptions = \{\}\) => maglevEngine\.refreshDownloadUrl\(id, url, options\)/.test(read('context/EngineContext.tsx')));
   const hook = read('components/transfers/useVideoSiteRefresh.ts');

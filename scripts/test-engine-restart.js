@@ -48,7 +48,7 @@ const count = (m) => calls.filter((c) => c.m === m).length;
 register(
   'data:text/javascript,' +
     encodeURIComponent(
-      `export async function resolve(s,c,n){ if(s==='expo-modules-core') return {url:'data:text/javascript,'+encodeURIComponent('export const Platform=globalThis.__fake.Platform;export const requireOptionalNativeModule=()=>globalThis.__fake.native;'),shortCircuit:true}; return n(s,c);}`
+      `export async function resolve(s,c,n){ if(s==='react-native') return {url:'data:text/javascript,'+encodeURIComponent('export const Platform=globalThis.__fake.Platform;export const NativeModules={MaglevEngine:globalThis.__fake.native};export class NativeEventEmitter{addListener(){return {remove(){}}}}'),shortCircuit:true}; return n(s,c);}`
     )
 );
 globalThis.__DEV__ = false;
@@ -297,7 +297,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /it\.optString\("id"\) !in held/.test(fnBody(jobsSrc, 'fun resume(c: Context)')) &&
     /PlaylistQueue\.kick\(c\.applicationContext\)/.test(fnBody(videoWorkSrc, 'fun resume(c: Context)')) &&
     /releaseVideoHold\(it\)/.test(fnBody(host, 'fun resumeAll(')) &&
-    /AsyncFunction\("videoWorkResume"\) \{ id: String\?, promise: Promise ->\s*videoWork\(promise\) \{ com\.maglev\.engine\.videosites\.VideoWork\.resumeHeld\(it, id\) \}/.test(moduleSrc));
+    /fun videoWorkResume\(id: String\?, promiseRaw: Promise\) \{\s*val promise = JsPromise\(promiseRaw\)\s*videoWork\(promise\) \{ com\.maglev\.engine\.videosites\.VideoWork\.resumeHeld\(it, id\) \}/.test(moduleSrc));
   ok('a playlist queue written while Stop Maglev runs, or for a job it held (a post\'s photos), is held in the lock that writes it (hold first, so a kill leaves an id the next engine start drops), and an item that ends leaves the held set',
     /synchronized\(addLock\) \{\s*val held = EngineHost\.holdNewVideo\(c, id, parentJob\)\s*VideoWork\.save\(c, q, sync = true\)\s*checkpoint\.markSynced\(\)\s*held\s*\}/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
     /catch \(t: Throwable\) \{\s*EngineHost\.unholdVideo\(c, id\)/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&

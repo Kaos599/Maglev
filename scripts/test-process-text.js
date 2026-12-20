@@ -35,8 +35,8 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
   assert(/original\.action == Intent\.ACTION_PROCESS_TEXT && link != null/.test(kt), 'Open in Maglev hands over the found link');
 
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/MaglevQuickShareModule.kt');
-  assert(/Name\("MaglevQuickShare"\)/.test(mod) && /QuickShareActivity::class\.java/.test(mod) && /ACTION_SEND/.test(mod), 'launcher module');
-  assert(JSON.parse(read('modules/maglev-engine/expo-module.config.json')).android.modules.includes('com.maglev.engine.share.MaglevQuickShareModule'), 'module registered');
+  assert(/getName\(\): String = "MaglevQuickShare"/.test(mod) && /QuickShareActivity::class\.java/.test(mod) && /ACTION_SEND/.test(mod), 'launcher module');
+  assert(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEnginePackage.kt').includes('MaglevQuickShareModule(reactContext)'), 'module registered');
   assert(/MaglevQuickShare/.test(read('modules/maglev-engine/src/MaglevQuickShare.ts')), 'TS wrapper');
   assert(/MaglevQuickShare/.test(read('modules/maglev-engine/src/index.ts')), 'TS export');
 

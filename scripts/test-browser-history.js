@@ -386,10 +386,10 @@ async function main() {
   check('HistoryWipe ignores errors', /catch \(_: Throwable\)|catch \(_: Exception\)/.test(wipe));
   check('service onTaskRemoved calls wipeIfArmed', /override fun onTaskRemoved[\s\S]*?HistoryWipe\.wipeIfArmed/.test(svc));
   check('service still calls super.onTaskRemoved', /super\.onTaskRemoved/.test(svc));
-  check('module registers setHistoryWipeOnClose', /AsyncFunction\("setHistoryWipeOnClose"\)/.test(mod));
-  check('module wipes when the activity is finishing', /OnActivityDestroys[\s\S]{0,200}isFinishing[\s\S]{0,200}HistoryWipe/.test(mod));
-  check('clearBrowserData takes options', /AsyncFunction\("clearBrowserData"\)\s*\{\s*options:/.test(mod));
-  check('view clearData takes options', /AsyncFunction\("clearData"\)\s*\{\s*view: MaglevBrowserView,\s*options/.test(mod));
+  check('module registers setHistoryWipeOnClose', /fun setHistoryWipeOnClose\(/.test(mod));
+  check('module wipes when the activity is finishing', /onActivityDestroyed\(activity: Activity\)[\s\S]{0,200}isFinishing[\s\S]{0,400}HistoryWipe/.test(mod));
+  check('clearBrowserData takes options', /fun clearBrowserData\(optionsRaw: ReadableMap/.test(mod));
+  check('view clearData takes options', /"clearData" -> view\.clearData\(/.test(mod));
   check('BrowserData.clear takes cookies and cache flags', /cookies: Boolean/.test(data) && /cache: Boolean/.test(data));
   check('BrowserData no longer clears history', !/clearHistory\(/.test(data));
   check('the view can clear its back/forward list', /fun clearHistoryList\(|fun clearNavigationHistory\(/.test(view) && /clearHistory\(\)/.test(view));

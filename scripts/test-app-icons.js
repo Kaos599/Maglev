@@ -167,9 +167,9 @@ async function main() {
   check('the target is enabled before the others are disabled', apply.indexOf('COMPONENT_ENABLED_STATE_ENABLED') < apply.indexOf('COMPONENT_ENABLED_STATE_DISABLED'));
   check('unknown ids are rejected', kt.includes('fun request(id: String): String?') && kt.includes('Unknown app icon'));
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
-  check('module exposes getAppIcon and setAppIcon', mod.includes('AsyncFunction("getAppIcon")') && mod.includes('AsyncFunction("setAppIcon")'));
-  check('setAppIcon only records the choice', /AsyncFunction\("setAppIcon"\)[\s\S]*?AppIconManager\.request\(id\)/.test(mod) && !/AsyncFunction\("setAppIcon"\)[\s\S]{0,200}applyPending/.test(mod));
-  check('the switch applies when the app goes to the background and on destroy', /OnActivityEntersBackground\s*\{[^}]*AppIconManager\.applyPending/.test(mod) && /OnDestroy\s*\{[^}]*AppIconManager\.applyPending/.test(mod));
+  check('module exposes getAppIcon and setAppIcon', mod.includes('fun getAppIcon(') && mod.includes('fun setAppIcon('));
+  check('setAppIcon only records the choice', /fun setAppIcon\([\s\S]*?AppIconManager\.request\(id\)/.test(mod) && !/fun setAppIcon\([\s\S]{0,200}applyPending/.test(mod));
+  check('the switch applies when the app goes to the background and on destroy', /onHostPause\(\)[\s\S]{0,300}AppIconManager\.applyPending/.test(mod) && /invalidate\(\)[\s\S]{0,1500}AppIconManager\.applyPending/.test(mod));
 
   // ---- TS bridge and mock
   const types = read('modules/maglev-engine/src/MaglevEngine.types.ts');

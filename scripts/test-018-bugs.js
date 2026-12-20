@@ -47,7 +47,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 register(
   'data:text/javascript,' +
     encodeURIComponent(
-      `export async function resolve(s,c,n){ if(s==='expo-modules-core') return {url:'data:text/javascript,'+encodeURIComponent('export const Platform=globalThis.__fake.Platform;export const requireOptionalNativeModule=()=>globalThis.__fake.native;'),shortCircuit:true}; return n(s,c);}`
+      `export async function resolve(s,c,n){ if(s==='react-native') return {url:'data:text/javascript,'+encodeURIComponent('export const Platform=globalThis.__fake.Platform;export const NativeModules={MaglevEngine:globalThis.__fake.native};export class NativeEventEmitter{addListener(){return {remove(){}}}}'),shortCircuit:true}; return n(s,c);}`
     )
 );
 globalThis.__DEV__ = false; // release: no simulator

@@ -1,66 +1,66 @@
 package com.maglev.engine.share
 
 import android.content.Intent
-import expo.modules.kotlin.modules.Module
-import expo.modules.kotlin.modules.ModuleDefinition
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.WritableMap
+import com.maglev.engine.host.emitJsEvent
+import com.maglev.engine.host.toJsValue
 
 /**
- * Lets the app open its own quick share card for a link (the clipboard chip on Home). Register it in
- * modules/maglev-engine/expo-module.config.json. The card gets the same ACTION_SEND text a share from another app carries.
+ * Lets the app open its own quick share card for a link (the clipboard chip on Home). The card gets
+ * the same ACTION_SEND text a share from another app carries. Registered by MaglevEnginePackage.
  */
-class MaglevQuickShareModule : Module() {
-    override fun definition() = ModuleDefinition {
-        Name("MaglevQuickShare")
+class MaglevQuickShareModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
+    override fun getName(): String = "MaglevQuickShare"
 
-        // Sent when the card leaves something in the store while the app runs; JS then takes it.
-        Events("onShareWaiting")
-
+    override fun initialize() {
         // The card runs in this process but is not a module, so it reaches the live module through a static emitter.
-        OnCreate { emitter = { name, body -> sendEvent(name, body) } }
-        OnDestroy { emitter = null }
+        emitter = { name, body -> reactApplicationContext.emitJsEvent(name, body) }
+    }
 
-        // The link the share card left for the app, once (see ShareHandoff). Null when none is waiting.
-        // startUp is true for the start-up take (reads the disk and sweeps old copies) and false for a take while running.
-        Function("takePendingShare") { startUp: Boolean ->
-            appContext.reactContext?.let { ShareHandoff.take(it, startUp) }
+    override fun invalidate() {
+        emitter = null
+    }
+
+    // The link the share card left for the app, once (see ShareHandoff). Null when none is waiting.
+    // startUp is true for the start-up take (reads the disk and sweeps old copies) and false for a take while running.
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun takePendingShare(startUp: Boolean): WritableMap? =
+        reactApplicationContext.let { ShareHandoff.take(it, startUp)?.let { m -> toJsValue(m) as WritableMap } }
+
+    // Clears the entry without reading it (a newer link arrived another way). No trusted mark is recorded.
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun dropPendingShare(): Boolean {
+        ShareHandoff.drop(reactApplicationContext)
+        return true
+    }
+
+    // Settings › Browser › Open links from other apps: switches the manifest alias that makes Maglev a browser.
+    // True when the state now matches. A failure never crashes the app: the screen puts the switch back.
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun setOpenLinks(on: Boolean): Boolean = OpenLinks.set(reactApplicationContext, on)
+
+    // { on, isDefault }: whether the alias answers links and whether Maglev is the default browser.
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun openLinksState(): WritableMap? = OpenLinks.state(reactApplicationContext)?.let { toJsValue(it) as WritableMap }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun open(url: String): Boolean {
+        val activity = reactApplicationContext.currentActivity
+        val context = activity ?: reactApplicationContext
+        val i = Intent(Intent.ACTION_SEND).apply {
+            setClass(context, QuickShareActivity::class.java)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+            if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-
-        // Clears the entry without reading it (a newer link arrived another way). No trusted mark is recorded.
-        Function("dropPendingShare") {
-            appContext.reactContext?.let { ShareHandoff.drop(it) }
+        return try {
+            context.startActivity(i)
             true
-        }
-
-        // Settings › Browser › Open links from other apps: switches the manifest alias that makes Maglev a browser.
-        // True when the state now matches. A failure never crashes the app: the screen puts the switch back.
-        Function("setOpenLinks") { on: Boolean ->
-            appContext.reactContext?.let { OpenLinks.set(it, on) } ?: false
-        }
-
-        // { on, isDefault }: whether the alias answers links and whether Maglev is the default browser.
-        Function("openLinksState") {
-            appContext.reactContext?.let { OpenLinks.state(it) }
-        }
-
-        Function("open") { url: String ->
-            val activity = appContext.currentActivity
-            val context = activity ?: appContext.reactContext
-            if (context == null) {
-                false
-            } else {
-                val i = Intent(Intent.ACTION_SEND).apply {
-                    setClass(context, QuickShareActivity::class.java)
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, url)
-                    if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                try {
-                    context.startActivity(i)
-                    true
-                } catch (e: Exception) {
-                    false
-                }
-            }
+        } catch (e: Exception) {
+            false
         }
     }
 

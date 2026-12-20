@@ -173,7 +173,7 @@ async function main() {
   check('mock: a new or removed block is a change', diff.blocksChanged([], b1) && diff.blocksChanged(b1, []));
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
-  check('Kotlin: getActiveBlocks function and event registered', /AsyncFunction\("getActiveBlocks"\)/.test(mod) && /Events\([^)]*"onBlocksChanged"/.test(mod) && /fun activeBlocksList/.test(kt));
+  check('Kotlin: getActiveBlocks function and event registered', /fun getActiveBlocks\(/.test(mod) && /"onBlocksChanged"/.test(kt) && /fun activeBlocksList/.test(kt));
   check('Kotlin: setBlock reports a levelPct change', !/it != "levelPct"/.test(kt) && /keys\.any \{ old\[it\] != fields\[it\] \}/.test(kt));
   check('Kotlin: onBlocksChanged', /onBlocksChanged/.test(kt));
   check('Kotlin: no ssid pause reason is left', !/"ssid"|ssidWhitelist/.test(kt));

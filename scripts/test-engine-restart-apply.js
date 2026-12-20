@@ -54,7 +54,7 @@ check('mock engine implements restartEngine with an INVALID_STATE guard', /async
 check('mock getEffectiveConfig reports restartPending and blocklist', /restartPending/.test(mock) && /state: 'unreadable'/.test(mock) && /state: 'off'/.test(mock));
 
 console.log('Kotlin wiring');
-check('module exposes AsyncFunction("restartEngine") calling EngineHost.restartEngine', /AsyncFunction\("restartEngine"\)[\s\S]{0,200}EngineHost\.restartEngine\(\)/.test(mod));
+check('module exposes AsyncFunction("restartEngine") calling EngineHost.restartEngine', /fun restartEngine\([\s\S]{0,300}EngineHost\.restartEngine\(\)/.test(mod));
 check('NativeCore declares nativeSetNetworkOff and Rust exports it',
   /external fun nativeSetNetworkOff\(off: Boolean\): String/.test(nativeCore) && /Java_com_maglev_engine_NativeCore_nativeSetNetworkOff/.test(jni));
 const restart = body(host, /fun restartEngine\(\)/);

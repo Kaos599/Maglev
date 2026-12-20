@@ -48,7 +48,7 @@ console.log('[who updates]');
 check('installer comes from getInstallSourceInfo on API 30+, getInstallerPackageName below', /Build\.VERSION_CODES\.R/.test(src) && /getInstallSourceInfo\(context\.packageName\)\.installingPackageName/.test(src) && /getInstallerPackageName/.test(src));
 for (const id of ['org.fdroid.fdroid', 'org.fdroid.basic', 'com.looker.droidify', 'com.machiav3lli.fdroid', 'in.sunilpaulmathew.izzyondroid']) check(`${id} is fdroid`, src.includes(`"${id}"`));
 check('Obtainium and its sub-packages, and Play', /dev\.imranr\.obtainium/.test(src) && /startsWith\("\$OBTAINIUM\."\)/.test(src) && /com\.android\.vending/.test(src));
-check('module exposes getInstallSource with managedBy', /AsyncFunction\("getInstallSource"\)/.test(mod) && /"managedBy" to InstallSource\.managedBy\(installer\)/.test(mod));
+check('module exposes getInstallSource with managedBy', /fun getInstallSource\(/.test(mod) && /"managedBy" to InstallSource\.managedBy\(installer\)/.test(mod));
 
 for (const id of ['app.accrescent.client']) check(`${id} is accrescent`, src.includes(`"${id}"`) && /installer == ACCRESCENT -> "accrescent"/.test(src));
 for (const id of ['com.aurora.store', 'com.sec.android.app.samsungapps', 'com.amazon.venezia', 'com.xiaomi.market', 'com.huawei.appmarket', 'com.heytap.market', 'com.oppo.market']) check(`${id} is store`, src.includes(`"${id}"`));
@@ -76,9 +76,9 @@ check('resumable with Range', /"Range", "bytes=\$from-"/.test(upd) && /206 ->/.t
 check('progress is throttled to 4 a second', /PROGRESS_EVERY_MS = 250L/.test(upd) && /"onUpdateProgress"/.test(upd));
 check('one download at a time, a second joins the first', /FutureTask/.test(upd) && /cur != null && !cur\.isDone/.test(upd));
 check('own HttpURLConnection, not the transfer engine', /HttpURLConnection/.test(upd) && !/EngineHost\.(addDownload|addTorrent)/.test(upd));
-check('events are declared on the module', /Events\([^)]*"onUpdateProgress"[^)]*"onUpdateResult"/.test(mod));
+check('events are declared on the module', /"onUpdateProgress"/.test(upd) && /"onUpdateResult"/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdateInstallReceiver.kt')));
 check('error codes: NETWORK, HTTP_STATUS, STORAGE_FULL, UPDATE_INVALID, MANAGED', ['NETWORK', 'HTTP_STATUS', 'STORAGE_FULL', 'UPDATE_INVALID', 'MANAGED'].every((c) => upd.includes(`"${c}"`)));
-check('cleanup deletes everything but the pending file', /fun cleanup\(context: Context, keepPath: String\?, keepSha: String\? = null\)/.test(upd) && /AsyncFunction\("cleanupUpdates"\)/.test(mod));
+check('cleanup deletes everything but the pending file', /fun cleanup\(context: Context, keepPath: String\?, keepSha: String\? = null\)/.test(upd) && /fun cleanupUpdates\(/.test(mod));
 
 console.log('\n[verify before every install]');
 const verify = body(upd, /fun verify\(/);
@@ -107,7 +107,7 @@ check('setRequestUpdateOwnership only on API 34+', /if \(Build\.VERSION\.SDK_INT
 check('the status PendingIntent goes to UpdateInstallReceiver and is FLAG_MUTABLE on API 31+', /Intent\(context, UpdateInstallReceiver::class\.java\)/.test(install) && /FLAG_MUTABLE/.test(install) && /PendingIntent\.getBroadcast/.test(install) && /session\.commit\(pi\.intentSender\)/.test(install));
 check('canRequestPackageInstalls() false returns needs_permission', /canRequestPackageInstalls\(\)/.test(install) && /"status" to "needs_permission"/.test(install));
 check('needs_permission is checked before the session is created', install.indexOf('canRequestPackageInstalls') < install.indexOf('createSession'));
-check('the permission button opens ACTION_MANAGE_UNKNOWN_APP_SOURCES for the package', /ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri\.parse\("package:\$\{context\.packageName\}"\)/.test(upd) && /AsyncFunction\("openInstallPermissionSettings"\)/.test(mod));
+check('the permission button opens ACTION_MANAGE_UNKNOWN_APP_SOURCES for the package', /ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri\.parse\("package:\$\{context\.packageName\}"\)/.test(upd) && /fun openInstallPermissionSettings\(/.test(mod));
 check('install and download run off the main thread', /ioScope\.launch \{ promise\.resolve\(Json\.camelize\(AppUpdater\.install/.test(mod) && /ioScope\.launch \{ promise\.resolve\(Json\.camelize\(AppUpdater\.download/.test(mod));
 
 console.log('\n[receiver]');
@@ -193,8 +193,8 @@ check('a status about another session than the install in flight is ignored befo
 check('a file that failed its checks is remembered natively, and the background job leaves it alone for a day', /UpdateStore\.rememberRefused\(context, sha256\)/.test(upd) && /fun isRefused/.test(store) && /UpdateStore\.isRefused\(c, release\.sha256, REFUSED_MS\)/.test(worker) && /REFUSED_MS = 24L/.test(worker) && body(worker, /fun runOnce\(/).indexOf('isRefused') < body(worker, /fun runOnce\(/).indexOf('AppUpdater.download('));
 check('install abandons the session of an earlier try before creating one', install.indexOf('UpdateStore.installing(context)?.sessionId?.let { abandon(installer, it) }') > -1 && install.indexOf('abandon(installer, it)') < install.indexOf('createSession'));
 check('the audit lambda no longer shadows `to`', /toState: String/.test(mod) && !/from: String, to: String/.test(mod));
-check('installStatus asks PackageInstaller for the committed session; the session id is saved with the install', /getSessionInfo\(now\.sessionId\) != null/.test(upd) && /file\.absolutePath, id\)/.test(install) && /AsyncFunction\("installStatus"\)/.test(mod));
-check('audit: last 40 kept in memory and in SharedPreferences, fields cleaned, printed under "Updates" in the debug log', /const val MAX = 40/.test(audit) && /putString\(KEY, arr\.toString\(\)\)/.test(audit) && /private var cache/.test(audit) && /it in "_\.:\+>-"/.test(audit) && /== Updates ==/.test(dlog) && /UpdateAudit\.dump\(c\)/.test(dlog) && /AsyncFunction\("recordUpdateEvent"\)/.test(mod));
+check('installStatus asks PackageInstaller for the committed session; the session id is saved with the install', /getSessionInfo\(now\.sessionId\) != null/.test(upd) && /file\.absolutePath, id\)/.test(install) && /fun installStatus\(/.test(mod));
+check('audit: last 40 kept in memory and in SharedPreferences, fields cleaned, printed under "Updates" in the debug log', /const val MAX = 40/.test(audit) && /putString\(KEY, arr\.toString\(\)\)/.test(audit) && /private var cache/.test(audit) && /it in "_\.:\+>-"/.test(audit) && /== Updates ==/.test(dlog) && /UpdateAudit\.dump\(c\)/.test(dlog) && /fun recordUpdateEvent\(/.test(mod));
 check('audit: the worker, the install receiver, the notification install and the recheck write to it', /UpdateAudit\.record\(\s*c, "worker", "check"/.test(worker) && /"worker", "download"/.test(worker) && /"installResult"/.test(rcv) && /"notification", "install"/.test(rcv) && /"recheck"/.test(upd));
 
 check('when the confirm screen cannot open in front, it waits in a notification and the app still hears needs_user', /catch \(e: Exception\) \{[^}]*?UpdateNotices\.showConfirm\(app, AppUpdater\.installingVersion\(app\), confirm\)\s*emit\(app, sessionOf\(intent\), mapOf\("ok" to true, "status" to "needs_user"\)\)/.test(rcv));

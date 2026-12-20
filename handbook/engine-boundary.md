@@ -10,7 +10,7 @@ The exact line between the three layers: what TypeScript can call, what Kotlin p
 TypeScript                      Kotlin                                    Rust
 ──────────                      ──────                                    ────
 maglevEngine.pause(id)
-  MaglevNativeBridge.ts  ─────▶ MaglevEngineModule.kt  AsyncFunction("pause")
+  MaglevNativeBridge.ts  ─────▶ MaglevEngineModule.kt  @ReactMethod fun pause
                                   EngineHost.call { NativeCore.nativePause(id) }, then EngineHost.pollNow()
                                     NativeCore.nativePause(id)  ─JNI─▶  jni.rs  Java_com_maglev_engine_NativeCore_nativePause
                                                                           MaglevEngine::pause (engine.rs)
@@ -23,7 +23,8 @@ maglevEngine.pause(id)
 |---|---|
 | `modules/maglev-engine/src/MaglevEngine.types.ts` | Every type that crosses the boundary, and the `MaglevEngineApi` interface. |
 | `modules/maglev-engine/src/MaglevNativeBridge.ts` | The `maglevEngine` singleton. Picks native or the dev simulator, starts the engine, fans events out to listeners. |
-| `modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt` | The Expo module `MaglevEngine`: one `AsyncFunction` per bridge method, plus the events and the browser view. |
+| `modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt` | The React Native module `MaglevEngine`: one `@ReactMethod` per bridge method, plus the events. |
+| `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserViewManager.kt` | The `MaglevBrowser` view manager: props, direct events and the view's creation and drop. |
 | `modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt` | Engine lifecycle, the poll loop, governance, the service, completions. Everything Kotlin does between JS and JNI. |
 | `modules/maglev-engine/android/src/main/java/com/maglev/engine/NativeCore.kt` | The `external fun` declarations. Loads `libmaglev_core.so`. |
 | `native/maglev-core/src/jni.rs` | The JNI exports. Each one reads its arguments, runs the engine call inside `catch_unwind` and returns a JSON string. |

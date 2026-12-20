@@ -260,7 +260,7 @@ async function main() {
     check('alias routing: a cloud share link through Open with gets the engine check, a BROWSABLE one does not', /val aliasShare = aliasLink != null && QuickShareAdd\.isCloudShareLink\(aliasLink\)/.test(qa) && /checking = cls\.kind == ShareKind\.WEB_PAGE &&\s*\(!fromBrowser \|\| \(aliasShare && !original\.hasCategory\(Intent\.CATEGORY_BROWSABLE\)\)\)/.test(qa));
     check('alias routing: a video page gets the browser line on its card', /viaAlias = aliasLink != null/.test(qa) && /openInBrowserLine\) listOf\(VButton\(CardAction\.OPEN_BROWSER/.test(read(ENGINE_KT + 'share/QuickVideoFlow.kt')));
     check('switch: Kotlin turns the alias off with DONT_KILL_APP and skips an unchanged state', /COMPONENT_ENABLED_STATE_DISABLED/.test(ol) && /DONT_KILL_APP/.test(ol) && /if \(state != want\)/.test(ol) && !/SYNCHRONOUS/.test(ol));
-    check('switch: the module exposes setOpenLinks and openLinksState', /Function\("setOpenLinks"\)/.test(mod) && /Function\("openLinksState"\)/.test(mod));
+    check('switch: the module exposes setOpenLinks and openLinksState', /fun setOpenLinks\(/.test(mod) && /fun openLinksState\(/.test(mod));
     const { normalizeBrowserPrefs, defaultBrowserPrefs } = await import('../utils/prefs/browser.ts');
     check('switch: on by default', defaultBrowserPrefs().openLinksFromApps === true);
     check('switch: a missing or non-boolean value reads as on, only false is off', normalizeBrowserPrefs({}).openLinksFromApps === true && normalizeBrowserPrefs({ openLinksFromApps: 'no' }).openLinksFromApps === true && normalizeBrowserPrefs({ openLinksFromApps: false }).openLinksFromApps === false);

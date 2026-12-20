@@ -60,7 +60,7 @@ check('JNI names match between jni.rs, NativeCore.kt and the module', () => {
   }
   assert(/NativeCore\.nativeProbeStream\(/.test(host), 'EngineHost must call nativeProbeStream');
   assert(/NativeCore\.nativeFinishMux\(/.test(host), 'EngineHost must call nativeFinishMux');
-  assert(/AsyncFunction\("probeStream"\)/.test(mod), 'module must expose probeStream');
+  assert(/fun probeStream\(/.test(mod), 'module must expose probeStream');
   assert(/EngineHost\.probeStream\(/.test(mod), 'probeStream must go to EngineHost');
 });
 

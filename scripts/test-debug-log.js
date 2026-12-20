@@ -36,8 +36,8 @@ check('both are read-class methods', /export const READ_METHODS[^;]*'exportDebug
 check('mock returns ok with a fake content uri', /async exportDebugLog\(\)[\s\S]{0,120}ok: true, uri: 'content:\/\//.test(mock) && /async shareDebugLog\(/.test(mock));
 
 console.log('Kotlin and Rust');
-check('module exposes exportDebugLog off the main thread (io)', /AsyncFunction\("exportDebugLog"\)[\s\S]{0,120}io\(promise\)[\s\S]{0,60}EngineHost\.exportDebugLog\(\)/.test(mod));
-check('module exposes shareDebugLog through io', /AsyncFunction\("shareDebugLog"\)[\s\S]{0,140}EngineHost\.shareDebugLog\(uri\)/.test(mod));
+check('module exposes exportDebugLog off the main thread (io)', /fun exportDebugLog\([\s\S]{0,220}io\(promise\)[\s\S]{0,80}EngineHost\.exportDebugLog\(\)/.test(mod));
+check('module exposes shareDebugLog through io', /fun shareDebugLog\([\s\S]{0,220}EngineHost\.shareDebugLog\(uri\)/.test(mod));
 check('host only shares uris of its own FileProvider debug_log path', /FileActions\.authority\(c\)/.test(host) && /"debug_log"/.test(host));
 check('log file lives in cache/debug and replaces older ones', /File\(c\.cacheDir, DIR\)/.test(log) && /DIR = "debug"/.test(log) && /listFiles\(\)\?\.forEach \{ if \(it\.name != file\.name\) it\.delete\(\) \}/.test(log));
 check('file holds version, device, Android, settings and 2,000 logcat lines',
@@ -82,7 +82,7 @@ check('receiver checks its action name and PrDebugHooks.enabled', /intent\.actio
 check('the app side answers only in a build with hooks', /PrDebugHooks\.enabled\(it\)\) DebugActions\.finishFromApp/.test(debugModuleKt) && /ready && \(context\?\.let \{ PrDebugHooks\.enabled\(it\) \}/.test(debugModuleKt));
 check('an app action with no app running says so in its answer file', /app_not_ready/.test(actionsKt) && /app_no_answer/.test(actionsKt) && /action-\$id\.json/.test(actionsKt));
 check('answers are cleaned like the dump', /DebugLogRedactor\.redact\(o\.toString\(2\), secrets\)/.test(actionsKt));
-check('debug module stays far below the 30-entry method limit', (debugModuleKt.match(/^\s{8}(Function|AsyncFunction|Events|OnCreate|OnDestroy|Name)\b/gm) || []).length < 30);
+check('debug module declares each function as its own ReactMethod', (debugModuleKt.match(/@ReactMethod/g) || []).length === 7);
 check('plugin adds both receivers behind the DUMP permission and removes both at level 0', /DEBUG_RECEIVERS/.test(read('plugins/withPrBuild.js')) && /android\.permission\.DUMP/.test(read('plugins/withPrBuild.js')));
 const ciText = read('.github/workflows/ci.yml');
 check('CI fails a release APK that has the action receiver or its action name', /HAS_ACTIONS" = "\$WANT_RECEIVER"/.test(ciText) && /HAS_ACTION_NAME" = "\$WANT_RECEIVER"/.test(ciText));

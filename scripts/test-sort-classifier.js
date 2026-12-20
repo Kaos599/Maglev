@@ -38,7 +38,7 @@ async function main() {
   check('sort.rs exports category, torrent_category, and sort_preview_json', sortRs.includes('pub fn category(') && sortRs.includes('pub fn torrent_category(') && sortRs.includes('pub fn sort_preview_json('));
   check('jni.rs exports Java_com_maglev_engine_NativeCore_nativeSortPreview inside guarded', /Java_com_maglev_engine_NativeCore_nativeSortPreview[\s\S]*guarded\(/.test(jniRs));
   check('NativeCore.kt declares external nativeSortPreview', /@JvmStatic external fun nativeSortPreview\(requestJson: String\): String/.test(nativeCore));
-  check('MaglevEngineModule.kt exposes AsyncFunction("sortPreview") off JS thread via native()', /AsyncFunction\("sortPreview"\)[\s\S]*?native\(promise\)\s*\{\s*NativeCore\.nativeSortPreview\(/.test(modKt));
+  check('MaglevEngineModule.kt exposes AsyncFunction("sortPreview") off JS thread via native()', /fun sortPreview\([\s\S]*?native\(promise\)\s*\{\s*NativeCore\.nativeSortPreview\(/.test(modKt));
   check('MaglevEngine.types.ts defines SortPreviewRequest, SortPreviewResult and sortPreview()', typesTs.includes('interface SortPreviewRequest') && typesTs.includes('interface SortPreviewResult') && typesTs.includes('sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult>;'));
   check('MaglevNativeBridge.ts registers sortPreview in READ_METHODS and routes it', /export const READ_METHODS[^;]*'sortPreview'/s.test(bridgeTs) && /public async sortPreview\(request: SortPreviewRequest\)/.test(bridgeTs));
 

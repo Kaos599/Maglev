@@ -58,8 +58,8 @@ async function main() {
 
   // 2. Kotlin source exposes the calls and codes.
   const mod = read(`${KT}/main/java/com/maglev/engine/MaglevEngineModule.kt`);
-  for (const fn of ['subtitleHash', 'saveSubtitle', 'unzipSubtitles']) check(`module exposes ${fn}`, mod.includes(`AsyncFunction("${fn}")`));
-  check('saveSubtitle takes the replace flag', /AsyncFunction\("saveSubtitle"\) \{[^}]*replace: Boolean/.test(mod));
+  for (const fn of ['subtitleHash', 'saveSubtitle', 'unzipSubtitles']) check(`module exposes ${fn}`, mod.includes(`fun ${fn}(`));
+  check('saveSubtitle takes the replace flag', /fun saveSubtitle\([^)]*replace: Boolean/.test(mod));
   const kt = ['SubtitleHash', 'SubtitleFiles', 'SubtitleZip'].map((f) => read(`${KT}/main/java/com/maglev/engine/subtitles/${f}.kt`)).join('\n');
   for (const code of ['FILE_TOO_SMALL', 'NOT_FOUND', 'IO', 'NAME_TAKEN', 'VERIFY_FAILED', 'CANT_WRITE', 'NO_SPACE', 'ARCHIVE_UNSAFE']) {
     check(`Kotlin raises ${code}`, kt.includes(`"${code}"`) || (code === 'IO' && mod.includes('"IO"')));

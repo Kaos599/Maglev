@@ -62,10 +62,8 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import expo.modules.kotlin.AppContext
-import expo.modules.kotlin.Promise
-import expo.modules.kotlin.viewevent.EventDispatcher
-import expo.modules.kotlin.views.ExpoView
+import com.facebook.react.bridge.ReactContext
+import com.maglev.engine.host.JsPromise
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -80,33 +78,35 @@ import java.util.concurrent.atomic.AtomicInteger
  * (off-site app links, local-network hosts and the like). One page at a time; the WebView lives only while the view is mounted.
  */
 @SuppressLint("ViewConstructor", "SetJavaScriptEnabled", "ClickableViewAccessibility")
-class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class MaglevBrowserView(context: Context) : FrameLayout(context) {
 
     // Event names are the property names; they must match Events(...) in MaglevEngineModule.
-    private val onPage by EventDispatcher<Map<String, Any?>>()
-    private val onFound by EventDispatcher<Map<String, Any?>>()
-    private val onBlockedCount by EventDispatcher<Map<String, Any?>>()
-    private val onDownloadRequest by EventDispatcher<Map<String, Any?>>()
-    private val onMagnet by EventDispatcher<Map<String, Any?>>()
-    private val onRefused by EventDispatcher<Map<String, Any?>>()
-    private val onCrashed by EventDispatcher<Map<String, Any?>>()
-    private val onPageNote by EventDispatcher<Map<String, Any?>>()
-    private val onNewWindow by EventDispatcher<Map<String, Any?>>()
-    private val onPopupRequest by EventDispatcher<Map<String, Any?>>()
-    private val onPopupBlocked by EventDispatcher<Map<String, Any?>>()
-    private val onLongPress by EventDispatcher<Map<String, Any?>>()
-    private val onMediaHit by EventDispatcher<Map<String, Any?>>()
-    private val onFindResult by EventDispatcher<Map<String, Any?>>()
-    // A main-frame load the lists block as a page (`$document`), or the first engine that never came.
-    private val onBlockedPage by EventDispatcher<Map<String, Any?>>()
-    // A main-frame load that failed (no such site, no connection, refused). The TS side shows its own page over WebView's.
-    private val onLoadError by EventDispatcher<Map<String, Any?>>()
-    // Reload start / end.
-    private val onReloadState by EventDispatcher<Map<String, Any?>>()
-    // No WebView could be made for this view: the screen swaps to "The browser can't open".
-    private val onNoWebView by EventDispatcher<Map<String, Any?>>()
+    // Event names are the property names; MaglevBrowserViewManager exports the same list.
+    // The manager sets eventSink: it dispatches on this view's React tag.
+    var eventSink: ((String, Map<String, Any?>) -> Unit)? = null
 
-    override val shouldUseAndroidLayout: Boolean = true
+    private fun onPage(body: Map<String, Any?>) = eventSink?.invoke("onPage", body)
+    private fun onFound(body: Map<String, Any?>) = eventSink?.invoke("onFound", body)
+    private fun onBlockedCount(body: Map<String, Any?>) = eventSink?.invoke("onBlockedCount", body)
+    private fun onDownloadRequest(body: Map<String, Any?>) = eventSink?.invoke("onDownloadRequest", body)
+    private fun onMagnet(body: Map<String, Any?>) = eventSink?.invoke("onMagnet", body)
+    private fun onRefused(body: Map<String, Any?>) = eventSink?.invoke("onRefused", body)
+    private fun onCrashed(body: Map<String, Any?>) = eventSink?.invoke("onCrashed", body)
+    private fun onPageNote(body: Map<String, Any?>) = eventSink?.invoke("onPageNote", body)
+    private fun onNewWindow(body: Map<String, Any?>) = eventSink?.invoke("onNewWindow", body)
+    private fun onPopupRequest(body: Map<String, Any?>) = eventSink?.invoke("onPopupRequest", body)
+    private fun onPopupBlocked(body: Map<String, Any?>) = eventSink?.invoke("onPopupBlocked", body)
+    private fun onLongPress(body: Map<String, Any?>) = eventSink?.invoke("onLongPress", body)
+    private fun onMediaHit(body: Map<String, Any?>) = eventSink?.invoke("onMediaHit", body)
+    private fun onFindResult(body: Map<String, Any?>) = eventSink?.invoke("onFindResult", body)
+    private fun onBlockedPage(body: Map<String, Any?>) = eventSink?.invoke("onBlockedPage", body)
+    private fun onLoadError(body: Map<String, Any?>) = eventSink?.invoke("onLoadError", body)
+    private fun onReloadState(body: Map<String, Any?>) = eventSink?.invoke("onReloadState", body)
+    private fun onNoWebView(body: Map<String, Any?>) = eventSink?.invoke("onNoWebView", body)
+    // A main-frame load the lists block as a page (`$document`), or the first engine that never came.
+    // A main-frame load that failed (no such site, no connection, refused). The TS side shows its own page over WebView's.
+    // Reload start / end.
+    // No WebView could be made for this view: the screen swaps to "The browser can't open".
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tracker = FoundTracker()
@@ -786,7 +786,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /** 28: highlight matches of [query] in the page. An empty query clears them. Results come as onFindResult. */
-    fun findInPage(query: String, promise: Promise) {
+    fun findInPage(query: String, promise: JsPromise) {
         if (destroyed) {
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
@@ -796,7 +796,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         promise.resolve(null)
     }
 
-    fun findNext(forward: Boolean, promise: Promise) {
+    fun findNext(forward: Boolean, promise: JsPromise) {
         if (destroyed) {
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
@@ -805,7 +805,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         promise.resolve(null)
     }
 
-    fun clearFind(promise: Promise) {
+    fun clearFind(promise: JsPromise) {
         if (destroyed) {
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
@@ -1134,7 +1134,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * Loads a held redirect the user said yes to. Not typed, so the refusals (scheme, blocked host, LAN)
      * still apply. The redirect rule does not hold this exact URL again.
      */
-    fun followRedirect(raw: String, promise: Promise) {
+    fun followRedirect(raw: String, promise: JsPromise) {
         if (destroyed) {
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
@@ -1166,7 +1166,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * Opens an intent:, market:, tel:, mailto: or custom-scheme URL in another app. Only called after the user
      * said yes (or the policy allows). Never throws: a failure is `opened:false`.
      */
-    fun openApp(raw: String, promise: Promise) {
+    fun openApp(raw: String, promise: JsPromise) {
         if (destroyed) {
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
@@ -1233,7 +1233,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * Forget what this document reported and scan again. Idempotent. A page still loading is scanned
      * when the load ends. A destroyed view rejects with VIEW_GONE.
      */
-    fun resetFound(promise: Promise) {
+    fun resetFound(promise: JsPromise) {
         if (destroyed) {
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
@@ -2803,7 +2803,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         customView = view
         customViewCallback = callback
         view.setBackgroundColor(Color.BLACK)
-        val activity = appContext.currentActivity
+        val activity = (context as? ReactContext)?.currentActivity
         if (activity != null) {
             // Over the whole screen, system bars hidden; landscape allowed while it lasts.
             val decor = activity.window.decorView as ViewGroup
@@ -2829,7 +2829,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         customViewCallback = null
         customViewHost = null
         host?.removeView(view)
-        val activity = appContext.currentActivity
+        val activity = (context as? ReactContext)?.currentActivity
         if (activity != null && host != null && host !== this) {
             activity.requestedOrientation = previousOrientation
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -2845,6 +2845,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // endregion
 
     companion object {
+        /** The direct events this view sends; [MaglevBrowserViewManager] exports each under the same name. */
+        val EVENT_NAMES = listOf(
+            "onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed",
+            "onPageNote", "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onMediaHit",
+            "onFindResult", "onBlockedPage", "onLoadError", "onReloadState", "onNoWebView",
+        )
+
         /** Found items and the blocked count go out at most this often. */
         const val FLUSH_MS = 250L
         /** How long a player frame's blob: video waits for its playlist before the "can't save" note shows. */

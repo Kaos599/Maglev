@@ -152,7 +152,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check('MaglevBrowser declares the privateMode prop', (read('modules/maglev-engine/src/MaglevBrowser.tsx').match(/privateMode\?: boolean/g) || []).length === 2);
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
   check('Kotlin sets LOAD_NO_CACHE while private and LOAD_DEFAULT otherwise', (kt.match(/WebSettings\.LOAD_NO_CACHE else WebSettings\.LOAD_DEFAULT/g) || []).length === 2);
-  check('Kotlin prop is registered', /Prop\("privateMode"\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
+  check('Kotlin prop is registered', /@ReactProp\(name = "privateMode"\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserViewManager.kt')));
   check('the WebView incognito prop is not used (it would wipe Search cookies)', !/incognito=/.test(read('components/search/CloudflareSolverSheet.tsx')) && !/incognito=/.test(read('app/browser.tsx')));
 
   // ---- screen wiring ----
