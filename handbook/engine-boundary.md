@@ -42,6 +42,37 @@ maglevEngine.pause(id)
 | **No simulator in release.** If the module or the library is missing, a release build shows `engineStatus.kind = 'unavailable'`. Only `__DEV__` and web fall back to `MaglevMockEngine.ts`, and Metro strips it from release bundles. | `MaglevNativeBridge.ts` `simulatorIfAllowed` |
 | **No made-up values.** The bridge never fills in files, peers, sizes or speeds. Unknown stays unknown. | review rule |
 
+## Native module host
+
+React Native reaches the Kotlin engine through a plain legacy `NativeModule` (`ReactContextBaseJavaModule` + `@ReactMethod`, registered by a `ReactPackage`), not a TurboModule. `expo-modules-core` is not on the `maglev-engine` compile classpath.
+
+**Why legacy `NativeModule`, not TurboModule codegen:**
+
+- The surface is large: 257 module functions across the Kotlin modules (189 in `MaglevEngineModule.kt` alone), 11 engine events, and a browser view with 24 props, 18 events and 18 commands. Codegen needs a TypeScript spec that declares every method, plus a native component spec for the view, so each one is written twice and a mismatch fails the build. A legacy `@ReactMethod` / `@ReactProp` is the method itself.
+- The TypeScript side treats a missing module as "no native backend" and degrades: `callNative` in `platform/bridge.ts` returns null, and `MaglevNativeBridge.ts` falls back to the simulator only in `__DEV__` and on web, else reports `unavailable`. `TurboModuleRegistry.getEnforcing` throws when the module is absent; `NativeModules` is a plain object, so web, Node tests and an older APK keep degrading instead of crashing.
+- Events leave Kotlin from unrelated classes through static listeners (`EngineHost.emitter`, `FilterStore.listener`, `WebViewSupport.settledListener`, `MaglevQuickShareModule.notifyWaiting`). Legacy modules send them all through one `RCTDeviceEventEmitter`. A TurboModule event needs a generated emitter declared in the spec and handed to every sender.
+- `newArchEnabled` is `true` in `app.json`, and React Native 0.88 runs legacy native modules and view managers in the New Architecture through its interop layer. Codegen buys nothing this app needs.
+
+**TypeScript lookup changes** (method names and payloads stay the same):
+
+| Today | Becomes |
+|---|---|
+| `import { Platform, requireOptionalNativeModule } from 'expo-modules-core'` | `import { NativeModules, Platform } from 'react-native'` |
+| `requireOptionalNativeModule('MaglevEngine')` | `NativeModules.MaglevEngine` (inside the existing `try`/`catch`) |
+| `requireNativeViewManager('MaglevBrowser')` | `requireNativeComponent('MaglevBrowser')` |
+| `require('expo-modules-core').requireOptionalNativeModule('MaglevDebug')` | `require('react-native').NativeModules.MaglevDebug` |
+
+**Kotlin side:**
+
+- `MaglevEngineModule : ReactContextBaseJavaModule`; every bridge method is a `@ReactMethod`. Object arguments arrive as `ReadableMap` and arrays as `ReadableArray`; answers leave through `Arguments.makeNativeMap` / `makeNativeArray`, so a promise still resolves a map, never rejects for an engine error.
+- `MaglevEnginePackage : BaseReactPackage` registers `MaglevEngine`, `MaglevDebug`, `MaglevQuickShare`, `MaglevWatch` and the browser view manager.
+- Events use `DeviceEventManagerModule.RCTDeviceEventEmitter`.
+- Lifecycle comes from `initialize` / `invalidate`, `LifecycleEventListener` and `ActivityEventListener` instead of Expo's `OnCreate` / `OnDestroy` / `OnActivityEntersForeground`.
+- `MaglevBrowserView` is a plain `FrameLayout` hosted by a `SimpleViewManager<MaglevBrowserView>`: `@ReactProp` for props, `getExportedCustomDirectEventTypeConstants` for events, `@ReactMethod` commands on the manager.
+- Runtime permissions go through `PermissionAwareActivity` (`ReactActivity`).
+
+**What proves it:** `npx tsc --noEmit`, `npm run check:bridge`, the `node scripts/test-*.js` checks that stub the native module, the CI APK build, and `:maglev-engine:testDebugUnitTest`.
+
 ## Bridge API
 
 `maglevEngine` (from `maglev-engine`) implements `MaglevEngineApi`. Every method resolves an `EngineResult<T>` unless the table says otherwise. The JNI column names the Rust export a call reaches; "Kotlin" means Kotlin answers it without Rust.
