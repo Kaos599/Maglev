@@ -1,0 +1,315 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
+
+/**
+ * This is the configuration block to customize your React Native Android app.
+ * By default you don't need to apply any configuration, just uncomment the lines you need.
+ */
+react {
+    entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')", projectRoot, "android", "absolute"].execute(null, rootDir).text.trim())
+    reactNativeDir = new File(["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootDir).text.trim()).getParentFile().getAbsoluteFile()
+    hermesCommand = new File(["node", "--print", "require.resolve('hermes-compiler/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim()).getParentFile().getAbsolutePath() + "/hermesc/%OS-BIN%/hermesc"
+    codegenDir = new File(["node", "--print", "require.resolve('@react-native/codegen/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim()).getParentFile().getAbsoluteFile()
+
+    enableBundleCompression = (findProperty('android.enableBundleCompression') ?: false).toBoolean()
+    // Use Expo CLI to bundle the app, this ensures the Metro config
+    // works correctly with Expo projects.
+    cliFile = new File(["node", "--print", "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"].execute(null, rootDir).text.trim())
+    bundleCommand = "export:embed"
+
+    /* Folders */
+     //   The root of your project, i.e. where "package.json" lives. Default is '../..'
+     // root = file("../../")
+     //   The folder where the react-native NPM package is. Default is ../../node_modules/react-native
+     // reactNativeDir = file("../../node_modules/react-native")
+     //   The folder where the react-native Codegen package is. Default is ../../node_modules/@react-native/codegen
+     // codegenDir = file("../../node_modules/@react-native/codegen")
+
+    /* Variants */
+    //   The list of variants to that are debuggable. For those we're going to
+    //   skip the bundling of the JS bundle and the assets. By default is just 'debug'.
+    //   If you add flavors like lite, prod, etc. you'll have to list your debuggableVariants.
+    // debuggableVariants = ["liteDebug", "prodDebug"]
+
+    /* Bundling */
+    //   A list containing the node command and its flags. Default is just 'node'.
+    // nodeExecutableAndArgs = ["node"]
+
+    //
+    //   The path to the CLI configuration file. Default is empty.
+    // bundleConfig = file(../rn-cli.config.js)
+    //
+    //   The name of the generated asset file containing your JS bundle
+    // bundleAssetName = "MyApplication.android.bundle"
+    //
+    //   The entry file for bundle generation. Default is 'index.android.js' or 'index.js'
+    // entryFile = file("../js/MyApplication.android.js")
+    //
+    //   A list of extra flags to pass to the 'bundle' commands.
+    //   See https://github.com/react-native-community/cli/blob/main/docs/commands.md#bundle
+    // extraPackagerArgs = []
+
+    /* Hermes Commands */
+    //   The hermes compiler command to run. By default it is 'hermesc'
+    // hermesCommand = "$rootDir/my-custom-hermesc/bin/hermesc"
+    //
+    //   The list of flags to pass to the Hermes compiler. By default is "-O", "-output-source-map"
+    // hermesFlags = ["-O", "-output-source-map"]
+
+    /* Autolinking */
+    autolinkLibrariesWithApp()
+}
+
+/**
+ * Set this to true in release builds to optimize the app using [R8](https://developer.android.com/topic/performance/app-optimization/enable-app-optimization).
+ */
+def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBuilds') ?: false).toBoolean()
+
+/**
+ * The preferred build flavor of JavaScriptCore (JSC)
+ *
+ * For example, to use the international variant, you can use:
+ * `def jscFlavor = 'org.webkit:android-jsc-intl:+'`
+ *
+ * The international variant includes ICU i18n library and necessary data
+ * allowing to use e.g. `Date.toLocaleString` and `String.localeCompare` that
+ * give correct results when using with locales other than en-US. Note that
+ * this variant is about 6MiB larger per architecture than default.
+ */
+def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
+
+// The ABIs a release ships. MAGLEV_ABIS (comma list) narrows the build: CI sets arm64-v8a for pull request
+// builds to skip two thirds of the native compile, and leaves it unset for releases, which build all three.
+def maglevAllAbis = ['armeabi-v7a', 'arm64-v8a', 'x86_64']
+def maglevAbis = (System.getenv("MAGLEV_ABIS") ?: '').split(',').collect { it.trim() }.findAll { it }
+if (maglevAbis.isEmpty()) maglevAbis = maglevAllAbis
+def maglevUnknownAbis = maglevAbis - maglevAllAbis
+if (!maglevUnknownAbis.isEmpty()) {
+    throw new GradleException("MAGLEV_ABIS has unknown ABI(s) ${maglevUnknownAbis}; known ABIs are ${maglevAllAbis}")
+}
+
+// Builds that are not a release (pushes to dev, pull requests, the nightly run) carry MAGLEV_BUILD_LABEL, such
+// as "dev.123" or "pr.45": a versionName suffix and a base versionCode one below the release's. A dev build
+// with the release's code would never see that release as newer; one below always does, and still sits above
+// every earlier release (a minor release is x.y.0, so one below is the previous minor's .99).
+def maglevBuildLabel = (System.getenv("MAGLEV_BUILD_LABEL") ?: '').trim()
+if (maglevBuildLabel && !(maglevBuildLabel ==~ /(dev|pr)\.\d+/)) {
+    throw new GradleException("MAGLEV_BUILD_LABEL \"${maglevBuildLabel}\" must look like dev.123 or pr.45")
+}
+
+android {
+    // Pull request and branch builds install next to the real app instead of over it (see defaultConfig below).
+    def maglevAppVariant = (System.getenv("MAGLEV_APP_VARIANT") ?: '').trim().toLowerCase()
+
+    // Release signing comes from the environment, so no secret is stored in the repository: CI exports the
+    // keystore path and its three credentials. Without a keystore (local builds, forks, pull requests) the
+    // release build keeps the template's debug key, which still installs.
+    def maglevKeystorePath = System.getenv("MAGLEV_KEYSTORE_PATH")
+    def maglevHasReleaseKey = maglevKeystorePath && new File(maglevKeystorePath).exists()
+
+    // Per-ABI APKs plus a universal one, all from one build.
+    splits {
+        abi {
+            reset()
+            // An app bundle refuses ABI splits (issuetracker 402800800); bundleRelease builds the APK set instead.
+            enable !gradle.startParameter.taskNames.any { it.toLowerCase().contains("bundle") }
+            // The universal APK holds every ABI built. With only one it would repeat that ABI's APK under
+            // another versionCode, so a one-ABI build makes just the split APK.
+            universalApk maglevAbis.size() > 1
+            include(*maglevAbis)
+        }
+    }
+
+    // maglev-newapi-lint
+    if (project.hasProperty('maglevNewApiLint')) {
+        lint {
+            checkOnly "NewApi"
+            fatal "NewApi"
+            abortOnError true
+            checkDependencies false
+            // The lint config lives in the repository's plugins/ directory, one level above android/.
+            lintConfig = file("$rootDir/../plugins/newapi-lint.xml")
+            // The text report (build/reports/lint-results-release.txt) is printed into the CI log on failure.
+            textReport true
+            htmlReport true
+            xmlReport false
+        }
+    }
+
+    // commons-codec arrives with expo-file-system (DigestUtils, Hex). Its Beider-Morse phonetic rule tables are
+    // read only by org.apache.commons.codec.language.bm.*, which nothing here or in expo-file-system uses.
+    packaging {
+        resources {
+            excludes += ["org/apache/commons/codec/language/bm/**"]
+        }
+    }
+    ndkVersion rootProject.ext.ndkVersion
+
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    namespace 'com.maglev'
+    defaultConfig {
+        applicationId 'com.maglev'
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 10700
+        versionName "1.7"
+
+        buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
+
+        // Only the application id changes for a pull request build: the namespace stays com.maglev, and every
+        // package name read at run time comes from context.packageName or the ${applicationId} manifest
+        // placeholder, so it follows the suffix. Two apps with different ids keep separate data, settings,
+        // notification channels and background work.
+        if (maglevAppVariant == 'pr') {
+            applicationIdSuffix ".pr"
+        }
+    }
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+        if (maglevHasReleaseKey) {
+            release {
+                storeFile new File(maglevKeystorePath)
+                storePassword System.getenv("MAGLEV_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("MAGLEV_KEY_ALIAS")
+                keyPassword System.getenv("MAGLEV_KEY_PASSWORD")
+                // v1 is off: minSdk is 24 (Android 7.0), the release that introduced v2.
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            // Falls back to the debug key when no release keystore is configured, so a local or pull
+            // request build still produces an installable APK.
+            signingConfig maglevHasReleaseKey ? signingConfigs.release : signingConfigs.debug
+            def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
+            shrinkResources enableShrinkResources.toBoolean()
+            minifyEnabled enableMinifyInReleaseBuilds
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            def enablePngCrunchInRelease = findProperty('android.enablePngCrunchInReleaseBuilds') ?: 'true'
+            crunchPngs enablePngCrunchInRelease.toBoolean()
+            if (maglevBuildLabel) {
+                versionNameSuffix "-${maglevBuildLabel}"
+            }
+        }
+    }
+    packagingOptions {
+        jniLibs {
+            def enableLegacyPackaging = findProperty('expo.useLegacyPackaging') ?: 'false'
+            useLegacyPackaging enableLegacyPackaging.toBoolean()
+        }
+    }
+    androidResources {
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+}
+
+// Apply static values from `gradle.properties` to the `android.packagingOptions`
+// Accepts values in comma delimited lists, example:
+// android.packagingOptions.pickFirsts=/LICENSE,**/picasa.ini
+["pickFirsts", "excludes", "merges", "doNotStrip"].each { prop ->
+    // Split option: 'foo,bar' -> ['foo', 'bar']
+    def options = (findProperty("android.packagingOptions.$prop") ?: "").split(",");
+    // Trim all elements in place.
+    for (i in 0..<options.size()) options[i] = options[i].trim();
+    // `[] - ""` is essentially `[""].filter(Boolean)` removing all empty strings.
+    options -= ""
+
+    if (options.length > 0) {
+        println "android.packagingOptions.$prop += $options ($options.length)"
+        // Ex: android.packagingOptions.pickFirsts += '**/SCCS/**'
+        options.each {
+            android.packagingOptions[prop] += it
+        }
+    }
+}
+
+dependencies {
+    // The version of react-native is set by the React Native Gradle Plugin
+    implementation("com.facebook.react:react-android")
+
+    def isGifEnabled = (findProperty('expo.gif.enabled') ?: "") == "true";
+    def isWebpEnabled = (findProperty('expo.webp.enabled') ?: "") == "true";
+    def isWebpAnimatedEnabled = (findProperty('expo.webp.animated') ?: "") == "true";
+
+    if (isGifEnabled) {
+        // For animated gif support
+        implementation("com.facebook.fresco:animated-gif:${expoLibs.versions.fresco.get()}")
+    }
+
+    if (isWebpEnabled) {
+        // For webp support
+        implementation("com.facebook.fresco:webpsupport:${expoLibs.versions.fresco.get()}")
+        if (isWebpAnimatedEnabled) {
+            // Animated webp support
+            implementation("com.facebook.fresco:animated-webp:${expoLibs.versions.fresco.get()}")
+        }
+    }
+
+    if (hermesEnabled.toBoolean()) {
+        implementation("com.facebook.react:hermes-android")
+    } else {
+        implementation jscFlavor
+    }
+}
+
+// youtubedl-android ships its Python runtime as lib/<abi>/libpython.zip.so (a zip, not a library). Some of what
+// is inside never runs, so scripts/slim-python-runtime.py rewrites the file without it and holds the list of
+// removed entries with the reason each is safe. The hook sits at the end of mergeDebugNativeLibs and
+// mergeReleaseNativeLibs: that task collects the AAR's jniLibs, and the strip and package tasks (APK and
+// bundle) read its output. The rewrite is idempotent, so an up-to-date or cached task is fine. The build stops
+// when no libpython.zip.so is found, when python3 is missing, or when the script refuses: shipping the full
+// runtime without notice would hide a changed layout.
+def maglevSlimPython = file("$rootDir/../scripts/slim-python-runtime.py")
+tasks.matching { it.name ==~ /merge(Debug|Release)NativeLibs/ }.configureEach { mergeTask ->
+    mergeTask.doLast {
+        def runtimes = []
+        mergeTask.outputs.files.files.each { root ->
+            if (root.directory) root.eachFileRecurse { f -> if (f.name == 'libpython.zip.so') runtimes << f }
+        }
+        if (runtimes.isEmpty()) {
+            throw new GradleException("slim-python: no libpython.zip.so in the output of ${mergeTask.path}; the youtubedl-android layout changed, so update the slim-python hook in android/app/build.gradle")
+        }
+        runtimes.each { f ->
+            def proc
+            try {
+                proc = new ProcessBuilder(['python3', '-I', maglevSlimPython.absolutePath, 'rewrite', f.absolutePath]).redirectErrorStream(true).start()
+            } catch (IOException e) {
+                throw new GradleException("slim-python: could not start python3: ${e.message}")
+            }
+            def out = proc.inputStream.text
+            if (proc.waitFor() != 0) throw new GradleException("slim-python failed on ${f}:\n${out}")
+            out.readLines().each { line -> logger.lifecycle(line) }
+        }
+    }
+}
+
+// One scheme for every output: versionCode = base * 10 + ABI digit. Split APKs get their ABI digit; the
+// universal APK and the app bundle (which bundletool turns into the store APK set) get digit 0. Android
+// refuses an install whose versionCode is lower than the installed one, so every channel shares one scheme.
+// See https://developer.android.com/build/configure-apk-splits#version-codes-for-multiple-apks
+def abiCodes = ["armeabi-v7a": 1, "x86_64": 3, "arm64-v8a": 4]
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.each { output ->
+            def abiFilter = output.filters.find { it.filterType.name() == "ABI" }
+            def base = output.versionCode.getOrElse(1) - (maglevBuildLabel ? 1 : 0)
+            output.versionCode.set(base * 10 + abiCodes.get(abiFilter?.identifier, 0))
+        }
+    }
+}
