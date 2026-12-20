@@ -466,9 +466,26 @@ pub const FAT32_MAX_FILE: u64 = u32::MAX as u64;
 /// nothing; the card's real file system is the `/mnt/media_rw/<id>` line for the same volume. exFAT, NTFS and
 /// anything not found are not FAT.
 pub fn card_is_fat(folder: &std::path::Path, mounts: &str) -> bool {
+    card_fs_type(folder, mounts).is_some_and(is_fat_type)
+}
+
+/// File system types that are FAT: `vfat` and `msdos` from the kernel, `sdfat` from some phones' own card driver.
+pub fn is_fat_type(kind: &str) -> bool {
+    matches!(kind, "vfat" | "msdos" | "fat" | "sdfat")
+}
+
+/// File system types a card is known to have that are not FAT, so only an unknown one is worth a log line.
+pub fn is_known_card_type(kind: &str) -> bool {
+    is_fat_type(kind) || matches!(kind, "exfat" | "texfat" | "ntfs" | "ntfs3" | "fuseblk" | "ext4" | "f2fs")
+}
+
+/// The real file system type of the removable card holding `folder`, from the mount table: the
+/// `/mnt/media_rw/<id>` line (or a `/storage/<id>` line that is not the FUSE view). None when not on a card or
+/// not found.
+pub fn card_fs_type<'a>(folder: &std::path::Path, mounts: &'a str) -> Option<&'a str> {
     use std::path::Component;
     if !on_removable_card(folder) {
-        return false;
+        return None;
     }
     let mut parts = folder.components().skip(1).filter_map(|c| match c {
         Component::Normal(s) => s.to_str(),
@@ -477,14 +494,17 @@ pub fn card_is_fat(folder: &std::path::Path, mounts: &str) -> bool {
     let volume = match (parts.next(), parts.next(), parts.next()) {
         (Some("storage"), Some(v), _) => v,
         (Some("mnt"), Some("media_rw"), Some(v)) => v,
-        _ => return false,
+        _ => return None,
     };
     let real = format!("/mnt/media_rw/{volume}");
     let shown = format!("/storage/{volume}");
-    mounts.lines().any(|line| {
+    mounts.lines().find_map(|line| {
         let mut f = line.split_whitespace();
         let (_, at, kind) = (f.next(), f.next(), f.next());
-        matches!(at, Some(a) if a == real || a == shown) && matches!(kind, Some("vfat" | "msdos" | "fat"))
+        match (at, kind) {
+            (Some(a), Some(k)) if (a == real || a == shown) && k != "fuse" && k != "sdcardfs" => Some(k),
+            _ => None,
+        }
     })
 }
 
@@ -1477,6 +1497,12 @@ mod tests {
         assert!(!card_is_fat(Path::new("/storage/emulated/0/Download"), mounts));
         assert!(!card_is_fat(Path::new("/storage/6BB2-130"), mounts));
         assert!(!card_is_fat(Path::new("/storage/6BB2-130E/x"), ""));
+        // Some phones mount cards with their own FAT driver; the FUSE view is never taken for the card's type.
+        let own = "/dev/block/vold/public:179,65 /mnt/media_rw/0F0E-1A2B sdfat rw 0 0\n/dev/fuse /storage/0F0E-1A2B fuse rw 0 0\n";
+        assert!(card_is_fat(Path::new("/storage/0F0E-1A2B/Download"), own));
+        assert_eq!(card_fs_type(Path::new("/storage/1A2B-3C4D/Download"), mounts), Some("exfat"));
+        assert_eq!(card_fs_type(Path::new("/storage/9999-0000/Download"), mounts), None);
+        assert!(is_known_card_type("exfat") && !is_known_card_type("weirdfs"));
         // FAT32 holds 4 GiB less one byte; exFAT anything.
         assert!(!too_big_for_card(FAT32_MAX_FILE, true));
         assert!(too_big_for_card(FAT32_MAX_FILE + 1, true));
