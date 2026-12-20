@@ -81,6 +81,25 @@ def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBu
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+// The ABIs a release ships. MAGLEV_ABIS (comma list) narrows the build: CI sets arm64-v8a for pull request
+// builds to skip two thirds of the native compile, and leaves it unset for releases, which build all three.
+def maglevAllAbis = ['armeabi-v7a', 'arm64-v8a', 'x86_64']
+def maglevAbis = (System.getenv("MAGLEV_ABIS") ?: '').split(',').collect { it.trim() }.findAll { it }
+if (maglevAbis.isEmpty()) maglevAbis = maglevAllAbis
+def maglevUnknownAbis = maglevAbis - maglevAllAbis
+if (!maglevUnknownAbis.isEmpty()) {
+    throw new GradleException("MAGLEV_ABIS has unknown ABI(s) ${maglevUnknownAbis}; known ABIs are ${maglevAllAbis}")
+}
+
+// Builds that are not a release (pushes to dev, pull requests, the nightly run) carry MAGLEV_BUILD_LABEL, such
+// as "dev.123" or "pr.45": a versionName suffix and a base versionCode one below the release's. A dev build
+// with the release's code would never see that release as newer; one below always does, and still sits above
+// every earlier release (a minor release is x.y.0, so one below is the previous minor's .99).
+def maglevBuildLabel = (System.getenv("MAGLEV_BUILD_LABEL") ?: '').trim()
+if (maglevBuildLabel && !(maglevBuildLabel ==~ /(dev|pr)\.\d+/)) {
+    throw new GradleException("MAGLEV_BUILD_LABEL \"${maglevBuildLabel}\" must look like dev.123 or pr.45")
+}
+
 android {
     // Pull request and branch builds install next to the real app instead of over it (see defaultConfig below).
     def maglevAppVariant = (System.getenv("MAGLEV_APP_VARIANT") ?: '').trim().toLowerCase()
@@ -90,6 +109,19 @@ android {
     // release build keeps the template's debug key, which still installs.
     def maglevKeystorePath = System.getenv("MAGLEV_KEYSTORE_PATH")
     def maglevHasReleaseKey = maglevKeystorePath && new File(maglevKeystorePath).exists()
+
+    // Per-ABI APKs plus a universal one, all from one build.
+    splits {
+        abi {
+            reset()
+            // An app bundle refuses ABI splits (issuetracker 402800800); bundleRelease builds the APK set instead.
+            enable !gradle.startParameter.taskNames.any { it.toLowerCase().contains("bundle") }
+            // The universal APK holds every ABI built. With only one it would repeat that ABI's APK under
+            // another versionCode, so a one-ABI build makes just the split APK.
+            universalApk maglevAbis.size() > 1
+            include(*maglevAbis)
+        }
+    }
 
     // maglev-newapi-lint
     if (project.hasProperty('maglevNewApiLint')) {
@@ -104,6 +136,14 @@ android {
             textReport true
             htmlReport true
             xmlReport false
+        }
+    }
+
+    // commons-codec arrives with expo-file-system (DigestUtils, Hex). Its Beider-Morse phonetic rule tables are
+    // read only by org.apache.commons.codec.language.bm.*, which nothing here or in expo-file-system uses.
+    packaging {
+        resources {
+            excludes += ["org/apache/commons/codec/language/bm/**"]
         }
     }
     ndkVersion rootProject.ext.ndkVersion
@@ -163,6 +203,9 @@ android {
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             def enablePngCrunchInRelease = findProperty('android.enablePngCrunchInReleaseBuilds') ?: 'true'
             crunchPngs enablePngCrunchInRelease.toBoolean()
+            if (maglevBuildLabel) {
+                versionNameSuffix "-${maglevBuildLabel}"
+            }
         }
     }
     packagingOptions {
@@ -222,5 +265,51 @@ dependencies {
         implementation("com.facebook.react:hermes-android")
     } else {
         implementation jscFlavor
+    }
+}
+
+// youtubedl-android ships its Python runtime as lib/<abi>/libpython.zip.so (a zip, not a library). Some of what
+// is inside never runs, so scripts/slim-python-runtime.py rewrites the file without it and holds the list of
+// removed entries with the reason each is safe. The hook sits at the end of mergeDebugNativeLibs and
+// mergeReleaseNativeLibs: that task collects the AAR's jniLibs, and the strip and package tasks (APK and
+// bundle) read its output. The rewrite is idempotent, so an up-to-date or cached task is fine. The build stops
+// when no libpython.zip.so is found, when python3 is missing, or when the script refuses: shipping the full
+// runtime without notice would hide a changed layout.
+def maglevSlimPython = file("$rootDir/../scripts/slim-python-runtime.py")
+tasks.matching { it.name ==~ /merge(Debug|Release)NativeLibs/ }.configureEach { mergeTask ->
+    mergeTask.doLast {
+        def runtimes = []
+        mergeTask.outputs.files.files.each { root ->
+            if (root.directory) root.eachFileRecurse { f -> if (f.name == 'libpython.zip.so') runtimes << f }
+        }
+        if (runtimes.isEmpty()) {
+            throw new GradleException("slim-python: no libpython.zip.so in the output of ${mergeTask.path}; the youtubedl-android layout changed, so update the slim-python hook in android/app/build.gradle")
+        }
+        runtimes.each { f ->
+            def proc
+            try {
+                proc = new ProcessBuilder(['python3', '-I', maglevSlimPython.absolutePath, 'rewrite', f.absolutePath]).redirectErrorStream(true).start()
+            } catch (IOException e) {
+                throw new GradleException("slim-python: could not start python3: ${e.message}")
+            }
+            def out = proc.inputStream.text
+            if (proc.waitFor() != 0) throw new GradleException("slim-python failed on ${f}:\n${out}")
+            out.readLines().each { line -> logger.lifecycle(line) }
+        }
+    }
+}
+
+// One scheme for every output: versionCode = base * 10 + ABI digit. Split APKs get their ABI digit; the
+// universal APK and the app bundle (which bundletool turns into the store APK set) get digit 0. Android
+// refuses an install whose versionCode is lower than the installed one, so every channel shares one scheme.
+// See https://developer.android.com/build/configure-apk-splits#version-codes-for-multiple-apks
+def abiCodes = ["armeabi-v7a": 1, "x86_64": 3, "arm64-v8a": 4]
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.each { output ->
+            def abiFilter = output.filters.find { it.filterType.name() == "ABI" }
+            def base = output.versionCode.getOrElse(1) - (maglevBuildLabel ? 1 : 0)
+            output.versionCode.set(base * 10 + abiCodes.get(abiFilter?.identifier, 0))
+        }
     }
 }
