@@ -343,5 +343,269 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- The launcher entry lives on one alias per icon (Settings > Appearance > App icon switches which
+             one is enabled), so MainActivity must carry no MAIN/LAUNCHER filter of its own. Only the
+             default (teal) starts enabled. The target is fully qualified because a relative name in a
+             library manifest resolves against the library package, not the app package. -->
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_teal"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_teal"
+            android:roundIcon="@mipmap/ic_launcher_alt_teal"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_all_dark"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_all_dark"
+            android:roundIcon="@mipmap/ic_launcher_alt_all_dark"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_lime"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_lime"
+            android:roundIcon="@mipmap/ic_launcher_alt_lime"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_cyan"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_cyan"
+            android:roundIcon="@mipmap/ic_launcher_alt_cyan"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_mono"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_mono"
+            android:roundIcon="@mipmap/ic_launcher_alt_mono"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_mono_black"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_mono_black"
+            android:roundIcon="@mipmap/ic_launcher_alt_mono_black"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_mono_white"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_mono_white"
+            android:roundIcon="@mipmap/ic_launcher_alt_mono_white"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_mono_gray"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_mono_gray"
+            android:roundIcon="@mipmap/ic_launcher_alt_mono_gray"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_m_keycap_teal"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_m_keycap_teal"
+            android:roundIcon="@mipmap/ic_launcher_alt_m_keycap_teal"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_m_keycap_lime"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_m_keycap_lime"
+            android:roundIcon="@mipmap/ic_launcher_alt_m_keycap_lime"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_m_keycap_light"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_m_keycap_light"
+            android:roundIcon="@mipmap/ic_launcher_alt_m_keycap_light"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_m_keycap_mono"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_m_keycap_mono"
+            android:roundIcon="@mipmap/ic_launcher_alt_m_keycap_mono"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_m_keycap_cyan"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_m_keycap_cyan"
+            android:roundIcon="@mipmap/ic_launcher_alt_m_keycap_cyan"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_m_bare_lime"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_m_bare_lime"
+            android:roundIcon="@mipmap/ic_launcher_alt_m_bare_lime"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_m_bare_teal"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_m_bare_teal"
+            android:roundIcon="@mipmap/ic_launcher_alt_m_bare_teal"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_m_bare_mono"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_m_bare_mono"
+            android:roundIcon="@mipmap/ic_launcher_alt_m_bare_mono"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_nose"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_nose"
+            android:roundIcon="@mipmap/ic_launcher_alt_nose"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_dash"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_dash"
+            android:roundIcon="@mipmap/ic_launcher_alt_dash"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_crt"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_crt"
+            android:roundIcon="@mipmap/ic_launcher_alt_crt"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.maglev.MaglevIcon_amber"
+            android:targetActivity="com.maglev.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt_amber"
+            android:roundIcon="@mipmap/ic_launcher_alt_amber"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>
