@@ -205,6 +205,10 @@ async function main() {
     check('the batch sheet checks its biggest file', /useDownloadAdmission\([^)]*largestFile/.test(batch));
     const kt = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Admission.kt'), 'utf8');
     check('Kotlin keeps the same FAT32 limit', kt.includes(`FAT32_MAX_FILE = ${FAT32_MAX_FILE}L`));
+    // A copy past 4 GB onto a FAT32 card is cut off with no error, so both copies ask before writing anything.
+    const host = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt'), 'utf8');
+    check('a link download copy is refused before it starts on a FAT32 card', /val outcome = if \(tooBigForCardTree\(tree, source\.length\(\)\)\)/.test(host));
+    check('a torrent copy is refused before any file is copied to a FAT32 card', /if \(tooBigForCardTree\(tree, largest\)\) error = /.test(host));
   }
   check('fits has no caption', admissionCaption(admit({ freeBytes: 50 * 1024 ** 3, pendingNeed: 0, stagingFactor: 1, selectionBytes: MB }), 0, 500 * MB) === null);
 

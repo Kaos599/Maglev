@@ -4372,7 +4372,10 @@ object EngineHost {
         // Where an earlier run of this copy saved each file. Only those files may be skipped or replaced.
         // A record made for another folder is not used here: a same-named file in this folder is the user's.
         val earlier = StorageManager.copiedFilesIn(c, id, treeStr) ?: emptyMap()
-        for (f in Json.list(detail["files"])) {
+        // Checked for every file before any is copied, so a card never gets half a torrent it can't finish.
+        val largest = Json.list(detail["files"]).filter { it["included"] != false }.maxOfOrNull { Json.long(it["length"]) } ?: 0L
+        if (tooBigForCardTree(tree, largest)) error = com.maglev.engine.storage.SafCopyTemp.TOO_BIG
+        for (f in if (error == null) Json.list(detail["files"]) else emptyList()) {
             val rel = f["path"] as? String ?: continue
             if (f["included"] == false) continue
             if (Json.long(f["progress_bytes"]) < Json.long(f["length"])) { error = "Not all files are complete yet"; break }
@@ -4464,7 +4467,11 @@ object EngineHost {
     ) {
         val source = File(folder, name)
         // Always a new file in the user's folder (a free name when `name` is taken); never an existing one.
-        val outcome = SafStorageManager.copyNewFileIntoTree(c, tree, name, source, pendingKey = key, subfolder = sortedInto)
+        val outcome = if (tooBigForCardTree(tree, source.length())) {
+            SafStorageManager.CopyOutcome(com.maglev.engine.storage.SafCopyTemp.TOO_BIG, null, null)
+        } else {
+            SafStorageManager.copyNewFileIntoTree(c, tree, name, source, pendingKey = key, subfolder = sortedInto)
+        }
         val error = outcome.error
         if (cancelledCopies.remove(key)) {
             // Removed while copying. A failed copy already removed what it created. A complete one stays unless
@@ -4534,6 +4541,14 @@ object EngineHost {
         }
         emitStorageStatus()
     }
+
+    /**
+     * True when a file of [bytes] can't go into [tree] because it is on a FAT32 card. Asked before the copy starts:
+     * through Android's file layer a write past 4 GB on such a card is cut off without an error, and the document
+     * still reports the full size, so neither EFBIG nor the size check after the copy can be relied on.
+     */
+    private fun tooBigForCardTree(tree: android.net.Uri, bytes: Long): Boolean =
+        bytes > Admission.FAT32_MAX_FILE && fatCardAt(SafStorageManager.treeToPosixPath(tree))
 
     /** Notes why the copy of [key] into [tree] failed, when the drive is the reason ([copyFailedWhy], [copyGaveUp]). */
     private fun noteCopyFailure(key: String, tree: android.net.Uri, error: String?) {
@@ -4752,7 +4767,7 @@ object EngineHost {
      * Download/Maglev (the same drive, so it is instant; a copy when a rename is refused) and its record keeps
      * naming the staging folder: Open, Share, the file check and Delete file follow [StorageManager.movedTo]. A
      * torrent moves with [moveStorage], so it keeps seeding from there. The picked folder stays for later downloads.
-     * Errors: NOT_FOUND, INVALID_STATE (not finished, or its copy did not fail for this reason), UNSUPPORTED
+     * Errors: NOT_FOUND, INVALID_STATE (not finished), UNSUPPORTED
      * (Download/Maglev can't be written), INTERNAL (the move failed; the file stays where it was).
      */
     fun moveToPhoneStorage(id: String): Map<String, Any?> {
