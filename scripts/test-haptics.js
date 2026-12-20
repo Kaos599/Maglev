@@ -86,16 +86,18 @@ check('SettingsProvider feeds setHapticsEnabled', /setHapticsEnabled\(vibration\
 check('Interface has the Vibration switch', /title="Vibration"/.test(fs.readFileSync(path.join(root, 'app/settings/interface.tsx'), 'utf8')));
 check('toNativeConfig never reads vibration', !/vibration/.test(fs.readFileSync(path.join(root, 'modules/maglev-engine/src/toNativeConfig.ts'), 'utf8')));
 {
-  // Run the real haptic() with expo-haptics stubbed, off and then on.
-  const ts = (() => { try { return require('typescript'); } catch { return null; } })();
-  if (!ts) check('haptic() is silent when off (needs typescript)', false, 'typescript not found');
-  else {
-    const js = ts.transpileModule(hapticsSrc, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 } }).outputText;
-    let calls = 0;
-    const count = () => { calls++; return Promise.resolve(); };
-    const stub = { selectionAsync: count, impactAsync: count, notificationAsync: count, ImpactFeedbackStyle: {}, NotificationFeedbackType: {} };
-    const mod = { exports: {} };
-    new Function('require', 'module', 'exports', js)((n) => (n === 'expo-haptics' ? stub : { AppState: { currentState: 'active' } }), mod, mod.exports);
+    // Run the real haptic() with the haptics backend stubbed, off and then on.
+    const ts = (() => { try { return require('typescript'); } catch { return null; } })();
+    if (!ts) check('haptic() is silent when off (needs typescript)', false, 'typescript not found');
+    else {
+      const js = ts.transpileModule(hapticsSrc, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 } }).outputText;
+      let calls = 0;
+      const count = () => { calls++; return Promise.resolve(); };
+      const stub = { selectionAsync: count, impactAsync: count, notificationAsync: count, ImpactFeedbackStyle: {}, NotificationFeedbackType: {} };
+      const mod = { exports: {} };
+      // The ported haptics module replaces expo-haptics; match either so the check survives the port.
+      const isBackend = (n) => n === 'expo-haptics' || n.endsWith('/platform/haptics.ts');
+      new Function('require', 'module', 'exports', js)((n) => (isBackend(n) ? stub : { AppState: { currentState: 'active' } }), mod, mod.exports);
     const h = mod.exports;
     h.setHapticsEnabled(false);
     for (const v of verbs) h.haptic(v);
