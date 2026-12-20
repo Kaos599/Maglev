@@ -34,7 +34,8 @@ export type DownloadActionKind =
   | 'pickFolder'
   | 'openNetworkSettings'
   | 'freeSpace'
-  | 'chooseExisting';
+  | 'chooseExisting'
+  | 'moveToPhone';
 
 export interface DownloadAction {
   kind: DownloadActionKind;
@@ -78,10 +79,20 @@ export const COPY_FAILED_TEXT = "Maglev couldn't move this file into your downlo
 const CARD_FULL_TEXT = 'Your SD card is full. Free up space on it and Maglev tries again.';
 /**
  * The move failed because the file is over 4 GB and the card's format (FAT32) can't hold it (`too_big`). It is never
- * tried again in that folder; the file stays in app storage, where Open and Share still work. It is never moved on its
- * own: picking another folder copies it there, and going back to the default folder leaves it where it is.
+ * tried again in that folder; the file stays in app storage, where Open and Share still work, until Move to phone
+ * storage (the row's button; Move to… on a torrent's page) puts it in Download/Maglev. Picking another folder copies it
+ * there instead. The saved mark survives a restart (Kotlin `StorageManager.markCopyTooBig`).
  */
-const COPY_TOO_BIG_TEXT = "This file is bigger than the card's format allows (4 GB), so it stays in Maglev. Open or share it from Maglev.";
+const COPY_TOO_BIG_TEXT = "This file is bigger than the card's format allows (4 GB), so it's kept on the phone in Maglev. Move it to phone storage to put it in Download/Maglev.";
+/**
+ * A selection with a file over 4 GB for a folder on a FAT32 SD card, refused before it starts. The same words as the
+ * engine's FILE_TOO_LARGE (`TOO_BIG_TEXT`) and the share card (QuickShareText.kt TOO_BIG_FOR_CARD).
+ */
+export const CARD_TOO_BIG_TITLE = 'Too big for the SD card';
+export const CARD_TOO_BIG_TEXT = TOO_BIG_TEXT;
+/** After Move to phone storage: where the file is now. */
+export const MOVED_TO_PHONE_TEXT = (folder: string) => `Moved to ${folder} on your phone.`;
+export const MOVE_TO_PHONE_FAILED_TEXT = "Couldn't move the file. It's still in Maglev.";
 /** Short leads for a torrent row whose move failed because of the card. */
 export const COPY_TOO_BIG_LEAD = 'Too big for the SD card';
 export const CARD_FULL_LEAD = 'SD card is full';
@@ -503,6 +514,8 @@ const A = {
   openSettings: { kind: 'openNetworkSettings', icon: 'settings', label: 'Open settings' },
   freeSpace: { kind: 'freeSpace', icon: 'trash', label: 'Free up space' },
   chooseExisting: { kind: 'chooseExisting', icon: 'folder', label: existingFile.choose },
+  // A copy too big for the card's format: the file leaves app storage for Download/Maglev, where file managers see it.
+  moveToPhone: { kind: 'moveToPhone', icon: 'folder', label: 'Move to phone storage' },
 } as const satisfies Record<string, DownloadAction>;
 
 /**
@@ -554,6 +567,8 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
       // While the move into the chosen folder runs there is no file there to open yet.
       if (d.copyPending) return [];
+      // Too big for the card's format: it never reaches the chosen folder, so it can move to the phone's Download.
+      if (d.copyFailed && d.copyFailedReason === 'too_big' && !d.fileMissing) return [A.moveToPhone, A.open];
       return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [isApk(d.name) && canInstallApks() ? A.install : A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
@@ -581,8 +596,11 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         case 'permission':
           return [A.pickFolder, A.retry];
         case 'folderGone':
-        case 'tooBig':
           return [A.pickFolder];
+        // A download keeps the folder it was added with, so Retry would hit the same card: after picking a folder on
+        // the phone, Remove and add it again.
+        case 'tooBig':
+          return [A.pickFolder, A.remove];
         case 'policyBlocked':
           return [A.openSettings, A.retry];
         default:

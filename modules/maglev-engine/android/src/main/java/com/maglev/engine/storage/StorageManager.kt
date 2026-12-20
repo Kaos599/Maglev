@@ -126,12 +126,14 @@ object StorageManager {
     }
 
     fun saveCustomFolder(context: Context, uri: String, path: String?, mode: String, name: String) {
+        clearAllCopyTooBig(context)
         prefs(context).edit()
             .putString(KEY_URI, uri).putString(KEY_PATH, path).putString(KEY_MODE, mode).putString(KEY_NAME, name)
             .apply()
     }
 
     fun clearCustomFolder(context: Context) {
+        clearAllCopyTooBig(context)
         prefs(context).edit().remove(KEY_URI).remove(KEY_PATH).remove(KEY_MODE).remove(KEY_NAME).apply()
     }
 
@@ -246,6 +248,47 @@ object StorageManager {
         next.add(copiedKey(id, folder, tree))
         p.edit().putStringSet(KEY_COPIED, next).apply()
         copiedCache = next
+    }
+
+    private const val TOO_BIG_PREFIX = "copy_too_big:"
+    private const val MOVED_PREFIX = "moved_to:"
+
+    /**
+     * A copy into the picked folder [tree] that its card can never hold (over 4 GB on FAT32). Kept across restarts,
+     * so a cold start does not write up to 4 GB to the card again only to fail, nor say so again. Gone when the item
+     * is removed or retried, and for every item when the download folder changes (the new one may hold it).
+     */
+    fun markCopyTooBig(context: Context, id: String, tree: String) {
+        prefs(context).edit().putString(TOO_BIG_PREFIX + id, tree).apply()
+    }
+
+    fun copyTooBigTree(context: Context, id: String): String? = prefs(context).getString(TOO_BIG_PREFIX + id, null)
+
+    fun clearCopyTooBig(context: Context, id: String) {
+        val p = prefs(context)
+        if (p.contains(TOO_BIG_PREFIX + id)) p.edit().remove(TOO_BIG_PREFIX + id).apply()
+    }
+
+    private fun clearAllCopyTooBig(context: Context) {
+        val p = prefs(context)
+        val keys = p.all.keys.filter { it.startsWith(TOO_BIG_PREFIX) }
+        if (keys.isEmpty()) return
+        p.edit().also { e -> keys.forEach { e.remove(it) } }.apply()
+    }
+
+    /**
+     * Where a finished link download's file was moved by "Move to phone storage" (its record still names the staging
+     * folder). Open, Share, the file check and Delete file follow it.
+     */
+    fun markMovedTo(context: Context, id: String, path: String) {
+        prefs(context).edit().putString(MOVED_PREFIX + id, path).commit()
+    }
+
+    fun movedTo(context: Context, id: String): String? = prefs(context).getString(MOVED_PREFIX + id, null)
+
+    fun clearMovedTo(context: Context, id: String) {
+        val p = prefs(context)
+        if (p.contains(MOVED_PREFIX + id)) p.edit().remove(MOVED_PREFIX + id).apply()
     }
 
     private fun copiedUriKey(id: String) = "copied_uri:$id"

@@ -395,6 +395,10 @@ class MaglevEngineModule : Module() {
         AsyncFunction("shareDownload") { id: String, promise: Promise ->
             engine(promise) { EngineHost.shareDownload(id) }
         }
+        // A rename on the same drive, or a copy of up to a few GB when it is refused: off the main thread.
+        AsyncFunction("moveToPhoneStorage") { id: String, promise: Promise ->
+            io(promise) { EngineHost.moveToPhoneStorage(id) }
+        }
         debridFunctions { context }
     }
 

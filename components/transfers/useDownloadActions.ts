@@ -5,6 +5,8 @@ import { useEngineActions } from '../../context/EngineContext';
 import { notices } from '../../constants/copy';
 import {
   FRESH_LINK_FAILED_TEXT,
+  MOVED_TO_PHONE_TEXT,
+  MOVE_TO_PHONE_FAILED_TEXT,
   OPEN_FOLDER_FAILED_TEXT,
   SHARE_FAILED_TEXT,
   actionRoute,
@@ -161,6 +163,18 @@ export function useDownloadActions(): DownloadActions {
           break;
         case 'resumeAnyway':
           resumeAnyway(d.id);
+          break;
+        // Too big for the card's format: the file goes from app storage to Download/Maglev on the phone.
+        case 'moveToPhone':
+          if (inFlightRef.current.has(d.id)) break;
+          inFlightRef.current.add(d.id);
+          void maglevEngine
+            .moveToPhoneStorage(d.id)
+            .then((res) => showNotice({ message: res.ok ? MOVED_TO_PHONE_TEXT(res.folder) : res.debugMessage || MOVE_TO_PHONE_FAILED_TEXT }))
+            .catch(() => showNotice({ message: MOVE_TO_PHONE_FAILED_TEXT }))
+            .finally(() => {
+              inFlightRef.current.delete(d.id);
+            });
           break;
         // 'remove' is the card's own sheet step (it calls onPress); the page has Remove in its menu.
       }

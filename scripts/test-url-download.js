@@ -99,8 +99,9 @@ async function main() {
   check('folder gone error', copy.downloadStatus(err('STORAGE_UNAVAILABLE')).lead === 'Folder not available' && /SD card/.test(copy.downloadStatus(err('STORAGE_UNAVAILABLE')).text) && kinds(err('STORAGE_UNAVAILABLE')) === 'pickFolder');
   // A finished file whose move to the SD card failed says why when the card is the reason.
   const moved = (extra) => d({ state: 'finished', copyFailed: true, ...extra });
-  check('a move too big for the card says so and that the file stays in Maglev', copy.downloadCaption(moved({ copyFailedReason: 'too_big' })) === "This file is bigger than the card's format allows (4 GB), so it stays in Maglev. Open or share it from Maglev." && copy.downloadStatus(moved({ copyFailedReason: 'too_big' })).text.includes('(4 GB)'));
-  check('a finished file too big for the card still offers Open (it stays in Maglev)', kinds(moved({ copyFailedReason: 'too_big' })) === 'open', kinds(moved({ copyFailedReason: 'too_big' })));
+  check('a move too big for the card says so and where it can go', copy.downloadCaption(moved({ copyFailedReason: 'too_big' })) === "This file is bigger than the card's format allows (4 GB), so it's kept on the phone in Maglev. Move it to phone storage to put it in Download/Maglev." && copy.downloadStatus(moved({ copyFailedReason: 'too_big' })).text.includes('(4 GB)'));
+  check('a finished file too big for the card offers Move to phone storage, then Open', kinds(moved({ copyFailedReason: 'too_big' })) === 'moveToPhone,open', kinds(moved({ copyFailedReason: 'too_big' })));
+  check('Move to phone storage is a bridge call, not a route', copy.actionRoute('moveToPhone') === null);
   {
     // The row, the notice and Kotlin's failure text say the same words for a file too big for the card.
     const kt = (p) => require('fs').readFileSync(require('path').join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine', p), 'utf8');
@@ -111,7 +112,7 @@ async function main() {
   }
   check('a move to a full card says so', copy.downloadCaption(moved({ copyFailedReason: 'card_full' })) === 'Your SD card is full. Free up space on it and Maglev tries again.');
   check('any other failed move keeps the general words', copy.downloadCaption(moved({})) === copy.COPY_FAILED_TEXT && copy.downloadStatus(moved({})).lead === copy.COPY_FAILED_LEAD);
-  check('too big for the card', copy.downloadStatus(err('FILE_TOO_LARGE')).lead === "This file is bigger than the card's format allows (4 GB). Use phone storage." && kinds(err('FILE_TOO_LARGE')) === 'pickFolder');
+  check('too big for the card', copy.downloadStatus(err('FILE_TOO_LARGE')).lead === "This file is bigger than the card's format allows (4 GB). Use phone storage." && kinds(err('FILE_TOO_LARGE')) === 'pickFolder,remove');
   check('local redirect is blocked, Remove only', copy.downloadStatus(err('LOCAL_REDIRECT')).lead === 'A redirect tried to send Maglev to a device on your network, so it stopped.' && kinds(err('LOCAL_REDIRECT')) === 'remove');
   check('policy block opens settings', copy.downloadStatus(err('BLOCKED')).lead === 'Blocked by your Wi-Fi-only or VPN setting.' && kinds(err('BLOCKED')) === 'openNetworkSettings,retry');
   check('wifi pause offers mobile data and the setting', kinds(d({ state: 'paused', pausedBy: 'wifi_only' })) === 'resumeAnyway,openNetworkSettings' && copy.downloadActions(d({ state: 'paused', pausedBy: 'wifi_only' }))[1].route === '/settings/network');

@@ -222,7 +222,7 @@ object DownloadNoticeText {
     const val COPY_FAILED = "Couldn't save to your folder. Pick the folder again in Storage settings."
     const val STORAGE_SETTINGS = "Storage settings"
     /** The copy failed because the file is over 4 GB and the card's format (FAT32) can't hold it. Same words as the app's row. */
-    const val COPY_TOO_BIG = "This file is bigger than the card's format allows (4 GB), so it stays in Maglev. Open or share it from Maglev."
+    const val COPY_TOO_BIG = "This file is bigger than the card's format allows (4 GB), so it's kept on the phone in Maglev. Move it to phone storage to put it in Download/Maglev."
     /** The copy failed because the SD card is full. It is tried again. Same words as the app's row. */
     const val COPY_CARD_FULL = "Your SD card is full. Free up space on it and Maglev tries again."
 

@@ -1827,6 +1827,13 @@ export interface MaglevEngineApi {
   openDownload(id: string): Promise<EngineResult>;
   /** Opens the share sheet for a finished download. NOT_FOUND, INVALID_STATE (not finished). */
   shareDownload(id: string): Promise<EngineResult>;
+  /**
+   * A finished download or torrent whose copy into the picked folder is too big for the card's format
+   * (`copyFailedReason: 'too_big'`): moves it from app storage into Download/Maglev on the phone. `folder` is where it went,
+   * `name` the file's name there. NOT_FOUND, INVALID_STATE (not finished), UNSUPPORTED (Download/Maglev can't be written),
+   * INTERNAL (the move failed; the file stays in Maglev).
+   */
+  moveToPhoneStorage(id: string): Promise<EngineResult<{ folder: string; name?: string }>>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
   /** What Boost is doing. A plain object, never an envelope; poll it while the Transfers screen is open. */
