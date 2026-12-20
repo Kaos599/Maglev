@@ -116,6 +116,216 @@
             </intent-filter>
         </receiver>
 
+        <!-- Share (SEND / SEND_MULTIPLE), magnet and .torrent links land on the quick share card, not the
+             main activity: the card reads the payload and can add it without opening the app. -->
+        <activity
+            android:name="com.maglev.engine.share.QuickShareActivity"
+            android:exported="true"
+            android:theme="@style/MaglevQuickShare"
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|fontScale|locale|density|smallestScreenSize|screenLayout">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="magnet" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/x-bittorrent" />
+                <data android:mimeType="application/x-torrent" />
+                <data android:scheme="file" android:pathPattern=".*\.torrent" />
+                <data android:scheme="content" android:pathPattern=".*\.torrent" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/x-bittorrent" />
+                <data android:mimeType="application/x-torrent" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/x-bittorrent" />
+                <data android:mimeType="application/x-torrent" />
+            </intent-filter>
+            <intent-filter android:label="Download with Maglev">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:mimeType="application/*" />
+                <data android:mimeType="binary/octet-stream" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="font/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="*" />
+                <data android:pathSuffix=".zip" />
+                <data android:pathPattern=".*\.zip" />
+                <data android:pathPattern=".*\..*\.zip" />
+                <data android:pathPattern=".*\..*\..*\.zip" />
+                <data android:pathSuffix=".7z" />
+                <data android:pathPattern=".*\.7z" />
+                <data android:pathPattern=".*\..*\.7z" />
+                <data android:pathPattern=".*\..*\..*\.7z" />
+                <data android:pathSuffix=".rar" />
+                <data android:pathPattern=".*\.rar" />
+                <data android:pathPattern=".*\..*\.rar" />
+                <data android:pathPattern=".*\..*\..*\.rar" />
+                <data android:pathSuffix=".tar" />
+                <data android:pathPattern=".*\.tar" />
+                <data android:pathPattern=".*\..*\.tar" />
+                <data android:pathPattern=".*\..*\..*\.tar" />
+                <data android:pathSuffix=".gz" />
+                <data android:pathPattern=".*\.gz" />
+                <data android:pathPattern=".*\..*\.gz" />
+                <data android:pathPattern=".*\..*\..*\.gz" />
+                <data android:pathSuffix=".tgz" />
+                <data android:pathPattern=".*\.tgz" />
+                <data android:pathPattern=".*\..*\.tgz" />
+                <data android:pathPattern=".*\..*\..*\.tgz" />
+                <data android:pathSuffix=".xz" />
+                <data android:pathPattern=".*\.xz" />
+                <data android:pathPattern=".*\..*\.xz" />
+                <data android:pathPattern=".*\..*\..*\.xz" />
+                <data android:pathSuffix=".bz2" />
+                <data android:pathPattern=".*\.bz2" />
+                <data android:pathPattern=".*\..*\.bz2" />
+                <data android:pathPattern=".*\..*\..*\.bz2" />
+                <data android:pathSuffix=".iso" />
+                <data android:pathPattern=".*\.iso" />
+                <data android:pathPattern=".*\..*\.iso" />
+                <data android:pathPattern=".*\..*\..*\.iso" />
+                <data android:pathSuffix=".img" />
+                <data android:pathPattern=".*\.img" />
+                <data android:pathPattern=".*\..*\.img" />
+                <data android:pathPattern=".*\..*\..*\.img" />
+                <data android:pathSuffix=".dmg" />
+                <data android:pathPattern=".*\.dmg" />
+                <data android:pathPattern=".*\..*\.dmg" />
+                <data android:pathPattern=".*\..*\..*\.dmg" />
+                <data android:pathSuffix=".exe" />
+                <data android:pathPattern=".*\.exe" />
+                <data android:pathPattern=".*\..*\.exe" />
+                <data android:pathPattern=".*\..*\..*\.exe" />
+                <data android:pathSuffix=".msi" />
+                <data android:pathPattern=".*\.msi" />
+                <data android:pathPattern=".*\..*\.msi" />
+                <data android:pathPattern=".*\..*\..*\.msi" />
+                <data android:pathSuffix=".deb" />
+                <data android:pathPattern=".*\.deb" />
+                <data android:pathPattern=".*\..*\.deb" />
+                <data android:pathPattern=".*\..*\..*\.deb" />
+                <data android:pathSuffix=".mp4" />
+                <data android:pathPattern=".*\.mp4" />
+                <data android:pathPattern=".*\..*\.mp4" />
+                <data android:pathPattern=".*\..*\..*\.mp4" />
+                <data android:pathSuffix=".mkv" />
+                <data android:pathPattern=".*\.mkv" />
+                <data android:pathPattern=".*\..*\.mkv" />
+                <data android:pathPattern=".*\..*\..*\.mkv" />
+                <data android:pathSuffix=".webm" />
+                <data android:pathPattern=".*\.webm" />
+                <data android:pathPattern=".*\..*\.webm" />
+                <data android:pathPattern=".*\..*\..*\.webm" />
+                <data android:pathSuffix=".avi" />
+                <data android:pathPattern=".*\.avi" />
+                <data android:pathPattern=".*\..*\.avi" />
+                <data android:pathPattern=".*\..*\..*\.avi" />
+                <data android:pathSuffix=".mov" />
+                <data android:pathPattern=".*\.mov" />
+                <data android:pathPattern=".*\..*\.mov" />
+                <data android:pathPattern=".*\..*\..*\.mov" />
+                <data android:pathSuffix=".m4v" />
+                <data android:pathPattern=".*\.m4v" />
+                <data android:pathPattern=".*\..*\.m4v" />
+                <data android:pathPattern=".*\..*\..*\.m4v" />
+                <data android:pathSuffix=".mp3" />
+                <data android:pathPattern=".*\.mp3" />
+                <data android:pathPattern=".*\..*\.mp3" />
+                <data android:pathPattern=".*\..*\..*\.mp3" />
+                <data android:pathSuffix=".flac" />
+                <data android:pathPattern=".*\.flac" />
+                <data android:pathPattern=".*\..*\.flac" />
+                <data android:pathPattern=".*\..*\..*\.flac" />
+                <data android:pathSuffix=".wav" />
+                <data android:pathPattern=".*\.wav" />
+                <data android:pathPattern=".*\..*\.wav" />
+                <data android:pathPattern=".*\..*\..*\.wav" />
+                <data android:pathSuffix=".ogg" />
+                <data android:pathPattern=".*\.ogg" />
+                <data android:pathPattern=".*\..*\.ogg" />
+                <data android:pathPattern=".*\..*\..*\.ogg" />
+                <data android:pathSuffix=".opus" />
+                <data android:pathPattern=".*\.opus" />
+                <data android:pathPattern=".*\..*\.opus" />
+                <data android:pathPattern=".*\..*\..*\.opus" />
+                <data android:pathSuffix=".m4a" />
+                <data android:pathPattern=".*\.m4a" />
+                <data android:pathPattern=".*\..*\.m4a" />
+                <data android:pathPattern=".*\..*\..*\.m4a" />
+                <data android:pathSuffix=".aac" />
+                <data android:pathPattern=".*\.aac" />
+                <data android:pathPattern=".*\..*\.aac" />
+                <data android:pathPattern=".*\..*\..*\.aac" />
+                <data android:pathSuffix=".pdf" />
+                <data android:pathPattern=".*\.pdf" />
+                <data android:pathPattern=".*\..*\.pdf" />
+                <data android:pathPattern=".*\..*\..*\.pdf" />
+                <data android:pathSuffix=".epub" />
+                <data android:pathPattern=".*\.epub" />
+                <data android:pathPattern=".*\..*\.epub" />
+                <data android:pathPattern=".*\..*\..*\.epub" />
+                <data android:pathSuffix=".cbz" />
+                <data android:pathPattern=".*\.cbz" />
+                <data android:pathPattern=".*\..*\.cbz" />
+                <data android:pathPattern=".*\..*\..*\.cbz" />
+                <data android:pathSuffix=".cbr" />
+                <data android:pathPattern=".*\.cbr" />
+                <data android:pathPattern=".*\..*\.cbr" />
+                <data android:pathPattern=".*\..*\..*\.cbr" />
+                <data android:pathSuffix=".torrent" />
+                <data android:pathPattern=".*\.torrent" />
+                <data android:pathPattern=".*\..*\.torrent" />
+                <data android:pathPattern=".*\..*\..*\.torrent" />
+            </intent-filter>
+        </activity>
+        <!-- Makes Maglev a browser for a plain web link ("Open with"). VIEW + BROWSABLE + http(s) and no
+             host, path or type is what Android counts as a browser filter; it can be switched off on its
+             own in Settings, so it is a separate alias and not a second filter on the card. -->
+        <activity-alias
+            android:name="com.maglev.OpenWebLink"
+            android:targetActivity="com.maglev.engine.share.QuickShareActivity"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+        </activity-alias>
+
         <provider
             android:name=".storage.MaglevFileProvider"
             android:authorities="${applicationId}.maglev.fileprovider"
