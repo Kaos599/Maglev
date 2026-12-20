@@ -311,6 +311,9 @@ function SheetContent({
     }, reduce ? 150 : base + 150);
   }, [onClose, offset, reduce, base]);
 
+  // The only close-by-drag gesture, and it is attached to the handle and title strip alone (see the GestureDetector
+  // below), for every variant. The body scrolls and holds fields and buttons, so a downward swipe there must never
+  // close a card with a Download button on it.
   const pan = usePanGesture({
     enabled: visible,
     // Vertical only: a sideways swipe on the title is left alone.

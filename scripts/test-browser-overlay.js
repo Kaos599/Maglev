@@ -41,6 +41,11 @@ check('Sheet floating variant is inset 16 px with radius.xl corners and sits abo
 check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{onClose\}/.test(sh));
 check('Sheet follows its content height and moves TalkBack focus', /setAccessibilityFocus/.test(sh) && /accessibilityViewIsModal/.test(sh));
 check('Sheet honours reduce motion', /m\.disabled/.test(sh));
+{
+  const strip = (sh.match(/<GestureDetector gesture=\{pan\}>([\s\S]*?)<\/GestureDetector>/) || [])[1] || '';
+  check('Sheet drag to close has one detector, on the handle and title strip only', (sh.match(/<GestureDetector\b/g) || []).length === 1 && /grabber/.test(strip) && /styles\.title/.test(strip));
+  check('Sheet body (scroll view, children, footer) has no close gesture', strip !== '' && !/children|ScrollView|footer/.test(strip) && (sh.match(/usePanGesture\(/g) || []).length === 1);
+}
 check('FloatingSheet has no hex colour and no shadow', !HEX.test(fl) && !/shadow|elevation/.test(fl));
 check('the quiet note row uses a PixelIcon and has no tinted fill', /<PixelIcon name="about"/.test(fl) && !/alpha\(/.test(fl));
 check('FloatingSheet keeps NoteRow and afterSheetCloses exports', /export function NoteRow\b/.test(fl) && /export function afterSheetCloses\b/.test(fl));
