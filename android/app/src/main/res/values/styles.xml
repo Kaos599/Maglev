@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AppTheme is the post-splash theme (MainActivity calls setTheme before super.onCreate). Its window
+         background is Void so no platform grey shows between the splash leaving and the first React frame. -->
+    <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/maglev_window_background</item>
+    </style>
+</resources>
