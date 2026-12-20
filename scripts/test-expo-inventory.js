@@ -45,17 +45,9 @@ const ALLOW = {
     files: ['metro.config.js', 'scripts/rehearsal-retarget.js', 'scripts/test-window-background.js'],
     why: 'build tooling only: the Metro config and Expo config-plugin scripts',
   },
-  'expo-clipboard': {
-    files: ['components/browser/ConnectionTestPanel.tsx'],
-    why: 'the last clipboard consumer; platform/clipboard.ts replaces it',
-  },
   'expo-constants': {
     files: ['utils/installFlag.ts'],
     why: 'reads expoConfig.extra.canInstallApks; platform/constants.ts replaces it',
-  },
-  'expo-document-picker': {
-    files: ['utils/browser/bookmarkTransfer.ts'],
-    why: 'bookmark import; platform/docpicker.ts replaces it',
   },
   'expo-file-system': {
     files: ['utils/browser/bookmarkTransfer.ts'],
