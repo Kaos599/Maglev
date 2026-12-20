@@ -1,6 +1,7 @@
 package com.maglev.engine.storage
 
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,6 +28,10 @@ class AdmissionTest {
         assertTrue("fixture is empty", arr.length() >= 10)
         for (i in 0 until arr.length()) {
             val v = arr.getJSONObject(i)
+            if (v.has("drives")) {
+                drivesVector(i, v)
+                continue
+            }
             // A vector gives either a ready pendingNeed or the torrents and link downloads it is computed from.
             val pending = if (v.has("pendingNeed")) v.getLong("pendingNeed") else {
                 var need = 0L
@@ -72,6 +77,56 @@ class AdmissionTest {
             )
             assertEquals("vector $i (${v.getString("name")})", v.getString("expect"), out.result.name)
         }
+    }
+
+    private fun opt(o: JSONObject, k: String): Any? = if (!o.has(k) || o.isNull(k)) null else o.get(k)
+
+    /**
+     * A staged-to-a-card vector: the rows become the engine's list (snake case, with Kotlin's copy flags), and the
+     * phone and the card are judged apart, as `EngineHost.admitNew` does.
+     */
+    private fun drivesVector(i: Int, v: JSONObject) {
+        val name = "vector $i (${v.getString("name")})"
+        val s = v.getJSONObject("drives")
+        val torrents = v.getJSONArray("torrents").let { ts ->
+            (0 until ts.length()).map { j ->
+                val t = ts.getJSONObject(j)
+                mapOf(
+                    "finished" to t.getBoolean("finished"), "total_bytes" to t.getLong("includedBytes"),
+                    "progress_bytes" to t.getLong("downloadedBytes"), "paused_by" to opt(t, "pausedBy"),
+                    "output_folder" to opt(t, "outputFolder"), "copy_pending" to opt(t, "copyPending"),
+                    "copy_failed" to opt(t, "copyFailed"), "copy_failed_reason" to opt(t, "copyFailedReason"),
+                )
+            }
+        }
+        val downloads = v.getJSONArray("downloads").let { ds ->
+            (0 until ds.length()).map { j ->
+                val d = ds.getJSONObject(j)
+                val code = opt(d, "errorCode")
+                mapOf(
+                    "state" to d.getString("state"), "size" to (opt(d, "size") as? Number)?.toLong(),
+                    "downloaded" to d.getLong("downloaded"), "paused_by" to opt(d, "pausedBy"),
+                    "folder" to opt(d, "folder"), "copy_pending" to opt(d, "copyPending"),
+                    "copy_failed" to opt(d, "copyFailed"), "copy_failed_reason" to opt(d, "copyFailedReason"),
+                    "error" to code?.let { mapOf("code" to it, "http_status" to opt(d, "httpStatus")) },
+                )
+            }
+        }
+        val list = mapOf<String, Any?>("ok" to true, "torrents" to torrents, "downloads" to downloads)
+        val pending = Admission.pendingNeedFromList(list)
+        assertEquals("$name pending need", v.getLong("expectPendingNeed"), pending)
+        val owed = Admission.cardOwedFromList(list, opt(s, "stagingRoot") as? String, opt(s, "targetPath") as? String)
+        assertEquals("$name card owed", v.getLong("expectCardOwed"), owed)
+        val space = mapOf(
+            "mode" to opt(s, "mode"), "path" to opt(s, "path"), "stagingRoot" to opt(s, "stagingRoot"),
+            "targetPath" to opt(s, "targetPath"), "targetFreeBytes" to (opt(s, "targetFreeBytes") as? Number)?.toLong(),
+        )
+        val total = s.getLong("totalBytes")
+        val phone = com.maglev.engine.service.StorageGuard.shareCardFree(s.getLong("freeBytes"), total)
+        val card = (opt(s, "targetFreeBytes") as? Number)?.toLong()?.let { com.maglev.engine.service.StorageGuard.shareCardFree(it, total) }
+        val sp = Admission.spaceFor(Admission.stagingFactorOf(space), phone, card, pending, owed)
+        val out = Admission.admit(sp.free, sp.pending, sp.factor, v.getLong("selectionBytes"))
+        assertEquals(name, v.getString("expect"), out.result.name)
     }
 
     @Test fun pendingNeedFromNativeList() {

@@ -65,6 +65,11 @@ export interface PendingTorrent {
   downloadedBytes: number;
   /** The folder it writes to. */
   outputFolder?: string;
+  /** Staged and finished, its copy into the chosen folder not landed yet, or failed (`cardOwedOf`). */
+  copyPending?: boolean;
+  copyFailed?: boolean;
+  /** `too_big`: a copy the chosen folder's card can never hold, so it is not tried again and owes that drive nothing. */
+  copyFailedReason?: string | null;
 }
 
 /** A link download (or saved stream) as pending need sees it. `DownloadSnapshot` fits. */
@@ -80,6 +85,11 @@ export interface PendingDownload {
   error?: { code: string; httpStatus?: number | null } | null;
   /** The folder it writes to. */
   folder?: string;
+  /** Staged and finished, its copy into the chosen folder not landed yet, or failed (`cardOwedOf`). */
+  copyPending?: boolean;
+  copyFailed?: boolean;
+  /** `too_big`: a copy the chosen folder's card can never hold, so it is not tried again and owes that drive nothing. */
+  copyFailedReason?: string | null;
 }
 
 /** The drive a path is on: `internal`, an SD card's or USB drive's name, or null when the path doesn't say. */
@@ -128,6 +138,64 @@ export function pendingOnDrive<T extends PendingTorrent, D extends PendingDownlo
     !!root && !!folder && (folder === root || folder.startsWith(`${root}/`)) && (driveOf(staging?.targetPath) ?? drive) === drive;
   const here = (folder: string | undefined) => (driveOf(folder) ?? drive) === drive || copiedHere(folder);
   return { torrents: torrents.filter((t) => here(t.outputFolder)), downloads: downloads.filter((d) => here(d.folder)) };
+}
+
+/**
+ * What the chosen folder's drive still has to take when staged downloads are copied to another drive (an SD card).
+ * A staged item lands there whole when it is copied, however much is left to download, so each one not copied yet owes
+ * its full size: one that will still write (the same rows as `pendingNeedOf`), and a finished one whose copy is still
+ * to come or failed, except a copy that drive can never hold (`too_big`, not tried again). Work written straight to
+ * that drive owes what it still has to write. 0 when the chosen folder's drive can't be told. Kotlin
+ * `Admission.cardOwedFromList` matches (`admission-vectors.json`).
+ */
+export function cardOwedOf(
+  fs: { stagingRoot?: string | null; targetPath?: string | null } | null | undefined,
+  torrents: readonly PendingTorrent[],
+  downloads: readonly PendingDownload[],
+): number {
+  const root = fs?.stagingRoot?.replace(/\/+$/, '');
+  const target = driveOf(fs?.targetPath);
+  if (!root || !target) return 0;
+  const staged = (folder: string | undefined) => !!folder && (folder === root || folder.startsWith(`${root}/`));
+  const copyOwed = (r: { copyPending?: boolean; copyFailed?: boolean; copyFailedReason?: string | null }) =>
+    (!!r.copyPending || !!r.copyFailed) && r.copyFailedReason !== 'too_big';
+  let owed = 0;
+  for (const t of torrents) {
+    if (staged(t.outputFolder)) {
+      const comes = t.finished ? copyOwed(t) : t.pausedBy !== 'user';
+      if (comes) owed += Math.max(0, t.includedBytes ?? 0);
+    } else if (driveOf(t.outputFolder) === target) owed += torrentNeedOf(t);
+  }
+  for (const d of downloads) {
+    if (staged(d.folder)) {
+      const comes = d.state === 'finished' ? copyOwed(d) : downloadStillWrites(d);
+      if (comes && d.size && d.size > 0) owed += d.size;
+    } else if (driveOf(d.folder) === target) owed += downloadNeedOf(d);
+  }
+  return owed;
+}
+
+/**
+ * The free space, pending need and staging factor to hand to `admit`. Staged to another drive (`stagingFactorOf` 1),
+ * the phone and the card are judged apart: the phone against what is still to download (`pendingNeed`), the card
+ * against what is still to be copied there (`cardOwed`), and the one with less room left decides. Otherwise the
+ * smaller free space (`admissionFree`) with `pendingNeed`. Kotlin `Admission.spaceFor` matches.
+ */
+export function admissionSpace(
+  fs: { mode?: string; path?: string | null; freeBytes: number; totalBytes?: number; targetFreeBytes?: number | null; stagingRoot?: string | null; targetPath?: string | null },
+  pendingNeed: number,
+  cardOwed: number,
+): { freeBytes: number; pendingNeed: number; stagingFactor: 1 | 2; onCard: boolean } {
+  const stagingFactor = stagingFactorOf(fs);
+  if (stagingFactor === 2 || fs.mode !== 'staging' || typeof fs.targetFreeBytes !== 'number') {
+    return { freeBytes: admissionFree(fs), pendingNeed, stagingFactor, onCard: false };
+  }
+  const extra = Math.max(0, guardReserveOf(fs) - ADMISSION_RESERVE_BYTES);
+  const phone = Math.max(0, fs.freeBytes - extra);
+  const card = Math.max(0, fs.targetFreeBytes - extra);
+  return card - cardOwed < phone - pendingNeed
+    ? { freeBytes: card, pendingNeed: cardOwed, stagingFactor: 1, onCard: true }
+    : { freeBytes: phone, pendingNeed, stagingFactor: 1, onCard: false };
 }
 
 /** Same set as Kotlin `AutoRetry.RETRY_STATUSES`: an error worth another try. */

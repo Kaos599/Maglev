@@ -7,7 +7,6 @@ import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
-import com.maglev.engine.service.StorageGuard
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.util.Json
 import java.io.File
@@ -218,18 +217,9 @@ object QuickShareAdd {
      * is kept for the phone, so such a figure would disagree with Android's Settings.
      */
     fun lowSpace(needBytes: Long): LowSpace? {
-        val space = EngineHost.freeSpace()
-        if (space["ok"] != true) return null
-        val staged = space["mode"] == "staging"
-        val ownFree = Json.long(space["freeBytes"])
-        val free = if (staged) (space["targetFreeBytes"] as? Number)?.toLong()?.coerceAtMost(ownFree) ?: ownFree else ownFree
-        val list = EngineHost.call { NativeCore.nativeListTorrents() }
-        // Torrents and link downloads both still need space.
-        val pending = if (list["ok"] == true) Admission.pendingNeedFromList(list) else 0L
-        // Judge against what the storage rule keeps free (StorageGuard), or the card offers Download for a
-        // transfer that is paused as Storage full the moment it starts. The text shows the space Maglev can use.
-        val usable = StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
-        val out = Admission.admit(usable, pending, Admission.stagingFactorOf(space), needBytes)
+        // Judged against what the storage rule keeps free (StorageGuard), or the card offers Download for a transfer
+        // that is paused as Storage full the moment it starts; staged to an SD card, the card is judged on its own.
+        val (out, pending) = EngineHost.admitNew(needBytes) ?: return null
         if (out.result != Admission.Result.DoesntFit) return null
         val mib = 1024L * 1024
         val shortfall = (out.need - out.budget).coerceAtLeast(1L)

@@ -65,6 +65,68 @@ object Admission {
         space["targetFreeBytes"] is Number,
     )
 
+    /**
+     * What the chosen folder's drive still has to take when staged downloads are copied to another drive (an SD card),
+     * from a list with Kotlin's copy flags (`EngineHost.listTorrents`). A staged item lands there whole, so each one not
+     * copied yet owes its full size: one that will still write, and a finished one whose copy is to come or failed,
+     * except a copy that drive can never hold (`too_big`). Work written straight to that drive owes what it still has to
+     * write. 0 when the chosen folder's drive can't be told. Port of `cardOwedOf` in `utils/admission.ts`.
+     */
+    fun cardOwedFromList(list: Map<String, Any?>, stagingRoot: String?, targetPath: String?): Long {
+        val root = stagingRoot?.trimEnd('/')
+        val target = driveOf(targetPath)
+        if (root.isNullOrEmpty() || target == null) return 0L
+        fun staged(folder: String?) = folder != null && (folder == root || folder.startsWith("$root/"))
+        fun copyOwed(r: Map<String, Any?>) =
+            (r["copy_pending"] == true || r["copy_failed"] == true) && r["copy_failed_reason"] != "too_big"
+        var owed = 0L
+        for (t in maps(list["torrents"])) {
+            val folder = t["output_folder"] as? String
+            val total = num(t["total_bytes"]) ?: 0L
+            val progress = num(t["progress_bytes"]) ?: 0L
+            val finished = (t["finished"] as? Boolean) ?: (total > 0 && progress >= total)
+            val pausedBy = t["paused_by"] as? String
+            if (staged(folder)) {
+                val comes = if (finished) copyOwed(t) else pausedBy != PAUSED_BY_USER
+                if (comes) owed += total.coerceAtLeast(0L)
+            } else if (driveOf(folder) == target) {
+                owed += torrentNeed(finished, total, progress, pausedBy)
+            }
+        }
+        for (d in maps(list["downloads"])) {
+            val folder = d["folder"] as? String
+            val state = d["state"] as? String
+            val size = num(d["size"])
+            val err = d["error"] as? Map<*, *>
+            val code = err?.get("code") as? String
+            val status = (err?.get("http_status") as? Number)?.toInt()
+            val pausedBy = d["paused_by"] as? String
+            if (staged(folder)) {
+                val comes = if (state == "finished") copyOwed(d) else downloadStillWrites(state, code, status, pausedBy)
+                if (comes && size != null && size > 0L) owed += size
+            } else if (driveOf(folder) == target) {
+                owed += downloadNeed(state, size, num(d["downloaded"]) ?: 0L, code, status, pausedBy)
+            }
+        }
+        return owed
+    }
+
+    /** What [admit] is handed: free space, pending need and staging factor. */
+    data class Space(val free: Long, val pending: Long, val factor: Int)
+
+    /**
+     * Staged to another drive ([factor] 1 with a [cardUsable] figure), the phone and the card are judged apart: the
+     * phone's usable space against [pending], the card's against [cardOwed], and the one with less room left decides.
+     * Otherwise the smaller usable space with [pending]. Both usable figures are already less the reserve's share
+     * (`StorageGuard.shareCardFree`). Port of `admissionSpace` in `utils/admission.ts`.
+     */
+    fun spaceFor(factor: Int, phoneUsable: Long, cardUsable: Long?, pending: Long, cardOwed: Long): Space = when {
+        cardUsable == null -> Space(phoneUsable, pending, factor)
+        factor != 1 -> Space(minOf(phoneUsable, cardUsable), pending, factor)
+        cardUsable - cardOwed < phoneUsable - pending -> Space(cardUsable, cardOwed, 1)
+        else -> Space(phoneUsable, pending, 1)
+    }
+
     private val INTERNAL_PATH = Regex("^/(data|sdcard|storage/(emulated|self))(/|$)")
     private val VOLUME_PATH = Regex("^/(?:storage|mnt/media_rw)/([^/]+)")
 

@@ -136,6 +136,10 @@ export interface TorrentTelemetry {
   sortFallback?: boolean;
   /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /** With `copyFailed`: `too_big` when a file is over 4 GB and the card's format (FAT32) can't hold it (not tried again), `card_full` when the SD card is full. */
+  copyFailedReason?: 'too_big' | 'card_full';
+  /** True on a finished torrent still in app storage whose move into the chosen folder has not landed yet. */
+  copyPending?: boolean;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -605,6 +609,10 @@ export interface Snapshot {
   sortFallback?: boolean;
   /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /** With `copyFailed`: `too_big` when a file is over 4 GB and the card's format (FAT32) can't hold it (not tried again), `card_full` when the SD card is full. */
+  copyFailedReason?: 'too_big' | 'card_full';
+  /** True on a finished torrent still in app storage whose move into the chosen folder has not landed yet. */
+  copyPending?: boolean;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }

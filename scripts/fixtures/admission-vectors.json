@@ -633,5 +633,203 @@
     "expectStagingFactor": 1,
     "selectionBytes": 53687091200,
     "expect": "Fits"
+  },
+  {
+    "name": "card: a finished 30 GB staged file still waiting for its copy owes the card its size (phone 100 GB, card 40 GB)",
+    "drives": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "freeBytes": 107374182400,
+      "targetFreeBytes": 42949672960,
+      "totalBytes": 274877906944
+    },
+    "torrents": [],
+    "downloads": [
+      {
+        "folder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "state": "finished",
+        "size": 32212254720,
+        "downloaded": 32212254720,
+        "errorCode": null,
+        "httpStatus": null,
+        "copyPending": true
+      }
+    ],
+    "selectionBytes": 32212254720,
+    "expectPendingNeed": 0,
+    "expectCardOwed": 32212254720,
+    "expect": "DoesntFit"
+  },
+  {
+    "name": "card: once that file is copied it owes the card nothing",
+    "drives": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "freeBytes": 107374182400,
+      "targetFreeBytes": 42949672960,
+      "totalBytes": 274877906944
+    },
+    "torrents": [],
+    "downloads": [
+      {
+        "folder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "state": "finished",
+        "size": 32212254720,
+        "downloaded": 32212254720,
+        "errorCode": null,
+        "httpStatus": null
+      }
+    ],
+    "selectionBytes": 32212254720,
+    "expectPendingNeed": 0,
+    "expectCardOwed": 0,
+    "expect": "Fits"
+  },
+  {
+    "name": "card: a staged download owes the phone what is left and the card its full size",
+    "drives": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "freeBytes": 107374182400,
+      "targetFreeBytes": 42949672960,
+      "totalBytes": 274877906944
+    },
+    "torrents": [],
+    "downloads": [
+      {
+        "folder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "state": "downloading",
+        "size": 32212254720,
+        "downloaded": 10737418240,
+        "errorCode": null,
+        "httpStatus": null
+      }
+    ],
+    "selectionBytes": 32212254720,
+    "expectPendingNeed": 21474836480,
+    "expectCardOwed": 32212254720,
+    "expect": "DoesntFit"
+  },
+  {
+    "name": "card: the same staged download leaves room on the card for 5 GB more",
+    "drives": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "freeBytes": 107374182400,
+      "targetFreeBytes": 42949672960,
+      "totalBytes": 274877906944
+    },
+    "torrents": [],
+    "downloads": [
+      {
+        "folder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "state": "downloading",
+        "size": 32212254720,
+        "downloaded": 10737418240,
+        "errorCode": null,
+        "httpStatus": null
+      }
+    ],
+    "selectionBytes": 5368709120,
+    "expectPendingNeed": 21474836480,
+    "expectCardOwed": 32212254720,
+    "expect": "Fits"
+  },
+  {
+    "name": "card: a staged torrent owes its full size, a copy the card can never hold owes nothing",
+    "drives": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "freeBytes": 107374182400,
+      "targetFreeBytes": 42949672960,
+      "totalBytes": 274877906944
+    },
+    "torrents": [
+      {
+        "outputFolder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "finished": false,
+        "includedBytes": 21474836480,
+        "downloadedBytes": 5368709120
+      },
+      {
+        "outputFolder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "finished": true,
+        "includedBytes": 6442450944,
+        "downloadedBytes": 6442450944,
+        "copyFailed": true,
+        "copyFailedReason": "too_big"
+      }
+    ],
+    "downloads": [],
+    "selectionBytes": 19864223744,
+    "expectPendingNeed": 16106127360,
+    "expectCardOwed": 21474836480,
+    "expect": "Tight"
+  },
+  {
+    "name": "card: a copy that failed on a full card still owes the card its size",
+    "drives": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "freeBytes": 107374182400,
+      "targetFreeBytes": 42949672960,
+      "totalBytes": 274877906944
+    },
+    "torrents": [],
+    "downloads": [
+      {
+        "folder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "state": "finished",
+        "size": 10737418240,
+        "downloaded": 10737418240,
+        "errorCode": null,
+        "httpStatus": null,
+        "copyFailed": true,
+        "copyFailedReason": "card_full"
+      }
+    ],
+    "selectionBytes": 32212254720,
+    "expectPendingNeed": 0,
+    "expectCardOwed": 10737418240,
+    "expect": "DoesntFit"
+  },
+  {
+    "name": "card: the phone decides when it has less room than the card",
+    "drives": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "freeBytes": 32212254720,
+      "targetFreeBytes": 214748364800,
+      "totalBytes": 274877906944
+    },
+    "torrents": [],
+    "downloads": [
+      {
+        "folder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "state": "downloading",
+        "size": 21474836480,
+        "downloaded": 0,
+        "errorCode": null,
+        "httpStatus": null
+      }
+    ],
+    "selectionBytes": 9663676416,
+    "expectPendingNeed": 21474836480,
+    "expectCardOwed": 21474836480,
+    "expect": "Tight"
   }
 ]

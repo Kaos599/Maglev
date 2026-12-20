@@ -25,7 +25,7 @@ import { SelectionCard } from '../components/add/SelectionCard';
 import { DebridChoice, type DebridStatus } from '../components/add/DebridChoice';
 import { Card } from '../components/settings/SettingsParts';
 import { PrioritySheet } from '../components/detail/PrioritySheet';
-import { admissionFree, admit, pendingNeedOf, pendingOnDrive, stagingFactorOf, type AdmissionOutcome } from '../utils/admission';
+import { admissionSpace, admit, cardOwedOf, pendingNeedOf, pendingOnDrive, type AdmissionOutcome } from '../utils/admission';
 import { useFreeSpace, useSpaceRecheck } from '../utils/useDownloadAdmission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
@@ -935,10 +935,12 @@ export default function AddTorrentScreen() {
   ) : null;
 
   // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
-  const freeBytes = freeSpace ? admissionFree(freeSpace) : null;
+  // Staged to an SD card, the card is judged on its own: what is still to be copied there (cardOwedOf).
   const pending = pendingOnDrive(freeSpace?.path, telemetry.torrents, downloads, freeSpace);
-  const pendingNeed = pendingNeedOf(pending.torrents, pending.downloads);
-  const stagingFactor = stagingFactorOf(freeSpace);
+  const space = freeSpace ? admissionSpace(freeSpace, pendingNeedOf(pending.torrents, pending.downloads), cardOwedOf(freeSpace, telemetry.torrents, downloads)) : null;
+  const freeBytes = space?.freeBytes ?? null;
+  const pendingNeed = space?.pendingNeed ?? 0;
+  const stagingFactor = space?.stagingFactor ?? 1;
   const admission: AdmissionOutcome | null =
     // A TorBox file list without sizes has nothing to measure against free space.
     meta && freeBytes !== null && selectedBytes > 0 && !(debridOn && !sizesKnown)

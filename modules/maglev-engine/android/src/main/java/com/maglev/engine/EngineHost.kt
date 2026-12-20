@@ -1325,15 +1325,21 @@ object EngineHost {
                 }
             }
         }
-        if ((hasFb || copyFailedAt.isNotEmpty()) && c != null && res["torrents"] != null) {
+        if ((hasFb || copyFailedAt.isNotEmpty() || stagingTree != null) && c != null && res["torrents"] != null) {
             out["torrents"] = Json.list(res["torrents"]).map { t ->
                 val id = t["id"] as? String
                 val fb = hasFb && id != null && StorageManager.hasSortFallback(c, id)
                 val copyFailed = id != null && copyFailedAt.containsKey(id)
-                if (fb || copyFailed) {
+                // Finished in app storage, its copy into the chosen folder still to come: the space check counts it
+                // against that folder's drive (Admission.cardOwedFromList).
+                val copyPending = !copyFailed && id != null && stagingTree != null && isFinished(t) &&
+                    (t["output_folder"] as? String)?.let { StorageManager.isStagingPath(c, it) && !StorageManager.isCopied(c, id, it, stagingTree) } == true
+                if (fb || copyFailed || copyPending) {
                     LinkedHashMap(t).also {
                         if (fb) it["sort_fallback"] = true
                         if (copyFailed) it["copy_failed"] = true
+                        if (copyFailed) id?.let { k -> copyFailedWhy[k] }?.let { w -> it["copy_failed_reason"] = w }
+                        if (copyPending) it["copy_pending"] = true
                     }
                 } else {
                     t
@@ -3415,6 +3421,30 @@ object EngineHost {
     }
 
     /**
+     * The app's admission check for a new selection of [selection] bytes, for feed matches and the share card: free
+     * space less the storage rule's reserve (`StorageGuard.shareCardFree`, as the app's `admissionFree`), what other
+     * downloads still need, and, when staged to an SD card, the card judged on its own against what is still to be
+     * copied there (`Admission.cardOwedFromList`, `Admission.spaceFor`). The outcome and the pending need it used, or
+     * null when free space can't be read.
+     */
+    fun admitNew(selection: Long): Pair<Admission.Outcome, Long>? {
+        val space = freeSpace()
+        if (!isOk(space)) return null
+        val total = Json.long(space["totalBytes"])
+        val phone = com.maglev.engine.service.StorageGuard.shareCardFree(Json.long(space["freeBytes"]), total)
+        val card = if (space["mode"] == "staging") (space["targetFreeBytes"] as? Number)?.toLong()?.let {
+            com.maglev.engine.service.StorageGuard.shareCardFree(it, total)
+        } else null
+        // The list with Kotlin's copy flags: a staged file waiting for its copy still owes the card its size.
+        val list = listTorrents()
+        // Torrents and link downloads both still need space.
+        val pending = if (isOk(list)) Admission.pendingNeedFromList(list) else 0L
+        val owed = if (isOk(list)) Admission.cardOwedFromList(list, space["stagingRoot"] as? String, space["targetPath"] as? String) else 0L
+        val sp = Admission.spaceFor(Admission.stagingFactorOf(space), phone, card, pending, owed)
+        return Admission.admit(sp.free, sp.pending, sp.factor, selection) to sp.pending
+    }
+
+    /**
      * Admission check for a feed match. Reads the size from the torrent's metadata; a source
      * whose size cannot be read in time (a magnet with no peers yet) is let through, as it was before.
      */
@@ -3422,17 +3452,7 @@ object EngineHost {
         val meta = resolveMetadata(source, FEED_RESOLVE_MS)
         if (!isOk(meta)) return true
         val selection = Json.long(meta["total_bytes"])
-        val space = freeSpace()
-        if (!isOk(space)) return true
-        val staged = space["mode"] == "staging"
-        val ownFree = Json.long(space["freeBytes"])
-        val free = if (staged) (space["targetFreeBytes"] as? Number)?.toLong()?.coerceAtMost(ownFree) ?: ownFree else ownFree
-        val list = call { NativeCore.nativeListTorrents() }
-        // Torrents and link downloads both still need space.
-        val pending = if (isOk(list)) Admission.pendingNeedFromList(list) else 0L
-        // Less the storage rule's reserve, as the share card and the app do, so a feed match isn't paused at once.
-        val usable = com.maglev.engine.service.StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
-        val out = Admission.admit(usable, pending, Admission.stagingFactorOf(space), selection)
+        val (out, _) = admitNew(selection) ?: return true
         if (out.result == Admission.Result.DoesntFit) Log.i(TAG, "feed match does not fit: need ${out.need}, budget ${out.budget}")
         return out.result != Admission.Result.DoesntFit
     }

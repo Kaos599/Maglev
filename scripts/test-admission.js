@@ -17,10 +17,22 @@ function check(name, cond, extra) {
 }
 
 async function main() {
-  const { admit, pendingNeedOf, stagingFactorOf } = await import('../utils/admission.ts');
+  const { admit, pendingNeedOf, stagingFactorOf, cardOwedOf, admissionSpace } = await import('../utils/admission.ts');
   const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'admission-vectors.json'), 'utf8'));
   check('at least 10 vectors', vectors.length >= 10, String(vectors.length));
   for (const v of vectors) {
+    // A staged-to-a-card vector: the free-space answer and the rows; the phone and the card are judged apart.
+    if (v.drives) {
+      const downloads = v.downloads.map((d) => ({ ...d, error: d.errorCode ? { code: d.errorCode, httpStatus: d.httpStatus } : null }));
+      const pendingNeed = pendingNeedOf(v.torrents, downloads);
+      const owed = cardOwedOf(v.drives, v.torrents, downloads);
+      check(`${v.name}: pendingNeed is ${v.expectPendingNeed}`, pendingNeed === v.expectPendingNeed, String(pendingNeed));
+      check(`${v.name}: the card is owed ${v.expectCardOwed}`, owed === v.expectCardOwed, String(owed));
+      const sp = admissionSpace(v.drives, pendingNeed, owed);
+      const out = admit({ freeBytes: sp.freeBytes, pendingNeed: sp.pendingNeed, stagingFactor: sp.stagingFactor, selectionBytes: v.selectionBytes });
+      check(`${v.name} -> ${v.expect}`, out.result === v.expect, `got ${out.result}, need ${out.need}, budget ${out.budget}`);
+      continue;
+    }
     // A vector gives either a ready pendingNeed or the torrents and link downloads it is computed from.
     let pendingNeed = v.pendingNeed;
     if (pendingNeed === undefined) {
@@ -88,19 +100,22 @@ async function main() {
   check('admissionFree uses the smaller of folder and SAF target', admissionFree({ freeBytes: 5 * GiB, targetFreeBytes: 2 * GiB, totalBytes: 16 * GiB }) === 2 * GiB - 300 * MB);
   for (const f of ['app/add-torrent.tsx', 'utils/useDownloadAdmission.ts', 'utils/assistant/toolRunner.ts']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-    check(`${f}: admission gets admissionFree, not the raw free space`, /admissionFree\(/.test(src) && !/admit\(\{\s*freeBytes: Math\.min\(/.test(src) && (!f.includes('toolRunner') || /admit\(\{ freeBytes: s\.usableBytes/.test(src)));
+    check(`${f}: admission gets admissionFree, not the raw free space`, /admission(Free|Space)\(/.test(src) && !/admit\(\{\s*freeBytes: Math\.min\(/.test(src) && (!f.includes('toolRunner') || /admit\(\{ freeBytes: s\.usableBytes/.test(src)));
   }
   const feed = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt'), 'utf8');
-  check('feed admission takes off the storage reserve too', /StorageGuard\.shareCardFree\(free, /.test(feed));
+  check('feed admission takes off the storage reserve too', /StorageGuard\.shareCardFree\(Json\.long\(space\["freeBytes"\]\), total\)/.test(feed) && /StorageGuard\.shareCardFree\(it, total\)/.test(feed));
   // A staged file on the phone and its copy on an SD card each need the size once, not twice on the smaller drive
   // (a 50 GB file with 60 GB on the phone and 200 GB on the card was refused). Every caller asks the one rule.
   for (const f of ['app/add-torrent.tsx', 'utils/useDownloadAdmission.ts', 'utils/assistant/toolRunner.ts']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-    check(`${f}: the staging factor comes from stagingFactorOf`, /stagingFactorOf\(/.test(src) && !/mode === 'staging' \? 2 : 1/.test(src));
+    check(`${f}: the staging factor and the card's share come from admissionSpace and cardOwedOf`, /admissionSpace\(/.test(src) && /cardOwedOf\(/.test(src) && !/mode === 'staging' \? 2 : 1/.test(src));
   }
   const share = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt'), 'utf8');
+  // Feed matches and the share card ask the same rule as the app: EngineHost.admitNew, which judges a staged-to-card
+  // folder's card against what is still to be copied there, from the list with Kotlin's copy flags.
+  check('EngineHost.admitNew: staging factor, card share and copy flags', /Admission\.stagingFactorOf\(space\)/.test(feed) && /Admission\.cardOwedFromList\(/.test(feed) && /Admission\.spaceFor\(/.test(feed) && /val list = listTorrents\(\)/.test(feed));
   for (const [name, src] of [['EngineHost.feedFits', feed], ['QuickShareAdd.lowSpace', share]]) {
-    check(`${name}: the staging factor comes from Admission.stagingFactorOf`, /Admission\.stagingFactorOf\(space\)/.test(src) && !/if \(staged\) 2 else 1/.test(src));
+    check(`${name}: admission goes through EngineHost.admitNew`, /admitNew\(/.test(src) && !/if \(staged\) 2 else 1/.test(src));
   }
   const hook = fs.readFileSync(path.join(__dirname, '..', 'utils', 'useDownloadAdmission.ts'), 'utf8');
   check('the admission hook returns the no-space body', /noSpaceBody\(/.test(hook));

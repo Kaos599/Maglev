@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import { useFocusEffect, useIsFocused } from 'expo-router';
 import { maglevEngine, type FreeSpace } from 'maglev-engine';
 import { useEngineTelemetry } from '../context/EngineContext';
-import { admissionFree, admit, biggestPending, pendingNeedOf, pendingOnDrive, stagingFactorOf, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';
+import { admissionSpace, admit, biggestPending, cardOwedOf, pendingNeedOf, pendingOnDrive, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';
 import { noSpaceBody } from './admissionCopy';
 
 /** How often a sheet that says "Not enough space" looks again, so space freed in another app lets the download go. */
@@ -84,17 +84,18 @@ export interface DownloadAdmission {
 export function useDownloadAdmission(size: number | null | undefined, active: boolean, opts?: { estimate?: boolean; folder?: string }): DownloadAdmission {
   const { telemetry, downloads } = useEngineTelemetry();
   const { free, recheck } = useFreeSpace(active, opts?.folder);
-  const freeBytes = free ? admissionFree(free) : null;
   const pending = useMemo(() => pendingOnDrive(free?.path, telemetry.torrents, downloads, free), [free, telemetry.torrents, downloads]);
-  const pendingNeed = pendingNeedOf(pending.torrents, pending.downloads);
+  // Staged to an SD card, the card is judged on its own: what is still to be copied there (cardOwedOf).
+  const space = free ? admissionSpace(free, pendingNeedOf(pending.torrents, pending.downloads), cardOwedOf(free, telemetry.torrents, downloads)) : null;
+  const pendingNeed = space?.pendingNeed ?? 0;
   const holder = useMemo(() => biggestPending(pending.torrents, pending.downloads), [pending]);
   const selection = opts?.estimate ? usableEstimate(size, free?.totalBytes) : size;
   const outcome =
-    freeBytes !== null && selection
+    space && selection
       ? admit({
-          freeBytes,
+          freeBytes: space.freeBytes,
           pendingNeed,
-          stagingFactor: stagingFactorOf(free),
+          stagingFactor: space.stagingFactor,
           selectionBytes: selection,
         })
       : null;
