@@ -208,6 +208,7 @@ Import primitives from `components/ui`. Each one reads the theme, meets the 44 d
 | `LoadingDots` | The loading mark: three small square dots, the one `Button` shows with `loading`. Use it for work in flight inside a row or sheet. Never `ActivityIndicator`. | A progress amount (use `ProgressBar`). | `color` |
 | `IconButton` | A bare icon action in a header or row. The icon itself turns accent on press. | A text action. A button with a filled box. | `icon`, `accessibilityLabel` (required), `onPress`, `size`, `selected`, `badge`, `dot` |
 | `ListRow` | A settings or menu row: title, optional subtitle, trailing value and chevron, or an accessory such as `Toggle`. | A transfer (use the transfer card). | `title`, `subtitle`, `icon`, `value`, `accessory`, `onPress`, `destructive`, `selected`, `disabled` |
+| `SelectionRow` | A multi-select row: full-row tap with `select` haptic, selected accent tint (`alpha(colors.accent, 0.08)`), leading or trailing checkbox, optional leading media or icon, optional `card` border mode, and an independent `trailing` action slot outside the checkbox pressable. | A single-choice option (use `RadioCard` or `ListRow` with `selected`). | `checked`, `onChange`, `title`, `subtitle`, `leading`, `trailing`, `checkboxPosition`, `hideCheckbox`, `card`, `disabled`, `accessibilityLabel` |
 | `Toggle` | On or off. | Choosing among several options. | `value`, `onValueChange`, `accessibilityLabel` (required) |
 | `SegmentedControl` | Pick one of 2 to 5 short options. Side by side while every label fits; when one would wrap (a narrow phone or a large font) the options stack in full-width rows of at least 44 dp. | More than 5 options (use a `Sheet`). | `options`, `value`, `onChange`, `accessibilityLabel` |
 | `Chip` | A filter or a pill in a group. | A button with an action. | `label`, `selected`, `onPress`, `count`, `role` (`button`, `radio`, or `tab` for a bar that switches sections) |
@@ -356,7 +357,8 @@ Words to avoid on screen: pipeline jargon, "Save configuration" buttons (setting
 - **Reduce motion is respected.** See Motion. Animations are short, optional and skipped when the setting is on.
 - **Contrast is enforced.** Use roles from `ThemeColors` and the contrast limits hold in all three themes and all eight accents. Do not put `textFaint` on anything the person must read.
 - **Text scales.** Do not clip numbers when the system font is large; use `monoSlotWidth` with `fontScale`, and let copy wrap.
-- **Return focus.** A sheet or dialog gives focus back to what opened it.
+- **Return focus.** A sheet, dialog, floating card or full-screen check gives focus back to what opened it, unless a newer one has opened meanwhile (`returnFocusTo` with `overlayOpened` in `utils/lastPressed.ts`). One that opens by itself, not from a press, passes `returnFocusRef={null}`. A ref is read when focus moves, so a control that left the screen is skipped. A menu row that opens another sheet once the menu is gone calls `overlayComing()` first, so the menu's hand-back waits and the new title is read first.
+- **Nothing is drag-only.** A drag, swipe or hold is a shortcut. The same action is a tap away on a visible button or menu row (a `Hide` button, Move up and Move down), so one finger, a switch or a keyboard can do it.
 
 ## Checklist for a new screen
 

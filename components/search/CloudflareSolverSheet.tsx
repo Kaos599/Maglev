@@ -42,8 +42,11 @@ export function CloudflareSolverSheet({
   onClose: () => void;
   /** Called after the clearance is stored: re-run that provider's search once. */
   onSolved: () => void;
-  /** The control that opened the sheet, for TalkBack focus return on close. */
-  returnFocusRef?: React.RefObject<any>;
+  /**
+   * Where TalkBack focus goes once the check is gone, read at that moment: the screen's control for it, or what it falls
+   * back to when that control left (a Fix line gone once every source passed). Without it, the control pressed to open it.
+   */
+  returnFocusRef?: React.RefObject<any> | null;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);

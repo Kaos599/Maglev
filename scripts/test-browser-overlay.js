@@ -22,7 +22,7 @@ const overlay = styleBlock(scr, 'overlay');
 check('the controls row is absolutely positioned', /position: 'absolute'/.test(overlay) && /bottom: spacing\.md/.test(overlay) && /right: spacing\.md/.test(overlay));
 check('the overlay lets touches through to the page', /styles\.overlay\} pointerEvents="box-none"/.test(scr));
 check('the overlay sits inside the body, above the web view', scr.indexOf('<TabWebView') < scr.indexOf('styles.overlay}') && scr.indexOf('styles.overlay}') < scr.indexOf('<FoundTray'));
-check('Files label and accessibility label are unchanged', /label=\{`Files · \$\{found\.length\}`\}/.test(scr) && /accessibilityLabel=\{`Files, \$\{found\.length\} found`\}/.test(scr));
+check('Files label and accessibility label give the one found count', /label=\{`Files · \$\{foundCount\}`\}/.test(scr) && /accessibilityLabel=\{`Files, \$\{foundCount\} found`\}/.test(scr));
 check('the blocked count is not an overlay pill', !/blockedPill/.test(scr));
 check('the blocked count shows in Site settings (ads toggle subtitle) and in the menu summary', /adsBlockedCount > 0 \? c\.blockedOnPage\(adsBlockedCount\)/.test(read('components/browser/SiteSettingsSheet.tsx')) && /blockedHereTotal > 0 \? pageMenuCopy\.blockedHere\(blockedHereTotal\)/.test(scr));
 const chip = read('components/browser/ActiveDownloadChip.tsx');
@@ -41,6 +41,22 @@ check('Sheet floating variant is inset 16 px with radius.xl corners and sits abo
 check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{onClose\}/.test(sh));
 check('Sheet follows its content height and moves TalkBack focus', /setAccessibilityFocus/.test(sh) && /accessibilityViewIsModal/.test(sh));
 check('Sheet honours reduce motion', /m\.disabled/.test(sh));
+check('Sheet hands TalkBack focus back to its opener once it is gone', /recentlyPressed\(\)/.test(sh) && /overlayOpened\(\)/.test(sh) && /returnFocusTo\(focusTarget\(returnRef\.current, openerRef\.current\), overlayRef\.current\)/.test(sh) && /scheduleOnRN\(unmount\)/.test(sh));
+// A card that opens by itself must not send focus to whatever was pressed last.
+for (const [f, re] of [['components/browser/PopupCard.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/StarPrompt.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/HighlightSheet.tsx', /returnFocusRef=\{null\}/]]) {
+  check(`${f} opens by itself and gives no focus back`, re.test(read(f)));
+}
+check('FoundDownload cards give no focus back', (read('components/browser/FoundDownload.tsx').match(/<FloatingSheet[^>]*returnFocusRef=\{null\}/g) || []).length === 2);
+{
+  // Reordering a group by drag has a tap and keyboard way too: each row's ⋮ opens the tab menu with Move up and Move down.
+  const gp = read('components/browser/GroupPage.tsx');
+  const tm = read('components/browser/TabMenu.tsx');
+  const sw = read('components/browser/TabSwitcher.tsx');
+  check('a group page row has a ⋮ button that opens its tab menu and says the row position', /<IconButton\s+icon="more"\s+accessibilityLabel=\{G\.tabMenuLabel\(title, index \+ 1, count\)\}[\s\S]{0,120}?onPress=\{\(\) => onTabMenu\(tab\.id, 'more'\)\}\s*\/>/.test(gp));
+  check('the tab menu offers Move up and Move down when given them', /onMoveUp \? <ListRow icon="arrow-up" title=\{G\.moveUp\}/.test(tm) && /onMoveDown \? <ListRow icon="arrow-down" title=\{G\.moveDown\}/.test(tm));
+  check('the tab switcher moves the tab in its group from the menu, and announces nothing over the focus hand-back', /onMoveUp=\{menuAt > 0 \?/.test(sw) && /groups\.moveInGroup\(tab\.id, to\)/.test(sw) && !/announceForAccessibility/.test(sw));
+  check('the tab menu and the group picker hand focus back to the tab row as it is now, found by tab id', /rowRefs\.current\.set\(item\.id, node\)/.test(sw) && (sw.match(/returnFocusRef=\{tabRowRef\}/g) || []).length === 2 && /returnFocusRef=\{returnFocusRef\}/.test(tm) && /returnFocusRef=\{returnFocusRef\}/.test(read('components/browser/GroupPicker.tsx')));
+}
 check('FloatingSheet has no hex colour and no shadow', !HEX.test(fl) && !/shadow|elevation/.test(fl));
 check('the quiet note row uses a PixelIcon and has no tinted fill', /<PixelIcon name="about"/.test(fl) && !/alpha\(/.test(fl));
 check('FloatingSheet keeps NoteRow and afterSheetCloses exports', /export function NoteRow\b/.test(fl) && /export function afterSheetCloses\b/.test(fl));

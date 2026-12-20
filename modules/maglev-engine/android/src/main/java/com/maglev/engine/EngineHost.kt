@@ -77,7 +77,6 @@ import java.util.concurrent.atomic.AtomicLong
 /** User-visible governance rules. */
 data class Governance(
     val wifiOnly: Boolean = false,
-    val ssidWhitelist: List<String> = emptyList(),
     val chargingOnly: Boolean = false,
     val batteryCutoffPct: Int = 0,
     val autoExitOnComplete: Boolean = false,
@@ -335,7 +334,6 @@ object EngineHost {
         val p = c.getSharedPreferences(GOV_PREFS, Context.MODE_PRIVATE)
         return Governance(
             wifiOnly = p.getBoolean("wifiOnly", false),
-            ssidWhitelist = (p.getString("ssids", "") ?: "").split('\n').filter { it.isNotBlank() },
             chargingOnly = p.getBoolean("chargingOnly", false),
             batteryCutoffPct = p.getInt("batteryCutoffPct", 0),
             autoExitOnComplete = p.getBoolean("autoExitOnComplete", false),
@@ -354,8 +352,9 @@ object EngineHost {
 
     private fun saveGovernance(c: Context, g: Governance) {
         c.getSharedPreferences(GOV_PREFS, Context.MODE_PRIVATE).edit()
+            // Saved Wi-Fi names from the removed network-name rule: clear them so no list of networks stays on disk.
+            .remove("ssids")
             .putBoolean("wifiOnly", g.wifiOnly)
-            .putString("ssids", g.ssidWhitelist.joinToString("\n"))
             .putBoolean("chargingOnly", g.chargingOnly)
             .putInt("batteryCutoffPct", g.batteryCutoffPct)
             .putBoolean("autoExitOnComplete", g.autoExitOnComplete)
@@ -436,8 +435,13 @@ object EngineHost {
         startGovernanceWatchers(c)
         val networkOff = vpnBlockedNow()
         call { NativeCore.nativeSetNetworkOff(networkOff) }
+        // Links whose only secret is their query come back whole from the phone's encrypted store, before Rust reads the
+        // list, so those downloads go on instead of waiting for their link.
+        com.maglev.engine.links.KeptLinkStore.handToEngine(c, session)
         val res = call { NativeCore.nativeInit(configJson, session, target.path) }
         if (!isOk(res)) return res
+        // The first poll after a start copies the whole set again, which also drops a link left from before the restart.
+        keptLinksGen = -1L
         networkOffApplied = networkOff
         // Rust holds debrid keys in memory only: hand over the saved ones at every start, app or headless.
         DebridAccounts.handTokensToEngine(c)
@@ -1054,6 +1058,23 @@ object EngineHost {
 
     private fun hasObserver() = emitter != null || MaglevTorrentService.instance != null
 
+    /** The mark of the whole-link set last copied into `KeptLinkStore` (`nativeKeptLinks`); -1 at every start. */
+    @Volatile private var keptLinksGen = -1L
+
+    /** A kept link that opened late goes back to its waiting download, off the poll thread: the refresh reads the network. */
+    private fun giveKeptLink(id: String, link: String) {
+        ioScope.launch {
+            val res = call { NativeCore.nativeRefreshDownloadUrl(id, link, """{"kept_link":true}""") }
+            val code = if (isOk(res)) null else (res["code"] as? String ?: "INTERNAL")
+            val status = (res["http_status"] ?: res["httpStatus"]) as? Number
+            if (code != null) Log.w(TAG, "a kept link did not go back to its download: $code ${status ?: ""}".trimEnd())
+            // A failure that may pass (no network yet, Wi-Fi only on mobile data, a busy server) is given again after
+            // this download's backoff; any other answer settles it.
+            com.maglev.engine.links.KeptLinkStore.afterGiveBack(id, code, status?.toInt())
+            pollNow()
+        }
+    }
+
     private fun startPolling() {
         if (pollJob?.isActive == true) return
         pollJob = pollScope.launch {
@@ -1125,6 +1146,7 @@ object EngineHost {
             return
         }
         lastPollAt = SystemClock.elapsedRealtime()
+        ctx?.let { keptLinksGen = com.maglev.engine.links.KeptLinkStore.sync(it, keptLinksGen, ::giveKeptLink) }
         NoticePoster.onGoodPoll()
         ctx?.let { heartbeat(it) }
         boost?.poll()
@@ -2699,8 +2721,7 @@ object EngineHost {
         }
         if (initialized && c != null) startGovernanceWatchers(c)
         evaluateGovernance(force = false)
-        val enforceable = g.ssidWhitelist.isEmpty() || net?.currentSsid() != null
-        return linkedMapOf("ok" to true, "ssidEnforceable" to enforceable)
+        return linkedMapOf("ok" to true)
     }
 
     /**
@@ -2765,18 +2786,12 @@ object EngineHost {
     private var wifiWasBlocked = false
 
     /**
-     * "metered" or "ssid" while Wi-Fi only blocks transfers on this network, else null. Unknown links never block, and
+     * "metered" while Wi-Fi only blocks transfers on this network, else null. Unknown links never block, and
      * neither does no network at all: that is "offline", and saying "Waiting for Wi-Fi" for it would be wrong.
      */
     private fun wifiBlockCause(g: Governance, n: NetworkGovernanceManager?): String? {
         if (!g.wifiOnly || n == null || !n.monitoring || !n.connected) return null
-        if (!n.unmeteredLink) return "metered"
-        if (g.ssidWhitelist.isNotEmpty()) {
-            val ssid = n.currentSsid()
-            // Unreadable SSID means the whitelist cannot be enforced. Do not block.
-            if (ssid != null && g.ssidWhitelist.none { it.trim() == ssid }) return "ssid"
-        }
-        return null
+        return if (!n.unmeteredLink) "metered" else null
     }
 
     /** Wi-Fi only is on and there is no network at all. The transfer rules call that "offline", but a batch of links waits then too. */
@@ -2804,7 +2819,7 @@ object EngineHost {
             vpnOnly = g.vpnOnly,
         )
 
-        // Why wifi_only is on. "metered" is mobile data, "ssid" is a Wi-Fi not in the list.
+        // Why wifi_only is on: "metered" is mobile data or any other metered link.
         val wifiCause = wifiBlockCause(g, n)
         val wifiBlocked = wifiCause != null
         // A batch of links waiting for Wi-Fi carries on when it is back. Off this thread: the queue takes its own lock.
@@ -3809,7 +3824,7 @@ object EngineHost {
         }
         val forAll = !paused && pauseAlls.get() != pausesBefore
         if (forAll && isOk(call { NativeCore.nativePauseDownload(id) })) savePausedByAll(pausedByAll() + key)
-        return linkedMapOf("ok" to true, "id" to id)
+        return linkedMapOf("ok" to true, "id" to id, "refreshed" to true)
     }
 
     fun pauseDownload(id: String) = call { NativeCore.nativePauseDownload(id) }.also { pollNow() }

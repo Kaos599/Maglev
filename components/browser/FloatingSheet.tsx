@@ -12,7 +12,12 @@ export interface FloatingSheetProps {
   subtitle?: string;
   children?: React.ReactNode;
   testID?: string;
-  returnFocusRef?: React.RefObject<any>;
+  /**
+   * The control that opened the card. TalkBack focus goes back to it once the card is gone. Optional: without it focus
+   * returns to the shared control that was pressed just before the card opened. Pass null for a card that opens by itself
+   * (not from a press), or whose opener leaves the screen: focus then goes nowhere in particular.
+   */
+  returnFocusRef?: React.RefObject<any> | null;
 }
 
 /**
