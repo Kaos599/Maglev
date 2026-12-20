@@ -7,8 +7,7 @@
  * Never here: signing in, cookies, tokens, history. Answers carry counts and states, not addresses or names, and the
  * native side cleans them again the way the state dump is cleaned.
  */
-import { Keyboard, Linking } from 'react-native';
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { Keyboard, Linking, NativeModules } from 'react-native';
 import type { useRouter } from 'expo-router';
 import { DEFAULT_SETTINGS, migrateSettings, settingsStore } from 'maglev-engine';
 import type { EngineActions } from '../../context/EngineContext';
@@ -515,7 +514,7 @@ export function startDebugActions(deps: () => DebugDeps): () => void {
   if (!debugActionsOn()) return () => {};
   let native: Native | null = null;
   try {
-    native = requireOptionalNativeModule<Native>('MaglevDebug');
+    native = (NativeModules.MaglevDebug as Native | null) ?? null;
   } catch {
     native = null;
   }

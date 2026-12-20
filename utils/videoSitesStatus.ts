@@ -1,7 +1,6 @@
 // What Settings says about the part that reads video pages: the version in use, the last check and its result. The
 // native side reads it from the yt-dlp file and the updater's own record, both kept off backups.
-import { Platform } from 'react-native';
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { NativeModules, Platform } from 'react-native';
 
 export type VideoSitesResult = 'updated' | 'current' | 'failed' | 'blocked' | 'rolledBack';
 
@@ -21,7 +20,7 @@ export interface VideoSitesReport {
 
 let Native: { videoSitesReport?: () => Promise<unknown> } | null = null;
 try {
-  Native = Platform.OS === 'android' ? requireOptionalNativeModule('MaglevEngine') : null;
+  Native = Platform.OS === 'android' ? (NativeModules.MaglevEngine ?? null) : null;
 } catch {
   Native = null;
 }

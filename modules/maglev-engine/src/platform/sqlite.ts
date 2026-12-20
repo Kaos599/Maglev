@@ -26,7 +26,7 @@ let bridge: Bridge | null | undefined;
 /**
  * Loads the bridge once, on the first database call.
  *
- * It is loaded lazily rather than imported at the top because bridge.ts imports expo-modules-core,
+ * It is loaded lazily rather than imported at the top because bridge.ts imports react-native,
  * which is not importable under plain Node. Metro's bundle has `require`; a Node ESM test does not,
  * so there the load is skipped and expo-sqlite is used, as the app did before the port.
  */

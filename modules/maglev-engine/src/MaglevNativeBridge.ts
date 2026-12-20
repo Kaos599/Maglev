@@ -1,4 +1,4 @@
-import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import type {
   ActiveBlock,
   AddDebridOptions,
@@ -112,9 +112,17 @@ function simulatorIfAllowed(): MaglevEngineApi | null {
 
 let NativeModule: any = null;
 try {
-  NativeModule = Platform.OS === 'android' ? requireOptionalNativeModule('MaglevEngine') : null;
+  NativeModule = Platform.OS === 'android' ? (NativeModules.MaglevEngine ?? null) : null;
 } catch {
   NativeModule = null;
+}
+
+/** The module's events. Expo's module object had addListener itself; React Native's has it on an emitter. */
+const nativeEvents = NativeModule ? new NativeEventEmitter(NativeModule) : null;
+
+function addNativeListener(name: string, listener: (payload: any) => void): { remove(): void } {
+  if (!nativeEvents) return { remove() {} };
+  return nativeEvents.addListener(name, listener);
 }
 
 /**
@@ -412,13 +420,14 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     this.detach = [];
     this.networkSub?.remove();
     this.networkSub = null;
+    if (NativeModule) NativeModule.setNetworkObserving?.(false);
     this.usingNative = native;
     this.syncNetworkSub();
     if (native) {
       this.impl = null; // native calls go through callNative
       // `camelize` is false only for events Kotlin already ran through Json.camelize (EngineHost.kt: onTelemetry).
       const sub = (name: string, fan: (payload: any) => void, camelize = true) => {
-        const s = NativeModule.addListener(name, (payload: unknown) => fan(camelize ? camelizeKeys(payload) : payload));
+        const s = addNativeListener(name, (payload: unknown) => fan(camelize ? camelizeKeys(payload) : payload));
         this.detach.push(() => s.remove());
       };
       sub('onTelemetry', (p) => {
@@ -1292,12 +1301,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public onUpdateProgress(listener: (e: UpdateProgressEvent) => void): Unsubscribe {
     if (!NativeModule) return () => {};
-    const sub = NativeModule.addListener('onUpdateProgress', (p: unknown) => listener(camelizeKeys<UpdateProgressEvent>(p)));
+    const sub = addNativeListener('onUpdateProgress', (p: unknown) => listener(camelizeKeys<UpdateProgressEvent>(p)));
     return () => sub.remove();
   }
   public onUpdateResult(listener: (e: UpdateResultEvent) => void): Unsubscribe {
     if (!NativeModule) return () => {};
-    const sub = NativeModule.addListener('onUpdateResult', (p: unknown) => listener(camelizeKeys<UpdateResultEvent>(p)));
+    const sub = addNativeListener('onUpdateResult', (p: unknown) => listener(camelizeKeys<UpdateResultEvent>(p)));
     return () => sub.remove();
   }
   private async permissionCall(method: string): Promise<EngineResult> {
@@ -1410,7 +1419,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   private syncNetworkSub(): void {
     const want = this.usingNative && !!NativeModule && this.networkListeners.size > 0;
     if (want && !this.networkSub) {
-      this.networkSub = NativeModule.addListener('onNetworkChanged', (p: any) => {
+      NativeModule.setNetworkObserving?.(true);
+      this.networkSub = addNativeListener('onNetworkChanged', (p: any) => {
         if (typeof p?.connected !== 'boolean' || typeof p?.metered !== 'boolean') return;
         const event: NetworkChangeEvent = { connected: p.connected, metered: p.metered };
         this.networkListeners.forEach((l) => l(event));
@@ -1418,6 +1428,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     } else if (!want && this.networkSub) {
       this.networkSub.remove();
       this.networkSub = null;
+      NativeModule.setNetworkObserving?.(false);
     }
   }
 

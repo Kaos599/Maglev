@@ -99,7 +99,7 @@ function startupNotesModule(): StartupNotes | null {
   let found: StartupNotes | null = null;
   try {
     const { Platform } = require('react-native');
-    if (Platform?.OS === 'android') found = require('expo-modules-core').requireOptionalNativeModule('MaglevDebug') ?? null;
+    if (Platform?.OS === 'android') found = require('react-native').NativeModules.MaglevDebug ?? null;
   } catch {
     found = null;
   }
