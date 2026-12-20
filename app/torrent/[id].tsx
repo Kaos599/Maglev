@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { FlatList, Linking, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { Clipboard } from 'maglev-engine';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
