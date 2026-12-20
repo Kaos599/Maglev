@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { useFocusEffect, useIsFocused } from 'expo-router';
+import { useFocusEffect, useIsFocused } from '../modules/maglev-engine/src/platform/navigation.tsx';
 import { maglevEngine, type FreeSpace } from 'maglev-engine';
 import { useEngineTelemetry } from '../context/EngineContext';
 import { admissionFree, admit, biggestPending, pendingNeedOf, pendingOnDrive, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';

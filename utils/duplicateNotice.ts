@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router } from '../modules/maglev-engine/src/platform/navigation.tsx';
 import { foundTray, notices } from '../constants/copy';
 
 /**

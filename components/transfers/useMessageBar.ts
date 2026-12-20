@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Linking } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { maglevEngine, type ActiveBlock } from 'maglev-engine';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, messageBarCopy as copy, networkCopy, signInCopy, workRowCopy } from '../../constants/copy';
 import { clipboardCopy, clipboardLabel } from '../../constants/clipboardCopy';

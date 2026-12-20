@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { BackHandler } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import {
   DEFAULT_FILE_SORT,
   buildTree,

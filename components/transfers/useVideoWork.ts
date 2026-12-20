@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
 import { linkBatchCopy, messageBarCopy, signInCopy } from '../../constants/copy';
 import { useEngineActions } from '../../context/EngineContext';

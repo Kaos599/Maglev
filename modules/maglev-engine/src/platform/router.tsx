@@ -8,7 +8,7 @@
  */
 import { Children, createContext, isValidElement, useContext, useEffect, useMemo } from 'react';
 import type { ComponentType, ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import { ROUTE_CHAINS } from './routeChains.generated.ts';
 import { ROUTE_DESTINATIONS } from './routeRegistry.generated.ts';
 import { matchRoute, type Href } from './nav.ts';
@@ -26,6 +26,16 @@ import {
 } from './navigation.tsx';
 
 export type { Href };
+
+/** The props a custom tab bar button receives; the facade's Tabs passes the same shape. */
+export type BottomTabBarButtonProps = Omit<PressableProps, 'style'> & {
+  href?: string;
+  pressColor?: string;
+  pressOpacity?: number;
+  hoverEffect?: unknown;
+  style?: StyleProp<ViewStyle>;
+  ref?: unknown;
+};
 export {
   NavigationProvider,
   router,

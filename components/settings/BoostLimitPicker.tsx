@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { Keyboard, StyleSheet, Text, View } from 'react-native';
 import { BOOST_LIMIT_MAX_MB, BOOST_LIMIT_MIN_MB } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';

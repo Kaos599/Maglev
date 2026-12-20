@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Text } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { Button, ButtonPair, Dialog } from '../ui';
 import { useTheme } from '../../context/ThemeContext';
 import { type } from '../../constants/theme';

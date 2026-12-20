@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { useSegments } from 'expo-router';
+import { useSegments } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useEngineActions, useEngineNotice } from '../../context/EngineContext';
 import { spacing } from '../../constants/theme';

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { maglevEngine, type ResolveActivity } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';

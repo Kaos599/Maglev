@@ -1,6 +1,6 @@
 import React from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { openWebViewSettings, restartMaglev, webViewRestartState, type WebViewRestartState } from 'maglev-engine';
 import { EmptyBlock, Screen } from '../ui';
 import { noWebView } from '../../constants/copy';

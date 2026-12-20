@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { maglevEngine, type BoostStatus } from 'maglev-engine';
 import { useForegroundPoll } from '../../utils/useForegroundPoll';
 import { sameFields } from './snapshots';

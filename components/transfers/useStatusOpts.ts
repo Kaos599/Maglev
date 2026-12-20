@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState, useWindowDimensions } from 'react-native';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import type { StatusOpts } from './model';
 import { QUIET_MS, feedFlow, flowHold, lastDataAgoMs, quietMs, type FlowRecord } from './flowClock';
 import { holdSpeed, shouldShortenAmount, type LineLayout, type SpeedHoldState } from './speedHold';

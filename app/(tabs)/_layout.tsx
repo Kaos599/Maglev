@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Animated, BackHandler, StyleSheet, View } from 'react-native';
 import { DebugPressable as Pressable } from '../../components/ui/DebugPressable';
-import { Tabs } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { Tabs, type BottomTabBarButtonProps } from '../../modules/maglev-engine/src/platform/router.tsx';
 import { useFocusEffect } from '../../modules/maglev-engine/src/platform/navigation.tsx';
-// The facade has no tab button type yet; the custom button's props still come from the library.
-import type { BottomTabBarButtonProps } from 'expo-router/build/layouts/Tabs';
 import { TAB_BAR_HEIGHT, useTabBarStyle } from '../../components/tabBarStyle';
 import { haptic } from '../../constants/haptics';
 import { PixelIcon, PixelIconName } from '../../components/PixelIcon';

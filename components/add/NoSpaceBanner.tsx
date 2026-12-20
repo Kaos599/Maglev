@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { banners, spaceCheckCopy } from '../../constants/copy';
 import type { DownloadAdmission } from '../../utils/useDownloadAdmission';
 import { Banner, Button } from '../ui';
