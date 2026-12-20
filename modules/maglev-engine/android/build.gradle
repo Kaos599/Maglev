@@ -4,9 +4,6 @@ apply plugin: 'kotlin-android'
 group = 'com.maglev.engine'
 version = '0.1.0'
 
-def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
-apply from: expoModulesCorePlugin
-
 def safeExtGet(prop, fallback) {
     rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }
@@ -66,9 +63,8 @@ android {
 }
 
 dependencies {
-    implementation project(':expo-modules-core')
-    // The headless task service (platform/work) is React Native's own class, and expo-modules-core
-    // does not expose React on the compile classpath. The version comes from the RN Gradle plugin.
+    // The headless task service (platform/work) and the module host are React Native's own classes.
+    // The version comes from the RN Gradle plugin.
     implementation "com.facebook.react:react-android"
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.23"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
