@@ -50,7 +50,7 @@
     { "id": "F4", "track": "F", "title": "Emulator end-to-end: onboarding, add download, share handoff", "depends_on": ["F1", "F2", "F3"], "verify": ["scripts/device/test-share-handoffs.sh"] },
     { "id": "F5", "track": "F", "title": "Final report: commits, checks, unverified items", "depends_on": ["F4"] },
 
-    { "id": "G1", "track": "G", "title": "Stretch: port one small screen to Compose in a throwaway worktree (never merged)", "depends_on": ["F5"] },
-    { "id": "G2", "track": "G", "title": "Stretch: UI-port feasibility report and follow-up goal proposal", "depends_on": ["G1"] }
+    { "id": "G1", "track": "G", "title": "Stretch: port one small screen to Compose in a throwaway worktree (never merged)", "depends_on": ["F5"], "note": "Only after the port goal is done. Separate branch, never merged into feature/port-expo-to-kotlin. Maximize parallel subagents." },
+    { "id": "G2", "track": "G", "title": "Stretch: UI-port feasibility report and follow-up goal proposal", "depends_on": ["G1"], "note": "Adversarial reviews (audit / bug-hunt-review) gate every UI batch before it is accepted." }
   ]
 }
