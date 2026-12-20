@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+  <cloud-backup>
+    <exclude domain="file" path="session/"/>
+    <exclude domain="external" path="Download/"/>
+    <exclude domain="sharedpref" path="youtubedl-android.xml"/>
+    <exclude domain="sharedpref" path="maglev_debrid.xml"/>
+    <exclude domain="sharedpref" path="maglev_links.xml"/>
+    <exclude domain="root" path="app_webview/"/>
+  </cloud-backup>
+  <device-transfer>
+    <exclude domain="file" path="session/"/>
+    <exclude domain="external" path="Download/"/>
+    <exclude domain="sharedpref" path="youtubedl-android.xml"/>
+    <exclude domain="sharedpref" path="maglev_debrid.xml"/>
+    <exclude domain="sharedpref" path="maglev_links.xml"/>
+    <exclude domain="root" path="app_webview/"/>
+  </device-transfer>
+</data-extraction-rules>

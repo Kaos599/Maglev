@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+  <exclude domain="file" path="session/"/>
+  <exclude domain="external" path="Download/"/>
+  <exclude domain="sharedpref" path="youtubedl-android.xml"/>
+  <exclude domain="sharedpref" path="maglev_debrid.xml"/>
+  <exclude domain="sharedpref" path="maglev_links.xml"/>
+  <exclude domain="root" path="app_webview/"/>
+</full-backup-content>

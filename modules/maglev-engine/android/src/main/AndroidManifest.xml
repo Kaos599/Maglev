@@ -35,6 +35,8 @@
 
     <application
         android:requestLegacyExternalStorage="true"
+        android:fullBackupContent="@xml/maglev_backup_rules"
+        android:dataExtractionRules="@xml/maglev_data_extraction_rules"
         tools:targetApi="q">
 
         <service
