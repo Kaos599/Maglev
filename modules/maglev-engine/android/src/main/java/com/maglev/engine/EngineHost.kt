@@ -2651,7 +2651,7 @@ object EngineHost {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         if (folder != null) {
             val own = statOf(File(folder)) ?: return Json.failure("INTERNAL", "Could not read free space")
-            val direct = linkedMapOf<String, Any?>("ok" to true, "path" to folder, "freeBytes" to own.first, "totalBytes" to own.second, "mode" to "direct")
+            val direct = linkedMapOf<String, Any?>("ok" to true, "path" to folder, "freeBytes" to own.first, "totalBytes" to own.second, "mode" to "direct", "fatCard" to fatCardAt(folder))
             // Work staged for the chosen folder still has to be copied there, which may be this very folder's drive.
             val active = StorageManager.activeTarget(c)
             if (active.mode == "staging") {
@@ -2676,7 +2676,16 @@ object EngineHost {
             m["stagingRoot"] = t.path
             m["targetPath"] = tree
         }
+        // Where the files end up: the chosen folder when staged, else the folder written to.
+        m["fatCard"] = fatCardAt(if (t.mode == "staging") m["targetPath"] as? String else t.path)
         return m
+    }
+
+    /** Whether [path] is on a FAT32 card ([Admission.cardIsFat]); false when the mount table can't be read. */
+    private fun fatCardAt(path: String?): Boolean = path != null && try {
+        Admission.cardIsFat(path, File("/proc/self/mounts").readText())
+    } catch (_: Exception) {
+        false
     }
 
     /**
@@ -3439,9 +3448,13 @@ object EngineHost {
      * copied there (`Admission.cardOwedFromList`, `Admission.spaceFor`). The outcome and the pending need it used, or
      * null when free space can't be read.
      */
-    fun admitNew(selection: Long): Pair<Admission.Outcome, Long>? {
+    fun admitNew(selection: Long, largestFile: Long? = selection): NewAdmission? {
         val space = freeSpace()
         if (!isOk(space)) return null
+        // A FAT32 card can never hold a file over 4 GB: refused here, not after 4 GB were written or copied.
+        if (Admission.tooBigForCard(largestFile, space["fatCard"] == true)) {
+            return NewAdmission(Admission.Outcome(Admission.Result.DoesntFit, selection, 0L, 0L), 0L, tooBigForCard = true)
+        }
         val total = Json.long(space["totalBytes"])
         val phone = com.maglev.engine.service.StorageGuard.shareCardFree(Json.long(space["freeBytes"]), total)
         val card = if (space["mode"] == "staging") (space["targetFreeBytes"] as? Number)?.toLong()?.let {
@@ -3453,8 +3466,11 @@ object EngineHost {
         val pending = if (isOk(list)) Admission.pendingNeedFromList(list) else 0L
         val owed = if (isOk(list)) Admission.cardOwedFromList(list, space["stagingRoot"] as? String, space["targetPath"] as? String) else 0L
         val sp = Admission.spaceFor(Admission.stagingFactorOf(space), phone, card, pending, owed)
-        return Admission.admit(sp.free, sp.pending, sp.factor, selection) to sp.pending
+        return NewAdmission(Admission.admit(sp.free, sp.pending, sp.factor, selection), sp.pending)
     }
+
+    /** [admitNew]'s answer: the outcome, the pending need it used, and whether a file is too big for a FAT32 card. */
+    data class NewAdmission(val outcome: Admission.Outcome, val pending: Long, val tooBigForCard: Boolean = false)
 
     /**
      * Admission check for a feed match. Reads the size from the torrent's metadata; a source
@@ -3464,7 +3480,8 @@ object EngineHost {
         val meta = resolveMetadata(source, FEED_RESOLVE_MS)
         if (!isOk(meta)) return true
         val selection = Json.long(meta["total_bytes"])
-        val (out, _) = admitNew(selection) ?: return true
+        val largest = Json.list(meta["files"]).maxOfOrNull { Json.long(it["length"]) } ?: selection
+        val (out, _) = admitNew(selection, largest) ?: return true
         if (out.result == Admission.Result.DoesntFit) Log.i(TAG, "feed match does not fit: need ${out.need}, budget ${out.budget}")
         return out.result != Admission.Result.DoesntFit
     }

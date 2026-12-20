@@ -3,7 +3,8 @@ import { AppState } from 'react-native';
 import { useFocusEffect, useIsFocused } from 'expo-router';
 import { maglevEngine, type FreeSpace } from 'maglev-engine';
 import { useEngineTelemetry } from '../context/EngineContext';
-import { admissionSpace, admit, biggestPending, cardOwedOf, pendingNeedOf, pendingOnDrive, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';
+import { admissionSpace, admit, biggestPending, cardOwedOf, pendingNeedOf, pendingOnDrive, tooBigForCard, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';
+import { CARD_TOO_BIG_TEXT } from './downloadCopy';
 import { noSpaceBody } from './admissionCopy';
 
 /** How often a sheet that says "Not enough space" looks again, so space freed in another app lets the download go. */
@@ -73,6 +74,8 @@ export interface DownloadAdmission {
   holder: PendingHolder | null;
   /** Reads free space again now (the banner's Check again). */
   recheck: () => Promise<void>;
+  /** The file is over 4 GB and the folder is on a FAT32 SD card: no amount of freed space lets it in. */
+  tooBigForCard?: boolean;
 }
 
 /**
@@ -81,7 +84,11 @@ export interface DownloadAdmission {
  * treated as unknown rather than refused (`usableEstimate`). `folder`: the folder picked for this one download. While the selection doesn't fit, free space is read
  * again every few seconds, so the Start button turns on as soon as there is room.
  */
-export function useDownloadAdmission(size: number | null | undefined, active: boolean, opts?: { estimate?: boolean; folder?: string }): DownloadAdmission {
+export function useDownloadAdmission(
+  size: number | null | undefined,
+  active: boolean,
+  opts?: { estimate?: boolean; folder?: string; largestFile?: number | null },
+): DownloadAdmission {
   const { telemetry, downloads } = useEngineTelemetry();
   const { free, recheck } = useFreeSpace(active, opts?.folder);
   const pending = useMemo(() => pendingOnDrive(free?.path, telemetry.torrents, downloads, free), [free, telemetry.torrents, downloads]);
@@ -99,13 +106,17 @@ export function useDownloadAdmission(size: number | null | undefined, active: bo
           selectionBytes: selection,
         })
       : null;
-  const doesntFit = outcome?.result === 'DoesntFit';
+  // A FAT32 card can never hold a file over 4 GB. Only a known size is held to it: a guess could refuse a file that fits.
+  // `largestFile`: the biggest file when `size` sums several (a batch); one file's sheet is that file.
+  const cardTooBig = !opts?.estimate && tooBigForCard(free, opts && 'largestFile' in opts ? opts.largestFile : size);
+  const doesntFit = outcome?.result === 'DoesntFit' || cardTooBig;
   useSpaceRecheck(active && doesntFit, recheck);
   return {
     free,
     outcome,
     doesntFit,
-    noSpace: doesntFit && outcome ? noSpaceBody(outcome, pendingNeed, holder) : undefined,
+    tooBigForCard: cardTooBig,
+    noSpace: cardTooBig ? CARD_TOO_BIG_TEXT : doesntFit && outcome ? noSpaceBody(outcome, pendingNeed, holder) : undefined,
     holder,
     recheck,
   };

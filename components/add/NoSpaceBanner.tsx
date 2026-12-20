@@ -3,9 +3,10 @@ import { useRouter } from 'expo-router';
 import { banners, spaceCheckCopy } from '../../constants/copy';
 import type { DownloadAdmission } from '../../utils/useDownloadAdmission';
 import { Banner, Button } from '../ui';
+import { CARD_TOO_BIG_TITLE } from '../../utils/downloadCopy';
 
 interface Props {
-  admission: Pick<DownloadAdmission, 'doesntFit' | 'noSpace' | 'holder' | 'recheck'>;
+  admission: Pick<DownloadAdmission, 'doesntFit' | 'noSpace' | 'holder' | 'recheck' | 'tooBigForCard'>;
   /**
    * Runs `go` to leave for another screen. A browser sheet is a Modal, its own window on Android, so it must close
    * before the next screen can show; it passes a function that closes it and then runs `go`.
@@ -25,7 +26,7 @@ interface Props {
  */
 export function NoSpaceBanner({ admission, leave, stay = false }: Props) {
   const router = useRouter();
-  const { doesntFit, noSpace, holder, recheck } = admission;
+  const { doesntFit, noSpace, holder, recheck, tooBigForCard } = admission;
   const [checking, setChecking] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -45,6 +46,8 @@ export function NoSpaceBanner({ admission, leave, stay = false }: Props) {
   }, [recheck]);
   const go = useCallback((fn: () => void) => (leave ? leave(fn) : fn()), [leave]);
   if (!doesntFit) return null;
+  // Over 4 GB for a FAT32 card: freeing space would not help, so only the reason shows.
+  if (tooBigForCard) return <Banner tone="danger" title={CARD_TOO_BIG_TITLE} body={noSpace} />;
   return (
     <Banner
       tone="danger"

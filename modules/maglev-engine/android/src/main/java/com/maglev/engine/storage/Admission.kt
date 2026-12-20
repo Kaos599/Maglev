@@ -111,6 +111,42 @@ object Admission {
         return owed
     }
 
+    /** The biggest file FAT32 can hold: 4 GiB less one byte. */
+    const val FAT32_MAX_FILE = 4294967295L
+
+    /**
+     * The real file system type of the removable card holding [path], from the mount table (`/proc/self/mounts`): an
+     * app sees the card through FUSE at `/storage/<id>`, and its own type is on the `/mnt/media_rw/<id>` line. Null when
+     * [path] is not on a card or the card is not found. Port of `card_fs_type` in Rust's `http_dl/rules.rs`.
+     */
+    fun cardFsType(path: String?, mounts: String): String? {
+        val parts = path?.takeIf { it.startsWith("/") }?.split('/')?.filter { it.isNotEmpty() } ?: return null
+        val volume = when {
+            parts.size >= 2 && parts[0] == "storage" && parts[1] != "emulated" && parts[1] != "self" -> parts[1]
+            parts.size >= 3 && parts[0] == "mnt" && parts[1] == "media_rw" -> parts[2]
+            else -> return null
+        }
+        val real = "/mnt/media_rw/$volume"
+        val shown = "/storage/$volume"
+        for (line in mounts.lineSequence()) {
+            val f = line.trim().split(Regex("\\s+"))
+            if (f.size < 3) continue
+            if ((f[1] == real || f[1] == shown) && f[2] != "fuse" && f[2] != "sdcardfs") return f[2]
+        }
+        return null
+    }
+
+    /** `vfat` and `msdos` from the kernel, `sdfat` from some phones' own card driver. */
+    fun isFatType(kind: String?): Boolean = kind == "vfat" || kind == "msdos" || kind == "fat" || kind == "sdfat"
+
+    fun cardIsFat(path: String?, mounts: String): Boolean = isFatType(cardFsType(path, mounts))
+
+    /**
+     * A file of [largestFile] bytes can never be written to a FAT32 card ([fatCard]), so a selection holding one is
+     * refused before it starts. Port of `tooBigForCard` in `utils/admission.ts`.
+     */
+    fun tooBigForCard(largestFile: Long?, fatCard: Boolean): Boolean = fatCard && largestFile != null && largestFile > FAT32_MAX_FILE
+
     /** What [admit] is handed: free space, pending need and staging factor. */
     data class Space(val free: Long, val pending: Long, val factor: Int)
 

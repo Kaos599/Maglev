@@ -25,7 +25,7 @@ object QuickShareAdd {
     data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?)
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
-    data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean)
+    data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean, val tooBigForCard: Boolean = false)
     data class Outcome(val ok: Boolean, val code: String?, val duplicate: Boolean, val serviceBlocked: Boolean)
 
     /** Starts the engine from Rust's saved config when this process has no engine yet. True when it is running. */
@@ -219,7 +219,9 @@ object QuickShareAdd {
     fun lowSpace(needBytes: Long): LowSpace? {
         // Judged against what the storage rule keeps free (StorageGuard), or the card offers Download for a transfer
         // that is paused as Storage full the moment it starts; staged to an SD card, the card is judged on its own.
-        val (out, pending) = EngineHost.admitNew(needBytes) ?: return null
+        val (out, pending, tooBig) = EngineHost.admitNew(needBytes) ?: return null
+        // A FAT32 card can't hold it at all: freeing space would not help, so the card says why instead.
+        if (tooBig) return LowSpace(0L, false, tooBigForCard = true)
         if (out.result != Admission.Result.DoesntFit) return null
         val mib = 1024L * 1024
         val shortfall = (out.need - out.budget).coerceAtLeast(1L)

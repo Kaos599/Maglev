@@ -17,7 +17,7 @@ function check(name, cond, extra) {
 }
 
 async function main() {
-  const { admit, pendingNeedOf, stagingFactorOf, cardOwedOf, admissionSpace } = await import('../utils/admission.ts');
+  const { admit, pendingNeedOf, stagingFactorOf, cardOwedOf, admissionSpace, tooBigForCard, FAT32_MAX_FILE } = await import('../utils/admission.ts');
   const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'admission-vectors.json'), 'utf8'));
   check('at least 10 vectors', vectors.length >= 10, String(vectors.length));
   for (const v of vectors) {
@@ -192,6 +192,20 @@ async function main() {
   check('lowSpaceWarning takes the downloads', /lowSpaceWarning\([^)]*downloads/.test(lowSpaceSrc.replace(/\n/g, ' ')));
   const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
   check('Transfers tab passes the downloads to lowSpaceWarning', /lowSpaceWarning\([^;]*downloads[^;]*\)/.test(idxSrc.replace(/\n/g, ' ')));
+  // A FAT32 card holds a file of 4 GiB less one byte at most; the check is per file, and only on such a card.
+  check('FAT32 card: 4 GiB - 1 fits', !tooBigForCard({ fatCard: true }, FAT32_MAX_FILE));
+  check('FAT32 card: one byte more is refused', tooBigForCard({ fatCard: true }, FAT32_MAX_FILE + 1));
+  check('not a FAT32 card: never refused for size', !tooBigForCard({ fatCard: false }, 10 * FAT32_MAX_FILE) && !tooBigForCard(null, 10 * FAT32_MAX_FILE));
+  check('FAT32 card with no known size: not refused', !tooBigForCard({ fatCard: true }, null));
+  {
+    // Add torrent holds the biggest selected file to it; the batch sheet its biggest file, not the total.
+    const addT = fs.readFileSync(path.join(__dirname, '..', 'app', 'add-torrent.tsx'), 'utf8');
+    check('Add torrent refuses a selected file too big for a FAT32 card', /tooBigForCard\(freeSpace, largestSelected\)/.test(addT));
+    const batch = fs.readFileSync(path.join(__dirname, '..', 'components', 'browser', 'BatchSheet.tsx'), 'utf8');
+    check('the batch sheet checks its biggest file', /useDownloadAdmission\([^)]*largestFile/.test(batch));
+    const kt = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Admission.kt'), 'utf8');
+    check('Kotlin keeps the same FAT32 limit', kt.includes(`FAT32_MAX_FILE = ${FAT32_MAX_FILE}L`));
+  }
   check('fits has no caption', admissionCaption(admit({ freeBytes: 50 * 1024 ** 3, pendingNeed: 0, stagingFactor: 1, selectionBytes: MB }), 0, 500 * MB) === null);
 
   if (failed) {

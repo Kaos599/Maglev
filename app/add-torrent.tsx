@@ -25,7 +25,7 @@ import { SelectionCard } from '../components/add/SelectionCard';
 import { DebridChoice, type DebridStatus } from '../components/add/DebridChoice';
 import { Card } from '../components/settings/SettingsParts';
 import { PrioritySheet } from '../components/detail/PrioritySheet';
-import { admissionSpace, admit, cardOwedOf, pendingNeedOf, pendingOnDrive, type AdmissionOutcome } from '../utils/admission';
+import { admissionSpace, admit, cardOwedOf, pendingNeedOf, pendingOnDrive, tooBigForCard, type AdmissionOutcome } from '../utils/admission';
 import { useFreeSpace, useSpaceRecheck } from '../utils/useDownloadAdmission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
@@ -951,7 +951,10 @@ export default function AddTorrentScreen() {
           selectionBytes: selectedBytes,
         })
       : null;
-  const doesntFit = admission?.result === 'DoesntFit';
+  // A FAT32 card can never hold a file over 4 GB: a selection with one is refused here, not after 4 GB were written.
+  const largestSelected = meta ? meta.files.reduce((m, f) => (selected.has(f.index) && f.length > m ? f.length : m), 0) : 0;
+  const cardTooBig = !(debridOn && !sizesKnown) && tooBigForCard(freeSpace, largestSelected);
+  const doesntFit = admission?.result === 'DoesntFit' || cardTooBig;
   useSpaceRecheck((phase === 'preview' || phase === 'adding') && doesntFit, recheckSpace);
 
   // ---------- Preview ----------
@@ -980,6 +983,7 @@ export default function AddTorrentScreen() {
           selectedBytes={selectedBytes}
           totalBytes={meta.totalBytes}
           admission={admission}
+          tooBigForCard={cardTooBig}
           pendingNeed={pendingNeed}
           stagingFactor={stagingFactor}
           free={freeSpace}

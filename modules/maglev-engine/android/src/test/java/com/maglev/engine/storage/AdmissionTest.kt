@@ -129,6 +129,29 @@ class AdmissionTest {
         assertEquals(name, v.getString("expect"), out.result.name)
     }
 
+    @Test fun fat32CardsAreToldFromTheMountTable() {
+        val mounts = """
+            /dev/block/vold/public:7,425 /mnt/media_rw/6BB2-130E vfat rw,dirsync,nosuid 0 0
+            /dev/fuse /storage/6BB2-130E fuse rw,lazytime,nosuid 0 0
+            /dev/block/vold/public:8,1 /mnt/media_rw/1A2B-3C4D exfat rw 0 0
+            /dev/block/vold/public:179,65 /mnt/media_rw/0F0E-1A2B sdfat rw 0 0
+            /dev/block/dm-5 /data ext4 rw 0 0
+        """.trimIndent()
+        // The card is seen through FUSE at /storage/<id>; its own type is on the /mnt/media_rw/<id> line.
+        assertTrue(Admission.cardIsFat("/storage/6BB2-130E/Download/Maglev", mounts))
+        assertTrue(Admission.cardIsFat("/storage/0F0E-1A2B/Download", mounts))
+        assertEquals("exfat", Admission.cardFsType("/storage/1A2B-3C4D/Movies", mounts))
+        assertEquals(false, Admission.cardIsFat("/storage/1A2B-3C4D/Movies", mounts))
+        assertEquals(false, Admission.cardIsFat("/storage/emulated/0/Download", mounts))
+        assertEquals(false, Admission.cardIsFat("/storage/9999-0000/Download", mounts))
+        assertEquals(false, Admission.cardIsFat(null, mounts))
+        // FAT32 holds 4 GiB less one byte; anything on another drive is never refused for it.
+        assertEquals(false, Admission.tooBigForCard(Admission.FAT32_MAX_FILE, true))
+        assertTrue(Admission.tooBigForCard(Admission.FAT32_MAX_FILE + 1, true))
+        assertEquals(false, Admission.tooBigForCard(10 * Admission.FAT32_MAX_FILE, false))
+        assertEquals(false, Admission.tooBigForCard(null, true))
+    }
+
     @Test fun pendingNeedFromNativeList() {
         val gb = 1024L * 1024 * 1024
         val list = mapOf<String, Any?>(

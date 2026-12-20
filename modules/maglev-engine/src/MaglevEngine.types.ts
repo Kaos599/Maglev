@@ -755,6 +755,8 @@ export interface FreeSpace {
   stagingRoot?: string | null;
   /** Staging mode only: the chosen folder as a plain path, where finished files are copied to, or null when it can't be told. */
   targetPath?: string | null;
+  /** True when the folder files end up in (the chosen folder when staged) is on a FAT32 SD card, which can't hold a file over 4 GB. */
+  fatCard?: boolean;
 }
 
 export interface NetworkState {

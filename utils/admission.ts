@@ -198,6 +198,18 @@ export function admissionSpace(
     : { freeBytes: phone, pendingNeed, stagingFactor: 1, onCard: false };
 }
 
+/** The biggest file FAT32 can hold: 4 GiB less one byte. */
+export const FAT32_MAX_FILE = 4294967295;
+
+/**
+ * True when the selection holds a file a FAT32 SD card can never hold (over 4 GiB less one byte) and the files end up on
+ * one (`getFreeSpace`'s `fatCard`: the chosen folder when staged). Refused before it starts, not after 4 GB were
+ * written or copied. `largestFileBytes` is the biggest selected file. Kotlin `Admission.tooBigForCard` matches.
+ */
+export function tooBigForCard(fs: { fatCard?: boolean } | null | undefined, largestFileBytes: number | null | undefined): boolean {
+  return fs?.fatCard === true && typeof largestFileBytes === 'number' && largestFileBytes > FAT32_MAX_FILE;
+}
+
 /** Same set as Kotlin `AutoRetry.RETRY_STATUSES`: an error worth another try. */
 const RETRYABLE_STATUSES = [408, 429, 500, 502, 503, 504];
 
