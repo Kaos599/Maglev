@@ -41,7 +41,7 @@ use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, M
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    resume_fits_space, resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card,
+    resume_fits_space, resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_fat, too_big_for_card,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
@@ -461,6 +461,13 @@ fn refusal_event(r: Refusal) -> Event {
         Refusal::LanAddress => Event::LanAddress,
         Refusal::Redirect => Event::LocalRedirect,
     }
+}
+
+/// Is `folder` on a removable card formatted FAT32 (`rules::card_is_fat`)? Reads the mount table; false when it
+/// can't be read, so a card whose format is unknown is never refused.
+pub fn card_fat(folder: &Path) -> bool {
+    on_removable_card(folder)
+        && std::fs::read_to_string("/proc/self/mounts").map(|m| card_is_fat(folder, &m)).unwrap_or(false)
 }
 
 /// Free bytes for a normal app on the file system holding `path` (the nearest existing parent when the folder is

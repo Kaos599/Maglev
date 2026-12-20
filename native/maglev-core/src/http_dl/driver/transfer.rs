@@ -463,6 +463,11 @@ impl Downloads {
                     });
                     let size = learned.or(total);
                     if let Some(sz) = size {
+                        // A FAT32 card can never hold a file over 4 GB: say so now, not when the write stops there.
+                        if too_big_for_card(sz, tokio::task::block_in_place(|| card_fat(&folder))) {
+                            self.dispatch(&id, Event::FileTooLarge);
+                            return;
+                        }
                         // The size is known now: stop before allocating more than the storage can hold.
                         let free = tokio::task::block_in_place(|| free_space(&folder));
                         if !fits(Some(sz), offset, free) {
@@ -728,6 +733,10 @@ impl Downloads {
             .truncate(false)
             .open(&part)
             .map_err(|e| io_event(&e, 0))?;
+        // A FAT32 card can never hold a file over 4 GB: refused before a byte is written, not when the write stops there.
+        if total.is_some_and(|t| too_big_for_card(t, card_fat(&folder))) {
+            return Err(Event::FileTooLarge);
+        }
         if held == 0 {
             file.set_len(0).map_err(|e| io_event(&e, 0))?;
             if let Some(t) = total {
