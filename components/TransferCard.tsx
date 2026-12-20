@@ -359,6 +359,7 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.pausedBy === y.pausedBy &&
     x.notStarted === y.notStarted &&
     x.copyFailed === y.copyFailed &&
+    x.copyFailedReason === y.copyFailedReason &&
     x.health === y.health &&
     x.resolvingSecs === y.resolvingSecs &&
     x.peersTotal === y.peersTotal &&

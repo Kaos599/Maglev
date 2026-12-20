@@ -21,8 +21,11 @@ object SafCopyTemp {
     const val EFBIG = 27
     const val ENOSPC = 28
 
-    /** A copy the folder's drive can never hold: FAT32 stops at 4 GB. Same words as the engine's FILE_TOO_LARGE. */
-    const val TOO_BIG = "This file is bigger than the card's format allows (4 GB). Use phone storage."
+    /**
+     * A copy the folder's drive can never hold: FAT32 stops at 4 GB. The file stays in app storage, where Maglev opens
+     * and shares it; it is not copied there again.
+     */
+    const val TOO_BIG = "This file is bigger than the card's format allows (4 GB), so it stays in Maglev. Open or share it from Maglev."
 
     /** A copy that ran out of room on the folder's drive. */
     const val NO_SPACE = "Your SD card is full."

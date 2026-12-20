@@ -3,7 +3,7 @@ import type { SortKey, TransferSort } from '../../utils/prefs/transfers';
 import { formatBytes, formatCompactAmount, formatSpeed } from '../../constants/format.ts';
 import { resolvingLine } from '../detail/fileHealthMachine.ts';
 import { displayHold, reasonFor, wifiOverrideAllowed, type BlockContext } from '../../utils/blocks/reasons.ts';
-import { COPY_FAILED_LEAD, downloadProgress } from '../../utils/downloadCopy.ts';
+import { CARD_FULL_LEAD, COPY_FAILED_LEAD, COPY_TOO_BIG_LEAD, downloadProgress } from '../../utils/downloadCopy.ts';
 import { doneLead } from '../../utils/stats/format.ts';
 import { existingFilesCopy, filesMissingCopy, queueCopy, sortByTypeCopy } from '../../constants/copy.ts';
 import { QUIET_MS } from './flowClock.ts';
@@ -228,7 +228,7 @@ type StatusRow = Pick<
   TorrentTelemetry,
   | 'state' | 'pausedBy' | 'error' | 'downloadSpeedBytes' | 'uploadSpeedBytes' | 'downloadedBytes' | 'totalSizeBytes'
   | 'includedBytes' | 'progressPercent' | 'etaSeconds' | 'moveProgress' | 'resolvingSecs' | 'peersTotal'
-> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'copyFailed' | 'peersConnected' | 'readyFiles' | 'allSkipped' | 'missingFiles' | 'notStarted'>> & { lastKnown?: boolean };
+> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'copyFailed' | 'copyFailedReason' | 'peersConnected' | 'readyFiles' | 'allSkipped' | 'missingFiles' | 'notStarted'>> & { lastKnown?: boolean };
 
 /** What the torrent is working toward: the files the user kept, or everything when none were deselected. */
 function targetBytes(t: Pick<TorrentTelemetry, 'includedBytes' | 'totalSizeBytes'>): number {
@@ -370,7 +370,9 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
   }
   // A finished torrent whose move into the chosen folder failed is not saved, whatever state it sits in (seeding, done or paused).
   if (t.copyFailed && (t.state === 'SEEDING' || t.state === 'COMPLETED' || t.state === 'PAUSED') && isFinished(t)) {
-    return line(COPY_FAILED_LEAD, 'danger', null, total, 'size');
+    // The card's own reason when there is one: too big for its format (never tried again), or full.
+    const lead = t.copyFailedReason === 'too_big' ? COPY_TOO_BIG_LEAD : t.copyFailedReason === 'card_full' ? CARD_FULL_LEAD : COPY_FAILED_LEAD;
+    return line(lead, 'danger', null, total, 'size');
   }
   switch (t.state) {
     case 'DOWNLOADING': {

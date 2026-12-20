@@ -76,13 +76,22 @@ export const COPY_FAILED_LEAD = "Couldn't save to your folder";
 export const COPY_FAILED_TEXT = "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.";
 /** The move failed because the SD card is full (Kotlin's `copy_failed_reason: card_full`). It is tried again. */
 const CARD_FULL_TEXT = 'Your SD card is full. Free up space on it and Maglev tries again.';
+/**
+ * The move failed because the file is over 4 GB and the card's format (FAT32) can't hold it (`too_big`). It is never
+ * tried again in that folder; the file stays in app storage, where Open and Share still work. It is never moved on its
+ * own: picking another folder copies it there, and going back to the default folder leaves it where it is.
+ */
+const COPY_TOO_BIG_TEXT = "This file is bigger than the card's format allows (4 GB), so it stays in Maglev. Open or share it from Maglev.";
+/** Short leads for a torrent row whose move failed because of the card. */
+export const COPY_TOO_BIG_LEAD = 'Too big for the SD card';
+export const CARD_FULL_LEAD = 'SD card is full';
 
 /**
- * What a failed move says. The card's own limits get their own words: a file over 4 GB on a FAT32 card (the same line
- * as the engine's FILE_TOO_LARGE; it is not tried again in that folder) and a full card. Anything else: COPY_FAILED_TEXT.
+ * What a failed move says. The card's own limits get their own words: a file over 4 GB on a FAT32 card (not tried
+ * again in that folder; it stays in Maglev) and a full card. Anything else: COPY_FAILED_TEXT.
  */
 export function copyFailedText(d: Pick<DownloadSnapshot, 'copyFailedReason'>): string {
-  if (d.copyFailedReason === 'too_big') return TOO_BIG_TEXT;
+  if (d.copyFailedReason === 'too_big') return COPY_TOO_BIG_TEXT;
   if (d.copyFailedReason === 'card_full') return CARD_FULL_TEXT;
   return COPY_FAILED_TEXT;
 }

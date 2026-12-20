@@ -4383,7 +4383,7 @@ object EngineHost {
             noteCopyFailure(id, tree, error)
             lastCopyError = error
             forceEmit = true
-            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfTorrent(id), id, (detail["snapshot"] as? Map<*, *>)?.get("name") as? String ?: id)
+            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfTorrent(id), id, (detail["snapshot"] as? Map<*, *>)?.get("name") as? String ?: id, copyFailedWhy[id])
         }
         emitStorageStatus()
     }
@@ -4495,7 +4495,7 @@ object EngineHost {
             noteCopyFailure(key, tree, error)
             lastCopyError = error ?: "Copy failed"
             forceEmit = true
-            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfDownload(key.removePrefix(DL_PREFIX)), key.removePrefix(DL_PREFIX), name)
+            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfDownload(key.removePrefix(DL_PREFIX)), key.removePrefix(DL_PREFIX), name, copyFailedWhy[key])
         }
         emitStorageStatus()
     }
@@ -4526,9 +4526,9 @@ object EngineHost {
      * wrong, so it goes (or is never announced) and a notice that says what happened takes its place. Told once per
      * run of failures; the retries stay quiet.
      */
-    private fun announceCopyFailed(c: Context, key: String, id: String, name: String) {
+    private fun announceCopyFailed(c: Context, key: String, id: String, name: String, why: String? = null) {
         dropFinishedNotice(key, id)
-        Notifications.notifyCopyFailed(c, id, name)
+        Notifications.notifyCopyFailed(c, id, name, why, key)
     }
 
     /** Resolves (outputFolder, relPath, sortedInto) for a torrent file, or null. Blocking. */
