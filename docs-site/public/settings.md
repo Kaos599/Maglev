@@ -1,8 +1,8 @@
 # Settings reference
 
-_Index of all 39 Settings screens and 245 options in Maglev for Android._
+_Index of all 39 Settings screens and 246 options in Maglev for Android._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 245 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 246 options across 39 screens.
 
 ## About
 
@@ -207,6 +207,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Clear history when Maglev closes | History | Clears history when Maglev closes and again when it next starts. Default: Off. |
 | Clear history | History | Removes saved history for a range you choose, from the last hour to all time. |
 | Block cookies from other sites | Cookies and site data | Refuses cookies set by sites other than the one in the address bar. Default: On. |
+| Saved sign-ins | Cookies and site data | Edit or remove a username and password saved for a site. Private tabs and pages using plain HTTP cannot save or reuse these sign-ins. |
 | Ask sites not to sell or share my data | Cookies and site data | Sends the Global Privacy Control signal that asks sites not to sell or share your data. Default: On. |
 
 ## Browser · Sites with their own setting

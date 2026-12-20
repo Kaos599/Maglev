@@ -189,6 +189,9 @@ browser-engine-google:
   summary: Searches with Google when you type words instead of an address.
 browser-export-bookmarks:
   summary: Saves your bookmarks as an HTML file that other browsers can import.
+browser-sign-ins:
+  summary: Edit or remove a username and password saved for a site. Private tabs
+    and pages using plain HTTP cannot save or reuse these sign-ins.
 browser-gpc:
   summary: Sends the Global Privacy Control signal that asks sites not to sell or
     share your data.
