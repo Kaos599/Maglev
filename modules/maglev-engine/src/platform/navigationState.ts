@@ -68,6 +68,12 @@ export function back(state: NavigationState): NavigationState | null {
   return { ...state, stack: state.stack.slice(0, -1) };
 }
 
+/** Dismiss every screen above the stack root. */
+export function dismissAll(state: NavigationState): NavigationState | null {
+  if (state.stack.length <= 1) return null;
+  return { ...state, stack: state.stack.slice(0, 1) };
+}
+
 export function dismissTo(
   state: NavigationState,
   rules: NavRules,

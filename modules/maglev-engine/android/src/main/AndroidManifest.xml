@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
+        android:maxSdkVersion="29" />
 
     <queries>
         <!-- openStream resolves a video or audio player for the local stream URL (API 30+ package visibility). -->
@@ -27,6 +27,10 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="http" android:mimeType="audio/*" />
         </intent>
+        <!-- WebViewSupport.openSettings opens the system page of whichever WebView provider is installed (API 30+ package visibility). -->
+        <package android:name="com.android.chrome" />
+        <package android:name="com.google.android.webview" />
+        <package android:name="com.android.webview" />
     </queries>
 
     <application

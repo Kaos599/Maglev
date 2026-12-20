@@ -3,11 +3,11 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { maglevEngine, type SignInStatusWord } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { signInCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
-import { Button, Dialog, Sheet } from '../ui';
+import { Button, ButtonPair, Dialog, Sheet } from '../ui';
 import { SiteStatusLine } from './SiteStatusLine';
 import { openSignInTab, signInStatusLabel } from '../../utils/signIn';
 import { SIGN_IN_SETTINGS_FAILED, isSignInWarning } from '../../utils/signInSettings';
@@ -33,7 +33,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { showNotice } = useMaglevEngine();
+  const { showNotice } = useEngineActions();
   const [step, setStep] = useState<Step>('sheet');
   const [fresh, setFresh] = useState<{ word: SignInStatusWord; canSignIn: boolean; privateActive: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -107,8 +107,25 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
         title={signInCopy.removeTitle(shown)}
         actions={
           <>
-            <Button label={signInCopy.removeKeep} variant="secondary" fullWidth disabled={busy} onPress={() => stop(false)} />
-            <Button label={signInCopy.removeSignOut} variant="danger" fullWidth disabled={busy} onPress={() => stop(true)} />
+            {/* Sign out too is the main action (right); its caption under the pair says what it also does. */}
+            <ButtonPair>
+              <Button
+                label={signInCopy.removeSignOut}
+                accessibilityLabel={signInCopy.removeSignOutLabel}
+                variant="danger"
+                fullWidth
+                disabled={busy}
+                onPress={() => stop(true)}
+              />
+              <Button
+                label={signInCopy.removeKeep}
+                accessibilityLabel={signInCopy.removeKeepLabel}
+                variant="secondary"
+                fullWidth
+                disabled={busy}
+                onPress={() => stop(false)}
+              />
+            </ButtonPair>
             <Text style={s.caption}>{shown === 'youtube.com' ? signInCopy.removeSignOutCaptionGoogle : signInCopy.removeSignOutCaption(shown)}</Text>
             <Button label={signInCopy.cancel} variant="ghost" fullWidth onPress={close} />
           </>
@@ -121,7 +138,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
         title={signInCopy.privateSignInTitle}
         icon="lock"
         actions={
-          <>
+          <ButtonPair>
             <Button
               label={signInCopy.openSettings}
               variant="primary"
@@ -132,7 +149,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
               }}
             />
             <Button label={signInCopy.close} variant="secondary" fullWidth onPress={close} />
-          </>
+          </ButtonPair>
         }
       >
         <Text style={s.caption}>{signInCopy.privateSignInBody}</Text>

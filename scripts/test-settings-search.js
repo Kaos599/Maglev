@@ -479,14 +479,14 @@ async function main() {
   );
   for (const t of [
     "Hide from gallery",
-    "Offer to download copied links",
+    "Ask about copied links",
     "Parts per download",
-    "Video stream chunks at once",
+    "Video stream parts at once",
     "Retry failed downloads",
-    "Keep trying",
-    "Read the licence",
+    "Retry with no limit",
+    "Read the license",
     "Built with",
-    "Open-source licence",
+    "Open-source license",
     "Release notes",
     "Source code on GitHub",
   ]) {
@@ -516,7 +516,7 @@ async function main() {
     ["sign out", "video-sites-sign-in"],
     ["log out", "video-sites-sign-in"],
     ["background", "notifications-progress"],
-    ["stop seeding", "speed-share-for"],
+    ["stop seeding", "speed-stop-when-done"],
     ["stop uploading", "speed-share-for"],
     ["language app", "subtitles-languages"],
     ["sound quality", "video-sites-audio-quality"],
@@ -536,7 +536,9 @@ async function main() {
     ["ask each time", "video-sites-quality"],
     ["always ask", "video-sites-quality"],
     ["preferred quality", "video-sites-quality"],
-    ["vibrate", "notifications-finished"],
+    ["vibrate", "appearance-vibration"],
+    ["vibration", "appearance-vibration"],
+    ["notification vibration", "notifications-finished"],
     ["auto retry", "downloads-retry"],
     ["folder", "storage-folder"],
     ["where do downloads go", "storage-folder"],
@@ -562,12 +564,12 @@ async function main() {
 
   // Moved, renamed and merged rows: the index points at the page that shows them, under the visible label.
   for (const [id, page, title] of [
-    ["video-sites-keep-working", "video-sites", "Keep video sites working"],
+    ["video-sites-keep-working", "video-sites", "Update automatically"],
     ["video-sites-update-mobile", "video-sites", "Update on mobile data"],
-    ["video-sites-helper", "video-sites", "Video site helper"],
+    ["video-sites-helper", "video-sites", "Video reader"],
     ["video-sites-type", "video-sites", "Save as"],
     ["browser-hide-small", "browser-more", "Hide small files in Find videos"],
-    ["browser-https-first", "browser-more", "Try https first"],
+    ["browser-https-first", "browser-more", "Use https when possible"],
     ["browser-keep-private-site-choices", "browser-privacy", "Keep pop-up and ad choices from private tabs"],
   ]) {
     const entry = SETTINGS_INDEX.find((x) => x.id === id);

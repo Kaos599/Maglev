@@ -20,3 +20,4 @@ export { setNavigationBarStyle } from './platform/navbar.ts';
 export { Constants } from './platform/constants.ts';
 export * as Crypto from './platform/crypto.ts';
 export * as SecureStore from './platform/securestore.ts';
+export * from './savedFolders.ts';

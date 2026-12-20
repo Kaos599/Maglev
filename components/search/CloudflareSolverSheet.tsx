@@ -3,10 +3,12 @@ import { Modal, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
-import { clearCookies, getCookies } from 'maglev-engine';
+import { clearCookies, getCookies, useWebViewAvailable } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button } from '../ui';
+import { useReduceMotion } from '../motion/useReduceMotion';
+import { noWebView } from '../../constants/copy';
 import { clearanceValue, hostOf, isCheckPageTitle, solveVerdict } from '../../utils/search/challenge';
 import { setClearance } from '../../utils/search/clearance';
 
@@ -45,6 +47,8 @@ export function CloudflareSolverSheet({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
+  // The native slide is the system's, not ours: with reduce motion on it has to be turned off here.
+  const reduceMotion = useReduceMotion();
   const [timedOut, setTimedOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const ua = useRef<string | null>(null);
@@ -53,6 +57,8 @@ export function CloudflareSolverSheet({
   const before = useRef<string | null>(null);
   const onCheckPage = useRef<boolean | null>(null);
   const [ready, setReady] = useState(false);
+  // No working WebView on this phone: the check can't be shown, so the sheet says why instead of mounting one.
+  const hasWebView = useWebViewAvailable();
 
   const check = useCallback(
     async (url: string) => {
@@ -74,7 +80,8 @@ export function CloudflareSolverSheet({
   );
 
   useEffect(() => {
-    if (!visible) return;
+    // Nothing to load or time without a WebView: the sheet shows its line and Close only.
+    if (!visible || !hasWebView) return;
     done.current = false;
     ua.current = null;
     onCheckPage.current = null;
@@ -102,7 +109,7 @@ export function CloudflareSolverSheet({
       alive = false;
       clearTimeout(t);
     };
-  }, [visible, attempt, solverUrl]);
+  }, [visible, attempt, solverUrl, hasWebView]);
 
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
@@ -121,16 +128,18 @@ export function CloudflareSolverSheet({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={visible} animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={[styles.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, spacing.md) }]} accessibilityViewIsModal>
         <View style={styles.head}>
           <Text style={styles.title} accessibilityRole="header">
             {`Check ${providerName}`}
           </Text>
-          <Text style={styles.caption}>Cloudflare is checking that you're a person. If a box appears, tick it.</Text>
+          {hasWebView ? <Text style={styles.caption}>Cloudflare is checking that you're a person. If a box appears, tick it.</Text> : null}
         </View>
         <View style={styles.web}>
-          {visible && ready ? (
+          {!hasWebView ? (
+            <Text style={styles.noWebView}>{noWebView.solver}</Text>
+          ) : visible && ready ? (
             <WebView
               key={attempt}
               source={{ uri: solverUrl }}
@@ -148,10 +157,10 @@ export function CloudflareSolverSheet({
           ) : null}
         </View>
         <View style={styles.foot}>
-          {timedOut ? <Text style={styles.error}>Didn't finish. Try again or close.</Text> : null}
+          {timedOut && hasWebView ? <Text style={styles.error}>Didn't finish. Try again or close.</Text> : null}
           <View style={styles.actions}>
-            {timedOut ? <Button label="Try again" variant="secondary" onPress={() => setAttempt((n) => n + 1)} /> : null}
-            <Button label="Close" variant={timedOut ? 'ghost' : 'secondary'} onPress={onClose} />
+            {timedOut && hasWebView ? <Button label="Try again" variant="secondary" onPress={() => setAttempt((n) => n + 1)} /> : null}
+            <Button label="Close" variant={!hasWebView ? 'primary' : timedOut ? 'ghost' : 'secondary'} onPress={onClose} />
           </View>
         </View>
       </View>
@@ -167,6 +176,7 @@ const makeStyles = (c: ThemeColors) =>
     caption: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     web: { flex: 1, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.border },
     webview: { flex: 1, backgroundColor: c.bg },
+    noWebView: { ...type.body, fontSize: type.size.md, color: c.textMuted, padding: spacing.lg },
     foot: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.sm },
     error: { ...type.body, fontSize: type.size.md, color: c.danger },
     actions: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'flex-end' },

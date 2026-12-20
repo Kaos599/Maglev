@@ -52,6 +52,7 @@ export const SCREEN_LOADERS: Record<string, ScreenLoader> = {
   "/settings/notifications": () => require('../../../../app/settings/notifications.tsx').default,
   "/settings/opensubtitles": () => require('../../../../app/settings/opensubtitles.tsx').default,
   "/settings/power": () => require('../../../../app/settings/power.tsx').default,
+  "/settings/saved-folders": () => require('../../../../app/settings/saved-folders.tsx').default,
   "/settings/scheduling": () => require('../../../../app/settings/scheduling.tsx').default,
   "/settings/search-providers": () => require('../../../../app/settings/search-providers.tsx').default,
   "/settings/speed": () => require('../../../../app/settings/speed.tsx').default,

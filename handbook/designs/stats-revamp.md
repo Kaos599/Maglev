@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS stats_monthly_part (
 
 Two parts are approximate across months, and the cards must not claim more:
 
-- `host` keeps a month's top 50 by count. "Top stations by Size" over folded months is close but can miss a site that was never in a month's top 50.
+- `host` keeps a month's top 50 by count. "Top sites by Size" over folded months is close but can miss a site that was never in a month's top 50.
 - `albums` counts distinct playlists per month. A playlist spread over two months counts twice.
 
 The `via` row's `bytes` hold all session bytes, while its `secs` hold only the timed rows' seconds. Average speed must divide `viat.bytes` by `via.secs`, never `via.bytes` by `via.secs`. Writing `viat` is what keeps that honest.
@@ -425,7 +425,7 @@ From top to bottom, as in the mockup:
 | Section | Cards |
 |---|---|
 | Overview | Hero (big total, caption, vs line, Pixel city, readout), then 4 tiles: Finished → Saved, Time spent → Speed, Top place → Cargo, Blocked → Blocker |
-| Cargo | Where it came from (Size / Count), Top stations (Count / Size) |
+| Where from | Where it came from (Size / Count), Top sites (Count / Size) |
 | Saved | What you saved (4 tiles), Records, Quality and format |
 | Speed | Speed corner (fastest, average by source), Boost, Busiest day and hour (heatmap), speed histogram |
 | Blocker | Ad blocker |
@@ -500,7 +500,7 @@ Notation:
 | Wagons and legend, Count | Per via: count of rows | same | same |
 | Unknown row | Rows with `via` NULL, as "Unknown (before the update)". Shown on the All tab only; on other tabs those rows are left out of the percentages and the card adds "Some older downloads aren't counted here" | rows | — |
 | "Biggest share" / "Selected" | The top via, or the tapped one | — | — |
-| Top stations | Top 7 `host` by count (or by bytes), excluding NULL. Debrid service names carry the "debrid service" tag, and the first row says "main station" | rows, parts `host` | "No sites yet. Torrents have no site." |
+| Top sites | Top 7 `host` by count (or by bytes), excluding NULL. Debrid service names carry the "debrid service" tag, and the first row says "top" | rows, parts `host` | "No sites yet. Torrents have no site." |
 
 ### Saved
 
@@ -617,30 +617,30 @@ The mockup's "Data: New/Have" column was a review aid. It is not built.
 - Outside that window the card shows the teaser "Your 2027 ticket arrives on 1 December" and "It stays here until 31 January".
 - The share icon in the app bar shows only while the ticket is offered.
 
-**What is on the image** (each line can be turned off; the choices are remembered in kv `maglev.stats.ticket.v1`, all on by default):
+**What is on the image:** a 4:5 card (1080 × 1350), always in the same night colours (`shareCardColors` in `constants/theme.ts`). Each figure can be turned off; the choices are remembered in kv `maglev.stats.ticket.v2`. A figure with no data hides itself.
 
-| Option | Line | Source |
-|---|---|---|
-| Total, downloads, hours and songs | big size (`Σ daily.downloaded` of the year); "N downloads · H h of video · S songs" (a part reading 0 is left out); the stub's "No. N" is the same N downloads (`Σ daily.finished` of the year) and is hidden with this option | year slice |
-| Top 3 sites | "Top stations: a, b, c": the top 3 by count among hosts that are names (not IP addresses), and debrid service names | year slice `host` |
-| Usual hour | "Usually departs: 22:00", plus ", a night train" when the hour is from 21 to 4 | `peakHour` |
-| Longest streak | "Longest run: N days in a row" within that year | `longestStreakIn` |
-| Favourite quality | "Favourite quality: 1080p · MP3" (top video bucket · top audio format) | year slice |
-| Ads blocked | "Ads blocked: N" | year daily |
+| Option | Figure | Source | Default |
+|---|---|---|---|
+| Video and music | hours (minutes under an hour) of videos and songs together | year slice `media` video + audio `secs` | on |
+| Shared back | bytes uploaded | `Σ daily.uploaded` of the year | on |
+| Longest run | days in a row (2 or more) within that year | `longestStreakIn` | on |
+| Top speed | fastest single download | `best.fastest` | on |
+| Biggest file | biggest single download | `best.biggest` | off |
+| Top site | the top host by count that is a name (not an IP address) | year slice `host` | off |
+| Ads blocked | count | `Σ daily.blocked` of the year | off |
 
 Always on the image:
 
-- the band "MAGLEV · 2026";
-- "Admit one · 1 Jan to 5 Dec" (today's date in December, "to 31 Dec" in January);
-- the Maglev mark;
-- the year;
-- the barcode.
+- "My 2026 on Maglev" (drawn in capitals);
+- the year's total (`Σ daily.downloaded`), the unit smaller on the same line;
+- "N downloads." and, with 5 or more finishes, "Usually departs at 23:00."; ", mostly after dark" only when the usual hour is from 21 to 4;
+- the pixel night scene (moon, stars, a two-layer city, the Maglev train pulling three wagons of crates), drawn from a fixed seed so a card always looks the same; it grows into the room left by unticked figures;
+- the footer: the app icon, the MAGLEV wordmark and "downloads almost any link".
 
 **Privacy rules** (must):
 
 - No file names, titles, page addresses, search words, account names, device names or exact times besides the usual hour.
-- Hosts appear only when **Top 3 sites** is on.
-- The barcode is decoration seeded by the year only. It encodes nothing.
+- A host appears only when **Top site** is on.
 - The image is drawn on the phone. Nothing is sent anywhere until the person picks a target in Android's share sheet.
 - The PNG has no metadata. It is written to the app's cache folder as `maglev-<year>-ticket.png` and shared through the existing FileProvider path (`FileActions.shareLocalFile`, `FileActions.kt:107`). It is deleted on the next app start.
 
@@ -664,7 +664,7 @@ export const statsCopy = {
   title: 'Stats',
   ranges: { week: 'Week', month: 'Month', year: 'Year', all: 'All' },
   allTitle: 'All time',
-  sections: { overview: 'Overview', cargo: 'Cargo', saved: 'Saved', speed: 'Speed', blocker: 'Blocker', records: 'Records' },
+  sections: { overview: 'Overview', cargo: 'Where from', saved: 'Saved', speed: 'Speed', blocker: 'Blocker', records: 'Records' },
   sectionBarLabel: 'Stats sections',
   hero: {
     week: 'downloaded this week', weekOpen: 'downloaded this week so far',
@@ -691,8 +691,8 @@ export const statsCopy = {
     ofFinishedBytes: 'of finished bytes',
   },
   sites: {
-    title: 'Top stations', rankLabel: 'Rank sites by', lead: 'Where your cargo was loaded. Torrents have no site and are left out.',
-    debridTag: 'debrid service', mainTag: 'main station',
+    title: 'Top sites', rankLabel: 'Rank sites by', lead: 'The sites your downloads came from. Torrents have no site and are left out.',
+    debridTag: 'debrid service', mainTag: 'top',
   },
   saved: {
     title: 'What you saved',
@@ -757,7 +757,7 @@ export const statsCopy = {
     privacy: 'Counts and site names only. Never titles, file names, page addresses or search words.',
     shareImage: 'Share image', close: 'Close',
     admit: (from: string, to: string) => `Admit one · ${from} to ${to}`,
-    rows: { sites: 'Top stations', hour: 'Usually departs', nightTrain: ', a night train', streak: 'Longest run', streakValue: (n: string) => `${n} days in a row`, quality: 'Favourite quality', ads: 'Ads blocked' },
+    rows: { sites: 'Top sites', hour: 'Usually departs', nightTrain: ', a night train', streak: 'Longest run', streakValue: (n: string) => `${n} days in a row`, quality: 'Favourite quality', ads: 'Ads blocked' },
     stub: { year: 'Year', no: (n: string) => `No. ${n}` },
   },
   board: {

@@ -29,7 +29,7 @@ use serde::Serialize;
 use tokio::runtime::{Handle, Runtime};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::activity::{ActivitySnapshot, ResolveRegistry};
 use crate::config::{blocklist_status, count_plain_rules, BlocklistStatus, NativeConfig};
@@ -40,9 +40,10 @@ use crate::debrid::jobs::{now_ms as debrid_now_ms, DebridJobs, NotCached, Settin
 use crate::debrid::signin::SignIn;
 use crate::http_dl::{AddedDownload, Downloads, ProbeResult};
 use crate::file_health::{
-    bitfield_complete, classify_files, folder_scannable, health_change, lost_while_closed, may_have_had_data,
-    refresh_mtimes, rollup, scan_owns,
-    settle_recheck, snapshot_step, stat_path, FileProbe, FileStamp, FileState, HealthChange, HealthStore, OnDisk,
+    bitfield_complete, classify_files, end_download_waiver, folder_scannable, grow_missing, health_change,
+    lost_while_closed, may_have_had_data, missing_count, refresh_missing, refresh_mtimes, release_for_download, rollup,
+    scan_owns, settle_recheck,
+    start_missing_recheck, snapshot_step, stat_path, FileProbe, FileStamp, FileState, HealthChange, HealthStore, OnDisk,
     SnapshotStep, StartFile,
 };
 use crate::meta::{write_atomic, MetaStore, PendingAdd, TorrentMeta};
@@ -52,7 +53,7 @@ use crate::priority::{
 };
 use crate::scheduler::{
     accumulate_seed_ms, carry_resolving_since, derive_state, finished_is_real, is_health_tag, is_waiting_for_peers,
-    no_peers_due, peer_timeout_ms, pending_view, plan, resolving_secs, stall_step, StallInputs, uploaded_total, Action, RqState, StateInputs, TorrentFacts, TorrentState, HEALTH_FILES_CHANGED, HEALTH_FILES_FOREIGN, HEALTH_FILES_MISMATCH, HEALTH_FILES_MISSING, HEALTH_NO_PEERS,
+    no_peers_due, peer_timeout_ms, pending_view, plan, ratio_or_time_limit_reached, releases_seed_stop, resolving_secs, stall_step, stops_when_done, StallInputs, uploaded_total, Action, RqState, StateInputs, TorrentFacts, TorrentState, HEALTH_FILES_CHANGED, HEALTH_FILES_FOREIGN, HEALTH_FILES_MISMATCH, HEALTH_FILES_MISSING, HEALTH_NO_PEERS,
     HEALTH_STORAGE_FULL, HEALTH_STORAGE_UNAVAILABLE, PAUSED_BY_SEED_LIMIT, PAUSED_BY_USER,
 };
 use crate::readiness::{file_readiness, have_piece, torrent_bytes, FileBytes};
@@ -170,6 +171,17 @@ fn included_bytes(h: &Handle20) -> u64 {
     .unwrap_or(0)
 }
 
+/// True when the torrent has its file list and no real file is included (every file was skipped or removed).
+/// `Some(vec![])` and "only padding files" both count; `None` means every file, so it never does.
+pub(crate) fn nothing_selected(h: &Handle20) -> bool {
+    let Some(only) = h.only_files() else { return false };
+    h.with_metadata(|md| {
+        // Walks the selection, not every file: this runs each second, and one real file is enough.
+        !only.iter().any(|&i| md.file_infos.get(i).is_some_and(|fi| !fi.attrs.padding))
+    })
+    .unwrap_or(false)
+}
+
 /// The largest included, non-padding file's name, last path part only.
 fn main_file(h: &Handle20) -> Option<String> {
     let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
@@ -220,6 +232,11 @@ mod main_file_tests {
 /// `stats` with `finished` cleared when it only means "librqbit could not read the chunk tracker"
 /// (a live torrent with selected total 0 although files are included). See `finished_is_real`.
 fn real_finished(h: &Handle20, stats: &TorrentStats) -> bool {
+    // With every file skipped librqbit has nothing left to fetch and calls that finished. It is not: nothing was
+    // downloaded, so there is no finish to announce, no seeding and no seed limit.
+    if nothing_selected(h) {
+        return false;
+    }
     if stats.finished && stats.total_bytes == 0 {
         return finished_is_real(true, 0, included_bytes(h));
     }
@@ -898,6 +915,12 @@ fn mismatch_of(m: &TorrentMeta) -> Vec<u32> {
     if m.health.as_deref() == Some(HEALTH_FILES_MISMATCH) { m.mismatch.clone() } else { Vec::new() }
 }
 
+/// How many files are gone while `files_missing` holds the torrent; 0 when none are known (the card then says
+/// "Files missing" without a number).
+fn missing_of(m: &TorrentMeta) -> u32 {
+    missing_count(m)
+}
+
 /// A folder answer that would meet a file bigger than the torrent's file of the same name. Refused like an
 /// earlier install's files, so the dialog comes back: adding there would cut that file short.
 fn longer_folder_error() -> EngineError {
@@ -972,6 +995,7 @@ impl MaglevEngine {
             meta.update(id, |m| {
                 m.health = Some(HEALTH_FILES_MISSING.to_string());
                 m.lost_files = files.clone();
+                grow_missing(m, files);
                 if m.paused_by.is_none() {
                     m.paused_by = Some(HEALTH_FILES_MISSING.to_string());
                 }
@@ -1131,6 +1155,11 @@ impl MaglevEngine {
         });
 
         let _ = debrid_host.engine.set(Arc::downgrade(&engine));
+        // A link download's resume admission counts the torrents that will write soon.
+        let weak = Arc::downgrade(&engine);
+        engine.downloads.set_torrent_writers(Box::new(move || {
+            weak.upgrade().map(|e| e.torrent_writer_rows(None)).unwrap_or_default()
+        }));
         engine.start_debrid_loop();
         engine.restore_priorities();
         engine.restore_limits();
@@ -1235,6 +1264,18 @@ impl MaglevEngine {
         self.run(limit, self.downloads.probe_stream(url, options_json))?
     }
 
+    /// The connection test of pull request builds: one request for a found file over each protocol of the downloader
+    /// (`http_dl::driver::conn_test`). Nothing is stored. Kotlin calls it only when the build has debug hooks.
+    pub fn test_connection(
+        &self,
+        url: &str,
+        options_json: &str,
+        timeout_ms: i64,
+    ) -> Result<crate::http_dl::driver::ConnTest, EngineError> {
+        let limit = Duration::from_millis(timeout_ms.clamp(1_000, 90_000) as u64);
+        self.run(limit, self.downloads.test_connection(url, options_json))?
+    }
+
     /// Kotlin joined (or failed to join) the video and audio parts of a stream download. An empty `message` is none.
     pub fn finish_mux(&self, id: &str, ok: bool, message: &str) -> Result<(), EngineError> {
         self.downloads.finish_mux(id, ok, if message.is_empty() { None } else { Some(message) })
@@ -1248,11 +1289,10 @@ impl MaglevEngine {
     pub fn add_download(&self, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
         match self.downloads.add(url, options_json) {
             // The same link pasted again while that download waits for a new link (after a restart the saved link
-            // has no signed query): refresh it instead of adding a second one.
+            // has no signed query): nothing is added, and the caller gives that download the link (`refresh_download_url`).
+            // The refresh reads the network for up to a minute, so it is not done here, inside the caller's add.
             Err(e) if e.code == ErrorCode::Duplicate && e.id.as_deref().is_some_and(|id| self.downloads.is_needs_link(id)) => {
-                let id = e.id.clone().unwrap_or_default();
-                self.run(Duration::from_secs(60), self.downloads.refresh_url(&id, url, options_json))??;
-                Ok(AddedDownload { id })
+                Ok(AddedDownload { id: e.id.clone().unwrap_or_default(), refresh_link: true })
             }
             other => other,
         }
@@ -1267,8 +1307,20 @@ impl MaglevEngine {
         self.downloads.pause(id)
     }
 
-    pub fn resume_download(&self, id: &str) -> Result<(), EngineError> {
+    pub fn resume_download(&self, id: &str) -> Result<control::Admitted, EngineError> {
         self.downloads.resume(id)
+    }
+
+    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging or when the target's
+    /// free space can't be read), so the resume admission reads the same smaller free space as Kotlin's storage guard.
+    pub fn set_target_free(&self, bytes: i64) {
+        self.downloads.set_target_free(bytes);
+    }
+
+    /// `nativeSetRetrying`: the link downloads Kotlin's AutoRetry has a retry scheduled for, so the resume admission
+    /// counts an errored download only while a retry will really start it.
+    pub fn set_retrying(&self, ids: Vec<String>) {
+        self.downloads.set_retrying(ids);
     }
 
     /// The answer for a download that waits on a file already in its folder (Keep file, Download again, Continue, Start over).
@@ -1281,12 +1333,13 @@ impl MaglevEngine {
         self.downloads.resolve_existing(id, action)
     }
 
-    pub fn resume_download_anyway(&self, id: &str) -> Result<(), EngineError> {
+    pub fn resume_download_anyway(&self, id: &str) -> Result<control::Admitted, EngineError> {
         self.downloads.resume_anyway(id)
     }
 
-    pub fn retry_download(&self, id: &str) -> Result<(), EngineError> {
-        self.downloads.retry(id)
+    /// `auto`: Maglev's own scheduled retry, not a tap on Try again.
+    pub fn retry_download(&self, id: &str, auto: bool) -> Result<control::Admitted, EngineError> {
+        if auto { self.downloads.retry_auto(id) } else { self.downloads.retry(id) }
     }
 
     pub fn remove_download(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
@@ -1300,6 +1353,11 @@ impl MaglevEngine {
 
     pub fn refresh_download_url(&self, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
         self.run(Duration::from_secs(60), self.downloads.refresh_url(id, url, options_json))?
+    }
+
+    /// The whole links the phone should keep, for Kotlin's encrypted store (`nativeKeptLinks`).
+    pub fn kept_links(&self, since: i64) -> serde_json::Value {
+        self.downloads.kept_links_since(since)
     }
 
     pub fn set_download_limits(&self, id: &str, json: &str) -> Result<(), EngineError> {

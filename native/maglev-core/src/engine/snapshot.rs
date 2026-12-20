@@ -25,6 +25,9 @@ impl MaglevEngine {
             has_error: error.is_some(),
             resolving: false,
         });
+        // Every file skipped: a plain pause that no Resume button can undo, so never Queued or Seeding.
+        let all_skipped = nothing_selected(h);
+        let state = if error.is_none() && all_skipped { TorrentState::Paused } else { state };
         let (down_bps, up_bps, peers_live, peers_seen, seeds_live, peers_mobile) = match &stats.live {
             Some(l) => (
                 l.download_speed.as_bytes(),
@@ -107,6 +110,7 @@ impl MaglevEngine {
             error,
             down_limit_bps,
             up_limit_bps,
+            stop_when_done: m.stop_when_done,
             move_progress: moving.map(|e| e.progress.fraction()),
             health: m.health.clone(),
             old_folder: old_folder_of(m),
@@ -114,12 +118,14 @@ impl MaglevEngine {
             existing: existing_of(m),
             ready_files: m.ready,
             mismatch_files: mismatch_of(m),
+            missing_files: missing_of(m),
             checking_files: m.gate.clone(),
             taking_over: false,
             take_over_failed: None,
             kept_aside: m.kept_aside.clone(),
             files_were_there: m.files_were_there,
             included_bytes: if exact.is_some() { total_bytes } else { included_bytes(h) },
+            all_skipped,
             main_file: main_file(h),
             resolving_secs: None,
             stalled_secs: m.stalled_since_ms.map(|since| resolving_secs(since, now_ms())),
@@ -129,6 +135,7 @@ impl MaglevEngine {
             session_bytes: m.timing.session_bytes,
             bytes_wifi: m.timing.bytes_wifi,
             bytes_mobile: m.timing.bytes_mobile,
+            boost_mobile_bytes: m.timing.boost_mobile_bytes,
             sorted_into: m.sorted_into.clone(),
             sort_fallback: m.sort_fallback,
             stats: m.stats.clone(),
@@ -144,7 +151,7 @@ impl MaglevEngine {
     }
 
     /// A torrent that is mid-move and has no librqbit handle for a moment (between forget and re-add).
-    fn moving_snapshot(&self, id: &str, m: &TorrentMeta, e: &MoveEntry) -> Snapshot {
+    pub(super) fn moving_snapshot(&self, id: &str, m: &TorrentMeta, e: &MoveEntry) -> Snapshot {
         let (down_limit_bps, up_limit_bps) = self.limit_pair(id);
         Snapshot {
             id: id.to_string(),
@@ -175,6 +182,7 @@ impl MaglevEngine {
             error: None,
             down_limit_bps,
             up_limit_bps,
+            stop_when_done: m.stop_when_done,
             move_progress: Some(e.progress.fraction()),
             health: m.health.clone(),
             old_folder: old_folder_of(m),
@@ -182,12 +190,14 @@ impl MaglevEngine {
             existing: existing_of(m),
             ready_files: m.ready,
             mismatch_files: mismatch_of(m),
+            missing_files: missing_of(m),
             checking_files: m.gate.clone(),
             taking_over: false,
             take_over_failed: None,
             kept_aside: m.kept_aside.clone(),
             files_were_there: m.files_were_there,
             included_bytes: e.total_bytes,
+            all_skipped: false,
             main_file: None,
             resolving_secs: None,
             stalled_secs: None,
@@ -197,6 +207,7 @@ impl MaglevEngine {
             session_bytes: m.timing.session_bytes,
             bytes_wifi: m.timing.bytes_wifi,
             bytes_mobile: m.timing.bytes_mobile,
+            boost_mobile_bytes: m.timing.boost_mobile_bytes,
             sorted_into: m.sorted_into.clone(),
             sort_fallback: m.sort_fallback,
             stats: m.stats.clone(),
@@ -250,6 +261,7 @@ impl MaglevEngine {
             error: p.error.clone(),
             down_limit_bps,
             up_limit_bps,
+            stop_when_done: m.stop_when_done,
             move_progress: None,
             health: m.health.clone(),
             old_folder: old_folder_of(m),
@@ -257,12 +269,14 @@ impl MaglevEngine {
             existing: existing_of(m),
             ready_files: m.ready,
             mismatch_files: mismatch_of(m),
+            missing_files: missing_of(m),
             checking_files: if m.takeover.is_empty() { m.gate.clone() } else { m.takeover.clone() },
             taking_over: !m.takeover.is_empty(),
             take_over_failed: m.takeover_failed.clone().filter(|_| m.takeover.is_empty() && m.health.as_deref() == Some(HEALTH_FILES_FOREIGN)),
             kept_aside: m.kept_aside.clone(),
             files_were_there: m.files_were_there,
             included_bytes: 0,
+            all_skipped: false,
             main_file: None,
             resolving_secs: resolving,
             stalled_secs: None,
@@ -272,6 +286,7 @@ impl MaglevEngine {
             session_bytes: m.timing.session_bytes,
             bytes_wifi: m.timing.bytes_wifi,
             bytes_mobile: m.timing.bytes_mobile,
+            boost_mobile_bytes: m.timing.boost_mobile_bytes,
             sorted_into: m.sorted_into.clone(),
             sort_fallback: m.sort_fallback,
             stats: m.stats.clone(),
@@ -321,11 +336,16 @@ impl MaglevEngine {
                 out.push(self.moving_snapshot(&id, m, &e));
             }
         }
+        // Let go of the torrent metadata before reading the link downloads: their list lock is held while a pause
+        // writes a resume file or a finish renames the file, and waiting for it here would hold up the governance
+        // pass and every other call that needs `meta`.
+        drop(meta);
         out.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
+        let downloads = self.downloads.snapshots();
         Ok(serde_json::json!({
             "torrents": out,
             "streaming": stream_active(),
-            "downloads": self.downloads.snapshots(),
+            "downloads": downloads,
             "debrid_jobs": debrid_jobs,
             "debrid_accounts": debrid_accounts,
         }))
@@ -371,7 +391,7 @@ impl MaglevEngine {
             .unwrap_or_else(|| default_meta(&h, now_secs()));
         let snapshot = self.snapshot(&id, &h, &m, &stats);
 
-        let only = h.only_files();
+        let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
         let first: Vec<u32> = self
             .priorities
             .lock()

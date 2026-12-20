@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type, touch } from '../../constants/theme';
+import { haptic } from '../../constants/haptics';
 import type { TokenKey } from '../../utils/assistant/glossary';
 import type { AssistantChat, ChatGate, ChatItem, ScreenTarget } from '../../utils/assistant/runtime';
 import { modelChipText, shouldAutoOpenCapabilities, tokensLine, workingLabel } from '../../utils/assistant/chatView';
-import { Button, EmptyBlock, Screen, Sheet } from '../ui';
+import { Button, ButtonPair, PressableScale, EDGES_NO_BOTTOM, EmptyBlock, Screen, Sheet } from '../ui';
 import { assistantPrefs, useAssistantPrefs } from '../../utils/prefs/assistantApp';
 import { PixelIcon } from '../PixelIcon';
 import { CapabilitiesSheet } from './CapabilitiesSheet';
@@ -131,23 +132,27 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
 
   const clearAction = (
     <View style={styles.actions}>
-      <Pressable
+      <PressableScale
         onPress={() => setCapsOpen(true)}
+        feedback="sink"
         style={styles.iconBtn}
         accessibilityRole="button"
         accessibilityLabel="What the Assistant can do"
       >
         <PixelIcon name="about" size={20} color={colors.textMuted} />
-      </Pressable>
+      </PressableScale>
       {items.length > 0 ? (
-        <Pressable
-          onPress={() => setConfirmClear(true)}
+        <PressableScale
+          onPress={() => {
+            haptic('warn');
+            setConfirmClear(true);
+          }}
           style={styles.clear}
           accessibilityRole="button"
           accessibilityLabel="Clear chat"
         >
           <Text style={styles.clearText}>Clear</Text>
-        </Pressable>
+        </PressableScale>
       ) : null}
     </View>
   );
@@ -195,7 +200,7 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
   }
 
   return (
-    <Screen title="ASSISTANT" actions={clearAction}>
+    <Screen title="ASSISTANT" edges={EDGES_NO_BOTTOM} actions={clearAction}>
       <View ref={kb.ref} style={[styles.fill, { paddingBottom: kb.inset }]} collapsable={false}>
         {body}
         {ready ? (
@@ -216,16 +221,18 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
       </View>
       <Sheet visible={confirmClear} onClose={() => setConfirmClear(false)} title="Clear this chat?" subtitle="Messages and cards go. Downloads stay.">
         <View style={styles.sheetActions}>
-          <Button
-            label="Clear"
-            variant="danger"
-            fullWidth
-            onPress={() => {
-              setConfirmClear(false);
-              chat.clear();
-            }}
-          />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
+          <ButtonPair>
+            <Button
+              label="Clear"
+              variant="danger"
+              fullWidth
+              onPress={() => {
+                setConfirmClear(false);
+                chat.clear();
+              }}
+            />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
+          </ButtonPair>
         </View>
       </Sheet>
       <CapabilitiesSheet visible={capsOpen} onClose={closeCaps} modelName={chat.modelName} providerName={chat.providerName} />
@@ -250,6 +257,7 @@ const makeStyles = (c: ThemeColors) =>
     iconBtn: { minWidth: touch.min, minHeight: touch.min, alignItems: 'center', justifyContent: 'center' },
     clear: { minWidth: 56, minHeight: touch.min, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
     clearText: { ...type.bodyStrong, fontSize: type.size.base, color: c.textMuted },
-    gate: { gap: spacing.md, padding: spacing.lg, borderTopWidth: 1, borderTopColor: c.border, alignItems: 'flex-start' },
-    gateText: { ...type.body, fontSize: type.size.base, lineHeight: 20, color: c.text },
+    // The gate line and Open settings share one row.
+    gate: { flexDirection: 'row', gap: spacing.md, padding: spacing.lg, borderTopWidth: 1, borderTopColor: c.border, alignItems: 'center' },
+    gateText: { ...type.body, flex: 1, fontSize: type.size.base, lineHeight: 20, color: c.text },
   });

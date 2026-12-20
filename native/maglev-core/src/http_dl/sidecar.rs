@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::meta::write_atomic;
+use crate::meta::{stage_atomic, staged_for, sweep_old_files, write_atomic, Staged};
 
 pub const SIDECAR_SUFFIX: &str = ".maglev-dl.json";
 pub const PART_SUFFIX: &str = ".part";
@@ -62,13 +62,15 @@ pub struct Sidecar {
     pub origin: Option<String>,
 }
 
-/// `scheme://host[:port]/path`: no user name, password, query or fragment. A string that is not a URL is cut at the
-/// first `?` or `#`.
+/// `scheme://host[:port]/path`: no user name, password, query or fragment, except the file id of a share link
+/// (`share_link::file_id_query`). A string that is not a URL is cut at the first `?` or `#`.
 pub fn safe_url(url: &str) -> String {
     match reqwest::Url::parse(url) {
         Ok(u) if u.host_str().is_some() => {
             let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
-            format!("{}://{}{}{}", u.scheme(), u.host_str().unwrap_or(""), port, u.path())
+            // A share link that names its file in the query keeps that part, so two files stay two downloads.
+            let id = super::share_link::file_id_query(url).map(|q| format!("?{q}")).unwrap_or_default();
+            format!("{}://{}{}{}{}", u.scheme(), u.host_str().unwrap_or(""), port, u.path(), id)
         }
         _ => url.split(['?', '#']).next().unwrap_or("").to_string(),
     }
@@ -149,6 +151,12 @@ impl Sidecar {
         write_atomic(path, &bytes)
     }
 
+    /// `save` up to the rename: written and flushed under a temp name, put in place by `Staged::commit`.
+    pub fn stage(&self, path: &Path) -> std::io::Result<Staged> {
+        let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
+        stage_atomic(path, &bytes)
+    }
+
     /// `None` when the file is missing, unreadable, from another version or not a valid record.
     pub fn load(path: &Path) -> Option<Sidecar> {
         let bytes = std::fs::read(path).ok()?;
@@ -222,6 +230,15 @@ pub fn final_path(folder: &Path, name: &str) -> PathBuf {
     folder.join(name)
 }
 
+/// A sidecar write staged in the download's own folder and never renamed: Android closed Maglev between the flush and
+/// the rename. Deletes `<name>.maglev-dl.json.<process>.<count>.tmp` files in `folder` (not below it) once they are
+/// older than `min_age`, and nothing else: the folder is the user's. Returns how many went.
+pub fn sweep_stale_sidecar_tmp(folder: &Path, min_age: std::time::Duration) -> usize {
+    sweep_old_files(folder, min_age, |name| {
+        staged_for(name).and_then(|f| f.strip_suffix(SIDECAR_SUFFIX)).is_some_and(|n| !n.is_empty())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,6 +248,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn only_stale_staged_sidecars_are_swept_from_a_download_folder() {
+        let d = temp_dir("sweep");
+        let names = [
+            "a.bin.maglev-dl.json.812.3.tmp",
+            "a.bin.maglev-dl.json",
+            "a.bin.part",
+            "a.bin.maglev-dl.json.tmp",
+            "a.bin.maglev-dl.json.x.3.tmp",
+            ".maglev-dl.json.812.3.tmp",
+            "film.mp4.812.3.tmp",
+            "maglev_meta.json.812.3.tmp",
+        ];
+        for n in names {
+            std::fs::write(d.join(n), b"x").unwrap();
+        }
+        // A young one may be a write still running.
+        assert_eq!(sweep_stale_sidecar_tmp(&d, std::time::Duration::from_secs(300)), 0);
+        assert_eq!(sweep_stale_sidecar_tmp(&d, std::time::Duration::ZERO), 1);
+        assert!(!d.join(names[0]).exists());
+        for n in &names[1..] {
+            assert!(d.join(n).exists(), "{n} is not a staged sidecar");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -320,6 +363,24 @@ mod tests {
             assert!(!json.contains(bad), "{bad}");
         }
         assert_eq!(safe_url("u?x=1"), "u");
+    }
+
+    #[test]
+    fn a_share_link_keeps_the_id_that_names_its_file() {
+        let (a, b) = ("1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ", "1h6wQX7ATSJDOSWFEjHPmv_nukJzZD_zZ30Jvy6XNiTE");
+        let open = |id: &str| safe_url(&format!("https://drive.google.com/open?id={id}&usp=sharing"));
+        assert_eq!(open(a), format!("https://drive.google.com/open?id={a}"));
+        assert_ne!(open(a), open(b));
+        // An id already in the path is not repeated.
+        assert_eq!(
+            safe_url(&format!("https://drive.google.com/file/d/{a}/view?usp=sharing")),
+            format!("https://drive.google.com/file/d/{a}/view")
+        );
+        assert_eq!(safe_url("https://mediafire.com/?k4makp2pk726bmb"), "https://mediafire.com/?k4makp2pk726bmb");
+        // OneDrive keeps the file's resid and never the signed authkey.
+        let od = safe_url("https://onedrive.live.com/download?resid=5BCA119EAD23B144!1138&authkey=!AB");
+        assert_eq!(od, "https://onedrive.live.com/download?resid=5BCA119EAD23B144%211138");
+        assert_ne!(od, safe_url("https://onedrive.live.com/download?resid=5BCA119EAD23B144!1139&authkey=!AB"));
     }
 
     #[test]

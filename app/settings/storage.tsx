@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import {
   DEFAULT_SORT_FOLDERS,
   maglevEngine,
@@ -8,24 +8,27 @@ import {
   type StorageStatus,
 } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
-import { useMaglevEngine as useEngine } from '../../context/EngineContext';
+import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { Banner, Button, ListRow, Toggle } from '../../components/ui';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Caption, Card, Section, SettingsPage, friendlyPath } from '../../components/settings/SettingsParts';
 import { RenameTypeFolderSheet } from '../../components/settings/RenameTypeFolderSheet';
-import { banners, notices, sortByTypeCopy } from '../../constants/copy';
+import { banners, notices, savedFoldersCopy, sortByTypeCopy } from '../../constants/copy';
+import { haptic } from '../../constants/haptics';
 
 const hideCopy = {
   title: 'Hide from gallery',
-  subtitle: "Photos and video apps won't list Maglev's downloads. Your files stay in the folder.",
-  caption: 'Turning this off shows only new files. Files already hidden show up the next time they are scanned.',
+  subtitle: "Gallery apps won't list Maglev's downloads.",
+  caption: 'Turn it off and new files show in gallery apps at once. Older ones can take a while to appear.',
 } as const;
 
 export default function StorageSettings() {
   const { settings, updateSettings } = useSettings();
-  const { storageStatus: contextStorageStatus, defaultStoragePath } = useEngine();
+  const router = useRouter();
+  const { storageStatus: contextStorageStatus, defaultStoragePath } = useEngineState();
+  const { showNotice } = useEngineActions();
   const [liveStorageStatus, setLiveStorageStatus] = useState<StorageStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ kind: 'pick' | 'reset'; message: string } | null>(null);
   const [editingCategory, setEditingCategory] = useState<SortCategoryId | null>(null);
   const folder = settings.downloadFolder;
   const sortByType = settings.storage.sortByType;
@@ -35,6 +38,12 @@ export default function StorageSettings() {
   const refreshStorageStatus = () => {
     maglevEngine.getStorageStatus().then(setLiveStorageStatus).catch(() => {});
   };
+
+  // The engine pushes a status whenever the folder's state changes (access lost, a copy failing). Following it keeps the
+  // banner true while this screen stays open, instead of showing the snapshot taken when it opened.
+  useEffect(() => {
+    if (contextStorageStatus) setLiveStorageStatus(contextStorageStatus);
+  }, [contextStorageStatus]);
 
   useEffect(() => {
     refreshStorageStatus();
@@ -46,8 +55,11 @@ export default function StorageSettings() {
       const res = await maglevEngine.pickDownloadFolder();
       if ('cancelled' in res) return;
       updateSettings({ downloadFolder: { uri: res.uri, displayName: res.displayName, mode: res.mode } });
+      haptic('done');
+      showNotice({ message: notices.storage.folderUpdated }, 2500);
     } catch {
-      setError(notices.inline.folderPickerFailed);
+      haptic('fail');
+      setError({ kind: 'pick', message: notices.inline.folderPickerFailed });
     }
   };
 
@@ -57,8 +69,11 @@ export default function StorageSettings() {
     try {
       await maglevEngine.useDefaultDownloadFolder();
       updateSettings({ downloadFolder: null });
+      haptic('done');
+      showNotice({ message: notices.storage.defaultFolderRestored }, 2500);
     } catch {
-      setError(notices.inline.folderPickerFailed);
+      haptic('fail');
+      setError({ kind: 'reset', message: notices.inline.defaultFolderFailed });
     }
   };
 
@@ -95,9 +110,9 @@ export default function StorageSettings() {
     <SettingsPage title="Storage">
       <Stack.Screen options={{ headerShown: false }} />
       {storageStatus?.safLost ? (
-        <Banner tone="danger" title={banners.storage.folderAccessLost.title} body={banners.storage.folderAccessLost.body} actionLabel="Pick again" onAction={change} />
+        <Banner tone="danger" title={banners.storage.folderAccessLost.title} body={banners.storage.folderAccessLost.body} actionLabel="Pick again" onAction={change} actionBeside />
       ) : storageStatus?.fallback ? (
-        <Banner tone="warning" title={banners.storage.appStorageFallback.title} body={banners.storage.appStorageFallback.body} actionLabel="Choose folder" onAction={change} />
+        <Banner tone="info" title={banners.storage.appStorageFallback.title} body={banners.storage.appStorageFallback.body} actionLabel="Choose folder" onAction={change} actionBeside />
       ) : unwritableFolder ? (
         <Banner
           tone="warning"
@@ -105,20 +120,29 @@ export default function StorageSettings() {
           body={sortByTypeCopy.unwritableBanner.body(rootLeaf)}
           actionLabel={sortByTypeCopy.unwritableBanner.action}
           onAction={() => setEditingCategory(unwritableFolder.id)}
+          actionBeside
         />
       ) : null}
-      {error ? <Banner tone="danger" title={error} actionLabel="Retry" onAction={change} /> : null}
+      {error ? (
+        <Banner
+          tone="danger"
+          title={error.message}
+          actionLabel="Retry"
+          onAction={error.kind === 'reset' ? useDefault : change}
+        />
+      ) : null}
       <Card>
         <ListRow
           icon="folder"
           title="Download folder"
           subtitle={rootDisplay}
+          onPress={change}
         />
       </Card>
       <Caption>{caption}</Caption>
-      <Button label="Change folder" onPress={change} variant="secondary" />
+      <Button label="Change folder" onPress={change} variant="primary" fullWidth />
       {folder ? (
-        <Button label="Use default folder" onPress={useDefault} variant="ghost" />
+        <Button label="Use default folder" onPress={useDefault} variant="ghost" fullWidth />
       ) : null}
       <Card>
         <ListRow
@@ -157,6 +181,15 @@ export default function StorageSettings() {
           </Card>
         </Section>
       </FocusAnchor>
+      <Card>
+        <ListRow
+          icon="folder"
+          title={savedFoldersCopy.title}
+          subtitle={savedFoldersCopy.subtitle}
+          value={String(settings.storage.savedFolders.length)}
+          onPress={() => router.push('/settings/saved-folders' as never)}
+        />
+      </Card>
       <Card>
         <ListRow
           title={hideCopy.title}

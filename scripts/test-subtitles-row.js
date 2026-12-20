@@ -37,7 +37,7 @@ function check(name, cond) {
   m = row({ phase: 'searching' });
   check('searching: "Getting subtitles…" + Pick now, Cancel beside it', m.line === 'Getting subtitles…' && btn(m) === 'Pick now/pick' && cancelExtra(m));
   m = row({ phase: 'saved', language: 'en' });
-  check('saved: "English · fits this release" + Change, saved badge', m.line === 'English · fits this release' && btn(m) === 'Change/find' && m.glyph === 'saved' && m.start === 'results');
+  check('saved: "English · saved" + Change, saved badge', m.line === 'English · saved' && btn(m) === 'Change/find' && m.glyph === 'saved' && m.start === 'results');
   m = row({ phase: 'needs-pick' });
   check('needs-pick: "Close match found" + Pick one, on results, ? badge', m.line === 'Close match found' && btn(m) === 'Pick one/pick' && m.start === 'results' && m.glyph === 'needs-look');
   m = row({ phase: 'needs-pick', otherLang: 'fr' });
@@ -55,7 +55,7 @@ function check(name, cond) {
 
   console.log('[no request: the stored state stands in]');
   m = row({ stored: { state: 'saved', lang: 'es' } });
-  check('stored saved reads as saved, in Spanish', m.line === 'Spanish · fits this release' && btn(m) === 'Change/find');
+  check('stored saved reads as saved, in Spanish', m.line === 'Spanish · saved' && btn(m) === 'Change/find');
   m = row({ stored: { state: 'needs-look', lang: 'en' } });
   check('stored needs-look reads as needs-pick', btn(m) === 'Pick one/pick');
   m = row({ stored: { state: 'getting', lang: 'en' } });
@@ -110,7 +110,7 @@ function check(name, cond) {
   console.log('[wiring]');
   const row_ = read('components/subtitles/SubtitlesRow.tsx');
   check('row reads useRequestPhases, skipSubtitles for Cancel, and the stored state', /useRequestPhases\(/.test(row_) && /skipSubtitles\(requestKey\)/.test(row_) && /stateFor\(/.test(row_));
-  check('row: 1 px border, 44 dp button, whole row pressable, shared state badge', /borderWidth: 1/.test(row_) && /minWidth: (?:44|touch\.min), minHeight: (?:44|touch\.min)/.test(row_) && /<PressableScale onPress=\{act\}/.test(row_) && /SubtitleBadge/.test(row_));
+  check('row: plain, no box (the card styles carry no border or background), 44 dp button, whole row pressable, shared state badge', !/(?:card|cardColumn|cardRow): \{[^}]*(?:borderWidth|backgroundColor|borderColor)/.test(row_) && /minWidth: (?:44|touch\.min), minHeight: (?:44|touch\.min)/.test(row_) && /<PressableScale onPress=\{act\}/.test(row_) && /SubtitleBadge/.test(row_));
   check('row: theme roles only, no hex, no warning colour', !/#[0-9A-Fa-f]{3,6}\b/.test(row_) && !/colors\.warning/.test(row_));
   check('card icon exports the badge the row reuses', /export function SubtitleBadge/.test(read('components/subtitles/SubtitleCardIcon.tsx')));
   const tp = read('app/torrent/[id].tsx');

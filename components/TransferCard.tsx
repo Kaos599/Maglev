@@ -10,14 +10,14 @@ import { formatEta } from "../utils/rates";
 import { PixelIcon } from "./PixelIcon";
 import { IconButton, PressableScale, ProgressBar, ProgressTone } from "./ui";
 import { useMotion } from "./ui/useMotion";
-import { torrentBoosting, torrentCardAction, torrentProgressPercent, torrentStatus, type TorrentCardAction } from "./transfers/model";
+import { hasMissingFiles, torrentBoosting, torrentCardAction, torrentProgressPercent, torrentStatus, type TorrentCardAction } from "./transfers/model";
 import { useBlockContext } from "../utils/blocks/useActiveBlocks";
 import { cardCanPlay } from "./detail/play";
 import { playCopy } from "../constants/copy";
 import { maglevEngine } from "maglev-engine";
 import { useRouter } from "expo-router";
 import { SwipeRow } from "./transfers/SwipeRow";
-import { swipePlan } from "./transfers/swipe";
+import { swipePlan, SELECT_HOLD_MS } from "./transfers/swipe";
 import { SubtitleCardIcon } from "./subtitles/SubtitleCardIcon";
 import { sameCardIcon, type CardIconModel } from "./subtitles/flow";
 import { torrentCardGlyph } from "../utils/cardIcon";
@@ -35,15 +35,23 @@ export const CARD_HEIGHT = 104;
 export const CARD_GAP = 8;
 /** One line of a card's name (the name style's lineHeight). */
 export const NAME_LINE = 18;
+/** Gap between the subtitle icon and the action button in the right-hand column, and the room above and below them. */
+const COLUMN_GAP = spacing.xs;
+/**
+ * Smallest card that holds the subtitle icon above the action button, each a full 44 dp target: the border (2),
+ * 4 above, 44, 4 between, 44 and 4 below. The default 104 dp card already holds that.
+ */
+export const STACKED_ACTIONS_MIN = 2 + COLUMN_GAP + touch.min + COLUMN_GAP + touch.min + COLUMN_GAP;
 
 /**
  * Minimum heights for the name row and the card at a "Transfer name lines" value. A short name keeps the
  * space of the chosen line count, so cards stay one height, and at 1 line nothing is reserved for a second.
  * Full name (0) reserves one line and lets each card grow to its whole name.
  */
-export function cardMinHeights(nameLines: NameLines): { card: number; name: number } {
+export function cardMinHeights(nameLines: NameLines, stackedActions = false): { card: number; name: number } {
   const lines = nameLines === 0 ? 1 : nameLines;
-  return { card: CARD_HEIGHT + (lines - 2) * NAME_LINE, name: lines * NAME_LINE };
+  const card = CARD_HEIGHT + (lines - 2) * NAME_LINE;
+  return { card: stackedActions ? Math.max(card, STACKED_ACTIONS_MIN) : card, name: lines * NAME_LINE };
 }
 
 export interface TransferCardProps {
@@ -77,6 +85,9 @@ export interface TransferCardProps {
 }
 
 function toneFor(t: TransferTelemetry): ProgressTone {
+  // Files deleted outside Maglev: the bar still counts the bytes checked before the delete, so it never shows the
+  // finished colour while it waits for the fix.
+  if (hasMissingFiles(t)) return "paused";
   switch (t.state) {
     case "SEEDING":
     case "COMPLETED":
@@ -122,11 +133,11 @@ function TransferCardImpl({
   const etaLabel = formatEta(t.state === "DOWNLOADING" ? t.etaSeconds : -1, prevEta);
   etaRef.current = etaLabel === "—" ? null : { id: t.id, label: etaLabel };
   const blockCtx = useBlockContext();
-  // A resume you just tapped offers Pause at once, so a quick second tap undoes it (a tapped pause
-  // already shows the row as paused, with Resume).
-  const action = t.pendingAction === "resume" ? PAUSE_ACTION : torrentCardAction(t, blockCtx);
   // Play sits left of the state button; the card has no file list, so it needs a media file name (cardCanPlay).
   const showPlay = !!onPlay && !selectionMode && cardCanPlay(t);
+  // A resume you just tapped offers Pause at once, so a quick second tap undoes it (a tapped pause
+  // already shows the row as paused, with Resume).
+  const action = t.pendingAction === "resume" ? PAUSE_ACTION : torrentCardAction(t, blockCtx, showPlay);
   const statusOpts = useStatusOpts(t.id, t.state === "DOWNLOADING" && !t.lastKnown ? t.downloadSpeedBytes : 0, {
     hasRail: selectionMode || showFileIcon,
     hasPlay: showPlay,
@@ -167,7 +178,8 @@ function TransferCardImpl({
   const canAct = !!action && !selectionMode && !buttonBusy;
   const playRight = spacing.sm + (action ? touch.min : 0);
   const a11yActions = [
-    { name: "activate", label: selectionMode ? (selected ? "Deselect" : "Select") : "Open" },
+    // "Open" belongs to the file when the card has that button, so the two actions never read the same.
+    { name: "activate", label: selectionMode ? (selected ? "Deselect" : "Select") : action?.kind === "open" ? "Details" : "Open" },
     ...(canAct && action ? [{ name: action.kind, label: action.label }] : []),
     // Remove from the list (files kept, Undo) is always offered to screen readers, whatever the swipe setting says.
     ...(onRemove && !selectionMode && !actionBusy && !moving ? [{ name: "remove", label: "Remove" }] : []),
@@ -175,7 +187,15 @@ function TransferCardImpl({
   const swipe = swipePlan({ action, busy: actionBusy, moving, selectionMode, enabled: swipeEnabled });
   const onSwipeRight = useCallback((kind: "pause" | "resume") => (kind === "pause" ? onPause(t.id) : onResume(t.id)), [onPause, onResume, t.id]);
   const onSwipeLeft = useCallback(() => onRemove?.(t.id), [onRemove, t.id]);
-  const heights = useMemo(() => cardMinHeights(nameLines), [nameLines]);
+  // The subtitle icon and the action button share one column, each with its own 44 dp touch area. A card with
+  // only one of them keeps that one centred (the action) or at the top (the icon).
+  const hasSub = !!subtitle && !!onSubtitles && !selectionMode;
+  const hasAct = (!!action || finishing) && !selectionMode;
+  // Play counts as the lower item too: without an action it takes the action's place, right under the icon.
+  const stacked = hasSub && (hasAct || showPlay);
+  // The height follows the icon alone, so a card does not jump when its button goes or a selection starts.
+  const tall = !!subtitle && !!onSubtitles;
+  const heights = useMemo(() => cardMinHeights(nameLines, tall), [nameLines, tall]);
   const a11yLabel = `${t.name}, ${status.text}, ${pct.toFixed(0)} percent${selectionMode && selected ? ", selected" : ""}`;
 
   const card = (
@@ -183,6 +203,7 @@ function TransferCardImpl({
       <PressableScale
         onPress={() => onPress(t.id)}
         onLongPress={() => onLongPress(t.id)}
+        delayLongPress={SELECT_HOLD_MS}
         scaleTo={0.99}
         accessibilityRole="button"
         accessibilityLabel={a11yLabel}
@@ -251,18 +272,18 @@ function TransferCardImpl({
         <StatusLine status={status} />
         </View>
       </PressableScale>
-      {subtitle && onSubtitles && !selectionMode ? (
-        <View style={styles.subtitleAnchor}>
-          <SubtitleCardIcon model={subtitle} onPress={() => onSubtitles(t.id)} />
-        </View>
-      ) : null}
       {showPlay ? (
-        <View style={[styles.actionAnchor, { right: playRight }]}>
+        // Level with the action button: when the subtitle icon sits above that button, an empty cell of its size above Play keeps them level.
+        <View pointerEvents="box-none" style={[styles.actionColumn, { right: playRight }]}>
+          {stacked ? <View pointerEvents="none" style={styles.actionSlot} /> : null}
           <IconButton icon="file-video" disabled={actionBusy} accessibilityLabel={playCopy.a11y(t.name)} onPress={() => onPlay?.(t.id)} />
         </View>
       ) : null}
-      {(action || finishing) && !selectionMode ? (
-        <View style={styles.actionAnchor}>
+      {hasSub || hasAct ? (
+        <View pointerEvents="box-none" style={[styles.actionColumn, hasSub && !stacked && styles.columnTop]}>
+          {hasSub && subtitle && onSubtitles ? <SubtitleCardIcon model={subtitle} onPress={() => onSubtitles(t.id)} /> : null}
+          {hasAct ? (
+        <View style={styles.actionSlot}>
           {action ? (
             <IconButton
               icon={action.icon}
@@ -293,6 +314,11 @@ function TransferCardImpl({
             />
           ) : null}
           {finishing ? <FinishFlip key={t.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
+        </View>
+          ) : stacked ? (
+            // Play is drawn in its own column, so this holds its place under the icon.
+            <View pointerEvents="none" style={styles.actionSlot} />
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -331,6 +357,8 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.mainFile === y.mainFile &&
     x.state === y.state &&
     x.pausedBy === y.pausedBy &&
+    x.notStarted === y.notStarted &&
+    x.copyFailed === y.copyFailed &&
     x.health === y.health &&
     x.resolvingSecs === y.resolvingSecs &&
     x.peersTotal === y.peersTotal &&
@@ -357,6 +385,8 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.activeSecs === y.activeSecs &&
     x.readyFiles?.ready === y.readyFiles?.ready &&
     x.takingOver === y.takingOver &&
+    x.allSkipped === y.allSkipped &&
+    x.missingFiles === y.missingFiles &&
     x.finishedAt === y.finishedAt
   );
 }
@@ -385,16 +415,19 @@ const makeStyles = (c: ThemeColors) =>
     },
     rail: { width: 24, alignSelf: "stretch", alignItems: "center", justifyContent: "center" },
     body: { flex: 1, gap: spacing.sm, justifyContent: "space-between" },
-    actionAnchor: {
+    // The right-hand column: its items are centred on the card, so a lone action sits where it always did and a
+    // subtitle icon above it moves both together. The column lets touches through where it holds nothing.
+    actionColumn: {
       position: "absolute",
       right: spacing.sm,
-      top: "50%",
-      marginTop: -22,
+      top: 0,
+      bottom: 0,
       width: touch.min,
-      height: touch.min,
+      justifyContent: "center",
+      gap: COLUMN_GAP,
     },
-    // Over the top of the action column (44 wide, right spacing.sm), above the button's own area.
-    subtitleAnchor: { position: "absolute", right: spacing.sm + 8, top: 4, width: 28, height: 28 },
+    columnTop: { justifyContent: "flex-start" },
+    actionSlot: { width: touch.min, height: touch.min },
     cardSelected: {
       borderColor: c.accent,
       backgroundColor: alpha(c.accent, 0.08),

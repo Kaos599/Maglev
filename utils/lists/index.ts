@@ -12,8 +12,9 @@ import { PROVIDERS } from '../search/aggregate.ts';
 import { SUBTITLE_PROVIDERS } from '../subtitles/providers/index.ts';
 import { getListPrefs, updateListPrefs } from '../prefs/lists.ts';
 import { autoCheckDue, busy, initialState, reduce, type ListsEvent, type ListsNet, type ListsState } from './machine.ts';
-import { countChangedSources, runListCheck, adResultOf, type AdUpdateOutcome, type ListDeps, type TextFetch } from './check.ts';
+import { countChangedSources, runListCheck, adResultOf, type AdUpdateOutcome, type ListCheckPart, type ListDeps, type TextFetch } from './check.ts';
 import { setAppliedFile } from './store.ts';
+import { guardedFetch } from '../guardedFetch.ts';
 import { configureListWork } from './native.ts';
 import { startFilters, updateFiltersNow } from '../filters/index.ts';
 import type { SourcesFile } from './schema.ts';
@@ -76,10 +77,14 @@ function applyVerified(file: SourcesFile): number {
 }
 
 /** The filter lists' Update now, in the shape the lists check reports. */
-async function updateFilterLists(): Promise<AdUpdateOutcome> {
+async function updateFilterLists(manual: boolean): Promise<AdUpdateOutcome> {
   // uBlock Origin's catalog of lists renews alongside the lists (see updateFiltersNow).
-  const res = await updateFiltersNow();
-  if (!res.ok) return { ok: false, code: res.code };
+  // The automatic check is a background run: on a 2 GB phone it must not load the filter engine by itself.
+  const res = await updateFiltersNow({ background: !manual });
+  // No browser to block for, or no reason to load it yet: nothing was tried, so it is not a failed check.
+  if (!res.ok) {
+    return { ok: false, code: res.code, skipped: res.code === 'NO_WEBVIEW' || res.code === 'WAITS_FOR_BROWSER', waits: res.code === 'WAITS_FOR_BROWSER' };
+  }
   switch (res.result.kind) {
     case 'upToDate':
       return { ok: true, changed: false };
@@ -97,7 +102,8 @@ async function updateFilterLists(): Promise<AdUpdateOutcome> {
 
 const deps = (): ListDeps => ({
   now: () => Date.now(),
-  fetch: ((url, init) => fetch(url, init as RequestInit)) as TextFetch,
+  // Redirects judged hop by hop like every other fetched address: the list file's host may not send Maglev home.
+  fetch: ((url, init) => guardedFetch(url, { signal: init.signal, credentials: init.credentials ?? 'omit' })) as TextFetch,
   verify: (body, sig) => maglevEngine.verifyListSignature(body, sig),
   known: new Set(PROVIDERS.map((p) => p.id)),
   knownSubtitles: new Set(SUBTITLE_PROVIDERS.map((p) => p.id)),
@@ -106,15 +112,23 @@ const deps = (): ListDeps => ({
   appliedSerial: () => getListPrefs().appliedSerial,
   apply: applyVerified,
   // The machine already moved to Downloading. Native always sends conditional requests where they are safe.
-  updateAdList: () => updateFilterLists(),
-  dispatch,
+  updateAdList: (_conditional, manual) => updateFilterLists(manual),
+  // The file's own date moves only when a new file is published, so "Updated 23 d ago" stayed after a check that found
+  // nothing new. A check that got an answer (new or current) records its time for the row to show.
+  dispatch: (e) => {
+    if (e.type === 'sourcesResult' && (e.result.kind === 'applied' || e.result.kind === 'unchanged')) {
+      updateListPrefs({ lastSourcesOkAt: Date.now() });
+    }
+    return dispatch(e);
+  },
   isBusy: () => busy(state),
   markChecked: (at) => updateListPrefs({ lastListCheckAt: at }),
+  lastChecked: () => getListPrefs().lastListCheckAt,
 });
 
-/** "Check now": both lists, ignoring the 24 h gate. A metered link is allowed; the network rules still apply. */
-export async function checkListsNow(): Promise<boolean> {
-  return runListCheck(deps(), { manual: true });
+/** "Check now": one list or both, ignoring the 24 h gate. A metered link is allowed; the network rules still apply. */
+export async function checkListsNow(part: ListCheckPart = 'both'): Promise<boolean> {
+  return runListCheck(deps(), { manual: true, part });
 }
 
 async function onActive(): Promise<void> {

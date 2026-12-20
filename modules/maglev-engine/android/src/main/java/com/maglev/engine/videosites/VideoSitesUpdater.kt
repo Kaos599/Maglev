@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 /**
  * Keeps yt-dlp current in the background, with the app open or closed. A read of a video page never waits on
  * this. One unique periodic work, daily, on an unmetered network unless "Update on mobile data" is on. It exists
- * only while "Keep video sites working" is on. While the yt-dlp that runs is not one this app checked and saw run (a
+ * only while Video support's "Update automatically" is on. While the yt-dlp that runs is not one this app checked and saw run (a
  * fresh install runs the library's built-in copy, which the sites already refuse), one extra update is asked for
  * right away, under the same network rule, instead of waiting up to a day. On mobile data with "Update on mobile
  * data" off, that one waits for Wi-Fi; the add screen says so and offers Update now.
@@ -72,8 +72,9 @@ object VideoSitesUpdater {
 
 /**
  * Runs [VideoSites.update] off the main thread. A try that failed on the way (no network, GitHub down) is retried
- * twice, then left to tomorrow. A release that failed its test run, or a network rule that forbids the download, is
- * not retried: trying again an hour later would give the same answer.
+ * twice, then left to tomorrow. A release that failed its test run is recorded with its reason as `badSha` and skipped
+ * here until a newer one is out, except that a timeout gets one more automatic try; only Check now tries it again after that. A network rule that forbids
+ * the download is not retried either: trying again an hour later would give the same answer.
  */
 class VideoSitesUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {

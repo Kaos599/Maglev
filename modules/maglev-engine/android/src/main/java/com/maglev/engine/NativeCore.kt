@@ -35,6 +35,10 @@ object NativeCore {
     @JvmStatic external fun nativeShutdown(): String
     /** Gives Rust a debrid key (empty string forgets it). Process-wide; works before nativeInit. */
     @JvmStatic external fun nativeSetDebridToken(service: String, token: String): String
+    /** Whole links of downloads whose only secret is their query, `{"<id>": "<link>"}`, for the next restore of [sessionDir]. Before nativeInit. */
+    @JvmStatic external fun nativeSetKeptLinks(sessionDir: String, linksJson: String): String
+    /** `{gen}`, or `{gen, links}` when the set of whole links to keep changed since [since]. */
+    @JvmStatic external fun nativeKeptLinks(since: Long): String
     // Debrid jobs and sign-in. `nativeDebridSignInPoll` is the only answer that holds a key; Kotlin saves it and never forwards it.
     @JvmStatic external fun nativeAddDebridTorrent(source: String, optionsJson: String): String
     @JvmStatic external fun nativeDebridJobAction(id: String, action: String): String
@@ -63,7 +67,12 @@ object NativeCore {
     @JvmStatic external fun nativePause(id: String): String
     @JvmStatic external fun nativeResume(id: String): String
     @JvmStatic external fun nativeResumeAnyway(id: String): String
-    @JvmStatic external fun nativeRecheck(id: String): String
+    /** Free bytes of the SAF target in staging mode, or -1 when not staging; the resume admission reads it. */
+    @JvmStatic external fun nativeSetTargetFree(bytes: Long): String
+    /** JSON array of the link download ids with an automatic retry scheduled; the resume admission counts only those errors. */
+    @JvmStatic external fun nativeSetRetrying(idsJson: String): String
+    /** [user]: the Recheck the user tapped (it answers missing files); false for Maglev's own check. */
+    @JvmStatic external fun nativeRecheck(id: String, user: Boolean): String
     @JvmStatic external fun nativeDelete(id: String, deleteFiles: Boolean): String
     @JvmStatic external fun nativeSetIncludedFiles(id: String, indicesJson: String): String
     @JvmStatic external fun nativeSetFilePriorities(id: String, json: String): String
@@ -87,6 +96,7 @@ object NativeCore {
     @JvmStatic external fun nativeBoostStatus(): String
     @JvmStatic external fun nativeGetPieceBitfield(id: String, out: ByteBuffer): Int
     @JvmStatic external fun nativeSetTorrentLimits(id: String, json: String): String
+    @JvmStatic external fun nativeSetTorrentStopWhenDone(id: String, json: String): String
     @JvmStatic external fun nativeMoveStorage(id: String, destDir: String): String
     @JvmStatic external fun nativeSetHealth(id: String, tag: String): String
     @JvmStatic external fun nativeReleaseToHealth(id: String): String
@@ -96,12 +106,14 @@ object NativeCore {
     @JvmStatic external fun nativeStreamUrl(id: String, fileIndex: Int): String
     // URL downloads
     @JvmStatic external fun nativeProbeUrl(url: String, optionsJson: String, timeoutMs: Long): String
+    /** Pull request builds only: the connection test's two requests (debug/ConnectionTest.kt). */
+    @JvmStatic external fun nativeTestConnection(url: String, optionsJson: String, timeoutMs: Long): String
     @JvmStatic external fun nativeAddDownload(url: String, optionsJson: String): String
     @JvmStatic external fun nativePauseDownload(id: String): String
     @JvmStatic external fun nativeResumeDownload(id: String): String
     @JvmStatic external fun nativeResumeDownloadAnyway(id: String): String
     @JvmStatic external fun nativeResolveExistingDownload(id: String, action: String): String
-    @JvmStatic external fun nativeRetryDownload(id: String): String
+    @JvmStatic external fun nativeRetryDownload(id: String, auto: Boolean): String
     @JvmStatic external fun nativeRemoveDownload(id: String, deleteFiles: Boolean): String
     /** Removes an unfinished download with its partial file; refuses one that has finished. */
     @JvmStatic external fun nativeCancelDownload(id: String): String
@@ -114,18 +126,32 @@ object NativeCore {
     /** Kotlin's progress of a sound conversion in thousandths, -1 unknown. The reply is ignored. */
     @JvmStatic external fun nativeMuxProgress(id: String, permille: Int): String
     // MP3 encoder (not JSON). Open returns a handle, 0 on failure and -1 when the storage is full. Encode and Finish return
-    // 0 when done, 1 when the storage is full and 2 for any other failure. `title`, `artist` and `cover` may be empty.
-    @JvmStatic external fun nativeMp3Open(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, cover: ByteArray): Long
+    // 0 when done, 1 when the storage is full and 2 for any other failure. `title`, `artist`, `album` and `cover` may be
+    // empty; `track` (the song's place on its album or in its playlist) and `trackTotal` are 0 when unknown.
+    @JvmStatic external fun nativeMp3Open(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, album: String, track: Int, trackTotal: Int, lyrics: String, cover: ByteArray): Long
     @JvmStatic external fun nativeMp3Encode(handle: Long, pcm: ShortArray, count: Int): Int
     @JvmStatic external fun nativeMp3Finish(handle: Long): Int
     @JvmStatic external fun nativeMp3Abort(handle: Long)
     // Ogg Opus writer (not JSON). Open takes the OpusHead packet and writes the header pages; it returns a handle, 0 on
     // failure and -1 when the storage is full. Write and Finish return 0 when done, 1 when the storage is full and 2 for
-    // any other failure. `title`, `artist` and `cover` may be empty.
-    @JvmStatic external fun nativeOpusOpen(path: String, head: ByteArray, title: String, artist: String, cover: ByteArray, coverMime: String): Long
+    // any other failure. `title`, `artist`, `album` and `cover` may be empty; `track` and `trackTotal` are 0 when unknown.
+    @JvmStatic external fun nativeOpusOpen(path: String, head: ByteArray, title: String, artist: String, album: String, track: Int, trackTotal: Int, lyrics: String, cover: ByteArray, coverMime: String): Long
     @JvmStatic external fun nativeOpusWrite(handle: Long, packet: ByteArray): Int
     @JvmStatic external fun nativeOpusFinish(handle: Long): Int
     @JvmStatic external fun nativeOpusAbort(handle: Long)
+    // MP4 and M4A tags (not JSON). Writes a copy of `src` at `dst` (which must not exist) with the title, artist, album,
+    // track number (0: none), the album's or playlist's size (`trackTotal`, 0: unknown), lyrics (may be empty) and cover (JPEG
+    // or PNG, may be empty). Returns 0 done, 1 the storage is full, 2 any other failure, 3 not a plain MP4 it can tag (rewrite
+    // it with the muxer first). `audioOnly` refuses a picture track.
+    @JvmStatic external fun nativeMp4Tag(src: String, dst: String, title: String, artist: String, album: String, track: Int, trackTotal: Int, lyrics: String, cover: ByteArray, audioOnly: Boolean): Int
+    // Lyrics found after a song was saved (not JSON). Writes a copy of the MP3, Opus or M4A at `src` to `dst` (which must
+    // not exist) with `lyrics` (plain text) as its lyrics tag, everything else kept. Returns 0 done, 1 the storage is full,
+    // 2 any other failure, 3 not a file it can add lyrics to. Not synced.
+    @JvmStatic external fun nativeAddLyrics(src: String, dst: String, lyrics: String): Int
+    // A saved video's tags, chapters and subtitle tracks (not JSON back). Writes a copy of `src` at `dst` (which must not
+    // exist) with what `specJson` names ({title, artist, date, description, chapters: [{start_ms, title}], subtitles:
+    // [{path, language, name}]}) and `cover` (JPEG or PNG, may be empty). Same replies as nativeMp4Tag.
+    @JvmStatic external fun nativeMp4Embed(src: String, dst: String, specJson: String, cover: ByteArray): Int
     @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
     // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;

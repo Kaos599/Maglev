@@ -14,7 +14,7 @@ import { CARD_HEIGHT, NAME_LINE, cardMinHeights } from '../TransferCard';
 import { DEFAULT_NAME_LINES, type NameLines } from '../../utils/prefs/transfers';
 import { useBlockContext } from '../../utils/blocks/useActiveBlocks';
 import { SwipeRow } from './SwipeRow';
-import { swipePlan } from './swipe';
+import { swipePlan, SELECT_HOLD_MS } from './swipe';
 import { debridActions, debridBar, debridRowButton, debridProgress, debridStatus, debridTotals, type DebridRow } from './model';
 
 export interface DebridCardProps {
@@ -63,6 +63,7 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
       <PressableScale
         onPress={() => onPress(job.id)}
         onLongPress={onLongPress ? () => onLongPress(job.id) : undefined}
+        delayLongPress={SELECT_HOLD_MS}
         scaleTo={0.99}
         accessibilityRole="button"
         accessibilityLabel={`${job.name}, ${status.text}, ${pct} percent${selectionMode && selected ? ', selected' : ''}`}
@@ -191,7 +192,7 @@ const makeStyles = (c: ThemeColors) =>
     },
     rail: { width: 24, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
     body: { flex: 1, gap: spacing.sm, justifyContent: 'space-between' },
-    actionAnchor: { position: 'absolute', right: spacing.sm, top: '50%', marginTop: -22, width: touch.min, height: touch.min },
+    actionAnchor: { position: 'absolute', right: spacing.sm, top: '50%', marginTop: -touch.min / 2, width: touch.min, height: touch.min },
     cardSelected: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
     name: { ...type.mono, fontSize: type.size.md, lineHeight: NAME_LINE, color: c.text, flex: 1 },
   });

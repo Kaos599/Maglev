@@ -34,6 +34,7 @@ export const PREF_KEYS = {
   clipboard: 'maglev.clipboard.catch.v1',
   transfersSort: 'maglev.transfers.sort',
   transfersNameLines: 'maglev.transfers.nameLines.v1',
+  filesNameLines: 'maglev.files.nameLines.v1',
   // The Watch for a title list. The check record is left out so a restored watch checks afresh without re-alerting.
   watch: 'maglev.watch.v1',
 } as const;
@@ -59,6 +60,7 @@ export const PART_PREFS: Record<Exclude<BackupPart, 'torrents' | 'downloads'>, r
     PREF_KEYS.clipboard,
     PREF_KEYS.transfersSort,
     PREF_KEYS.transfersNameLines,
+    PREF_KEYS.filesNameLines,
   ],
   search: [PREF_KEYS.search],
   feeds: [PREF_KEYS.feeds, PREF_KEYS.feedAutomation, PREF_KEYS.watch],
@@ -198,7 +200,6 @@ export function stripDeviceBound(settings: MaglevSettings): MaglevSettings {
   delete storage.customSafPath;
   const net = s.network as unknown as Record<string, unknown>;
   delete net.ipFilterPath;
-  delete net.currentSsid;
   delete net.mappedPort;
   const proxy = net.proxy as Record<string, unknown> | undefined;
   if (proxy) {
@@ -218,7 +219,7 @@ export function mergeDeviceBound(imported: MaglevSettings, current: MaglevSettin
     if (c.storage[k] === undefined) delete o.storage[k];
     else o.storage[k] = c.storage[k];
   }
-  for (const k of ['ipFilterPath', 'currentSsid', 'mappedPort', 'ipFilterEnabled', 'ipFilterRulesCount', 'networkType', 'portForwardingStatus']) {
+  for (const k of ['ipFilterPath', 'mappedPort', 'ipFilterEnabled', 'ipFilterRulesCount', 'networkType', 'portForwardingStatus']) {
     if (c.network[k] === undefined) delete o.network[k];
     else o.network[k] = c.network[k];
   }
@@ -326,7 +327,6 @@ export const NEVER_BACK_UP: Readonly<Record<string, string>> = {
   'maglev.browser.privateSiteChoices.v1': 'private browsing, one session',
   'maglev.clipboard.dismissed.v1': 'last copied text',
   'maglev.crashLog.v1': 'crash log',
-  'maglev.defaults.wifiOnly.v1': 'one-time migration flag',
   'maglev.feeds.lastids.v1': 'feed check state',
   'maglev.feeds.seen.v1': 'feed check state',
   'maglev.filters.ubo.v1': 'downloaded list catalog cache',
@@ -335,10 +335,11 @@ export const NEVER_BACK_UP: Readonly<Record<string, string>> = {
   'maglev.star.prefs.v1': 'prompt state',
   'maglev.stats.baseline.v1': 'counter baseline for this phone',
   'maglev.stats.origins.v1': 'cache',
-  'maglev.stats.ticket.v1': 'which lines the year ticket shows; picked again at each share',
+  'maglev.stats.ticket.v2': 'which figures the year card shows; picked again at each share',
   'maglev.tabs.browserShown.v1': 'one-time migration flag',
   'maglev.tips.last.v1': 'tip state',
   'maglev.transfers.cache.v1': 'cache of the Transfers list',
+  'maglev.transfers.seenQueues.v1': 'which ended queues this phone has shown',
   'highlights.lastSeenVersion': 'what this phone has shown',
   'subtitles.targets': 'tied to files on this phone',
   'subtitles.requests': 'tied to files on this phone',

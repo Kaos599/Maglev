@@ -206,6 +206,11 @@ pub struct ManagedTorrentShared {
     // Read when the torrent goes live; None means "use `options.ratelimits`".
     pub(crate) ratelimits_override: parking_lot::Mutex<Option<LimitsConfig>>,
 
+    // MAGLEV PATCH (hunk 33, "Stop when done"): once every selected piece is in, no piece data is sent to any peer.
+    // Read on every chunk the writer sends, so it holds from the finishing piece on, whatever the embedder's
+    // own planning loop is doing.
+    pub(crate) maglev_no_seed: std::sync::atomic::AtomicBool,
+
     /// The web seeds (BEP 19) of the torrent.
     pub(crate) web_seeds: crate::webseed::WebSeeds, // MAGLEV PATCH (webseed backport)
     // MAGLEV PATCH (T1): tracker list edited by the user (see MAGLEV_PATCH.md).
@@ -297,6 +302,17 @@ impl ManagedTorrent {
         if let Some(live) = self.live() {
             live.set_ratelimits(cfg);
         }
+    }
+
+    /// MAGLEV PATCH (hunk 33): `true` stops all upload of this torrent once it is finished: no peer is unchoked
+    /// after that, piece requests are dropped, and chunks already queued are not written. Downloading is untouched.
+    pub fn set_maglev_no_seed(&self, on: bool) {
+        self.shared.maglev_no_seed.store(on, Ordering::Release);
+    }
+
+    /// MAGLEV PATCH (hunk 33): the value `set_maglev_no_seed` last stored.
+    pub fn maglev_no_seed(&self) -> bool {
+        self.shared.maglev_no_seed.load(Ordering::Acquire)
     }
 
     /// MAGLEV PATCH (T3): the announce URLs this torrent uses now, sorted. It is the edited list when
@@ -759,7 +775,8 @@ impl ManagedTorrent {
     ///
     /// Only works while the torrent is paused (the caller pauses a live torrent first and starts it
     /// again afterwards), because a live torrent has pieces in flight and open writers on the files.
-    /// The selection shrinks by `remove`; it is an error when no file would be left. The chunk tracker
+    /// The selection shrinks by `remove`, and may become empty: `Some(vec![])` means "download nothing" (only
+    /// `None` means every file), so it must never be turned back into `None`. The chunk tracker
     /// and the persisted bitfield are updated before the files are deleted, so if deleting fails
     /// part-way the error is returned but the torrent already agrees with what is on disk.
     pub fn remove_files_data(&self, remove: &HashSet<usize>) -> anyhow::Result<u64> {
@@ -783,10 +800,6 @@ impl ManagedTorrent {
             .filter(|i| !remove.contains(i))
             .filter(|i| file_infos.get(*i).map(|fi| !fi.attrs.padding).unwrap_or(false))
             .collect();
-        if new_only_files.is_empty() {
-            anyhow::bail!("remove_files would leave no file to download");
-        }
-
         let outcome = match &mut g.state {
             ManagedTorrentState::Paused(p) => p.remove_files_data(&new_only_files, remove)?,
             _ => bail!("torrent must be paused to remove files"),

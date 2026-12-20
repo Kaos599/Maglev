@@ -3,6 +3,7 @@
 import { sizeLabel } from '../constants/format.ts';
 import { videoSitesCopy } from '../constants/copy.ts';
 import type { AudioCodec, AudioSource } from './audioLadder.ts';
+import type { CodecSupport, PlaybackSupport, VideoTags } from '../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
 import { snapchatCopy } from '../constants/copy.ts';
 
@@ -13,6 +14,8 @@ import { snapchatCopy } from '../constants/copy.ts';
 const RULES = [...VIDEO_HOST_RULES].sort((a, b) => b.host.length - a.host.length);
 export const VIDEO_SITE_HOSTS: readonly string[] = VIDEO_HOST_RULES.map((h) => h.host);
 const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.map((h) => [h.host, new RegExp(h.path)]));
+const PAGE_QUERIES: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.query).map((h) => [h.host, new RegExp(h.query as string)]));
+const LIST_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.list).map((h) => [h.host, new RegExp(h.list as string)]));
 
 /** Most heights offered. */
 export const MAX_QUALITIES = 8;
@@ -67,6 +70,12 @@ export function siteDisplayName(url: string, info?: { site: string; webpageUrl?:
   return brandOfHost(host) || plain || info.site;
 }
 
+/** The query of a link, without the "?" or the fragment. Empty when it has none. */
+function queryOf(url: string): string {
+  const m = /^https?:\/\/[^/?#]+[^?#]*\?([^#]*)/i.exec((url ?? '').trim());
+  return m?.[1] ?? '';
+}
+
 function pathOf(url: string): string {
   const m = /^https?:\/\/[^/?#]+(\/[^?#]*)?/i.exec((url ?? '').trim());
   return m?.[1] || '/';
@@ -79,7 +88,42 @@ function pathOf(url: string): string {
 export function isVideoLink(url: string): boolean {
   const host = videoSiteHost(url);
   if (!host) return false;
-  return PAGE_PATHS[host]?.test(pathOf(url)) ?? false;
+  return (PAGE_PATHS[host]?.test(pathOf(url)) ?? false) || (PAGE_QUERIES[host]?.test(queryOf(url)) ?? false);
+}
+
+const VK_PAGE_PATH = /^\/(video|clip)(-?\d+_\d+)(?:_[\w-]+)?\/?$/;
+const VK_Z = /(?:^|&)z=(video|clip)(-?\d+_\d+)/;
+
+/** A VK link to one video as the plain page yt-dlp reads (`vk.com/feed?z=video-1_2%2Fabc` -> `https://vk.com/video-1_2`). As `VideoHosts.vkVideoLink`. */
+export function vkVideoLink(url: string): string {
+  const host = hostOf(url).replace(/^(?:www\.|m\.)/, '');
+  if (host !== 'vk.com' && host !== 'vk.ru' && host !== 'vkvideo.ru') return url;
+  const m = VK_PAGE_PATH.exec(pathOf(url)) ?? VK_Z.exec(queryOf(url));
+  return m ? `https://vk.com/${m[1]}${m[2]}` : url;
+}
+
+/**
+ * True for a link worth reading as a video site's page. Any link on a listed site counts, except on VK, whose pages are
+ * also feeds, walls and chats: there only one video's own page counts.
+ */
+export function isReadableSiteUrl(url: string): boolean {
+  if (!isVideoSiteUrl(url)) return false;
+  return videoSiteName(url) === 'VK' ? isVideoLink(url) : true;
+}
+
+/** True for any link on a music site (JioSaavn, YouTube Music, SoundCloud, Bandcamp, Audiomack): it opens on Audio. Mirrors `VideoHosts.isMusic`. */
+export function isMusicLink(url: string): boolean {
+  const host = videoSiteHost(url);
+  return host !== null && RULES.some((h) => h.host === host && h.music === true);
+}
+
+/**
+ * A music site's album or playlist page (a JioSaavn album, a YouTube Music album, a SoundCloud set). yt-dlp reads each
+ * as a list of songs, so it opens Choose videos instead of saving only the first song. Mirrors `VideoHosts.isSongList`.
+ */
+export function isSongListUrl(url: string): boolean {
+  const host = videoSiteHost(url);
+  return host !== null && (LIST_PATHS[host]?.test(pathOf(url)) ?? false);
 }
 
 /** True for the page of one video on a video site, so the browser can offer that page's video even when the site plays it as a stream the page scan can't see. */
@@ -168,6 +212,11 @@ export interface VideoSiteOption {
   stream?: 'hls' | 'dash';
   /** The sound quality this row uses, when the sound comes as its own file. */
   sound?: SoundQuality | null;
+  /**
+   * True when this phone has no decoder for the picture at this height (none of the site's formats there plays): it
+   * saves, but the phone's own player can't play it. Never what a quality setting starts on while another row plays.
+   */
+  wontPlay?: boolean;
 }
 
 export interface VideoSiteInfo {
@@ -177,6 +226,18 @@ export interface VideoSiteInfo {
   thumbnail: string | null;
   /** The channel or uploader, written into an MP3 as its artist. Null when the site gave none. */
   uploader: string | null;
+  /** The song's performers as the site names them (yt-dlp's `artists`, else `artist`), joined with ", ". Null when it gave none. */
+  artist: string | null;
+  /** The album a song is from, written into an M4A. Null when the site gave none. */
+  album: string | null;
+  /** The song's place on its album, written into an M4A. Null when unknown. */
+  trackNumber: number | null;
+  /** The day the video came out as `YYYY-MM-DD`, written into a saved video. Null when unknown. */
+  uploadDate: string | null;
+  /** The start of the video's description, written into a saved video. Null when it has none. */
+  description: string | null;
+  /** The video's chapters in order of start, written into a saved video. Empty when the site lists none. */
+  chapters: { startMs: number; title: string }[];
   durationSec: number | null;
   site: string;
   options: VideoSiteOption[];
@@ -190,6 +251,14 @@ export interface VideoSiteInfo {
   audioSources: AudioSource[];
   /** The site's subtitles: its own tracks first, then the automatic ones. */
   subtitles: VideoSiteSubtitle[];
+  /** The site's own subtitle track to try as a song's lyrics (`lyricsCaptionsOf`). Null or absent when there is none. */
+  lyricsCaptions?: string | null;
+  /** The song's name as the site gives it (yt-dlp's `track`): a music signal for lyrics. Null or absent when it gave none. */
+  lyricsTrack?: string | null;
+  /** The lead performer LRCLIB files the song under (`leadArtistOf`). Null or absent when the site named no artist. */
+  lyricsLead?: string | null;
+  /** True when no lyrics service may be asked about it: read with your account, not public (`lyricsPrivateOf`), or a song name or artist that is a placeholder or the uploader (`lyricsUnnamedOf`). */
+  lyricsPrivate?: boolean;
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
   postVideos: number | null;
   /** The page address yt-dlp settled on (`webpage_url`), so a site off the list can be named from it. Null when it gave none. */
@@ -225,7 +294,8 @@ export type VideoSiteErrorCode =
   | 'VIDEO_SITES_OUTDATED' | 'SITE_STREAM_ONLY' | 'SITE_PROTECTED' | 'SITE_UNAVAILABLE' | 'SITE_UPCOMING' | 'STREAM_LIVE'
   | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS' | 'SITE_SNAPCHAT_DOWN' | 'SITE_SNAPCHAT_STORY'
   | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
-  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE';
+  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE' | 'NETWORK'
+  | 'SITE_JS_ENGINE_FAILED' | 'SITE_BLOCKS_READER';
 
 /** The codes that mean "your account": the error block, the card and the notification take their rules from this list. */
 export const SIGN_IN_ERROR_CODES: readonly VideoSiteErrorCode[] = [
@@ -281,6 +351,11 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SIGN_IN_MISSING: 'This site only shows this video to people who are signed in.',
   SIGN_IN_FILE_UNREADABLE: "Maglev can't open the cookies file you imported any more.",
   SIGN_IN_UNAVAILABLE: "Maglev couldn't use your account just now. Try again.",
+  NETWORK: 'Connect to the internet, then try again.',
+  /** YouTube needs the JavaScript engine the app ships, and it doesn't run on this phone: a newer reader can't help. */
+  SITE_JS_ENGINE_FAILED: "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it.",
+  /** The site sent a check page that keeps programs out. Reading again gets the same page, so there is no Try again. */
+  SITE_BLOCKS_READER: "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead.",
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */
@@ -326,6 +401,8 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
     case 'VIDEO_SITES_UNAVAILABLE':
       return { primary: 'close', secondary: null };
     case 'STREAM_LIVE':
+    case 'SITE_JS_ENGINE_FAILED':
+    case 'SITE_BLOCKS_READER':
       return { primary: 'close', secondary: 'browser' };
     case 'VIDEO_SITES_OUTDATED':
       return { primary: 'update', secondary: 'close' };
@@ -389,22 +466,42 @@ export function isVideoSiteErrorCode(code: string | undefined | null): code is V
  * one. Never the engine's own text; an unknown code reads as a failed read. `details` is `EngineResult.details` (or a
  * job's or queue entry's `site` and `source`). Mirrors `QuickShareText.errorBody`.
  */
-export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null): string {
+export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null, post = false): string {
   const known = (code ?? '') as VideoSiteErrorCode;
   const site = details?.site?.trim() || null;
   switch (known) {
     case 'SITE_NEEDS_LOGIN':
-      return `${site ?? 'This site'} only shows this video to people who are signed in.`;
+      return `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
     case 'SITE_SIGN_IN_REFUSED':
-      return `Your ${site ? `${site} ` : ''}account can't watch this video. It may be for members only or private.`;
+      return post
+        ? `Your ${site ? `${site} ` : ''}account can't see this post. It may be for members only or private.`
+        : `Your ${site ? `${site} ` : ''}account can't watch this video. It may be for members only or private.`;
     case 'SIGN_IN_MISSING':
       return details?.source === 'file'
         ? `The cookies file you imported has nothing for ${site ?? 'this site'}.`
-        : `${site ?? 'This site'} only shows this video to people who are signed in.`;
-    default:
-      return VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+        : `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
+    case 'SITE_RATE_LIMITED':
+      return site && site !== 'youtube.com'
+        ? `${site} is limiting your account or connection for now. Try again later.`
+        : VIDEO_SITE_MESSAGES.SITE_RATE_LIMITED;
+    default: {
+      const text = VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+      // Only the general failure names the kind of page; every other message already says what is wrong.
+      return post && text === VIDEO_SITE_MESSAGES.SITE_FAILED ? POST_FAILED_MESSAGE : text;
+    }
   }
 }
+
+/** The sites whose links are posts of photos (and sometimes videos), so a failed read must not say "video". */
+const POST_SITE_NAMES = new Set(['Instagram', 'X', 'Bluesky', 'Pinterest', 'Tumblr', 'Flickr', 'Reddit', 'LinkedIn']);
+
+/** True for a link to one of the post sites above. */
+export function isPostLink(url: string): boolean {
+  const name = videoSiteName(url);
+  return name !== null && POST_SITE_NAMES.has(name);
+}
+
+const POST_FAILED_MESSAGE = "Couldn't read this post. Try again.";
 
 interface RawFormat {
   format_id?: string;
@@ -577,7 +674,40 @@ export function hdrPictureJoins(f: { vcodec?: string | null; dynamic_range?: str
   return false;
 }
 
-/** VP9 is tried before AV1 for HDR: more phones decode it in hardware. */
+/**
+ * How this phone plays a picture named as yt-dlp names codecs, from the probe (`getPlaybackSupport`): `hardware`,
+ * `software`, `none` or `unknown`. Unknown without a probe, and for a codec the probe doesn't name. 10-bit HEVC
+ * (`hvc1.2`), VP9 profile 2 (`vp09.02`, `vp9.2`) and 10-bit AV1 (`av01.….10`) are looked up as their own profile,
+ * since many phones decode the 8-bit kind in hardware and the 10-bit one not at all. As Kotlin `VideoSiteInfo.decodeLevel`.
+ */
+export function decodeLevelOf(vcodec: string | null | undefined, support: PlaybackSupport | null | undefined): CodecSupport {
+  if (!support) return 'unknown';
+  const c = (vcodec ?? '').trim().toLowerCase();
+  const parts = c.split('.');
+  let key: keyof PlaybackSupport;
+  if (parts[0] === 'avc1' || parts[0] === 'avc3' || c === 'h264') key = 'avc';
+  else if (parts[0] === 'hvc1' || parts[0] === 'hev1') key = parts[1] === '2' ? 'hevc10' : 'hevc';
+  else if (c === 'h265' || c === 'hevc') key = 'hevc';
+  else if (parts[0] === 'vp09') key = Number(parts[1]) === 2 ? 'vp9_10' : 'vp9';
+  else if (parts[0] === 'vp9') key = parts[1] === '2' ? 'vp9_10' : 'vp9';
+  else if (parts[0] === 'av01' || c === 'av1') key = parts[3] === '10' ? 'av1_10' : 'av1';
+  else return 'unknown';
+  const level = support[key];
+  return level === 'hardware' || level === 'software' || level === 'none' ? level : 'unknown';
+}
+
+/** Best first: decoded in hardware, can't tell (an older Android doesn't say), decoded in software, no decoder at all. */
+const PLAY_ORDER: Record<CodecSupport, number> = { hardware: 0, unknown: 1, software: 2, none: 3 };
+
+/** The formats of [list] this phone plays best (all of them when there is no probe), so a pick among them never takes a worse one. */
+function bestPlaying<T extends { fmt: RawFormat }>(list: T[], support: PlaybackSupport | null | undefined): T[] {
+  if (list.length === 0) return list;
+  const rank = (c: T) => PLAY_ORDER[decodeLevelOf(c.fmt.vcodec, support)];
+  const top = Math.min(...list.map(rank));
+  return list.filter((c) => rank(c) === top);
+}
+
+/** VP9 is tried before AV1 for HDR when the phone plays both equally well: more phones decode it in hardware. */
 function hdrCodecRank(vcodec: string | null | undefined): number {
   return (vcodec ?? '').trim().toLowerCase().startsWith('av01') ? 1 : 0;
 }
@@ -795,11 +925,77 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
 }
 
 /**
+ * Where a featured performer starts in one artist text ("A feat. B", "A ft. B", "A (featuring B)"), as `Lyrics.FEATURING`
+ * in Kotlin. Commas and "&" are not cut: they are part of names such as "Tyler, The Creator" or "Simon & Garfunkel".
+ */
+const FEATURING = /\s*[([]?\s*\b(?:feat\.?|ft\.|featuring)\s+/i;
+
+/**
+ * The lead performer: the first name in yt-dlp's `artists` list, else its `artist` text up to "feat." (commas stay, as
+ * in "Tyler, The Creator"). Null when it names no artist. As `VideoSiteInfo.leadArtistOf` in Kotlin.
+ */
+export function leadArtistOf(r: Record<string, unknown>): string | null {
+  if (Array.isArray(r.artists)) {
+    const first = r.artists.find((a): a is string => typeof a === 'string' && a.trim() !== '');
+    if (first) return first.trim();
+  }
+  if (typeof r.artist !== 'string' || !r.artist.trim()) return null;
+  const lead = r.artist.split(FEATURING).find((s) => s.trim() !== '');
+  return (lead ?? r.artist).trim() || null;
+}
+
+/** yt-dlp's `upload_date` (`20240501`) as `2024-05-01`, or null when it isn't eight digits. As `dateOf` in VideoSiteInfo.kt. */
+export function dateOf(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !/^\d{8}$/.test(raw.trim())) return null;
+  const d = raw.trim();
+  return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+}
+
+/** yt-dlp's `chapters` (`start_time` in seconds, `title`) in order of start, untitled ones left out. As `chaptersOf` in VideoSiteInfo.kt. */
+export function chaptersOf(raw: unknown): { startMs: number; title: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { startMs: number; title: string }[] = [];
+  for (const c of raw) {
+    if (!c || typeof c !== 'object') continue;
+    const { start_time: start, title } = c as { start_time?: unknown; title?: unknown };
+    if (typeof start !== 'number' || !Number.isFinite(start) || start < 0 || typeof title !== 'string' || !title.trim()) continue;
+    out.push({ startMs: Math.floor(start * 1000), title: title.trim() });
+  }
+  return out.sort((a, b) => a.startMs - b.startMs);
+}
+
+/**
+ * What a saved video carries inside its file (`videoTags` of the add): the title, the uploader, the date, the
+ * description, the chapters and the thumbnail's link. Empty values are left out. As `videoTagOptions` in VideoSiteInfo.kt.
+ */
+export function videoTagsOf(info: VideoSiteInfo): VideoTags {
+  return {
+    ...(info.title ? { title: info.title } : {}),
+    ...(info.uploader ? { artist: info.uploader } : {}),
+    ...(info.uploadDate ? { date: info.uploadDate } : {}),
+    ...(info.description ? { description: info.description } : {}),
+    ...(info.chapters.length > 0 ? { chapters: info.chapters } : {}),
+    ...(info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? { thumbnail: info.thumbnail } : {}),
+  };
+}
+
+/** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in VideoSiteInfo.kt. */
+export function artistOf(r: Record<string, unknown>): string | null {
+  if (Array.isArray(r.artists)) {
+    const names = [...new Set(r.artists.filter((a): a is string => typeof a === 'string').map((a) => a.trim()).filter(Boolean))];
+    if (names.length > 0) return names.join(', ');
+  }
+  return typeof r.artist === 'string' && r.artist.trim() ? r.artist.trim() : null;
+}
+
+/**
  * The quality list for a page, from the trimmed format list. Never invents a size. [pick] chooses the sound: a
  * language track (by key) and a quality for every row. Without it the original language is used, Normal sound, and
- * Small sound at 144p and 240p.
+ * Small sound at 144p and 240p. [support] is what this phone decodes (`getPlaybackSupport`): at each height the picture
+ * it plays best is taken, hardware first, and a height with nothing it can play is marked `wontPlay`. Without it every
+ * format counts as playable, as before the probe was used.
  */
-export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSiteInfo {
+export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: PlaybackSupport | null = null): VideoSiteInfo {
   const r = (raw ?? {}) as Record<string, unknown>;
   const listed: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
   // Off the list, a stated size is only a guess: it moves to the approximate field, so nothing there reads as exact.
@@ -876,7 +1072,10 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     return h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
   };
   const videos = all.filter((c) => kindOf(c.fmt) === 'video' && pictureJoins(c.fmt) && shortEdge(c.fmt));
-  const hdrVideos = all.filter((c) => kindOf(c.fmt) === 'video' && hdrPictureJoins(c.fmt) && (shortEdge(c.fmt) ?? 0) >= HDR_MIN_HEIGHT);
+  // An HDR row is an extra choice next to its SDR twin, so one the phone can't decode is left out rather than listed.
+  const hdrVideos = all.filter(
+    (c) => kindOf(c.fmt) === 'video' && hdrPictureJoins(c.fmt) && (shortEdge(c.fmt) ?? 0) >= HDR_MIN_HEIGHT && decodeLevelOf(c.fmt.vcodec, support) !== 'none',
+  );
   // A file with picture and sound together carries one language too. When the tracks are ranked, only one in the
   // chosen language is kept, so a dubbed single file can't stand in for the original at its height (and the
   // original's can't stand in for a dub you picked).
@@ -898,11 +1097,17 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
 
   const options: VideoSiteOption[] = [];
   for (const h of ordered) {
-    const single = best(singles.filter((c) => shortEdge(c.fmt) === h));
-    const here = videos.filter((c) => shortEdge(c.fmt) === h);
-    // H.264 plays everywhere and joins fastest; VP9 and AV1 only win at a height H.264 doesn't reach.
+    // Only the pictures this phone plays best compete: hardware before software, and no decoder at all only when
+    // nothing at this height has one. Among those, H.264 plays everywhere and joins fastest; VP9 and AV1 only win at
+    // a height H.264 doesn't reach, or where the phone plays them better.
+    const here = bestPlaying(videos.filter((c) => shortEdge(c.fmt) === h), support);
     const plain = here.filter((c) => mimeForCodec(c.fmt.vcodec) === 'video/avc');
-    const video = single ? null : best(plain.length ? plain : here);
+    const joined = best(plain.length ? plain : here);
+    const plays = (c: Cand | null): boolean => c !== null && decodeLevelOf(c.fmt.vcodec, support) !== 'none';
+    // A single file wins its height, unless the phone can't play it and the joined picture there plays.
+    const oneFile = best(bestPlaying(singles.filter((c) => shortEdge(c.fmt) === h), support));
+    const single = oneFile && !plays(oneFile) && audio && plays(joined) ? null : oneFile;
+    const video = single ? null : joined;
     const prefix = h ? `${h}p` : 'Video';
     if (single) {
       const est = singleEstimate(single.fmt);
@@ -917,6 +1122,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
         sizeExact: exact,
         video: part(single.fmt),
         audio: null,
+        ...(plays(single) ? {} : { wontPlay: true }),
       };
       options.push(opt);
     } else if (video) {
@@ -940,6 +1146,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
         video: part(video.fmt),
         audio: part(sound.fmt),
         sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
+        ...(plays(video) ? {} : { wontPlay: true }),
       });
     }
   }
@@ -948,7 +1155,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
   for (const h of hdrHeights) {
     const sound = soundFor(h);
     if (!sound) break;
-    const here = hdrVideos.filter((c) => shortEdge(c.fmt) === h);
+    const here = bestPlaying(hdrVideos.filter((c) => shortEdge(c.fmt) === h), support);
     const topRank = Math.min(...here.map((c) => hdrCodecRank(c.fmt.vcodec)));
     const video = best(here.filter((c) => hdrCodecRank(c.fmt.vcodec) === topRank));
     if (!video) continue;
@@ -1077,6 +1284,12 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     id: typeof r.id === 'string' || typeof r.id === 'number' ? String(r.id).trim() : '',
     thumbnail: typeof r.thumbnail === 'string' && r.thumbnail ? r.thumbnail : null,
     uploader: typeof r.uploader === 'string' && r.uploader.trim() ? r.uploader.trim() : null,
+    artist: artistOf(r),
+    album: typeof r.album === 'string' && r.album.trim() ? r.album.trim() : null,
+    trackNumber: typeof r.track_number === 'number' && Number.isInteger(r.track_number) && r.track_number >= 1 && r.track_number <= 65535 ? r.track_number : null,
+    uploadDate: dateOf(r.upload_date),
+    description: typeof r.description === 'string' && r.description.trim() ? r.description.trim() : null,
+    chapters: chaptersOf(r.chapters),
     durationSec: duration,
     site: typeof r.extractor_key === 'string' ? r.extractor_key : '',
     options,
@@ -1085,6 +1298,10 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     trackKey: chosen?.key ?? null,
     audioSources: audioSourcesOf(all, streams, chosen?.key ?? null, duration),
     subtitles: subtitlesOf(r),
+    lyricsCaptions: lyricsCaptionsOf(r),
+    lyricsTrack: typeof r.track === 'string' && r.track.trim() ? r.track.trim() : null,
+    lyricsLead: leadArtistOf(r),
+    lyricsPrivate: lyricsPrivateOf(r) || lyricsUnnamedOf(r),
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
     photos: photosOf(r),
@@ -1221,8 +1438,10 @@ export function photoAtPage(info: Pick<VideoSiteInfo, 'photos'>, pageUrl: string
  * come last. Null when the video has no picture row.
  */
 export function defaultVideoOption(options: readonly VideoSiteOption[], quality: string): VideoSiteOption | null {
-  // An HDR row is a choice you make: no setting starts on one (unless the video has nothing else).
-  const pictures = options.filter((o) => !o.audioOnly);
+  // An HDR row is a choice you make: no setting starts on one (unless the video has nothing else). Nor does a setting
+  // start on a height the phone can't play while another one plays.
+  const allPictures = options.filter((o) => !o.audioOnly);
+  const pictures = allPictures.some((o) => !o.wontPlay) ? allPictures.filter((o) => !o.wontPlay) : allPictures;
   const videos = pictures.some((o) => !o.hdr) ? pictures.filter((o) => !o.hdr) : pictures;
   if (videos.length === 0) return null;
   const cap = Number(quality);
@@ -1365,6 +1584,86 @@ export function soundLanguageTag(t: VideoSiteAudioTrack): 'Original' | 'Dubbed' 
   return t.rank !== null && t.rank < 5 ? 'Dubbed' : null;
 }
 
+/**
+ * The site's own subtitle track in the video's own language (yt-dlp's `language`): the words as they are sung, so worth
+ * trying as lyrics. Never an automatic track, and never one in another language, which would be a translation. As
+ * `VideoSiteInfo.lyricsCaptionsOf` in Kotlin.
+ */
+export function lyricsCaptionsOf(r: Record<string, unknown>): string | null {
+  const lang = typeof r.language === 'string' ? r.language.trim().toLowerCase() : '';
+  const subs = r.subtitles;
+  if (!lang || !subs || typeof subs !== 'object' || Array.isArray(subs)) return null;
+  const keys = Object.keys(subs as object);
+  const base = (s: string) => s.toLowerCase().split('-')[0];
+  return keys.find((k) => k.toLowerCase() === lang) ?? keys.find((k) => base(k) === base(lang)) ?? null;
+}
+
+/** The key Kotlin adds to an answer read with your account (`VideoSites.READ_WITH_ACCOUNT`). yt-dlp has no such key. */
+export const READ_WITH_ACCOUNT = 'maglev_read_with_account';
+
+/** yt-dlp's `availability` values that say a video is not open to everyone, as `VideoSiteInfo.NOT_PUBLIC` in Kotlin. */
+const NOT_PUBLIC = ['private', 'unlisted', 'needs_auth', 'subscriber_only', 'premium_only'];
+
+/**
+ * True when the answer came from a read with your account, or yt-dlp says the video is not open to everyone
+ * (`private`, `unlisted`, `needs_auth`, `subscriber_only`, `premium_only`): the lyrics lookup then asks no outside
+ * service. Only a positive sign counts: most sites, music sites included, give no `availability` for a public page, and
+ * treating that as private would keep LRCLIB from every JioSaavn, SoundCloud or Bandcamp song. As
+ * `VideoSiteInfo.lyricsPrivateOf` in Kotlin.
+ */
+export function lyricsPrivateOf(r: Record<string, unknown>): boolean {
+  if (r[READ_WITH_ACCOUNT] === true) return true;
+  if (isSoundCloudSecret(r.webpage_url) || isSoundCloudSecret(r.original_url)) return true;
+  const availability = typeof r.availability === 'string' ? r.availability.trim().toLowerCase() : '';
+  return NOT_PUBLIC.includes(availability);
+}
+
+/**
+ * A SoundCloud secret link: a track or set shared privately, whose address carries its key as a path segment starting
+ * "s-" after the track (`soundcloud.com/user/track/s-AbC`) or as `?secret_token=`. yt-dlp gives such a page no
+ * `availability`, so the address is the only sign it is not public. As `VideoSiteInfo.isSoundCloudSecret` in Kotlin.
+ */
+export function isSoundCloudSecret(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)(?::\d+)?([^?#]*)(?:\?([^#]*))?/i.exec(url.trim());
+  if (!m) return false;
+  const host = m[1].toLowerCase().replace(/\.+$/, '');
+  if (host !== 'soundcloud.com' && !host.endsWith('.soundcloud.com')) return false;
+  if (m[2].split('/').filter(Boolean).slice(2).some((s) => s.startsWith('s-'))) return true;
+  return (m[3] ?? '').split('&').some((p) => p.split('=')[0].toLowerCase() === 'secret_token');
+}
+
+/**
+ * A short-video site's name for a clip's own sound: the whole name is the placeholder, optionally followed by " - " and
+ * the poster's handle ("original sound - name"). As `Lyrics.PLACEHOLDER` in Kotlin.
+ */
+const LYRICS_PLACEHOLDER = /^\s*(?:original\s+(?:sound|audio)|sonido\s+original|som\s+original|son\s+original|suono\s+originale|audio\s+original|originalton)(?:\s*[-–—]\s*\S.*)?\s*$/i;
+
+/** Sites whose clips file their sound under whoever posted it (yt-dlp's `extractor_key` starts with one of these). */
+const POSTER_SOUND_SITES = ['tiktok', 'instagram', 'facebook'];
+
+/**
+ * True when the read's song name or artist is not a real song's: a short-video site's placeholder for a clip's own sound
+ * ("original sound - name"), or, on TikTok, Instagram or Facebook, an artist that is just the uploader's name or handle
+ * (`uploader`, `uploader_id`, `channel`): those sites file a clip's own sound under whoever posted it. Elsewhere an
+ * artist named like the uploader is usually the artist's own channel or page, so those still ask LRCLIB. As
+ * `VideoSiteInfo.lyricsUnnamedOf` in Kotlin (which also logs a line when the uploader rule skips LRCLIB).
+ */
+export function lyricsUnnamedOf(r: Record<string, unknown>): boolean {
+  const artist = artistOf(r);
+  if ((typeof r.track === 'string' && LYRICS_PLACEHOLDER.test(r.track)) || (artist !== null && LYRICS_PLACEHOLDER.test(artist))) return true;
+  if (artist === null) return false;
+  const site = typeof r.extractor_key === 'string' ? r.extractor_key.toLowerCase() : '';
+  if (!POSTER_SOUND_SITES.some((s) => site.startsWith(s))) return false;
+  const norm = (s: unknown): string | null => {
+    if (typeof s !== 'string') return null;
+    const n = s.trim().replace(/^@/, '').replace(/\s+/g, '').toLowerCase();
+    return n || null;
+  };
+  const who = norm(artist);
+  return [r.uploader, r.uploader_id, r.channel].some((v) => norm(v) === who);
+}
+
 function subtitlesOf(r: Record<string, unknown>): VideoSiteSubtitle[] {
   const keys = (o: unknown): string[] => (o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o as object) : []);
   const own = keys(r.subtitles);
@@ -1409,13 +1708,13 @@ export function cleanTitle(title: string): string {
     .replace(/^[\s._]+|[\s._]+$/g, '');
 }
 
-/** The file name without its extension: the cleaned title (else the site and id, else "Video"), then the height when there is one ("Title 1080p"). */
+/** The file name without its extension: the cleaned title (else the site and id, else "Video"), then the height when there is one ("Title 1080p"). A sound has none: its height only says which video it came from. */
 export function suggestedBaseName(info: VideoSiteInfo, option: VideoSiteOption): string {
   const site = cleanTitle(info.site);
   const fallback = cleanTitle(site && info.id ? `${site} ${info.id}` : site || info.id) || 'Video';
   const title = cleanTitle(info.title);
   const base = title && baseNameProblem(title) === null ? title : fallback;
-  return option.height ? `${base} ${option.height}p${option.hdr ? ' HDR' : ''}` : base;
+  return option.height && !option.audioOnly ? `${base} ${option.height}p${option.hdr ? ' HDR' : ''}` : base;
 }
 
 /** A photo's file name without its extension: the post's title, else the site, else "Photo". As `VideoSiteInfo.photoFileName`'s base. */

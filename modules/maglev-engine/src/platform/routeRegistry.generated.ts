@@ -59,6 +59,7 @@ export const ROUTE_DESTINATIONS: RouteDestination[] = [
   { id: "/settings/notifications", file: "app/settings/notifications.tsx", params: [], kind: "screen" },
   { id: "/settings/opensubtitles", file: "app/settings/opensubtitles.tsx", params: [], kind: "screen" },
   { id: "/settings/power", file: "app/settings/power.tsx", params: [], kind: "screen" },
+  { id: "/settings/saved-folders", file: "app/settings/saved-folders.tsx", params: [], kind: "screen" },
   { id: "/settings/scheduling", file: "app/settings/scheduling.tsx", params: [], kind: "screen" },
   { id: "/settings/search-providers", file: "app/settings/search-providers.tsx", params: [], kind: "screen" },
   { id: "/settings/speed", file: "app/settings/speed.tsx", params: [], kind: "screen" },

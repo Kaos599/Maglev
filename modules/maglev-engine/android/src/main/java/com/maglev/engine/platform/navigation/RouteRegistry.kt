@@ -56,6 +56,7 @@ internal val DESTINATIONS: List<Destination> = listOf(
         Destination("/settings/notifications", "app/settings/notifications.tsx", emptyList(), "screen"),
         Destination("/settings/opensubtitles", "app/settings/opensubtitles.tsx", emptyList(), "screen"),
         Destination("/settings/power", "app/settings/power.tsx", emptyList(), "screen"),
+        Destination("/settings/saved-folders", "app/settings/saved-folders.tsx", emptyList(), "screen"),
         Destination("/settings/scheduling", "app/settings/scheduling.tsx", emptyList(), "screen"),
         Destination("/settings/search-providers", "app/settings/search-providers.tsx", emptyList(), "screen"),
         Destination("/settings/speed", "app/settings/speed.tsx", emptyList(), "screen"),

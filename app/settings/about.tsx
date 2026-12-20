@@ -1,17 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
 import { Constants } from 'maglev-engine';
 import { maglevEngine } from 'maglev-engine';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Button, Dialog, ListRow, PressableScale } from '../../components/ui';
-import { useMaglevEngine } from '../../context/EngineContext';
-import { Card, SettingsPage } from '../../components/settings/SettingsParts';
+import { Button, ButtonPair, Dialog, ListRow, PressableScale } from '../../components/ui';
+import { useEngineActions } from '../../context/EngineContext';
+import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { Wordmark } from '../../components/settings/Wordmark';
 import { MaglevMark } from '../../components/brand/MaglevMark';
 import { errorScreenCopy, updateCopy } from '../../constants/copy';
-import { clearCrashLog, copyCrashReport, getCrashLog } from '../../utils/crashLog';
+import { clearCrashLog, copyCrashReport, getCrashLog, isCrash } from '../../utils/crashLog';
 import { Clipboard } from 'maglev-engine';
 import { REPO_URL } from '../../components/settings/StarTicket';
 import { AboutCarousel } from '../../components/settings/AboutCarousel';
@@ -27,7 +27,8 @@ export default function AboutSettings() {
   const { colors } = useTheme();
   const router = useRouter();
   const s = useMemo(() => makeStyles(colors), [colors]);
-  const [crashCount, setCrashCount] = useState(() => getCrashLog().length);
+  const [crashLog, setCrashLog] = useState(() => getCrashLog());
+  const crashCount = crashLog.filter(isCrash).length;
   const [engine, setEngine] = useState<string>('—');
   const appVersion = Constants.expoConfig?.version ?? '—';
   const extra = (Constants.expoConfig?.extra ?? {}) as Extra;
@@ -47,14 +48,9 @@ export default function AboutSettings() {
     };
   }, []);
 
-  const links = [
-    extra.homepage && { title: 'Website', url: extra.homepage, icon: 'network' },
-    extra.privacyUrl && { title: 'Privacy policy', url: extra.privacyUrl, icon: 'shield' },
-  ].filter(Boolean) as { title: string; url: string; icon: 'network' | 'shield' }[];
-
   const openUpdates = () => router.push('/settings/updates');
 
-  const { showNotice } = useMaglevEngine();
+  const { showNotice } = useEngineActions();
   const [logWarning, setLogWarning] = useState(false);
   const [sharing, setSharing] = useState(false);
   const shareLog = async () => {
@@ -74,18 +70,19 @@ export default function AboutSettings() {
   };
 
   const [supportOpen, setSupportOpen] = useState(false);
-  const releaseCarousel = useRef<(() => void) | null>(null);
+  const failedOpen = () => showNotice({ message: aboutExtrasCopy.openFailed });
+  const openLink = (url: string) => void Linking.openURL(url).catch(failedOpen);
   const external = <PixelIcon name="external" size={16} color={colors.textFaint} />;
 
   return (
-    <SettingsPage title="About" onScrollBeginDrag={() => releaseCarousel.current?.()}>
+    <SettingsPage title="About">
       <Stack.Screen options={{ headerShown: false }} />
       <View style={s.brand}>
         <MaglevMark height={64} cruising tappable />
         <Wordmark />
         <Text style={s.tagline}>{aboutExtrasCopy.tagline}</Text>
       </View>
-      <AboutCarousel onSupport={() => setSupportOpen(true)} releaseRef={releaseCarousel} />
+      <AboutCarousel onSupport={() => setSupportOpen(true)} />
       <Card>
         <ListRow
           title={aboutExtrasCopy.support.row.title}
@@ -98,63 +95,110 @@ export default function AboutSettings() {
         {hasUpdate && version ? (
           <ListRow title={updateCopy.available(version)} icon="download" onPress={openUpdates} />
         ) : null}
-        <ListRow title={updateCopy.report.title} subtitle={updateCopy.report.subtitle} icon="external" onPress={openBugReport} />
-        <ListRow
-          title={aboutExtrasCopy.debugLog.title}
-          subtitle={aboutExtrasCopy.debugLog.subtitle}
-          icon="copy"
-          onPress={() => setLogWarning(true)}
-        />
-        <ListRow
-          title="Built by Kaos"
-          subtitle="Source code on GitHub"
-          icon="code"
-          onPress={() => void Linking.openURL(REPO_URL)}
-          accessibilityHint="Opens the Maglev source code on GitHub"
-        />
-        <ListRow
-          title={aboutExtrasCopy.reddit.title}
-          subtitle={aboutExtrasCopy.reddit.subtitle}
-          icon="peers"
-          accessory={external}
-          onPress={() => void Linking.openURL(REDDIT_URL)}
-          accessibilityHint={aboutExtrasCopy.reddit.hint}
-        />
-        <ListRow
-          title={aboutExtrasCopy.licence.title}
-          value={aboutExtrasCopy.licence.value}
-          icon="file"
-          onPress={() => router.push('/settings/licenses' as Href)}
-          accessibilityHint={aboutExtrasCopy.licence.hint}
-        />
-        <ListRow
-          title={aboutExtrasCopy.releaseNotes}
-          value={appVersion}
-          icon="clock"
-          onPress={() => router.push('/settings/whats-new' as Href)}
-        />
-        {links.map((l) => (
-          <ListRow key={l.url} title={l.title} icon={l.icon} accessory={external} onPress={() => void Linking.openURL(l.url)} />
-        ))}
       </Card>
-      {crashCount > 0 ? (
+      <Section title={aboutExtrasCopy.sections.help}>
         <Card>
           <ListRow
-            title={errorScreenCopy.copy}
-            subtitle={errorScreenCopy.about.subtitle}
+            title={aboutExtrasCopy.releaseNotes}
+            value={appVersion}
+            icon="clock"
+            onPress={() => router.push('/settings/whats-new' as Href)}
+          />
+          <ListRow title={updateCopy.report.title} subtitle={updateCopy.report.subtitle} icon="github" onPress={() => void openBugReport().catch(failedOpen)} />
+          <ListRow
+            title={aboutExtrasCopy.debugLog.title}
+            subtitle={aboutExtrasCopy.debugLog.subtitle}
             icon="copy"
-            onPress={() => void copyCrashReport()}
+            onPress={() => setLogWarning(true)}
+          />
+          {crashLog.length > 0 ? (
+            <>
+              {crashCount > 0 ? (
+                <ListRow
+                  title={errorScreenCopy.copy}
+                  subtitle={errorScreenCopy.about.subtitle}
+                  icon="copy"
+                  onPress={() => void copyCrashReport()}
+                />
+              ) : (
+                <ListRow
+                  title={errorScreenCopy.about.copySlowStart}
+                  subtitle={errorScreenCopy.about.subtitle}
+                  icon="copy"
+                  onPress={() => void copyCrashReport()}
+                />
+              )}
+              {crashCount > 0 ? (
+                <ListRow
+                  title={errorScreenCopy.about.clear}
+                  icon="trash"
+                  onPress={() => {
+                    clearCrashLog();
+                    setCrashLog([]);
+                  }}
+                />
+              ) : (
+                <ListRow
+                  title={errorScreenCopy.about.clearSlowStart}
+                  icon="trash"
+                  onPress={() => {
+                    clearCrashLog();
+                    setCrashLog([]);
+                  }}
+                />
+              )}
+            </>
+          ) : null}
+        </Card>
+      </Section>
+      <Section title={aboutExtrasCopy.sections.community}>
+        <Card>
+          {extra.homepage ? (
+            <ListRow
+              title={aboutExtrasCopy.website.title}
+              icon="network"
+              accessory={external}
+              onPress={() => openLink(extra.homepage!)}
+              accessibilityHint={aboutExtrasCopy.website.hint}
+            />
+          ) : null}
+          <ListRow
+            title={aboutExtrasCopy.reddit.title}
+            subtitle={aboutExtrasCopy.reddit.subtitle}
+            icon="peers"
+            accessory={external}
+            onPress={() => openLink(REDDIT_URL)}
+            accessibilityHint={aboutExtrasCopy.reddit.hint}
           />
           <ListRow
-            title={errorScreenCopy.about.clear}
-            icon="trash"
-            onPress={() => {
-              clearCrashLog();
-              setCrashCount(0);
-            }}
+            title="Built by Kaos"
+            subtitle="Source code on GitHub"
+            icon="code"
+            onPress={() => openLink(REPO_URL)}
+            accessibilityHint="Opens the Maglev source code on GitHub"
           />
         </Card>
-      ) : null}
+      </Section>
+      <Section title={aboutExtrasCopy.sections.legal}>
+        <Card>
+          {extra.privacyUrl ? (
+            <ListRow
+              title={aboutExtrasCopy.privacy.title}
+              icon="shield"
+              accessory={external}
+              onPress={() => openLink(extra.privacyUrl!)}
+              accessibilityHint={aboutExtrasCopy.privacy.hint}
+            />
+          ) : null}
+          <ListRow
+            title={aboutExtrasCopy.licence.title}
+            value={aboutExtrasCopy.licence.value}
+            icon="file"
+            onPress={() => router.push('/settings/licenses' as Href)}
+            accessibilityHint={aboutExtrasCopy.licence.hint}
+          />
+        </Card>
+      </Section>
       <PressableScale
         onPress={openUpdates}
         style={s.footer}
@@ -169,7 +213,7 @@ export default function AboutSettings() {
         onClose={() => setLogWarning(false)}
         title={aboutExtrasCopy.debugLog.dialogTitle}
         actions={
-          <>
+          <ButtonPair>
             <Button label={aboutExtrasCopy.debugLog.share} fullWidth loading={sharing} onPress={() => void shareLog()} />
             <Button
               label={aboutExtrasCopy.debugLog.cancel}
@@ -177,7 +221,7 @@ export default function AboutSettings() {
               fullWidth
               onPress={() => setLogWarning(false)}
             />
-          </>
+          </ButtonPair>
         }
       >
         <Text style={s.dialogBody}>{aboutExtrasCopy.debugLog.dialogBody}</Text>

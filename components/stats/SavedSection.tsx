@@ -39,7 +39,7 @@ export function SavedSection({ cards }: SectionProps) {
     rec(C.saved.longestVideo, cards.records.longestVideo, cards.records.longestVideo ? fmtDuration(cards.records.longestVideo.value) : '', cards.records.longestVideo ? cards.records.longestVideo.host ?? viaWord(cards.records.longestVideo) : ''),
     rec(C.saved.longestWait, cards.records.longestWait, cards.records.longestWait ? fmtDuration(cards.records.longestWait.value) : '', cards.records.longestWait ? viaWord(cards.records.longestWait) : ''),
   ].filter(Boolean);
-  const group = (title: string, unit: string, list: { key: string; count: number; pct: number }[]) => {
+  const group = (title: string, unit: (n: number) => string, list: { key: string; count: number; pct: number }[]) => {
     const total = list.reduce((a, m) => a + m.count, 0);
     if (total === 0) return null;
     const top = Math.max(...list.map((m) => m.count));
@@ -47,7 +47,7 @@ export function SavedSection({ cards }: SectionProps) {
       <View key={title} style={h.group}>
         <View style={h.qh}>
           <Text style={s.cap}>{title}</Text>
-          <Text style={s.cap}>{`${fmtCount(total)} ${unit}`}</Text>
+          <Text style={s.cap}>{`${fmtCount(total)} ${unit(total)}`}</Text>
         </View>
         {list.map((m) => (
           <Meter key={m.key} label={QUALITY_NAMES[m.key] ?? m.key} pct={m.pct} top={m.count === top} valueText={`${m.pct}%`} />
@@ -74,7 +74,7 @@ export function SavedSection({ cards }: SectionProps) {
         <StatCard
           title={C.saved.songs}
           value={<BigValue text={fmtCount(sv.songs)} tone={sv.songs ? 'normal' : 'dim'} />}
-          sub={sv.albums > 0 ? C.saved.albums(fmtCount(sv.albums)) : ''}
+          sub={sv.albums > 0 ? C.saved.albums(fmtCount(sv.albums), sv.albums) : ''}
           box="none"
           icon="file-audio"
           iconColor={sv.songs ? ink.data : ink.lineStrong}
@@ -120,7 +120,7 @@ export function SavedSection({ cards }: SectionProps) {
               {mostly[0]}
               <Text style={h.bold}>{QUALITY_NAMES[q.mostlyVideo]}</Text>
               {mostly[1]}
-              {q.picked4k > 0 ? C.quality.picked4k(fmtCount(q.picked4k)) : ''}
+              {q.picked4k > 0 ? C.quality.picked4k(q.picked4k, fmtCount(q.picked4k)) : ''}
             </Text>
           ) : null}
           {groups}
@@ -139,6 +139,6 @@ const makeStyles = (c: ThemeColors) =>
     recT: { ...type.bodyStrong, fontSize: type.size.base, color: c.text },
     recV: { ...type.mono, fontSize: type.size.base, color: c.text, fontVariant: ['tabular-nums'] },
     group: { marginTop: spacing.md },
-    qh: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    qh: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm, justifyContent: 'space-between', alignItems: 'center' },
     bold: { ...type.bodyStrong, color: c.text },
   });

@@ -48,8 +48,10 @@ export interface Router {
   navigate(href: Href): void;
   back(): void;
   dismissTo(href: Href): void;
+  dismissAll(): void;
   setParams(params: Record<string, string | undefined>): void;
   canGoBack(): boolean;
+  canDismiss(): boolean;
 }
 
 export function useRouter(): Router {
@@ -65,8 +67,10 @@ export function useRouter(): Router {
       navigate: (href) => go(href, 'push'),
       dismissTo: (href) => go(href, 'dismissTo'),
       back: () => apply(nav.back(state)),
+      dismissAll: () => apply(nav.dismissAll(state)),
       setParams: (params) => apply(nav.setParams(state, params)),
       canGoBack: () => state.stack.length > 1,
+      canDismiss: () => state.stack.length > 1,
     }),
     [go, apply, state],
   );
@@ -80,8 +84,10 @@ export const router: Router = {
   navigate: (href) => activeRouter?.navigate(href),
   back: () => activeRouter?.back(),
   dismissTo: (href) => activeRouter?.dismissTo(href),
+  dismissAll: () => activeRouter?.dismissAll(),
   setParams: (params) => activeRouter?.setParams(params),
   canGoBack: () => activeRouter?.canGoBack() ?? false,
+  canDismiss: () => activeRouter?.canDismiss() ?? false,
 };
 
 /** Binds the module-level router to the provider's. Called by NavigationProvider's host. */

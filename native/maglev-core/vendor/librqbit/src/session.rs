@@ -785,7 +785,9 @@ impl Session {
                     b
                 };
 
+                // Maglev: HTTP/1.1 only (hunk H1 in MAGLEV_PATCH.md).
                 builder
+                    .http1_only()
                     .user_agent(&client_name_and_version)
                     .build()
                     .context("error building HTTP(S) client")?
@@ -1493,6 +1495,7 @@ impl Session {
                 client_name_and_version: self.client_name_and_version.clone(),
                 file_priority_order: Default::default(), // MAGLEV PATCH
                 ratelimits_override: Default::default(), // MAGLEV PATCH
+                maglev_no_seed: Default::default(), // MAGLEV PATCH (hunk 33)
                 web_seeds: WebSeeds::new(web_seeds, opts.disable_web_seeds, self.disable_web_seeds), // MAGLEV PATCH
                 trackers_override: Default::default(), // MAGLEV PATCH (T2)
                 init_only_files: parking_lot::Mutex::new(only_files.clone()), // MAGLEV PATCH (hunk 25)

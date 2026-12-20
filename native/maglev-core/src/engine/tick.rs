@@ -35,8 +35,12 @@ impl MaglevEngine {
         }
     }
 
+    /// Both passes read folders, stat every file of every torrent and write files with a flush to the disk. On a big
+    /// library that blocks for long stretches, and the runtime has only two workers, which also carry every transfer
+    /// and the stream server: run there, a pass stalls them all. So each pass runs on the blocking pool instead.
     pub(super) fn start_tick_loop(self: &Arc<Self>) {
         let me = self.clone();
+        let handle = self.handle.clone();
         let jh = self.handle.spawn(async move {
             let mut iv = tokio::time::interval(Duration::from_secs(1));
             iv.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -45,24 +49,26 @@ impl MaglevEngine {
                 iv.tick().await;
                 passes += 1;
                 let e = me.clone();
+                // Awaited, so a slow pass delays the next one (missed seconds are skipped) and passes never pile up.
                 // A panic in one tick must not stop the loop.
-                let _ = tokio::spawn(async move { e.tick().await }).await;
-                // The file health scan runs on its own task, outside the tick lock,
-                // because fixing a torrent can mean a recheck.
-                if passes % FILE_SCAN_EVERY_PASSES == 0 {
+                let _ = off_workers(&handle, move || async move { e.tick().await }).await;
+                // The file health scan runs on its own thread, outside the tick lock, because fixing a torrent can
+                // mean a recheck. Not awaited; while one still runs, the next is skipped before it takes a thread
+                // (`scan_file_health` also refuses to overlap itself).
+                if passes % FILE_SCAN_EVERY_PASSES == 0 && !me.scanning.load(Ordering::SeqCst) {
                     let e = me.clone();
-                    tokio::spawn(async move {
+                    drop(off_workers(&handle, move || async move {
                         e.scan_file_health().await;
-                    });
+                    }));
                 }
             }
         });
         *self.tick_task.lock() = Some(jh);
     }
 
-    /// Output folder join of every included, non-padding file; true when one is gone from disk
-    /// although the torrent had verified data before.
-    pub(super) fn files_missing(&self, id: &str, h: &Handle20) -> Option<ErrorInfo> {
+    /// Output folder join of every included, non-padding file: the indices of the ones gone from disk although
+    /// the torrent had verified data in them before. The paths that tag `files_missing` count these for the card.
+    pub(super) fn missing_files_now(&self, id: &str, h: &Handle20) -> Vec<u32> {
         let had_progress = self
             .meta
             .lock()
@@ -71,34 +77,76 @@ impl MaglevEngine {
             .unwrap_or(false);
         let lost = self.lost_files(id);
         if !had_progress && lost.is_empty() {
-            return None;
+            return Vec::new();
         }
         let only = h.only_files();
         let folder = h.output_folder().to_path_buf();
         // Per-file verified bytes; empty while the torrent is checking or in error. A file with no
         // verified bytes is not "missing": it is made again by its first write.
         let progress = h.stats().file_progress;
-        let missing = h
-            .with_metadata(|m| {
-                m.file_infos.iter().enumerate().any(|(i, fi)| {
+        h.with_metadata(|m| {
+            m.file_infos
+                .iter()
+                .enumerate()
+                .filter(|(i, fi)| {
                     !fi.attrs.padding
                         && fi.len > 0
-                        && only.as_ref().map(|o| o.contains(&i)).unwrap_or(true)
+                        && only.as_ref().map(|o| o.contains(i)).unwrap_or(true)
                         && (progress.is_empty()
-                            || progress.get(i).copied().unwrap_or(0) > 0
-                            || lost.contains(&(i as u32)))
+                            || progress.get(*i).copied().unwrap_or(0) > 0
+                            || lost.contains(&(*i as u32)))
                         && !folder.join(&fi.relative_filename).exists()
                 })
-            })
-            .unwrap_or(false);
-        if missing {
-            Some(ErrorInfo {
-                code: ErrorCode::FilesMissing,
-                message: "Some downloaded files are missing. Recheck to download them again."
-                    .to_string(),
-            })
-        } else {
-            None
+                .map(|(i, _)| i as u32)
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// A seed-limit stop with a file ticked since has something to download again (`releases_seed_stop`). Decided
+    /// before the plan, so the pass right after the tick (`set_included_files` runs one) also queues it. Only a torrent
+    /// with no health tag is released, and only with its folder there and its downloaded files in place: a missing SD
+    /// card leaves it stopped, and files gone (a staged copy freed at the stop, say) send it to Needs your choice, never
+    /// to a silent download of everything again. `missing_files_now` takes the metadata lock itself, so this runs outside it.
+    fn release_seed_stops(&self, handles: &[Handle20], gated: &HashSet<String>) {
+        let moving: HashSet<String> = self.moves.lock().keys().cloned().collect();
+        for h in handles {
+            let id = h.info_hash().as_string();
+            if moving.contains(&id) || gated.contains(&id) || nothing_selected(h) {
+                continue;
+            }
+            let held = self
+                .meta
+                .lock()
+                .get(&id)
+                .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) && m.health.is_none())
+                .unwrap_or(false);
+            if !held {
+                continue;
+            }
+            let mut stats = h.stats();
+            stats.finished = real_finished(h, &stats);
+            if !releases_seed_stop(Some(PAUSED_BY_SEED_LIMIT), stats.finished, rq_state(&stats)) {
+                continue;
+            }
+            if !folder_scannable(h.output_folder()) {
+                continue;
+            }
+            let gone = self.missing_files_now(&id, h);
+            self.meta.lock().update(&id, |m| {
+                if m.paused_by.as_deref() != Some(PAUSED_BY_SEED_LIMIT) || m.health.is_some() {
+                    return;
+                }
+                if !gone.is_empty() {
+                    m.health = Some(HEALTH_FILES_MISSING.to_string());
+                    grow_missing(m, &gone);
+                    m.paused_by = Some(HEALTH_FILES_MISSING.to_string());
+                    m.queued = false;
+                } else {
+                    m.paused_by = None;
+                    m.queued = true;
+                }
+            });
         }
     }
 
@@ -115,14 +163,21 @@ impl MaglevEngine {
     /// nothing to a torrent that isn't running, so a pause tapped while the torrent was briefly
     /// paused (or in error) by the engine left librqbit alone; the unpause has started it since.
     /// Stop it again. A pause tapped after this read sees it running and pauses it itself.
-    pub(super) async fn repause_if_user_paused(&self, id: &str, h: &Handle20) {
-        let user_paused = self
+    /// A seed-limit stop (also "Stop when done") is held the same way: a finished torrent the user wants
+    /// stopped must not upload while the engine had it running for a moment. A resume that found no room above the
+    /// storage reserve leaves the same trace (`hold_for_room`: a `storage_full` tag), and is stopped again too
+    /// (specs/transfer-rules, `ResumeNeedsRoom`).
+    pub(super) async fn repause_if_held(&self, id: &str, h: &Handle20) {
+        let held = self
             .meta
             .lock()
             .get(id)
-            .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
+            .map(|m| {
+                matches!(m.paused_by.as_deref(), Some(PAUSED_BY_USER) | Some(PAUSED_BY_SEED_LIMIT))
+                    || m.health.as_deref() == Some(HEALTH_STORAGE_FULL)
+            })
             .unwrap_or(false);
-        if user_paused {
+        if held {
             self.ensure_paused(h).await;
         }
     }
@@ -166,13 +221,27 @@ impl MaglevEngine {
         let id = a.id().to_string();
         let expected = snap_gen.get(&id).copied().unwrap_or(0);
         match &a {
-            Action::Pause { .. } | Action::Queue { .. } | Action::Park { .. } => {
+            Action::Pause { .. } | Action::Park { .. } => {
                 let mut applied = false;
                 self.meta.lock().update(&id, |m| {
                     applied = apply_meta_action(m, expected, &a);
                 });
                 if !applied {
                     return;
+                }
+                if let Some(h) = by_id.get(&id) {
+                    self.ensure_paused(h).await;
+                }
+            }
+            Action::Queue { .. } => {
+                // A rule's lift into the queue clears the rule's tag, and the planner's later start from the queue is
+                // checked by no one, so the lift is admitted here like one into a slot.
+                let (applied, held) = self.apply_lift_admitted(&id, by_id.get(&id), expected, &a);
+                if !applied {
+                    return;
+                }
+                if held {
+                    self.save_meta();
                 }
                 if let Some(h) = by_id.get(&id) {
                     self.ensure_paused(h).await;
@@ -190,27 +259,55 @@ impl MaglevEngine {
                         return;
                     }
                     // Files gone: Needs your choice, never a silent restart that makes them again.
-                    if self.files_missing(&id, h).is_some() {
+                    let gone = self.missing_files_now(&id, h);
+                    if !gone.is_empty() {
                         self.meta.lock().update(&id, |m| {
                             if m.user_gen == expected {
                                 m.health = Some(HEALTH_FILES_MISSING.to_string());
+                                grow_missing(m, &gone);
                                 m.queued = false;
                             }
                         });
                         return;
                     }
-                    let mut applied = false;
-                    self.meta.lock().update(&id, |m| {
-                        applied = apply_meta_action(m, expected, &a);
-                    });
+                    let (applied, held) = self.apply_lift_admitted(&id, Some(h), expected, &a);
                     if !applied {
                         return;
                     }
+                    if held {
+                        self.save_meta();
+                        self.ensure_paused(h).await;
+                        return;
+                    }
                     self.ensure_running(&id, h).await;
-                    self.repause_if_user_paused(&id, h).await;
+                    self.repause_if_held(&id, h).await;
                 }
             }
         }
+    }
+
+    /// Applies a Resume or Queue `a` to the meta. A rule other than the storage guard's lifting (Wi-Fi is back, the
+    /// schedule opens) lets the torrent write again with no tap, so it is admitted like a resume, under the same lock,
+    /// and held as Storage full without the room (`hold_for_room`); the free-space poll lets it go once the room is
+    /// back. The startup hold is left out: its lift puts back what was running before the engine started. Returns
+    /// whether anything was written, and whether the torrent was held.
+    fn apply_lift_admitted(&self, id: &str, h: Option<&Handle20>, expected: u64, a: &Action) -> (bool, bool) {
+        let _admission = self.downloads.admission();
+        let lifts = self.meta.lock().get(id).is_some_and(lifts_rule);
+        let room = match h {
+            Some(h) if lifts => self.torrent_resume_room(id, h),
+            _ => super::control::Admitted::GO,
+        };
+        let mut applied = false;
+        self.meta.lock().update(id, |m| {
+            if !room.held {
+                applied = apply_meta_action(m, expected, a);
+            } else if m.user_gen == expected {
+                super::control::hold_for_room(m);
+                applied = true;
+            }
+        });
+        (applied, room.held)
     }
 
     /// One governance pass: refresh counters, plan, apply, persist.
@@ -227,6 +324,7 @@ impl MaglevEngine {
         // Torrents whose check hasn't ended yet and that hold files of Maglev's own: judged first, and left out of
         // the plan until they are.
         let gated = self.run_gates(&handles).await;
+        self.release_seed_stops(&handles, &gated);
         let now = now_secs();
         let cfg = self.config.lock().clone();
         let blocked = self.blocked.lock().clone();
@@ -243,6 +341,8 @@ impl MaglevEngine {
         let mut to_snapshot: Vec<(String, Handle20)> = Vec::new();
         let mut to_unsnapshot: Vec<String> = Vec::new();
         let mut gave_up: Vec<String> = Vec::new();
+        // Torrents with every file skipped: kept paused and out of the plan.
+        let mut parked: Vec<Handle20> = Vec::new();
         // Downloading torrents with no peer or no byte yet: candidates for the reachability log line.
         let mut stuck: Vec<String> = Vec::new();
         // A torrent downloading that Boost may help (not private): Kotlin keeps mobile data up for it.
@@ -260,6 +360,15 @@ impl MaglevEngine {
                 if !meta.contains(&id) {
                     meta.insert(&id, default_meta(h, now));
                 }
+                // Nothing selected means nothing to download. The planner would see an unfinished torrent that
+                // is not running and start it (it would then sit "downloading" nothing), and librqbit's own
+                // "finished" would make it a seed. So it is kept paused and out of the plan, and the plan sees
+                // it again once a file is ticked.
+                if nothing_selected(h) {
+                    parked.push(h.clone());
+                    by_id.insert(id, h.clone());
+                    continue;
+                }
                 let mut stats = h.stats();
                 stats.finished = real_finished(h, &stats);
                 let rq = rq_state(&stats);
@@ -270,6 +379,11 @@ impl MaglevEngine {
                 // "Resume anyway" ends when the download finishes.
                 if m.allowed_anyway && stats.finished && !m.allowed_anyway_seeding {
                     m.allowed_anyway = false;
+                }
+                // A seed-limit waiver given so missing files could download ends once they are back. Only a checked
+                // torrent's "finished" counts, never one still being checked after a Recheck.
+                if matches!(rq, RqState::Live | RqState::Paused) {
+                    end_download_waiver(m, stats.finished);
                 }
 
                 let prev_uploaded = m.uploaded_base.saturating_add(m.last_uploaded_seen);
@@ -296,6 +410,8 @@ impl MaglevEngine {
                 }
                 let errored = m.last_error.is_some()
                     || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL));
+                // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
+                h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
                 if matches!(rq, RqState::Live | RqState::Paused) {
                     let has_snapshot = self.filehealth.lock().has(&id);
                     match snapshot_step(has_snapshot, stats.finished, m.health.is_none()) {
@@ -334,7 +450,7 @@ impl MaglevEngine {
                         crate::timing::mobile_share(seen.entry(id.clone()).or_default(), now_mobile, got)
                     };
                     m.timing.add_down(got - boosted, metered);
-                    m.timing.add_down(boosted, true);
+                    m.timing.add_boost_down(boosted);
                     m.timing.add_up(uploaded.saturating_sub(prev_uploaded), metered);
                     if downloading
                         && !h.with_metadata(|md| md.info.info().private).unwrap_or(true)
@@ -398,6 +514,7 @@ impl MaglevEngine {
                     limits_waived: m.limits_waived,
                     health: m.health.clone(),
                     exempt: m.allowed_anyway,
+                    stop_when_done: m.stop_when_done,
                 });
                 snap_gen.insert(id.clone(), m.user_gen);
                 if *m != before {
@@ -452,6 +569,9 @@ impl MaglevEngine {
                 meta.mark_dirty();
             }
         }
+        for h in &parked {
+            self.ensure_paused(h).await;
+        }
         // After the meta lock: the diag log takes its own lock only to pick ids, then reads librqbit without it.
         self.log_peer_reach(&stuck, &by_id);
         crate::boost_torrent::torrents_downloading(boost_wanted);
@@ -482,4 +602,25 @@ impl MaglevEngine {
             self.save_meta();
         }
     }
+}
+
+/// The planner is starting a torrent that a rule other than the storage guard's held (Wi-Fi only, VPN, a schedule,
+/// battery): its `paused_by` is that rule's tag, no health tag holds it, and the tag is not the engine's startup hold.
+pub(super) fn lifts_rule(m: &TorrentMeta) -> bool {
+    m.health.is_none()
+        && m.paused_by.as_deref().is_some_and(|t| {
+            t != PAUSED_BY_USER && t != crate::scheduler::TAG_STORAGE_FULL && t != super::STARTUP_HOLD
+        })
+}
+
+/// Runs an async pass on the runtime's blocking pool, driven there by `Handle::block_on` (the way the JNI calls already
+/// run engine work), so the blocking file IO inside it never holds one of the runtime's workers. Whatever the pass
+/// spawns or awaits still uses the runtime. The future is made on the blocking thread, so it need not be `Send`.
+pub(super) fn off_workers<T, F>(handle: &Handle, make: impl FnOnce() -> F + Send + 'static) -> JoinHandle<T>
+where
+    T: Send + 'static,
+    F: std::future::Future<Output = T>,
+{
+    let h = handle.clone();
+    handle.spawn_blocking(move || h.block_on(make()))
 }

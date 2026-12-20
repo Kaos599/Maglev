@@ -102,8 +102,9 @@ pub struct DlRecord {
     /// The debrid job that owns this download, and the file of the torrent it holds.
     pub debrid_job_id: Option<String>,
     pub file_key: Option<String>,
-    /// The user had paused a secret-link download when the app stopped. It waits for a fresh link like any other, then
-    /// goes back to paused instead of starting by itself.
+    /// The user had paused this download (by hand, or with Stop Maglev) when the app stopped, and the restart lost its
+    /// link. It waits for a fresh link like any other, then goes back to paused instead of starting by itself. Saved,
+    /// so a second restart before the link comes keeps it; cleared when the download leaves the wait any other way.
     pub resume_paused: bool,
     /// Unsorted root folder captured when sort-by-type is waiting on first probe (or sorted).
     pub base_folder: Option<String>,
@@ -113,6 +114,10 @@ pub struct DlRecord {
     pub sorted_into: Option<String>,
     /// True when creating/writing the type folder failed (non-ENOSPC) and we fell back to root.
     pub sort_fallback: bool,
+    /// The playlist folder kept while the type folder waits for the first probe; it goes inside the type folder. Once the
+    /// folder is fixed it is part of `folder` and `sorted_into`, and this is no longer read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
     /// Explicit category hint captured at Add while type-folder resolution waits for first probe.
     #[serde(default)]
     pub sort_category: Option<String>,
@@ -135,6 +140,23 @@ pub struct DlRecord {
     /// alone, since the add didn't make it on its own.
     #[serde(default)]
     pub kept_existing: bool,
+    /// The link answered a resume with a web page (or anything but the file) while bytes were held, so the download
+    /// waits for a new link as an expired link, not as a sign in. Not saved: on a restart the saved `LINK_EXPIRED`
+    /// error keeps it. Cleared when the download starts again.
+    #[serde(skip)]
+    pub page_on_resume: bool,
+    /// The resume that sent the download to wait for a new link got what looks like the whole file (file bytes as a
+    /// 200) with nothing to prove it is the same file. The same link would answer the same way every time, so
+    /// pasting it again starts over from 0 instead of waiting again. Saved, since the same paste after a restart
+    /// would loop too; cleared when the download starts again.
+    #[serde(default)]
+    pub unproven_whole: bool,
+    /// The link's only secret is its query (a TorBox direct link with `?token=`, a signed CDN link): no user name and
+    /// password, no cookie, not a debrid job's link, not a video-site read, not a stream. The list still saves it
+    /// without the query; Kotlin keeps the whole link in the phone's encrypted store and hands it back before the next
+    /// start (`nativeSetKeptLinks`), so the restart doesn't lose it. Saved; not a secret.
+    #[serde(default)]
+    pub keep_link: bool,
 }
 
 impl Default for DlRecord {
@@ -189,12 +211,16 @@ impl Default for DlRecord {
             sort_pending: false,
             sorted_into: None,
             sort_fallback: false,
+            subfolder: None,
             sort_category: None,
             sort_folders: None,
             video: None,
             existing: None,
             adopted: false,
             kept_existing: false,
+            page_on_resume: false,
+            unproven_whole: false,
+            keep_link: false,
         }
     }
 }

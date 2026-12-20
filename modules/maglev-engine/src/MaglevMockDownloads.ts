@@ -48,6 +48,8 @@ const boostSkipped = (i: { url: string; debridJobId?: string | null }) => !!i.de
 interface Item extends Omit<DownloadSnapshot, 'downLimitBps'> {
   url: string;
   limit: number;
+  /** Added with Add to queue and not started since. */
+  queued?: boolean;
   pageUrl?: string | null;
   origin?: string | null;
   /** Ticks left in `resolving` before the probe answers. */
@@ -60,16 +62,17 @@ interface Item extends Omit<DownloadSnapshot, 'downLimitBps'> {
   activeMs: number;
 }
 
-/** What the engine saves of a page URL: no query when a key looks like a secret, and nothing when it ends up empty. */
+/** What the engine saves of a page URL: the secret-looking query keys (and the fragment) cut off, the other keys kept, and nothing when it ends up empty. */
 export function cleanPageUrl(raw: string | undefined | null): string | null {
   const t = (raw ?? '').trim();
   if (!t) return null;
   const q = t.indexOf('?');
   if (q < 0) return t;
   const secret = /(^|[^a-z0-9])(token|secret|password|passwd|pwd|signature|sig|session|sessionid|apikey|key|auth|jwt|sign)([^a-z0-9]|$)/i;
-  const query = t.slice(q + 1).split('#')[0];
-  const hit = query.split('&').some((kv) => secret.test(kv.split('=')[0] ?? ''));
-  return hit ? t.slice(0, q) || null : t;
+  const pairs = t.slice(q + 1).split('#')[0].split('&');
+  const kept = pairs.filter((kv) => !secret.test(kv.split('=')[0] ?? ''));
+  if (kept.length === pairs.length) return t;
+  return (t.slice(0, q) + (kept.length ? `?${kept.join('&')}` : '')) || null;
 }
 
 function hash(s: string): number {
@@ -154,6 +157,7 @@ export class MockDownloads {
         name: i.name,
         state: i.state,
         pausedBy: i.state === 'paused' ? i.pausedBy : null,
+        ...(i.queued && i.state === 'paused' && i.downloaded === 0 ? { notStarted: true } : {}),
         allowedAnyway: i.allowedAnyway === true,
         pageUrl: i.pageUrl ?? null,
         origin: i.origin ?? null,
@@ -177,6 +181,7 @@ export class MockDownloads {
         sessionBytes: i.sessionBytes ?? 0,
         bytesWifi: i.bytesWifi ?? 0,
         bytesMobile: i.bytesMobile ?? 0,
+        boostMobileBytes: i.boostMobileBytes ?? 0,
         ...(i.debridJobId ? { debridJobId: i.debridJobId, fileKey: i.fileKey ?? null, secretLink: true } : {}),
       }));
   }
@@ -217,6 +222,7 @@ export class MockDownloads {
       name: options?.name ? sanitizeFileName(options.name) : nameFromUrl(check.url),
       size: mockSizeFor(check.url),
       resumable: !check.url.toLowerCase().includes('noresume'),
+      splittable: !/noresume|noetag/.test(check.url.toLowerCase()),
       urlDisplay: check.display,
       contentType: null,
     };
@@ -272,7 +278,8 @@ export class MockDownloads {
       bytesWifi: 0,
       bytesMobile: 0,
     };
-    if (options?.paused) item.pausedBy = 'user';
+    if (options?.paused || options?.queued) item.pausedBy = 'user';
+    if (options?.queued) item.queued = true;
     this.items.set(id, item);
     this.hooks.changed();
     return { ok: true, id };
@@ -302,6 +309,7 @@ export class MockDownloads {
   resume(id: string): EngineResult {
     const i = this.items.get(id);
     if (!i) return fail('NOT_FOUND', "That download isn't in your list");
+    i.queued = false;
     if (i.state === 'paused') {
       i.state = 'queued';
       i.pausedBy = null;
@@ -327,6 +335,11 @@ export class MockDownloads {
         i.bytesWifi = 0;
         i.bytesMobile = 0;
       }
+    }
+    // Trying again is a start by hand, so an Add to queue row doesn't end paused again.
+    if (i.queued) {
+      i.queued = false;
+      i.pausedBy = null;
     }
     i.state = 'resolving';
     i.resolveTicks = 1;
@@ -470,6 +483,7 @@ export class MockDownloads {
           else if (this.boostOn(i)) {
             const mobile = Math.floor(got * BOOST_SHARE);
             i.bytesMobile = (i.bytesMobile ?? 0) + mobile;
+            i.boostMobileBytes = (i.boostMobileBytes ?? 0) + mobile;
             i.bytesWifi = (i.bytesWifi ?? 0) + got - mobile;
             this.hooks.boostBytes?.(mobile);
           } else i.bytesWifi = (i.bytesWifi ?? 0) + got;

@@ -20,10 +20,24 @@ object QuickShareText {
     const val SERVER_BUSY = "The server is busy"
     const val COULD_NOT_CHECK = "Couldn't check this link"
     const val TRY_AGAIN = "Try again"
+    const val PASTE_ANOTHER = "Paste another link"
+
+    /** The card's title over a share link's own words (`SHARE_*`, http_dl/share_link.rs), short enough for one line. */
+    fun shareTitle(code: String): String = when (code) {
+        "SHARE_PRIVATE" -> "Private file"
+        "SHARE_QUOTA" -> "Too many downloads today"
+        "SHARE_NOT_A_FILE" -> "Not a download"
+        "SHARE_FOLDER" -> "A folder, not a file"
+        "SHARE_GONE" -> "Couldn't find the file"
+        else -> "Couldn't find the file"
+    }
     const val NO_LINK = "No link in what you shared"
     const val COPY_DETAILS = "Copy details"
     const val DETAILS_COPIED = "Copied. Paste it into your bug report."
     const val ALREADY_IN = "Already in Maglev"
+    const val ADD_TO_QUEUE = "Add to queue"
+    const val ADDED_TO_QUEUE = "Added to queue"
+    const val ADDING_TO_QUEUE = "Adding to queue"
     const val ADDED = "Added to Maglev"
     const val ADDED_SERVICE_LATER = "Added to Maglev. It starts when you open the app."
     const val COULD_NOT_ADD = "Couldn't add that. Try again."
@@ -45,6 +59,7 @@ object QuickShareText {
     const val LOOKING_FOR_VIDEO = "Looking for a video on this page…"
     const val READING_PLAYLIST = "Reading the playlist…"
     const val STILL_READING = "Still reading. Some sites take a while."
+    const val DOWNLOAD_AFTER_READ = "Download saves it as soon as it's read."
     const val GETTING_READY = "Getting video support ready…"
     const val MORE_OPTIONS = "More options"
     const val PICK_QUALITY = "Pick a quality"
@@ -53,6 +68,7 @@ object QuickShareText {
     const val PART_OF_PLAYLIST = "Part of a playlist"
     const val GET_PLAYLIST = "Get the playlist"
     const val CHOOSE_VIDEOS = "Choose videos"
+    const val CHOOSE_SONGS = "Choose songs"
     const val OPEN_IN_BROWSER = "Open in Maglev's browser"
     const val UPDATE_NOW = "Update now"
     const val ADDING_TO_MAGLEV = "Adding to Maglev"
@@ -68,7 +84,7 @@ object QuickShareText {
     // `quickShareCopy.bar` and `quickShareCopy.video` in constants/copy.ts.
     const val BAR_STARTS_LATER = "It starts when you open the app."
     const val BAR_ALREADY = "Already adding this video"
-    const val BAR_CANCELLED = "Cancelled"
+    const val BAR_CANCELLED = "Canceled"
     const val UNDO = "Undo"
     const val ASK_HINT = "You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites."
     const val CHANGE = "Change"
@@ -77,7 +93,7 @@ object QuickShareText {
     fun barLine(site: String, what: String) = "$site · $what"
     const val STORAGE_TITLE = "Maglev can't save to your download folder"
     const val STORAGE_BODY = "Pick the folder again in Storage settings."
-    const val OPEN_STORAGE = "Open storage settings"
+    const val OPEN_STORAGE = "Storage settings"
 
     // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).
     const val NEEDS_TITLE_SHORT = "Needs your account"
@@ -133,6 +149,10 @@ object QuickShareText {
     }
     const val NO_AUDIO = "This video has no sound Maglev can save."
     const val TALLEST = "The tallest this video has"
+    /** The picked height has no decoder on this phone (every other height is the same, or it was picked by hand). */
+    const val WONT_PLAY = "This phone's player can't play this format."
+    /** The Video quality setting reaches a taller height, but this phone can't play it, so a shorter one is picked. */
+    const val TALLER_WONT_PLAY = "Taller sizes won't play on this phone"
 
     /** "You'll get 1080p video · 252 MB", "You'll get 1080p video · ~252 MB", "You'll get M4A audio · size unknown": what the read says the file will be. */
     /** [size] is already a size label from `VideoSiteInfo.sizeLabel`, null when the site gave none. */
@@ -140,10 +160,14 @@ object QuickShareText {
     /** [line] is the Audio plan's own line ("Opus audio, 160 kbps · ~4.1 MB"): the kind, the bitrate and the size in one. */
     fun youllGetLine(line: String) = "You'll get $line"
     fun postVideos(n: Int) = "This post has $n videos. Maglev saves the first."
-    fun playlistMeta(n: Int) = if (n == 1) "Playlist · 1 video" else "Playlist · $n videos"
+    fun playlistMeta(n: Int, music: Boolean = false) =
+        if (music) (if (n == 1) "Playlist · 1 song" else "Playlist · $n songs")
+        else if (n == 1) "Playlist · 1 video" else "Playlist · $n videos"
     fun firstOf(shown: Int, total: Int) = "Showing the first $shown of $total"
-    fun unavailableLine(n: Int) =
-        if (n == 1) "1 video can't be downloaded. It's private or removed." else "$n videos can't be downloaded. They're private or removed."
+    fun unavailableLine(n: Int, songs: Boolean = false): String {
+        val one = if (songs) "song" else "video"
+        return if (n == 1) "1 $one can't be downloaded. It's private or removed." else "$n ${one}s can't be downloaded. They're private or removed."
+    }
     fun tooLong(host: String) = "$host took too long to answer"
     fun freeUp(size: String) = "Free up $size to download it."
 
@@ -151,7 +175,7 @@ object QuickShareText {
      * Error titles (banner style) per read error code. An unknown code is "Couldn't read this video". [source] only
      * matters for a missing sign-in: the cookies file has nothing for the site, or the browser isn't signed in.
      */
-    fun errorTitle(code: String?, source: String? = null): String = when (code) {
+    fun errorTitle(code: String?, source: String? = null, post: Boolean = false): String = when (code) {
         "SITE_NOT_SUPPORTED" -> "No video Maglev can read here"
         "SITE_STREAM_ONLY" -> "Save this one from Maglev's browser"
         "SITE_NO_FORMAT" -> "Maglev can't save this video"
@@ -173,30 +197,40 @@ object QuickShareText {
         "SITE_UPCOMING" -> "This video hasn't started yet"
         "NETWORK" -> "You're offline"
         "VIDEO_SITES_OUTDATED" -> "Video support needs an update"
+        "SITE_JS_ENGINE_FAILED" -> "Can't read YouTube on this phone"
+        "SITE_BLOCKS_READER" -> "This site is blocking Maglev"
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available"
         "PLAYLIST_EMPTY" -> "Nothing to download in this playlist"
         "LAN_ADDRESS" -> "This address is on your own network"
-        else -> "Couldn't read this video"
+        // A photo post is not a video: the general title names the post instead. As `videoReadErrorTitle` in constants/copy.ts.
+        else -> if (post) "Couldn't read this post" else "Couldn't read this video"
     }
 
     /**
      * The error's body. An unknown code gets the failed read's. [site] is the site that asked for an account
      * (`details.site`) and [source] where the account would have come from (`details.source`); neither is ever yt-dlp's text.
      */
-    fun errorBody(code: String?, site: String? = null, source: String? = null): String = when (code) {
+    fun errorBody(code: String?, site: String? = null, source: String? = null, post: Boolean = false): String = when (code) {
+        // [post] is a link to a post site (`VideoHosts.isPostLink`): its words say "post", as `videoSiteErrorMessage` does.
         "SITE_NOT_SUPPORTED" -> "Open it in Maglev's browser to find the video."
         "SITE_STREAM_ONLY" -> "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos."
         "SITE_NO_FORMAT" -> "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy."
         "SITE_PROTECTED" -> "The site locks this video, so Maglev can't save it."
         "SITE_UNAVAILABLE" -> "It may be private, removed or blocked where you are."
-        "SITE_NEEDS_LOGIN" -> "${siteOr(site)} only shows this video to people who are signed in."
-        "SITE_SIGN_IN_REFUSED" -> "Your ${if (site != null) "$site " else ""}account can't watch this video. It may be for members only or private."
+        "SITE_NEEDS_LOGIN" -> "${siteOr(site)} only shows this ${if (post) "post" else "video"} to people who are signed in."
+        "SITE_SIGN_IN_REFUSED" ->
+            if (post) "Your ${if (site != null) "$site " else ""}account can't see this post. It may be for members only or private."
+            else "Your ${if (site != null) "$site " else ""}account can't watch this video. It may be for members only or private."
         "SITE_BLOCKED_WITH_SIGN_IN" -> "YouTube blocked this video even with your account. Signing in again won't help. Try again later."
-        "SITE_RATE_LIMITED" -> "YouTube is limiting your account or connection for up to an hour. Try again later."
+        "SITE_RATE_LIMITED" -> {
+            val s = site?.trim()?.ifEmpty { null }
+            if (s != null && s != "youtube.com") "$s is limiting your account or connection for now. Try again later."
+            else "YouTube is limiting your account or connection for up to an hour. Try again later."
+        }
         "SIGN_IN_PRIVATE" -> "Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser."
         "SIGN_IN_BROWSER_UNSUPPORTED" -> "Maglev's browser can't share its sign-in on this phone."
         "SIGN_IN_MISSING" ->
-            if (source == "file") "The cookies file you imported has nothing for ${site ?: "this site"}." else "${siteOr(site)} only shows this video to people who are signed in."
+            if (source == "file") "The cookies file you imported has nothing for ${site ?: "this site"}." else "${siteOr(site)} only shows this ${if (post) "post" else "video"} to people who are signed in."
         "SIGN_IN_FILE_UNREADABLE" -> "Maglev can't open the cookies file you imported any more."
         "SIGN_IN_UNAVAILABLE" -> "Maglev couldn't use your account just now. Try again."
         "SITE_NO_VIDEO" -> "There's no video in this post. Open it in Maglev's browser to see it."
@@ -207,10 +241,12 @@ object QuickShareText {
         "READ_TIMEOUT" -> "The site didn't answer in time. Try again."
         "NETWORK" -> "Connect to the internet, then try again."
         "VIDEO_SITES_OUTDATED" -> "Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now."
+        "SITE_JS_ENGINE_FAILED" -> "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it."
+        "SITE_BLOCKS_READER" -> "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead."
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available in this build."
         "PLAYLIST_EMPTY" -> "It's empty, or every video in it is private or removed."
         "LAN_ADDRESS" -> "Maglev doesn't read video from addresses on your own network."
-        else -> "Something went wrong on the site's side. Try again."
+        else -> if (post) "Couldn't read this post. Try again." else "Something went wrong on the site's side. Try again."
     }
 }
 
@@ -234,7 +270,7 @@ object VideoErrorSteps {
         "SITE_NOT_SUPPORTED", "SITE_NO_FORMAT", "SITE_STREAM_ONLY", "SITE_UNAVAILABLE", "SITE_NO_VIDEO", "PLAYLIST_EMPTY" ->
             ErrorStep.BROWSER to ErrorStep.CLOSE
         "SITE_PROTECTED", "SITE_UPCOMING", "SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
-        "STREAM_LIVE" -> ErrorStep.CLOSE to ErrorStep.BROWSER
+        "STREAM_LIVE", "SITE_JS_ENGINE_FAILED", "SITE_BLOCKS_READER" -> ErrorStep.CLOSE to ErrorStep.BROWSER
         "VIDEO_SITES_OUTDATED" -> ErrorStep.UPDATE to ErrorStep.CLOSE
         "NETWORK" -> ErrorStep.RETRY to ErrorStep.CLOSE
         else -> ErrorStep.RETRY to ErrorStep.BROWSER

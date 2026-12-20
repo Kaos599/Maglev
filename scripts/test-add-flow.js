@@ -21,7 +21,7 @@ function check(name, ok) {
 const addTorrent = read('app', 'add-torrent.tsx');
 const addDownload = read('app', 'add-download.tsx');
 const empty = read('components', 'transfers', 'TeachingEmptyState.tsx');
-const chip = read('components', 'transfers', 'ClipboardChip.tsx');
+const bar = read('components', 'transfers', 'useMessageBar.ts');
 const copy = read('constants', 'copy.ts');
 const fab = read('components', 'FloatingActionButton.tsx');
 
@@ -33,16 +33,18 @@ check('input label is "Link" and the help names videos, pages, files and torrent
 check('placeholder is not a magnet URI', !/placeholder="magnet:/.test(addTorrent) && /placeholder="Paste a link"/.test(addTorrent));
 check('Open .torrent file is kept', addTorrent.includes('Open .torrent file'));
 
-check('add-download has a Save to row', addDownload.includes('Save to'));
-check('add-download can change the folder', /maglevEngine\.pickFolder\(\)/.test(addDownload) && /Change/.test(addDownload));
-check('add-download keeps 44px row', /touch\.min/.test(addDownload));
+const saveToCard = read('components', 'add', 'SaveToCard.tsx');
+const useSaveTo = read('components', 'add', 'useSaveTo.ts');
+check('add-download has a Save to card', /<SaveToCard/.test(addDownload) && /title: 'Save to'/.test(read('constants', 'copy.ts')));
+check('add-download can pick a folder from the phone', /maglevEngine\.pickFolder\(\)/.test(useSaveTo) && /Choose from phone/.test(read('constants', 'copy.ts')));
+check('the Save to card keeps 44px chips and rows', /<Chip/.test(saveToCard) && /<ListRow/.test(saveToCard) && !/numberOfLines/.test(saveToCard));
 
 check('empty state copy mentions links and torrents', /Nothing downloading/.test(copy) && /link/i.test(copy.match(/none:\s*\{[^}]*\}/)[0]) && /torrent/i.test(copy.match(/none:\s*\{[^}]*\}/)[0]));  // 0.15: new title
 // 0.15: Search and Browser are now always-shown tiles (required props), not optional quiet buttons.
 check('empty state offers Search and Browser tiles', /onSearch:/.test(empty) && /onBrowse:/.test(empty) && /title="Search"/.test(empty) && /title="Browser"/.test(empty));
 check('empty state tiles are wired to Search and Browser', /onPress=\{onSearch\}/.test(empty) && /onPress=\{onBrowse\}/.test(empty));
 check('clipboard copy works for any link', /Add the link you copied/.test(copy) && !/Magnet link in clipboard/.test(copy));
-check('clipboard chip can show the link host', /link\?:\s*string/.test(chip) && /new URL|host/i.test(chip));
+check('the message bar offers the copied link by its name or host', /clipboardLabel\((p\.)?clip\)/.test(bar) && /new URL|host/i.test(read('constants', 'clipboardCopy.ts')));
 check('FAB label mentions link and torrent', /Add a link or torrent/.test(fab));
 
 // Add multiple links: the + menu row, the paste box and the review list.
@@ -51,21 +53,21 @@ const links = read('app', 'add-links.tsx');
 check('+ menu has Add multiple links and opens the paste box', /multipleTitle: 'Add multiple links'/.test(copy) && /onAddMultiple=\{\(\) => router\.push\(\{ pathname: '\/add-torrent', params: \{ multiple: '1' \} \}\)\}/.test(indexTabs));
 check('paste box counts links, offers Review and Import a .txt file', /Import a \.txt file/.test(copy) && /linkBatchCopy\.review\(found\.length\)/.test(addTorrent) && /type: \['text\/plain'\]/.test(addTorrent) && /MAX_TEXT_BYTES/.test(addTorrent));
 check('review list is a screen and routes engine-first', /name="add-links"/.test(read('app', '_layout.tsx')) && /AddLinksScreen/.test(links));
-check('every addable kind can be ticked and the options sheet is there', !/ADDABLE/.test(links) && /linkQueueStart/.test(links) && /router\.dismissTo\('\/'\)/.test(links) && !/linkQueueUndo/.test(links) && /pickFolderForThisDownload/.test(links) && /mobileDataCountLine/.test(links));
+check('every addable kind can be ticked and the options sheet is there', !/ADDABLE/.test(links) && /linkQueueStart/.test(links) && /router\.dismissTo\('\/'\)/.test(links) && !/linkQueueUndo/.test(links) && /useSaveTo\(\{ batch: true/.test(links) && /mobileDataCountLine/.test(links));
 check('the review list reads a shared list by id', /linkShareTake/.test(links) && /MAX_TEXT_BYTES/.test(links));
 check('a second share while the review list is open replaces the list, not ignored', /if \(taken\.current === token\) return/.test(links) && !/if \(taken\.current\) return/.test(links) && /if \(taken\.current !== token\) return;/.test(links) && /\[params\.batch, params\.file\]\)/.test(links));
 const queueKt = read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'videosites', 'PlaylistQueue.kt');
 check('batch: an entry cut off at adding waits for Wi-Fi like a waiting one', /NETWORK_WAITS = setOf\("waiting", "adding"\)/.test(queueKt) && /optString\("result"\) in NETWORK_WAITS && BatchRules\.needsNetwork/.test(queueKt));
 const hostKt = read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'EngineHost.kt');
 check('batch: every .torrent source (http, https, content, file) is read once and that copy is hashed and added', /fun fetchTorrentOnce\(source: String\): Pair<String, Map<String, Any\?>\?> = localizeSource\(source\)/.test(hostKt) && /if \(!TorrentFetcher\.isWeb\(source\)\) return source to null/.test(hostKt) && /fun isWeb\(source: String\)[^\n]*http:\/\//.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'util', 'TorrentFetcher.kt')) && /local != url && EngineHost\.isTempCopy\(url\)/.test(queueKt));
-check('batch: a fetched .torrent link goes through the saved SOCKS5 proxy, and an unreadable proxy fails the fetch', /TorrentFetcher\.socksFrom\(config\["proxy_url"\] as\? String\)/.test(hostKt) && /savedConfig\(\) \?: return source to Json\.failure/.test(hostKt) && /if \(badProxy != null\) return source to badProxy/.test(hostKt) && /openConnection\(socks\.proxy\)/.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'util', 'TorrentFetcher.kt')));
+check('batch: a fetched .torrent link goes through the saved SOCKS5 proxy, and an unreadable proxy fails the fetch', /TorrentFetcher\.socksFrom\(config\["proxy_url"\] as\? String\)/.test(hostKt) && /savedConfig\(\) \?: return source to Json\.failure/.test(hostKt) && /if \(badProxy != null\) return source to badProxy/.test(hostKt) && /OwnNetwork\.open\(url, socks\?\.proxy, TIMEOUT_MS\)/.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'util', 'TorrentFetcher.kt')));
 check('batch: a magnet with percent-encoded colons still yields its hash', /xt=urn\(\?::\|%3A\)btih\(\?::\|%3A\)/.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'share', 'ShareClassify.kt')));
 check('batch: a file link is never matched against the shortened saved link', !/url_display/.test(queueKt.slice(queueKt.indexOf('private fun claimLink'), queueKt.indexOf('private fun adoptByMark'))));
 check('batch: Undo deletes a torrent\'s files only when none was on disk before the add', /deleteTorrent\(target, withFiles\)/.test(queueKt) && /torrentFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("files_were_there"\) == false/.test(queueKt) && /m\.files_were_there = Some\(were_there\)/.test(readRustModule('native/maglev-core/src/engine.rs')));
 check('batch: Undo keeps a video file the engine only reused (kept, not fetched)', /removeDownload\(target, withFiles\)/.test(queueKt) && /downloadFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("kept_existing"\) != true/.test(queueKt) && /r\.kept_existing = true;/.test(readRustModule('native/maglev-core/src/http_dl/driver/existing_run.rs')) && /"kept_existing": r\.kept_existing/.test(readRustModule('native/maglev-core/src/http_dl/driver/actions.rs')));
-check('result cards above the list scroll inside a capped height', /<ScrollView[^>]*maxHeight/.test(read('components', 'transfers', 'VideoWorkBanners.tsx')));
-check('a finished batch line offers no Dismiss while Undo is offered', /onDismiss=\{canUndo \? undefined : \(\) => void dismiss\(q\.id\)\}/.test(read('components', 'transfers', 'VideoWorkBanners.tsx')));
-check('batch results: a link that is no file and no video says so', /item\.code === 'NOT_A_FILE_NO_VIDEO'\) \? BC\.notAFile/.test(read('app', 'choose-videos.tsx')) && /"NOT_A_FILE_NO_VIDEO"/.test(queueKt));
+check('batches and failed videos are rows in the list, not boxes above it', /ListHeaderComponent=\{listHeader\}/.test(read('app', '(tabs)', 'index.tsx')) && /<WorkRows rows=/.test(read('app', '(tabs)', 'index.tsx')));
+check('a finished batch row offers no Remove while Undo is offered', /if \(!canUndo\) buttons\.push\(\{ label: workRowCopy\.remove/.test(read('components', 'transfers', 'WorkRows.tsx')));
+check('batch results: a link that is no file and no video says so', /code === 'NOT_A_FILE_NO_VIDEO'\) return BC\.notAFile/.test(read('app', 'choose-videos.tsx')) && /"NOT_A_FILE_NO_VIDEO"/.test(queueKt));
 check('review rows are at least 64 tall and never use a side stripe', /minHeight: 64/.test(links) && !/borderLeft|borderRight|borderStart/.test(links));
 
 async function finder() {
@@ -145,10 +147,16 @@ async function finder() {
 
 // Link recognised: the line under the Add a link field, from the link alone.
 async function recognised() {
-  const { recognisedLink } = await import('../utils/linkRecognised.ts');
+  const { recognisedLink, shareLinkKind, isCloudShareLink } = await import('../utils/linkRecognised.ts');
+  // The engine decides which links are share links (share_link.rs); the field's copy follows the same list it is tested on.
+  const rows = fs.readFileSync('native/maglev-core/src/http_dl/fixtures/share/recognise.txt', 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/));
+  const wrong = rows.filter(([kind, u]) => (shareLinkKind(u) ?? 'none') !== kind || isCloudShareLink(u) !== (kind !== 'none'));
+  check(`recognised: share links are the engine's, row for row (${wrong.map((r) => r[1]).join(', ') || 'all match'})`, rows.length > 40 && wrong.length === 0);
+  check('recognised: share links name their site', recognisedLink('https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view') === 'Google Drive file' && recognisedLink('https://www.mediafire.com/folder/abc123def4567/Fonts') === 'MediaFire folder' && recognisedLink('https://docs.google.com/spreadsheets/d/1h6wQX7ATSJDOSWFEjHPmv_nukJzZD_zZ30Jvy6XNiTE/edit') === 'Google Sheets file' && recognisedLink('https://m.mediafire.com/file/k4makp2pk726bmb/a.zip/file') === 'Link to mediafire.com');
   check('recognised: a YouTube watch link', recognisedLink('https://www.youtube.com/watch?v=abc123') === 'YouTube video');
   check('recognised: an Instagram post', recognisedLink('https://www.instagram.com/p/C1a2b3c4d5/') === 'Instagram post');
   check('recognised: a JioSaavn song', recognisedLink('https://www.jiosaavn.com/song/kesariya/ABC123') === 'JioSaavn song');
+  check('recognised: JioSaavn names an artist, a featured page and an album, and only a song page is a song', recognisedLink('https://www.jiosaavn.com/artist/krsna-songs/rYLBEve2z3U_') === 'JioSaavn artist' && recognisedLink('https://www.jiosaavn.com/featured/taaza-tunes/Me5RridRfDk_') === 'JioSaavn playlist' && recognisedLink('https://www.jiosaavn.com/album/96/buIOjYZDrNA_') === 'JioSaavn album or playlist' && recognisedLink('https://www.jiosaavn.com/album/96') === 'Link to jiosaavn.com');
   check('recognised: any other site names its host', recognisedLink('https://releases.ubuntu.com/24.04/a.iso') === 'Link to releases.ubuntu.com');
   check('recognised: a link without a scheme still counts', recognisedLink('youtu.be/dQw4w9WgXcQ') === 'YouTube video');
   check('recognised: a channel page is just a link to the site', recognisedLink('https://www.youtube.com/@someone') === 'Link to youtube.com');

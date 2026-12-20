@@ -14,6 +14,7 @@
  * - run() never throws. Failures become `{ok:false,error:{code,message}}` content.
  */
 import { formatBytes, formatSpeed } from '../../constants/format.ts';
+import { keptLinkCopy } from '../../constants/copy.ts';
 import type {
   Detail, DetailFile, DownloadSnapshot, EngineResult, FilePriorityEntry, FreeSpace, MaglevEngineApi, Metadata,
   MetadataFile, PlaybackSupport, Snapshot,
@@ -103,6 +104,10 @@ const NO_SPACE_READ = "Couldn't check free space, so Maglev can't add this right
 const GONE = 'That download is gone.';
 
 /** Plain English for engine error codes. Never the raw engine message. */
+/** A link download whose kept link a restart couldn't give back: the card's own words (`keptLinkCopy`). */
+const KEPT_LINK_PLAIN = `${keptLinkCopy.lead}.`;
+const KEPT_LINK_FIX = 'Paste the link again';
+
 function plainEngineError(code: string): string {
   switch (code) {
     case 'DUPLICATE': return 'Already in your downloads.';
@@ -128,6 +133,12 @@ function plainEngineError(code: string): string {
     case 'CHANGED_WHILE_DOWNLOADING': return 'The file on the server changed while it was downloading. Download it again.';
     case 'HTTP_STATUS': return 'The server refused the download.';
     case 'NOT_A_FILE': return 'That link is a web page, not a file.';
+    case 'SHARE_PRIVATE': return 'That file is private. Its owner has to share it with anyone who has the link.';
+    case 'SHARE_QUOTA': return 'Google says too many people downloaded this today. Try later.';
+    case 'SHARE_NOT_A_FILE': return 'That is a Google Docs, Sheets, Slides or Forms file, not a download.';
+    case 'SHARE_FOLDER': return 'That link is a folder. Share a link to each file instead.';
+    case 'SHARE_GONE': return 'That file was deleted, or the link is wrong.';
+    case 'SHARE_CHANGED': return "Maglev couldn't find the file on that page. Try again later.";
     case 'CHECKSUM_MISMATCH': return "The file didn't match its checksum.";
     default: return 'Something went wrong.';
   }
@@ -387,6 +398,8 @@ interface Row {
   pausedBy: string | null;
   health: string | null;
   errorCode: string | null;
+  /** A link download a restart couldn't give its kept link back to: it reads like the card, not as an expired link. */
+  linkNotKept?: boolean;
   kind: 'torrent' | 'link';
 }
 
@@ -419,7 +432,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const torrents = listRes.ok ? listRes.torrents : [];
     const downloads = listRes.ok ? (listRes.downloads ?? []) : [];
     const pendingNeed = pendingNeedOf(
-      torrents.map((t) => ({ finished: t.finished, includedBytes: t.includedBytes, downloadedBytes: t.progressBytes })),
+      torrents.map((t) => ({ finished: t.finished, pausedBy: t.pausedBy, includedBytes: t.includedBytes, downloadedBytes: t.progressBytes })),
       downloads,
     );
     const unfinished = torrents.filter((t) => !t.finished).length;
@@ -1290,6 +1303,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       rows.push({
         ref: { kind: 'link', id: d.id }, name: d.name, state: d.state, bucket, done: d.downloaded, total: d.size ?? 0,
         downBps: d.downBps, etaSecs: d.eta, pausedBy: d.pausedBy, health: null, errorCode: d.error?.code ?? null, kind: 'link',
+        linkNotKept: d.linkNotKept === true,
       });
     }
     return rows;
@@ -1297,6 +1311,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
 
   /** Plain status and the first fix for one row, from the same copy explain_error uses. */
   function statusOf(r: Row): { text: string; hint?: string } | null {
+    if (r.linkNotKept) return { text: KEPT_LINK_PLAIN, hint: KEPT_LINK_FIX };
     if (r.errorCode) {
       const fixes = r.errorCode === 'DISK_FULL' ? ['Free up space'] : r.errorCode === 'PERMISSION' ? ['Pick the folder again']
         : r.errorCode === 'FILES_MISSING' ? ['Restore the files, or stop downloading the missing ones'] : ['Retry'];
@@ -1475,7 +1490,8 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       case 'battery': return { plain: 'Battery is low.', fixes: ['Charge the phone', 'Change the battery cutoff'] };
       case 'charging_only': return { plain: 'Waiting for the charger.', fixes: ['Plug in the charger'] };
       case 'schedule': return { plain: 'Paused by your schedule.', fixes: ['Change the schedule'] };
-      case 'seed_limit': return { plain: 'Finished sharing to your limit.', fixes: [] };
+      case 'seed_limit': return { plain: 'Finished sharing, as you set it to.', fixes: [] };
+      case 'seed_limit_more': return { plain: 'Files were added after it finished.', fixes: ['Resume'] };
       case 'fgs_timeout': return { plain: 'Android stopped the background service.', fixes: ['Resume'] };
       case 'network_unvalidated': return { plain: 'Connected, but the network has no internet. A sign-in page may be blocking it.', fixes: ['Sign in to the network'] };
       case 'vpn_required': return { plain: 'VPN-only is on and no VPN is connected.', fixes: ['Connect the VPN', 'Turn off VPN-only'] };
@@ -1498,6 +1514,10 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     if (ref.kind === 'link') {
       const d = s.downloads.find((x) => x.id === ref.id);
       if (!d) return fail('gone', GONE);
+      // Its link had only a token, which the restart couldn't give back: the same words as its card, not "expired".
+      if (d.state === 'needs_link' && d.linkNotKept === true) {
+        return succeed({ id: handle, cause: 'link_not_kept', plain: KEPT_LINK_PLAIN, fixes: [KEPT_LINK_FIX], facts: { state: d.state } });
+      }
       if (d.error) {
         const fixes = d.error.code === 'LINK_EXPIRED' ? ['Paste a fresh link']
           : d.error.code === 'AUTH_REQUIRED' ? ['Sign in on the site, then retry']
@@ -1524,7 +1544,11 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       return succeed({ id: handle, cause: code, plain: plainEngineError(code), fixes, facts });
     }
     if (snap.health && snap.health !== 'no_peers') return succeed({ id: handle, cause: snap.health, ...pauseCopy(snap.health), facts });
-    if (snap.pausedBy) return succeed({ id: handle, cause: snap.pausedBy, ...pauseCopy(snap.pausedBy), facts });
+    if (snap.pausedBy) {
+      // A seed-limit stop with files ticked since it finished is not done: Resume downloads them.
+      const key = snap.pausedBy === 'seed_limit' && snap.finished === false ? 'seed_limit_more' : snap.pausedBy;
+      return succeed({ id: handle, cause: snap.pausedBy, ...pauseCopy(key), facts });
+    }
     if (snap.health === 'no_peers' || (snap.state === 'DOWNLOADING' && snap.peersLive === 0 && snap.downBps === 0 && !snap.finished)) {
       return succeed({ id: handle, cause: 'no_peers', ...pauseCopy('no_peers'), facts });
     }

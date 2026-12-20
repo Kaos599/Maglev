@@ -20,6 +20,8 @@ export interface IconButtonProps {
   /** In use (e.g. a filter is applied): the icon turns accent and grows. No box behind it. */
   selected?: boolean;
   testID?: string;
+  /** The pressable itself, so a sheet or dialog it opened can give TalkBack focus back to it. */
+  pressableRef?: React.Ref<any>;
 }
 
 /**
@@ -41,6 +43,7 @@ export function IconButton({
   disabled = false,
   selected,
   testID,
+  pressableRef,
 }: IconButtonProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -63,6 +66,7 @@ export function IconButton({
       }}
       disabled={disabled}
       testID={testID}
+      pressableRef={pressableRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled, selected }}
@@ -74,14 +78,14 @@ export function IconButton({
       <Animated.View style={{ transform: [{ scale: snap }] }}>
         {on ? (
           // Already accent, so there is nothing to crossfade.
-          <PixelIcon name={icon} size={iconSize} color={colors.accent} />
+          <PixelIcon name={icon} size={iconSize} color={colors.accentText} />
         ) : (
           <>
             <Animated.View style={{ opacity: pressOff }}>
               <PixelIcon name={icon} size={iconSize} color={color ?? colors.text} />
             </Animated.View>
             <Animated.View style={[StyleSheet.absoluteFill, { opacity: press }]}>
-              <PixelIcon name={icon} size={iconSize} color={colors.accent} />
+              <PixelIcon name={icon} size={iconSize} color={colors.accentText} />
             </Animated.View>
           </>
         )}

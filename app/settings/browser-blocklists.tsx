@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
-import type { FilterListState, FilterUpdateResult } from 'maglev-engine';
+import { useWebViewAvailable, type FilterListState, type FilterUpdateResult } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
@@ -29,6 +29,7 @@ function metaOf(id: string, on: boolean, st: FilterListState | undefined): Filte
   if (st?.failed === 'waiting') return [{ text: c.row.waiting }];
   if (st?.failed === 'download') return [{ text: on ? c.row.couldntDownloadRetry : c.row.couldntDownload, tone: 'danger' }];
   if (st?.failed === 'refused') return [{ text: on ? c.row.unusableRetry : c.row.unusable, tone: 'danger' }];
+  if (st?.failed === 'load') return [{ text: c.row.couldntLoad, tone: 'danger' }];
   const parts: FilterMetaPart[] = [];
   if (st?.updatedAt != null) parts.push({ text: c.row.updated(relativeTime(st.updatedAt)) });
   if (st?.failed === 'update') parts.push({ text: c.row.couldntUpdate, tone: 'danger' });
@@ -45,10 +46,11 @@ function metaOf(id: string, on: boolean, st: FilterListState | undefined): Filte
 export default function FilterListsSettings() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
-  const { showNotice } = useMaglevEngine();
+  const { showNotice } = useEngineActions();
   const [prefs, setPrefs] = useBrowserPrefs();
   const [listPrefs] = useListPrefs();
   const status = useFilterStatus();
+  const hasWebView = useWebViewAvailable();
   const [running, setRunning] = useState(false);
   // Update now's own result line: not stored, and not a time.
   const [result, setResult] = useState<FilterUpdateResult | null>(null);
@@ -111,9 +113,13 @@ export default function FilterListsSettings() {
 
   const applying = status?.state === 'applying';
   const updating = running || status?.state === 'updating';
-  const head = !status
+  const head = updating && status?.state === 'starting'
+    ? { bold: c.status.updating(onCount), rest: c.status.updatingBody }
+    : !status
     ? { bold: null, rest: c.status.starting }
-    : applying
+    : status.state === 'starting'
+      ? { bold: null, rest: !hasWebView ? c.status.noBrowser : status.loadsWithBrowser ? c.status.loadsWithBrowser : c.status.starting }
+      : applying
       ? { bold: c.status.applying, rest: c.status.applyingBody }
       : updating
         ? { bold: c.status.updating(onCount), rest: c.status.updatingBody }

@@ -87,6 +87,33 @@ async function main() {
   check('queued: phrase, percent, amount', left(s).startsWith('Queued') && s.pct === '34%' && s.value === '412 MB of 1.2 GB', JSON.stringify(s));
   check('no status phrase ends with an ellipsis', ['CHECKING', 'MOVING', 'INITIALIZING', 'QUEUED', 'ERROR'].every((st) => !/…$/.test(model.torrentStatus(torrent({ state: st, error: null }), '—').lead)));
   check('status line component keeps the percent as its own non-shrinking text', /pct: \{ flexShrink: 0 \}/.test(fs.readFileSync(path.join(__dirname, '../components/transfers/StatusLine.tsx'), 'utf8')));
+  // The card is memoised by same(): a field the row's words or buttons read that same() skips leaves the card stale
+  // (Resume on a waiting row, a pause kept by Pause all). Every field downloadStatus and downloadActions read, through
+  // the helpers they hand the download to, must be compared.
+  {
+    const cardSrc = fs.readFileSync(path.join(__dirname, '../components/transfers/DownloadCard.tsx'), 'utf8');
+    const sameSrc = cardSrc.slice(cardSrc.indexOf('function same('), cardSrc.indexOf('export const DownloadCard'));
+    const fns = {};
+    for (const rel of ['../utils/downloadCopy.ts', '../utils/videoSiteRefresh.ts']) {
+      const src = fs.readFileSync(path.join(__dirname, rel), 'utf8');
+      for (const m of src.matchAll(/^(?:export )?function (\w+)\(/gm)) fns[m[1]] = src.slice(m.index, src.indexOf('\n}\n', m.index));
+    }
+    const seen = new Set();
+    const read = new Set();
+    const walk = (name) => {
+      if (seen.has(name) || !fns[name]) return;
+      seen.add(name);
+      for (const m of fns[name].matchAll(/\bd\??\.(\w+)/g)) read.add(m[1]);
+      for (const m of fns[name].matchAll(/\b(\w+)\(\s*d\b/g)) walk(m[1]);
+    };
+    walk('downloadStatus');
+    walk('downloadActions');
+    const compared = new Set([...sameSrc.matchAll(/\bx\.(\w+)/g)].map((m) => m[1]));
+    const missing = [...read].filter((f) => !compared.has(f));
+    check('download card: same() compares every field the status line and the buttons read', seen.has('offersFreshLink') && read.has('keepsPause') && missing.length === 0, missing.join(', '));
+    check('download card and page: a failed read of the page draws them again', /useRefreshMarks\(\);/.test(cardSrc)
+      && /useRefreshMarks\(\);/.test(fs.readFileSync(path.join(__dirname, '../app/download/[id].tsx'), 'utf8')));
+  }
   check('link and torrent cards share the one status line', /<StatusLine/.test(fs.readFileSync(path.join(__dirname, '../components/transfers/DownloadCard.tsx'), 'utf8')) && /<StatusLine/.test(fs.readFileSync(path.join(__dirname, '../components/TransferCard.tsx'), 'utf8')));
   check('progress percent uses included bytes', Math.round(model.torrentProgressPercent(torrent({ includedBytes: 824 * MB }))) === 50);
   check('progress percent falls back to the engine value', model.torrentProgressPercent(torrent({ totalSizeBytes: 0, downloadedBytes: 0, progressPercent: 12 })) === 12);
@@ -157,6 +184,13 @@ async function main() {
   check('torrent never says 100% before it is done', s.pct === '99%', JSON.stringify(s));
   s = model.torrentStatus(torrent({ state: 'PAUSED', pausedBy: 'user', downloadSpeedBytes: 0, includedBytes: 600 * MB, totalSizeBytes: 2 * GB, downloadedBytes: 300 * MB }), '—');
   check('skipped files: the amount and the percent use the included bytes', s.pct === '50%' && s.value === '300 MB of 600 MB', JSON.stringify(s));
+
+  // Every file skipped (all removed): a plain muted line, no percent or size, and the button opens the page.
+  const none = { state: 'PAUSED', pausedBy: null, allSkipped: true, downloadSpeedBytes: 0, includedBytes: 0, totalSizeBytes: 0, downloadedBytes: 0, progressPercent: 0, etaSeconds: -1 };
+  s = model.torrentStatus(torrent(none), '—');
+  check('all files skipped reads as a muted line with no percent', s.text === 'All files skipped' && s.tone === 'muted' && !s.pct, JSON.stringify(s));
+  check('all files skipped: no NaN or Infinity percent', model.torrentProgressPercent(torrent(none)) === 0);
+  check('all files skipped: the button is Choose files, never Resume', model.torrentCardAction(torrent(none)).kind === 'choose');
 
   // Narrow card: the amount shortens when the phrase would get under MIN_PHRASE_DP (80 dp).
   const lay = (o) => ({ windowWidth: 411, fontScale: 1, hasRail: true, hasPlay: false, hasAction: true, ...o });
@@ -299,7 +333,7 @@ async function main() {
   check('link connecting while offline: No internet connection', d.lead === 'No internet connection', JSON.stringify(d));
   d = copy.downloadStatus(dl({ downBps: 8.4 * MB, downloaded: 460 * MB, eta: -1 }), '—', off);
   check('link with data arriving keeps its speed even with the offline tag', d.slot === 'speed' && d.lead === 'Downloading', JSON.stringify(d));
-  check('page caption while offline says when it continues', copy.downloadCaption(dl({ stalled: true }), off) === "No internet connection. Transfers continue when you're back online.", String(copy.downloadCaption(dl({ stalled: true }), off)));
+  check('page caption while offline says when it continues', copy.downloadCaption(dl({ stalled: true }), off) === "No internet connection. Transfers go on when the connection is back.", String(copy.downloadCaption(dl({ stalled: true }), off)));
   d = copy.downloadStatus(dl({ downBps: 0, eta: -1 }), '—', {}, { quietMs: 9000, speedHold: true });
   check('link inside the hold counts as flowing', d.slot === 'speed' && d.lead === 'Downloading', JSON.stringify(d));
   d = copy.downloadStatus(dl({ state: 'paused', pausedBy: 'user', downBps: 0 }), '—', {}, { quietMs: 99999 });
@@ -334,10 +368,10 @@ async function main() {
   // The block while the torrent has no file list.
   let rw = copy.torrentResolvingWhy({ peersTotal: 0, trackers: [], resolvingSecs: 75 });
   check('title, no peers: sentence plus "No one sharing it has been found yet."', rw.title === "Why it hasn't started" && rw.sentence === "Maglev needs this torrent's file list from someone who has it. No one sharing it has been found yet.", rw.sentence);
-  check('stats with no trackers: Peers found and Trying for (m:ss) only', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Peers found=0|Trying for=1:15', JSON.stringify(rw.stats));
+  check('stats with no trackers: Addresses found and Trying for (m:ss) only', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Addresses found=0|Trying for=1:15', JSON.stringify(rw.stats));
   rw = copy.torrentResolvingWhy({ peersTotal: 7, trackers: [{ status: 'working' }, { status: 'error' }], resolvingSecs: 9 });
-  check('with peers: "Asking the 7 it found."', rw.sentence === "Maglev needs this torrent's file list from someone who has it. Asking the 7 it found.", rw.sentence);
-  check('Trackers replied shows "{working} of {total}"', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Peers found=7|Trackers replied=1 of 2|Trying for=0:09', JSON.stringify(rw.stats));
+  check('with addresses: "Trying 7 addresses the network returned."', rw.sentence === "Maglev needs this torrent's file list from someone who has it. Trying 7 addresses the network returned.", rw.sentence);
+  check('Trackers replied shows "{working} of {total}"', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Addresses found=7|Trackers replied=1 of 2|Trying for=0:09', JSON.stringify(rw.stats));
   check('no Ask trackers button: the engine refuses reannounce until the torrent is downloading or seeding', rw.askTrackers === false && rw.kind === 'resolving');
   check('stop-waiting limit words come from the setting', copy.peerLimitText(10) === '10 min' && copy.peerLimitText(60) === '1 hour' && copy.peerLimitText(360) === '6 hours' && copy.peerLimitText(0) === null);
   let lw = copy.linkWhy({ situation: 'connecting', host: 'x.test', resumable: true, quietMs: 7000, lastDataAgoMs: null });

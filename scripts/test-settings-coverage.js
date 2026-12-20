@@ -2,7 +2,7 @@
 // Settings search coverage: every user-facing setting row on a Settings page has a
 // utils/settingsIndex.ts entry on that page, and every entry points at a row that exists.
 // Rule: anything added to Settings must be searchable (AGENTS.md section 4, rule 7).
-// ListRow, ChipGroup and SectionHeader wrap themselves in FocusAnchor by title, so a matching
+// ListRow, ChipGroup, SliderSetting and SectionHeader wrap themselves in FocusAnchor by title, so a matching
 // entry is all a row needs. Needs Node 22.18+ (imports the TypeScript files directly).
 
 process.removeAllListeners("warning");
@@ -24,6 +24,7 @@ const ALLOW = {
   "debrid: DEBRID_NAMES[service]": "one row per service, each indexed by name (debrid-torbox, debrid-alldebrid, debrid-realdebrid, debrid-offcloud)",
   "debrid: DEBRID_NAMES[id]": "one row per connected service in the picker sheet, found through the Default for new torrents entry",
   // Per-item or computed titles (no fixed text to look up).
+  "saved-folders: labels[i]": "one row per folder the person saved, named after the folder; the page itself is indexed as Saved folders",
   "about: updateCopy.available(version)": "status row built from the new version number",
   "updates: updateCopy.available((info?.version ?? newerManaged?.version) as string)": "status row built from the new version number",
   "about: l.title": "list of project links",
@@ -33,7 +34,6 @@ const ALLOW = {
   "licenses: l.name": "one row per open-source licence",
   "subtitle-languages: phoneLanguageLabel()": "the phone's own language, a fixed first row of the list",
   "subtitle-languages: Name": "one row per language in the add list, indexed as 'All languages'",
-  "network: name": "one row per saved Wi-Fi name",
   "browser-blocklists: c.regions.count(regions.length)": "the Regions row that opens the regional lists, indexed as 'Regions'",
   "scheduling: `${r.start}–${r.end} · ${actionLabel(r)}`": "one row per schedule rule",
   "feeds: r.name || 'Untitled rule'": "one row per feed rule",
@@ -54,7 +54,7 @@ const ALLOW = {
   "subtitles: osStatus.title": "always-visible Add OpenSubtitles / OpenSubtitles row wrapped in FocusAnchor('OpenSubtitles')",
 };
 // Row component props that hold a user-facing label.
-const LABEL_PROP = { ListRow: "title", ChipGroup: "label" };
+const LABEL_PROP = { ListRow: "title", ChipGroup: "label", SliderSetting: "label" };
 
 const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -203,7 +203,7 @@ async function main() {
         const t = resolve(attrValue(elementProps(src, m.index), "title"), src);
         if (t) anchored.add(norm(t));
       }
-      for (const m of src.matchAll(/<(ListRow|ChipGroup)\b/g)) {
+      for (const m of src.matchAll(/<(ListRow|ChipGroup|SliderSetting)\b/g)) {
         const props = elementProps(src, m.index);
         const val = attrValue(props, LABEL_PROP[m[1]]);
         const title = resolve(val, src);

@@ -173,3 +173,22 @@ export function useRootNavigationState() {
   const pathname = usePathname();
   return { key: 'root', index: 0, routes: [{ key: pathname, name: pathname }] };
 }
+
+/**
+ * The navigation handle expo-router returned to a screen. Only the top screen is mounted here,
+ * so there is no transition to wait for: a listener runs once on the next tick and its cleanup
+ * cancels it. Screens use this for `transitionEnd` focus replays, not to drive the stack.
+ */
+const NAVIGATION_HANDLE = {
+  addListener(_event: string, callback: () => void) {
+    const id = setTimeout(callback, 0);
+    return () => clearTimeout(id);
+  },
+  goBack: () => router.back(),
+  isFocused: () => true,
+  setOptions: () => {},
+};
+
+export function useNavigation() {
+  return NAVIGATION_HANDLE;
+}

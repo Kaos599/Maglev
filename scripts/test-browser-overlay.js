@@ -22,20 +22,20 @@ const overlay = styleBlock(scr, 'overlay');
 check('the controls row is absolutely positioned', /position: 'absolute'/.test(overlay) && /bottom: spacing\.md/.test(overlay) && /right: spacing\.md/.test(overlay));
 check('the overlay lets touches through to the page', /styles\.overlay\} pointerEvents="box-none"/.test(scr));
 check('the overlay sits inside the body, above the web view', scr.indexOf('<TabWebView') < scr.indexOf('styles.overlay}') && scr.indexOf('styles.overlay}') < scr.indexOf('<FoundTray'));
-check('Files label and accessibility label are unchanged', /label=\{`Files · \$\{found\.length\}`\}/.test(scr) && /accessibilityLabel=\{`Files, \$\{found\.length\} found`\}/.test(scr));
+check('Files label and accessibility label give the one found count', /label=\{`Files · \$\{foundCount\}`\}/.test(scr) && /accessibilityLabel=\{`Files, \$\{foundCount\} found`\}/.test(scr));
 check('the blocked count is not an overlay pill', !/blockedPill/.test(scr));
 check('the blocked count shows in Site settings (ads toggle subtitle) and in the menu summary', /adsBlockedCount > 0 \? c\.blockedOnPage\(adsBlockedCount\)/.test(read('components/browser/SiteSettingsSheet.tsx')) && /blockedHereTotal > 0 \? pageMenuCopy\.blockedHere\(blockedHereTotal\)/.test(scr));
-check('the downloading chip keeps its accessibility label', /foundTray\.downloadingLabel\(activeLabel\(active\)\)/.test(scr));
-const pills = ['overlay', 'activeChip'].map((k) => styleBlock(scr, k)).join('');
-check('the pills have a card background and a hairline border', /backgroundColor: c\.surface/.test(styleBlock(scr, 'activeChip')) && /borderWidth: 1/.test(pills));
+const chip = read('components/browser/ActiveDownloadChip.tsx');
+check('the downloading chip keeps its accessibility label', /foundTray\.downloadingLabel\(/.test(chip) && /activeLabel\(active\)/.test(chip));
+const pills = styleBlock(scr, 'overlay') + styleBlock(chip, 'activeChip');
+check('the pills have a card background and a hairline border', /backgroundColor: c\.surface/.test(styleBlock(chip, 'activeChip')) && /borderWidth: 1/.test(pills));
 check('no hex colour in the overlay styles', pills.length > 0 && !HEX.test(pills));
 check('no shadows on the pills', !/shadow|elevation/.test(pills));
 
 console.log('floating sheets');
 const fl = read('components/browser/FloatingSheet.tsx');
 check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
-check('FloatingSheet is inset 16 px and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(fl) && /marginBottom: Math\.max\(insets\.bottom, spacing\.lg\)/.test(fl));
-check('FloatingSheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(fl) && /accessibilityLabel="Close"/.test(fl) && /onRequestClose=\{onClose\}/.test(fl));
+check('FloatingSheet is inset 16 px and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(fl) && /marginBottom: kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)/.test(fl));check('FloatingSheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(fl) && /accessibilityLabel="Close"/.test(fl) && /onRequestClose=\{onClose\}/.test(fl));
 check('FloatingSheet follows its content height and moves TalkBack focus', !/\n\s+height: /.test(fl) && /setAccessibilityFocus/.test(fl) && /accessibilityViewIsModal/.test(fl));
 check('FloatingSheet honours reduce motion', /m\.disabled/.test(fl));
 check('FloatingSheet has no hex colour and no shadow', !HEX.test(fl) && !/shadow|elevation/.test(fl));
@@ -47,7 +47,8 @@ for (const f of ['FoundDownload', 'StreamSheet', 'BatchSheet']) {
   check(`${f} uses FloatingSheet`, /<FloatingSheet visible/.test(src) && /from '\.\/FloatingSheet'/.test(src));
   check(`${f} no longer uses the bottom Sheet`, !/<Sheet\b/.test(src) && !/\bSheet \}|, Sheet\b/.test(src.replace(/FloatingSheet/g, '')));
   check(`${f} has no tone="info" banner`, !/tone="info"/.test(src));
-  check(`${f} keeps its warning/danger banners`, /tone="danger"/.test(src));
+  // The no-space banner is NoSpaceBanner, a danger Banner of its own.
+  check(`${f} keeps its warning/danger banners`, /tone="danger"|<NoSpaceBanner /.test(src));
   check(`${f} has no hex colour`, !HEX.test(src));
 }
 

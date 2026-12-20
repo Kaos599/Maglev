@@ -4,7 +4,7 @@ import { Stack } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { spacing, type } from '../../constants/theme';
 import { watchCopy } from '../../constants/copy';
-import { Button, Dialog, ListRow, Toggle } from '../../components/ui';
+import { Button, ButtonPair, Dialog, EmptyBlock, ListRow, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { INTERVALS, filtersLine, lastCheckedText, type IntervalHours, type Watch } from '../../utils/watch/logic';
 import { refreshWatches, removeWatchFromStore, updateWatchInStore, useWatches } from '../../utils/watch/store';
@@ -62,7 +62,7 @@ export default function WatchSettings() {
           }
         />
       </Card>
-      {watches.length === 0 ? <Caption>{watchCopy.empty}</Caption> : null}
+      {watches.length === 0 ? <EmptyBlock icon="bell" title={watchCopy.emptyTitle} body={watchCopy.empty} /> : null}
       {watches.map((w) => (
         <View key={w.id} style={styles.block}>
           <Card>
@@ -109,7 +109,7 @@ export default function WatchSettings() {
         onClose={closeDelete}
         title={watchCopy.deleteTitle}
         actions={
-          <>
+          <ButtonPair>
             <Button
               testID="watch-delete-confirm"
               label={watchCopy.delete}
@@ -121,7 +121,7 @@ export default function WatchSettings() {
               }}
             />
             <Button label="Cancel" variant="secondary" fullWidth onPress={closeDelete} />
-          </>
+          </ButtonPair>
         }
       >
         <Text style={styles.body}>{watchCopy.deleteBody}</Text>

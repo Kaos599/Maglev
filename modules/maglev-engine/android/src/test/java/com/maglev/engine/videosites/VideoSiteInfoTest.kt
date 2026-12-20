@@ -28,6 +28,9 @@ class VideoSiteInfoTest {
         assertTrue(VideoSiteInfo.pick(info, "audio")?.audioOnly == true)
         val opts = VideoSiteInfo.addOptions(info, p1080, "https://www.youtube.com/watch?v=x", null)
         assertTrue(opts["parts"] is Map<*, *> && (opts["name"] as String).endsWith(" 1080p.mp4"))
+        // A joined video carries its tags inside the file; a sound save does not.
+        assertTrue(opts["videoTags"] is Map<*, *>)
+        assertEquals(null, VideoSiteInfo.addOptions(info, info.options.last(), "https://www.youtube.com/watch?v=x", null)["videoTags"])
         // The Stats tag says video, the quality saved and the run it belongs to.
         val tag = opts["stats"] as Map<*, *>
         assertEquals("video", tag["via"])
@@ -166,6 +169,23 @@ class VideoSiteInfoTest {
         assertEquals(null, VideoStreams.selection(mapOf("kind" to "hls", "variants" to emptyList<Any>()), null, true))
     }
 
+    @Test fun eachHeightTakesAPictureThePhonePlays() {
+        fun phone(vararg o: Pair<String, String>): Map<String, Any?> =
+            mapOf("avc" to "hardware", "hevc" to "hardware", "hevc10" to "none", "av1" to "none", "av1_10" to "none", "vp9" to "hardware", "vp9_10" to "none") + o
+        fun ids(info: VideoSiteInfo.Info) = info.options.filter { !it.audioOnly }.joinToString(",") { "${it.height}:${it.id}${if (it.wontPlay) "!" else ""}" }
+        // The same reads and answers as the "playable" checks in scripts/test-video-sites.js.
+        val old = VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "none"))
+        assertTrue(ids(old), ids(old).startsWith("2160:315+140!,1440:308+140!,1080:299+140,"))
+        assertEquals(1080, VideoSiteInfo.pick(old, "2160p")?.height)
+        assertTrue(ids(VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "software", "av1" to "hardware"))).startsWith("2160:401+140,1440:400+140,1080:299+140,"))
+        assertTrue(ids(VideoSiteInfo.build(fixture("youtube"), null, phone("avc" to "software"))).contains("1080:303+140,"))
+        assertEquals(ids(VideoSiteInfo.build(fixture("youtube"))), ids(VideoSiteInfo.build(fixture("youtube"), null, null)))
+        assertEquals("software", VideoSiteInfo.decodeLevel("vp9.2", phone("vp9_10" to "software")))
+        assertEquals("software", VideoSiteInfo.decodeLevel("vp09.02.51.10", phone("vp9_10" to "software")))
+        assertEquals("hardware", VideoSiteInfo.decodeLevel("vp09.00.51.08", phone("vp9_10" to "software")))
+        assertEquals("unknown", VideoSiteInfo.decodeLevel("vp8", phone()))
+    }
+
     @Test fun hdrPicturesAreNeverOffered() {
         assertTrue(VideoSiteInfo.pictureJoins("vp09.00.51.08", "SDR"))
         assertTrue(VideoSiteInfo.pictureJoins("av01.0.13M.08", null))
@@ -188,6 +208,8 @@ class VideoSiteInfoTest {
         assertEquals("Video · —", VideoSiteInfo.line(ig.options.first()))
         assertEquals("2,audio-extract-2", ig.options.joinToString(",") { it.id })
         assertEquals(true, VideoSiteInfo.addOptions(ig, ig.options.last(), "https://www.instagram.com/reel/a/", null)["extractAudio"])
+        // One file saved as the site sent it is never rewritten, so it carries no tags to put in.
+        assertEquals(null, VideoSiteInfo.addOptions(ig, ig.options.first(), "https://www.instagram.com/reel/a/", null)["videoTags"])
     }
 
     @Test fun aSizeFromAPageOffTheListIsAGuess() {

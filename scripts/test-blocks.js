@@ -45,14 +45,12 @@ async function main() {
   const ctx = (b, q) => ({ blocks: b, queueLimit: q });
   const wm = R.reasonFor('wifi_only', ctx([{ tag: 'wifi_only', cause: 'metered', sinceMs: 1 }]));
   check('wifi metered copy', wm.title === 'Waiting for Wi-Fi' && wm.body === 'Wi-Fi only is on, and this connection is metered.');
-  const ws = R.reasonFor('wifi_only', ctx([{ tag: 'wifi_only', cause: 'ssid', sinceMs: 1 }]));
-  check('wifi ssid copy', ws.title === 'Waiting for an allowed Wi-Fi' && ws.body === "This Wi-Fi isn't in your allowed networks." && ws.override === false);
   const bat = R.reasonFor('battery', ctx([{ tag: 'battery', thresholdPct: 20, levelPct: 17, sinceMs: 1 }]));
   check('battery copy fills the numbers', bat.title === 'Battery below 20%' && bat.body === "Transfers pause when the battery is under 20% and not charging. It's at 17%.");
   check('charging copy', R.reasonFor('charging_only').title === 'Waiting for the charger' && R.reasonFor('charging_only').body === 'Charging only is on.');
   check('unvalidated copy', R.reasonFor('network_unvalidated').title === 'Waiting for internet' && R.reasonFor('network_unvalidated').body === "This network can't reach the internet. If it has a sign-in page, open it.");
   check('vpn copy', R.reasonFor('vpn_required').title === 'Waiting for VPN' && R.reasonFor('vpn_required').body === 'VPN only is on, and no VPN is connected.');
-  check('offline copy', R.reasonFor('offline').title === 'No internet connection' && R.reasonFor('offline').body === "Transfers continue when you're back online.");
+  check('offline copy', R.reasonFor('offline').title === 'No internet connection' && R.reasonFor('offline').body === "Transfers go on when the connection is back.");
   const at = new Date(2026, 0, 1, 7, 5).getTime();
   const sch = R.reasonFor('schedule', { ...ctx([{ tag: 'schedule', resumesAtMs: at, sinceMs: 1 }]), nowMs: at - 60_000 });
   check('schedule copy with a time', sch.title === 'Paused by your schedule' && sch.body === 'Resumes at 07:05.', sch.body);
@@ -69,7 +67,7 @@ async function main() {
 
   // 3. Settings routes.
   const route = (k, c) => R.reasonFor(k, c)?.setting?.route;
-  check('routes: network', route('wifi_only') === '/settings/network' && route('vpn_required') === '/settings/network' && route('seed_metered') === '/settings/network' && route('wifi_only', ctx([{ tag: 'wifi_only', cause: 'ssid', sinceMs: 1 }])) === '/settings/network');
+  check('routes: network', route('wifi_only') === '/settings/network' && route('vpn_required') === '/settings/network' && route('seed_metered') === '/settings/network');
   check('routes: power', route('battery') === '/settings/power' && route('charging_only') === '/settings/power');
   check('routes: schedule, queue, storage, peers', route('schedule') === '/settings/scheduling' && route('queued') === '/settings/speed' && route('storage_full') === '/settings/storage' && route('no_peers') === '/settings/speed');
   check('no setting for offline, unvalidated', R.reasonFor('offline').setting === null && R.reasonFor('network_unvalidated').setting === null);
@@ -137,9 +135,8 @@ async function main() {
   check('card: battery still resumes anyway', kinds('battery') === 'resumeAnyway');
   check('card: vpn_required shows the setting, not Resume', kinds('vpn_required') === 'setting' && model.torrentCardAction(t('PAUSED', 'vpn_required')).route === '/settings/network');
   check('card: network_unvalidated has no button that re-pauses', kinds('network_unvalidated') === null);
-  check('card: wifi on an unlisted network shows the setting', kinds('wifi_only', ctx([B('wifi_only', { cause: 'ssid' })])) === 'setting');
   check('card: wifi on mobile data still resumes anyway', kinds('wifi_only', ctx([B('wifi_only', { cause: 'metered' })])) === 'resumeAnyway');
-  check('card: storage full still frees space', kinds('storage_full') === 'freeSpace');
+  check('card: storage full offers Resume, which the engine answers with a hold', kinds('storage_full') === 'resume');
   check('canResumeAnyway follows the table', model.canResumeAnyway('schedule') && !model.canResumeAnyway('vpn_required') && !model.canResumeAnyway('network_unvalidated') && !model.canResumeAnyway('storage_full'));
   const dact = (by, c) => copy.downloadActions({ id: 'd', name: 'd', state: 'paused', pausedBy: by, size: 1, downloaded: 0 }, c).map((a) => a.kind).join();
   check('link: vpn_required offers the setting only', dact('vpn_required') === 'openNetworkSettings');
@@ -157,12 +154,11 @@ async function main() {
 
   // 10. Banner, hook and screens.
   check('hook exists and unsubscribes', exists('utils/blocks/useActiveBlocks.ts') && /addBlocksListener/.test(read('utils/blocks/useActiveBlocks.ts')) && /getActiveBlocks/.test(read('utils/blocks/useActiveBlocks.ts')) && /return \(\) =>/.test(read('utils/blocks/useActiveBlocks.ts')));
-  const banner = exists('components/transfers/BlockBanner.tsx') ? read('components/transfers/BlockBanner.tsx') : '';
-  check('BlockBanner uses Banner, Sheet and the table', /Banner/.test(banner) && /Sheet/.test(banner) && /visibleBlocks/.test(banner) && /router\.push/.test(banner));
-  check('BlockBanner names each setting and offers "+N more" inside the banner', /setting\.label|s\.label/.test(banner) && /moreCount/.test(banner) && /extraAction/.test(banner) && !/styles\.more/.test(banner));
-  check('BlockBanner closes its sheet when there is nothing to show', /useEffect/.test(banner) && /setOpen\(false\)/.test(banner));
+  const banner = read('components/transfers/useMessageBar.ts');
+  check('the message bar lists each hold from the table', /visibleBlocks/.test(banner) && /reasonForBlock/.test(banner) && /router\.push/.test(banner));
+  check('each hold names its setting as the item\'s button', /s\.label/.test(banner) && /actions: s \?/.test(banner));
   const idx = read('app/(tabs)/index.tsx');
-  check('Transfers tab shows the block banner', /<BlockBanner/.test(idx));
+  check('Transfers tab shows the holds in the message bar', /<MessageBar/.test(idx) && /blocks: activeBlocks/.test(idx));
   check('Transfers tab has one banner for holds (low space merged in)', !/<Banner[^>]*lowSpace/.test(idx) && !/title=\{lowSpace\.title\}/.test(idx));
   const why = read('components/transfers/WhyHeld.tsx');
   check('"Why it\'s paused" lists reasons, each with its setting button', /Why it's paused/.test(why) && /reasonsForItem/.test(why) && /router\.push/.test(why));
@@ -180,7 +176,7 @@ async function main() {
   check('Kotlin: getActiveBlocks function and event registered', /AsyncFunction\("getActiveBlocks"\)/.test(mod) && /Events\([^)]*"onBlocksChanged"/.test(mod) && /fun activeBlocksList/.test(kt));
   check('Kotlin: setBlock reports a levelPct change', !/it != "levelPct"/.test(kt) && /keys\.any \{ old\[it\] != fields\[it\] \}/.test(kt));
   check('Kotlin: onBlocksChanged', /onBlocksChanged/.test(kt));
-  check('Kotlin: ssid branch', /"ssid"/.test(kt));
+  check('Kotlin: no ssid pause reason is left', !/"ssid"|ssidWhitelist/.test(kt));
   const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
   check('mock engine: getActiveBlocks and addBlocksListener', /getActiveBlocks/.test(mock) && /addBlocksListener/.test(mock));
 }

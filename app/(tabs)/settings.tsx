@@ -4,8 +4,8 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Constants } from 'maglev-engine';
 import { maglevEngine } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
-import { useMaglevEngine as useEngine } from '../../context/EngineContext';
-import { Banner, ListRow, Screen, SectionHeader } from '../../components/ui';
+import { useEngineActions, useEngineState } from '../../context/EngineContext';
+import { Banner, EDGES_NO_BOTTOM, ListRow, Screen, SectionHeader } from '../../components/ui';
 import { BottomFade, MoreBelowPill } from '../../components/settings/MoreBelow';
 import { getMoreHintSeen, markMoreHintSeen, nearEnd } from '../../utils/prefs/moreHint';
 import { PixelIconName } from '../../components/PixelIcon';
@@ -57,7 +57,7 @@ const SettingsRow = React.memo(function SettingsRow({ icon, title, value, route 
   return <ListRow icon={icon} title={title} value={value} onPress={onPress} />;
 });
 
-/** Stats row: opens the Stats screen, which lives outside /settings. */
+/** Stats row: opens the Stats screen, which lives outside /settings. The year card is shared from Stats itself. */
 function StatsRow() {
   const keep = useStatsPrefs().keepStats;
   const router = useRouter();
@@ -80,14 +80,15 @@ function DebridRow() {
 /** Storage row: the only row that reads the engine, kept apart so the rest of the list stays still. */
 function StorageRow() {
   const { settings } = useSettings();
-  const { storageStatus, defaultStoragePath } = useEngine();
+  const { storageStatus, defaultStoragePath } = useEngineState();
   const folder = settings.downloadFolder?.displayName ?? friendlyPath(storageStatus?.path || defaultStoragePath);
   return <SettingsRow icon="folder" title="Storage" value={folder} route="storage" />;
 }
 
 /** Warning banners. Reads engine state itself, so engine ticks re-render only this block. */
 function NeedsAttention() {
-  const { permissionStatus, storageStatus, refreshPermissions, configWarning } = useEngine();
+  const { permissionStatus, storageStatus, configWarning } = useEngineState();
+  const { refreshPermissions } = useEngineActions();
   const router = useRouter();
   const attention = useMemo(() => {
     const items: React.ReactElement[] = [];
@@ -103,6 +104,7 @@ function NeedsAttention() {
           body={banners.settings.notificationsOff.body}
           actionLabel="Open settings"
           onAction={() => void Linking.openSettings()}
+          actionBeside
         />,
       );
     }
@@ -112,7 +114,7 @@ function NeedsAttention() {
           key="battery"
           tone="warning"
           title={banners.settings.batteryRestricted.title}
-          actionLabel="Allow background"
+          actionLabel="Allow"
           onAction={() => void maglevEngine.openBatterySettings().then(refreshPermissions)}
         />,
       );
@@ -125,6 +127,7 @@ function NeedsAttention() {
           title={banners.settings.legacyStorageDenied.title}
           body={banners.settings.legacyStorageDenied.body}
           actionLabel="Grant access"
+          actionBeside
           onAction={() => void maglevEngine.requestLegacyStorage().then(refreshPermissions)}
         />,
       );
@@ -137,6 +140,7 @@ function NeedsAttention() {
           title={banners.storage.folderAccessLost.title}
           body={banners.storage.folderAccessLost.body}
           actionLabel="Pick again"
+          actionBeside
           onAction={() => router.push('/settings/storage')}
         />,
       );
@@ -144,10 +148,11 @@ function NeedsAttention() {
       items.push(
         <Banner
           key="fallback"
-          tone="warning"
+          tone="info"
           title={banners.storage.appStorageFallback.title}
           body={banners.storage.appStorageFallback.body}
-          actionLabel="Fix"
+          actionLabel="Choose folder"
+          actionBeside
           onAction={() => router.push('/settings/storage')}
         />,
       );
@@ -168,7 +173,7 @@ const APP_VERSION = Constants.expoConfig?.version ?? '';
 
 export default function SettingsIndex() {
   const { settings } = useSettings();
-  const { permissionStatus } = useEngine();
+  const { permissionStatus } = useEngineState();
   const [searchPrefs] = useSearchPrefs();
   const [schedule] = useSchedule();
   const [feedAuto] = useFeedAutomation();
@@ -297,7 +302,7 @@ export default function SettingsIndex() {
   }, [dismissHint]);
 
   return (
-    <Screen title="SETTINGS" contentStyle={styles.body}>
+    <Screen title="SETTINGS" edges={EDGES_NO_BOTTOM} contentStyle={styles.body}>
       <ScrollView
         ref={scrollRef}
         style={styles.body}

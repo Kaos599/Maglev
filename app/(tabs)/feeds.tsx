@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Banner, Button, Chip, EmptyBlock, Screen, Sheet } from '../../components/ui';
+import { Banner, Button, ButtonPair, Chip, EDGES_NO_BOTTOM, EmptyBlock, Screen, Sheet } from '../../components/ui';
 import { FeedItemRow } from '../../components/feeds/FeedItemRow';
 import { NewFeedSheet } from '../../components/feeds/NewFeedSheet';
 import { MobileDataSheet } from '../../components/search/MobileDataSheet';
@@ -29,7 +29,7 @@ import {
 } from '../../utils/feeds';
 import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
 import { banners, empty } from '../../constants/copy';
-import { RefreshTrain } from '../../components/transfers/RefreshTrain';
+import { RefreshTrain, renderRefreshScroll } from '../../components/transfers/RefreshTrain';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 
@@ -67,7 +67,6 @@ export default function FeedsScreen() {
   const [states, setStates] = useState<Record<string, FeedState>>({});
   const [selected, setSelected] = useState<string>(ALL);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [seen, setSeen] = useState<Record<string, string[]>>(() => loadSeen());
   const [sessionAdded, setSessionAdded] = useState<Set<string>>(() => new Set());
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -85,7 +84,8 @@ export default function FeedsScreen() {
   const loadOne = useCallback(async (feed: Feed) => {
     setStates((p) => ({ ...p, [feed.id]: { status: 'loading', items: p[feed.id]?.items ?? [] } }));
     try {
-      const parsed = await fetchFeed(feed.url);
+      // A feed in the list is one the user follows: it may be on their own network.
+      const parsed = await fetchFeed(feed.url, { allowOwnStart: true });
       const items: FeedItem[] = parsed.items.map((i) => ({ ...i, feedId: feed.id }));
       setStates((p) => ({ ...p, [feed.id]: { status: 'ok', items } }));
       // First successful load of a feed seeds "seen" so a new feed does not report everything as new.
@@ -147,9 +147,7 @@ export default function FeedsScreen() {
 
   const onRefresh = useCallback(async () => {
     lastRefresh.current = Date.now();
-    setRefreshing(true);
     await refreshAll(feeds);
-    setRefreshing(false);
   }, [feeds, refreshAll]);
 
   const addFeed = useCallback(
@@ -158,7 +156,7 @@ export default function FeedsScreen() {
       if (!url) return 'Enter a web address that starts with http:// or https://.';
       if (feeds.some((f) => f.url === url)) return 'You already follow this feed.';
       try {
-        const parsed = await fetchFeed(url);
+        const parsed = await fetchFeed(url, { allowOwnStart: true });
         const feed: Feed = {
           id: `feed_${Date.now().toString(36)}`,
           name: parsed.title.trim() || hostOf(url),
@@ -204,7 +202,9 @@ export default function FeedsScreen() {
   );
 
   const feedById = useMemo(() => new Map(feeds.map((f) => [f.id, f])), [feeds]);
-  const inList = useMemo(() => new Set(telemetry.torrents.map((t) => t.id.toLowerCase())), [telemetry.torrents]);
+  // Keyed by the ids, not the array: telemetry ticks every second, and a new Set would re-render every row.
+  const inListKey = useMemo(() => telemetry.torrents.map((t) => t.id.toLowerCase()).join(','), [telemetry.torrents]);
+  const inList = useMemo(() => new Set(inListKey ? inListKey.split(',') : []), [inListKey]);
 
   const newCount = useMemo(() => {
     let n = 0;
@@ -302,8 +302,10 @@ export default function FeedsScreen() {
       <NewFeedSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} onSubmit={addFeed} />
       <Sheet visible={!!removing} onClose={() => setRemoving(null)} title={`Remove ${removing?.name ?? 'feed'}?`} subtitle="Torrents you already added stay in your list.">
         <View style={styles.stack}>
-          <Button label="Remove feed" variant="danger" fullWidth onPress={() => removing && removeFeed(removing)} />
-          <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoving(null)} />
+          <ButtonPair>
+            <Button label="Remove feed" variant="danger" fullWidth onPress={() => removing && removeFeed(removing)} />
+            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoving(null)} />
+          </ButtonPair>
         </View>
       </Sheet>
       <MobileDataSheet
@@ -320,7 +322,7 @@ export default function FeedsScreen() {
 
   if (feeds.length === 0) {
     return (
-      <Screen title="Feeds">
+      <Screen title="Feeds" edges={EDGES_NO_BOTTOM}>
         <EmptyBlock
           icon="feeds"
           title={empty.feeds.none.title}
@@ -346,6 +348,7 @@ export default function FeedsScreen() {
             body={states[f.id]?.error}
             actionLabel="Retry"
             onAction={() => void loadOne(f)}
+            actionBeside
           />
         </View>
       ))}
@@ -353,7 +356,7 @@ export default function FeedsScreen() {
   );
 
   return (
-    <Screen title="Feeds">
+    <Screen title="Feeds" edges={EDGES_NO_BOTTOM}>
       <View style={styles.sub}>
         <Text style={styles.subText} accessibilityLiveRegion="polite">
           {`${feeds.length} ${feeds.length === 1 ? 'feed' : 'feeds'} · ${newCount} new`}
@@ -370,10 +373,10 @@ export default function FeedsScreen() {
         ) : null}
         <Button label="Auto-download rules" icon="rule" variant="ghost" onPress={() => router.push('/settings/feeds' as never)} />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips}>
-        <Chip label="All" selected={selected === ALL} onPress={() => setSelected(ALL)} />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Feed">
+        <Chip label="All" role="radio" selected={selected === ALL} onPress={() => setSelected(ALL)} />
         {feeds.map((f) => (
-          <Chip key={f.id} label={f.name} selected={selected === f.id} onPress={() => setSelected(f.id)} />
+          <Chip key={f.id} label={f.name} role="radio" selected={selected === f.id} onPress={() => setSelected(f.id)} />
         ))}
       </ScrollView>
       {selectedFeed ? (
@@ -384,7 +387,7 @@ export default function FeedsScreen() {
           <Button label="Remove feed" variant="danger" onPress={() => setRemoving(selectedFeed)} />
         </View>
       ) : null}
-      <RefreshTrain refreshing={refreshing} />
+      <RefreshTrain onRefresh={onRefresh}>
       <FlatList
         data={items}
         keyExtractor={(i) => `${i.feedId}:${i.id}`}
@@ -398,14 +401,13 @@ export default function FeedsScreen() {
           )
         }
         contentContainerStyle={styles.list}
-        refreshControl={
-          // The platform spinner is invisible: the Maglev train above the list is the indicator, as in Transfers.
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
-        }
+        // The pull is the train's own gesture, as in Transfers; this scroll view lets it start at the top.
+        renderScrollComponent={renderRefreshScroll}
         keyboardShouldPersistTaps="handled"
         initialNumToRender={12}
         windowSize={7}
       />
+      </RefreshTrain>
       {sheet}
     </Screen>
   );
@@ -416,7 +418,8 @@ const makeStyles = (c: ThemeColors) =>
     sub: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
     subText: { ...type.mono, fontSize: type.size.md, color: c.textMuted },
     autoRow: { paddingHorizontal: spacing.lg, alignItems: 'flex-start', paddingBottom: spacing.xs },
-    chipScroll: { flexGrow: 0, marginBottom: spacing.sm },
+    // flexShrink 0: a horizontal ScrollView shrinks by default, and the long list below squeezed the chips to half height.
+    chipScroll: { flexGrow: 0, flexShrink: 0, marginBottom: spacing.sm },
     chips: { paddingHorizontal: spacing.lg, gap: spacing.sm },
     feedBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
     feedHost: { ...type.mono, flex: 1, fontSize: type.size.sm, color: c.textMuted, marginRight: spacing.md },

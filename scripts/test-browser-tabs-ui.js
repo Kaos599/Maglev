@@ -32,7 +32,7 @@ check('the screen no longer mounts MaglevBrowser itself', !/<MaglevBrowser\b/.te
 check('the view forwards active to the native view', /active=\{active\}/.test(view));
 check('an inactive view is hidden: opacity 0 and pointerEvents none', /opacity: 0/.test(view) && /pointerEvents=\{active \? 'auto' : 'none'\}/.test(view));
 check('views are stacked with absolute fill', /StyleSheet\.absoluteFill/.test(view));
-check('every event handler gets the tab id', ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed', 'onPageNote', 'onNewWindow', 'onPopupRequest', 'onPopupBlocked', 'onLongPress'].every((n) => new RegExp(`${n}=\\{\\([^)]*\\) => h\\.${n}\\(id`).test(view)));
+check('every event handler gets the tab id', /\{\.\.\.boundHandlers\}/.test(view) && ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed', 'onPageNote', 'onNewWindow', 'onPopupRequest', 'onPopupBlocked', 'onLongPress'].every((n) => new RegExp(`${n}:\\s*\\([^)]*\\)\\s*=>\\s*h\\.${n}\\(id`).test(view)));
 check('the view takes the pop-up policy and allow list', /popupPolicy=\{popupPolicy\}/.test(view) && /popupAllowHosts=\{popupAllowHosts\}/.test(view) && /popupPolicy=\{prefs\.popupPolicy\}/.test(scr) && /popupAllowHosts=\{prefs\.popupAllowHosts\}/.test(scr));
 check('the initial address never follows the page', /initialUrls/.test(scr) && !/url=\{page\.url/.test(scr));
 check('per-tab state is keyed by tab id (page, found, dismissed, blocked)', /new Map<string, TabData>/.test(shared) && /dismissed: ReadonlySet<string>/.test(shared) && /blocked: number/.test(shared));
@@ -42,7 +42,7 @@ console.log('tab state and saving');
 check('first open restores through loadTabs and restoreTabs, else one blank tab', /deps\.load\(\)/.test(store) && /restoreTabs\(/.test(store) && /createTabsState\(/.test(store) && /load: loadTabs/.test(hook));
 check('state is module-level and read with useSyncExternalStore', /let state: TabsState \| null/.test(store) && /export const tabStore = createTabStore\(\)/.test(store) && /useSyncExternalStore\(tabStore\.subscribe/.test(hook));
 check('the hook holds no per-instance tab state', !/useState|useRef/.test(hook));
-check('every change is saved with scheduleSave', /deps\.scheduleSave\(rows, activeId\)/.test(store) && /scheduleSave: scheduleSaveTabs/.test(hook));
+check('page changes are saved with scheduleSave, group changes at once', /deps\.scheduleSave\(rows, activeId, groups\)/.test(store) && /scheduleSave: scheduleSaveTabs/.test(hook) && /deps\.saveNow\(rows, activeId, groups\)/.test(store) && /saveNow: .*saveTabsNow/.test(hook));
 check('tabs are flushed on blur and unmount', /flushTabs\(\)/.test(scr) && /tabStore\.flush\(\)/.test(hook));
 check('Save history off: memory only, saved rows deleted when it turns off', /if \(!deps\.saveHistory\(\) \|\| isPriv\(\)\) return/.test(store) && /deps\.deleteSaved\(\)/.test(store) && /subscribePrefs: subscribeBrowserPrefs/.test(hook) && /deleteSaved: deleteSavedTabs/.test(hook));
 check('a screen mount checks the native wipe count', /tabStore\.checkWipe\(\)/.test(hook) && /wipeCount: getHistoryWipeCount/.test(hook));
@@ -62,7 +62,7 @@ check('the helper goes to the Browse tab when shown, else the stack route', /vis
 
 check('a route url opens a new active tab, and a deep link is a link (not typed)', /params\.url/.test(scr) && /openTabChecked\(\{ url: t\.url \}\)/.test(scr) && /params\.source === 'link'/.test(scr) && /urlSource=\{linkTabs\.current\.has\(t\.id\) \? 'link' : 'typed'\}/.test(scr) && !/prefill/i.test(scr));
 check('the cap shows the notice and opens nothing', /r\.result === 'cap'/.test(scr) && /browserTabs\.capNotice/.test(scr));
-check('a window request opens a tab with this tab as opener', /onNewWindow: \(id, e\) => \{[\s\S]*?void openTabChecked\(\{ url: e\.url, opener: id \}\)/.test(scr));
+check('a window request opens a tab with this tab as opener', /onNewWindow: \(id, e\) => \{[\s\S]*?void openTabChecked\(\{ url: e\.url, opener: id(, group: linkGroup\(id\))? \}\)/.test(scr));
 
 console.log('tab button');
 check('beside the menu: count in a box, :D above 99', /tabCount > 99 \? browserTabs\.tabButtonMany : tabCount/.test(scr) && /browserTabs\.tabButtonLabel\(tabCount\)/.test(scr));
@@ -70,7 +70,7 @@ check('tap opens the switcher, long press opens a new tab', /setSwitcherOpen\(tr
 check('the tab button is a 44 px target', /tabButton: \{ width: (44|touch\.min), height: (44|touch\.min)/.test(scr));
 
 console.log('switcher');
-check('newest first through switcherOrder', /tabs=\{switcherOrder\(tabsState\)\}/.test(scr));
+check('newest first, a group as one card, through switcherEntries', /entries=\{switcherEntries\(tabsState\)\}/.test(scr));
 check('rows show title (host or New tab fallback), host and a close X', /browserTabs\.switcher\.blankTitle/.test(sw) && /hostOf\(t\.url\)/.test(sw) && /icon="close"/.test(sw));
 check('the X says Close {title}', /browserTabs\.switcher\.closeTabLabel\(title\)/.test(sw));
 check('the active row is highlighted', /rowActive/.test(sw) && /item\.id === activeId/.test(sw));
@@ -85,7 +85,7 @@ check('image rows', ['openImageNewTab', 'downloadImage', 'copyImageLink', 'share
 check('imageLink: link rows, then Download image', /t\.kind === 'imageLink' && image\) out\.push\(\{ icon: 'download', title: L\.downloadImage/.test(menu) && /if \(link\) out\.push\(\.\.\.linkRows\(link\)\)/.test(menu));
 check('magnet: Add torrent and Copy link only', /startsWith\('magnet:'\)[\s\S]{0,300}L\.addTorrent[\s\S]{0,200}L\.copyLink[\s\S]{0,100}return out/.test(menu));
 check('copy uses expo-clipboard, share uses Share', /Clipboard\.setStringAsync/.test(menu) && /Share\.share/.test(menu));
-check('Download goes through the found-file download card', /downloadLink/.test(scr) && /openTarget\(\{ url, name: nameFromUrl\(url\)/.test(scr) && /<FoundDownloadSheet target=\{target\}/.test(scr));
+check('Download goes through the found-file download card', /downloadLink/.test(scr) && /openTarget\(\{\s*url,\s*name: nameFromUrl\(url\)/.test(scr) && /<FoundDownloadSheet target=\{target\}/.test(scr));
 check('Open in background tab opens asleep and offers Switch', /background/.test(scr) && /browserTabs\.openedInNewTab/.test(scr) && /actionLabel: browserTabs\.switchTo/.test(scr));
 check('a magnet goes to the add-torrent route', /addTorrent=\{toAddTorrent\}/.test(scr));
 check('a tab switch closes the menu', /setLinkTarget\(null\);\s*setUndo\(null\);\s*\}, \[activeId\]\)/.test(scr));

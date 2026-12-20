@@ -4,7 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
 import { CARD_EXPIRED_CAPTION, type CardState } from '../../utils/assistant/cardMachine';
 import type { ProposalCardView } from '../../utils/assistant/runtime';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 import { Shimmer } from './Shimmer';
 
@@ -129,15 +129,17 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
       {/* Same copy as the risky-source confirmation in the Search tab. */}
       <Sheet visible={riskyOpen} onClose={() => setRiskyOpen(false)} title="Add from a risky source?">
         <View style={styles.sheetActions}>
-          <Button
-            label="Add anyway"
-            fullWidth
-            onPress={() => {
-              setRiskyOpen(false);
-              onConfirm();
-            }}
-          />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />
+          <ButtonPair>
+            <Button
+              label="Add anyway"
+              fullWidth
+              onPress={() => {
+                setRiskyOpen(false);
+                onConfirm();
+              }}
+            />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />
+          </ButtonPair>
         </View>
       </Sheet>
     </View>
@@ -164,7 +166,7 @@ const makeStyles = (c: ThemeColors) =>
     sourceLabel: { ...type.bodyStrong, fontSize: type.size.sm, color: c.textMuted },
     fact: { ...type.mono, fontSize: type.size.md, lineHeight: 18, color: c.text },
     head: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    ask: { ...type.heading, fontSize: type.size.sm, color: c.accentText },
+    ask: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText },
     plan: { gap: spacing.sm },
     planRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
     planNum: { minWidth: 20, height: 20, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' },
@@ -173,7 +175,7 @@ const makeStyles = (c: ThemeColors) =>
     says: { gap: 2 },
     saysLabel: { ...type.bodyStrong, fontSize: type.size.sm, color: c.textMuted },
     saysText: { ...type.body, fontSize: type.size.base, lineHeight: 20, fontStyle: 'italic', color: c.textMuted },
-    footer: { ...type.body, fontSize: type.size.sm, color: c.textFaint },
+    footer: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     problem: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
     problemText: { ...type.body, flex: 1, fontSize: type.size.md, lineHeight: 18, color: c.danger },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

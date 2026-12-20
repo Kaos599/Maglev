@@ -1,4 +1,5 @@
 import { ProviderError } from './http.ts';
+import { guardedFetch } from '../guardedFetch.ts';
 
 /** SHA-1 of the bytes as lowercase hex (Hermes has no crypto.subtle, so this is plain arithmetic). */
 export function sha1Hex(data: Uint8Array): string {
@@ -87,12 +88,12 @@ export function infoHashFromTorrent(bytes: Uint8Array): string {
 }
 
 /** Downloads a .torrent file. Refuses anything over `maxBytes`. */
-export async function fetchTorrentBytes(url: string, signal: AbortSignal, userAgent: string, maxBytes = 8 * 1024 * 1024): Promise<Uint8Array> {
+export async function fetchTorrentBytes(url: string, signal: AbortSignal, userAgent: string, maxBytes = 8 * 1024 * 1024, allowOwnStart = false): Promise<Uint8Array> {
   let res: Response;
   try {
-    res = await fetch(url, { signal, headers: { 'User-Agent': userAgent, Accept: 'application/x-bittorrent' }, credentials: 'omit' });
+    res = await guardedFetch(url, { signal, headers: { 'User-Agent': userAgent, Accept: 'application/x-bittorrent' }, credentials: 'omit', allowOwnStart });
   } catch (e) {
-    if (signal.aborted) throw new ProviderError('cancelled', 'Cancelled');
+    if (signal.aborted) throw new ProviderError('cancelled', 'Canceled');
     throw new ProviderError('network', e instanceof Error ? e.message : 'Network error');
   }
   if (!res.ok) throw new ProviderError('http', `HTTP ${res.status}`, res.status);
@@ -103,7 +104,7 @@ export async function fetchTorrentBytes(url: string, signal: AbortSignal, userAg
   try {
     bytes = new Uint8Array(await res.arrayBuffer());
   } catch (e) {
-    if (signal.aborted) throw new ProviderError('cancelled', 'Cancelled');
+    if (signal.aborted) throw new ProviderError('cancelled', 'Canceled');
     throw new ProviderError('network', e instanceof Error ? e.message : 'Network error');
   }
   if (bytes.length > maxBytes) throw new ProviderError('parse', 'Torrent file is too large');

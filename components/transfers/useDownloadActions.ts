@@ -9,9 +9,9 @@ import {
   SHARE_FAILED_TEXT,
   actionRoute,
   allowDeviceFailureText,
-  openFailureText,
   type DownloadAction,
 } from '../../utils/downloadCopy';
+import { openWithHelp } from '../../utils/openFile';
 import { refreshVideoSiteDownload } from './useVideoSiteRefresh';
 import { downloadTarget, type SubtitleTarget } from '../subtitles/flow';
 
@@ -34,8 +34,8 @@ export interface DownloadActions {
   resume: (id: string) => void;
   /** Keeping the files goes through the Undo window; deleting them happens now (the caller confirms first). */
   remove: (id: string, deleteFiles: boolean) => Promise<boolean>;
-  /** Speed limit for this download in bytes per second, 0 = no limit. */
-  setLimit: (id: string, downLimitBps: number) => void;
+  /** Speed limit for this download in bytes per second, 0 = no limit. Resolves false when the engine refused it. */
+  setLimit: (id: string, downLimitBps: number) => Promise<boolean>;
   /**
    * Points a `needs_link` or paused download at a new link to the same file; `{ restart: true }` is Start over with
    * this link. The caller shows the result (`relinkOutcome`).
@@ -51,14 +51,12 @@ export interface DownloadActions {
 
 export function useDownloadActions(): DownloadActions {
   const router = useRouter();
-  const { showNotice, pauseDownload, resumeDownload, retryDownload, removeDownload, setDownloadLimits, refreshDownloadUrl } = useEngineActions();
+  const { showNotice, pauseDownload, resumeDownload, retryDownload, removeDownload, setDownloadLimits, refreshDownloadUrl, resumeHeldNotice } = useEngineActions();
   const inFlightRef = useRef(new Set<string>());
 
   const open = useCallback(
     (id: string) => {
-      void maglevEngine.openDownload(id).then((res) => {
-        if (!res.ok) showNotice({ message: openFailureText(res.code, res.debugMessage) });
-      });
+      void openWithHelp(() => maglevEngine.openDownload(id), { showNotice, showFolder: () => maglevEngine.openDownloadFolder(id) });
     },
     [showNotice],
   );
@@ -92,14 +90,15 @@ export function useDownloadActions(): DownloadActions {
     (id: string) => {
       void maglevEngine.resumeDownloadAnyway(id).then((res) => {
         if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
+        else if (res.held) resumeHeldNotice(res.forOthers);
       });
     },
-    [showNotice],
+    [showNotice, resumeHeldNotice],
   );
   const pause = useCallback((id: string) => void pauseDownload(id), [pauseDownload]);
   const resume = useCallback((id: string) => void resumeDownload(id), [resumeDownload]);
   const remove = useCallback((id: string, deleteFiles: boolean) => removeDownload(id, deleteFiles), [removeDownload]);
-  const setLimit = useCallback((id: string, bps: number) => void setDownloadLimits(id, bps), [setDownloadLimits]);
+  const setLimit = useCallback((id: string, bps: number) => setDownloadLimits(id, bps), [setDownloadLimits]);
   const newLink = refreshDownloadUrl;
   const findSubtitles = useCallback((d: DownloadSnapshot) => downloadTarget(d), []);
   const openPage = useCallback((id: string) => router.push({ pathname: '/download/[id]', params: { id } }), [router]);
@@ -147,8 +146,8 @@ export function useDownloadActions(): DownloadActions {
           inFlightRef.current.add(d.id);
           // The Update button: update yt-dlp, then the refresh the app already tried by itself; when it can't, the card keeps its text and the page takes a pasted link.
           void refreshVideoSiteDownload(d, refreshDownloadUrl, true)
-            .then((ok) => {
-              if (!ok) showNotice({ message: FRESH_LINK_FAILED_TEXT });
+            .then((res) => {
+              if (!res.ok) showNotice({ message: FRESH_LINK_FAILED_TEXT });
             })
             .finally(() => {
               inFlightRef.current.delete(d.id);

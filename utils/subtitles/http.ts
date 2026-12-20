@@ -5,6 +5,7 @@
  */
 import { ProviderError, USER_AGENT, httpText } from '../search/http.ts';
 import { isCloudflareChallenge } from '../search/challenge.ts';
+import { guardedFetch } from '../guardedFetch.ts';
 import { archiveKind, decodeSubtitleText, decodeUtf8Strict, detectFormat, hasSubtitleCues } from './payload.ts';
 import type { SubFormat, SubtitlePayload } from './types.ts';
 
@@ -71,13 +72,13 @@ export async function httpBytes(url: string, opts: BytesOptions): Promise<BytesR
   let res: Response;
   let bytes: Uint8Array;
   try {
-    res = await fetch(url, { method: opts.method ?? 'GET', signal: opts.signal, headers, body: opts.body, credentials: 'omit' });
+    res = await guardedFetch(url, { method: opts.method ?? 'GET', signal: opts.signal, headers, body: opts.body, credentials: 'omit' });
     const declared = Number(res.headers.get('content-length'));
     if (Number.isFinite(declared) && declared > max) throw new ProviderError('parse', 'The file is too large');
     bytes = new Uint8Array(await res.arrayBuffer());
   } catch (e) {
     if (e instanceof ProviderError) throw e;
-    if (opts.signal.aborted) throw new ProviderError('cancelled', 'Cancelled');
+    if (opts.signal.aborted) throw new ProviderError('cancelled', 'Canceled');
     throw new ProviderError('network', e instanceof Error ? e.message : 'Network error');
   }
   const contentType = res.headers.get('content-type') ?? '';

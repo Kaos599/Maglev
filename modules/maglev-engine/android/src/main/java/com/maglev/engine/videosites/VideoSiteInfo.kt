@@ -27,6 +27,11 @@ object VideoSiteInfo {
         val sizeExact: Boolean = false,
         /** `hls` or `dash` when [video] is a playlist (a site that only streams): saved by [VideoStreams], not as a file. Null for a file. */
         val stream: String? = null,
+        /**
+         * True when this phone has no decoder for the picture at this height (none of the site's formats there plays): it
+         * saves, but the phone's own player can't play it. [pick] never takes such a row while another one plays.
+         */
+        val wontPlay: Boolean = false,
     )
 
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>,
@@ -40,10 +45,36 @@ object VideoSiteInfo {
         val photos: List<Photo> = emptyList(),
         /** Where each video of a post with photos is (Instagram carousels): with [photos], what "All" saves. Empty otherwise. */
         val videoItems: List<PostVideo> = emptyList(),
+        /** The song's performers as the site names them (yt-dlp's `artists`, else `artist`), joined with ", ". Null when it gave none. */
+        val artist: String? = null,
+        /** The album a song is from (yt-dlp's `album`), written into an M4A. Null when the site gave none. */
+        val album: String? = null,
+        /** The song's place on its album (yt-dlp's `track_number`), written into an M4A. Null when unknown. */
+        val trackNumber: Int? = null,
+        /** The site's own subtitle track to try as the song's lyrics (see [lyricsCaptionsOf]). Null when there is none. */
+        val lyricsCaptions: String? = null,
+        /** The song's name as the site gives it (yt-dlp's `track`): a music signal, and LRCLIB's first question. Null when it gave none. */
+        val track: String? = null,
+        /** True when the lyrics lookup must not ask LRCLIB: the read used your account, the video is not public ([lyricsPrivateOf]), or its song name or artist is a placeholder or the uploader ([lyricsUnnamedOf]). */
+        val lyricsPrivate: Boolean = false,
+        /** The lead performer LRCLIB files the song under ([leadArtistOf]). Null when the site named no artist. */
+        val leadArtist: String? = null,
+        /** The day the video came out as `YYYY-MM-DD` (yt-dlp's `upload_date`), written into a saved video. Null when unknown. */
+        val uploadDate: String? = null,
+        /** The start of the video's description (cut by [VideoSites.trim]), written into a saved video. Null when it has none. */
+        val description: String? = null,
+        /** The video's chapters in order, written into a saved video. Empty when the site lists none. */
+        val chapters: List<Chapter> = emptyList(),
     ) {
         /** A post with both photos and videos: the switch then also offers All, and starts on it. */
         val mixed: Boolean get() = photos.isNotEmpty() && videoItems.isNotEmpty()
+
+        /** Who a sound file names as its artist: the song's performers when the site lists them, else the uploader. */
+        val tagArtist: String? get() = artist ?: uploader
     }
+
+    /** A chapter of a video: where it starts, in milliseconds, and its title. */
+    data class Chapter(val startMs: Long, val title: String)
 
     /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
     data class PostVideo(val position: Int, val thumbnail: String?, val durationSec: Double?)
@@ -300,6 +331,31 @@ object VideoSiteInfo {
         return true
     }
 
+    /**
+     * How this phone plays a picture named as yt-dlp names codecs, from [support] (`CodecProbe.get`): `hardware`,
+     * `software`, `none` or `unknown`. Unknown without a probe, and for a codec the probe doesn't name. 10-bit HEVC,
+     * VP9 profile 2 and 10-bit AV1 are looked up as their own profile. As `decodeLevelOf` in utils/videoSites.ts.
+     */
+    internal fun decodeLevel(vcodec: String?, support: Map<String, Any?>?): String {
+        if (support == null) return "unknown"
+        val c = (vcodec ?: "").trim().lowercase()
+        val parts = c.split('.')
+        val key = when {
+            parts[0] == "avc1" || parts[0] == "avc3" || c == "h264" -> "avc"
+            parts[0] == "hvc1" || parts[0] == "hev1" -> if (parts.getOrNull(1) == "2") "hevc10" else "hevc"
+            c == "h265" || c == "hevc" -> "hevc"
+            parts[0] == "vp09" -> if (parts.getOrNull(1)?.toIntOrNull() == 2) "vp9_10" else "vp9"
+            parts[0] == "vp9" -> if (parts.getOrNull(1) == "2") "vp9_10" else "vp9"
+            parts[0] == "av01" || c == "av1" -> if (parts.getOrNull(3) == "10") "av1_10" else "av1"
+            else -> return "unknown"
+        }
+        val level = support[key] as? String
+        return if (level == "hardware" || level == "software" || level == "none") level else "unknown"
+    }
+
+    /** Best first: decoded in hardware, can't tell (an older Android doesn't say), decoded in software, no decoder at all. */
+    private val PLAY_ORDER = mapOf("hardware" to 0, "unknown" to 1, "software" to 2, "none" to 3)
+
     /** The sound a picture is offered with: only AAC tracks are listed (`savableAudio`). */
     private const val JOIN_SOUND = "mp4a.40.2"
 
@@ -374,9 +430,11 @@ object VideoSiteInfo {
     /**
      * The quality list of a trimmed read, as utils/videoSites.ts builds it. [phoneLanguage] ("en") is set when the
      * Sound language setting is "Phone's language": a track in that language is used when the video has one, else
-     * the original, as `phoneTrackKey` does on the screen.
+     * the original, as `phoneTrackKey` does on the screen. [support] is what this phone decodes (`CodecProbe.get`): each
+     * height takes the picture it plays best and a height with nothing it can play is marked [Option.wontPlay]; null
+     * counts every format as playable.
      */
-    fun build(r: JSONObject, phoneLanguage: String? = null, isListed: (String) -> Boolean = { true }): Info {
+    fun build(r: JSONObject, phoneLanguage: String? = null, support: Map<String, Any?>? = null, isListed: (String) -> Boolean = { true }): Info {
         val arr = r.optJSONArray("formats")
         val raw = ArrayList<JSONObject>()
         if (arr != null) for (i in 0 until arr.length()) raw += arr.optJSONObject(i) ?: JSONObject()
@@ -439,15 +497,27 @@ object VideoSiteInfo {
         val duration = num(r, "duration")
         val options = ArrayList<Option>()
         val extractable = ArrayList<Option>()
+        fun rank(c: Cand) = PLAY_ORDER.getValue(decodeLevel(str(c.f, "vcodec"), support))
+        // The formats of a list this phone plays best (all of them without a probe), as `bestPlaying` in utils/videoSites.ts.
+        fun bestPlaying(list: List<Cand>): List<Cand> {
+            val top = list.minOfOrNull { rank(it) } ?: return list
+            return list.filter { rank(it) == top }
+        }
+        fun plays(c: Cand?) = c != null && decodeLevel(str(c.f, "vcodec"), support) != "none"
         for (h in ordered) {
-            val single = best(singles.filter { shortEdge(it.f) == h })
-            // H.264 plays everywhere and joins fastest; VP9 and AV1 only win at a height H.264 doesn't reach.
-            val here = videos.filter { shortEdge(it.f) == h }
+            // Only the pictures this phone plays best compete: hardware before software, and no decoder at all only when
+            // nothing at this height has one. Among those, H.264 plays everywhere and joins fastest; VP9 and AV1 only win
+            // at a height H.264 doesn't reach, or where the phone plays them better.
+            val here = bestPlaying(videos.filter { shortEdge(it.f) == h })
             val plain = here.filter { StreamMuxer.mimeForCodec(str(it.f, "vcodec")) == "video/avc" }
-            val video = if (single != null) null else best(plain.ifEmpty { here })
+            val joined = best(plain.ifEmpty { here })
+            // A single file wins its height, unless the phone can't play it and the joined picture there plays.
+            val oneFile = best(bestPlaying(singles.filter { shortEdge(it.f) == h }))
+            val single = if (oneFile != null && !plays(oneFile) && audio != null && plays(joined)) null else oneFile
+            val video = if (single != null) null else joined
             if (single != null) {
                 val est = (if (isX) xSizeOf(single.f, raw, duration) else sizeOf(single.f)) ?: sizeOrRate(single.f, duration)
-                val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null, est != null && isExactSize(single.f))
+                val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null, est != null && isExactSize(single.f), wontPlay = !plays(single))
                 options += o
                 if (canExtractM4a(single.f)) extractable += o
             } else if (video != null && audio != null) {
@@ -458,6 +528,7 @@ object VideoSiteInfo {
                     "${str(video.f, "format_id") ?: video.index}+${str(sound.f, "format_id") ?: sound.index}", h, false, false, "mp4",
                     if (v != null && a != null) v + a else null, part(video.f), part(sound.f),
                     v != null && a != null && isExactSize(video.f) && isExactSize(sound.f),
+                    wontPlay = !plays(video),
                 )
             }
         }
@@ -516,7 +587,151 @@ object VideoSiteInfo {
             audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
             photosOf(r),
             videoItemsOf(r),
+            artistOf(r),
+            str(r, "album")?.trim()?.ifEmpty { null },
+            trackNumberOf(r),
+            lyricsCaptionsOf(r),
+            str(r, "track")?.trim()?.ifEmpty { null },
+            lyricsPrivateOf(r) || lyricsUnnamedOf(r),
+            leadArtistOf(r),
+            dateOf(str(r, "upload_date")),
+            str(r, "description")?.trim()?.ifEmpty { null },
+            chaptersOf(r),
         )
+    }
+
+    /** yt-dlp's `availability` values that say a video is not open to everyone. */
+    private val NOT_PUBLIC = setOf("private", "unlisted", "needs_auth", "subscriber_only", "premium_only")
+
+    /**
+     * True when the answer came from a read with your account ([VideoSites.READ_WITH_ACCOUNT]) or yt-dlp says the video
+     * is not open to everyone (`private`, `unlisted`, `needs_auth`, `subscriber_only`, `premium_only`). Only a
+     * positive sign counts: most sites, music sites included, give no `availability` for a public page, and treating
+     * that as private would keep LRCLIB from every JioSaavn, SoundCloud or Bandcamp song. As `lyricsPrivateOf` in
+     * utils/videoSites.ts.
+     */
+    internal fun lyricsPrivateOf(r: JSONObject): Boolean {
+        if (r.optBoolean(VideoSites.READ_WITH_ACCOUNT, false)) return true
+        if (isSoundCloudSecret(str(r, "webpage_url")) || isSoundCloudSecret(str(r, "original_url"))) return true
+        val availability = str(r, "availability")?.trim()?.lowercase() ?: return false
+        return availability in NOT_PUBLIC
+    }
+
+    private val LINK_PARTS = Regex("""^https?://(?:[^/?#@]*@)?([^/?#:]+)(?::\d+)?([^?#]*)(?:\?([^#]*))?""", RegexOption.IGNORE_CASE)
+
+    /**
+     * A SoundCloud secret link: a track or set shared privately, whose address carries its key as a path segment starting
+     * "s-" after the track (`soundcloud.com/user/track/s-AbC`) or as `?secret_token=`. yt-dlp gives such a page no
+     * `availability`, so the address is the only sign it is not public. As `isSoundCloudSecret` in utils/videoSites.ts.
+     */
+    internal fun isSoundCloudSecret(url: String?): Boolean {
+        val m = url?.let { LINK_PARTS.find(it.trim()) } ?: return false
+        val host = m.groupValues[1].lowercase().trimEnd('.')
+        if (host != "soundcloud.com" && !host.endsWith(".soundcloud.com")) return false
+        if (m.groupValues[2].split('/').filter { it.isNotEmpty() }.drop(2).any { it.startsWith("s-") }) return true
+        return m.groupValues[3].split('&').any { it.substringBefore('=').equals("secret_token", ignoreCase = true) }
+    }
+
+    /** Sites whose clips file their sound under whoever posted it (yt-dlp's `extractor_key` starts with one of these). */
+    private val POSTER_SOUND_SITES = listOf("tiktok", "instagram", "facebook")
+
+    /**
+     * True when the read's song name or artist is not a real song's: a short-video site's placeholder for a clip's own
+     * sound ([Lyrics.isPlaceholder], "original sound - name"), or, on TikTok, Instagram or Facebook ([POSTER_SOUND_SITES]),
+     * an artist that is just the uploader's name or handle (`uploader`, `uploader_id`, `channel`): those sites file a
+     * clip's own sound under whoever posted it. Elsewhere an artist named like the uploader is usually the artist's own
+     * channel or page, so those still ask LRCLIB. Logs a line when the uploader rule is what skips it (no names). As
+     * `lyricsUnnamedOf` in utils/videoSites.ts.
+     */
+    internal fun lyricsUnnamedOf(r: JSONObject): Boolean {
+        val artist = artistOf(r)
+        if (Lyrics.isPlaceholder(str(r, "track")) || Lyrics.isPlaceholder(artist)) return true
+        if (artist == null) return false
+        val site = (str(r, "extractor_key") ?: "").lowercase()
+        if (POSTER_SOUND_SITES.none { site.startsWith(it) }) return false
+        fun norm(s: String?) = s?.trim()?.removePrefix("@")?.replace(Regex("""\s+"""), "")?.lowercase()?.ifEmpty { null }
+        val who = norm(artist)
+        val unnamed = listOf("uploader", "uploader_id", "channel").any { norm(str(r, it)) == who }
+        if (unnamed) android.util.Log.i("VideoSiteInfo", "lyrics: LRCLIB skipped, the artist is the poster on $site")
+        return unnamed
+    }
+
+    /**
+     * The site's own subtitle track in the video's own language (yt-dlp's `language`): the words as they are sung, so
+     * worth trying as lyrics. Never an automatic track, and never one in another language, which would be a
+     * translation. As `lyricsCaptionsOf` in utils/videoSites.ts.
+     */
+    internal fun lyricsCaptionsOf(r: JSONObject): String? {
+        val lang = str(r, "language")?.trim()?.lowercase()?.ifEmpty { null } ?: return null
+        val subs = r.optJSONObject("subtitles") ?: return null
+        val keys = subs.keys().asSequence().toList()
+        return keys.firstOrNull { it.lowercase() == lang } ?: keys.firstOrNull { it.lowercase().substringBefore('-') == lang.substringBefore('-') }
+    }
+
+
+    /** yt-dlp's `upload_date` (`20240501`) as `2024-05-01`, or null when it isn't eight digits. */
+    internal fun dateOf(raw: String?): String? {
+        val d = raw?.trim() ?: return null
+        if (!Regex("\\d{8}").matches(d)) return null
+        return "${d.substring(0, 4)}-${d.substring(4, 6)}-${d.substring(6, 8)}"
+    }
+
+    /** yt-dlp's `chapters` (`start_time` in seconds and `title`), in order of start, without untitled ones. */
+    internal fun chaptersOf(r: JSONObject): List<Chapter> {
+        val list = r.optJSONArray("chapters") ?: return emptyList()
+        val out = ArrayList<Chapter>()
+        for (i in 0 until list.length()) {
+            val c = list.optJSONObject(i) ?: continue
+            val start = c.optDouble("start_time", -1.0)
+            val title = if (c.isNull("title")) "" else c.optString("title", "").trim()
+            if (start.isNaN() || start.isInfinite() || start < 0 || title.isEmpty()) continue
+            out += Chapter((start * 1000).toLong(), title)
+        }
+        return out.sortedBy { it.startMs }
+    }
+
+    /**
+     * What a saved video carries inside it (see `videoTags` in handbook/engine-boundary.md): the title, the uploader, the
+     * date, the description, the chapters and the thumbnail's link. Empty values are left out.
+     */
+    fun videoTagOptions(info: Info): Map<String, Any?> = buildMap {
+        if (info.title.isNotBlank()) put("title", info.title)
+        info.uploader?.let { put("artist", it) }
+        info.uploadDate?.let { put("date", it) }
+        info.description?.let { put("description", it) }
+        if (info.chapters.isNotEmpty()) put("chapters", info.chapters.map { mapOf("startMs" to it.startMs, "title" to it.title) })
+        info.thumbnail?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let { put("thumbnail", it) }
+    }
+
+    /** yt-dlp's `track_number` when it is a whole number in 1..65535, as `trackNumber` in utils/videoSites.ts; a string or a fraction is none. */
+    internal fun trackNumberOf(r: JSONObject): Int? {
+        val n = r.opt("track_number") as? Number ?: return null
+        val d = n.toDouble()
+        return if (d == Math.floor(d) && d >= 1 && d <= 65535) d.toInt() else null
+    }
+
+    /**
+     * The lead performer: the first name in yt-dlp's `artists` list, else its `artist` text up to "feat." ([Lyrics.leadOf];
+     * commas stay, as in "Tyler, The Creator"). Null when it names no artist. As `leadArtistOf` in utils/videoSites.ts.
+     */
+    internal fun leadArtistOf(r: JSONObject): String? {
+        val list = r.optJSONArray("artists")
+        if (list != null) {
+            val first = (0 until list.length()).firstNotNullOfOrNull { i -> (list.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+            if (first != null) return first
+        }
+        return str(r, "artist")?.trim()?.ifEmpty { null }?.let { Lyrics.leadOf(it) }?.ifEmpty { null }
+    }
+
+    /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in utils/videoSites.ts. */
+    internal fun artistOf(r: JSONObject): String? {
+        val list = r.optJSONArray("artists")
+        if (list != null) {
+            // Only text entries, as in the TypeScript: a number in the list is not a name.
+            val names = (0 until list.length()).mapNotNull { i -> (list.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+            if (names.isNotEmpty()) return names.distinct().joinToString(", ")
+        }
+        return str(r, "artist")?.trim()?.ifEmpty { null }
     }
 
     /**
@@ -526,7 +741,9 @@ object VideoSiteInfo {
     fun pick(info: Info, quality: String): Option? {
         if (info.options.isEmpty()) return null
         if (quality == "audio") return info.options.firstOrNull { it.audioOnly }
-        val videos = info.options.filter { !it.audioOnly }
+        // A height the phone can't play is never picked for a setting while another one plays.
+        val pictures = info.options.filter { !it.audioOnly }
+        val videos = pictures.filter { !it.wontPlay }.ifEmpty { pictures }
         if (videos.isEmpty()) return null
         val want = (if (quality == "best") BEST_HEIGHT else quality.removeSuffix("p").toIntOrNull()) ?: return null
         val tall = videos.filter { it.height != null }
@@ -628,6 +845,10 @@ object VideoSiteInfo {
         } else if (o.extractAudio) {
             opts["extractAudio"] = true
         }
+        // A video Maglev joins (two parts) or rewraps (a stream) carries its title, channel, date, description, chapters
+        // and picture inside the file when the setting says so (Kotlin checks it when the download is added). One file
+        // saved as the site sent it is never rewritten, so it gets none, as on Download options.
+        if (!o.audioOnly && !o.extractAudio && (o.audio != null || o.stream != null)) videoTagOptions(info).takeIf { it.isNotEmpty() }?.let { opts["videoTags"] = it }
         return opts
     }
 

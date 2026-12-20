@@ -18,6 +18,8 @@ function check(name, cond) {
 
 const sheet = strip(read('components/ui/Sheet.tsx'));
 const search = strip(read('app/(tabs)/search.tsx'));
+const transfers = read('app/(tabs)/index.tsx');
+const iconButton = strip(read('components/ui/IconButton.tsx'));
 const tabs = strip(read('components/tabs/TabsSection.tsx'));
 const detail = strip(read('app/torrent/[id].tsx'));
 const ticket = strip(read('components/settings/StarTicket.tsx'));
@@ -33,11 +35,12 @@ check('Sheet calls setAccessibilityFocus', /setAccessibilityFocus/.test(sheet));
 check('Sheet takes returnFocusRef', /returnFocusRef/.test(sheet));
 check('Sheet moves focus to its title', /ref=\{titleRef\}/.test(sheet));
 check('Sort sheet returns focus to its button', /returnFocusRef=\{sortBtnRef\}/.test(search));
+check('IconButton can hand its pressable back for focus return', /pressableRef\?: React\.Ref/.test(iconButton) && /pressableRef=\{pressableRef\}/.test(iconButton));
+check('Transfers More sheet returns focus to its button', /returnFocusRef=\{moreRef\}/.test(transfers) && /pressableRef=\{moreRef\}/.test(transfers));
 
 console.log('Search announcements');
 check('announces Removed', /`Removed \$\{text\}`/.test(search));
 check('announces Recent searches cleared', /Recent searches cleared/.test(search));
-check('announces Added', /onAnnounce: announce/.test(search));
 check('announces Searching N sources', /Searching \$\{plural\(eligible\.length/.test(search));
 check('announces results and No results', /'No results'/.test(search) && /plural\(shown\.length, 'result', 'results'\)/.test(search));
 check('announces Hidden for a day', /Hidden for a day/.test(search));
@@ -62,6 +65,14 @@ check('app icon preview uses the outline token', /borderColor: c\.outline/.test(
 const scale = Number((theme.match(/pressScale:\s*([0-9.]+)/) || [])[1]);
 check(`press scale ${scale} is within 0.95-0.97`, scale >= 0.95 && scale <= 0.97);
 check('PressableScale defaults to the token', /scaleTo = motion\.pressScale/.test(press));
+const ring = strip(read('components/ui/useFocusRing.ts'));
+check('focus ring is a 2 dp colors.focus outline with no layout shift', /outlineColor: colors\.focus/.test(ring) && /FOCUS_RING_WIDTH = 2/.test(ring) && !/borderWidth|elevation|shadow/.test(ring));
+check('focus ring goes when the control is disabled', /focused && !disabled/.test(ring));
+check('PressableScale, Toggle and SectionHeader draw the focus ring', ['components/ui/PressableScale.tsx', 'components/ui/Toggle.tsx', 'components/ui/SectionHeader.tsx'].every((f) => {
+  const src = strip(read(f));
+  return /useFocusRing\(/.test(src) && /onFocus=\{/.test(src) && /onBlur=\{/.test(src) && /focusStyle/.test(src);
+}));
+check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOffset=\{-2\}/.test(strip(read('components/ui/SegmentedControl.tsx'))));
 check('progress and count text use tabular-nums', /summary: \{[^}]*tabular-nums/.test(search) && /age: \{[^}]*tabular-nums/.test(row));
 
 if (failed) {

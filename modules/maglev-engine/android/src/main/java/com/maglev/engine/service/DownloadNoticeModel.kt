@@ -69,7 +69,6 @@ object DownloadNoticeModel {
         val publicText: String,
         val pauseAll: Boolean,
         val resumeAll: Boolean,
-        val openLabel: String,
         /** Key of the one item a tap opens, or null for Transfers. */
         val tapKey: String?,
         /** A route of its own (`free-space`), or null. */
@@ -361,7 +360,7 @@ object DownloadNoticeModel {
 
         fun state(title: String, text: String, tapKey: String? = null) = Notice(
             title, text, emptyList(), false, emptyList(), false, -1, null, false,
-            title, "", pauseAll, resumeAll, DownloadNoticeText.OPEN_MAGLEV, tapKey, route,
+            title, "", pauseAll, resumeAll, tapKey, route,
             boostText = s.boostText, boostStoppable = s.boostStoppable,
         )
 
@@ -455,7 +454,6 @@ object DownloadNoticeModel {
             publicText = if (publicTitle != null) DownloadNoticeText.UNLOCK_TO_SEE_MORE else "",
             pauseAll = pauseAll,
             resumeAll = resumeAll,
-            openLabel = if (saved.isNotEmpty()) DownloadNoticeText.OPEN else DownloadNoticeText.OPEN_MAGLEV,
             tapKey = tapKey,
             tapRoute = route,
             boostText = s.boostText,
@@ -476,7 +474,20 @@ class DownloadBatch {
         val saved: List<DownloadNoticeModel.Saved>,
         val stopped: Int,
         val paused: Int,
-    )
+        /** Which items the two counts stand for, so a removed one can leave them. */
+        val stoppedKeys: Set<String> = emptySet(),
+        val pausedKeys: Set<String> = emptySet(),
+    ) {
+        /** The same summary once [key] is gone: its file and its place in the counts leave together. */
+        fun without(key: String): Done {
+            val s = stoppedKeys - key
+            val p = pausedKeys - key
+            return Done(saved.filter { it.key != key }, if (stoppedKeys.isEmpty()) stopped else s.size, if (pausedKeys.isEmpty()) paused else p.size, s, p)
+        }
+
+        /** True when [key] is one of the files, stopped items or paused items this summary names. */
+        fun names(key: String): Boolean = key in stoppedKeys || key in pausedKeys || saved.any { it.key == key }
+    }
 
     private var open = false
     private val saved = ArrayList<DownloadNoticeModel.Saved>()
@@ -531,11 +542,10 @@ class DownloadBatch {
     @Synchronized
     fun isOpen(): Boolean = open
 
-    private fun doneOf(items: List<DownloadNoticeModel.Item>): Done = Done(
-        ArrayList(saved),
-        stoppedKeys.size,
-        items.count { !it.errored && it.phase == DownloadNoticeModel.Phase.PAUSED && it.key in seen },
-    )
+    private fun doneOf(items: List<DownloadNoticeModel.Item>): Done {
+        val paused = items.filter { !it.errored && it.phase == DownloadNoticeModel.Phase.PAUSED && it.key in seen }.map { it.key }.toSet()
+        return Done(ArrayList(saved), stoppedKeys.size, paused.size, HashSet(stoppedKeys), paused)
+    }
 
     private fun reset() {
         open = false

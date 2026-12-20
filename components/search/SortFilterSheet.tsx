@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
+import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
 import { customSizeCopy } from '../../constants/copy';
 import { CustomSizeSheet } from './CustomSizeSheet';
 import { SIZE_STOPS, hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter, type SizeFilter } from './sizeRange';
@@ -37,7 +37,7 @@ export interface SortFilterSheetProps {
   /** Results left after the filters, and results before them. */
   shownCount: number;
   totalCount: number;
-  /** Clears source, size and the no-one-sharing switch. Sort is a preference and stays. */
+  /** Puts every control in this sheet back to its default: sort, source, size and the no-one-sharing switch. */
   onReset: () => void;
 }
 
@@ -63,8 +63,8 @@ export function SortFilterSheet({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [customOpen, setCustomOpen] = useState(false);
   const customBtnRef = useRef<any>(null);
-  // Reset shows only when something differs from the defaults: all sources, any size, no-one-sharing hidden.
-  const dirty = sourceFilter !== null || hasSizeFilter(sizeFilter) || !hideNoShare;
+  // Reset shows only when something differs from the defaults: best match, all sources, any size, no-one-sharing hidden.
+  const dirty = sort !== 'best' || sourceFilter !== null || hasSizeFilter(sizeFilter) || !hideNoShare;
   const thumbs = useMemo(() => stopsFor(sizeFilter), [sizeFilter]);
 
   return (
@@ -128,10 +128,10 @@ export function SortFilterSheet({
 
         <View style={styles.footer}>
           <Text style={styles.count} accessibilityLiveRegion="polite">{`Showing ${shownCount} of ${totalCount} results`}</Text>
-          <View style={styles.actions}>
-            {dirty ? <Button label="Reset" variant="ghost" onPress={onReset} /> : null}
-            <Button label="Done" variant="primary" onPress={onClose} />
-          </View>
+          <ButtonPair>
+            <Button label="Done" variant="primary" fullWidth onPress={onClose} />
+            {dirty ? <Button label="Reset" variant="ghost" fullWidth onPress={onReset} /> : null}
+          </ButtonPair>
         </View>
       </Sheet>
       <CustomSizeSheet
@@ -159,5 +159,4 @@ const makeStyles = (c: ThemeColors) =>
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg },
     footer: { marginTop: spacing.md, gap: spacing.sm },
     count: { ...type.body, fontSize: type.size.sm, color: c.textMuted, paddingHorizontal: spacing.lg },
-    actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm },
   });

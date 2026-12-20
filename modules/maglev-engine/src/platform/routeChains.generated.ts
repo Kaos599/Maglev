@@ -197,6 +197,10 @@ export const ROUTE_CHAINS: Record<string, Array<() => unknown>> = {
     () => require('../../../../app/_layout.tsx').default,
     () => require('../../../../app/settings/power.tsx').default,
   ],
+  "/settings/saved-folders": [
+    () => require('../../../../app/_layout.tsx').default,
+    () => require('../../../../app/settings/saved-folders.tsx').default,
+  ],
   "/settings/scheduling": [
     () => require('../../../../app/_layout.tsx').default,
     () => require('../../../../app/settings/scheduling.tsx').default,

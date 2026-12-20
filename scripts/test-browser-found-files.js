@@ -92,14 +92,63 @@ async function main() {
   {
     const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
     const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
-    const sniffJs = /val SCRIPT = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+    const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
     check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
       /new PerformanceObserver\(/.test(sniffJs) && /buffered: true/.test(sniffJs) && /contentType/.test(sniffJs)
         && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
     check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
-    check('the sniff runs in every frame of the isolated world, only where the WebView supports it',
+    {
+      // Runs the real script against a fake page whose WebView leaves contentType off resource timing, so every
+      // fetched address is probed with a header-only fetch.
+      const run = async (typeFor, hang, objName = 'maglevSniff') => {
+        const sent = [];
+        let observer = null, started = 0, live = 0, peak = 0;
+        const timers = [];
+        class Observer { constructor(cb) { observer = cb; } observe() {} }
+        function Timing() {}
+        const fetchFake = (u, init) => new Promise((resolve, reject) => {
+          started++; live++; peak = Math.max(peak, live);
+          const end = () => { live--; };
+          if (hang) { init.signal.addEventListener('abort', () => { end(); reject(new Error('aborted')); }); return; }
+          end();
+          resolve({ headers: { get: () => typeFor(u) } });
+        });
+        class Abort { constructor() { const l = []; this.signal = { addEventListener: (_, f) => l.push(f) }; this.abort = () => l.splice(0).forEach((f) => f()); } }
+        const win = { [objName]: { postMessage: (m) => sent.push(JSON.parse(m)) } };
+        const doc = { addEventListener() {} };
+        const fakeTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+        const body = sniffJs.replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
+          .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
+          win, doc, Observer, Timing, fetchFake, Abort, fakeTimeout, () => {});
+        return { win, sent, timers, started: () => started, peak: () => peak, feed: (names) => observer(({ getEntries: () => names.map((name) => ({ name, initiatorType: 'fetch' })) })) };
+      };
+      const one = await run((u) => (u.endsWith('.txt') ? 'application/vnd.apple.mpegurl; charset=utf-8' : 'text/plain'), false);
+      one.feed(['https://cdnx.test/s/deeznuts.txt', 'https://cdnx.test/s/other.bin']);
+      await new Promise((r) => setTimeout(r, 0));
+      check('without resource-timing types, a .txt answering as a playlist is reported once',
+        one.sent.length === 1 && one.sent[0].u === 'https://cdnx.test/s/deeznuts.txt' && one.sent[0].m === 'application/vnd.apple.mpegurl');
+      {
+        // The page-world copy: the script takes the message object into its closure and removes the global, so
+        // page code that runs later finds nothing to call, and the script still reports.
+        const page = await run((u) => 'application/vnd.apple.mpegurl', false, '_mgq7Zk3x9');
+        check('the page-world script removes its message object from the global', page.win._mgq7Zk3x9 === undefined);
+        page.feed(['https://cdnx.test/s/deeznuts.txt']);
+        await new Promise((r) => setTimeout(r, 0));
+        check('the page-world script still reports after the global is removed', page.sent.length === 1 && page.sent[0].u === 'https://cdnx.test/s/deeznuts.txt');
+      }
+      const slow = await run(() => '', true);
+      slow.feed(Array.from({ length: 10 }, (_, i) => 'https://cdnx.test/s/' + i));
+      check('at most 3 probes are in flight at once', slow.started() === 3 && slow.peak() === 3);
+      slow.timers.splice(0, 3).forEach((t) => t.fn());
+      await new Promise((r) => setTimeout(r, 0));
+      check('a probe that never answers is aborted after its timeout and the next one starts', slow.started() === 6 && slow.timers.every((t) => t.ms === 4000));
+    }
+    check('the sniff runs in every frame: in the isolated world where it exists, else in the page world with a document-start script',
       /JS_INJECTION_IN_FRAME_AND_WORLD/.test(viewKt) && /addJavaScriptOnEvent\(w, StreamSniff\.SCRIPT, WebViewCompat\.INJECTION_EVENT_DOCUMENT_START, rules, world\)/.test(viewKt)
-        && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt));
+        && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt)
+        && /WEB_MESSAGE_LISTENER/.test(viewKt) && /addWebMessageListener\(w, StreamSniff\.PAGE_OBJECT, rules\)/.test(viewKt)
+        && /addDocumentStartJavaScript\(w, StreamSniff\.PAGE_SCRIPT, rules\)/.test(viewKt));
     check('sniffed items are tagged and logged without their query', /"stream-sniff"/.test(viewKt) && /FoundClassifier\.forLog\(url\)/.test(viewKt));
   }
 
@@ -193,6 +242,16 @@ async function main() {
     check('network error is null', (await s.fetchContentLength('https://cdn.test/a.mp4', {}, fetchImpl)) === null);
   }
   {
+    const answer = (status, h) => async () => ({ ok: status < 300, status, headers: { get: (k) => h[k.toLowerCase()] ?? null } });
+    const wiki = await s.fetchFileInfo('https://commons.test/wiki/File:Clip.webm', {}, answer(200, { 'content-type': 'text/html; charset=UTF-8' }));
+    check('a link answered with a web page says so, with no size made up', wiki.page === true && wiki.size === null);
+    const sized = await s.fetchFileInfo('https://commons.test/wiki/File:Clip.webm', {}, answer(200, { 'content-type': 'text/html', 'content-length': '15000' }));
+    check('a web page answer keeps its real length', sized.page === true && sized.size === 15000);
+    const film = await s.fetchFileInfo('https://cdn.test/clip.webm', {}, answer(200, { 'content-type': 'video/webm', 'content-length': '9000' }));
+    check('a real file is not a page', film.page === false && film.size === 9000);
+    check('page types', s.isPageType('application/xhtml+xml') && !s.isPageType('video/mp4') && !s.isPageType(null));
+  }
+  {
     const fetchImpl = (url, init) => new Promise((_, reject) => { init.signal.addEventListener('abort', () => reject(new Error('aborted'))); });
     const t0 = Date.now();
     const p = s.createSizeProber({ timeoutMs: 60 });
@@ -214,6 +273,19 @@ async function main() {
     const c = await p.run('same', task);
     check('one request per URL, shared and cached', n === 1 && a === 42 && b === 42 && c === 42);
     check('cache is readable without a request', p.peek('same') === 42 && p.peek('other') === undefined);
+  }
+  {
+    const p = s.createSizeProber({ concurrency: 2, timeoutMs: 1000 });
+    let calls = 0;
+    const off = p.subscribe(() => { calls++; });
+    const v0 = p.version();
+    await Promise.all([p.run('n1', async () => 10), p.run('n2', async () => 20)]);
+    await sleep(250);
+    check('answers that land together tell the list once', calls === 1 && p.version() === v0 + 1, `${calls} calls`);
+    off();
+    await p.run('n3', async () => 30);
+    await sleep(250);
+    check('an unsubscribed list is not told', calls === 1);
   }
   {
     const p = s.createSizeProber({ concurrency: 1, timeoutMs: 1000 });
@@ -345,6 +417,32 @@ async function main() {
     check('a body over the cap is dropped without a length header', (await t.readCappedBody(stream([enc(5), enc(5)]), 8)) === null);
     check('a body that cannot be streamed is refused', (await t.readCappedBody({ body: null }, 8)) === null);
     check('only files inside the cache folder count', t.isInsideDir('/c/cache/a.torrent', '/c/cache/') && !t.isInsideDir('/c/cache/../x/a.torrent', '/c/cache') && !t.isInsideDir('/c/cache', '/c/cache') && !t.isInsideDir('/other/a', '/c/cache'));
+  }
+
+  console.log('duplicate after a removal');
+  {
+    const { duplicateIsPendingRemoval: dup } = await import('../utils/pendingDuplicate.ts');
+    const HASH = '0123456789abcdef0123456789abcdef01234567';
+    const rows = [{ id: 't1' }, { id: 'd1', urlDisplay: 'https://files.test/a.bin' }];
+    check('an id of the pending row is flushed', dup('d1', null, rows) === true);
+    check('an id of another row is left alone', dup('other', 'https://files.test/a.bin', rows) === false);
+    check('no id: a magnet cannot match a torrent row, so the removal stays', dup(undefined, 'magnet:?xt=urn:btih:' + HASH + '&dn=x', rows) === false);
+    check('no id: the pending link counts, with a query ignored by tracking', dup(undefined, 'https://files.test/a.bin?utm_source=x', rows) === true);
+    check('no id: an unrelated link keeps the removal and its Undo', dup(undefined, 'https://files.test/b.bin', rows) === false);
+    check('no id and no pending rows: nothing to flush', dup(undefined, 'https://files.test/a.bin', []) === false);
+    const ctx = read('context/EngineContext.tsx');
+    check('every add hands its source to the retry rule', (ctx.match(/addAfterPendingRemoval\((?:source|magnetUri|url), /g) || []).length === 3);
+    const copy = await import('../utils/downloadCopy.ts');
+    const fin = { state: 'finished', copyPending: true, fileMissing: false };
+    check('no Open while the copy is finishing', copy.downloadActions(fin).length === 0, JSON.stringify(copy.downloadActions(fin)));
+  }
+
+  console.log('site suffix');
+  {
+    check('a dash chain keeps the title and cuts only the site', d.stripSiteSuffix('A - B - YouTube', 'https://www.youtube.com/watch?v=x') === 'A - B');
+    check('a title that is only the site name stays', d.stripSiteSuffix('YouTube', 'https://www.youtube.com/watch?v=x') === 'YouTube');
+    check('a short-link host does not match the site name, so the tail stays', d.stripSiteSuffix('Clip - YouTube', 'https://youtu.be/abc') === 'Clip - YouTube');
+    check('a tail that is not the site stays', d.stripSiteSuffix('Show - Season 2', 'https://www.youtube.com/watch?v=x') === 'Show - Season 2');
   }
 
   if (failed) {

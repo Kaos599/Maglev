@@ -64,6 +64,12 @@ const hueGap = (a, b) => {
         check(`${tag}: accent text on bg`, onBg >= MIN, onBg.toFixed(2));
         check(`${tag}: accent text on surface`, onSurface >= MIN, onSurface.toFixed(2));
         check(`${tag}: accent text on raised surface`, onRaised >= MIN, onRaised.toFixed(2));
+        // A selected Chip: plain text on its 15% accent tint, and its count in plain text on the raised badge.
+        const chipTint = theme.blend(c.accent, c.surface, 0.15);
+        const chipLabel = contrast(c.text, chipTint);
+        const chipCount = contrast(c.text, c.surfaceRaised);
+        check(`${tag}: selected chip label`, chipLabel >= MIN, chipLabel.toFixed(2));
+        check(`${tag}: selected chip count`, chipCount >= MIN, chipCount.toFixed(2));
         if (!pureBlack) rows.push(`${name.padEnd(7)} ${mode.padEnd(5)} fill ${c.accent} onAccent ${c.onAccent} ${onFill.toFixed(2)}  text ${c.accentText} on bg ${onBg.toFixed(2)}`);
       }
     }
@@ -72,6 +78,21 @@ const hueGap = (a, b) => {
     check(`${name} light: fill vs paper >= 3`, contrast(lc.accent, lc.bg) >= 3, contrast(lc.accent, lc.bg).toFixed(2));
   }
   for (const r of rows) console.log('  ' + r);
+
+  console.log('focus ring (>= 3 on page, cards and raised surface)');
+  for (const name of NAMES) {
+    if (!accents[name]) continue;
+    for (const mode of MODES) {
+      for (const pureBlack of mode === 'oled' ? [false, true] : [false]) {
+        const c = buildColors(mode, name, pureBlack);
+        const tag = `${name} ${mode}${pureBlack ? ' pure' : ''}`;
+        for (const [where, hex] of [['bg', c.bg], ['surface', c.surface], ['raised surface', c.surfaceRaised]]) {
+          const r = contrast(c.focus, hex);
+          check(`${tag}: focus ring on ${where}`, r >= 3, r.toFixed(2));
+        }
+      }
+    }
+  }
 
   console.log('hue distance from danger (>= 20 degrees)');
   const dangers = [...new Set(MODES.map((m) => palettes[m].danger).concat('#FF3366'))];
@@ -87,6 +108,24 @@ const hueGap = (a, b) => {
     if (name === 'cyan' || !accents[name]) continue;
     check(`${name}.bright hue is 25+ deg from #00E5FF`, hueGap(accents[name].bright, '#00E5FF') >= 25, `${hueGap(accents[name].bright, '#00E5FF').toFixed(0)} deg`);
   }
+
+  console.log('tab group colours (>= 3 on page, cards and raised surface)');
+  const GROUP_NAMES = ['blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan', 'grey'];
+  const { GROUP_COLORS } = await import('../utils/browser/tabs.ts');
+  check('the nine group colours, in the same order as the tab state', JSON.stringify([...GROUP_COLORS]) === JSON.stringify(GROUP_NAMES));
+  check('lime is not a group colour', !GROUP_NAMES.includes('lime') && !Object.values(theme.groupColors).some((v) => v.dark === accents.lime.bright));
+  for (const mode of MODES) {
+    for (const pureBlack of mode === 'oled' ? [false, true] : [false]) {
+      const c = buildColors(mode, 'lime', pureBlack);
+      for (const g of GROUP_NAMES) {
+        const v = c.groups[g];
+        for (const [field, bgc] of [['bg', c.bg], ['surface', c.surface], ['raised', c.surfaceRaised]]) {
+          check(`group ${g} ${mode}${pureBlack ? ' pure' : ''} on ${field}`, contrast(v, bgc) >= 3, contrast(v, bgc).toFixed(2));
+        }
+      }
+    }
+  }
+  for (const d of dangers) check(`group red keeps 20 deg from danger ${d}`, hueGap(theme.groupColors.red.dark, d) >= MIN_HUE_GAP && hueGap(theme.groupColors.red.light, d) >= MIN_HUE_GAP);
 
   console.log('lists agree');
   const types = read('modules/maglev-engine/src/MaglevSettings.types.ts');
@@ -111,6 +150,11 @@ const hueGap = (a, b) => {
   for (const bad of ['teal', '', 7, null, 'constructor', 'LIME']) {
     check(`saved ${JSON.stringify(bad)} falls back to lime`, migrateSettings({ appearance: { accent: bad } }).appearance.accent === 'lime');
   }
+
+  console.log('selected chip');
+  const chipSrc = read('components/ui/Chip.tsx');
+  check('selected chip keeps the tinted fill and accent border', /selected:\s*\{\s*backgroundColor:\s*alpha\(c\.accent,\s*0\.15\),\s*borderColor:\s*c\.accent\s*\}/.test(chipSrc));
+  check('chip label and count use plain text, never accentText on the tint', !/accentText/.test(chipSrc) && !/countSelected/.test(chipSrc));
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

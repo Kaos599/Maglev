@@ -361,9 +361,10 @@ fn remove_keeps_or_deletes_the_files() {
     std::fs::write(d.join("a.bin.maglev-dl.json"), b"{}").unwrap();
     delete_files(&rec, false, false);
     assert!(d.join("a.bin.part").exists());
-    assert!(!d.join("a.bin.maglev-dl.json").exists());
+    assert!(d.join("a.bin.maglev-dl.json").exists(), "a kept part keeps its resume record");
     delete_files(&rec, true, false);
     assert!(!d.join("a.bin.part").exists());
+    assert!(!d.join("a.bin.maglev-dl.json").exists());
     std::fs::write(d.join("a.bin"), b"done").unwrap();
     delete_files(&rec, false, true);
     assert!(d.join("a.bin").exists());
@@ -504,12 +505,16 @@ fn a_secret_looking_page_query_is_cut_off_before_saving() {
         let p = persisted(&rec);
         let text = serde_json::to_string(&p).unwrap();
         assert_eq!(p.page_url.as_deref().map(|s| s.starts_with("https://site.test/watch")), Some(true), "{u}");
-        assert!(!text.contains("abc") && !text.contains("pw@") && !text.contains("v=42"), "{u}: {text}");
+        assert!(!text.contains("abc") && !text.contains("pw@"), "{u}: {text}");
         // The copy in memory keeps the whole page address.
         assert_eq!(rec.page_url.as_deref(), Some(u));
     }
     assert_eq!(persisted_page_url(""), None);
     assert_eq!(persisted_page_url("   "), None);
+    // Only the secret keys go: the key that names the video stays, so the saved page still tells videos apart.
+    assert_eq!(persisted_page_url("https://site.test/watch?v=42&token=abc").as_deref(), Some("https://site.test/watch?v=42"));
+    assert_eq!(persisted_page_url("https://user:pw@site.test/watch?v=42").as_deref(), Some("https://site.test/watch?v=42"));
+    assert_eq!(persisted_page_url("https://site.test/watch?session=abc#x").as_deref(), Some("https://site.test/watch"));
 }
 
 #[test]
@@ -642,28 +647,44 @@ async fn the_download_json_carries_the_page_url() {
 
 #[test]
 fn a_lost_login_asks_to_sign_in_again() {
-    let e = needs_link_info(None, true, false);
+    let e = needs_link_info(None, true, false, false, false);
     assert_eq!(e.code, "AUTH_REQUIRED");
     assert_eq!(e.message, "Sign in again: paste the link again.");
-    assert_eq!(needs_link_info(Some(401), false, false).code, "AUTH_REQUIRED");
-    let gone = needs_link_info(Some(410), true, false);
+    assert_eq!(needs_link_info(Some(401), false, false, false, false).code, "AUTH_REQUIRED");
+    let gone = needs_link_info(Some(410), true, false, false, false);
     assert_eq!(gone.code, "LINK_EXPIRED");
     assert_eq!(gone.http_status, Some(410));
-    assert_eq!(needs_link_info(None, false, false).code, "LINK_EXPIRED");
+    assert_eq!(needs_link_info(None, false, false, false, false).code, "LINK_EXPIRED");
+    // A resume that got a web page back: the link expired, even one that carried a cookie or a signed query.
+    let page = needs_link_info(None, true, false, false, true);
+    assert_eq!(page.code, "LINK_EXPIRED");
+    assert_eq!(page.message, needs_link_info(Some(410), true, false, false, false).message);
+}
+
+#[test]
+fn a_video_site_link_lost_on_restart_has_expired_not_asked_for_a_sign_in() {
+    // Its signed query and the read's cookies were in memory only: the app reads the page again for a fresh link.
+    let e = needs_link_info(None, true, false, true, false);
+    assert_eq!(e.code, "LINK_EXPIRED");
+    assert_eq!(e.message, "This link expired. It needs a fresh one to continue.");
+    assert_eq!(needs_link_info(Some(410), true, false, true, false).message, "This link expired. It needs a fresh one to continue.");
+    // A refusal stays a refusal, and a 401 still asks for a sign in.
+    assert_eq!(needs_link_info(Some(403), true, false, true, false).code, "LINK_REFUSED");
+    assert_eq!(needs_link_info(Some(401), true, false, true, false).code, "AUTH_REQUIRED");
 }
 
 #[test]
 fn a_403_is_a_refused_link_unless_the_link_carried_a_login() {
     // No sign-in details: the site refused the link.
-    let e = needs_link_info(Some(403), false, false);
+    let e = needs_link_info(Some(403), false, false, false, false);
     assert_eq!(e.code, "LINK_REFUSED");
     assert_eq!(e.message, "The site refused this link. Open its page again, then retry.");
     assert_eq!(e.http_status, Some(403));
     // Browser cookies set `needs_login` but never `link_login`: still a refused link.
-    assert_eq!(needs_link_info(Some(403), true, false).code, "LINK_REFUSED");
+    assert_eq!(needs_link_info(Some(403), true, false, false, false).code, "LINK_REFUSED");
     // A user name and password in the link: a sign in.
-    assert_eq!(needs_link_info(Some(403), true, true).code, "AUTH_REQUIRED");
-    assert_eq!(needs_link_info(Some(401), false, false).code, "AUTH_REQUIRED");
+    assert_eq!(needs_link_info(Some(403), true, true, false, false).code, "AUTH_REQUIRED");
+    assert_eq!(needs_link_info(Some(401), false, false, false, false).code, "AUTH_REQUIRED");
 }
 
 #[test]
@@ -782,6 +803,71 @@ fn put(d: &Arc<Downloads>, id: &str, state: State, f: impl FnOnce(&mut DlRecord)
     inner.records.insert(id.into(), rec);
 }
 
+/// The protocols a client offers in its TLS hello (ALPN). The listener never answers: the hello is all it reads.
+async fn alpn_offered(client: reqwest::Client) -> Vec<String> {
+    use tokio::io::AsyncReadExt;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let req = tokio::spawn(async move {
+        let _ = client.get(format!("https://127.0.0.1:{port}/seg-1.ts")).send().await;
+    });
+    let (mut sock, _) = l.accept().await.unwrap();
+    let mut buf = Vec::new();
+    // One TLS record: type, version (2), length (2), then the handshake message.
+    while buf.len() < 5 || buf.len() < 5 + usize::from(u16::from_be_bytes([buf[3], buf[4]])) {
+        let mut chunk = [0u8; 4096];
+        let n = sock.read(&mut chunk).await.unwrap();
+        assert!(n > 0, "the client hung up before its hello");
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    req.abort();
+    let be16 = |b: &[u8], i: usize| usize::from(u16::from_be_bytes([b[i], b[i + 1]]));
+    assert_eq!((buf[0], buf[5]), (22, 1), "a TLS ClientHello");
+    let h = &buf[9..];
+    // Version (2) and random (32), then the session id, the cipher suites and the compression methods.
+    let mut i = 34;
+    i += 1 + usize::from(h[i]);
+    i += 2 + be16(h, i);
+    i += 1 + usize::from(h[i]);
+    let end = i + 2 + be16(h, i);
+    i += 2;
+    while i + 4 <= end {
+        let (kind, len) = (be16(h, i), be16(h, i + 2));
+        if kind == 16 {
+            // ALPN: a two-byte list length, then each name with a one-byte length.
+            let mut out = Vec::new();
+            let mut j = i + 6;
+            while j < i + 4 + len {
+                let n = usize::from(h[j]);
+                out.push(String::from_utf8_lossy(&h[j + 1..j + 1 + n]).into_owned());
+                j += 1 + n;
+            }
+            return out;
+        }
+        i += 4 + len;
+    }
+    Vec::new()
+}
+
+#[test]
+fn download_clients_start_on_http11_and_keep_an_http2_client_that_lets_the_server_pick() {
+    // Requests start over HTTP/1.1 as before. The client asked after a refusal offers h2 and http/1.1 and lets the
+    // server pick (some CDNs serve a stream only over HTTP/2). The same holds for a part's own client.
+    let (rt, dir) = (rt(), tmp("alpn"));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_s", State::Downloading, |r| r.url = "https://cdn.test/hls/uwu.m3u8".into());
+    let h1 = vec!["http/1.1".to_string()];
+    let both = vec!["h2".to_string(), "http/1.1".to_string()];
+    for (what, c) in [
+        ("the download's client", d.client_for_id("dl_s").unwrap()),
+        ("a part's own client", d.own_client("dl_s", false).expect("a part's own client")),
+    ] {
+        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H1).unwrap().clone())), h1, "{what}, first try");
+        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H2).unwrap().clone())), both, "{what}, after a refusal");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn tag_of(d: &Arc<Downloads>, id: &str) -> Option<String> {
     d.inner.lock().records.get(id).and_then(|r| r.paused_tag.clone())
 }
@@ -836,6 +922,394 @@ fn resume_while_blocked_pauses_again_for_the_block() {
     d.resume("dl_a").unwrap();
     assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
     assert_eq!(tag_of(&d, "dl_a").as_deref(), Some("wifi_only"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const MIB: u64 = 1024 * 1024;
+const GIB: u64 = 1024 * MIB;
+
+#[test]
+fn a_resume_in_the_band_under_the_reserve_stays_paused_as_storage_full_and_writes_nothing() {
+    let (rt, dir) = (rt(), tmp("resume_band"));
+    let d = manager(&rt, &dir, &[]);
+    // A 64 GiB volume keeps the 1 GiB cap as its reserve. 1.5 GiB free, 924 MiB still to write: 612 MiB would be left,
+    // over the engine's 200 MB floor but under the reserve, where the guard would pause it again within 15 s.
+    *d.space_test.lock() = Some(Space { free: 1536 * MIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.name = "a.bin".into();
+        r.size = Some(GIB);
+        r.held = 100 * MIB;
+    });
+    assert!(fits(Some(GIB), 100 * MIB, Some(1536 * MIB)), "the floor alone would let it write");
+    d.resume("dl_a").unwrap();
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_a").as_deref(), Some("storage_full"));
+    // Nothing started: no task, no part file, the bytes held are the same.
+    assert!(d.inner.lock().live.get("dl_a").map(|l| l.task.is_none()).unwrap_or(true));
+    assert!(!part_path(&dir, "a.bin").exists());
+    assert_eq!(d.update("dl_a", |r, _| r.held), Some(100 * MIB));
+    // A governance pass leaves it while the room is short.
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    // With the reserve free after it, the storage pause clears (Wi-Fi only holds it here, so nothing downloads).
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    d.set_blocked(&tags(&["wifi_only"]));
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_resume_counts_a_download_that_is_writing_and_is_held_for_it() {
+    let (rt, dir) = (rt(), tmp("resume_two"));
+    let d = manager(&rt, &dir, &[]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free: one 1.5 GiB download leaves 1.5 GiB, two leave nothing.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Downloading, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_b", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.size = Some(3 * GIB / 2);
+    });
+    let room = d.resume("dl_b").unwrap();
+    assert!(room.held, "the writing download's room is taken");
+    assert!(room.for_others, "alone it would fit: the notice says the other downloads are why");
+    assert_eq!(d.state_of("dl_b"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_b").as_deref(), Some("storage_full"));
+    // Pausing the writer gives its room back, and the governance pass lets the held one go (Wi-Fi only then keeps it
+    // from downloading, so the state stays put for the assert).
+    d.pause("dl_a").unwrap();
+    d.set_blocked(&tags(&["wifi_only"]));
+    assert_eq!(d.state_of("dl_b"), Some(State::Paused(PauseReason::Network)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_download_too_big_on_its_own_is_held_but_not_for_others() {
+    let (rt, dir) = (rt(), tmp("resume_alone"));
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Downloading, |r| r.size = Some(GIB));
+    put(&d, "dl_b", State::Paused(PauseReason::User), |r| r.size = Some(5 * GIB / 2));
+    let room = d.resume_admission("dl_b");
+    assert!(room.held);
+    assert!(!room.for_others, "it doesn't fit even alone: only freeing space helps");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_queued_download_past_the_slots_and_a_rule_held_one_never_hold_a_resume_back() {
+    let (rt, dir) = (rt(), tmp("resume_idle"));
+    let d = manager(&rt, &dir, &[]);
+    d.max_active.store(1, Ordering::Relaxed);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free: the running 1 GiB and the resumed 1 GiB leave exactly the reserve.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_run", State::Downloading, |r| r.size = Some(GIB));
+    // Waiting past the one slot, and waiting for Wi-Fi: neither writes now, and either may wait for ever.
+    put(&d, "dl_queued", State::Queued, |r| {
+        r.size = Some(50 * GIB);
+        r.added_at = 1;
+    });
+    put(&d, "dl_wifi", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(50 * GIB);
+    });
+    put(&d, "dl_x", State::Paused(PauseReason::User), |r| r.size = Some(GIB));
+    assert!(!d.resume_admission("dl_x").held);
+    // With a second slot the queued one starts next, so it counts.
+    d.max_active.store(2, Ordering::Relaxed);
+    let room = d.resume_admission("dl_x");
+    assert!(room.held && room.for_others);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_error_counts_only_while_a_retry_is_scheduled() {
+    let (rt, dir) = (rt(), tmp("resume_retry"));
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_x", State::Paused(PauseReason::User), |r| r.size = Some(GIB));
+    put(&d, "dl_e", State::Error(DlError::HttpStatus), |r| {
+        r.size = Some(50 * GIB);
+        r.status = Some(404);
+    });
+    d.set_retrying(["dl_e".to_string()]);
+    assert!(!d.resume_admission("dl_x").held, "a 404 is never retried by itself");
+    for status in super::dispatch::RETRY_STATUSES {
+        d.update("dl_e", |r, _| r.status = Some(status));
+        assert!(d.resume_admission("dl_x").held, "{status} with a retry scheduled counts");
+    }
+    // Auto-retry off, or its rounds used up: Kotlin names no retry, and nothing will start it until a tap.
+    d.set_retrying(Vec::new());
+    assert!(!d.resume_admission("dl_x").held, "no retry is coming, so it holds nothing back");
+    d.update("dl_e", |r, _| {
+        r.state = State::Error(DlError::Network);
+        r.status = None;
+    });
+    assert!(!d.resume_admission("dl_x").held, "a network error with no retry scheduled holds nothing back");
+    d.set_retrying(["dl_e".to_string()]);
+    assert!(d.resume_admission("dl_x").held);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_rule_lift_is_admitted_like_a_resume() {
+    let (rt, dir) = (rt(), tmp("rule_lift"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1.5 GiB being written: 0.5 GiB of room is left.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_w", State::Resolving, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_big", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+        r.added_at = 1;
+    });
+    put(&d, "dl_small", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB / 4);
+        r.added_at = 2;
+    });
+    put(&d, "dl_small2", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB / 2);
+        r.added_at = 3;
+    });
+    // A download paused by the engine's startup hold was running before: its lift is not an admission, but the checks
+    // count it. 0.125 GiB of the room is its.
+    put(&d, "dl_boot", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some(crate::engine::STARTUP_HOLD.into());
+        r.size = Some(GIB / 8);
+        r.added_at = 4;
+    });
+    // Keep the one worker busy so the downloads let go cannot run (and fail) before the checks.
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Storage)), "1 GiB doesn't fit next to the writer");
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("storage_full"));
+    // The small one fits and is let go; the next one would have fit alone, but the pass counts the one it just let go.
+    assert!(!matches!(d.state_of("dl_small"), Some(State::Paused(_))));
+    assert_eq!(d.state_of("dl_small2"), Some(State::Paused(PauseReason::Storage)));
+    assert!(!matches!(d.state_of("dl_boot"), Some(State::Paused(_))));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_rule_held_download_keeps_its_tag_through_the_startup_hold() {
+    let (rt, dir) = (rt(), tmp("rule_startup"));
+    // A new engine: every restored download waits under the startup hold until Kotlin's first pass.
+    let d = manager(&rt, &dir, &[crate::engine::STARTUP_HOLD, "wifi_only"]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1.5 GiB being written: 0.5 GiB of room is left.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    // The one that was writing when the app closed: the hold pauses it too, and its lift puts it back first.
+    put(&d, "dl_w", State::Resolving, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_big", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+        r.added_at = 1;
+    });
+    // Keep the one worker busy so the downloads let go cannot run (and fail) before the checks.
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    // Kotlin's first pass finds Wi-Fi: only the startup hold is left. The download keeps its own tag.
+    d.set_blocked(&tags(&[crate::engine::STARTUP_HOLD]));
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Network)));
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("wifi_only"));
+    // The hold lifts: that is the Wi-Fi rule's lift, so it is checked, and 1 GiB doesn't fit next to the writer.
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("storage_full"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_startup_holds_lift_is_counted_before_an_older_checked_lift() {
+    let (rt, dir) = (rt(), tmp("rule_lift_boot_first"));
+    let d = manager(&rt, &dir, &[crate::engine::STARTUP_HOLD, "wifi_only"]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free: 2 GiB of room.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    // Wi-Fi only held it when the app closed; it is older than the one the hold paused.
+    put(&d, "dl_big", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+        r.added_at = 1;
+    });
+    // Running when the app closed: the hold's lift puts it back with no check.
+    put(&d, "dl_boot", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some(crate::engine::STARTUP_HOLD.into());
+        r.size = Some(3 * GIB / 2);
+        r.added_at = 2;
+    });
+    // Keep the one worker busy so the downloads let go cannot run (and fail) before the checks.
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    // Kotlin's first pass finds Wi-Fi and lifts the hold: both lift in one pass. 1 GiB fits alone, not next to 1.5.
+    d.set_blocked(&[]);
+    assert!(!matches!(d.state_of("dl_boot"), Some(State::Paused(_))));
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("storage_full"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_storage_held_download_keeps_its_hold_through_the_startup_hold() {
+    let (rt, dir) = (rt(), tmp("storage_startup"));
+    // A new engine: every restored download waits under the startup hold until Kotlin's first pass.
+    let d = manager(&rt, &dir, &[crate::engine::STARTUP_HOLD]);
+    // Room for it while the hold is on: 10 GiB free on a 64 GiB volume.
+    *d.space_test.lock() = Some(Space { free: 10 * GIB, total: 64 * GIB });
+    // The one that was writing when the app closed: the hold pauses it too, and its lift puts it back first.
+    put(&d, "dl_w", State::Resolving, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_s", State::Paused(PauseReason::Storage), |r| {
+        r.paused_tag = Some("storage_full".into());
+        r.size = Some(GIB);
+        r.added_at = 1;
+    });
+    // Keep the one worker busy so the downloads let go cannot run (and fail) before the checks.
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    // Kotlin's first pass sends no rule: only the startup hold is left. The hold stays Storage full, not `startup`.
+    d.set_blocked(&tags(&[crate::engine::STARTUP_HOLD]));
+    assert_eq!(d.state_of("dl_s"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_s").as_deref(), Some("storage_full"));
+    // Space went meanwhile: 3 GiB free, 0.5 GiB of room next to the writer. The hold lifts and the clear is checked.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_s"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_s").as_deref(), Some("storage_full"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_download_under_the_startup_hold_counts_as_a_writer() {
+    let (rt, dir) = (rt(), tmp("startup_writer"));
+    let d = manager(&rt, &dir, &[crate::engine::STARTUP_HOLD]);
+    put(&d, "dl_boot", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some(crate::engine::STARTUP_HOLD.into());
+        r.size = Some(GIB);
+    });
+    put(&d, "dl_wifi", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+    });
+    let need: u64 = d.writer_rows(None).iter().map(|(_, n)| n).sum();
+    assert_eq!(need, GIB, "the hold's lift starts it with no check; a rule's lift is checked itself");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_lift_that_another_rule_still_holds_is_not_checked() {
+    let (rt, dir) = (rt(), tmp("rule_lift_held"));
+    let d = manager(&rt, &dir, &["wifi_only", "schedule"]);
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_w", State::Resolving, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_big", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+    });
+    // Wi-Fi is back but the schedule still holds it: it writes nothing, so it is not held as Storage full.
+    d.set_blocked(&tags(&["schedule"]));
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Schedule)));
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("schedule"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_lift_into_the_queue_past_the_slots_is_checked_but_not_counted() {
+    let (rt, dir) = (rt(), tmp("rule_lift_queue"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    d.max_active.store(1, Ordering::Relaxed);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1 GiB being written in the one slot: 1 GiB of room is left.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_w", State::Downloading, |r| r.size = Some(GIB));
+    // A live task, so the pass doesn't take the writer for one that died.
+    let task = rt.spawn(async { tokio::time::sleep(Duration::from_secs(60)).await });
+    d.inner.lock().live.get_mut("dl_w").unwrap().task = Some(task);
+    for (id, size, at) in [("dl_a", 3 * GIB / 4, 1), ("dl_b", 3 * GIB / 4, 2), ("dl_c", 3 * GIB / 2, 3)] {
+        put(&d, id, State::Paused(PauseReason::Network), |r| {
+            r.paused_tag = Some("wifi_only".into());
+            r.size = Some(size);
+            r.added_at = at;
+        });
+    }
+    d.set_blocked(&[]);
+    // a and b each fit next to the writer and wait past the slot limit, writing nothing, so b doesn't count a.
+    assert_eq!(d.state_of("dl_a"), Some(State::Queued));
+    assert_eq!(d.state_of("dl_b"), Some(State::Queued));
+    // c is checked all the same: it doesn't fit, so it is held.
+    assert_eq!(d.state_of("dl_c"), Some(State::Paused(PauseReason::Storage)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_retry_is_admitted_like_a_resume() {
+    let (rt, dir) = (rt(), tmp("retry_room"));
+    let d = manager(&rt, &dir, &[]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1.5 GiB being written: 0.5 GiB of room is left.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_w", State::Downloading, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_e", State::Error(DlError::Network), |r| r.size = Some(GIB));
+    // The answer says so, and that the download alone would have fit: the app shows why it didn't start.
+    assert_eq!(d.retry("dl_e").unwrap(), Admitted { held: true, for_others: true });
+    assert_eq!(d.state_of("dl_e"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_e").as_deref(), Some("storage_full"));
+    assert!(d.inner.lock().live.get("dl_e").map(|l| l.task.is_none()).unwrap_or(true), "nothing started");
+    // With room it goes, as before.
+    put(&d, "dl_f", State::Error(DlError::Network), |r| r.size = Some(GIB / 4));
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    d.retry("dl_f").unwrap();
+    assert_eq!(d.state_of("dl_f"), Some(State::Resolving));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_staging_figure_not_known_yet_holds_a_resume_until_it_comes() {
+    let (rt, dir) = (rt(), tmp("target_unknown"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.size = Some(GIB);
+    });
+    // A new engine doesn't know yet whether Maglev stages: the download folder's own free space may not be the room.
+    d.set_target_free(super::TARGET_UNKNOWN);
+    assert!(d.resume("dl_a").unwrap().held);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    // Kotlin says it isn't staging: the pass that figure runs lets the held download go (Wi-Fi only then holds it).
+    d.set_target_free(super::TARGET_NOT_STAGING);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
+    // A SAF target with too little room holds it again; one with room lets it go.
+    d.pause("dl_a").unwrap();
+    d.set_target_free((GIB / 2) as i64);
+    assert!(d.resume("dl_a").unwrap().held);
+    d.set_target_free((30 * GIB) as i64);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_resume_with_the_reserve_left_over_goes_on() {
+    let (rt, dir) = (rt(), tmp("resume_room"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.size = Some(GIB);
+    });
+    d.resume("dl_a").unwrap();
+    // Past the space check: only the Wi-Fi rule holds it now.
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn while_the_guard_holds_a_resume_needs_the_guard_release_level() {
+    let (rt, dir) = (rt(), tmp("resume_guard"));
+    let d = manager(&rt, &dir, &["storage_full"]);
+    // 16 GiB volume: reserve 500 MiB, the guard lets go at 700 MiB. 600 MiB would be left.
+    *d.space_test.lock() = Some(Space { free: 1000 * MIB, total: 16 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.size = Some(400 * MIB);
+    });
+    assert!(d.resume_admission("dl_a").held);
+    d.set_blocked(&[]);
+    assert!(!d.resume_admission("dl_a").held);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -943,16 +1417,44 @@ fn a_paused_secret_download_asks_for_a_fresh_link_and_stays_paused_after_a_resta
         r.secret_link = true;
         r.debrid_job_id = Some("dj_1".into());
     });
+    // A video-site read's link (signed, with the read's cookies) that Stop Maglev paused: the app reads its page again as
+    // soon as it opens, and the fresh link must not start it.
+    let video = |r: &mut DlRecord| {
+        r.needs_login = true;
+        r.from_read = true;
+        r.page_url = Some("https://www.youtube.com/watch?v=a".into());
+    };
+    put(&d, "dl_v", State::Paused(PauseReason::User), |r| {
+        video(r);
+        r.paused_tag = Some("user".into());
+    });
+    put(&d, "dl_w", State::Downloading, video);
+    put(&d, "dl_x", State::Paused(PauseReason::User), |r| {
+        video(r);
+        r.paused_tag = Some("user".into());
+    });
     d.save();
     drop(d);
+    let d1 = manager(&rt, &dir, &[]);
+    let mark = |d: &Arc<Downloads>, id: &str| d.inner.lock().records.get(id).unwrap().resume_paused;
+    assert!(mark(&d1, "dl_v") && !mark(&d1, "dl_w"));
+    // The pause survives a second restart before the link comes.
+    drop(d1);
     let d2 = manager(&rt, &dir, &[]);
-    assert_eq!(d2.state_of("dl_p"), Some(State::NeedsLink));
-    assert_eq!(d2.state_of("dl_q"), Some(State::NeedsLink));
-    d2.apply_new_link("dl_p", true);
-    d2.apply_new_link("dl_q", true);
-    assert_eq!(d2.state_of("dl_p"), Some(State::Paused(PauseReason::User)));
-    assert_eq!(d2.state_of("dl_q"), Some(State::Queued));
-    // The pause survives a second restart as well.
+    for id in ["dl_p", "dl_q", "dl_v", "dl_w", "dl_x"] {
+        assert_eq!(d2.state_of(id), Some(State::NeedsLink), "{id}");
+    }
+    let code = |id: &str| d2.snapshots().into_iter().find(|s| s["id"] == id).unwrap()["error"]["code"].clone();
+    assert_eq!(code("dl_v"), "LINK_EXPIRED");
+    assert!(mark(&d2, "dl_v"), "the mark is saved");
+    assert!(mark(&d2, "dl_p") && mark(&d2, "dl_x") && !mark(&d2, "dl_q"));
+    // A pause while it waits (Stop Maglev's pause owed from a stop that couldn't pause) is that same saved mark.
+    d2.pause("dl_w").unwrap();
+    assert_eq!(d2.state_of("dl_w"), Some(State::NeedsLink));
+    drop(d2);
+    let d3 = manager(&rt, &dir, &[]);
+    assert!(mark(&d3, "dl_w"), "a pause while it waits is saved");
+    // Taking the link through `refresh_url`: relink_tests.rs, `a_download_paused_before_the_restart_*`.
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1035,6 +1537,102 @@ fn restore_brings_back_a_start_paused_download_paused() {
 }
 
 #[test]
+fn restore_keeps_the_hold_of_an_item_whose_first_check_failed() {
+    let (rt, dir) = (rt(), tmp("restore_failed_check"));
+    let mk = |id: &str, state: State| DlRecord {
+        id: id.into(),
+        url: format!("https://x.test/{id}.bin"),
+        state,
+        start_paused: true,
+        folder: dir.to_string_lossy().into_owned(),
+        ..DlRecord::default()
+    };
+    let file = StoreFile {
+        version: 1,
+        downloads: vec![mk("dl_err", State::Error(DlError::Network)), mk("dl_chk", State::Resolving)],
+    };
+    std::fs::write(dir.join(STORE_FILE), serde_json::to_vec(&file).unwrap()).unwrap();
+    let d = manager(&rt, &dir, &[]);
+    // The check that failed must still end paused when it runs again.
+    assert_eq!(d.state_of("dl_err"), Some(State::Error(DlError::Network)));
+    assert_eq!(d.update("dl_err", |r, _| r.start_paused), Some(true));
+    // One that was still being checked is paused by you, and its hold is spent.
+    assert_eq!(d.state_of("dl_chk"), Some(State::Paused(PauseReason::User)));
+    assert_eq!(d.update("dl_chk", |r, _| r.start_paused), Some(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_rule_during_the_first_check_pauses_by_you_and_drops_the_hold() {
+    let (rt, dir) = (rt(), tmp("rule_first_check"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    put(&d, "dl_probe", State::Resolving, |r| r.start_paused = true);
+    put(&d, "dl_plain", State::Resolving, |_| {});
+    d.govern();
+    assert_eq!(d.state_of("dl_probe"), Some(State::Paused(PauseReason::User)));
+    assert_eq!(tag_of(&d, "dl_probe").as_deref(), Some("user"));
+    assert_eq!(d.update("dl_probe", |r, _| r.start_paused), Some(false));
+    // An item nobody asked to wait is paused for the rule as before.
+    assert_eq!(d.state_of("dl_plain"), Some(State::Paused(PauseReason::Network)));
+    // The rule clears: only the plain one goes on.
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_probe"), Some(State::Paused(PauseReason::User)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_retry_held_by_a_rule_or_by_room_pauses_by_you_and_drops_the_hold() {
+    let (rt, dir) = (rt(), tmp("retry_held"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    put(&d, "dl_rule", State::Error(DlError::Network), |r| r.start_paused = true);
+    put(&d, "dl_plain", State::Error(DlError::Network), |_| {});
+    d.retry("dl_rule").unwrap();
+    d.retry("dl_plain").unwrap();
+    assert_eq!(d.state_of("dl_rule"), Some(State::Paused(PauseReason::User)));
+    assert_eq!(tag_of(&d, "dl_rule").as_deref(), Some("user"));
+    assert_eq!(d.update("dl_rule", |r, _| r.start_paused), Some(false));
+    assert_eq!(d.state_of("dl_plain"), Some(State::Paused(PauseReason::Network)));
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_rule"), Some(State::Paused(PauseReason::User)));
+
+    // No room: the same, for the storage hold.
+    drop(d);
+    let dir = tmp("retry_room_hold");
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_room", State::Error(DlError::Network), |r| {
+        r.start_paused = true;
+        r.size = Some(3 * GIB);
+    });
+    put(&d, "dl_room_auto", State::Error(DlError::Network), |r| {
+        r.start_paused = true;
+        r.size = Some(3 * GIB);
+    });
+    // Maglev's own retry: nobody asked this one to start, so it stays paused by you.
+    d.retry_auto("dl_room_auto").unwrap();
+    assert_eq!(d.state_of("dl_room_auto"), Some(State::Paused(PauseReason::User)));
+    assert_eq!(d.update("dl_room_auto", |r, _| r.start_paused), Some(false));
+    // A tap on Try again is the person's own start: held as Storage full, so it starts once the room is back, and the
+    // answer says held because Kotlin won't resume it a second time.
+    assert!(d.retry("dl_room").unwrap().held);
+    assert_eq!(d.state_of("dl_room"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_room").as_deref(), Some("storage_full"));
+    assert_eq!(d.update("dl_room", |r, _| r.start_paused), Some(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_pause_drops_the_hold_in_the_same_step() {
+    let (rt, dir) = (rt(), tmp("pause_hold"));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_probe", State::Resolving, |r| r.start_paused = true);
+    d.pause("dl_probe").unwrap();
+    assert_eq!(d.state_of("dl_probe"), Some(State::Paused(PauseReason::User)));
+    assert_eq!(d.update("dl_probe", |r, _| r.start_paused), Some(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn restore_keeps_good_entries_and_a_copy_of_a_damaged_file() {
     let (rt, dir) = (rt(), tmp("damaged"));
     let good = serde_json::to_value(DlRecord { id: "dl_ok".into(), state: State::Queued, ..DlRecord::default() }).unwrap();
@@ -1056,15 +1654,140 @@ fn restore_keeps_good_entries_and_a_copy_of_a_damaged_file() {
 fn restore_sends_a_download_that_needs_a_login_to_needs_link() {
     let (rt, dir) = (rt(), tmp("login"));
     let rec = DlRecord { id: "dl_a".into(), state: State::Downloading, needs_login: true, ..DlRecord::default() };
+    // Already waiting because a resume got a web page back: it stays an expired link.
+    let expired = DlRecord {
+        id: "dl_b".into(),
+        state: State::NeedsLink,
+        needs_login: true,
+        error: Some(needs_link_info(None, true, false, false, true)),
+        ..DlRecord::default()
+    };
     std::fs::write(
         dir.join(STORE_FILE),
-        serde_json::to_vec(&StoreFile { version: 1, downloads: vec![rec] }).unwrap(),
+        serde_json::to_vec(&StoreFile { version: 1, downloads: vec![rec, expired] }).unwrap(),
     )
     .unwrap();
     let d = manager(&rt, &dir, &[]);
     assert_eq!(d.state_of("dl_a"), Some(State::NeedsLink));
+    assert_eq!(d.state_of("dl_b"), Some(State::NeedsLink));
     let snap = d.snapshots();
-    assert_eq!(snap[0]["error"]["code"], "AUTH_REQUIRED");
+    let code = |id: &str| snap.iter().find(|s| s["id"] == id).unwrap()["error"]["code"].clone();
+    assert_eq!(code("dl_a"), "AUTH_REQUIRED");
+    assert_eq!(code("dl_b"), "LINK_EXPIRED");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn restore_gives_a_kept_link_back_and_waits_for_one_it_cannot_give() {
+    // A TorBox direct link: the token is the only secret, so the phone's encrypted store keeps the whole link and Kotlin
+    // hands it back before the start. The list on disk holds the path only.
+    let (rt, dir) = (rt(), tmp("kept-links"));
+    let rec = |id: &str, url: &str, state| DlRecord {
+        id: id.into(),
+        url: url.into(),
+        state,
+        needs_login: true,
+        keep_link: true,
+        ..DlRecord::default()
+    };
+    let downloads = vec![
+        // Paused by you, link kept: it comes back paused on its whole link.
+        rec("dl_k1", "https://cdn.test/a.bin", State::Paused(PauseReason::User)),
+        // Running, no link in the store (Maglev closed before Kotlin wrote it, or the Keystore key is gone).
+        rec("dl_k2", "https://cdn.test/b.bin", State::Downloading),
+        // The store holds a link to another path (one this download had before): never taken.
+        rec("dl_k3", "https://cdn.test/c.bin", State::Downloading),
+        // A link with a cookie is never kept, whatever the store holds.
+        DlRecord { keep_link: false, ..rec("dl_k4", "https://cdn.test/d.bin", State::Downloading) },
+    ];
+    std::fs::write(dir.join(STORE_FILE), serde_json::to_vec(&StoreFile { version: 1, downloads }).unwrap()).unwrap();
+    let links: HashMap<String, String> = [
+        ("dl_k1", "https://cdn.test/a.bin?token=SECRET1"),
+        ("dl_k3", "https://cdn.test/other.bin?token=SECRET3"),
+        ("dl_k4", "https://cdn.test/d.bin?token=SECRET4"),
+        ("dl_gone", "https://cdn.test/e.bin?token=SECRET5"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    set_kept_links(&dir, links);
+    let d = manager(&rt, &dir, &[]);
+    assert_eq!(d.state_of("dl_k1"), Some(State::Paused(PauseReason::User)));
+    let snap = d.snapshots();
+    let row = |id: &str| snap.iter().find(|s| s["id"] == id).unwrap().clone();
+    assert!(row("dl_k1")["error"].is_null());
+    assert_eq!(row("dl_k1")["link_not_kept"], false);
+    for id in ["dl_k2", "dl_k3"] {
+        assert_eq!(d.state_of(id), Some(State::NeedsLink), "{id}");
+        assert_eq!(row(id)["error"]["code"], "LINK_EXPIRED", "{id}");
+        assert_eq!(row(id)["error"]["message"], "Paste the link again to continue.", "{id}");
+        assert_eq!(row(id)["link_not_kept"], true, "{id}");
+    }
+    assert_eq!(row("dl_k4")["error"]["code"], "AUTH_REQUIRED");
+    assert_eq!(row("dl_k4")["link_not_kept"], false);
+    // Kotlin's next read: only the link that came back, for the store to keep; nothing left over for the others.
+    let first = d.kept_links_since(-1);
+    assert_eq!(first["links"], json!({ "dl_k1": "https://cdn.test/a.bin?token=SECRET1" }));
+    assert!(d.kept_links_since(first["gen"].as_i64().unwrap()).get("links").is_none(), "unchanged: no links sent");
+    // The two that wait: Kotlin keeps what it holds for them (a link the Keystore failed to open for a moment).
+    assert_eq!(first["waiting"], json!(["dl_k2", "dl_k3"]));
+    // Given back later, a kept link fits only its own wait and its own path; anything else changes nothing.
+    let kept = r#"{"kept_link":true}"#;
+    for (id, url) in [("dl_k3", "https://cdn.test/other.bin?token=SECRET3"), ("dl_k1", "https://cdn.test/a.bin?token=SECRET1")] {
+        let e = rt.block_on(d.refresh_url(id, url, kept)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidState, "{id}");
+    }
+    assert_eq!(d.state_of("dl_k3"), Some(State::NeedsLink));
+    // The list never holds a token; the restore took every handed link out of memory.
+    let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();
+    assert!(!saved.contains("SECRET") && !saved.contains("token="), "{saved}");
+    assert!(super::manager::take_kept_links(&dir).is_empty());
+    // Removing it changes the set Kotlin reads next: the store then drops the link.
+    d.remove("dl_k1", false).unwrap();
+    let after = d.kept_links_since(first["gen"].as_i64().unwrap());
+    assert_eq!(after["links"], json!({}));
+    // Which links the phone may keep whole: the query is the only secret.
+    let plain = |url: &str| DlRecord { url: url.into(), ..DlRecord::default() };
+    assert!(keeps_whole_link(&plain("https://torbox.test/dl/1?token=abc"), false));
+    assert!(!keeps_whole_link(&plain("https://torbox.test/dl/1?token=abc"), true), "a cookie or a sign-in");
+    assert!(!keeps_whole_link(&plain("https://torbox.test/dl/1"), false), "no secret to keep");
+    assert!(!keeps_whole_link(&DlRecord { secret_link: true, ..plain("https://torbox.test/dl/1?token=abc") }, false));
+    assert!(!keeps_whole_link(&DlRecord { from_read: true, ..plain("https://v.test/x?sig=1") }, false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn restore_sends_a_video_site_download_to_needs_link_as_an_expired_link() {
+    // A TikTok link: signed, and fetched with the read's cookies, which a restart loses. Also a record an older build
+    // saved as "Needs sign-in" while it waited: it loads as an expired link the app refreshes from its page.
+    let (rt, dir) = (rt(), tmp("read-login"));
+    // A joined pair (video and sound, `mux_needed`) still downloading lost the same secrets and waits the same way; one
+    // whose parts are all on disk only waits for the join, which fetches nothing.
+    let rec = |id: &str, state, mux_needed| DlRecord {
+        id: id.into(),
+        state,
+        needs_login: true,
+        from_read: true,
+        mux_needed,
+        page_url: Some("https://www.tiktok.com/@a/video/1".into()),
+        ..DlRecord::default()
+    };
+    let downloads = vec![
+        rec("dl_a", State::Downloading, false),
+        rec("dl_b", State::NeedsLink, false),
+        rec("dl_c", State::Downloading, true),
+        rec("dl_d", State::Verifying, true),
+    ];
+    std::fs::write(dir.join(STORE_FILE), serde_json::to_vec(&StoreFile { version: 1, downloads }).unwrap()).unwrap();
+    let d = manager(&rt, &dir, &[]);
+    for id in ["dl_a", "dl_b", "dl_c"] {
+        assert_eq!(d.state_of(id), Some(State::NeedsLink), "{id}");
+        let snap = d.snapshots();
+        let s = snap.iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(s["error"]["code"], "LINK_EXPIRED", "{id}");
+        assert_eq!(s["error"]["message"], "This link expired. It needs a fresh one to continue.", "{id}");
+    }
+    assert_eq!(d.state_of("dl_d"), Some(State::Verifying));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1079,8 +1802,12 @@ async fn a_late_flush_cannot_bring_back_a_removed_sidecar() {
     // Present: written.
     d.flush_side("dl_a", &mut sc, &side_path, &file, 5, true);
     assert!(side_path.exists());
-    // Removed (the sidecar goes with it), then a late flush: nothing comes back.
+    // Removed with the file kept: the record stays beside the part, so adding the link again can continue.
     d.remove("dl_a", false).unwrap();
+    assert!(side_path.exists());
+    // Removed with the file (the sidecar goes with it), then a late flush: nothing comes back.
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| r.name = "a.bin".into());
+    d.remove("dl_a", true).unwrap();
     assert!(!side_path.exists());
     d.flush_side("dl_a", &mut sc, &side_path, &file, 7, true);
     assert!(!side_path.exists());
@@ -1178,5 +1905,226 @@ async fn allowing_a_lan_host_pins_its_addresses_and_needs_the_lan_error() {
     // Saved, and not a secret.
     let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();
     assert!(saved.contains("\"allow_lan\":true"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+// ---- one video, however its page is spelled --------------------------------------------------------------------
+
+fn same(a: &str, b: &str) -> bool {
+    PageKey::of(a).unwrap().same_page(&PageKey::of(b).unwrap())
+}
+
+#[test]
+fn one_page_spelled_another_way_is_the_same_page() {
+    // YouTube's short and share forms are its watch page.
+    assert!(same("https://www.youtube.com/watch?v=abc&list=x", "https://youtu.be/abc?si=share"));
+    assert!(same("https://m.youtube.com/shorts/abc", "https://www.youtube.com/watch?v=abc&feature=share&pp=1"));
+    // A share or tracking query, a host with www. or m., a trailing slash.
+    assert!(same("https://www.tiktok.com/@a/video/1", "https://tiktok.com/@a/video/1/?_r=1&is_from_webapp=1&utm_source=x"));
+    assert!(same("https://m.facebook.com/watch?v=7", "https://www.facebook.com/watch/?v=7&mibextid=z"));
+    // The saved page lost its query to the secret rule: the pasted one with its query is still that page.
+    assert!(same("https://cdn.page.test/watch", "https://cdn.page.test/watch?id=2&token=t"));
+}
+
+#[test]
+fn another_video_is_another_page() {
+    assert!(!same("https://www.youtube.com/watch?v=abc", "https://youtu.be/def"));
+    assert!(!same("https://www.tiktok.com/@a/video/1", "https://www.tiktok.com/@a/video/2"));
+    assert!(!same("https://www.facebook.com/watch?v=7", "https://www.facebook.com/watch?v=8"));
+    assert!(!same("https://page.test/video/1", "https://other.test/video/1"));
+}
+
+#[test]
+fn the_read_ids_settle_which_video_a_link_is() {
+    use crate::http_dl::existing::VideoMark;
+    let mark = |o: &str| Some(VideoMark { origin: o.into(), ..VideoMark::default() });
+    let rec = DlRecord { page_url: Some("https://www.tiktok.com/@a/video/1".into()), video: mark("TikTok:1"), ..DlRecord::default() };
+    // The TikTok app's short link names no video in its spelling; the read's id does.
+    let short = DownloadOptions { page_url: Some("https://vm.tiktok.com/ZMabc/".into()), video: mark("TikTok:1"), ..DownloadOptions::default() };
+    assert!(!another_video(&rec, &short));
+    let other = DownloadOptions { page_url: Some("https://www.tiktok.com/@a/video/1".into()), video: mark("TikTok:2"), ..DownloadOptions::default() };
+    assert!(another_video(&rec, &other));
+    // Without an id on one side the pages decide, and an unknown page is not another video.
+    let page_only = DownloadOptions { page_url: Some("https://www.tiktok.com/@a/video/2".into()), ..DownloadOptions::default() };
+    assert!(another_video(&rec, &page_only));
+    assert!(!another_video(&rec, &DownloadOptions::default()));
+    // A taken link's id becomes the download's.
+    let mut r = rec.clone();
+    take_video(&mut r, &other);
+    assert_eq!(r.video.as_ref().map(|v| v.origin.as_str()), Some("TikTok:2"));
+}
+
+#[test]
+fn a_record_with_no_id_takes_a_short_link_of_its_own_site_and_learns_the_id() {
+    use crate::http_dl::existing::VideoMark;
+    // A record from an older build names no video, and the TikTok app shares a vm. link whose path names none either.
+    let mut rec = DlRecord { page_url: Some("https://www.tiktok.com/@a/video/1".into()), ..DlRecord::default() };
+    let short = DownloadOptions {
+        page_url: Some("https://vm.tiktok.com/x".into()),
+        video: Some(VideoMark { origin: "TikTok:1".into(), ..VideoMark::default() }),
+        ..DownloadOptions::default()
+    };
+    assert!(!another_video(&rec, &short));
+    take_video(&mut rec, &short);
+    assert_eq!(rec.video.as_ref().map(|v| v.origin.as_str()), Some("TikTok:1"));
+    // Another site is still another video.
+    let elsewhere = DownloadOptions { page_url: Some("https://vimeo.com/1".into()), ..DownloadOptions::default() };
+    assert!(another_video(&DlRecord { video: None, ..rec.clone() }, &elsewhere));
+    assert_eq!(site_of("vm.tiktok.com"), "tiktok.com");
+    assert_eq!(site_of("www.bbc.co.uk"), "bbc.co.uk");
+}
+
+// A transfer's sidecar write is flushed to the disk with the list unlocked, and put in place only when nothing wrote or
+// deleted the sidecar since it read its ticket: the sidecar a pause or the shutdown wrote meanwhile, or the one a
+// removal deleted, is never undone by the older snapshot. No temp file is left behind either way.
+#[test]
+fn a_sidecar_write_from_before_a_pause_a_removal_or_the_shutdown_never_lands() {
+    let (rt, dir) = (rt(), tmp("side_ticket"));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_a", State::Downloading, |r| {
+        r.name = "a.bin".into();
+        r.resumable = true;
+        r.validator = Some("\"v\"".into());
+        r.size = Some(1000);
+        r.held = 600;
+    });
+    let path = sidecar_path(&d.default_dir, "a.bin");
+    let at = |pos| {
+        let mut s = Sidecar::new("https://x.test/a.bin", "a.bin", Some(1000), Some("\"v\"".into()));
+        s.set_single_pos(pos);
+        s
+    };
+    // Nothing in between: the write lands.
+    let (t, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
+    assert!(d.save_side("dl_a", t, &at(100), &path));
+    assert_eq!(Sidecar::load(&path).unwrap().resume_offset(), 100);
+    // The shutdown writes what the download holds (it stays downloading on disk); the older write is dropped.
+    let (t, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
+    d.shutdown();
+    assert!(!d.save_side("dl_a", t, &at(50), &path));
+    assert_eq!(Sidecar::load(&path).unwrap().resume_offset(), 600);
+    // A pause after the ticket writes what the download holds; the older write is dropped.
+    d.update("dl_a", |r, _| r.held = 650);
+    let (t, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
+    d.pause("dl_a").unwrap();
+    assert!(!d.save_side("dl_a", t, &at(50), &path));
+    assert_eq!(Sidecar::load(&path).unwrap().resume_offset(), 650);
+    // A removal after the ticket deletes the sidecar, and the older write does not bring it back.
+    let (t, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
+    d.remove("dl_a", false).unwrap();
+    assert!(d.side_ticket("dl_a", |_| ()).is_none());
+    assert!(!d.save_side("dl_a", t, &at(700), &path));
+    assert!(!path.exists());
+    assert_eq!(temp_files(&d.default_dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The `.tmp` files in `dir`.
+pub(super) fn temp_files(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".tmp"))
+        .collect()
+}
+
+/// The steps that write or delete a running download's sidecar under the list lock while a periodic write is between
+/// its flush and its rename.
+pub(super) const GAP_EVENTS: [&str; 3] = ["pause", "remove", "shutdown"];
+
+/// The link the older, periodic write records, so the test can tell it from what the event wrote.
+pub(super) const STALE_URL: &str = "https://stale.test/a.bin";
+
+/// A manager on a one-worker runtime with `dl_a` (`a.bin`, 1000 bytes, 600 held) downloading, and its part file.
+pub(super) fn gap_download(tag: &str) -> (tokio::runtime::Runtime, PathBuf, Arc<Downloads>, File) {
+    let (rt, dir) = (rt(), tmp(tag));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_a", State::Downloading, |r| {
+        r.name = "a.bin".into();
+        r.resumable = true;
+        r.validator = Some("\"v\"".into());
+        r.size = Some(1000);
+        r.held = 600;
+    });
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(part_path(&dir, "a.bin")).unwrap();
+    file.set_len(1000).unwrap();
+    (rt, dir, d, file)
+}
+
+/// Steps `event` on `dl_a` in the gap of the next periodic sidecar write, runs `flush` (a flusher that writes
+/// `STALE_URL`) on a runtime worker, since the flushers use `block_in_place`, and checks that the older write never
+/// landed: the sidecar is the one a pause or the shutdown wrote from the record, there is none after a removal, and no
+/// temp file is left.
+pub(super) fn flush_across_gap(rt: &tokio::runtime::Runtime, dir: &Path, d: &Arc<Downloads>, event: &'static str, flush: impl FnOnce() + Send + 'static) {
+    let d2 = d.clone();
+    d.in_side_gap(move || match event {
+        "pause" => d2.pause("dl_a").unwrap(),
+        "remove" => d2.remove("dl_a", true).unwrap(),
+        _ => d2.shutdown(),
+    });
+    rt.block_on(rt.spawn(async move { flush() })).unwrap();
+    assert!(d.side_gap_test.lock().is_none(), "{event}: the flush never reached its rename");
+    let side = Sidecar::load(&sidecar_path(dir, "a.bin"));
+    match event {
+        "remove" => assert!(side.is_none(), "a removed download's sidecar came back"),
+        _ => {
+            let side = side.unwrap_or_else(|| panic!("{event}: no sidecar"));
+            assert_eq!(side.url, "https://x.test/a.bin", "{event}: the older write landed over the event's");
+            assert!(side.stream.is_none() && side.segments.len() == 1, "{event}: {side:?}");
+        }
+    }
+    assert_eq!(temp_files(dir), Vec::<String>::new(), "{event}");
+}
+
+#[test]
+fn a_single_connection_flush_never_lands_over_what_an_event_wrote_in_its_gap() {
+    for event in GAP_EVENTS {
+        let (rt, dir, d, file) = gap_download("gap_single");
+        let path = sidecar_path(&dir, "a.bin");
+        let d2 = d.clone();
+        flush_across_gap(&rt, &dir, &d, event, move || {
+            let mut side = Sidecar::new(STALE_URL, "a.bin", Some(1000), Some("\"v\"".into()));
+            d2.flush_side("dl_a", &mut side, &path, &file, 50, true);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// A kill between a sidecar's flush and its rename leaves its temp file in the user's download folder. The next start
+// deletes the old ones there and in every folder a download uses, and nothing else.
+#[test]
+fn the_start_sweeps_stale_sidecar_temp_files_from_download_folders() {
+    let (rt, dir) = (rt(), tmp("start_sweep"));
+    let other = dir.join("Films");
+    std::fs::create_dir_all(&other).unwrap();
+    let rec = DlRecord {
+        id: "dl_f".into(),
+        url: "https://x.test/f.mkv".into(),
+        name: "f.mkv".into(),
+        folder: other.to_string_lossy().into_owned(),
+        state: State::Paused(PauseReason::User),
+        ..DlRecord::default()
+    };
+    let file = StoreFile { version: 1, downloads: vec![rec] };
+    std::fs::write(dir.join(STORE_FILE), serde_json::to_vec(&file).unwrap()).unwrap();
+    let ago = |p: &Path, secs: u64| {
+        std::fs::write(p, b"{}").unwrap();
+        let f = OpenOptions::new().write(true).open(p).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(secs)).unwrap();
+    };
+    let old_default = dir.join("a.bin.maglev-dl.json.77.1.tmp");
+    let old_other = other.join("f.mkv.maglev-dl.json.77.2.tmp");
+    let young = other.join("f.mkv.maglev-dl.json.77.3.tmp");
+    let users = other.join("notes.txt.77.4.tmp");
+    ago(&old_default, 3600);
+    ago(&old_other, 3600);
+    ago(&young, 10);
+    ago(&users, 3600);
+    let _d = manager(&rt, &dir, &[]);
+    assert!(!old_default.exists() && !old_other.exists());
+    assert!(young.exists(), "a young temp file may be a write still running");
+    assert!(users.exists(), "only staged sidecars are Maglev's to delete");
     let _ = std::fs::remove_dir_all(&dir);
 }

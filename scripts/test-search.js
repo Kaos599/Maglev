@@ -190,6 +190,20 @@ async function main() {
   check('movies search: yts called, nyaa not', calls.some((c) => c.url.includes('accel.li')) && !calls.some((c) => c.url.includes('nyaa.si')));
   check('request carries generic UA and no cookies', calls.every((c) => c.init.headers['User-Agent'] === 'Maglev/0.1.0 (Android)' && !('Cookie' in c.init.headers) && c.init.credentials === 'omit'));
   check('final update is done with statuses', upd.done && upd.sources.every((s) => s.state === 'done'), JSON.stringify(upd.sources));
+  // A title's words are worked out once: Search sorts every row again after each source answers.
+  const match = await import('../utils/search/match.ts');
+  const tk = match.titleTokens('The Matrix Reloaded');
+  check('title words are kept, frozen and the same', tk === match.titleTokens('The Matrix Reloaded') && Object.isFrozen(tk) && tk.join() === 'matrix,reloaded');
+  for (let i = 0; i < 2100; i++) match.titleTokens(`fill ${i}`);
+  check('the kept title words stay bounded', match.titleTokens('The Matrix Reloaded') !== tk);
+  // The assistant reads only which sources answered: its earlier updates carry no rows, the last carries them all.
+  health.resetHealth();
+  const quiet = [];
+  const qUpd = await agg.searchAll('matrix', 'movies', { enabled: defaults, waitSeconds: 2, streamResults: false, onUpdate: (u) => quiet.push(u) });
+  check(
+    'streamResults false: sources stream, rows come once at the end, same as a normal search',
+    quiet.length > 1 && quiet.slice(0, -1).every((u) => !u.done && u.results.length === 0 && u.sources.length > 0) && quiet[quiet.length - 1].done && qUpd.results.length > 0 && JSON.stringify(qUpd.results) === JSON.stringify(upd.results),
+  );
   const knCall = calls.find((c) => c.url.includes('knaben'));
   const knBody = JSON.parse(knCall.init.body);
   check('knaben body: movies category, hide_xxx true', knBody.categories[0] === 3000000 && knBody.hide_xxx === true, knCall.init.body);
@@ -293,7 +307,7 @@ async function main() {
   check('testProvider ok', tp.ok && tp.count === 2 && tp.ms >= 0, JSON.stringify(tp));
   installFetch({ 'api.knaben.org': () => jsonRes('<html></html>', 403, 'text/html') });
   const tp2 = await agg.testProvider('knaben');
-  check('testProvider reports blocked', !tp2.ok && /bot check/i.test(tp2.message), tp2.message);
+  check('testProvider reports a plain 403 as refused', !tp2.ok && tp2.message === 'This source refused the search', tp2.message);
   health.resetHealth();
 
   // Torznab factory.

@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../../components/PixelIcon';
-import { Button, Screen } from '../../components/ui';
+import { Button, EDGES_NO_BOTTOM, Screen } from '../../components/ui';
 import { AssistantChatView } from '../../components/assistant/AssistantChatView';
 import type { ToolRunner } from '../../utils/assistant/runtime';
 import { createAppToolRunner } from '../../utils/assistantApp/appToolRunner';
@@ -55,9 +55,9 @@ export default function AssistantTab() {
 
   if (!prefs.warningAcceptedAt) {
     return (
-      <Screen title="ASSISTANT">
+      <Screen title="ASSISTANT" edges={EDGES_NO_BOTTOM}>
         <ScrollView contentContainerStyle={styles.notice}>
-          <Text style={styles.lead}>Before you start</Text>
+          <Text style={styles.lead} accessibilityRole="header">Before you start</Text>
           {NOTICE.map((n) => (
             <View key={n.title} style={styles.point}>
               <PixelIcon name={n.icon} size={20} color={colors.accentText} />
