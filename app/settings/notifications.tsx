@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
 import { maglevEngine, type DownloadNoticeMode } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';

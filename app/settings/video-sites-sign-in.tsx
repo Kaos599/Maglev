@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { useFocusEffect, useLocalSearchParams } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import * as DocumentPicker from '../../modules/maglev-engine/src/platform/docpicker.ts';
 import { maglevEngine, type CookiesFileInfo, type SignInSite, type SignInStatusWord } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';

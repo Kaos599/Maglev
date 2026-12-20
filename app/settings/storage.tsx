@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import {
   DEFAULT_SORT_FOLDERS,
   maglevEngine,

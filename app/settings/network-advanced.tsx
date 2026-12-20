@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Stack } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
 import * as DocumentPicker from '../../modules/maglev-engine/src/platform/docpicker.ts';
 import type { EncryptionMode } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
