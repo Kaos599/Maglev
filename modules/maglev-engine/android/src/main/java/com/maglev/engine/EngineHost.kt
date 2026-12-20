@@ -4505,8 +4505,7 @@ object EngineHost {
         val why = when (error) {
             com.maglev.engine.storage.SafCopyTemp.TOO_BIG -> "too_big"
             // Only a card is called a card: a full folder on the phone keeps the general words.
-            com.maglev.engine.storage.SafCopyTemp.NO_SPACE ->
-                if (Admission.driveOf(SafStorageManager.treeToPosixPath(tree)) == "internal") null else "card_full"
+            com.maglev.engine.storage.SafCopyTemp.NO_SPACE -> if (SafStorageManager.isCardTree(tree)) "card_full" else null
             else -> null
         }
         if (why != null) copyFailedWhy[key] = why else copyFailedWhy.remove(key)
