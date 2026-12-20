@@ -469,10 +469,11 @@ impl Downloads {
                             self.dispatch(&id, Event::Enospc);
                             return;
                         }
-                        // Pre-allocate once for a fresh file.
+                        // Pre-allocate once for a fresh file. On a card it is only emptied: sizing it there writes
+                        // zeros over the whole file first (`on_removable_card`).
                         let alloc = tokio::task::block_in_place(|| {
                             if file.metadata().map(|m| m.len()).unwrap_or(0) != sz && offset == 0 {
-                                file.set_len(sz)
+                                file.set_len(if on_removable_card(&folder) { 0 } else { sz })
                             } else {
                                 Ok(())
                             }
@@ -559,7 +560,7 @@ impl Downloads {
                         });
                         let _ = tokio::task::block_in_place(|| {
                             file.set_len(0)?;
-                            if let Some(Some(sz)) = size {
+                            if let Some(Some(sz)) = size.filter(|_| !on_removable_card(&folder)) {
                                 file.set_len(sz)?;
                             }
                             Ok::<(), io::Error>(())
@@ -734,7 +735,10 @@ impl Downloads {
                 if !fits(Some(t), 0, free_space(&folder)) {
                     return Err(Event::Enospc);
                 }
-                file.set_len(t).map_err(|e| io_event(&e, 0))?;
+                // Not on a card: sizing the file there writes zeros over all of it first (`on_removable_card`).
+                if !on_removable_card(&folder) {
+                    file.set_len(t).map_err(|e| io_event(&e, 0))?;
+                }
             }
         }
         if can_resume(resumable, validator.as_deref(), total) {

@@ -434,6 +434,30 @@ pub struct Space {
 /// (utils/admission.ts). See handbook/engine-boundary.md, "Free space and admission".
 pub const RESERVE_BYTES: u64 = 200 * 1024 * 1024;
 
+/// Is `folder` on a removable card (an SD card or a USB drive): `/storage/<volume id>/…` other than the phone's own
+/// storage (`/storage/emulated`, `/storage/self`), or `/mnt/media_rw/<volume id>/…`. Cards use FAT32 or exFAT, which
+/// can't leave a gap in a file empty: setting the full size at once writes zeros over the whole file before the first
+/// byte arrives (half an hour for 50 GB, with the row at 0 B/s), and a part that writes far ahead fills the gap before
+/// it with zeros the same way. So on a card a download is written in order, over one connection, and never sized
+/// ahead. FAT32's 4 GB limit then shows at the first write past it (EFBIG), with the same "bigger than the card's
+/// format allows" message.
+pub fn on_removable_card(folder: &std::path::Path) -> bool {
+    use std::path::Component;
+    let mut parts = folder.components();
+    if parts.next() != Some(Component::RootDir) {
+        return false;
+    }
+    let mut next = || match parts.next() {
+        Some(Component::Normal(s)) => s.to_str(),
+        _ => None,
+    };
+    match (next(), next(), next()) {
+        (Some("storage"), Some(volume), _) => volume != "emulated" && volume != "self",
+        (Some("mnt"), Some("media_rw"), Some(_)) => true,
+        _ => false,
+    }
+}
+
 /// Does the rest of the file fit with the 200 MB floor left over? `free` of `None` (unknown) says yes.
 /// With an unknown `size` only the floor is checked. Only for writes already under way (the size becoming known,
 /// preallocating, flushing an unknown size): starting again after a pause goes through [`resume_fits_space`].
@@ -1380,6 +1404,22 @@ mod tests {
         assert!(overruns(5, 6, Some(10)));
         assert!(overruns(10, 1, Some(10)));
         assert!(!overruns(u64::MAX, 1, None));
+    }
+
+    #[test]
+    fn removable_cards_are_told_from_phone_storage() {
+        use std::path::Path;
+        assert!(on_removable_card(Path::new("/storage/1234-ABCD/Download/Maglev")));
+        assert!(on_removable_card(Path::new("/storage/1234-ABCD")));
+        assert!(on_removable_card(Path::new("/mnt/media_rw/1234-ABCD/Movies")));
+        assert!(!on_removable_card(Path::new("/storage/emulated/0/Download/Maglev")));
+        assert!(!on_removable_card(Path::new("/storage/emulated/0/Android/data/com.maglev/files/Download/Staging")));
+        assert!(!on_removable_card(Path::new("/storage/self/primary/Download")));
+        assert!(!on_removable_card(Path::new("/sdcard/Download")));
+        assert!(!on_removable_card(Path::new("/data/user/0/com.maglev/files")));
+        assert!(!on_removable_card(Path::new("/storage")));
+        assert!(!on_removable_card(Path::new("/mnt/media_rw")));
+        assert!(!on_removable_card(Path::new("storage/1234-ABCD/x")));
     }
 
     #[test]
