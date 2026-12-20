@@ -36,6 +36,9 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   const cloud = /<cloud-backup>([\s\S]*?)<\/cloud-backup>/.exec(ext)[1];
   const transfer = /<device-transfer>([\s\S]*?)<\/device-transfer>/.exec(ext)[1];
   for (const part of [cloud, transfer]) assert(part.includes('path="session/"'), 'data extraction excludes session/ in both sections');
+  for (const part of [full, cloud, transfer]) {
+    assert(part.includes('<exclude domain="sharedpref" path="SecureStore.xml"/>'), 'keep SecureStore on this device');
+  }
   const app = applyBackupAttributes({ $: { 'android:allowBackup': 'true' } });
   assert.strictEqual(app.$['android:fullBackupContent'], '@xml/maglev_backup_rules');
   assert.strictEqual(app.$['android:dataExtractionRules'], '@xml/maglev_data_extraction_rules');

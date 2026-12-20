@@ -278,7 +278,7 @@ The browser tab handles a WebView HTTP sign-in with these view calls. Other embe
 |---|---|---|
 | Prop | `httpAuthEnabled` | Set only by TabWebView. |
 | Event | `onHttpAuth` | `{id, origin, realm, privateMode, reuse}` for a challenge on the active tab. A cancellation sends `{id, cancelled: true}`. No credentials in events. |
-| Call | `answerHttpAuth(id, username, password)` | Null username cancels. The view consumes its pending Android handler once, on the UI thread. Returns false for a stale answer. Only the browser UI accesses saved sign-ins in SecureStore. |
+| Call | `answerHttpAuth(id, username, password)` | Null username cancels. The view consumes its pending Android handler once, on the UI thread. Resolves true only after the matching page commits or becomes a download. Rejection, cancellation, navigation away and stale answers resolve false. Only the browser UI accesses saved sign-ins in SecureStore. |
 
 The view `MaglevBrowserView` has these for blocking:
 

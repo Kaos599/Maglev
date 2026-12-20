@@ -616,6 +616,11 @@ check('HTTP sign-in belongs to the active browser tab and consumes a matching ch
   assert(challenge.includes('site.equals(host, ignoreCase = true)') && challenge.includes('handler.useHttpAuthUsernamePassword()'));
   const answer = view.slice(view.indexOf('fun answerHttpAuth'), view.indexOf('private fun browserClient'));
   assert(/it.id == id[\s\S]*pendingAuth = null[\s\S]*handler.proceed/.test(answer));
+  assert(/submittedAuth = request.url to promise[\s\S]*handler.proceed/.test(answer));
+  assert(!answer.includes('promise.resolve(true)'), 'submitting is not acceptance');
+  assert(challenge.includes('finishHttpAuth(null, false)'), 'a retry rejects the previous attempt');
+  assert(/onReceivedHttpError[\s\S]{0,240}finishHttpAuth\(request.url.toString\(\), false\)/.test(view));
+  assert(/onPageCommitVisible\(view:[\s\S]{0,250}finishHttpAuth\(url, !loadFailed/.test(view));
   assert(/fun tearDown[^{]+\{\s*cancelHttpAuth\(\)/.test(view));
   assert(/active = value\s+if \(!value\) cancelHttpAuth\(\)/.test(view));
 });

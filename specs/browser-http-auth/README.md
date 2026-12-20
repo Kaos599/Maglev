@@ -10,7 +10,8 @@ Run `npm run models -- specs/browser-http-auth` and `node scripts/test-browser-u
 |---|---|---|
 | Challenge | MaglevBrowserView.onReceivedHttpAuthRequest | The active tab holds one handler and sends the request ID and site to TabWebView. |
 | Lookup | httpAuthStore.lookup | An exact match can answer once. A rejected sign-in, a storage error or a missing match opens the prompt. |
-| Submit | HttpAuthDialog and answerHttpAuth | Send the answer. Save it in SecureStore only on request, once the native view consumes it. |
+| Submit | HttpAuthDialog and answerHttpAuth | Send the answer without changing storage. |
+| Accept | finishHttpAuth | Save only on request after the matching page commits or becomes a download. A retry, error or navigation away discards the attempt. |
 | Cancel | cancelHttpAuth or a null username | Cancel on dismissal, navigation, a tab change or teardown. Stale IDs cannot answer another request. |
 | Finish | TabWebView | Retire the prompt for that ID. |
 | Manage | SavedSignIns | Edit or forget one entry. An existing WebView session may last until restart. |

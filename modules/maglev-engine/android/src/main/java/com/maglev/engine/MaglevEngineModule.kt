@@ -982,8 +982,8 @@ class MaglevEngineModule : Module() {
             Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }
             Prop("mediaHitScript") { view: MaglevBrowserView, value: String -> view.setMediaHitScript(value) }
 
-            AsyncFunction("answerHttpAuth") { view: MaglevBrowserView, id: Int, username: String?, password: String ->
-                view.answerHttpAuth(id, username, password)
+            AsyncFunction("answerHttpAuth") { view: MaglevBrowserView, id: Int, username: String?, password: String, promise: Promise ->
+                view.answerHttpAuth(id, username, password, promise)
             }
             AsyncFunction("goBack") { view: MaglevBrowserView -> view.goBack() }
             AsyncFunction("goForward") { view: MaglevBrowserView -> view.goForward() }

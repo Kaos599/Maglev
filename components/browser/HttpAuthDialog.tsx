@@ -114,9 +114,9 @@ export function HttpAuthDialog({ request, browser, close }: {
         close();
       }}
       submit={async (login, remember) => {
-        const sent = await browser.current?.answerHttpAuth(request.id, login.username, login.password);
+        const accepted = browser.current?.answerHttpAuth(request.id, login.username, login.password);
         close();
-        if (sent && remember && canRemember(request)) {
+        if (await accepted && remember && canRemember(request)) {
           try {
             await logins.save(login);
           } catch {
