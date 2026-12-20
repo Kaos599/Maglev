@@ -1,6 +1,6 @@
 import React, { memo, useMemo, useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import type { DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { useRouter } from 'expo-router';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { maglevEngine, type DebridService, type EngineResult } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
 import { debridDetailCopy, debridFailText, type DebridRowActionKind } from '../../utils/debridCopy';

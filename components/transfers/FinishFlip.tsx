@@ -6,7 +6,7 @@ import Svg, { Path } from 'react-native-svg';
 import { ICON_PATHS } from '../icons.generated';
 import { motion } from '../../constants/theme';
 import { FINISH_FLIP_FRAMES, FINISH_FLIP_FRAME_MS, stepped } from '../../constants/touches';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { finishTick } from '../../constants/haptics';
 import { useMotion } from '../ui/useMotion';
 

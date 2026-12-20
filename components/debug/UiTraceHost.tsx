@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react';
-import { useFocusEffect, useGlobalSearchParams, useSegments } from 'expo-router';
+import { useFocusEffect, useGlobalSearchParams, useSegments } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { startKeyboardTrace, uiTrace, uiTraceOn } from '../../utils/debug/uiTrace';
 
 /**

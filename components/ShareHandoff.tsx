@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AppState, Linking } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { useRouter } from '../modules/maglev-engine/src/platform/navigation.tsx';
+import type { Href } from '../modules/maglev-engine/src/platform/router.tsx';
 import { redirectSystemPath } from '../app/+native-intent';
 import { appPath } from '../utils/browserUrl';
 import { onShareWaiting } from '../modules/maglev-engine/src/MaglevQuickShare';

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef } from 'react';
-import { useRouter } from 'expo-router';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { maglevEngine, type DownloadOptions, type DownloadSnapshot, type EngineResult } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
 import { notices } from '../../constants/copy';
