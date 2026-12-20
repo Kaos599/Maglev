@@ -4,7 +4,8 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack } from '../modules/maglev-engine/src/platform/router.tsx';
+import { useLocalSearchParams, useRouter } from '../modules/maglev-engine/src/platform/navigation.tsx';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../context/ThemeContext';

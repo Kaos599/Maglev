@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from '../modules/maglev-engine/src/platform/router.tsx';
+import { useRouter } from '../modules/maglev-engine/src/platform/navigation.tsx';
 import type { FreeSpace } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';

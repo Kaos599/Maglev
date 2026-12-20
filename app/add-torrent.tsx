@@ -1,7 +1,8 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { useNavigation } from '../modules/maglev-engine/src/platform/router.tsx';
+import { useFocusEffect, useLocalSearchParams, useRouter } from '../modules/maglev-engine/src/platform/navigation.tsx';
 import { Clipboard } from 'maglev-engine';
 import * as DocumentPicker from '../modules/maglev-engine/src/platform/docpicker.ts';
 import { File as FsFile } from '../modules/maglev-engine/src/platform/filesystem.ts';

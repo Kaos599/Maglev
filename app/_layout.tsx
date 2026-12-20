@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { Stack, SplashScreen, usePathname } from 'expo-router';
+import { Stack, SplashScreen } from '../modules/maglev-engine/src/platform/router.tsx';
+import { usePathname } from '../modules/maglev-engine/src/platform/navigation.tsx';
 import { StatusBar } from '../modules/maglev-engine/src/platform/statusbar.ts';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
