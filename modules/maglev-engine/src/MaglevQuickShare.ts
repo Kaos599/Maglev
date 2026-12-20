@@ -1,10 +1,10 @@
-import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+import { NativeModules, Platform } from 'react-native';
 
 // Opens the quick share card (QuickShareActivity) for a link. Native side: share/MaglevQuickShareModule.kt.
 
 let Native: any = null;
 try {
-  Native = Platform.OS === 'android' ? requireOptionalNativeModule('MaglevQuickShare') : null;
+  Native = Platform.OS === 'android' ? (NativeModules.MaglevQuickShare ?? null) : null;
 } catch {
   Native = null;
 }

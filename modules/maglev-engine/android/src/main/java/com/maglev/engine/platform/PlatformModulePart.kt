@@ -9,32 +9,32 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.view.WindowCompat
+import com.maglev.engine.host.JsPromise
 import com.maglev.engine.platform.securestore.SecureStore
-import expo.modules.kotlin.Promise
-import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import android.util.Base64
 
 /**
  * The functions that replace the Expo platform packages: clipboard, haptics, and the status and
- * navigation bar appearance. They live here, out of MaglevEngineModule.definition(), which is at
- * the JVM's 64 KB method limit; definition() calls this once.
+ * navigation bar appearance.
  *
- * AsyncFunction DSL: https://docs.expo.dev/modules/module-api/#asyncfunction
+ * The module (MaglevEngineModule) declares one ReactMethod per function here; this class holds
+ * the Android work so the module file stays a thin bridge.
  */
-internal fun ModuleDefinitionBuilder.platformFunctions(
-    context: () -> Context?,
-    activity: () -> Activity?,
+internal class PlatformPart(
+    private val context: () -> Context?,
+    private val activity: () -> Activity?,
 ) {
     // expo-clipboard: setStringAsync / getStringAsync / hasStringAsync.
-    Function("clipboardSet") { text: String ->
-        val c = context() ?: return@Function false
-        val manager = c.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@Function false
+    fun clipboardSet(text: String): Boolean {
+        val c = context() ?: return false
+        val manager = c.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
         manager.setPrimaryClip(ClipData.newPlainText("Maglev", text))
-        true
+        return true
     }
-    AsyncFunction("clipboardGet") { promise: Promise ->
+
+    fun clipboardGet(promise: JsPromise) {
         val c = context()
         val manager = c?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val clip = manager?.primaryClip
@@ -45,7 +45,8 @@ internal fun ModuleDefinitionBuilder.platformFunctions(
         }
         promise.resolve(text)
     }
-    AsyncFunction("clipboardHas") { promise: Promise ->
+
+    fun clipboardHas(promise: JsPromise) {
         val c = context()
         val manager = c?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val clip = manager?.primaryClip
@@ -55,13 +56,13 @@ internal fun ModuleDefinitionBuilder.platformFunctions(
     }
 
     // expo-haptics: the vocabulary in constants/haptics.ts.
-    Function("haptics") { verb: String ->
+    fun haptics(verb: String) {
         vibrate(context(), verb)
     }
 
     // expo-status-bar / expo-navigation-bar: icon appearance follows the theme.
-    Function("setSystemBarsStyle") { dark: Boolean ->
-        val a = activity() ?: return@Function
+    fun setSystemBarsStyle(dark: Boolean) {
+        val a = activity() ?: return
         a.runOnUiThread {
             val window = a.window
             val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -71,8 +72,8 @@ internal fun ModuleDefinitionBuilder.platformFunctions(
     }
 
     // expo-constants: the version from the package manager, the extras from string resources.
-    Function("appConfig") {
-        val c = context() ?: return@Function emptyMap<String, Any?>()
+    fun appConfig(): Map<String, Any?> {
+        val c = context() ?: return emptyMap<String, Any?>()
         val version = try {
             c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: ""
         } catch (t: Throwable) {
@@ -84,31 +85,34 @@ internal fun ModuleDefinitionBuilder.platformFunctions(
         if (homepage != 0) extra["homepage"] = res.getString(homepage)
         val privacy = res.getIdentifier("maglev_privacy_url", "string", c.packageName)
         if (privacy != 0) extra["privacyUrl"] = res.getString(privacy)
-        mapOf("version" to version, "extra" to extra)
+        return mapOf("version" to version, "extra" to extra)
     }
 
     // expo-crypto: random bytes and a SHA-256 digest.
-    Function("cryptoRandomBytes") { length: Int ->
+    fun cryptoRandomBytes(length: Int): List<Int> {
         val bytes = ByteArray(length.coerceIn(0, 1024 * 1024))
         SecureRandom().nextBytes(bytes)
-        bytes.map { it.toInt() and 0xFF }
+        return bytes.map { it.toInt() and 0xFF }
     }
-    Function("cryptoSha256Base64") { input: String ->
+
+    fun cryptoSha256Base64(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-        Base64.encodeToString(digest, Base64.NO_WRAP)
+        return Base64.encodeToString(digest, Base64.NO_WRAP)
     }
 
     // expo-secure-store: Keystore-backed values.
-    AsyncFunction("secureStoreGet") { name: String, promise: Promise ->
+    fun secureStoreGet(name: String, promise: JsPromise) {
         val c = context()
         promise.resolve(if (c == null) null else SecureStore.get(c, name))
     }
-    AsyncFunction("secureStoreSet") { name: String, value: String, promise: Promise ->
+
+    fun secureStoreSet(name: String, value: String, promise: JsPromise) {
         val c = context()
         if (c != null) SecureStore.set(c, name, value)
         promise.resolve(true)
     }
-    AsyncFunction("secureStoreDelete") { name: String, promise: Promise ->
+
+    fun secureStoreDelete(name: String, promise: JsPromise) {
         val c = context()
         if (c != null) SecureStore.delete(c, name)
         promise.resolve(true)

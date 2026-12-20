@@ -364,12 +364,15 @@ async function main() {
   const store = new Map();
   Module.registerHooks({
     resolve(spec, ctx, next) {
-      if (spec === 'expo-sqlite/kv-store' || spec === 'expo-modules-core') return { url: `stub:${spec}`, shortCircuit: true, format: 'commonjs' };
+      if (spec === 'expo-sqlite/kv-store' || spec === 'expo-modules-core' || spec === 'react-native') return { url: `stub:${spec}`, shortCircuit: true, format: 'commonjs' };
       return next(spec, ctx);
     },
     load(url, ctx, next) {
       if (url === 'stub:expo-modules-core') {
         return { format: 'module', shortCircuit: true, source: "export const Platform = { OS: 'web' }; export const requireOptionalNativeModule = () => null; export const requireNativeViewManager = () => null;" };
+      }
+      if (url === 'stub:react-native') {
+        return { format: 'module', shortCircuit: true, source: "export const Platform = { OS: 'web' }; export const NativeModules = {}; export class NativeEventEmitter { addListener() { return { remove() {} }; } }" };
       }
       if (url.startsWith('stub:')) {
         return { format: 'commonjs', shortCircuit: true, source: 'module.exports = { default: { getItemSync: () => null, setItemSync() {} }, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} };' };

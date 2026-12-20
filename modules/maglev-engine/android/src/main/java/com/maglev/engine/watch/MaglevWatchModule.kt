@@ -3,38 +3,45 @@ package com.maglev.engine.watch
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.WritableMap
 import com.maglev.engine.EngineHost
-import expo.modules.kotlin.modules.Module
-import expo.modules.kotlin.modules.ModuleDefinition
+import com.maglev.engine.host.toJsValue
+import com.maglev.engine.host.toKotlinMap
 
 /**
- * The small native surface the watch background task needs:
- * the network the job is running on, and the notification. Register it in modules/maglev-engine/expo-module.config.json.
+ * The small native surface the watch background task needs: the network the job is running on,
+ * and the notification. Registered by MaglevEnginePackage.
  */
-class MaglevWatchModule : Module() {
+class MaglevWatchModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
     private val context: Context?
-        get() = appContext.reactContext?.applicationContext
+        get() = reactApplicationContext
 
-    override fun definition() = ModuleDefinition {
-        Name("MaglevWatch")
+    override fun getName(): String = "MaglevWatch"
 
-        Function("getNetwork") {
-            val c = context
-            if (c == null) {
-                linkedMapOf("connected" to false, "unmetered" to false, "globalWifiOnly" to false)
-            } else {
-                networkOf(c)
-            }
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun getNetwork(): WritableMap {
+        val c = context
+        val value = if (c == null) {
+            linkedMapOf("connected" to false, "unmetered" to false, "globalWifiOnly" to false)
+        } else {
+            networkOf(c)
         }
+        return toJsValue(value) as WritableMap
+    }
 
-        Function("notify") { n: Map<String, Any?> ->
-            val c = context
-            c != null && WatchNotifier.notify(c, n)
-        }
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun notify(n: com.facebook.react.bridge.ReadableMap): Boolean {
+        val c = context ?: return false
+        return WatchNotifier.notify(c, n.toKotlinMap())
+    }
 
-        Function("cancel") { watchId: String ->
-            context?.let { WatchNotifier.cancel(it, watchId) }
-        }
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun cancel(watchId: String): Boolean {
+        context?.let { WatchNotifier.cancel(it, watchId) }
+        return true
     }
 
     private fun networkOf(c: Context): Map<String, Any?> {

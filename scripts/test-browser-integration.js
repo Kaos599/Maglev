@@ -17,6 +17,7 @@ const tab = read('components/browser/TabWebView.tsx');
 const wrap = read('modules/maglev-engine/src/MaglevBrowser.tsx');
 const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
 const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+const manager = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserViewManager.kt');
 const gradle = read('modules/maglev-engine/android/build.gradle');
 const prefs = read('utils/prefs/browser.ts');
 const settings = read('app/settings/browser-general.tsx');
@@ -36,22 +37,22 @@ check('TS: the view gets mediaHitScript(\'\') (no nonce is needed)', /mediaHitSc
 check('screen: only a video hit for the active tab opens the media menu', /onMediaHit: \(id, e\) => \{\s*if \(id !== activeIdRef\.current\) return;\s*const hit = parseMediaHit\(e\.json\);\s*if \(hit && hit\.kind === 'video' && hasMenu\(buildMediaMenu\(hit\)\)\) setMediaHit\(hit\);/.test(scr));
 check('screen: MediaMenu is wired to save, stream, tab, copy, share, files and link options', /<MediaMenu[\s\S]*?onSave=[\s\S]*?onStream=\{streamFromHit\}[\s\S]*?onOpenNewTab=[\s\S]*?onCopy=[\s\S]*?onShare=[\s\S]*?Share\.share[\s\S]*?onShowFound=\{\(\) => setTrayOpen\(true\)\}[\s\S]*?onLinkOptions=/.test(scr));
 check('screen: Back closes the media menu', /if \(mediaHit\) \{\s*setMediaHit\(null\);\s*return true;/.test(scr));
-check('Kotlin: onMediaHit is registered in the view events and as a dispatcher', /"onFindResult", "onMediaHit",\s*"onReloadState"(, "onBlockedPage")?(, "onLoadError")?(, "onNoWebView")?\)/.test(mod) && /private val onMediaHit by EventDispatcher/.test(kt));
+check('Kotlin: onMediaHit is registered in the view events and as a dispatcher', /"onMediaHit"/.test(kt) && /private fun onMediaHit\(/.test(kt));
 check('Kotlin: the long press asks the page for __maglevMediaHit and emits the decoded payload', /evaluateJavascript\("window\.__maglevMediaHit && window\.__maglevMediaHit\(\)"\)/.test(kt) && /JSONTokener\(value\)\.nextValue\(\) as\? String/.test(kt) && /optString\("type"\) != "maglev-media-hit"/.test(kt) && /onMediaHit\(mapOf\("json" to payload\)\)/.test(kt));
 check('Kotlin: text selection is kept (the listener returns false for a non-image, non-link hit)', /askMediaHit\(w\)\s*return false/.test(kt));
-check('Kotlin: the media script is injected at both PageScan call sites', (kt.match(/if \(mediaHitJs\.isNotEmpty\(\)\) (?:webView|view)\.evaluateJavascript\(mediaHitJs, null\)/g) || []).length === 2 && /Prop\("mediaHitScript"/.test(mod));
+check('Kotlin: the media script is injected at both PageScan call sites', (kt.match(/if \(mediaHitJs\.isNotEmpty\(\)\) (?:webView|view)\.evaluateJavascript\(mediaHitJs, null\)/g) || []).length === 2 && /@ReactProp\(name = "mediaHitScript"\)/.test(manager));
 check('images stay on the link menu', /kind: 'link', url: href/.test(scr) && /hit\.kind === 'video'/.test(scr));
 
 // ---- pull to reload ----
 check('Kotlin: the WebView sits in a SwipeRefreshLayout', /import androidx\.swiperefreshlayout\.widget\.SwipeRefreshLayout/.test(kt) && /private val refresh = SwipeRefreshLayout\(context\)/.test(kt) && /refresh\.addView\(webHolder/.test(kt) && (kt.match(/webHolder\.addView\(webView/g) || []).length === 2);
 check('Kotlin: a pull reloads, and the child-scroll callback blocks it off the top, in find and in a selection', /refresh\.setOnRefreshListener/.test(kt) && /setOnChildScrollUpCallback \{ _, _ -> selectionHold \|\| findActive \|\| \(!destroyed && webView\.canScrollVertically\(-1\)\) \}/.test(kt));
 check('Kotlin: the spinner stops when the load ends and has a safety timeout', /refresh\.isRefreshing = false/.test(kt) && /PULL_SAFETY_MS/.test(kt));
-check('Kotlin: props pullToRefresh, refreshColor and refreshBackground', /Prop\("pullToRefresh"/.test(mod) && /Prop\("refreshColor"/.test(mod) && /Prop\("refreshBackground"/.test(mod) && /setColorSchemeColors/.test(kt) && /setProgressBackgroundColorSchemeColor/.test(kt));
+check('Kotlin: props pullToRefresh, refreshColor and refreshBackground', /@ReactProp\(name = "pullToRefresh"\)/.test(manager) && /@ReactProp\(name = "refreshColor"\)/.test(manager) && /@ReactProp\(name = "refreshBackground"\)/.test(manager) && /setColorSchemeColors/.test(kt) && /setProgressBackgroundColorSchemeColor/.test(kt));
 check('TS: the screen passes pullToRefresh and theme colours', /pullToRefresh\s+refreshColor=\{colors\.accent\}\s+refreshBackground=\{dark \? colors\.surfaceRaised : colors\.surface\}/.test(scr) && /pullToRefresh\?: boolean;/.test(wrap));
 check('gradle: swiperefreshlayout dependency', /androidx\.swiperefreshlayout:swiperefreshlayout:1\.1\.0/.test(gradle));
 
 // ---- dark pages ----
-check('Kotlin: algorithmic darkening only when the feature is supported', /WebViewFeature\.isFeatureSupported\(WebViewFeature\.ALGORITHMIC_DARKENING\)[\s\S]{0,120}WebSettingsCompat\.setAlgorithmicDarkeningAllowed\(w\.settings, darkPages\)/.test(kt) && /Prop\("darkPages"/.test(mod));
+check('Kotlin: algorithmic darkening only when the feature is supported', /WebViewFeature\.isFeatureSupported\(WebViewFeature\.ALGORITHMIC_DARKENING\)[\s\S]{0,120}WebSettingsCompat\.setAlgorithmicDarkeningAllowed\(w\.settings, darkPages\)/.test(kt) && /@ReactProp\(name = "darkPages"\)/.test(manager));
 check('gradle: androidx.webkit dependency', /androidx\.webkit:webkit:/.test(gradle));
 check('pref: darkPages defaults on and only false turns it off', /darkPages: boolean;/.test(prefs) && /darkPages: true,/.test(prefs) && /darkPages: o\.darkPages !== false,/.test(prefs));
 check('screen: darkPages is the pref and the app being dark', /darkPages=\{prefs\.darkPages && dark\}/.test(scr) && /const \{ colors, dark \} = useTheme\(\)/.test(scr));
@@ -60,8 +61,8 @@ check('settings index: Dark pages with keywords', /"browser-dark-pages",\s*"Dark
 check('backup restores the pref through normalizeBrowserPrefs', /normalizeBrowserPrefs\(value\)/.test(read('utils/backup/io.ts')));
 
 // ---- clear this site's data ----
-check('Kotlin: clearSiteStorage clears local and session storage and is a view command', /localStorage\.clear\(\);sessionStorage\.clear\(\)/.test(kt) && /AsyncFunction\("clearSiteStorage"/.test(mod));
-check('TS: clearSiteStorage is on the ref', /clearSiteStorage\(\): Promise<void>;/.test(wrap) && /clearSiteStorage: \(\) => nativeRef\.current\?\.clearSiteStorage\(\)/.test(wrap));
+check('Kotlin: clearSiteStorage clears local and session storage and is a view command', /localStorage\.clear\(\);sessionStorage\.clear\(\)/.test(kt) && /"clearSiteStorage" -> view\.clearSiteStorage\(\)/.test(mod));
+check('TS: clearSiteStorage is on the ref', /clearSiteStorage\(\): Promise<void>;/.test(wrap) && /clearSiteStorage: \(\) => command\('clearSiteStorage'\)/.test(wrap));
 check('screen: cookies of the host and parents, minus Search hosts, then storage, then reload, then the notice', /hostsToWipe\(\[url\], keepHosts\(\)\)[\s\S]*?clearCookies\(targets\)[\s\S]*?clearSiteStorage\(\)[\s\S]*?\.reload\(\)[\s\S]*?clearSiteDone/.test(scr) && /export function keepHosts/.test(read('utils/browser/privateSession.ts')));
 check('screen: the row asks first, in a Dialog, with a danger Clear and Cancel', /<Dialog\s+visible=\{clearSiteOpen\}[\s\S]*?clearSiteTitle[\s\S]*?clearSiteAction\}\s+variant="danger"[\s\S]*?Cancel/.test(scr) && /clearSiteBody\(pageHost\)/.test(scr));
 check('screen: Clear data is for http(s) pages and opens the Dialog, not the action', /isWebPage = \/\^https\?:\\\/\\\//.test(scr) && /onClear=\{\s*isWebPage[\s\S]{0,200}setClearSiteOpen\(true\)/.test(scr));

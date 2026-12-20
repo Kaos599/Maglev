@@ -2,20 +2,18 @@ package com.maglev.engine.platform.webbrowser
 
 import android.app.Activity
 import android.content.Context
-import expo.modules.kotlin.Promise
-import expo.modules.kotlin.modules.ModuleDefinitionBuilder
+import com.maglev.engine.host.JsPromise
 
 /**
  * The web browser entry the TypeScript facade calls (`platform/webbrowser.ts`).
  *
- * It is a separate function so the engine module can declare it beside the other platform
- * groups without pushing `definition()` past the JVM's 64 KB method limit, the same reason the
- * clipboard and document picker groups live in their own files.
- *
- * AsyncFunction DSL: https://docs.expo.dev/modules/module-api/#asyncfunction
+ * The module declares its ReactMethod; this class holds the work.
  */
-internal fun ModuleDefinitionBuilder.webBrowserFunctions(context: () -> Context?, activity: () -> Activity?) {
-    AsyncFunction("webBrowserOpen") { url: String, promise: Promise ->
+internal class WebBrowserPart(
+    private val context: () -> Context?,
+    private val activity: () -> Activity?,
+) {
+    fun webBrowserOpen(url: String, promise: JsPromise) {
         promise.resolve(WebBrowser.open(context(), activity(), url))
     }
 }

@@ -9,8 +9,7 @@
  * "dialog", and the focused field is its accessibility label, cut short and dropped when it looks like an address or a
  * file name. Nothing that could hold a URL, file name, cookie or search text goes to native.
  */
-import { Keyboard, Platform } from 'react-native';
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { Keyboard, NativeModules, Platform } from 'react-native';
 
 export interface UiTraceState {
   route: string;
@@ -158,7 +157,7 @@ export function createUiTrace({ level, send, now, defer = (f) => void setTimeout
 type Native = { debugLevel?: () => number; setUiTrace?: (json: string) => void };
 let native: Native | null = null;
 try {
-  native = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('MaglevDebug') : null;
+  native = Platform.OS === 'android' ? (NativeModules.MaglevDebug as Native | null) ?? null : null;
 } catch {
   native = null;
 }

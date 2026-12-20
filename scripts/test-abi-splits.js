@@ -154,7 +154,7 @@ assert(/WANT_RECEIVER/.test(ci) && /DebugDumpReceiver/.test(ci) && /PR_DEBUG_LEV
   const src = read('utils/debug/uiTrace.ts');
   const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   const mod = { exports: {} };
-  const stubs = { 'react-native': { Keyboard: { addListener() {} }, Platform: { OS: 'ios' } }, 'expo-modules-core': { requireOptionalNativeModule: () => null } };
+  const stubs = { 'react-native': { Keyboard: { addListener() {} }, NativeModules: {}, Platform: { OS: 'ios' } } };
   vm.runInNewContext(js, { module: mod, exports: mod.exports, require: (n) => stubs[n], setTimeout }, { filename: 'uiTrace.ts' });
   const { createUiTrace, redactParams, safeLabel, sheetName, uiTraceOn } = mod.exports;
   const make = (level) => {

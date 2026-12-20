@@ -2,25 +2,23 @@ package com.maglev.engine.platform.docpicker
 
 import android.app.Activity
 import android.content.Context
-import expo.modules.kotlin.Promise
-import expo.modules.kotlin.modules.ModuleDefinitionBuilder
+import com.maglev.engine.host.JsPromise
 
 /**
- * The document picker's entries. They live out of MaglevEngineModule.definition() for the same
- * reason the other parts do: the JVM caps one method at 64 KB.
+ * The document picker's entries.
  *
- * The picker is a system screen, so the AsyncFunction keeps its promise pending until the
- * activity result comes back through OnActivityResult.
- *
- * AsyncFunction DSL: https://docs.expo.dev/modules/module-api/#asyncfunction
+ * The picker is a system screen, so the ReactMethod promise stays pending until the activity
+ * result comes back; the module hands that result to [DocumentPicker.deliver].
  */
-internal fun ModuleDefinitionBuilder.documentPickerFunctions(context: () -> Context?, activity: () -> Activity?) {
-    AsyncFunction("documentPickerPick") { types: List<String>, multiple: Boolean, copyToCacheDirectory: Boolean, promise: Promise ->
+internal class DocumentPickerPart(
+    private val context: () -> Context?,
+    private val activity: () -> Activity?,
+) {
+    fun documentPickerPick(types: List<String>, multiple: Boolean, copyToCacheDirectory: Boolean, promise: JsPromise) {
         DocumentPicker.launch(activity(), types, multiple, copyToCacheDirectory, promise)
     }
-    OnActivityResult { _, payload ->
-        if (payload.requestCode == DocumentPicker.REQUEST_CODE) {
-            DocumentPicker.deliver(context(), payload.resultCode, payload.data)
-        }
+
+    fun deliver(resultCode: Int, data: android.content.Intent?) {
+        DocumentPicker.deliver(context(), resultCode, data)
     }
 }

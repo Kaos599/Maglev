@@ -28,8 +28,8 @@ assert(/fun onBackground\(/.test(host), 'EngineHost.onBackground missing');
 assert(/pollWake/.test(host), 'poller must be wakeable from the idle sleep');
 assert(/withTimeoutOrNull/.test(host), 'poll sleep must be interruptible');
 assert(/fun pollNow\(\)[\s\S]{0,600}pollWake\.trySend/.test(host), 'pollNow must wake the poller');
-assert(/OnActivityEntersBackground\s*\{[\s\S]*?EngineHost\.onBackground\(\)/.test(mod), 'module must tell EngineHost about backgrounding');
-assert(/OnActivityEntersForeground\s*\{[\s\S]*?EngineHost\.onForeground\(\)/.test(mod), 'module must tell EngineHost about foreground');
+assert(/onHostPause\(\)\s*\{[\s\S]*?EngineHost\.onBackground\(\)/.test(mod), 'module must tell EngineHost about backgrounding');
+assert(/onHostResume\(\)\s*\{[\s\S]*?EngineHost\.onForeground\(\)/.test(mod), 'module must tell EngineHost about foreground');
 assert(/forceEmit/.test(host), 'foreground return must force an immediate emit');
 
 // 3. Key renaming is cached.

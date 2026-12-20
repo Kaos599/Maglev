@@ -2,11 +2,27 @@ package com.maglev.engine
 
 import android.Manifest
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import com.facebook.react.bridge.ActivityEventListener
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.LifecycleEventListener
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableArray
+import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.UiThreadUtil
+import com.facebook.react.bridge.WritableArray
+import com.facebook.react.bridge.WritableMap
+import com.facebook.react.modules.core.PermissionAwareActivity
+import com.facebook.react.uimanager.UIManagerHelper
 import com.maglev.engine.appicon.AppIconManager
+import com.maglev.engine.debrid.DebridPart
 import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
@@ -15,18 +31,27 @@ import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
 import com.maglev.engine.browser.TabStates
 import com.maglev.engine.browser.WebViewSupport
-import com.maglev.engine.debrid.debridFunctions
 import com.maglev.engine.feeds.FeedScheduler
+import com.maglev.engine.host.JsPromise
+import com.maglev.engine.host.emitJsEvent
+import com.maglev.engine.host.toJsValue
+import com.maglev.engine.host.toKotlinList
+import com.maglev.engine.host.toKotlinMap
+import com.maglev.engine.host.toIntList
+import com.maglev.engine.host.toMapList
+import com.maglev.engine.host.toStringList
+import com.maglev.engine.host.toStringMap
 import com.maglev.engine.network.NetworkWatcher
 import com.maglev.engine.permissions.PermissionHelper
-import com.maglev.engine.platform.platformFunctions
-import com.maglev.engine.platform.docpicker.documentPickerFunctions
-import com.maglev.engine.platform.filesystem.fileSystemFunctions
-import com.maglev.engine.platform.webbrowser.webBrowserFunctions
-import com.maglev.engine.platform.network.streamingFetchFunctions
-import com.maglev.engine.platform.kv.kvStoreFunctions
-import com.maglev.engine.platform.sqlite.sqliteFunctions
-import com.maglev.engine.platform.work.backgroundTaskFunctions
+import com.maglev.engine.platform.PlatformPart
+import com.maglev.engine.platform.docpicker.DocumentPicker
+import com.maglev.engine.platform.docpicker.DocumentPickerPart
+import com.maglev.engine.platform.filesystem.FileSystemPart
+import com.maglev.engine.platform.kv.KvStorePart
+import com.maglev.engine.platform.network.StreamingFetchPart
+import com.maglev.engine.platform.sqlite.SqlitePart
+import com.maglev.engine.platform.webbrowser.WebBrowserPart
+import com.maglev.engine.platform.work.BackgroundTasksPart
 import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.share.TrustedShare
 import com.maglev.engine.service.Notifications
@@ -55,36 +80,161 @@ import com.maglev.engine.videosites.signin.SignInTickets
 import com.maglev.engine.videosites.VideoSitesUpdater
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.ZipEntryText
-import expo.modules.interfaces.permissions.PermissionsResponseListener
-import expo.modules.kotlin.Promise
-import expo.modules.kotlin.modules.Module
-import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Expo module `MaglevEngine`. The methods mirror `MaglevEngineApi` in `MaglevEngine.types.ts`.
+ * React Native module `MaglevEngine`. The methods mirror `MaglevEngineApi` in `MaglevEngine.types.ts`.
  * Heavy lifting lives in [EngineHost]; this class only adapts it to JS.
+ *
+ * Object arguments arrive as ReadableMap and arrays as ReadableArray; answers leave through
+ * [JsPromise], which converts Kotlin maps and lists to bridge values.
  */
-class MaglevEngineModule : Module() {
+class MaglevEngineModule(reactContext: ReactApplicationContext) :
+    ReactContextBaseJavaModule(reactContext),
+    LifecycleEventListener,
+    ActivityEventListener {
 
     companion object {
+        const val NAME = "MaglevEngine"
         private const val REQ_PICK_FOLDER = 7421
+        private const val REQ_PERMISSION = 7423
     }
+
+    private val context: Context?
+        get() = reactApplicationContext.applicationContext
+
+    private val app: Application?
+        get() = reactApplicationContext.applicationContext as? Application
 
     @Volatile
     private var networkWatcher: NetworkWatcher? = null
 
-    private var pendingPick: Promise? = null
+    private var pendingPick: JsPromise? = null
     /** False for pickFolder (Move): return the folder without making it the default download folder. */
     private var pendingPickSaves = true
 
-    private val context: Context?
-        get() = appContext.reactContext?.applicationContext
+    private val splashWatchdog = SplashWatchdog()
+
+    private val platform = PlatformPart({ context }, { reactApplicationContext.currentActivity })
+    private val docPicker = DocumentPickerPart({ context }, { reactApplicationContext.currentActivity })
+    private val fileSystem = FileSystemPart({ context })
+    private val webBrowser = WebBrowserPart({ context }, { reactApplicationContext.currentActivity })
+    private val streamingFetch = StreamingFetchPart { name, payload -> reactApplicationContext.emitJsEvent(name, payload) }
+    private val kvStore = KvStorePart({ context })
+    private val sqlite = SqlitePart({ context })
+    private val backgroundTasks = BackgroundTasksPart({ context })
+    private val filter = FilterPart({ context })
+    private val selfUpdating = SelfUpdatingPart({ context })
+    private val debrid = DebridPart({ context })
+
+    override fun getName(): String = NAME
+
+    override fun initialize() {
+        reactApplicationContext.addLifecycleEventListener(this)
+        reactApplicationContext.addActivityEventListener(this)
+        app?.registerActivityLifecycleCallbacks(splashWatchdog)
+        app?.registerActivityLifecycleCallbacks(activityLifecycle)
+        // Start watching the splash before the first draw: the activity is already made when the module starts.
+        reactApplicationContext.currentActivity?.let { splashWatchdog.onActivityCreated(it, null) }
+        context?.let {
+            // Pull request builds only: WebView inspection over USB for every WebView of the app.
+            com.maglev.engine.debug.PrDebugHooks.install(it)
+            EngineHost.attach(it)
+            // Alarms do not survive a reboot, and the work constraint can change: re-arm on app start.
+            ScheduleManager.rearm(it)
+            FeedScheduler.apply(it)
+            // Ticket images shared from Stats are only needed for one share.
+            com.maglev.engine.storage.ViewPng.clean(it)
+        }
+        EngineHost.emitter = { name, body -> reactApplicationContext.emitJsEvent(name, body) }
+        // Learn whether this phone has a working WebView once the main thread is idle after the first frames: loading
+        // the provider can block the main thread for hundreds of ms. Whatever needs the answer sooner asks for it itself.
+        // The browser screens read the answer once at mount, usually before that probe ran: tell them how it ended.
+        WebViewSupport.settledListener = { ok -> reactApplicationContext.emitJsEvent("onWebViewChanged", mapOf("available" to ok)) }
+        WebViewSupport.warmWhenIdle()
+        FilterStore.listener = { body -> reactApplicationContext.emitJsEvent("onFilterStatus", body) }
+        // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
+        // browser first opens.
+        context?.let { FilterStore.warmAtStart(it) }
+    }
+
+    override fun invalidate() {
+        reactApplicationContext.removeLifecycleEventListener(this)
+        reactApplicationContext.removeActivityEventListener(this)
+        app?.unregisterActivityLifecycleCallbacks(splashWatchdog)
+        app?.unregisterActivityLifecycleCallbacks(activityLifecycle)
+        networkWatcher?.stop()
+        networkWatcher = null
+        context?.let { AppIconManager.applyPending(it) }
+        EngineHost.emitter = null
+        FilterStore.listener = null
+        WebViewSupport.settledListener = null
+        pendingPick?.resolve(mapOf("ok" to true, "cancelled" to true))
+        pendingPick = null
+    }
+
+    // "Clear history when I close Maglev": only when the activity is really finishing, not on a rotation.
+    private val activityLifecycle = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityDestroyed(activity: Activity) {
+            if (activity.isFinishing) {
+                context?.let { HistoryWipe.wipeIfArmed(it) }
+                // Maglev is closing; drop the slept tabs' page states saved so far.
+                TabStates.clear()
+            }
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) = Unit
+    }
+
+    override fun onHostResume() {
+        AppUpdater.inForeground = true
+        EngineHost.onForeground()
+    }
+
+    override fun onHostPause() {
+        AppUpdater.inForeground = false
+        EngineHost.onBackground()
+        context?.let { AppIconManager.applyPending(it) }
+    }
+
+    override fun onHostDestroy() = Unit
+
+    override fun onNewIntent(intent: Intent) = Unit
+
+    override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_PICK_FOLDER) handlePickResult(resultCode, data)
+        if (requestCode == DocumentPicker.REQUEST_CODE) docPicker.deliver(resultCode, data)
+    }
+
+    // NativeEventEmitter requires both of these; observing is switched explicitly, because its
+    // removeListeners call carries no event name and the network watcher must stop with the last
+    // network listener, not with an unrelated one.
+    @ReactMethod
+    fun addListener(eventName: String) = Unit
+
+    @ReactMethod
+    fun removeListeners(count: Int) = Unit
+
+    // Network changes are pushed only while JS listens.
+    @ReactMethod
+    fun setNetworkObserving(on: Boolean) {
+        if (!on) {
+            networkWatcher?.stop()
+            return
+        }
+        val watcher = networkWatcher
+            ?: context?.let { c -> NetworkWatcher(c) { n, b -> reactApplicationContext.emitJsEvent(n, b) } }?.also { networkWatcher = it }
+        watcher?.start()
+    }
 
     /** Runs [block] on the serialized engine thread and resolves the camelCased result. */
-    private fun engine(promise: Promise, block: () -> Map<String, Any?>) {
+    private fun engine(promise: JsPromise, block: () -> Map<String, Any?>) {
         EngineHost.scope.launch {
             val result = try {
                 block()
@@ -96,7 +246,7 @@ class MaglevEngineModule : Module() {
     }
 
     /** Like [engine] but off the serialized thread, for calls that can block for a long time. */
-    private fun io(promise: Promise, block: () -> Map<String, Any?>) {
+    private fun io(promise: JsPromise, block: () -> Map<String, Any?>) {
         EngineHost.ioScope.launch {
             val result = try {
                 block()
@@ -107,13 +257,13 @@ class MaglevEngineModule : Module() {
         }
     }
 
-    private fun native(promise: Promise, block: () -> String) = engine(promise) { EngineHost.call(block) }
+    private fun native(promise: JsPromise, block: () -> String) = engine(promise) { EngineHost.call(block) }
 
     /**
      * Runs a subtitle call off the main thread. The result resolves; a [SubtitleException]
      * rejects with its error code, anything else rejects `IO`.
      */
-    private fun subtitles(promise: Promise, block: () -> Any?) {
+    private fun subtitles(promise: JsPromise, block: () -> Any?) {
         EngineHost.ioScope.launch {
             val result: Any? = try {
                 block()
@@ -128,9 +278,8 @@ class MaglevEngineModule : Module() {
         }
     }
 
-    /** Runs a video site lookup off the main thread. Failures resolve as `{ ok: false, code, message }`. */
     /** Runs a video-work call off the main thread; its disk writes are synced, so they don't belong on the UI thread. */
-    private fun videoWork(promise: Promise, block: (android.content.Context) -> Map<String, Any?>) {
+    private fun videoWork(promise: JsPromise, block: (android.content.Context) -> Map<String, Any?>) {
         val c = context
         if (c == null) {
             promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
@@ -150,7 +299,7 @@ class MaglevEngineModule : Module() {
      * A read's bridge answer: `{ ok: true, json, readAt?, signIn }`, or `{ ok: false, code, message, details? }` where
      * `details` is the error's `site` and `source` (a sign-in error). Off the main thread.
      */
-    private fun videoSitesLookup(promise: Promise, readAtOf: String? = null, lookup: (android.content.Context) -> VideoSites.Answer) {
+    private fun videoSitesLookup(promise: JsPromise, readAtOf: String? = null, lookup: (android.content.Context) -> VideoSites.Answer) {
         val c = context
         if (c == null) {
             promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
@@ -185,7 +334,7 @@ class MaglevEngineModule : Module() {
      * A sign-in call, off the main thread: [block]'s map comes back with `ok: true`; a sign-in error becomes
      * `{ ok: false, code, message: code, details? }`. Never a cookie name or value, and never a message that isn't a code.
      */
-    private fun signInWork(promise: Promise, block: (android.content.Context) -> Map<String, Any?>) {
+    private fun signInWork(promise: JsPromise, block: (android.content.Context) -> Map<String, Any?>) {
         val c = context
         if (c == null) {
             promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
@@ -207,7 +356,7 @@ class MaglevEngineModule : Module() {
     }
 
     /** Re-reads a found stream's player page and finds a fresh link to the same playlist. Off the main thread; never throws. */
-    private fun resolveFreshStreamLink(promise: Promise, frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Long) {
+    private fun resolveFreshStreamLink(promise: JsPromise, frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Long) {
         EngineHost.ioScope.launch {
             val result: Map<String, Any?> = try {
                 StreamLinkRefresh.resolve(frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs)
@@ -218,6 +367,10 @@ class MaglevEngineModule : Module() {
         }
     }
 
+    /** The site an input (a site or a link) means, or SIGN_IN_BAD_SITE. */
+    private fun site(input: String?): String = SignInSites.siteOf(input)
+        ?: throw SignInException(SignInCodes.BAD_SITE)
+
     private fun decodeBase64(b64: String): ByteArray = try {
         android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
     } catch (e: IllegalArgumentException) {
@@ -226,1286 +379,8 @@ class MaglevEngineModule : Module() {
 
     private fun requireContext(): Context = context ?: throw SubtitleException("IO", "Module is not attached")
 
-    override fun definition() = ModuleDefinition {
-        Name("MaglevEngine")
-
-        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onWebViewChanged", "onStreamingFetch")
-
-        // Network changes are pushed only while JS listens for them.
-        OnStartObserving("onNetworkChanged") {
-            val watcher = networkWatcher ?: context?.let { c -> NetworkWatcher(c) { n, b -> sendEvent(n, b) } }?.also { networkWatcher = it }
-            watcher?.start()
-        }
-        OnStopObserving("onNetworkChanged") { networkWatcher?.stop() }
-
-        OnCreate {
-            context?.let {
-                // Pull request builds only: WebView inspection over USB for every WebView of the app.
-                com.maglev.engine.debug.PrDebugHooks.install(it)
-                EngineHost.attach(it)
-                // Alarms do not survive a reboot, and the work constraint can change: re-arm on app start.
-                ScheduleManager.rearm(it)
-                FeedScheduler.apply(it)
-                // Ticket images shared from Stats are only needed for one share.
-                com.maglev.engine.storage.ViewPng.clean(it)
-            }
-            EngineHost.emitter = { name, body -> sendEvent(name, body) }
-            // Learn whether this phone has a working WebView once the main thread is idle after the first frames: loading
-            // the provider can block the main thread for hundreds of ms. Whatever needs the answer sooner asks for it itself.
-            // The browser screens read the answer once at mount, usually before that probe ran: tell them how it ended.
-            WebViewSupport.settledListener = { ok -> sendEvent("onWebViewChanged", mapOf("available" to ok)) }
-            WebViewSupport.warmWhenIdle()
-            FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
-            // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
-            // browser first opens.
-            context?.let { FilterStore.warmAtStart(it) }
-        }
-
-        OnDestroy {
-            networkWatcher?.stop()
-            context?.let { AppIconManager.applyPending(it) }
-            EngineHost.emitter = null
-            FilterStore.listener = null
-            WebViewSupport.settledListener = null
-            pendingPick?.resolve(mapOf("ok" to true, "cancelled" to true))
-            pendingPick = null
-        }
-
-        // "Clear history when I close Maglev": only when the activity is really finishing, not on a rotation.
-        OnActivityDestroys {
-            val a = appContext.currentActivity
-            if (a != null && a.isFinishing) {
-                context?.let { HistoryWipe.wipeIfArmed(it) }
-                // Maglev is closing; drop the slept tabs' page states saved so far.
-                TabStates.clear()
-            }
-        }
-
-        OnActivityEntersForeground {
-            AppUpdater.inForeground = true
-            EngineHost.onForeground()
-        }
-
-        // The launcher icon switch waits until the app is out of sight.
-        OnActivityEntersBackground {
-            AppUpdater.inForeground = false
-            EngineHost.onBackground()
-            context?.let { AppIconManager.applyPending(it) }
-        }
-
-        // Each group of functions lives in its own method below: the DSL inlines every entry into the method that
-        // declares it, and the JVM caps one method at 64 KB. scripts/check-bridge.js fails a group past 30 entries.
-        engineFunctions()
-        urlDownloadFunctions()
-        torrentFunctions()
-        torrentToolFunctions()
-        scheduleFunctions()
-        storageFunctions()
-        permissionFunctions()
-        videoSitesFunctions()
-        signInFunctions()
-        selfUpdatingFunctions { context }
-        filterFunctions { context }
-        siteCheckFunctions()
-        subtitleFunctions()
-        browserFunctions()
-        updateFunctions()
-        boostFunctions()
-        governanceFunctions()
-        platformFunctions({ context }) { appContext.currentActivity }
-        documentPickerFunctions({ context }) { appContext.currentActivity }
-        fileSystemFunctions({ context })
-        webBrowserFunctions({ context }) { appContext.currentActivity }
-        streamingFetchFunctions({ context }) { name, payload -> sendEvent(name, payload) }
-        kvStoreFunctions({ context })
-        sqliteFunctions({ context })
-        backgroundTaskFunctions({ context })
-    }
-
-    // region Definition parts
-
-    /** The engine session and adding torrents. */
-    private fun ModuleDefinitionBuilder.engineFunctions() {
-        AsyncFunction("init") { config: Map<String, Any?>, promise: Promise ->
-            engine(promise) { EngineHost.init(config) }
-        }
-        AsyncFunction("shutdown") { promise: Promise ->
-            engine(promise) { EngineHost.shutdownEngine() }
-        }
-        // The Stop Maglev row: the same path as the notification's old Shut down, which also closes the app.
-        AsyncFunction("stopMaglev") { promise: Promise ->
-            engine(promise) {
-                EngineHost.shutdownFromNotification()
-                mapOf("ok" to true)
-            }
-        }
-        // Restart the engine session. Blocks for seconds (the session stops, then starts), so it runs off the serialized thread.
-        AsyncFunction("restartEngine") { promise: Promise ->
-            io(promise) { EngineHost.restartEngine() }
-        }
-        AsyncFunction("resolveMetadata") { source: String, timeoutMs: Double, promise: Promise ->
-            // Can block for the full timeout, so it must not hold up the serialized engine thread.
-            EngineHost.ioScope.launch {
-                val r = EngineHost.resolveMetadata(source, timeoutMs.toLong())
-                promise.resolve(Json.camelize(r))
-            }
-        }
-        // Off the serialized engine thread, so polling and cancelling work while resolveMetadata blocks.
-        AsyncFunction("getResolveActivity") { infoHash: String, promise: Promise ->
-            io(promise) { EngineHost.resolveActivity(infoHash) }
-        }
-        AsyncFunction("cancelResolve") { infoHash: String, promise: Promise ->
-            io(promise) { EngineHost.cancelResolve(infoHash) }
-        }
-        AsyncFunction("addTorrent") { source: String, options: Map<String, Any?>?, promise: Promise ->
-            io(promise) { EngineHost.addTorrent(source, options ?: emptyMap()) }
-        }
-    }
-
-    /** URL downloads, debrid, and the network state. */
-    private fun ModuleDefinitionBuilder.urlDownloadFunctions() {
-        // URL downloads
-        AsyncFunction("probeUrl") { url: String, options: Map<String, Any?>?, timeoutMs: Double, promise: Promise ->
-            io(promise) { EngineHost.probeUrl(url, options ?: emptyMap(), timeoutMs.toLong()) }
-        }
-        AsyncFunction("probeStream") { url: String, options: Map<String, Any?>?, timeoutMs: Double, promise: Promise ->
-            io(promise) { EngineHost.probeStream(url, options ?: emptyMap(), timeoutMs.toLong()) }
-        }
-        // Not through the engine: Kotlin reads the player page. `{ ok: true, url, userAgent }` or NOT_FOUND (no fresh link), NETWORK, INVALID_SOURCE.
-        AsyncFunction("resolveFreshStreamLink") { frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Double, promise: Promise ->
-            resolveFreshStreamLink(promise, frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs.toLong())
-        }
-        AsyncFunction("addDownload") { url: String, options: Map<String, Any?>?, promise: Promise ->
-            io(promise) { EngineHost.addDownload(url, options ?: emptyMap()) }
-        }
-        AsyncFunction("pauseDownload") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.pauseDownload(id) }
-        }
-        AsyncFunction("resumeDownload") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.resumeDownload(id) }
-        }
-        AsyncFunction("resolveExistingDownload") { id: String, action: String, promise: Promise ->
-            engine(promise) { EngineHost.resolveExistingDownload(id, action) }
-        }
-        AsyncFunction("resumeDownloadAnyway") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.resumeDownloadAnyway(id) }
-        }
-        AsyncFunction("retryDownload") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.retryDownload(id) }
-        }
-        AsyncFunction("removeDownload") { id: String, deleteFiles: Boolean, promise: Promise ->
-            io(promise) { EngineHost.removeDownload(id, deleteFiles) }
-        }
-        AsyncFunction("refreshDownloadUrl") { id: String, url: String, options: Map<String, Any?>?, promise: Promise ->
-            io(promise) { EngineHost.refreshDownloadUrl(id, url, options ?: emptyMap()) }
-        }
-        AsyncFunction("setDownloadLimits") { id: String, limits: Map<String, Any?>, promise: Promise ->
-            engine(promise) { EngineHost.setDownloadLimits(id, limits) }
-        }
-        AsyncFunction("allowLanHost") { id: String, promise: Promise ->
-            io(promise) { EngineHost.allowLanHost(id) }
-        }
-        AsyncFunction("openDownload") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.openDownload(id) }
-        }
-        AsyncFunction("shareDownload") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.shareDownload(id) }
-        }
-        debridFunctions { context }
-    }
-
-    /** Torrent list, detail and per-torrent actions. */
-    private fun ModuleDefinitionBuilder.torrentFunctions() {
-        AsyncFunction("getNetworkState") { promise: Promise ->
-            engine(promise) { EngineHost.networkState() }
-        }
-        // Every rule holding transfers now. [] before init. Never rejects.
-        AsyncFunction("getActiveBlocks") { promise: Promise ->
-            val list = try {
-                EngineHost.activeBlocksList()
-            } catch (t: Throwable) {
-                emptyList<Map<String, Any?>>()
-            }
-            promise.resolve(list)
-        }
-        // Kotlin only: whether a download has its own notification. Plain values, never rejects.
-        AsyncFunction("setFollowed") { key: String, on: Boolean, promise: Promise ->
-            try {
-                EngineHost.setFollowed(key, on)
-            } catch (t: Throwable) {
-                android.util.Log.w("MaglevEngine", "setFollowed failed", t)
-            }
-            promise.resolve(null)
-        }
-        AsyncFunction("getFollowed") { promise: Promise ->
-            val keys = try {
-                EngineHost.followedKeys()
-            } catch (t: Throwable) {
-                emptyList<String>()
-            }
-            promise.resolve(keys)
-        }
-        AsyncFunction("listTorrents") { promise: Promise ->
-            engine(promise) { EngineHost.listTorrents() }
-        }
-        AsyncFunction("getDetail") { id: String, promise: Promise ->
-            native(promise) { NativeCore.nativeGetDetail(id) }
-        }
-        AsyncFunction("pause") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() } }
-        }
-        AsyncFunction("resume") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.resumeTorrent(id) }
-        }
-        AsyncFunction("resumeAnyway") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.resumeAnyway(id) }
-        }
-        AsyncFunction("recheck") { id: String, promise: Promise ->
-            io(promise) { EngineHost.call { NativeCore.nativeRecheck(id, true) } }
-        }
-        AsyncFunction("pauseAll") { promise: Promise ->
-            // Counted on this thread: queued on the engine thread it would wait behind a Start all that is still going.
-            EngineHost.pauseAllRequested()
-            engine(promise) { EngineHost.pauseAll() }
-        }
-        // Start all on the Not started group, one call so a Pause all from anywhere stops it between two rows.
-        // A call retried after an engine restart is handed the count of the first tap, so a Pause all made during the
-        // restart still stops it.
-        AsyncFunction("startQueued") { rows: List<Map<String, Any?>>, firstTapPauses: Double?, promise: Promise ->
-            val pausesBefore = firstTapPauses?.toLong() ?: EngineHost.pauseAllsSoFar()
-            engine(promise) { EngineHost.startQueued(rows, pausesBefore) }
-        }
-        // Not queued behind a running Start all: a removal made while it walks its rows must reach its next row.
-        AsyncFunction("setLeaving") { keys: List<String>, on: Boolean, promise: Promise ->
-            EngineHost.setLeaving(keys, on)
-            promise.resolve(null)
-        }
-        AsyncFunction("resumeAll") { promise: Promise ->
-            engine(promise) { EngineHost.resumeAll() }
-        }
-        AsyncFunction("delete") { id: String, deleteFiles: Boolean, promise: Promise ->
-            io(promise) { EngineHost.deleteTorrent(id, deleteFiles) }
-        }
-        AsyncFunction("setIncludedFiles") { id: String, indices: List<Int>, promise: Promise ->
-            native(promise) { NativeCore.nativeSetIncludedFiles(id, Json.toJson(indices)) }
-        }
-        AsyncFunction("setFilePriorities") { id: String, priorities: List<Map<String, Any?>>, promise: Promise ->
-            io(promise) { EngineHost.setFilePriorities(id, priorities) }
-        }
-        AsyncFunction("removeFiles") { id: String, indices: List<Int>, promise: Promise ->
-            io(promise) { EngineHost.removeFiles(id, indices) }
-        }
-        AsyncFunction("reannounce") { id: String, promise: Promise ->
-            io(promise) { EngineHost.reannounce(id) }
-        }
-        // A tracker change restarts the torrent's peer sources, so keep it off the serialized thread.
-        AsyncFunction("addTrackers") { id: String, urls: List<String>, promise: Promise ->
-            io(promise) { EngineHost.addTrackers(id, urls) }
-        }
-        AsyncFunction("removeTracker") { id: String, url: String, promise: Promise ->
-            io(promise) { EngineHost.removeTracker(id, url) }
-        }
-        AsyncFunction("exportTorrent") { id: String, promise: Promise ->
-            io(promise) { EngineHost.exportTorrent(id) }
-        }
-        AsyncFunction("shareExportedTorrent") { path: String, promise: Promise ->
-            io(promise) { EngineHost.shareExportedTorrent(path) }
-        }
-    }
-
-    /** Limits, config, debug log, streaming, file health and sorting. */
-    private fun ModuleDefinitionBuilder.torrentToolFunctions() {
-        // Stats year ticket: draws the view with this React tag to a PNG and opens the share sheet. The view is drawn on the
-        // main thread; writing the file and sharing run off it.
-        AsyncFunction("shareViewPng") { viewTag: Int, widthPx: Int, fileName: String, promise: Promise ->
-            val ctx = context
-            if (ctx == null) {
-                promise.resolve(Json.camelize(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")))
-                return@AsyncFunction
-            }
-            appContext.mainQueue.launch {
-                val result = try {
-                    val view = appContext.findView<android.view.View>(viewTag)
-                    val file = if (view == null) null else com.maglev.engine.storage.ViewPng.write(ctx, view, widthPx, fileName)
-                    if (file == null) {
-                        Json.failure("NOT_FOUND", "The ticket couldn't be drawn.")
-                    } else {
-                        val err = com.maglev.engine.storage.FileActions.shareLocalFile(ctx, file, "image/png")
-                        if (err == null) linkedMapOf<String, Any?>("ok" to true) else Json.failure("UNSUPPORTED", err)
-                    }
-                } catch (t: Throwable) {
-                    Json.failure("INTERNAL", t.message ?: "The ticket couldn't be drawn.")
-                }
-                promise.resolve(Json.camelize(result))
-            }
-        }
-        AsyncFunction("setGlobalLimits") { down: Double, up: Double, promise: Promise ->
-            engine(promise) { EngineHost.setGlobalLimits(down.toLong(), up.toLong()) }
-        }
-        AsyncFunction("applyConfig") { config: Map<String, Any?>, promise: Promise ->
-            native(promise) { NativeCore.nativeApplyConfig(Json.toJson(Json.snakeify(config))) }
-        }
-        AsyncFunction("getEffectiveConfig") { promise: Promise ->
-            native(promise) { NativeCore.nativeGetEffectiveConfig() }
-        }
-        // Debug log. Runs logcat and writes a file, so off the serialized engine thread.
-        AsyncFunction("exportDebugLog") { promise: Promise ->
-            io(promise) { EngineHost.exportDebugLog() }
-        }
-        AsyncFunction("readZipEntryText") { uri: String, nameContains: String, maxBytes: Double, promise: Promise ->
-            io(promise) {
-                val c = context ?: return@io Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-                ZipEntryText.read(c, uri, nameContains, maxBytes.toLong())
-            }
-        }
-        AsyncFunction("shareDebugLog") { uri: String, promise: Promise ->
-            io(promise) { EngineHost.shareDebugLog(uri) }
-        }
-        AsyncFunction("getPlaybackSupport") { promise: Promise ->
-            EngineHost.scope.launch { promise.resolve(CodecProbe.get(context)) }
-        }
-        AsyncFunction("getPieceBitfield") { id: String, promise: Promise ->
-            EngineHost.scope.launch { promise.resolve(EngineHost.pieceBitfield(id)) }
-        }
-        AsyncFunction("streamUrl") { id: String, fileIndex: Int, promise: Promise ->
-            native(promise) { NativeCore.nativeStreamUrl(id, fileIndex) }
-        }
-        AsyncFunction("setTorrentLimits") { id: String, limits: Map<String, Any?>, promise: Promise ->
-            engine(promise) { EngineHost.setTorrentLimits(id, limits) }
-        }
-        AsyncFunction("setTorrentStopWhenDone") { id: String, value: Boolean?, promise: Promise ->
-            engine(promise) { EngineHost.setTorrentStopWhenDone(id, value) }
-        }
-        AsyncFunction("moveStorage") { id: String, target: Map<String, Any?>, promise: Promise ->
-            // Probes the disk and may read free space, so keep it off the serialized engine thread.
-            io(promise) { EngineHost.moveStorage(id, target) }
-        }
-        // Fixing missing files can mean a recheck, so these stay off the serialized thread.
-        AsyncFunction("setHealth") { id: String, tag: String, promise: Promise ->
-            io(promise) { EngineHost.setHealth(id, tag) }
-        }
-        AsyncFunction("scanFileHealth") { promise: Promise ->
-            io(promise) { EngineHost.scanFileHealth() }
-        }
-        AsyncFunction("fileHealth") { id: String, promise: Promise ->
-            io(promise) { EngineHost.fileHealth(id) }
-        }
-        AsyncFunction("resolveFiles") { id: String, action: String, indices: List<Int>, dir: String, promise: Promise ->
-            io(promise) { EngineHost.resolveFiles(id, action, indices, dir) }
-        }
-        // Continue for another app's files: treeUri is the folder the picker just gave, or null to use one allowed before.
-        AsyncFunction("takeOverFiles") { id: String, treeUri: String?, promise: Promise ->
-            io(promise) { EngineHost.takeOverFiles(id, treeUri) }
-        }
-        AsyncFunction("takeOverDownload") { id: String, folder: String, treeUri: String?, promise: Promise ->
-            io(promise) { EngineHost.takeOverDownload(id, folder, treeUri) }
-        }
-        AsyncFunction("cancelTakeOver") { id: String, promise: Promise ->
-            io(promise) { EngineHost.cancelTakeOver(id) }
-        }
-        AsyncFunction("openStream") { url: String, mime: String, title: String, promise: Promise ->
-            io(promise) { EngineHost.openStream(url, mime, title) }
-        }
-        AsyncFunction("version") { promise: Promise ->
-            native(promise) { NativeCore.nativeVersion() }
-        }
-        AsyncFunction("sortPreview") { request: Map<String, Any?>, promise: Promise ->
-            native(promise) { NativeCore.nativeSortPreview(Json.toJson(Json.snakeify(request))) }
-        }
-    }
-
-    /** Scheduler and feeds. */
-    private fun ModuleDefinitionBuilder.scheduleFunctions() {
-        AsyncFunction("setSchedule") { cfg: Map<String, Any?>, promise: Promise ->
-            engine(promise) { EngineHost.setSchedule(cfg) }
-        }
-        AsyncFunction("getScheduleStatus") { promise: Promise ->
-            io(promise) {
-                val c = context
-                if (c == null) Json.failure("ENGINE_UNAVAILABLE", "Module is not attached") else ScheduleManager.status(c)
-            }
-        }
-        AsyncFunction("setFeedAutomation") { cfg: Map<String, Any?>, promise: Promise ->
-            io(promise) { EngineHost.setFeedAutomation(cfg) }
-        }
-        AsyncFunction("getFeedAutomationStatus") { promise: Promise ->
-            io(promise) { EngineHost.feedStatus() }
-        }
-        AsyncFunction("runFeedCheckNow") { promise: Promise ->
-            io(promise) { EngineHost.runFeedCheckNow() }
-        }
-    }
-
-    /** Storage: folder pickers and opening files. */
-    private fun ModuleDefinitionBuilder.storageFunctions() {
-        AsyncFunction("pickDownloadFolder") { promise: Promise ->
-            startFolderPicker(promise, saveAsDefault = true)
-        }
-        // Use default folder: the picked folder lives here too, and every save path reads it from here, so clearing only
-        // the app's setting would leave new downloads going to the old folder.
-        AsyncFunction("useDefaultDownloadFolder") { promise: Promise ->
-            val c = context
-            if (c == null) promise.resolve(mapOf("ok" to true))
-            else EngineHost.scope.launch {
-                StorageManager.clearCustomFolder(c)
-                com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
-                promise.resolve(mapOf("ok" to true))
-                EngineHost.emitStorageStatus(probeTypes = true)
-            }
-            Unit
-        }
-        // initialPath: the folder the picker opens at (the torrent's own folder), or null for Android's default.
-        AsyncFunction("pickFolder") { initialPath: String?, promise: Promise ->
-            startFolderPicker(promise, saveAsDefault = false, initialPath = initialPath)
-        }
-        AsyncFunction("getStorageStatus") { promise: Promise ->
-            engine(promise) { EngineHost.storageStatus() }
-        }
-        AsyncFunction("folderWritable") { path: String, promise: Promise ->
-            io(promise) { EngineHost.folderWritable(path) }
-        }
-        AsyncFunction("getFreeSpace") { folder: String?, promise: Promise ->
-            io(promise) { EngineHost.freeSpace(folder) }
-        }
-        AsyncFunction("openFile") { id: String, fileIndex: Int, promise: Promise ->
-            engine(promise) { EngineHost.openFile(id, fileIndex) }
-        }
-        AsyncFunction("shareFile") { id: String, fileIndex: Int, promise: Promise ->
-            engine(promise) { EngineHost.shareFile(id, fileIndex) }
-        }
-        AsyncFunction("openFolder") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.openFolder(id) }
-        }
-        AsyncFunction("openOldFolder") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.openOldFolder(id) }
-        }
-        AsyncFunction("openDefaultFolder") { promise: Promise ->
-            engine(promise) { EngineHost.openDefaultFolder() }
-        }
-        AsyncFunction("openDownloadFolder") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.openDownloadFolder(id) }
-        }
-
-        OnActivityResult { _, payload ->
-            if (payload.requestCode == REQ_PICK_FOLDER) handlePickResult(payload.resultCode, payload.data)
-        }
-    }
-
-    /** Permissions, the app icon and system settings screens. */
-    private fun ModuleDefinitionBuilder.permissionFunctions() {
-        AsyncFunction("getPermissionStatus") { promise: Promise ->
-            val c = context
-            promise.resolve(
-                if (c == null) Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-                else PermissionHelper.status(c).also { legacyAccessMayHaveChanged(c, it) },
-            )
-        }
-        AsyncFunction("requestNotifications") { promise: Promise ->
-            requestRuntimePermission(promise, Manifest.permission.POST_NOTIFICATIONS, Build.VERSION_CODES.TIRAMISU, true)
-        }
-        AsyncFunction("getAppIcon") { promise: Promise ->
-            val c = context
-            promise.resolve(
-                if (c == null) Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-                else mapOf("ok" to true, "id" to AppIconManager.current(c)),
-            )
-        }
-        AsyncFunction("setAppIcon") { id: String, promise: Promise ->
-            val err = AppIconManager.request(id)
-            promise.resolve(
-                if (err == null) mapOf("ok" to true, "id" to id, "appliesWhenLeaving" to true)
-                else Json.failure("INVALID_ARGUMENT", err),
-            )
-        }
-        AsyncFunction("openBatterySettings") { promise: Promise ->
-            val c = context
-            val err = if (c == null) "Module is not attached" else PermissionHelper.openBatterySettings(c)
-            promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
-        }
-        AsyncFunction("openLiveUpdateSettings") { promise: Promise ->
-            val c = context
-            val err = if (c == null) "Module is not attached" else PermissionHelper.openLiveUpdateSettings(c)
-            promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
-        }
-        // From Transfers: while it is on screen, notifications don't repeat what it shows (service/NoticeGate.kt).
-        AsyncFunction("setTransfersOnScreen") { onScreen: Boolean, promise: Promise ->
-            context?.let { com.maglev.engine.service.NoticeGate.setTransfersOnScreen(it, onScreen) }
-            promise.resolve(mapOf("ok" to true))
-        }
-
-        // Once, for someone who had blocked the old Problems channel: Transfers says where those notices went.
-        AsyncFunction("takeNeedsYouNote") { promise: Promise ->
-            val c = context
-            promise.resolve(
-                c != null && runCatching {
-                    Notifications.ensureChannels(c)
-                    com.maglev.engine.service.NoticeGate.takeMovedNote(c)
-                }.getOrDefault(false),
-            )
-        }
-
-        // For the app's reduce-motion flag: React Native reads only the transition scale, and some ways of turning
-        // animations off set only this one.
-        AsyncFunction("animationsOff") { promise: Promise ->
-            val c = context
-            val off = c != null && runCatching {
-                android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-            }.getOrDefault(false)
-            promise.resolve(off)
-        }
-
-        AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
-            val c = context
-            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
-                // "problems" names what the screen asks about; those notices now live on Needs you. With Maglev's
-                // notifications off as a whole, a channel page can't turn them on, so the app's own page opens.
-                if (!androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled()) Notifications.openAppSettings(c)
-                else Notifications.openChannelSettings(c, Notifications.CH_NEEDS_YOU)
-            } else {
-                Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
-            }
-            promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
-        }
-        AsyncFunction("requestLegacyStorage") { promise: Promise ->
-            // Only API 29 and below use the runtime permission. Newer versions answer "n/a" in the status.
-            requestRuntimePermission(promise, Manifest.permission.WRITE_EXTERNAL_STORAGE, 0, false, maxSdk = Build.VERSION_CODES.Q)
-        }
-    }
-
-    /** Site checks: trusted shares and the WebView cookie jar. */
-    private fun ModuleDefinitionBuilder.siteCheckFunctions() {
-        // True once if the quick share card just handed the app exactly this link (see TrustedShare), so the add screen
-        // can read a shared link without a tap while an outside maglev:// link still waits.
-        AsyncFunction("consumeTrustedShare") { url: String, promise: Promise ->
-            promise.resolve(TrustedShare.consume(url))
-        }
-
-        // Cookies the shared WebView jar holds for a URL ("a=1; b=2"), or "" when none.
-        // CookieManager.getCookie includes HttpOnly cookies such as cf_clearance.
-        AsyncFunction("getCookies") { url: String, promise: Promise ->
-            promise.resolve(WebViewSupport.cookies(url))
-        }
-
-        // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
-        // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
-        Function("webViewAvailable") { WebViewSupport.available(context) }
-
-        // Asks the WebView again on the main thread, even after a kept load failure, so turning the WebView's app back
-        // on and returning to Maglev brings the browser back without closing the app. Resolves the fresh answer.
-        AsyncFunction("recheckWebView") { promise: Promise ->
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                val ok = try {
-                    val was = WebViewSupport.loadedNow()
-                    WebViewSupport.recheck().also { now ->
-                        // The start skipped the private-profile sweep while the WebView didn't load. No browser view could
-                        // exist until now, so the profiles of earlier sessions can go before the first one is made.
-                        if (now && !was) PrivateProfiles.sweep()
-                    }
-                } catch (_: Throwable) {
-                    false
-                }
-                promise.resolve(ok)
-            }
-        }
-
-        // "none", "ready" or "busy": whether only a new process can bring the browser back, and whether one can start now.
-        Function("webViewRestartState") { context?.let { WebViewSupport.restartState(it) } ?: "none" }
-
-        // Ends this process and opens Maglev again, only while nothing runs (WebViewSupport.restartApp). Resolves
-        // {ok: false, code: "BUSY"} when downloads run, {ok: false, code: "FAILED"} when the restart couldn't start.
-        AsyncFunction("restartMaglev") { promise: Promise ->
-            val c = context
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                if (c != null && WebViewSupport.restartState(c) == "busy") {
-                    promise.resolve(mapOf("ok" to false, "code" to "BUSY"))
-                } else {
-                    val started = c != null && try {
-                        WebViewSupport.restartApp(c, appContext.currentActivity)
-                    } catch (t: Throwable) {
-                        android.util.Log.w("MaglevWebView", "restart failed: ${t.javaClass.simpleName}")
-                        false
-                    }
-                    if (!started) promise.resolve(mapOf("ok" to false, "code" to "FAILED"))
-                }
-            }
-        }
-
-        // Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps.
-        AsyncFunction("openWebViewSettings") { promise: Promise ->
-            val c = context
-            promise.resolve(c != null && WebViewSupport.openSettings(c))
-        }
-
-        // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
-        // URL, the link is not http(s), or a private session may have used the jar.
-        AsyncFunction("getLinkHeaders") { url: String, promise: Promise ->
-            promise.resolve(runCatching { com.maglev.engine.share.LinkSignIn.headersFor(context, url) }.getOrNull() ?: emptyMap<String, Any?>())
-        }
-
-        // Expires every cookie the jar returns for each URL (hosts the user passed a check on, or a private session
-        // visited). Returns how many names were expired.
-        // CookieManager.setCookie(url, value): "Any existing cookie with the same host, path and name will be replaced";
-        // an already-expired value (Max-Age=0) is how the Chromium jar deletes. getCookie(url) only returns cookies that
-        // match that URL (host-only cookies of www.site.com are NOT returned for https://site.com/), so callers pass
-        // each host they care about. Per name this expires the host-only form and the Domain=.host form, each at "/" and
-        // at every directory of the URL's own path, with Secure set so __Secure-/__Host- cookies are accepted.
-        // https://developer.android.com/reference/android/webkit/CookieManager#setCookie(java.lang.String,%20java.lang.String)
-        AsyncFunction("clearCookies") { urls: List<String>, promise: Promise ->
-            var removed = 0
-            // First through SignInCookies.expire, which also drops the "signed in here" record of each site it touches (the
-            // jar those records vouched for is being cleared). It holds no lock while it touches CookieManager.
-            runCatching {
-                val c = context
-                val hosts = urls.mapNotNull { SignInSites.hostOf(it) }.distinct()
-                if (c != null && hosts.isNotEmpty()) removed += SignInCookies.expire(c, hosts)
-            }
-            // Then the page-path pass below, which also reaches cookies on the directories of each link's own path.
-            runCatching {
-                val cm = WebViewSupport.cookieManager() ?: return@runCatching
-                for (url in urls) {
-                    val parsed = Uri.parse(url)
-                    val host = parsed.host ?: continue
-                    val names = cm.getCookie(url)?.split(";")?.map { it.substringBefore("=").trim() }?.filter { it.isNotEmpty() }?.distinct() ?: continue
-                    val paths = linkedSetOf("/")
-                    var dir = ""
-                    for (seg in (parsed.path ?: "").split("/").filter { it.isNotEmpty() }.dropLast(1)) {
-                        dir += "/$seg"
-                        paths.add(dir)
-                    }
-                    for (name in names) {
-                        for (path in paths) {
-                            cm.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure")
-                            cm.setCookie(url, "$name=; Domain=.$host; Max-Age=0; Path=$path; Secure")
-                        }
-                        removed++
-                    }
-                }
-                cm.flush()
-            }
-            promise.resolve(removed)
-        }
-    }
-
-    /** Subtitles. */
-    private fun ModuleDefinitionBuilder.subtitleFunctions() {
-        // OpenSubtitles 64-bit hash of a finished video. Errors: FILE_TOO_SMALL, NOT_FOUND, IO.
-        AsyncFunction("subtitleHash") { pathOrUri: String, promise: Promise ->
-            subtitles(promise) {
-                val (hash, bytes) = SubtitleFiles.hash(requireContext(), pathOrUri)
-                linkedMapOf("hash" to hash, "bytes" to bytes.toDouble())
-            }
-        }
-
-        // Writes a subtitle next to the video. Errors: NAME_TAKEN, VERIFY_FAILED, CANT_WRITE, NO_SPACE.
-        AsyncFunction("saveSubtitle") { videoPathOrUri: String, fileName: String, base64: String, replace: Boolean, promise: Promise ->
-            subtitles(promise) {
-                val data = decodeBase64(base64)
-                val path = SubtitleFiles.save(requireContext(), videoPathOrUri, fileName, data, replace)
-                linkedMapOf("path" to path)
-            }
-        }
-
-        // Subtitle members of a zip, in memory. Error: ARCHIVE_UNSAFE.
-        AsyncFunction("unzipSubtitles") { base64: String, promise: Promise ->
-            subtitles(promise) {
-                val zip = try {
-                    android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
-                } catch (e: IllegalArgumentException) {
-                    throw SubtitleException("ARCHIVE_UNSAFE", "This is not a readable zip")
-                }
-                SubtitleZip.unzip(zip).map {
-                    linkedMapOf("name" to it.name, "base64" to android.util.Base64.encodeToString(it.bytes, android.util.Base64.NO_WRAP))
-                }
-            }
-        }
-    }
-
-    /** Browser: data, history wipe, tab states and the browser view. */
-    private fun ModuleDefinitionBuilder.browserFunctions() {
-        // Checks a signed list file against the key embedded in the app. Never throws.
-        AsyncFunction("verifyListSignature") { body: String, sigB64: String, promise: Promise ->
-            promise.resolve(com.maglev.engine.lists.ListSignature.verify(body, sigB64))
-        }
-        // Cookies and web storage (`cookies`), cache and form data (`cache`). History is cleared by the JS store.
-        // Works without the view mounted.
-        AsyncFunction("clearBrowserData") { options: Map<String, Any?>, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                BrowserData.clear(c, null, options["cookies"] == true, options["cache"] == true) { promise.resolve(mapOf("ok" to true)) }
-            }
-        }
-
-        // The "Clear history when I close Maglev" flag. JS sends it at start and on every change.
-        AsyncFunction("setHistoryWipeOnClose") { enabled: Boolean, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                HistoryWipe.setArmed(c, enabled)
-                promise.resolve(mapOf("ok" to true))
-            }
-        }
-
-        // How many times the history was emptied because Maglev closed. JS compares it with the last count it saw.
-        AsyncFunction("getHistoryWipeCount") { promise: Promise ->
-            val c = context
-            promise.resolve(if (c == null) 0 else HistoryWipe.wipeCount(c))
-        }
-
-        // Keep only the saved page states of these tabs (every tab that still exists). JS calls it on each tab change.
-        AsyncFunction("retainTabStates") { ids: List<String>, promise: Promise ->
-            TabStates.retain(ids)
-            promise.resolve(null)
-        }
-
-        // Forget every saved page state (history cleared).
-        AsyncFunction("clearTabStates") { promise: Promise ->
-            TabStates.clear()
-            promise.resolve(null)
-        }
-
-        View(MaglevBrowserView::class) {
-            Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
-                "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
-                "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
-
-            Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
-            Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }
-            Prop("referrer") { view: MaglevBrowserView, value: String? -> view.setReferrer(value) }
-            Prop("tabId") { view: MaglevBrowserView, id: String -> view.setTabId(id) }
-            Prop("adBlock") { view: MaglevBrowserView, enabled: Boolean -> view.setAdBlock(enabled) }
-            Prop("allowAdsHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setAllowAdsHosts(hosts) }
-            Prop("desktopMode") { view: MaglevBrowserView, enabled: Boolean -> view.setDesktopMode(enabled) }
-            Prop("active") { view: MaglevBrowserView, value: Boolean -> view.setActive(value) }
-            Prop("popupPolicy") { view: MaglevBrowserView, value: String -> view.setPopupPolicy(value) }
-            Prop("popupAllowHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setPopupAllowHosts(hosts) }
-            Prop("popupBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setPopupBlockHosts(hosts) }
-            Prop("redirectBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setRedirectBlockHosts(hosts) }
-            Prop("redirectAllowPairs") { view: MaglevBrowserView, pairs: List<List<String>> -> view.setRedirectAllowPairs(pairs) }
-            Prop("textZoom") { view: MaglevBrowserView, value: Int -> view.setTextZoom(value) }
-            Prop("privateMode") { view: MaglevBrowserView, value: Boolean -> view.setPrivateMode(value) }
-            Prop("pullToRefresh") { view: MaglevBrowserView, value: Boolean -> view.setPullToRefresh(value) }
-            Prop("blockThirdPartyCookies") { view: MaglevBrowserView, value: Boolean -> view.setBlockThirdPartyCookies(value) }
-            Prop("httpsFirst") { view: MaglevBrowserView, value: Boolean -> view.setHttpsFirst(value) }
-            Prop("globalPrivacyControl") { view: MaglevBrowserView, value: Boolean -> view.setGlobalPrivacyControl(value) }
-            Prop("refreshColor") { view: MaglevBrowserView, value: String -> view.setRefreshColor(value) }
-            Prop("refreshBackground") { view: MaglevBrowserView, value: String -> view.setRefreshBackground(value) }
-            Prop("appDark") { view: MaglevBrowserView, value: Boolean -> view.setAppDark(value) }
-            Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }
-            Prop("mediaHitScript") { view: MaglevBrowserView, value: String -> view.setMediaHitScript(value) }
-
-            AsyncFunction("goBack") { view: MaglevBrowserView -> view.goBack() }
-            AsyncFunction("goForward") { view: MaglevBrowserView -> view.goForward() }
-            AsyncFunction("reload") { view: MaglevBrowserView -> view.reload() }
-            AsyncFunction("stop") { view: MaglevBrowserView -> view.stop() }
-            AsyncFunction("loadUrl") { view: MaglevBrowserView, url: String -> view.loadTyped(url) }
-            AsyncFunction("setVisitExempt") { view: MaglevBrowserView, on: Boolean -> view.setVisitExempt(on) }
-            AsyncFunction("openAnyway") { view: MaglevBrowserView, url: String -> view.openAnyway(url) }
-            AsyncFunction("forgetPage") { view: MaglevBrowserView -> view.forgetPage() }
-            AsyncFunction("scan") { view: MaglevBrowserView -> view.scan() }
-            AsyncFunction("resetFound") { view: MaglevBrowserView, promise: Promise -> view.resetFound(promise) }
-            AsyncFunction("clearData") { view: MaglevBrowserView, options: Map<String, Any?> ->
-                view.clearData(options["cookies"] == true, options["cache"] == true)
-            }
-            AsyncFunction("followRedirect") { view: MaglevBrowserView, url: String, promise: Promise -> view.followRedirect(url, promise) }
-            AsyncFunction("openApp") { view: MaglevBrowserView, url: String, promise: Promise -> view.openApp(url, promise) }
-            AsyncFunction("clearHistoryList") { view: MaglevBrowserView -> view.clearHistoryList() }
-            AsyncFunction("clearSiteStorage") { view: MaglevBrowserView -> view.clearSiteStorage() }
-            AsyncFunction("findInPage") { view: MaglevBrowserView, query: String, promise: Promise -> view.findInPage(query, promise) }
-            AsyncFunction("findNext") { view: MaglevBrowserView, forward: Boolean, promise: Promise -> view.findNext(forward, promise) }
-            AsyncFunction("clearFind") { view: MaglevBrowserView, promise: Promise -> view.clearFind(promise) }
-
-            OnViewDidUpdateProps { view: MaglevBrowserView -> view.applyProps() }
-            OnViewDestroys { view: MaglevBrowserView -> view.destroyBrowser() }
-        }
-    }
-
-    /** Governance. */
-    private fun ModuleDefinitionBuilder.governanceFunctions() {
-        AsyncFunction("setGovernance") { rules: Map<String, Any?>, promise: Promise ->
-            engine(promise) {
-                // Read headless by RestartEntry after a reboot or update, so it lives in SharedPreferences.
-                context?.let { RestartPrefs.setResumeAfterRestart(it, rules["resumeAfterRestart"] != false) }
-                // Quick share reads these headless, in its own activity.
-                context?.let { com.maglev.engine.share.QuickSharePrefs.save(it, rules) }
-                // Hide from gallery and automatic retry are read in Kotlin only (never sent to Rust).
-                context?.let { c ->
-                    com.maglev.engine.storage.GalleryHide.save(c, rules)
-                    AutoRetry.save(c, rules)
-                    // Downloads in notifications and the big-download switch: read by every poll, so redraw now.
-                    com.maglev.engine.service.NoticePrefs.save(c, rules)
-                    EngineHost.pollNow()
-                    EngineHost.ioScope.launch { com.maglev.engine.storage.GalleryHide.apply(c) }
-                }
-                EngineHost.setGovernance(
-                    Governance(
-                        wifiOnly = rules["wifiOnly"] == true,
-                        chargingOnly = rules["chargingOnly"] == true,
-                        batteryCutoffPct = (rules["batteryCutoffPct"] as? Number)?.toInt() ?: 0,
-                        autoExitOnComplete = rules["autoExitOnComplete"] == true,
-                        vpnOnly = rules["vpnOnly"] == true,
-                        seedOnMobileData = rules["seedOnMobileData"] == true,
-                        boost = com.maglev.engine.network.BoostPrefs.fromRules(rules["boost"]),
-                    ),
-                )
-            }
-        }
-    }
-
-    /** Boost: the state for Settings and Transfers, Stop boost, and Reset count. */
-    private fun ModuleDefinitionBuilder.boostFunctions() {
-        AsyncFunction("getBoostStatus") { promise: Promise ->
-            EngineHost.scope.launch {
-                promise.resolve(
-                    try {
-                        EngineHost.boostStatus()
-                    } catch (t: Throwable) {
-                        linkedMapOf<String, Any?>(
-                            "state" to "idle", "downloading" to false, "mobileBps" to 0.0, "usedBytes" to 0.0,
-                            "limitBytes" to 0.0, "period" to "day", "mobileConnections" to 0.0,
-                        )
-                    },
-                )
-            }
-        }
-
-        AsyncFunction("boostStop") { promise: Promise -> engine(promise) { EngineHost.boostStop() } }
-
-        AsyncFunction("resetBoostCount") { promise: Promise -> engine(promise) { EngineHost.resetBoostCount() } }
-    }
-
-    /**
-     * Sign-in for video sites (specs/video-sites-cookies, "Bridge → New"). Every function resolves `{ ok: true, … }` or
-     * `{ ok: false, code, message, details? }`, runs off the main thread, and never returns a cookie name or value.
-     */
-    private fun ModuleDefinitionBuilder.signInFunctions() {
-        // The site an input (a site or a link) means, or SIGN_IN_BAD_SITE.
-        fun site(input: String?): String = SignInSites.siteOf(input)
-            ?: throw SignInException(SignInCodes.BAD_SITE)
-
-        AsyncFunction("signInStatus") { siteOrUrl: String, promise: Promise ->
-            signInWork(promise) { c -> SignInSources.snapshot(c, site(siteOrUrl)).toMap() }
-        }
-
-        AsyncFunction("signInSites") { promise: Promise ->
-            signInWork(promise) { c ->
-                val sites = SignInStore.listSites(c).map {
-                    linkedMapOf<String, Any?>("site" to it.site, "status" to SignInSources.status(c, it.site), "addedAt" to it.addedAt.toDouble())
-                }
-                val file = SignInStore.fileInfo(c)?.let {
-                    linkedMapOf<String, Any?>(
-                        "importedAt" to it.importedAt.toDouble(), "sites" to it.sites, "cookies" to it.cookies, "unreadable" to it.unreadable,
-                    )
-                }
-                mapOf("sites" to sites, "file" to file)
-            }
-        }
-
-        AsyncFunction("signInAddSite") { siteOrUrl: String, promise: Promise ->
-            signInWork(promise) { c ->
-                val s = site(siteOrUrl)
-                SignInStore.addSite(c, s)
-                mapOf("site" to s)
-            }
-        }
-
-        AsyncFunction("signInDeclineSite") { siteOrUrl: String, promise: Promise ->
-            signInWork(promise) { c ->
-                SignInStore.declineSite(c, site(siteOrUrl))
-                emptyMap()
-            }
-        }
-
-        // The sign-in tab's first page has loaded: notes (in memory) which cookies the jar holds for the site.
-        AsyncFunction("signInBeginTab") { siteOrUrl: String, promise: Promise ->
-            signInWork(promise) { _ -> mapOf("tabToken" to SignInTickets.beginTab(site(siteOrUrl))) }
-        }
-
-        // "Signed in? Back to the video": records "signed in here" only when a new cookie appeared during the tab.
-        AsyncFunction("signInRecordTab") { siteOrUrl: String, tabToken: String?, promise: Promise ->
-            signInWork(promise) { c -> mapOf("recorded" to SignInTickets.recordTab(c, site(siteOrUrl), tabToken)) }
-        }
-
-        // Download options, opened by the Quick card's Sign in: the site its one-shot ticket was issued for, or null.
-        AsyncFunction("signInTakeTicket") { ticket: String?, promise: Promise ->
-            signInWork(promise) { _ -> mapOf("site" to SignInTickets.take(ticket)) }
-        }
-
-        // Stop using the site (and, with signOut, sign Maglev's browser out of it and its auth domains). Order: the list and
-        // the grants under SignInFiles.lock, then the cookies with no lock held.
-        AsyncFunction("signInRemoveSite") { siteOrUrl: String, signOut: Boolean?, promise: Promise ->
-            signInWork(promise) { c ->
-                val s = SignInSites.siteOf(siteOrUrl) ?: siteOrUrl.trim().lowercase()
-                SignInStore.removeSite(c, s)
-                val signedOut = if (signOut == true) SignInCookies.expire(c, listOf(s) + SignInSites.authDomains(s)) else 0
-                mapOf("signedOut" to signedOut)
-            }
-        }
-
-        AsyncFunction("signInImportCookies") { contentUri: String, promise: Promise ->
-            signInWork(promise) { c ->
-                val r = SignInStore.importFromUri(c, contentUri)
-                mapOf("sites" to r.sites, "cookies" to r.cookies, "skipped" to r.skipped)
-            }
-        }
-
-        AsyncFunction("signInRemoveCookies") { promise: Promise ->
-            signInWork(promise) { c ->
-                SignInStore.removeFile(c)
-                emptyMap()
-            }
-        }
-
-        // True when private views get their own profile: the TS per-host wipe is skipped then (private cookies never reach the Default jar).
-        AsyncFunction("browserPrivateIsolation") { promise: Promise ->
-            signInWork(promise) { _ -> mapOf("profiles" to PrivateProfiles.supported()) }
-        }
-    }
-
-    private fun ModuleDefinitionBuilder.videoSitesFunctions() {
-
-        // The page's video files as trimmed yt-dlp JSON text: `{ ok: true, json }`. Errors: SITE_NOT_SUPPORTED,
-        // SITE_NEEDS_LOGIN, SITE_FAILED, VIDEO_SITES_UNAVAILABLE. Starts the library on the first call, off the main thread.
-        // The read runs under its own process id; [readId] lets the caller kill it with videoSitesCancel. The hold is
-        // registered here, on the caller's thread, so a cancel that arrives before the read starts still stops it.
-        // [fresh] skips the 10-minute read cache (a refresh of expired links, or Try again).
-        // [signIn] is "auto" (default), "on" or "off"; see specs/video-sites-cookies. The answer also carries `signIn`
-        // (`{used, site, source, stale}`), and a sign-in error carries `details.site` (and `details.source`).
-        AsyncFunction("videoSitesResolve") { url: String, readId: String?, fresh: Boolean?, signIn: String?, promise: Promise ->
-            val holder = readId ?: VideoSites.newHolder()
-            VideoSites.reserve(holder)
-            videoSitesLookup(promise) { VideoSites.read(it, url, holder, fresh == true, null, signIn) }
-        }
-
-        // Download options' read (`YouTapMoreOptions`, `OptionsReadsAgain`, `YouRetryOptions`). [takeOver] is the holder the
-        // Quick card handed its running read to: the hold moves to [readId] in one step, so the read never has no holder.
-        // The answer carries [readAt], when it was read, so the screen knows when it goes stale (10 minutes).
-        AsyncFunction("videoSitesOptions") { url: String, readId: String, takeOver: String?, fresh: Boolean?, since: Double?, signIn: String?, promise: Promise ->
-            VideoSites.reserve(readId)
-            // The 3-minute limit counts from [since], when the Quick card began the read, so a hand-over doesn't restart it.
-            VideoSites.limitRead(readId, since?.toLong())
-            // The hand-over, the claim and the cache read are one step under one lock inside resolve.
-            videoSitesLookup(promise, readAtOf = url) { VideoSites.read(it, url, readId, fresh == true, takeOver, signIn) }
-        }
-
-        // The site's subtitles for a download just added, saved next to the video when it finishes. Returns at once;
-        // a failure shows on the finished notice and never touches the video.
-        AsyncFunction("videoSitesSubtitles") { url: String, languages: List<String>, downloadId: String, signIn: String? ->
-            val c = context
-            if (c != null) com.maglev.engine.videosites.SubtitleStaging.start(c, url, languages, downloadId, signIn)
-            mapOf("ok" to true)
-        }
-
-        // A YouTube video's title and channel from its oEmbed page, in about a second, while the read still runs:
-        // `{title, channel, thumbnail}` or null. Never qualities, never throws.
-        AsyncFunction("videoSitesPeek") { url: String, promise: Promise ->
-            EngineHost.ioScope.launch {
-                val p = try { com.maglev.engine.videosites.YouTubePeek.peek(url) } catch (t: Throwable) { null }
-                promise.resolve(p?.let { mapOf("title" to it.title, "channel" to it.channel, "thumbnail" to it.thumbnail) })
-            }
-        }
-
-        AsyncFunction("videoSitesCancel") { readId: String ->
-            mapOf("ok" to true, "killed" to VideoSites.cancel(readId))
-        }
-
-        // A playlist's entries, 100 at a time from [start] (1-based).
-        AsyncFunction("videoSitesResolvePlaylist") { url: String, start: Int?, readId: String?, signIn: String?, promise: Promise ->
-            val holder = readId ?: VideoSites.newHolder()
-            VideoSites.reserve(holder)
-            videoSitesLookup(promise) { VideoSites.readPlaylist(it, url, start ?: 1, holder, signIn) }
-        }
-
-        // The playlist queue and the Quick card's background jobs: kept on disk, run under the foreground service.
-        AsyncFunction("videoQueueStart") { queue: Map<String, Any?>, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.start(it, queue) }
-        }
-
-        AsyncFunction("videoQueueStop") { id: String, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.stop(it, id) }
-        }
-
-        // "Add multiple links": a batch of links of mixed kinds on the same queue. Undo stops it and removes what it added.
-        AsyncFunction("linkQueueStart") { queue: Map<String, Any?>, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.startLinks(it, queue) }
-        }
-
-        AsyncFunction("linkQueueUndo") { id: String, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.undo(it, id) }
-        }
-
-        AsyncFunction("linkQueueGet") { id: String, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.get(it, id) }
-        }
-
-        // Text a share wrote for the review list: read once, then deleted.
-        AsyncFunction("linkShareTake") { id: String, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.share.LinkShare.take(it, id) }
-        }
-
-        // Start all after a restore: the queue stops holding its adds and the downloads it already added are resumed.
-        AsyncFunction("videoQueueStartAll") { id: String, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.startAll(it, id) }
-        }
-
-        AsyncFunction("videoWorkList") { promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.VideoWork.list(it) }
-        }
-
-        // Resume on a queue or job that Stop Maglev left paused: video work carries on (Resume all does the same).
-        // A row's Resume passes its id and carries on that one only; no id carries on every held item.
-        AsyncFunction("videoWorkResume") { id: String?, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.VideoWork.resumeHeld(it, id) }
-        }
-
-        AsyncFunction("videoWorkDismiss") { id: String, promise: Promise ->
-            videoWork(promise) {
-                val r = com.maglev.engine.videosites.VideoWork.dismiss(it, id)
-                // After the VideoWork step: a dismissed queue's grant ends with it. A kill in between leaves a grant for a
-                // queue that doesn't run, which nothing can use and the next start's sweep drops.
-                if (r["ok"] == true) com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(it, id)
-                r
-            }
-        }
-
-        // Undo on the share's bar and Cancel on a live job's banner: the job goes at any state, and a video it added
-        // moments ago goes with it.
-        AsyncFunction("videoWorkCancel") { id: String, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.VideoJobs.cancel(it, id) }
-        }
-
-        // "Try these with my account" on a queue that is done: one grant per site the entries need, then the queue runs again.
-        AsyncFunction("videoQueueRetryWithAccount") { id: String, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryWithAccount(it, id) }
-        }
-
-        // Try again on a playlist queue that is done: the entries that failed (or one of them) run again in the same queue.
-        AsyncFunction("videoQueueRetryFailed") { id: String, entryId: String?, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryFailed(it, id, entryId) }
-        }
-
-        // "Stop using my account" on a running queue's card: that queue's grant goes, the list is untouched.
-        AsyncFunction("videoQueueStopAccount") { id: String, promise: Promise ->
-            videoWork(promise) { c ->
-                val running = synchronized(com.maglev.engine.videosites.VideoWork.lock) {
-                    val q = com.maglev.engine.videosites.VideoWork.load(c, id)
-                    q != null && q.optString("kind") == "queue" && q.optString("state") == "running"
-                }
-                // Under SignInFiles.lock, after the VideoWork lock is released: no step holds both.
-                if (running && com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(c, id)) {
-                    mapOf("ok" to true)
-                } else {
-                    Json.failure("INVALID_STATE", "That list isn't using your account.")
-                }
-            }
-        }
-
-        // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version }`. Off the main thread.
-        AsyncFunction("videoSitesUpdate") { promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
-            } else {
-                EngineHost.ioScope.launch {
-                    val r = VideoSites.update(c, true)
-                    promise.resolve(linkedMapOf("ok" to true, "status" to r.status, "version" to r.version))
-                }
-            }
-        }
-        // The version of the yt-dlp that runs (read from the file), or null before the first read put one in place.
-        AsyncFunction("videoSitesVersion") { promise: Promise ->
-            val c = context
-            promise.resolve(if (c == null) null else VideoSites.versionLabel(c))
-        }
-        // What the Settings row shows: `{ version, lastCheckAt }` (version of the yt-dlp that runs, null before the
-        // first read put one in place; lastCheckAt epoch ms or null when never checked).
-        AsyncFunction("videoSitesStatus") { promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(linkedMapOf("version" to null, "lastCheckAt" to null))
-            } else {
-                EngineHost.ioScope.launch {
-                    val last = VideoSites.lastCheck(c)
-                    promise.resolve(linkedMapOf("version" to VideoSites.versionLabel(c), "lastCheckAt" to (if (last > 0L) last else null)))
-                }
-            }
-        }
-        // Schedules (enabled) or cancels the daily background yt-dlp update. `mobileData` allows a metered network.
-        AsyncFunction("videoSitesConfigure") { enabled: Boolean, mobileData: Boolean ->
-            context?.let { VideoSitesUpdater.apply(it, enabled, mobileData) }
-            true
-        }
-
-    }
-
-    private fun ModuleDefinitionBuilder.updateFunctions() {
-
-        AsyncFunction("getInstallSource") { promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch {
-                    val installer = InstallSource.installer(c)
-                    // signer: "release", "foreign" (signed with another key, so it can't update itself) or "unknown".
-                    promise.resolve(mapOf("ok" to true, "installer" to installer, "managedBy" to InstallSource.managedBy(installer), "versionCode" to AppUpdater.installedVersionCode(c)?.toDouble(), "signer" to ReleaseSigner.check(c)))
-                }
-            }
-        }
-        // Blocks for the whole download, so it stays off the serialized engine thread. A second call joins the first.
-        AsyncFunction("downloadUpdate") { url: String, sha256: String, size: Double, requireVpn: Boolean, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch { promise.resolve(Json.camelize(AppUpdater.download(c, url, sha256, size.toLong(), requireVpn))) }
-            }
-        }
-        AsyncFunction("getUpdateNetwork") { promise: Promise ->
-            val c = context
-            promise.resolve(if (c == null) Json.failure("ENGINE_UNAVAILABLE", "Module is not attached") else AppUpdater.network(c))
-        }
-        AsyncFunction("cancelUpdateDownload") { promise: Promise ->
-            AppUpdater.cancelDownload()
-            promise.resolve(mapOf("ok" to true))
-        }
-        AsyncFunction("installUpdate") { path: String, silent: Boolean, sha256: String, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch { promise.resolve(Json.camelize(AppUpdater.install(c, path, silent, sha256))) }
-            }
-        }
-        AsyncFunction("openInstallPermissionSettings") { promise: Promise ->
-            val c = context
-            val err = if (c == null) "Module is not attached" else AppUpdater.openInstallPermissionSettings(c)
-            promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
-        }
-        AsyncFunction("cleanupUpdates") { keepPath: String?, keepSha: String?, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch {
-                    AppUpdater.cleanup(c, keepPath, keepSha)
-                    promise.resolve(mapOf("ok" to true))
-                }
-            }
-        }
-        // kind: "available" | "ready". The "updated" notice comes from UpdateReplacedReceiver. A notice the background
-        // check already posted for this version is not posted again.
-        AsyncFunction("postUpdateNotice") { kind: String, version: String, path: String?, sha256: String?, promise: Promise ->
-            val c = context
-            val known = kind == "available" || kind == "ready"
-            if (c != null && known && UpdateSchedule.claimNotice(c, kind, version)) UpdateNotices.show(c, kind, version, path, sha256)
-            promise.resolve(if (c != null && known) mapOf("ok" to true) else Json.failure("INVALID_ARGUMENT", "Unknown notice"))
-        }
-        // The settings the background check follows: `{ autoCheck, mode, skippedVersion, wifiOnly, vpnOnly }`, and
-        // `waitForWifi` while the app waits for Wi-Fi to download. Schedules or cancels the daily check.
-        AsyncFunction("configureUpdates") { config: Map<String, Any?>, waitForWifi: Boolean, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch {
-                    UpdateSchedule.apply(c, UpdateSchedule.Config.from(config), waitForWifi)
-                    promise.resolve(mapOf("ok" to true))
-                }
-            }
-        }
-        // The release list from GitHub as text: `{ ok: true, body }`. Shares the ETag and the rate-limit wait with the
-        // background check. Errors: NETWORK, HTTP_STATUS, RATE_LIMITED (with retryAt, epoch ms).
-        AsyncFunction("fetchReleases") { appVersion: String, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch {
-                    when (val r = ReleaseFeed.fetch(c, appVersion)) {
-                        is ReleaseFeed.Result.Ok -> promise.resolve(mapOf("ok" to true, "body" to r.body))
-                        is ReleaseFeed.Result.Failed -> promise.resolve(
-                            linkedMapOf("ok" to false, "code" to r.code, "message" to "Couldn't check for updates.", "retryAt" to r.retryAt?.toDouble()),
-                        )
-                    }
-                }
-            }
-        }
-        // The picker: signed manifests first, 1.1.2's list reader only if that throws. `{ ok: true, info, reason,
-        // newerAndroid, pulled }`; errors NETWORK, HTTP_STATUS, RATE_LIMITED (with retryAt).
-        AsyncFunction("checkUpdate") { appVersion: String, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                // The installed versionName, not the JS app version: a dev build adds -dev.<run>, which the unsigned list reader must see.
-                EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, versionName(c)).toMap() }) }
-            }
-        }
-        // Settings > Updates > "Check for updates another way": tags and GitHub's digests, after a warning.
-        // Same answer as checkUpdate. Writes nothing to the trusted memory.
-        AsyncFunction("checkUpdateUnsigned") { appVersion: String, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch {
-                    val r = try { UpdatePicker.checkUnsigned(c, UpdatePicker.versionName(c), UpdatePicker.MODE_MANUAL) } catch (t: Throwable) { UpdatePicker.Result.Failed("NETWORK") }
-                    promise.resolve(with(UpdatePicker) { r.toMap() })
-                }
-            }
-        }
-        // What the updater remembers: `{ ok: true, pulled, cantInstall }` (base codes, APK codes), so a saved find can be dropped.
-        AsyncFunction("updateMemory") { promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch {
-                    UpdateStore.clearIfUpdated(c)
-                    promise.resolve(mapOf("ok" to true, "pulled" to UpdateStore.pulled(c).map { it.toDouble() }, "cantInstall" to UpdateStore.cantInstall(c).map { it.toDouble() }))
-                }
-            }
-        }
-        // What the background check found since the last call, then forgotten: `{ ok: true, info, path }`.
-        AsyncFunction("takeBackgroundUpdate") { promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch { promise.resolve(UpdateSchedule.takeFound(c)) }
-            }
-        }
-        // For an install the app thinks is running: `{ ok: true, live, result }`. `result` is an onUpdateResult body that
-        // arrived while JS wasn't listening, for this session; kept until asked again with its `resultId`.
-        AsyncFunction("installStatus") { consumeId: Double?, promise: Promise ->
-            val c = context
-            if (c == null) {
-                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            } else {
-                EngineHost.ioScope.launch { promise.resolve(AppUpdater.installStatus(c, consumeId?.toLong())) }
-            }
-        }
-        // One line in the updater's audit trail (the last 40 events, written into the exported debug log).
-        AsyncFunction("recordUpdateEvent") { trigger: String, event: String, from: String, toState: String, code: String?, promise: Promise ->
-            context?.let { UpdateAudit.record(it, trigger, event, from, toState, code) }
-            promise.resolve(mapOf("ok" to true))
-        }
-        AsyncFunction("clearUpdateNotice") { kind: String, promise: Promise ->
-            context?.let { UpdateNotices.clear(it, kind) }
-            promise.resolve(mapOf("ok" to true))
-        }
-
-    }
-
-    // endregion
-
-    // region helpers
-
     private fun requestRuntimePermission(
-        promise: Promise,
+        p: JsPromise,
         permission: String,
         minSdk: Int,
         isNotification: Boolean,
@@ -1513,21 +388,22 @@ class MaglevEngineModule : Module() {
     ) {
         val c = context
         if (c == null) {
-            promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+            p.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
             return
         }
         val applicable = Build.VERSION.SDK_INT >= minSdk && Build.VERSION.SDK_INT <= maxSdk
-        val perms = appContext.permissions
-        if (!applicable || perms == null) {
-            promise.resolve(PermissionHelper.status(c))
+        val activity = reactApplicationContext.currentActivity as? PermissionAwareActivity
+        if (!applicable || activity == null) {
+            p.resolve(PermissionHelper.status(c))
             return
         }
         if (isNotification) PermissionHelper.markNotificationsAsked(c)
-        perms.askForPermissions(PermissionsResponseListener {
+        activity.requestPermissions(arrayOf(permission), REQ_PERMISSION) { _, _, _ ->
             val status = PermissionHelper.status(c)
-            promise.resolve(status)
+            p.resolve(status)
             if (!isNotification) legacyAccessMayHaveChanged(c, status)
-        }, permission)
+            true
+        }
     }
 
     /**
@@ -1548,12 +424,12 @@ class MaglevEngineModule : Module() {
 
     private val lastLegacyAccess = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
-    private fun startFolderPicker(promise: Promise, saveAsDefault: Boolean, initialPath: String? = null) {
+    private fun startFolderPicker(promise: JsPromise, saveAsDefault: Boolean, initialPath: String? = null) {
         if (pendingPick != null) {
             promise.resolve(Json.failure("INTERNAL", "A folder picker is already open"))
             return
         }
-        val activity: Activity? = appContext.currentActivity
+        val activity: Activity? = reactApplicationContext.currentActivity
         if (activity == null) {
             promise.resolve(Json.failure("INTERNAL", "No visible screen to show the folder picker"))
             return
@@ -1609,6 +485,1692 @@ class MaglevEngineModule : Module() {
                 ),
             )
             if (saves) EngineHost.emitStorageStatus(probeTypes = true)
+        }
+    }
+
+@ReactMethod
+fun init(configRaw: ReadableMap, promiseRaw: Promise) {
+    val config = configRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.init(config) }
+}
+
+@ReactMethod
+fun shutdown(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.shutdownEngine() }
+}
+
+@ReactMethod
+fun stopMaglev(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) {
+        EngineHost.shutdownFromNotification()
+        mapOf("ok" to true)
+    }
+}
+
+@ReactMethod
+fun restartEngine(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.restartEngine() }
+}
+
+@ReactMethod
+fun resolveMetadata(source: String, timeoutMs: Double, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    // Can block for the full timeout, so it must not hold up the serialized engine thread.
+    EngineHost.ioScope.launch {
+        val r = EngineHost.resolveMetadata(source, timeoutMs.toLong())
+        promise.resolve(Json.camelize(r))
+    }
+}
+
+@ReactMethod
+fun getResolveActivity(infoHash: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.resolveActivity(infoHash) }
+}
+
+@ReactMethod
+fun cancelResolve(infoHash: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.cancelResolve(infoHash) }
+}
+
+@ReactMethod
+fun addTorrent(source: String, optionsRaw: ReadableMap?, promiseRaw: Promise) {
+    val options = optionsRaw?.toHashMap()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.addTorrent(source, options ?: emptyMap()) }
+}
+
+@ReactMethod
+fun probeUrl(url: String, optionsRaw: ReadableMap?, timeoutMs: Double, promiseRaw: Promise) {
+    val options = optionsRaw?.toHashMap()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.probeUrl(url, options ?: emptyMap(), timeoutMs.toLong()) }
+}
+
+@ReactMethod
+fun probeStream(url: String, optionsRaw: ReadableMap?, timeoutMs: Double, promiseRaw: Promise) {
+    val options = optionsRaw?.toHashMap()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.probeStream(url, options ?: emptyMap(), timeoutMs.toLong()) }
+}
+
+@ReactMethod
+fun resolveFreshStreamLink(frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Double, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    resolveFreshStreamLink(promise, frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs.toLong())
+}
+
+@ReactMethod
+fun addDownload(url: String, optionsRaw: ReadableMap?, promiseRaw: Promise) {
+    val options = optionsRaw?.toHashMap()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.addDownload(url, options ?: emptyMap()) }
+}
+
+@ReactMethod
+fun pauseDownload(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.pauseDownload(id) }
+}
+
+@ReactMethod
+fun resumeDownload(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.resumeDownload(id) }
+}
+
+@ReactMethod
+fun resolveExistingDownload(id: String, action: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.resolveExistingDownload(id, action) }
+}
+
+@ReactMethod
+fun resumeDownloadAnyway(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.resumeDownloadAnyway(id) }
+}
+
+@ReactMethod
+fun retryDownload(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.retryDownload(id) }
+}
+
+@ReactMethod
+fun removeDownload(id: String, deleteFiles: Boolean, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.removeDownload(id, deleteFiles) }
+}
+
+@ReactMethod
+fun refreshDownloadUrl(id: String, url: String, optionsRaw: ReadableMap?, promiseRaw: Promise) {
+    val options = optionsRaw?.toHashMap()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.refreshDownloadUrl(id, url, options ?: emptyMap()) }
+}
+
+@ReactMethod
+fun setDownloadLimits(id: String, limitsRaw: ReadableMap, promiseRaw: Promise) {
+    val limits = limitsRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.setDownloadLimits(id, limits) }
+}
+
+@ReactMethod
+fun allowLanHost(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.allowLanHost(id) }
+}
+
+@ReactMethod
+fun openDownload(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.openDownload(id) }
+}
+
+@ReactMethod
+fun shareDownload(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.shareDownload(id) }
+}
+
+@ReactMethod
+fun getNetworkState(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.networkState() }
+}
+
+@ReactMethod
+fun getActiveBlocks(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val list = try {
+        EngineHost.activeBlocksList()
+    } catch (t: Throwable) {
+        emptyList<Map<String, Any?>>()
+    }
+    promise.resolve(list)
+}
+
+@ReactMethod
+fun setFollowed(key: String, on: Boolean, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    try {
+        EngineHost.setFollowed(key, on)
+    } catch (t: Throwable) {
+        android.util.Log.w("MaglevEngine", "setFollowed failed", t)
+    }
+    promise.resolve(null)
+}
+
+@ReactMethod
+fun getFollowed(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val keys = try {
+        EngineHost.followedKeys()
+    } catch (t: Throwable) {
+        emptyList<String>()
+    }
+    promise.resolve(keys)
+}
+
+@ReactMethod
+fun listTorrents(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.listTorrents() }
+}
+
+@ReactMethod
+fun getDetail(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    native(promise) { NativeCore.nativeGetDetail(id) }
+}
+
+@ReactMethod
+fun pause(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() } }
+}
+
+@ReactMethod
+fun resume(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.resumeTorrent(id) }
+}
+
+@ReactMethod
+fun resumeAnyway(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.resumeAnyway(id) }
+}
+
+@ReactMethod
+fun recheck(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.call { NativeCore.nativeRecheck(id, true) } }
+}
+
+@ReactMethod
+fun pauseAll(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    // Counted on this thread: queued on the engine thread it would wait behind a Start all that is still going.
+    EngineHost.pauseAllRequested()
+    engine(promise) { EngineHost.pauseAll() }
+}
+
+@ReactMethod
+fun startQueued(rowsRaw: ReadableArray, firstTapPauses: Double?, promiseRaw: Promise) {
+    val rows = rowsRaw.toMapList()
+    val promise = JsPromise(promiseRaw)
+    val pausesBefore = firstTapPauses?.toLong() ?: EngineHost.pauseAllsSoFar()
+    engine(promise) { EngineHost.startQueued(rows, pausesBefore) }
+}
+
+@ReactMethod
+fun setLeaving(keysRaw: ReadableArray, on: Boolean, promiseRaw: Promise) {
+    val keys = keysRaw.toStringList()
+    val promise = JsPromise(promiseRaw)
+    EngineHost.setLeaving(keys, on)
+    promise.resolve(null)
+}
+
+@ReactMethod
+fun resumeAll(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.resumeAll() }
+}
+
+@ReactMethod
+fun delete(id: String, deleteFiles: Boolean, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.deleteTorrent(id, deleteFiles) }
+}
+
+@ReactMethod
+fun setIncludedFiles(id: String, indicesRaw: ReadableArray, promiseRaw: Promise) {
+    val indices = indicesRaw.toIntList()
+    val promise = JsPromise(promiseRaw)
+    native(promise) { NativeCore.nativeSetIncludedFiles(id, Json.toJson(indices)) }
+}
+
+@ReactMethod
+fun setFilePriorities(id: String, prioritiesRaw: ReadableArray, promiseRaw: Promise) {
+    val priorities = prioritiesRaw.toMapList()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.setFilePriorities(id, priorities) }
+}
+
+@ReactMethod
+fun removeFiles(id: String, indicesRaw: ReadableArray, promiseRaw: Promise) {
+    val indices = indicesRaw.toIntList()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.removeFiles(id, indices) }
+}
+
+@ReactMethod
+fun reannounce(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.reannounce(id) }
+}
+
+@ReactMethod
+fun addTrackers(id: String, urlsRaw: ReadableArray, promiseRaw: Promise) {
+    val urls = urlsRaw.toStringList()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.addTrackers(id, urls) }
+}
+
+@ReactMethod
+fun removeTracker(id: String, url: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.removeTracker(id, url) }
+}
+
+@ReactMethod
+fun exportTorrent(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.exportTorrent(id) }
+}
+
+@ReactMethod
+fun shareExportedTorrent(path: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.shareExportedTorrent(path) }
+}
+
+@ReactMethod
+fun shareViewPng(viewTag: Int, widthPx: Int, fileName: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val ctx = context
+    if (ctx == null) {
+        promise.resolve(Json.camelize(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")))
+        return
+    }
+    UiThreadUtil.runOnUiThread {
+        val result = try {
+            val view = UIManagerHelper.getUIManagerForReactTag(reactApplicationContext, viewTag)?.resolveView(viewTag)
+            val file = if (view == null) null else com.maglev.engine.storage.ViewPng.write(ctx, view, widthPx, fileName)
+            if (file == null) {
+                Json.failure("NOT_FOUND", "The ticket couldn't be drawn.")
+            } else {
+                val err = com.maglev.engine.storage.FileActions.shareLocalFile(ctx, file, "image/png")
+                if (err == null) linkedMapOf<String, Any?>("ok" to true) else Json.failure("UNSUPPORTED", err)
+            }
+        } catch (t: Throwable) {
+            Json.failure("INTERNAL", t.message ?: "The ticket couldn't be drawn.")
+        }
+        promise.resolve(Json.camelize(result))
+    }
+}
+
+@ReactMethod
+fun setGlobalLimits(down: Double, up: Double, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.setGlobalLimits(down.toLong(), up.toLong()) }
+}
+
+@ReactMethod
+fun applyConfig(configRaw: ReadableMap, promiseRaw: Promise) {
+    val config = configRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    native(promise) { NativeCore.nativeApplyConfig(Json.toJson(Json.snakeify(config))) }
+}
+
+@ReactMethod
+fun getEffectiveConfig(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    native(promise) { NativeCore.nativeGetEffectiveConfig() }
+}
+
+@ReactMethod
+fun exportDebugLog(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.exportDebugLog() }
+}
+
+@ReactMethod
+fun readZipEntryText(uri: String, nameContains: String, maxBytes: Double, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) {
+        val c = context ?: return@io Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        ZipEntryText.read(c, uri, nameContains, maxBytes.toLong())
+    }
+}
+
+@ReactMethod
+fun shareDebugLog(uri: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.shareDebugLog(uri) }
+}
+
+@ReactMethod
+fun getPlaybackSupport(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    EngineHost.scope.launch { promise.resolve(CodecProbe.get(context)) }
+}
+
+@ReactMethod
+fun getPieceBitfield(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    EngineHost.scope.launch { promise.resolve(EngineHost.pieceBitfield(id)) }
+}
+
+@ReactMethod
+fun streamUrl(id: String, fileIndex: Int, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    native(promise) { NativeCore.nativeStreamUrl(id, fileIndex) }
+}
+
+@ReactMethod
+fun setTorrentLimits(id: String, limitsRaw: ReadableMap, promiseRaw: Promise) {
+    val limits = limitsRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.setTorrentLimits(id, limits) }
+}
+
+@ReactMethod
+fun setTorrentStopWhenDone(id: String, value: Boolean?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.setTorrentStopWhenDone(id, value) }
+}
+
+@ReactMethod
+fun moveStorage(id: String, targetRaw: ReadableMap, promiseRaw: Promise) {
+    val target = targetRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    // Probes the disk and may read free space, so keep it off the serialized engine thread.
+    io(promise) { EngineHost.moveStorage(id, target) }
+}
+
+@ReactMethod
+fun setHealth(id: String, tag: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.setHealth(id, tag) }
+}
+
+@ReactMethod
+fun scanFileHealth(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.scanFileHealth() }
+}
+
+@ReactMethod
+fun fileHealth(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.fileHealth(id) }
+}
+
+@ReactMethod
+fun resolveFiles(id: String, action: String, indicesRaw: ReadableArray, dir: String, promiseRaw: Promise) {
+    val indices = indicesRaw.toIntList()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.resolveFiles(id, action, indices, dir) }
+}
+
+@ReactMethod
+fun takeOverFiles(id: String, treeUri: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.takeOverFiles(id, treeUri) }
+}
+
+@ReactMethod
+fun takeOverDownload(id: String, folder: String, treeUri: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.takeOverDownload(id, folder, treeUri) }
+}
+
+@ReactMethod
+fun cancelTakeOver(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.cancelTakeOver(id) }
+}
+
+@ReactMethod
+fun openStream(url: String, mime: String, title: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.openStream(url, mime, title) }
+}
+
+@ReactMethod
+fun version(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    native(promise) { NativeCore.nativeVersion() }
+}
+
+@ReactMethod
+fun sortPreview(requestRaw: ReadableMap, promiseRaw: Promise) {
+    val request = requestRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    native(promise) { NativeCore.nativeSortPreview(Json.toJson(Json.snakeify(request))) }
+}
+
+@ReactMethod
+fun setSchedule(cfgRaw: ReadableMap, promiseRaw: Promise) {
+    val cfg = cfgRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.setSchedule(cfg) }
+}
+
+@ReactMethod
+fun getScheduleStatus(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) {
+        val c = context
+        if (c == null) Json.failure("ENGINE_UNAVAILABLE", "Module is not attached") else ScheduleManager.status(c)
+    }
+}
+
+@ReactMethod
+fun setFeedAutomation(cfgRaw: ReadableMap, promiseRaw: Promise) {
+    val cfg = cfgRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.setFeedAutomation(cfg) }
+}
+
+@ReactMethod
+fun getFeedAutomationStatus(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.feedStatus() }
+}
+
+@ReactMethod
+fun runFeedCheckNow(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.runFeedCheckNow() }
+}
+
+@ReactMethod
+fun pickDownloadFolder(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    startFolderPicker(promise, saveAsDefault = true)
+}
+
+@ReactMethod
+fun useDefaultDownloadFolder(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) promise.resolve(mapOf("ok" to true))
+    else EngineHost.scope.launch {
+        StorageManager.clearCustomFolder(c)
+        com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
+        promise.resolve(mapOf("ok" to true))
+        EngineHost.emitStorageStatus(probeTypes = true)
+    }
+    Unit
+}
+
+@ReactMethod
+fun pickFolder(initialPath: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    startFolderPicker(promise, saveAsDefault = false, initialPath = initialPath)
+}
+
+@ReactMethod
+fun getStorageStatus(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.storageStatus() }
+}
+
+@ReactMethod
+fun folderWritable(path: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.folderWritable(path) }
+}
+
+@ReactMethod
+fun getFreeSpace(folder: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    io(promise) { EngineHost.freeSpace(folder) }
+}
+
+@ReactMethod
+fun openFile(id: String, fileIndex: Int, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.openFile(id, fileIndex) }
+}
+
+@ReactMethod
+fun shareFile(id: String, fileIndex: Int, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.shareFile(id, fileIndex) }
+}
+
+@ReactMethod
+fun openFolder(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.openFolder(id) }
+}
+
+@ReactMethod
+fun openOldFolder(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.openOldFolder(id) }
+}
+
+@ReactMethod
+fun openDefaultFolder(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.openDefaultFolder() }
+}
+
+@ReactMethod
+fun openDownloadFolder(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.openDownloadFolder(id) }
+}
+
+@ReactMethod
+fun getPermissionStatus(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    promise.resolve(
+        if (c == null) Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        else PermissionHelper.status(c).also { legacyAccessMayHaveChanged(c, it) },
+    )
+}
+
+@ReactMethod
+fun requestNotifications(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    requestRuntimePermission(promise, Manifest.permission.POST_NOTIFICATIONS, Build.VERSION_CODES.TIRAMISU, true)
+}
+
+@ReactMethod
+fun getAppIcon(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    promise.resolve(
+        if (c == null) Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        else mapOf("ok" to true, "id" to AppIconManager.current(c)),
+    )
+}
+
+@ReactMethod
+fun setAppIcon(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val err = AppIconManager.request(id)
+    promise.resolve(
+        if (err == null) mapOf("ok" to true, "id" to id, "appliesWhenLeaving" to true)
+        else Json.failure("INVALID_ARGUMENT", err),
+    )
+}
+
+@ReactMethod
+fun openBatterySettings(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    val err = if (c == null) "Module is not attached" else PermissionHelper.openBatterySettings(c)
+    promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
+}
+
+@ReactMethod
+fun openLiveUpdateSettings(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    val err = if (c == null) "Module is not attached" else PermissionHelper.openLiveUpdateSettings(c)
+    promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
+}
+
+@ReactMethod
+fun setTransfersOnScreen(onScreen: Boolean, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    context?.let { com.maglev.engine.service.NoticeGate.setTransfersOnScreen(it, onScreen) }
+    promise.resolve(mapOf("ok" to true))
+}
+
+@ReactMethod
+fun takeNeedsYouNote(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    promise.resolve(
+        c != null && runCatching {
+            Notifications.ensureChannels(c)
+            com.maglev.engine.service.NoticeGate.takeMovedNote(c)
+        }.getOrDefault(false),
+    )
+}
+
+@ReactMethod
+fun animationsOff(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    val off = c != null && runCatching {
+        android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }.getOrDefault(false)
+    promise.resolve(off)
+}
+
+@ReactMethod
+fun openNotificationSettings(channel: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    val err = if (c == null) "Module is not attached" else if (channel == "problems") {
+        // "problems" names what the screen asks about; those notices now live on Needs you. With Maglev's
+        // notifications off as a whole, a channel page can't turn them on, so the app's own page opens.
+        if (!androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled()) Notifications.openAppSettings(c)
+        else Notifications.openChannelSettings(c, Notifications.CH_NEEDS_YOU)
+    } else {
+        Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
+    }
+    promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
+}
+
+@ReactMethod
+fun requestLegacyStorage(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    // Only API 29 and below use the runtime permission. Newer versions answer "n/a" in the status.
+    requestRuntimePermission(promise, Manifest.permission.WRITE_EXTERNAL_STORAGE, 0, false, maxSdk = Build.VERSION_CODES.Q)
+}
+
+@ReactMethod
+fun consumeTrustedShare(url: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    promise.resolve(TrustedShare.consume(url))
+}
+
+@ReactMethod
+fun getCookies(url: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    promise.resolve(WebViewSupport.cookies(url))
+}
+
+@ReactMethod(isBlockingSynchronousMethod = true)
+fun webViewAvailable(): Boolean = WebViewSupport.available(context)
+
+@ReactMethod
+fun recheckWebView(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    android.os.Handler(android.os.Looper.getMainLooper()).post {
+        val ok = try {
+            val was = WebViewSupport.loadedNow()
+            WebViewSupport.recheck().also { now ->
+                // The start skipped the private-profile sweep while the WebView didn't load. No browser view could
+                // exist until now, so the profiles of earlier sessions can go before the first one is made.
+                if (now && !was) PrivateProfiles.sweep()
+            }
+        } catch (_: Throwable) {
+            false
+        }
+        promise.resolve(ok)
+    }
+}
+
+@ReactMethod(isBlockingSynchronousMethod = true)
+fun webViewRestartState(): String = context?.let { WebViewSupport.restartState(it) } ?: "none"
+
+@ReactMethod
+fun restartMaglev(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    android.os.Handler(android.os.Looper.getMainLooper()).post {
+        if (c != null && WebViewSupport.restartState(c) == "busy") {
+            promise.resolve(mapOf("ok" to false, "code" to "BUSY"))
+        } else {
+            val started = c != null && try {
+                WebViewSupport.restartApp(c, reactApplicationContext.currentActivity)
+            } catch (t: Throwable) {
+                android.util.Log.w("MaglevWebView", "restart failed: ${t.javaClass.simpleName}")
+                false
+            }
+            if (!started) promise.resolve(mapOf("ok" to false, "code" to "FAILED"))
+        }
+    }
+}
+
+@ReactMethod
+fun openWebViewSettings(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    promise.resolve(c != null && WebViewSupport.openSettings(c))
+}
+
+@ReactMethod
+fun getLinkHeaders(url: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    promise.resolve(runCatching { com.maglev.engine.share.LinkSignIn.headersFor(context, url) }.getOrNull() ?: emptyMap<String, Any?>())
+}
+
+@ReactMethod
+fun clearCookies(urlsRaw: ReadableArray, promiseRaw: Promise) {
+    val urls = urlsRaw.toStringList()
+    val promise = JsPromise(promiseRaw)
+    var removed = 0
+    // First through SignInCookies.expire, which also drops the "signed in here" record of each site it touches (the
+    // jar those records vouched for is being cleared). It holds no lock while it touches CookieManager.
+    runCatching {
+        val c = context
+        val hosts = urls.mapNotNull { SignInSites.hostOf(it) }.distinct()
+        if (c != null && hosts.isNotEmpty()) removed += SignInCookies.expire(c, hosts)
+    }
+    // Then the page-path pass below, which also reaches cookies on the directories of each link's own path.
+    runCatching {
+        val cm = WebViewSupport.cookieManager() ?: return@runCatching
+        for (url in urls) {
+            val parsed = Uri.parse(url)
+            val host = parsed.host ?: continue
+            val names = cm.getCookie(url)?.split(";")?.map { it.substringBefore("=").trim() }?.filter { it.isNotEmpty() }?.distinct() ?: continue
+            val paths = linkedSetOf("/")
+            var dir = ""
+            for (seg in (parsed.path ?: "").split("/").filter { it.isNotEmpty() }.dropLast(1)) {
+                dir += "/$seg"
+                paths.add(dir)
+            }
+            for (name in names) {
+                for (path in paths) {
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure")
+                    cm.setCookie(url, "$name=; Domain=.$host; Max-Age=0; Path=$path; Secure")
+                }
+                removed++
+            }
+        }
+        cm.flush()
+    }
+    promise.resolve(removed)
+}
+
+@ReactMethod
+fun subtitleHash(pathOrUri: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    subtitles(promise) {
+        val (hash, bytes) = SubtitleFiles.hash(requireContext(), pathOrUri)
+        linkedMapOf("hash" to hash, "bytes" to bytes.toDouble())
+    }
+}
+
+@ReactMethod
+fun saveSubtitle(videoPathOrUri: String, fileName: String, base64: String, replace: Boolean, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    subtitles(promise) {
+        val data = decodeBase64(base64)
+        val path = SubtitleFiles.save(requireContext(), videoPathOrUri, fileName, data, replace)
+        linkedMapOf("path" to path)
+    }
+}
+
+@ReactMethod
+fun unzipSubtitles(base64: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    subtitles(promise) {
+        val zip = try {
+            android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+        } catch (e: IllegalArgumentException) {
+            throw SubtitleException("ARCHIVE_UNSAFE", "This is not a readable zip")
+        }
+        SubtitleZip.unzip(zip).map {
+            linkedMapOf("name" to it.name, "base64" to android.util.Base64.encodeToString(it.bytes, android.util.Base64.NO_WRAP))
+        }
+    }
+}
+
+@ReactMethod
+fun verifyListSignature(body: String, sigB64: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    promise.resolve(com.maglev.engine.lists.ListSignature.verify(body, sigB64))
+}
+
+@ReactMethod
+fun clearBrowserData(optionsRaw: ReadableMap, promiseRaw: Promise) {
+    val options = optionsRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        BrowserData.clear(c, null, options["cookies"] == true, options["cache"] == true) { promise.resolve(mapOf("ok" to true)) }
+    }
+}
+
+@ReactMethod
+fun setHistoryWipeOnClose(enabled: Boolean, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        HistoryWipe.setArmed(c, enabled)
+        promise.resolve(mapOf("ok" to true))
+    }
+}
+
+@ReactMethod
+fun getHistoryWipeCount(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    promise.resolve(if (c == null) 0 else HistoryWipe.wipeCount(c))
+}
+
+@ReactMethod
+fun retainTabStates(idsRaw: ReadableArray, promiseRaw: Promise) {
+    val ids = idsRaw.toStringList()
+    val promise = JsPromise(promiseRaw)
+    TabStates.retain(ids)
+    promise.resolve(null)
+}
+
+@ReactMethod
+fun clearTabStates(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    TabStates.clear()
+    promise.resolve(null)
+}
+
+@ReactMethod
+fun setGovernance(rulesRaw: ReadableMap, promiseRaw: Promise) {
+    val rules = rulesRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    engine(promise) {
+        // Read headless by RestartEntry after a reboot or update, so it lives in SharedPreferences.
+        context?.let { RestartPrefs.setResumeAfterRestart(it, rules["resumeAfterRestart"] != false) }
+        // Quick share reads these headless, in its own activity.
+        context?.let { com.maglev.engine.share.QuickSharePrefs.save(it, rules) }
+        // Hide from gallery and automatic retry are read in Kotlin only (never sent to Rust).
+        context?.let { c ->
+            com.maglev.engine.storage.GalleryHide.save(c, rules)
+            AutoRetry.save(c, rules)
+            // Downloads in notifications and the big-download switch: read by every poll, so redraw now.
+            com.maglev.engine.service.NoticePrefs.save(c, rules)
+            EngineHost.pollNow()
+            EngineHost.ioScope.launch { com.maglev.engine.storage.GalleryHide.apply(c) }
+        }
+        EngineHost.setGovernance(
+            Governance(
+                wifiOnly = rules["wifiOnly"] == true,
+                chargingOnly = rules["chargingOnly"] == true,
+                batteryCutoffPct = (rules["batteryCutoffPct"] as? Number)?.toInt() ?: 0,
+                autoExitOnComplete = rules["autoExitOnComplete"] == true,
+                vpnOnly = rules["vpnOnly"] == true,
+                seedOnMobileData = rules["seedOnMobileData"] == true,
+                boost = com.maglev.engine.network.BoostPrefs.fromRules(rules["boost"]),
+            ),
+        )
+    }
+}
+
+@ReactMethod
+fun getBoostStatus(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    EngineHost.scope.launch {
+        promise.resolve(
+            try {
+                EngineHost.boostStatus()
+            } catch (t: Throwable) {
+                linkedMapOf<String, Any?>(
+                    "state" to "idle", "downloading" to false, "mobileBps" to 0.0, "usedBytes" to 0.0,
+                    "limitBytes" to 0.0, "period" to "day", "mobileConnections" to 0.0,
+                )
+            },
+        )
+    }
+}
+
+@ReactMethod
+fun boostStop(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.boostStop() }
+}
+
+@ReactMethod
+fun resetBoostCount(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    engine(promise) { EngineHost.resetBoostCount() }
+}
+
+@ReactMethod
+fun signInStatus(siteOrUrl: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { c -> SignInSources.snapshot(c, site(siteOrUrl)).toMap() }
+}
+
+@ReactMethod
+fun signInSites(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { c ->
+        val sites = SignInStore.listSites(c).map {
+            linkedMapOf<String, Any?>("site" to it.site, "status" to SignInSources.status(c, it.site), "addedAt" to it.addedAt.toDouble())
+        }
+        val file = SignInStore.fileInfo(c)?.let {
+            linkedMapOf<String, Any?>(
+                "importedAt" to it.importedAt.toDouble(), "sites" to it.sites, "cookies" to it.cookies, "unreadable" to it.unreadable,
+            )
+        }
+        mapOf("sites" to sites, "file" to file)
+    }
+}
+
+@ReactMethod
+fun signInAddSite(siteOrUrl: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { c ->
+        val s = site(siteOrUrl)
+        SignInStore.addSite(c, s)
+        mapOf("site" to s)
+    }
+}
+
+@ReactMethod
+fun signInDeclineSite(siteOrUrl: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { c ->
+        SignInStore.declineSite(c, site(siteOrUrl))
+        emptyMap()
+    }
+}
+
+@ReactMethod
+fun signInBeginTab(siteOrUrl: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { _ -> mapOf("tabToken" to SignInTickets.beginTab(site(siteOrUrl))) }
+}
+
+@ReactMethod
+fun signInRecordTab(siteOrUrl: String, tabToken: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { c -> mapOf("recorded" to SignInTickets.recordTab(c, site(siteOrUrl), tabToken)) }
+}
+
+@ReactMethod
+fun signInTakeTicket(ticket: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { _ -> mapOf("site" to SignInTickets.take(ticket)) }
+}
+
+@ReactMethod
+fun signInRemoveSite(siteOrUrl: String, signOut: Boolean?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { c ->
+        val s = SignInSites.siteOf(siteOrUrl) ?: siteOrUrl.trim().lowercase()
+        SignInStore.removeSite(c, s)
+        val signedOut = if (signOut == true) SignInCookies.expire(c, listOf(s) + SignInSites.authDomains(s)) else 0
+        mapOf("signedOut" to signedOut)
+    }
+}
+
+@ReactMethod
+fun signInImportCookies(contentUri: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { c ->
+        val r = SignInStore.importFromUri(c, contentUri)
+        mapOf("sites" to r.sites, "cookies" to r.cookies, "skipped" to r.skipped)
+    }
+}
+
+@ReactMethod
+fun signInRemoveCookies(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { c ->
+        SignInStore.removeFile(c)
+        emptyMap()
+    }
+}
+
+@ReactMethod
+fun browserPrivateIsolation(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    signInWork(promise) { _ -> mapOf("profiles" to PrivateProfiles.supported()) }
+}
+
+@ReactMethod
+fun videoSitesResolve(url: String, readId: String?, fresh: Boolean?, signIn: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val holder = readId ?: VideoSites.newHolder()
+    VideoSites.reserve(holder)
+    videoSitesLookup(promise) { VideoSites.read(it, url, holder, fresh == true, null, signIn) }
+}
+
+@ReactMethod
+fun videoSitesOptions(url: String, readId: String, takeOver: String?, fresh: Boolean?, since: Double?, signIn: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    VideoSites.reserve(readId)
+    // The 3-minute limit counts from [since], when the Quick card began the read, so a hand-over doesn't restart it.
+    VideoSites.limitRead(readId, since?.toLong())
+    // The hand-over, the claim and the cache read are one step under one lock inside resolve.
+    videoSitesLookup(promise, readAtOf = url) { VideoSites.read(it, url, readId, fresh == true, takeOver, signIn) }
+}
+
+@ReactMethod
+fun videoSitesSubtitles(url: String, languagesRaw: ReadableArray, downloadId: String, signIn: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val languages = languagesRaw.toStringList()
+    val c = context
+    if (c != null) com.maglev.engine.videosites.SubtitleStaging.start(c, url, languages, downloadId, signIn)
+    promise.resolve(mapOf("ok" to true))
+}
+
+@ReactMethod
+fun videoSitesPeek(url: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    EngineHost.ioScope.launch {
+        val p = try { com.maglev.engine.videosites.YouTubePeek.peek(url) } catch (t: Throwable) { null }
+        promise.resolve(p?.let { mapOf("title" to it.title, "channel" to it.channel, "thumbnail" to it.thumbnail) })
+    }
+}
+
+@ReactMethod
+fun videoSitesCancel(readId: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    promise.resolve(mapOf("ok" to true, "killed" to VideoSites.cancel(readId)))
+}
+
+@ReactMethod
+fun videoSitesResolvePlaylist(url: String, start: Int?, readId: String?, signIn: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val holder = readId ?: VideoSites.newHolder()
+    VideoSites.reserve(holder)
+    videoSitesLookup(promise) { VideoSites.readPlaylist(it, url, start ?: 1, holder, signIn) }
+}
+
+@ReactMethod
+fun videoQueueStart(queueRaw: ReadableMap, promiseRaw: Promise) {
+    val queue = queueRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.start(it, queue) }
+}
+
+@ReactMethod
+fun videoQueueStop(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.stop(it, id) }
+}
+
+@ReactMethod
+fun linkQueueStart(queueRaw: ReadableMap, promiseRaw: Promise) {
+    val queue = queueRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.startLinks(it, queue) }
+}
+
+@ReactMethod
+fun linkQueueUndo(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.undo(it, id) }
+}
+
+@ReactMethod
+fun linkQueueGet(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.get(it, id) }
+}
+
+@ReactMethod
+fun linkShareTake(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.share.LinkShare.take(it, id) }
+}
+
+@ReactMethod
+fun videoQueueStartAll(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.startAll(it, id) }
+}
+
+@ReactMethod
+fun videoWorkList(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.VideoWork.list(it) }
+}
+
+@ReactMethod
+fun videoWorkResume(id: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.VideoWork.resumeHeld(it, id) }
+}
+
+@ReactMethod
+fun videoWorkDismiss(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) {
+        val r = com.maglev.engine.videosites.VideoWork.dismiss(it, id)
+        // After the VideoWork step: a dismissed queue's grant ends with it. A kill in between leaves a grant for a
+        // queue that doesn't run, which nothing can use and the next start's sweep drops.
+        if (r["ok"] == true) com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(it, id)
+        r
+    }
+}
+
+@ReactMethod
+fun videoWorkCancel(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.VideoJobs.cancel(it, id) }
+}
+
+@ReactMethod
+fun videoQueueRetryWithAccount(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryWithAccount(it, id) }
+}
+
+@ReactMethod
+fun videoQueueRetryFailed(id: String, entryId: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryFailed(it, id, entryId) }
+}
+
+@ReactMethod
+fun videoQueueStopAccount(id: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    videoWork(promise) { c ->
+        val running = synchronized(com.maglev.engine.videosites.VideoWork.lock) {
+            val q = com.maglev.engine.videosites.VideoWork.load(c, id)
+            q != null && q.optString("kind") == "queue" && q.optString("state") == "running"
+        }
+        // Under SignInFiles.lock, after the VideoWork lock is released: no step holds both.
+        if (running && com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(c, id)) {
+            mapOf("ok" to true)
+        } else {
+            Json.failure("INVALID_STATE", "That list isn't using your account.")
+        }
+    }
+}
+
+@ReactMethod
+fun videoSitesUpdate(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
+    } else {
+        EngineHost.ioScope.launch {
+            val r = VideoSites.update(c, true)
+            promise.resolve(linkedMapOf("ok" to true, "status" to r.status, "version" to r.version))
+        }
+    }
+}
+
+@ReactMethod
+fun videoSitesVersion(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    promise.resolve(if (c == null) null else VideoSites.versionLabel(c))
+}
+
+@ReactMethod
+fun videoSitesStatus(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(linkedMapOf("version" to null, "lastCheckAt" to null))
+    } else {
+        EngineHost.ioScope.launch {
+            val last = VideoSites.lastCheck(c)
+            promise.resolve(linkedMapOf("version" to VideoSites.versionLabel(c), "lastCheckAt" to (if (last > 0L) last else null)))
+        }
+    }
+}
+
+@ReactMethod
+fun videoSitesConfigure(enabled: Boolean, mobileData: Boolean, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    context?.let { VideoSitesUpdater.apply(it, enabled, mobileData) }
+    promise.resolve(true)
+}
+
+@ReactMethod
+fun getInstallSource(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch {
+            val installer = InstallSource.installer(c)
+            // signer: "release", "foreign" (signed with another key, so it can't update itself) or "unknown".
+            promise.resolve(mapOf("ok" to true, "installer" to installer, "managedBy" to InstallSource.managedBy(installer), "versionCode" to AppUpdater.installedVersionCode(c)?.toDouble(), "signer" to ReleaseSigner.check(c)))
+        }
+    }
+}
+
+@ReactMethod
+fun downloadUpdate(url: String, sha256: String, size: Double, requireVpn: Boolean, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch { promise.resolve(Json.camelize(AppUpdater.download(c, url, sha256, size.toLong(), requireVpn))) }
+    }
+}
+
+@ReactMethod
+fun getUpdateNetwork(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    promise.resolve(if (c == null) Json.failure("ENGINE_UNAVAILABLE", "Module is not attached") else AppUpdater.network(c))
+}
+
+@ReactMethod
+fun cancelUpdateDownload(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    AppUpdater.cancelDownload()
+    promise.resolve(mapOf("ok" to true))
+}
+
+@ReactMethod
+fun installUpdate(path: String, silent: Boolean, sha256: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch { promise.resolve(Json.camelize(AppUpdater.install(c, path, silent, sha256))) }
+    }
+}
+
+@ReactMethod
+fun openInstallPermissionSettings(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    val err = if (c == null) "Module is not attached" else AppUpdater.openInstallPermissionSettings(c)
+    promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
+}
+
+@ReactMethod
+fun cleanupUpdates(keepPath: String?, keepSha: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch {
+            AppUpdater.cleanup(c, keepPath, keepSha)
+            promise.resolve(mapOf("ok" to true))
+        }
+    }
+}
+
+@ReactMethod
+fun postUpdateNotice(kind: String, version: String, path: String?, sha256: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    val known = kind == "available" || kind == "ready"
+    if (c != null && known && UpdateSchedule.claimNotice(c, kind, version)) UpdateNotices.show(c, kind, version, path, sha256)
+    promise.resolve(if (c != null && known) mapOf("ok" to true) else Json.failure("INVALID_ARGUMENT", "Unknown notice"))
+}
+
+@ReactMethod
+fun configureUpdates(configRaw: ReadableMap, waitForWifi: Boolean, promiseRaw: Promise) {
+    val config = configRaw.toKotlinMap()
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch {
+            UpdateSchedule.apply(c, UpdateSchedule.Config.from(config), waitForWifi)
+            promise.resolve(mapOf("ok" to true))
+        }
+    }
+}
+
+@ReactMethod
+fun fetchReleases(appVersion: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch {
+            when (val r = ReleaseFeed.fetch(c, appVersion)) {
+                is ReleaseFeed.Result.Ok -> promise.resolve(mapOf("ok" to true, "body" to r.body))
+                is ReleaseFeed.Result.Failed -> promise.resolve(
+                    linkedMapOf("ok" to false, "code" to r.code, "message" to "Couldn't check for updates.", "retryAt" to r.retryAt?.toDouble()),
+                )
+            }
+        }
+    }
+}
+
+@ReactMethod
+fun checkUpdate(appVersion: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        // The installed versionName, not the JS app version: a dev build adds -dev.<run>, which the unsigned list reader must see.
+        EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, versionName(c)).toMap() }) }
+    }
+}
+
+@ReactMethod
+fun checkUpdateUnsigned(appVersion: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch {
+            val r = try { UpdatePicker.checkUnsigned(c, UpdatePicker.versionName(c), UpdatePicker.MODE_MANUAL) } catch (t: Throwable) { UpdatePicker.Result.Failed("NETWORK") }
+            promise.resolve(with(UpdatePicker) { r.toMap() })
+        }
+    }
+}
+
+@ReactMethod
+fun updateMemory(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch {
+            UpdateStore.clearIfUpdated(c)
+            promise.resolve(mapOf("ok" to true, "pulled" to UpdateStore.pulled(c).map { it.toDouble() }, "cantInstall" to UpdateStore.cantInstall(c).map { it.toDouble() }))
+        }
+    }
+}
+
+@ReactMethod
+fun takeBackgroundUpdate(promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch { promise.resolve(UpdateSchedule.takeFound(c)) }
+    }
+}
+
+@ReactMethod
+fun installStatus(consumeId: Double?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    val c = context
+    if (c == null) {
+        promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+    } else {
+        EngineHost.ioScope.launch { promise.resolve(AppUpdater.installStatus(c, consumeId?.toLong())) }
+    }
+}
+
+@ReactMethod
+fun recordUpdateEvent(trigger: String, event: String, from: String, toState: String, code: String?, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    context?.let { UpdateAudit.record(it, trigger, event, from, toState, code) }
+    promise.resolve(mapOf("ok" to true))
+}
+
+@ReactMethod
+fun clearUpdateNotice(kind: String, promiseRaw: Promise) {
+    val promise = JsPromise(promiseRaw)
+    context?.let { UpdateNotices.clear(it, kind) }
+    promise.resolve(mapOf("ok" to true))
+}
+
+
+
+    // region Platform parts
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun clipboardSet(text: String): Boolean = platform.clipboardSet(text)
+
+    @ReactMethod
+    fun clipboardGet(promise: Promise) = platform.clipboardGet(JsPromise(promise))
+
+    @ReactMethod
+    fun clipboardHas(promise: Promise) = platform.clipboardHas(JsPromise(promise))
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun haptics(verb: String): Boolean {
+        platform.haptics(verb)
+        return true
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun setSystemBarsStyle(dark: Boolean): Boolean {
+        platform.setSystemBarsStyle(dark)
+        return true
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun appConfig(): WritableMap = toJsValue(platform.appConfig()) as WritableMap
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun cryptoRandomBytes(length: Int): WritableArray = toJsValue(platform.cryptoRandomBytes(length)) as WritableArray
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun cryptoSha256Base64(input: String): String = platform.cryptoSha256Base64(input)
+
+    @ReactMethod
+    fun secureStoreGet(name: String, promise: Promise) = platform.secureStoreGet(name, JsPromise(promise))
+
+    @ReactMethod
+    fun secureStoreSet(name: String, value: String, promise: Promise) = platform.secureStoreSet(name, value, JsPromise(promise))
+
+    @ReactMethod
+    fun secureStoreDelete(name: String, promise: Promise) = platform.secureStoreDelete(name, JsPromise(promise))
+
+    @ReactMethod
+    fun documentPickerPick(types: ReadableArray, multiple: Boolean, copyToCacheDirectory: Boolean, promise: Promise) =
+        docPicker.documentPickerPick(types.toStringList(), multiple, copyToCacheDirectory, JsPromise(promise))
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun fileSystemPaths(): WritableMap = toJsValue(fileSystem.fileSystemPaths()) as WritableMap
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun fileSystemExists(path: String): Boolean = fileSystem.fileSystemExists(path)
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun fileSystemCreate(path: String, overwrite: Boolean, intermediates: Boolean): Boolean =
+        fileSystem.fileSystemCreate(path, overwrite, intermediates)
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun fileSystemDelete(path: String): Boolean = fileSystem.fileSystemDelete(path)
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun fileSystemMkdir(path: String, intermediates: Boolean): Boolean = fileSystem.fileSystemMkdir(path, intermediates)
+
+    @ReactMethod
+    fun fileSystemReadText(path: String, promise: Promise) = fileSystem.fileSystemReadText(path, JsPromise(promise))
+
+    @ReactMethod
+    fun fileSystemWriteText(path: String, text: String, promise: Promise) = fileSystem.fileSystemWriteText(path, text, JsPromise(promise))
+
+    @ReactMethod
+    fun fileSystemWriteBytes(path: String, bytes: ReadableArray, promise: Promise) =
+        fileSystem.fileSystemWriteBytes(path, bytes.toIntList(), JsPromise(promise))
+
+    @ReactMethod
+    fun fileSystemDownload(url: String, targetPath: String, idempotent: Boolean, promise: Promise) =
+        fileSystem.fileSystemDownload(url, targetPath, idempotent, JsPromise(promise))
+
+    @ReactMethod
+    fun webBrowserOpen(url: String, promise: Promise) = webBrowser.webBrowserOpen(url, JsPromise(promise))
+
+    @ReactMethod
+    fun streamFetchStart(id: String, url: String, method: String, headers: ReadableMap, body: String?, promise: Promise) {
+        JsPromise(promise).resolve(streamingFetch.streamFetchStart(id, url, method, headers.toStringMap(), body))
+    }
+
+    @ReactMethod
+    fun streamFetchAbort(id: String, promise: Promise) {
+        JsPromise(promise).resolve(streamingFetch.streamFetchAbort(id))
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun kvGet(key: String): String? = kvStore.kvGet(key)
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun kvSet(key: String, value: String): Boolean {
+        kvStore.kvSet(key, value)
+        return true
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun kvRemove(key: String): Boolean {
+        kvStore.kvRemove(key)
+        return true
+    }
+
+    @ReactMethod
+    fun sqliteOpen(name: String, promise: Promise) {
+        JsPromise(promise).resolve(sqlite.sqliteOpen(name))
+    }
+
+    @ReactMethod
+    fun sqliteExec(id: Int, sql: String, promise: Promise) {
+        sqlite.sqliteExec(id, sql)
+        JsPromise(promise).resolve(null)
+    }
+
+    @ReactMethod
+    fun sqliteRun(id: Int, sql: String, params: ReadableArray, promise: Promise) {
+        JsPromise(promise).resolve(sqlite.sqliteRun(id, sql, params.toKotlinList()))
+    }
+
+    @ReactMethod
+    fun sqliteAll(id: Int, sql: String, params: ReadableArray, promise: Promise) {
+        JsPromise(promise).resolve(sqlite.sqliteAll(id, sql, params.toKotlinList()))
+    }
+
+    @ReactMethod
+    fun sqliteClose(id: Int, promise: Promise) {
+        sqlite.sqliteClose(id)
+        JsPromise(promise).resolve(null)
+    }
+
+    @ReactMethod
+    fun backgroundTaskRegister(task: String, intervalMinutes: Double, promise: Promise) {
+        backgroundTasks.backgroundTaskRegister(task, intervalMinutes)
+        JsPromise(promise).resolve(null)
+    }
+
+    @ReactMethod
+    fun backgroundTaskUnregister(task: String, promise: Promise) {
+        backgroundTasks.backgroundTaskUnregister(task)
+        JsPromise(promise).resolve(null)
+    }
+
+    @ReactMethod
+    fun backgroundTaskIsRegistered(task: String, promise: Promise) {
+        JsPromise(promise).resolve(backgroundTasks.backgroundTaskIsRegistered(task))
+    }
+
+    @ReactMethod
+    fun filtersConfigure(config: ReadableMap, promise: Promise) = filter.filtersConfigure(config.toKotlinMap(), JsPromise(promise))
+
+    @ReactMethod
+    fun filtersStatus(promise: Promise) = filter.filtersStatus(JsPromise(promise))
+
+    @ReactMethod
+    fun filtersUpdateNow(background: Boolean?, promise: Promise) = filter.filtersUpdateNow(background, JsPromise(promise))
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun listsConfigure(enabled: Boolean): Boolean = selfUpdating.listsConfigure(enabled)
+
+    @ReactMethod
+    fun videoSitesReport(promise: Promise) = selfUpdating.videoSitesReport(JsPromise(promise))
+
+    @ReactMethod
+    fun debridAccounts(promise: Promise) = debrid.debridAccounts(JsPromise(promise))
+
+    @ReactMethod
+    fun debridConnectStart(service: String, promise: Promise) = debrid.debridConnectStart(service, JsPromise(promise))
+
+    @ReactMethod
+    fun debridConnectPoll(service: String, promise: Promise) = debrid.debridConnectPoll(service, JsPromise(promise))
+
+    @ReactMethod
+    fun debridConnectCancel(service: String, promise: Promise) = debrid.debridConnectCancel(service, JsPromise(promise))
+
+    @ReactMethod
+    fun debridSaveKey(service: String, key: String, promise: Promise) = debrid.debridSaveKey(service, key, JsPromise(promise))
+
+    @ReactMethod
+    fun debridDisconnect(service: String, promise: Promise) = debrid.debridDisconnect(service, JsPromise(promise))
+
+    @ReactMethod
+    fun debridRefreshAccount(service: String, promise: Promise) = debrid.debridRefreshAccount(service, JsPromise(promise))
+
+    @ReactMethod
+    fun debridCheck(service: String, source: String, promise: Promise) = debrid.debridCheck(service, source, JsPromise(promise))
+
+    @ReactMethod
+    fun addDebridTorrent(source: String, options: ReadableMap?, promise: Promise) =
+        debrid.addDebridTorrent(source, options?.toHashMap(), JsPromise(promise))
+
+    @ReactMethod
+    fun debridJobAction(id: String, action: String, promise: Promise) = debrid.debridJobAction(id, action, JsPromise(promise))
+
+    @ReactMethod
+    fun debridChooseFiles(id: String, filesJson: String, promise: Promise) = debrid.debridChooseFiles(id, filesJson, JsPromise(promise))
+
+    @ReactMethod
+    fun debridToTorrent(id: String, promise: Promise) = debrid.debridToTorrent(id, JsPromise(promise))
+
+    @ReactMethod
+    fun debridRefreshLink(id: String, promise: Promise) = debrid.debridRefreshLink(id, JsPromise(promise))
+
+    // endregion
+
+    // region Browser view commands
+
+    /**
+     * Runs a command of the browser view on the view with [tag], on the UI thread where the view's
+     * methods belong. A promise command (resetFound, followRedirect, openApp, findInPage, findNext,
+     * clearFind) settles through [view]'s own answer; the others resolve once the call returns.
+     */
+    @ReactMethod
+    fun browserCommand(tag: Int, command: String, args: ReadableMap?, promiseRaw: Promise) {
+        val promise = JsPromise(promiseRaw)
+        val values = args?.toHashMap() ?: emptyMap()
+        UiThreadUtil.runOnUiThread {
+            val view = UIManagerHelper.getUIManagerForReactTag(reactApplicationContext, tag)?.resolveView(tag) as? MaglevBrowserView
+            if (view == null) {
+                promise.reject("VIEW_GONE", "The browser was closed.", null)
+                return@runOnUiThread
+            }
+            try {
+                when (command) {
+                    "goBack" -> view.goBack()
+                    "goForward" -> view.goForward()
+                    "reload" -> view.reload()
+                    "stop" -> view.stop()
+                    "loadUrl" -> view.loadTyped(values["url"] as? String ?: "")
+                    "setVisitExempt" -> view.setVisitExempt(values["on"] == true)
+                    "openAnyway" -> view.openAnyway(values["url"] as? String ?: "")
+                    "forgetPage" -> view.forgetPage()
+                    "scan" -> view.scan()
+                    "resetFound" -> view.resetFound(promise)
+                    "clearData" -> view.clearData(values["cookies"] == true, values["cache"] == true)
+                    "followRedirect" -> view.followRedirect(values["url"] as? String ?: "", promise)
+                    "openApp" -> view.openApp(values["url"] as? String ?: "", promise)
+                    "clearHistoryList" -> view.clearHistoryList()
+                    "clearSiteStorage" -> view.clearSiteStorage()
+                    "findInPage" -> view.findInPage(values["query"] as? String ?: "", promise)
+                    "findNext" -> view.findNext(values["forward"] == true, promise)
+                    "clearFind" -> view.clearFind(promise)
+                    else -> promise.reject("INVALID_ARGUMENT", "Unknown browser command: $command", null)
+                }
+                if (command !in setOf("resetFound", "followRedirect", "openApp", "findInPage", "findNext", "clearFind")) {
+                    promise.resolve(null)
+                }
+            } catch (t: Throwable) {
+                promise.reject("INTERNAL", t.message ?: "The browser command failed", t)
+            }
         }
     }
 

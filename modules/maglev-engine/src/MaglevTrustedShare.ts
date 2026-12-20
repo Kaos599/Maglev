@@ -1,11 +1,11 @@
-import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+import { NativeModules, Platform } from 'react-native';
 
 // Asks Android whether the quick share card just handed the app this exact link. Only Maglev's own code can set it,
 // so it tells a real share apart from a maglev://add-download link that a web page or app opened.
 
 let Native: any = null;
 try {
-  Native = Platform.OS === 'android' ? requireOptionalNativeModule('MaglevEngine') : null;
+  Native = Platform.OS === 'android' ? (NativeModules.MaglevEngine ?? null) : null;
 } catch {
   Native = null;
 }

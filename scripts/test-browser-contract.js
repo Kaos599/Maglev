@@ -28,6 +28,8 @@ function check(name, fn) {
 }
 
 const view = stripKotlinComments(read(`${BROWSER}/MaglevBrowserView.kt`));
+const manager = stripKotlinComments(read(`${BROWSER}/MaglevBrowserViewManager.kt`));
+const enginePackage = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/MaglevEnginePackage.kt`));
 const mod = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt`));
 const ts = read(`${ENGINE}/src/MaglevBrowser.tsx`);
 const scan = read(`${BROWSER}/PageScan.kt`);
@@ -40,44 +42,44 @@ const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
 const MODULE_FUNCTIONS = ['clearBrowserData'];
 const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
 
-check('view is registered in MaglevEngineModule', () => {
-  assert(/View\(MaglevBrowserView::class\)\s*\{/.test(mod), 'View(MaglevBrowserView::class) missing');
-  assert(/class MaglevBrowserView\([^)]*\)\s*:\s*ExpoView\(/.test(view), 'MaglevBrowserView must extend ExpoView');
+check('view is registered in MaglevEnginePackage', () => {
+  assert(/MaglevBrowserViewManager\(\)/.test(enginePackage), 'MaglevBrowserViewManager() missing from the package');
+  assert(/class MaglevBrowserView\([^)]*\)\s*:\s*FrameLayout\(/.test(view), 'MaglevBrowserView must extend FrameLayout');
 });
 
 check('every event is declared natively, dispatched, and typed in the binding', () => {
-  const eventsDecl = /View\(MaglevBrowserView::class\)\s*\{\s*Events\(([^)]*)\)/.exec(mod);
-  assert(eventsDecl, 'Events(...) missing in the view definition');
+  const eventsDecl = /val EVENT_NAMES = listOf\(([\s\S]*?)\)/.exec(view);
+  assert(eventsDecl, 'EVENT_NAMES missing in the view');
   for (const e of EVENTS) {
-    assert(eventsDecl[1].includes(`"${e}"`), `${e} not in Events(...)`);
-    assert(new RegExp(`private val ${e} by EventDispatcher`).test(view), `${e} has no EventDispatcher in the view`);
+    assert(eventsDecl[1].includes(`"${e}"`), `${e} not in EVENT_NAMES`);
+    assert(new RegExp(`private fun ${e}\\(`).test(view), `${e} has no dispatcher in the view`);
     assert(new RegExp(`\\b${e}\\??:`).test(ts), `${e} missing in the TS binding`);
   }
 });
 
-check('every command is an AsyncFunction on the view and in the binding ref', () => {
+check('every command is a browserCommand branch and in the binding ref', () => {
   for (const c of COMMANDS) {
-    assert(new RegExp(`AsyncFunction\\("${c}"\\)\\s*\\{\\s*view:`).test(mod), `${c} is not a view AsyncFunction`);
+    assert(new RegExp(`"${c}" ->`).test(mod), `${c} is not a browserCommand branch`);
     assert(new RegExp(`\\b${c}\\(`).test(ts), `${c} missing in the TS binding`);
   }
 });
 
 check('every prop is declared natively and in the binding', () => {
   for (const p of PROPS) {
-    assert(new RegExp(`Prop\\("${p}"\\)`).test(mod), `Prop ${p} missing`);
+    assert(new RegExp(`@ReactProp\\(name = "${p}"\\)`).test(manager), `Prop ${p} missing`);
     assert(new RegExp(`\\b${p}\\??:`).test(ts), `${p} missing in the TS binding`);
   }
 });
 
 check('module functions exist natively and in the binding', () => {
   for (const f of MODULE_FUNCTIONS) {
-    assert(new RegExp(`AsyncFunction\\("${f}"\\)\\s*\\{[^\\n]*promise`).test(mod), `${f} missing in the module`);
+    assert(new RegExp(`fun ${f}\\(`).test(mod), `${f} missing in the module`);
     assert(ts.includes(`'${f}'`), `${f} missing in the TS binding`);
   }
 });
 
 check('binding uses the native view manager and no fake data', () => {
-  assert(/requireNativeViewManager<[^>]*>\('MaglevEngine', 'MaglevBrowserView'\)/.test(ts), 'requireNativeViewManager call');
+  assert(/requireNativeComponent<NativeProps>\('MaglevBrowser'\)/.test(ts), 'requireNativeComponent call');
   assert(/isn't available in this build/.test(ts), 'plain fallback message');
 });
 
@@ -211,7 +213,7 @@ check('popups use a capture view and need a user gesture', () => {
 });
 
 check('the WebView is destroyed when the view is dropped', () => {
-  assert(/OnViewDestroys\s*\{[^}]*destroyBrowser\(\)/.test(mod), 'OnViewDestroys calls destroyBrowser');
+  assert(/onDropViewInstance\(view: MaglevBrowserView\)[\s\S]{0,120}destroyBrowser\(\)/.test(manager), 'onDropViewInstance calls destroyBrowser');
   assert(/\.destroy\(\)/.test(view), 'WebView.destroy()');
   assert(view.includes('removeJavascriptInterface'), 'bridge removed on destroy');
 });
@@ -249,10 +251,10 @@ check('page scan bridge exposes exactly one method and validates input', () => {
 check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s timeouts', () => {
   const part = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/FilterModulePart.kt`));
   for (const f of FILTER_FUNCTIONS) {
-    assert(part.includes(`AsyncFunction("${f}")`), `${f} not in FilterModulePart.kt`);
+    assert(part.includes(`fun ${f}(`), `${f} not in FilterModulePart.kt`);
     assert(ts.includes(`'${f}'`), `${f} missing in the TS binding`);
   }
-  assert(/filterFunctions \{ context \}/.test(mod), 'definition() calls filterFunctions');
+  assert(/FilterPart\(\{ context \}\)/.test(mod), 'the module holds a FilterPart');
   assert(/"onFilterStatus"/.test(mod), 'onFilterStatus is a module event');
   const fetch = read(`${BROWSER}/filters/FilterFetch.kt`);
   const store = read(`${BROWSER}/filters/FilterStore.kt`);

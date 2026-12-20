@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Platform, requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
+import { findNodeHandle, NativeModules, Platform, requireNativeComponent } from 'react-native';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 
@@ -299,7 +299,7 @@ type NativeProps = {
 
 let Native: any = null;
 try {
-  Native = Platform.OS === 'android' ? requireOptionalNativeModule('MaglevEngine') : null;
+  Native = Platform.OS === 'android' ? (NativeModules.MaglevEngine ?? null) : null;
 } catch {
   Native = null;
 }
@@ -307,8 +307,7 @@ try {
 /** True when the native browser view can render (Android with the engine module). */
 const browserAvailable: boolean = Native != null;
 
-const NativeBrowser: React.ComponentType<NativeProps & React.RefAttributes<MaglevBrowserRef>> | null =
-  browserAvailable ? requireNativeViewManager<NativeProps>('MaglevEngine', 'MaglevBrowserView') : null;
+const NativeBrowser = browserAvailable ? requireNativeComponent<NativeProps>('MaglevBrowser') : null;
 
 const NOT_AVAILABLE = "The browser isn't available in this build.";
 /** The screens show their own copy first (constants/copy.ts `noWebView`); this is the last guard. */
@@ -449,36 +448,45 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
   { onPage, onFound, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
   ref,
 ) {
-  const nativeRef = React.useRef<MaglevBrowserRef | null>(null);
+  const nativeRef = React.useRef<React.ComponentRef<NonNullable<typeof NativeBrowser>> | null>(null);
+  /** Runs one command of the native view. A view that is gone resolves nothing, as the old ref calls did. */
+  const command = React.useCallback(<T,>(name: string, args: Record<string, unknown> | null = null): Promise<T> => {
+    const tag = nativeRef.current ? findNodeHandle(nativeRef.current) : null;
+    if (tag == null) return Promise.resolve(undefined as T);
+    return Native.browserCommand(tag, name, args) as Promise<T>;
+  }, []);
+  const quietly = (name: string, args: Record<string, unknown> | null = null) => {
+    command(name, args).catch(() => {});
+  };
   React.useImperativeHandle(
     ref,
     () => ({
-      goBack: () => nativeRef.current?.goBack(),
-      goForward: () => nativeRef.current?.goForward(),
-      reload: () => nativeRef.current?.reload(),
-      stop: () => nativeRef.current?.stop(),
-      loadUrl: (url: string) => nativeRef.current?.loadUrl(url),
-      scan: () => nativeRef.current?.scan(),
-      resetFound: () => nativeRef.current?.resetFound() ?? Promise.resolve(),
-      clearData: (options: BrowserClearOptions) => nativeRef.current?.clearData(options),
-      clearHistoryList: () => nativeRef.current?.clearHistoryList(),
-      followRedirect: (url: string) => nativeRef.current?.followRedirect(url) ?? Promise.resolve(),
-      findInPage: (query: string) => nativeRef.current?.findInPage(query) ?? Promise.resolve(),
-      findNext: (forward: boolean) => nativeRef.current?.findNext(forward) ?? Promise.resolve(),
-      clearFind: () => nativeRef.current?.clearFind() ?? Promise.resolve(),
-      clearSiteStorage: () => nativeRef.current?.clearSiteStorage() ?? Promise.resolve(),
-      setVisitExempt: (on: boolean) => nativeRef.current?.setVisitExempt(on),
-      openAnyway: (url: string) => nativeRef.current?.openAnyway(url),
-      forgetPage: () => nativeRef.current?.forgetPage(),
+      goBack: () => quietly('goBack'),
+      goForward: () => quietly('goForward'),
+      reload: () => quietly('reload'),
+      stop: () => quietly('stop'),
+      loadUrl: (url: string) => quietly('loadUrl', { url }),
+      scan: () => quietly('scan'),
+      resetFound: () => command('resetFound'),
+      clearData: (options: BrowserClearOptions) => quietly('clearData', options as unknown as Record<string, unknown>),
+      clearHistoryList: () => quietly('clearHistoryList'),
+      followRedirect: (url: string) => command('followRedirect', { url }),
+      findInPage: (query: string) => command('findInPage', { query }),
+      findNext: (forward: boolean) => command('findNext', { forward }),
+      clearFind: () => command('clearFind'),
+      clearSiteStorage: () => command('clearSiteStorage'),
+      setVisitExempt: (on: boolean) => quietly('setVisitExempt', { on }),
+      openAnyway: (url: string) => quietly('openAnyway', { url }),
+      forgetPage: () => quietly('forgetPage'),
       openApp: async (url: string): Promise<OpenAppResult> => {
         try {
-          return (await nativeRef.current?.openApp(url)) ?? { opened: false, fallbackUrl: null };
+          return await command<OpenAppResult>('openApp', { url });
         } catch {
           return { opened: false, fallbackUrl: null };
         }
       },
     }),
-    [],
+    [command],
   );
 
   // The answer can turn false once the WebView's first load failed, and then the view must not mount again.

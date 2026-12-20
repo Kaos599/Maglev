@@ -29,7 +29,7 @@ async function main() {
   const dlCopy = read('utils/downloadCopy.ts');
 
   console.log('share a finished download');
-  check('module exposes shareDownload', /AsyncFunction\("shareDownload"\)/.test(module_));
+  check('module exposes shareDownload', /fun shareDownload\(/.test(module_));
   check('host has shareDownload requiring finished', /fun shareDownload\(id: String\)/.test(host) && /shareDownload[\s\S]{0,1200}"finished"/.test(host));
   check('FileActions can share a document URI', /fun shareUri\(/.test(actions));
   check('TS type has shareDownload', /shareDownload\(id: string\): Promise<EngineResult>/.test(types));
@@ -40,7 +40,7 @@ async function main() {
   check('share failure text lives in downloadCopy', /export const SHARE_FAILED_TEXT/.test(dlCopy) && /SHARE_FAILED_TEXT/.test(dlHook));
 
   console.log('mobile data awareness');
-  check('module exposes getNetworkState', /AsyncFunction\("getNetworkState"\)/.test(module_));
+  check('module exposes getNetworkState', /fun getNetworkState\(/.test(module_));
   check('host has networkState with metered and connected', /fun networkState\(\)/.test(host) && /"metered"/.test(host) && /"connected"/.test(host));
   check('TS type has getNetworkState', /getNetworkState\(\): Promise<EngineResult<NetworkState>>/.test(types) && /interface NetworkState/.test(types));
   check('bridge routes getNetworkState', /route\('getNetworkState'/.test(bridge));

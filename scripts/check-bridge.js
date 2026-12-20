@@ -2,8 +2,9 @@
 // Drift check across the native bridge. Plain Node, no dependencies. Run: npm run check:bridge
 //
 //  (a) Every Kotlin `external fun` has a Rust JNI symbol Java_<package>_<Class>_<name>, and every Rust symbol has one.
-//  (b) Every Function("x") / AsyncFunction("x") the Kotlin modules declare is used in the TypeScript that talks to native
-//      code: modules/maglev-engine/src plus any file that calls requireOptionalNativeModule (utils/lists, utils/watch ...).
+//  (b) Every @ReactMethod (and any Expo DSL Function("x") / AsyncFunction("x") left) the Kotlin modules declare is used in
+//      the TypeScript that talks to native code: modules/maglev-engine/src plus any file that calls
+//      requireOptionalNativeModule (utils/lists, utils/watch ...).
 //  (c) Every native method that TypeScript calls (on a requireOptionalNativeModule object, on the browser view ref, and
 //      through the callNative-style wrappers) is declared in Kotlin. Calls with a computed name are not seen.
 //  (d) The mock engine needs no check of its own: MaglevMockEngine and MaglevEngineBridge both declare
@@ -60,16 +61,22 @@ for (const f of walk(RUST, /\.rs$/)) {
 for (const [sym, where] of ktJni) if (!rsJni.has(sym)) problems.push(where.split(' ')[0] + ': ' + where.split(' ')[1] + ' has no Rust symbol ' + sym);
 for (const [sym, where] of rsJni) if (!ktJni.has(sym)) problems.push(where + ': Rust symbol ' + sym + ' has no Kotlin external fun');
 
-// (b) Expo module functions used from TypeScript
+// (b) Native module functions used from TypeScript. A function is either a legacy @ReactMethod or,
+//     before the host port, an Expo DSL Function/AsyncFunction entry.
 const tsFiles = [...new Set([
   ...walk(TS, /\.tsx?$/),
-  ...walk(ROOT, /\.tsx?$/, [], SKIP).filter((f) => /require(?:Optional)?Native(?:Module|ViewManager)/.test(read(f))),
+  ...walk(ROOT, /\.tsx?$/, [], SKIP).filter((f) => /require(?:Optional)?Native(?:Module|ViewManager)|NativeModules\./.test(read(f))),
 ])];
 const tsText = tsFiles.map(read).join('\n');
 const expoFns = new Map();
+// NativeEventEmitter calls these two itself; no TypeScript names them.
+const HOST_PLUMBING = new Set(['addListener', 'removeListeners']);
 for (const f of ktFiles) {
   const t = read(f);
   for (const m of t.matchAll(/\b(?:Async)?Function\("(\w+)"/g)) expoFns.set(m[1], rel(f) + ':' + lineOf(t, m.index));
+  for (const m of t.matchAll(/@ReactMethod(?:\([^)]*\))?\s*\n\s*fun\s+(\w+)/g)) {
+    if (!HOST_PLUMBING.has(m[1])) expoFns.set(m[1], rel(f) + ':' + lineOf(t, m.index));
+  }
 }
 for (const [name, where] of expoFns) {
   if (!new RegExp('\\b' + name + '\\b').test(tsText)) problems.push(where + ': module function ' + name + ' is never used in modules/maglev-engine/src');

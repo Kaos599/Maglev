@@ -200,7 +200,7 @@ check('kotlin: https-first on typed loads and link or redirect navigations', /ht
 check('kotlin: $removeparam cleans every top-level load the view starts, before the https try', (() => {
   const start = /private fun startLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
   const begin = /private fun beginLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
-  const follow = /fun followRedirect\(raw: String, promise: Promise\) \{[\s\S]*?\n    \}/.exec(view);
+  const follow = /fun followRedirect\(raw: String, promise: JsPromise\) \{[\s\S]*?\n    \}/.exec(view);
   if (!start || !begin || !follow) return false;
   return /beginLoad\(withoutTracking\(url\)\)/.test(start[0]) &&
     // Right after a cold start the lists may still be loading: the load waits for them off the main thread.
@@ -235,11 +235,11 @@ check('event type has tapped', /tapped: boolean;/.test(read('modules/maglev-engi
 const browserPrefs = read('utils/prefs/browser.ts');
 const browserProps = read('modules/maglev-engine/src/MaglevBrowser.tsx');
 const tab = read('components/browser/TabWebView.tsx');
-const browserModule = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+const browserModule = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserViewManager.kt');
 check('redirect switch: saved preferences tolerate older data and reach the native view',
   /strings\(o.redirectBlockHosts\)\.map\(redirectSiteKey\)/.test(browserPrefs) &&
   /redirectBlockHosts=\{prefs.redirectBlockHosts\}/.test(screen) && /redirectBlockHosts=\{redirectBlockHosts\}/.test(tab) &&
-  /redirectBlockHosts\?: string\[\]/.test(browserProps) && browserModule.includes('Prop("redirectBlockHosts")'));
+  /redirectBlockHosts\?: string\[\]/.test(browserProps) && browserModule.includes('@ReactProp(name = "redirectBlockHosts")'));
 const overrideStart = view.indexOf('override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest)');
 const overrideEnd = view.indexOf('override fun onReceivedError', overrideStart);
 const mainOverride = view.slice(overrideStart, overrideEnd);

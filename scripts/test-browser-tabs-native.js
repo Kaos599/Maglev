@@ -14,6 +14,7 @@ const view = read(`${base}/browser/MaglevBrowserView.kt`);
 const wipe = read(`${base}/browser/HistoryWipe.kt`);
 const host = read(`${base}/browser/RegistrableHost.kt`);
 const mod = read(`${base}/MaglevEngineModule.kt`);
+const manager = read(`${base}/browser/MaglevBrowserViewManager.kt`);
 const fn = (src, re) => { const m = re.exec(src); return m ? m[0] : ''; };
 // Body of a Kotlin function from its signature to the next 4-space-indented closing brace.
 const body = (name) => fn(view, new RegExp(`fun ${name}\\([\\s\\S]*?\\n    \\}\\n`));
@@ -111,19 +112,19 @@ check('resuming cancels a pending pause', /if \(active\) \{\s*pausePending = fal
 
 console.log('HistoryWipe');
 check('the wipe counter is bumped only after a real wipe', /fun wipeCount\(context: Context\): Int/.test(wipe) && /bumpWipeCount\(context\)/.test(wipe) && wipe.indexOf('db.close()') < wipe.indexOf('bumpWipeCount(context)') && wipe.indexOf('if (!isArmed(context)) return') < wipe.indexOf('bumpWipeCount(context)'));
-check('getHistoryWipeCount is an AsyncFunction in the module and the TS bridge', /AsyncFunction\("getHistoryWipeCount"\)/.test(mod) && /HistoryWipe\.wipeCount\(c\)/.test(mod) && /export async function getHistoryWipeCount/.test(read('modules/maglev-engine/src/MaglevBrowser.tsx')));
+check('getHistoryWipeCount is an AsyncFunction in the module and the TS bridge', /fun getHistoryWipeCount\(/.test(mod) && /HistoryWipe\.wipeCount\(c\)/.test(mod) && /export async function getHistoryWipeCount/.test(read('modules/maglev-engine/src/MaglevBrowser.tsx')));
 check('deletes pages', /DELETE FROM pages/.test(wipe));
 check('tabs deleted in its own try', /try \{\s*db\.execSQL\("DELETE FROM tabs"\)\s*\} catch/.test(wipe));
 check('active_tab deleted in its own try', /try \{\s*db\.execSQL\("DELETE FROM meta WHERE key='active_tab'"\)\s*\} catch/.test(wipe));
 
 console.log('module registration');
-const events = /Events\(([^)]*)\)/.exec(mod.slice(mod.indexOf('View(MaglevBrowserView::class)')));
+const events = /val EVENT_NAMES = listOf\(([\s\S]*?)\)/.exec(view);
 for (const e of ['onNewWindow', 'onPopupRequest', 'onPopupBlocked', 'onLongPress']) {
   check(`${e} in Events(...)`, !!events && events[1].includes(`"${e}"`));
-  check(`${e} has an EventDispatcher`, new RegExp(`private val ${e} by EventDispatcher`).test(view));
+  check(`${e} has an EventDispatcher`, new RegExp(`private fun ${e}\\(`).test(view));
 }
-for (const p of ['active', 'popupPolicy', 'popupAllowHosts', 'popupBlockHosts']) check(`Prop ${p}`, new RegExp(`Prop\\("${p}"\\)`).test(mod));
-for (const c of ['followRedirect', 'openApp']) check(`AsyncFunction ${c}`, new RegExp(`AsyncFunction\\("${c}"\\)\\s*\\{\\s*view:`).test(mod));
+for (const p of ['active', 'popupPolicy', 'popupAllowHosts', 'popupBlockHosts']) check(`Prop ${p}`, new RegExp(`@ReactProp\\(name = "${p}"\\)`).test(manager));
+for (const c of ['followRedirect', 'openApp']) check(`AsyncFunction ${c}`, new RegExp(`"${c}" -> view\\.`).test(mod));
 check('popupAllowHosts and popupBlockHosts matched by suffix (PopupRules.hostListed)', /h\.endsWith\(".\$n"\)/.test(host) && /hostListed\(host, popupAllowHosts\)/.test(view) && /hostListed\(host, popupBlockHosts\)/.test(view));
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }

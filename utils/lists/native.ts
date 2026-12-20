@@ -1,11 +1,10 @@
 // The daily background filter list job lives in Kotlin (WorkManager) and runs with Maglev closed, so it can't read the
 // app's settings. This hands it the on/off switch; which lists are on reaches native through utils/filters.
-import { Platform } from 'react-native';
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { NativeModules, Platform } from 'react-native';
 
 let Native: { listsConfigure?: (enabled: boolean) => Promise<unknown> } | null = null;
 try {
-  Native = Platform.OS === 'android' ? requireOptionalNativeModule('MaglevEngine') : null;
+  Native = Platform.OS === 'android' ? (NativeModules.MaglevEngine ?? null) : null;
 } catch {
   Native = null;
 }

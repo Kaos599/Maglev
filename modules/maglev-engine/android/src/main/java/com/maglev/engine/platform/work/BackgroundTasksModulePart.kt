@@ -1,23 +1,22 @@
 package com.maglev.engine.platform.work
 
 import android.content.Context
-import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 
 /**
- * The background-task entries the TypeScript facade calls (platform/work.ts). They live apart
- * from MaglevEngineModule.definition() for the same 64 KB reason as the other parts.
+ * The background-task entries the TypeScript facade calls (platform/work.ts).
  *
  * The JS task itself is registered with AppRegistry in the headless run, so these only schedule
  * and inspect the WorkManager job.
  */
-internal fun ModuleDefinitionBuilder.backgroundTaskFunctions(context: () -> Context?) {
-    AsyncFunction("backgroundTaskRegister") { task: String, intervalMinutes: Double ->
+internal class BackgroundTasksPart(private val context: () -> Context?) {
+    fun backgroundTaskRegister(task: String, intervalMinutes: Double) {
         context()?.let { BackgroundTasks.register(it, task, intervalMinutes.toLong()) }
     }
-    AsyncFunction("backgroundTaskUnregister") { task: String ->
+
+    fun backgroundTaskUnregister(task: String) {
         context()?.let { BackgroundTasks.unregister(it, task) }
     }
-    AsyncFunction("backgroundTaskIsRegistered") { task: String ->
+
+    fun backgroundTaskIsRegistered(task: String): Boolean =
         context()?.let { BackgroundTasks.isRegistered(it, task) } ?: false
-    }
 }

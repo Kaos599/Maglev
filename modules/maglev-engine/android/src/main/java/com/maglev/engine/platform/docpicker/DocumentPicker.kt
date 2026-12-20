@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
-import expo.modules.kotlin.Promise
+import com.maglev.engine.host.JsPromise
 import java.io.File
 
 /**
@@ -20,7 +20,7 @@ internal object DocumentPicker {
     /** Request code the module's OnActivityResult checks. */
     const val REQUEST_CODE = 7422
 
-    private var pending: Promise? = null
+    private var pending: JsPromise? = null
     private var pendingMultiple = false
     private var pendingCopy = true
 
@@ -29,7 +29,7 @@ internal object DocumentPicker {
         types: List<String>,
         multiple: Boolean,
         copyToCacheDirectory: Boolean,
-        promise: Promise,
+        promise: JsPromise,
     ) {
         if (pending != null) {
             promise.reject("PICKER_BUSY", "A file picker is already open", null)

@@ -30,6 +30,7 @@ require('node:module').registerHooks({
 
 const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
 const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+const manager = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserViewManager.kt');
 const ts = read('modules/maglev-engine/src/MaglevBrowser.tsx');
 const tab = read('components/browser/TabWebView.tsx');
 const bar = read('components/browser/FindBar.tsx');
@@ -41,28 +42,28 @@ const pkg = read('package.json');
 
 async function main() {
   console.log('native view');
-  check('findInPage uses findAllAsync', /fun findInPage\(query: String, promise: Promise\)[\s\S]{0,400}findAllAsync\(query\)/.test(kt));
-  check('findNext uses WebView.findNext(forward)', /fun findNext\(forward: Boolean, promise: Promise\)[\s\S]{0,300}webView\.findNext\(forward\)/.test(kt));
-  check('clearFind uses clearMatches', /fun clearFind\(promise: Promise\)[\s\S]{0,300}webView\.clearMatches\(\)/.test(kt));
+  check('findInPage uses findAllAsync', /fun findInPage\(query: String, promise: JsPromise\)[\s\S]{0,400}findAllAsync\(query\)/.test(kt));
+  check('findNext uses WebView.findNext(forward)', /fun findNext\(forward: Boolean, promise: JsPromise\)[\s\S]{0,300}webView\.findNext\(forward\)/.test(kt));
+  check('clearFind uses clearMatches', /fun clearFind\(promise: JsPromise\)[\s\S]{0,300}webView\.clearMatches\(\)/.test(kt));
   check('the three commands reject with VIEW_GONE on a destroyed view', ['findInPage', 'findNext', 'clearFind'].every((n) => new RegExp(`fun ${n}\\([^)]*\\) \\{\\s*if \\(destroyed\\) \\{\\s*promise\\.reject\\("VIEW_GONE"`).test(kt)));
   check('setFindListener emits onFindResult with active, total and done', /setFindListener \{[^}]*onFindResult\(mapOf\("active" to \w+, "total" to \w+, "done" to \w+\)\)/.test(kt));
   check('the listener lives in configureWebView, so a crash-recreated WebView gets it again', /private fun configureWebView\(w: WebView\)[\s\S]*?setFindListener[\s\S]*?setOnTouchListener/.test(kt));
-  check('onFindResult is an EventDispatcher', /private val onFindResult by EventDispatcher<Map<String, Any\?>>\(\)/.test(kt));
+  check('onFindResult is an EventDispatcher', /private fun onFindResult\(/.test(kt));
   check('textZoom is clamped to 50..200', /fun setTextZoom\(value: Int\)[\s\S]{0,120}value\.coerceIn\(50, 200\)/.test(kt));
   check('textZoom reaches settings.textZoom, also in configureWebView (crash recreate)', /webView\.settings\.textZoom = v/.test(kt) && /private fun configureWebView\(w: WebView\)[\s\S]*?s\.textZoom = textZoom[\s\S]*?setOnTouchListener/.test(kt));
   check('textZoom defaults to 100', /private var textZoom = 100/.test(kt));
   check('pinch zoom stays on', /s\.builtInZoomControls = true/.test(kt) && /s\.displayZoomControls = false/.test(kt) && /s\.setSupportZoom\(true\)/.test(kt));
 
   console.log('module registration');
-  check('the view declares onFindResult', /Events\([^)]*"onFindResult"/.test(mod));
-  check('Prop textZoom calls setTextZoom', /Prop\("textZoom"\) \{ view: MaglevBrowserView, value: Int -> view\.setTextZoom\(value\) \}/.test(mod));
-  check('findInPage, findNext and clearFind are AsyncFunctions on the view', /AsyncFunction\("findInPage"\) \{ view: MaglevBrowserView, query: String, promise: Promise/.test(mod) && /AsyncFunction\("findNext"\) \{ view: MaglevBrowserView, forward: Boolean, promise: Promise/.test(mod) && /AsyncFunction\("clearFind"\) \{ view: MaglevBrowserView, promise: Promise/.test(mod));
+  check('the view declares onFindResult', /"onFindResult"/.test(kt));
+  check('Prop textZoom calls setTextZoom', /@ReactProp\(name = "textZoom"\)/.test(manager) && /fun setTextZoom\(view: MaglevBrowserView, value: Int\) = view\.setTextZoom\(value\)/.test(manager));
+  check('findInPage, findNext and clearFind are AsyncFunctions on the view', /"findInPage" -> view\.findInPage\(/.test(mod) && /"findNext" -> view\.findNext\(/.test(mod) && /"clearFind" -> view\.clearFind\(/.test(mod));
 
   console.log('TS wrapper');
   check('the result event type', /BrowserFindResultEvent = \{ active: number; total: number; done: boolean \}/.test(ts));
   check('textZoom prop and onFindResult in the props and native props', (ts.match(/textZoom\?: number/g) || []).length === 2 && (ts.match(/onFindResult\?:/g) || []).length === 2);
   check('the ref has findInPage, findNext and clearFind', /findInPage\(query: string\): Promise<void>/.test(ts) && /findNext\(forward: boolean\): Promise<void>/.test(ts) && /clearFind\(\): Promise<void>/.test(ts));
-  check('the commands reach the native ref', /findInPage: \(query: string\) => nativeRef\.current\?\.findInPage\(query\)/.test(ts) && /findNext: \(forward: boolean\) => nativeRef\.current\?\.findNext\(forward\)/.test(ts) && /clearFind: \(\) => nativeRef\.current\?\.clearFind\(\)/.test(ts));
+  check('the commands reach the native ref', /findInPage: \(query: string\) => command\('findInPage', \{ query \}\)/.test(ts) && /findNext: \(forward: boolean\) => command\('findNext', \{ forward \}\)/.test(ts) && /clearFind: \(\) => command\('clearFind'\)/.test(ts));
   check('the event is unwrapped from nativeEvent', /onFindResult=\{onFindResult \? \(e\) => onFindResult\(e\.nativeEvent\)/.test(ts));
   check('every live tab view gets textZoom and a tab-id onFindResult', /textZoom=\{textZoom\}/.test(tab) && /onFindResult:\s*\(e[^)]*\)\s*=>\s*h\.onFindResult\(id, e\)/.test(tab) && /\{\.\.\.boundHandlers\}/.test(tab) && /textZoom=\{prefs\.browserTextZoom\}/.test(scr));
 

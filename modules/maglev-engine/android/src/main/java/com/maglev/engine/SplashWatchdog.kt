@@ -1,6 +1,7 @@
 package com.maglev.engine
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
@@ -11,7 +12,6 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.window.SplashScreenView
 import androidx.annotation.RequiresApi
-import expo.modules.core.interfaces.ReactActivityLifecycleListener
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,9 +33,9 @@ import org.json.JSONObject
  * SplashScreenView is still in the window then (a hand-off nobody removed), it removes it. Each case is written to
  * [SplashNotes], which JS moves into the crash log (utils/crashLog.ts), so the crash report shows it.
  *
- * One instance per activity, made by MaglevEnginePackage. Every callback runs on the main thread.
+ * Registered as an activity lifecycle callback by MaglevEngineModule. Every callback runs on the main thread.
  */
-class SplashWatchdog : ReactActivityLifecycleListener {
+class SplashWatchdog : Application.ActivityLifecycleCallbacks {
     private val main = Handler(Looper.getMainLooper())
     private var drawn = false
     private var watched: View? = null
@@ -50,7 +50,7 @@ class SplashWatchdog : ReactActivityLifecycleListener {
         }
     }
 
-    override fun onCreate(activity: Activity, savedInstanceState: Bundle?) {
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
         val decor = activity.window?.decorView ?: return
         watched = decor
         // Listen on the window's own observer, which exists from attach on, rather than on the stand-in observer a view
@@ -70,19 +70,23 @@ class SplashWatchdog : ReactActivityLifecycleListener {
     }
 
     // Counted from each return to the front: a splash behind another app is nobody's problem yet.
-    override fun onResume(activity: Activity) {
+    override fun onActivityResumed(activity: Activity) {
         cancel()
         val check = Runnable { check(activity) }
         pending = check
         main.postDelayed(check, STALL_MS)
     }
 
-    override fun onPause(activity: Activity) = cancel()
+    override fun onActivityPaused(activity: Activity) = cancel()
 
-    override fun onDestroy(activity: Activity) {
+    override fun onActivityDestroyed(activity: Activity) {
         cancel()
         stopWatching()
     }
+
+    override fun onActivityStarted(activity: Activity) = Unit
+    override fun onActivityStopped(activity: Activity) = Unit
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 
     private fun check(activity: Activity) {
         pending = null

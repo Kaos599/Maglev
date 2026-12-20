@@ -20,7 +20,7 @@ const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
 const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
 const intent = read('app/+native-intent.tsx');
 
-check('module exposes openDownloadFolder', /AsyncFunction\("openDownloadFolder"\)/.test(module_));
+check('module exposes openDownloadFolder', /fun openDownloadFolder\(/.test(module_));
 check('host has openDownloadFolder reading the downloads list', /fun openDownloadFolder\(id: String\)/.test(host) && /openDownloadFolder[\s\S]{0,900}downloads/.test(host));
 check('openDownloadFolder is not limited to finished', !/openDownloadFolder[\s\S]{0,900}state"\] != "finished"/.test(host));
 check('TS type has openDownloadFolder', /openDownloadFolder\(id: string\): Promise<EngineResult>/.test(types));

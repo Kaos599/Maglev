@@ -1,23 +1,21 @@
 package com.maglev.engine.platform.kv
 
 import android.content.Context
-import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 
 /**
  * The key-value entries the TypeScript facade calls (platform/kv.ts). They are synchronous
- * `Function`s because the JS side reads them during render, and they live apart from
- * MaglevEngineModule.definition() for the same 64 KB reason as the other parts.
+ * because the JS side reads them during render.
+ *
+ * The module declares one ReactMethod per function; this class holds the work.
  */
-internal fun ModuleDefinitionBuilder.kvStoreFunctions(context: () -> Context?) {
-    Function("kvGet") { key: String ->
-        context()?.let { KvStore.get(it, key) }
+internal class KvStorePart(private val context: () -> Context?) {
+    fun kvGet(key: String): String? = context()?.let { KvStore.get(it, key) }
+
+    fun kvSet(key: String, value: String) {
+        context()?.let { KvStore.set(it, key, value) }
     }
-    Function("kvSet") { key: String, value: String ->
-        val c = context()
-        if (c != null) KvStore.set(c, key, value)
-    }
-    Function("kvRemove") { key: String ->
-        val c = context()
-        if (c != null) KvStore.remove(c, key)
+
+    fun kvRemove(key: String) {
+        context()?.let { KvStore.remove(it, key) }
     }
 }

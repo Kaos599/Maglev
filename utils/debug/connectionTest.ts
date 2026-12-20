@@ -4,8 +4,7 @@
  * Maglev's downloader over HTTP/1.1 and HTTP/2, OkHttp, and Android's HttpEngine. This file makes the call and words
  * the answers; header values never come back from native, only which headers were sent.
  */
-import { Platform } from 'react-native';
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { NativeModules, Platform } from 'react-native';
 import { connectionTest as copy } from '../../constants/copy';
 import { formatBytes } from '../../constants/format';
 
@@ -45,7 +44,7 @@ export type ConnResult = { ok: true; report: ConnReport } | { ok: false; message
 type Native = { testConnection?: (url: string, optionsJson: string) => Promise<Record<string, unknown> | null> };
 let native: Native | null = null;
 try {
-  native = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('MaglevDebug') : null;
+  native = Platform.OS === 'android' ? (NativeModules.MaglevDebug as Native | null) ?? null : null;
 } catch {
   native = null;
 }

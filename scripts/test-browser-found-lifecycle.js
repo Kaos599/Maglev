@@ -60,11 +60,11 @@ check('runs the page scan', /scan\(\)|scanNow\(\)/.test(rf));
 check('a loading page is scanned after the load ends', /scanAfterLoad/.test(rf) && /scanAfterLoad/.test(block(view, /override fun onPageFinished\(/)));
 
 console.log('resetFound (module and wrapper)');
-const reg = block(mod, /View\(MaglevBrowserView::class\)/);
-check('module registers resetFound on the browser view', /AsyncFunction\("resetFound"\)/.test(reg));
-check('registration takes a Promise', /AsyncFunction\("resetFound"\)\s*\{\s*view: MaglevBrowserView,\s*promise: Promise/.test(reg));
+const reg = block(mod, /fun browserCommand\(/);
+check('module registers resetFound on the browser view', /"resetFound" -> view\.resetFound\(/.test(reg));
+check('registration takes a Promise', /"resetFound" -> view\.resetFound\(promise\)/.test(reg));
 check('TS ref types resetFound as a Promise<void>', /resetFound\(\): Promise<void>/.test(wrapper));
-check('TS handle forwards resetFound', /resetFound:\s*\(\)\s*=>/.test(wrapper) && /nativeRef\.current\?\.resetFound\(\)/.test(wrapper));
+check('TS handle forwards resetFound', /resetFound:\s*\(\)\s*=>/.test(wrapper) && /command\('resetFound'\)/.test(wrapper));
 
 async function screen() {
   const d = await import('../components/browser/foundDismiss.ts');

@@ -1,4 +1,4 @@
-import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+import { NativeModules, Platform } from 'react-native';
 import type { WatchNotification } from './cycle';
 import type { NetworkState } from './logic';
 
@@ -13,7 +13,7 @@ let native: NativeWatch | null | undefined;
 function mod(): NativeWatch | null {
   if (native === undefined) {
     try {
-      native = Platform.OS === 'android' ? requireOptionalNativeModule<NativeWatch>('MaglevWatch') : null;
+      native = Platform.OS === 'android' ? (NativeModules.MaglevWatch as NativeWatch | null) ?? null : null;
     } catch {
       native = null;
     }

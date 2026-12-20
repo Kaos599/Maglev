@@ -1,4 +1,4 @@
-import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+import { NativeModules, Platform } from 'react-native';
 
 /**
  * The MaglevEngine Kotlin module, or null where there is none (web, Node tests, an older APK).
@@ -6,7 +6,7 @@ import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
  */
 let nativeModule: any = null;
 try {
-  nativeModule = Platform.OS === 'android' ? requireOptionalNativeModule('MaglevEngine') : null;
+  nativeModule = Platform.OS === 'android' ? (NativeModules.MaglevEngine ?? null) : null;
 } catch {
   nativeModule = null;
 }

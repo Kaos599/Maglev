@@ -54,7 +54,7 @@ check('the embedded key is the SPKI base64 of a P-256 key', () => {
   must(!/PRIVATE/i.test(keys), 'looks like it holds a private key');
 });
 check('the module registers verifyListSignature', () => {
-  must(/AsyncFunction\("verifyListSignature"\)\s*\{\s*body: String, sigB64: String, promise: Promise/.test(mod), 'verifyListSignature');
+  must(/fun verifyListSignature\(body: String, sigB64: String, promiseRaw: Promise/.test(mod), 'verifyListSignature');
   must(/ListSignature\.verify\(body, sigB64\)/.test(mod), 'does not call ListSignature.verify');
 });
 check('a filter list keeps ETag and Last-Modified and sends them back', () => {

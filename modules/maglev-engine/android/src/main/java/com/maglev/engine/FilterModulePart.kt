@@ -2,21 +2,21 @@ package com.maglev.engine
 
 import android.content.Context
 import com.maglev.engine.browser.filters.FilterStore
+import com.maglev.engine.host.JsPromise
 import com.maglev.engine.lists.ListsUpdater
 import com.maglev.engine.util.Json
-import expo.modules.kotlin.Promise
-import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 import kotlinx.coroutines.launch
 
 /**
- * The browser filter lists' module functions (handbook/engine-boundary.md, "Browser filter lists"). They live here,
- * out of MaglevEngineModule.definition(), which is near the JVM's 64 KB method limit; definition() calls this once.
+ * The browser filter lists' module functions (handbook/engine-boundary.md, "Browser filter lists").
  * Every call resolves an envelope and never rejects.
+ *
+ * The module declares one ReactMethod per function; this class holds the work.
  */
-internal fun ModuleDefinitionBuilder.filterFunctions(context: () -> Context?) {
+internal class FilterPart(private val context: () -> Context?) {
 
     // The lists switched on and the addresses added before 1.4. Saved at once, applied 500 ms after the last call.
-    AsyncFunction("filtersConfigure") { config: Map<String, Any?>, promise: Promise ->
+    fun filtersConfigure(config: Map<String, Any?>, promise: JsPromise) {
         val c = context()
         if (c == null) {
             promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
@@ -51,7 +51,7 @@ internal fun ModuleDefinitionBuilder.filterFunctions(context: () -> Context?) {
         }
     }
 
-    AsyncFunction("filtersStatus") { promise: Promise ->
+    fun filtersStatus(promise: JsPromise) {
         val c = context()
         if (c == null) {
             promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
@@ -62,7 +62,7 @@ internal fun ModuleDefinitionBuilder.filterFunctions(context: () -> Context?) {
     }
 
     // Update now. Blocking for as long as the downloads and the compile take, so it runs on the IO pool.
-    AsyncFunction("filtersUpdateNow") { background: Boolean?, promise: Promise ->
+    fun filtersUpdateNow(background: Boolean?, promise: JsPromise) {
         val c = context()
         if (c == null) {
             promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))

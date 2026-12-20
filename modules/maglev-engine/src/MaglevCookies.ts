@@ -1,11 +1,11 @@
-import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+import { NativeModules, Platform } from 'react-native';
 
 // Thin access to Android's CookieManager (the WebView cookie jar) for the Cloudflare site checks.
 // Native side: MaglevEngineModule.kt getCookies / clearCookies.
 
 let Native: any = null;
 try {
-  Native = Platform.OS === 'android' ? requireOptionalNativeModule('MaglevEngine') : null;
+  Native = Platform.OS === 'android' ? (NativeModules.MaglevEngine ?? null) : null;
 } catch {
   Native = null;
 }
