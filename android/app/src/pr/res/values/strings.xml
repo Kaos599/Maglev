@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only a pull request build reads this res/ dir (android/app/build.gradle): it installs next
+         to the real app, so it needs its own name in the launcher. -->
+    <string name="app_name">Maglev PR</string>
+</resources>
