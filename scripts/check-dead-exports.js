@@ -2,13 +2,14 @@
 // Lists exported symbols that nothing references. Plain Node, no dependencies. Run: npm run check:exports
 //
 // A symbol counts as dead when its name appears nowhere in the searched code except at its own declaration (a use in the
-// same file is a use). Searched: app, components, constants, context, utils, modules, assets, plugins, scripts, index.ts,
-// app.json and the config files. A script that reads a source file as text and mentions the name counts as a use, as does
+// same file is a use). Searched: app, components, constants, context, utils, modules, assets, plugins, scripts, index.ts
+// and the config files. A script that reads a source file as text and mentions the name counts as a use, as does
 // anything that imports it. Comments do not count.
 //
 // Not checked: default exports of files under app/ (expo-router loads them by path) and the names expo-router reads from
 // route files (ErrorBoundary, unstable_settings). Other default exports are dead when no file imports the module.
-// Files app.json lists as plugins are skipped. Exports that are used some way a name search cannot see go in ALLOW below.
+// Files under plugins/ are skipped: they are the old Expo config plugins, kept for reference now that
+// their output lives in android/. Exports that are used some way a name search cannot see go in ALLOW below.
 const fs = require('fs');
 const path = require('path');
 
@@ -52,8 +53,6 @@ const refFiles = [
   ...REF_DIRS.flatMap((d) => walk(path.join(ROOT, d), /\.(tsx?|[mc]?js)$/)),
   ...fs.readdirSync(ROOT).filter((f) => /\.(json|[mc]?js|tsx?)$/.test(f)).map((f) => path.join(ROOT, f)),
 ];
-const appJson = fs.readFileSync(path.join(ROOT, 'app.json'), 'utf8');
-
 // Count every identifier in every searched file, with export lists and re-exports taken out (they name, not use).
 const counts = new Map();
 const importPaths = []; // every quoted string, to find which modules something imports
@@ -69,7 +68,7 @@ const dead = [];
 const seen = new Set();
 for (const f of defFiles) {
   const file = rel(f);
-  if (appJson.includes('./' + file.replace(/\.[jt]sx?$/, ''))) continue;
+  if (file.startsWith('plugins' + path.sep)) continue;
   const text = stripComments(fs.readFileSync(f, 'utf8'));
   const found = []; // [name, uses allowed at the declaration]
   for (const m of text.matchAll(/^[ \t]*export\s+(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|enum|interface|type)\s+([A-Za-z_$][\w$]*)/gm)) found.push([m[1], 1]);

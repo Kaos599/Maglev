@@ -2,7 +2,7 @@
 /**
  * Release notes: one file per version in release-notes/<version>.md (see release-notes/README.md).
  *
- *   node scripts/release-notes.js check [version]   validate the notes for app.json's version (or the one given)
+ *   node scripts/release-notes.js check [version]   validate the notes for the Gradle version (or the one given)
  *   node scripts/release-notes.js build <tag>        print the GitHub release text for a tag such as v1.0
  *   node scripts/release-notes.js draft              list commits since the last tag, sorted into the sections
  *
@@ -19,7 +19,7 @@ const NOTES_DIR = path.join(root, 'release-notes');
 const SECTIONS = ["What's new", "What's changed", "What's fixed"];
 const TAGLINE = 'Download almost any link on Android: video pages, files and torrents.';
 
-const appVersion = () => JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo.version;
+const appVersion = () => require('./lib/android-version').readVersion(root).version;
 const notesPath = (version) => path.join(NOTES_DIR, `${version}.md`);
 
 /** Parses a notes file into [{ title, items }]. Returns { sections, errors }. */

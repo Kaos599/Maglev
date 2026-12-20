@@ -274,12 +274,8 @@ contract('C-PERM-1', 'P0',
 contract('C-PERM-2', 'P0',
   'Given long-running downloads, When Doze is active, Then the app can request a battery optimization exemption',
   () => {
-    let appPerms = [];
-    try { appPerms = (JSON.parse(read('app.json')).expo || {}).android.permissions || []; } catch {}
-    const inAppJson = appPerms.includes('REQUEST_IGNORE_BATTERY_OPTIMIZATIONS') ||
-      appPerms.includes('android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS');
     const inManifest = /REQUEST_IGNORE_BATTERY_OPTIMIZATIONS/.test(read('modules/maglev-engine/android/src/main/AndroidManifest.xml'));
-    assert(inAppJson || inManifest, 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS declared in app.json or module manifest');
+    assert(inManifest, 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS declared in the module manifest');
   });
 
 contract('C-SAF-1', 'P0',
@@ -372,11 +368,8 @@ contract('C-APK-1', 'P1',
     const gradle = code('modules/maglev-engine/android/build.gradle');
     const m = /abiFilters\s*([^\n]*)/.exec(gradle);
     const heavy = m ? /x86_64|armeabi-v7a/.test(m[1]) : false;
-    const cfg = ['app.json', 'eas.json', 'gradle.properties'].map(read).join('\n');
-    // A config plugin counts only if app.json registers it AND its source configures splits.
-    const pluginRefs = (cfg.match(/"\.\/plugins\/[^"]+\.js"/g) || []).map((r) => r.slice(3, -1));
-    const pluginSrc = pluginRefs.map((f) => read('plugins/' + f.replace(/^plugins\//, ''))).join('\n');
-    const splits = /\bsplits\b|reactNativeArchitectures/.test(cfg + '\n' + pluginSrc);
+    const cfg = ['android/gradle.properties', 'android/app/build.gradle'].map(read).join('\n');
+    const splits = /\bsplits\b|reactNativeArchitectures/.test(cfg);
     assert(!heavy || splits, `abiFilters (${m ? m[1].trim() : 'none'}) excludes x86_64/armeabi-v7a, or ABI splits are configured`);
     const layout = code('app/_layout.tsx');
     const block = /useFonts\(\{([\s\S]*?)\}\)/.exec(layout);

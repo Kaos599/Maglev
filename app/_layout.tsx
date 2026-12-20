@@ -282,8 +282,8 @@ function AppNavigation() {
 }
 
 export default function RootLayout() {
-  // Fonts are embedded at build time (expo-font config plugin in app.json), so there is nothing to wait for here.
-  // AppNavigation hides the native splash once the engine resolves.
+  // Fonts are embedded at build time (res/font, registered in MainApplication), so there is nothing to wait for here.
+  // The launch splash is the window background, which the first frame covers.
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>

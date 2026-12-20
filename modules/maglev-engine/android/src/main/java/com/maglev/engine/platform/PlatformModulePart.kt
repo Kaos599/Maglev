@@ -85,6 +85,8 @@ internal class PlatformPart(
         if (homepage != 0) extra["homepage"] = res.getString(homepage)
         val privacy = res.getIdentifier("maglev_privacy_url", "string", c.packageName)
         if (privacy != 0) extra["privacyUrl"] = res.getString(privacy)
+        val canInstall = res.getIdentifier("maglev_can_install_apks", "bool", c.packageName)
+        if (canInstall != 0) extra["canInstallApks"] = res.getBoolean(canInstall)
         return mapOf("version" to version, "extra" to extra)
     }
 

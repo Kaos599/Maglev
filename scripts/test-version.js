@@ -68,4 +68,13 @@ assert.strictEqual(versionCode('1.4'), 10400);
 assert.strictEqual(versionCode('1.4') - 1, versionCode('1.3.99'), 'a dev build of x.y is the previous minor at patch 99');
 assert(versionCode('1.4') - 1 > versionCode('1.3.4'), 'a 1.4 dev build is newer than every real 1.3.x');
 
+// The version lives in android/app/build.gradle; the release scripts read and rewrite those two lines.
+const gradleVersion = require('./lib/android-version');
+const fixture = `android {\n    defaultConfig {\n        versionCode 10700\n        versionName "1.7"\n    }\n}\n`;
+assert.deepStrictEqual(gradleVersion.parseGradle(fixture), { version: '1.7', versionCode: 10700 });
+const bumped = gradleVersion.rewriteGradle(fixture, '1.7.1', versionCode('1.7.1'));
+assert.deepStrictEqual(gradleVersion.parseGradle(bumped), { version: '1.7.1', versionCode: 10701 });
+assert.strictEqual(gradleVersion.rewriteGradle(bumped, '1.7.1', 10701), bumped, 'rewriting the same version changes nothing');
+assert.throws(() => gradleVersion.parseGradle('android { }'), /versionName/);
+
 console.log('test-version: all assertions passed');

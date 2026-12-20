@@ -124,17 +124,21 @@ check('the module passes path and sha to the ready notice', /path: String\?, sha
 check('foreground flag follows the activity', /AppUpdater\.inForeground = true/.test(mod) && /AppUpdater\.inForeground = false/.test(mod));
 check('an Updates notification channel exists', /CH_UPDATES = "maglev_updates"/.test(read(dir + 'UpdateNotices.kt')) && /"Updates"/.test(read(dir + 'UpdateNotices.kt')));
 
-console.log('\n[plugin and permissions]');
-const plugin = require('../plugins/withSelfUpdate.js');
-const m = plugin.addSelfUpdatePermissions({});
-const names = m['uses-permission'].map((p) => p.$['android:name']);
-check('the plugin adds REQUEST_INSTALL_PACKAGES and UPDATE_PACKAGES_WITHOUT_USER_ACTION', names.includes('android.permission.REQUEST_INSTALL_PACKAGES') && names.includes('android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'));
-check('and ENFORCE_UPDATE_OWNERSHIP, which setRequestUpdateOwnership requires', names.includes('android.permission.ENFORCE_UPDATE_OWNERSHIP'));
-check('it is idempotent', plugin.addSelfUpdatePermissions(m)['uses-permission'].length === names.length);
-const app = JSON.parse(read('app.json')).expo;
-check('app.json registers the plugin', app.plugins.includes('./plugins/withSelfUpdate.js'));
-check('app.json does not block the updater permissions', !(app.android.blockedPermissions || []).some((p) => /REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION|ENFORCE_UPDATE_OWNERSHIP/.test(p)));
-check('the plugin says a Play build must drop them', /PLAY BUILD/.test(read('plugins/withSelfUpdate.js')) && /PLAY BUILD/.test(read('scripts/test-manifest-permissions.js')));
+console.log('\n[manifest and permissions]');
+const appManifest = read('android/app/src/main/AndroidManifest.xml');
+const declared = (xml, name) => new RegExp(`<uses-permission[\\s\\S]*?android:name="android\\.permission\\.${name}"`).test(xml);
+check('the manifest declares REQUEST_INSTALL_PACKAGES', declared(manifest, 'REQUEST_INSTALL_PACKAGES'));
+check('and UPDATE_PACKAGES_WITHOUT_USER_ACTION', declared(manifest, 'UPDATE_PACKAGES_WITHOUT_USER_ACTION'));
+check('and ENFORCE_UPDATE_OWNERSHIP, which setRequestUpdateOwnership requires', declared(manifest, 'ENFORCE_UPDATE_OWNERSHIP'));
+check(
+  'the app manifest does not remove the updater permissions',
+  !/REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION|ENFORCE_UPDATE_OWNERSHIP/.test(appManifest)
+);
+check(
+  'the install flag is a boolean resource a Play build can set false',
+  /<bool name="maglev_can_install_apks">true<\/bool>/.test(read('modules/maglev-engine/android/src/main/res/values/config.xml'))
+);
+check('the notes say a Play build must drop them', /PLAY BUILD/.test(read('plugins/withSelfUpdate.js')) && /PLAY BUILD/.test(read('scripts/test-manifest-permissions.js')));
 
 console.log('\n[bridge]');
 const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');

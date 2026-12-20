@@ -55,11 +55,11 @@ magick('-size', '1024x1024', 'xc:none', monoMark, '-gravity', 'center', '-compos
   path.join(assets, 'adaptive-icon-monochrome.png'));
 require('fs').rmSync(monoMark, { force: true });
 
-// 3. Splash icon (Android 12+ system splash, via the expo-splash-screen plugin in app.json)
-// Square and transparent: the plugin fits the whole image into an imageWidth x imageWidth box on a 288 dp canvas, and
-// Android clips that canvas to a circle 2/3 as wide (192 dp). The mark fills the image width, so with imageWidth 160 its
-// corner is 86.6 dp from the centre, inside the 96 dp circle radius. Keep imageWidth <= 176 in app.json or the nose
-// and speed lines start to clip.
+// 3. Splash icon (the launch theme's centered mark, values/styles.xml)
+// Square and transparent: the theme fits the whole image into a 160dp x 160dp box, and Android clips the Android 12+
+// system splash canvas to a circle 2/3 as wide. The mark fills the image width, so at 160dp its corner is 86.6 dp from
+// the centre, inside the 96 dp circle radius. Keep the drawable at 160dp or less in maglev_splash.xml or the nose and
+// speed lines start to clip.
 const splashMark = path.join(assets, '.splash-mark.tmp.png');
 rasterize(MARK_SVG, MARK_H, Math.round((1024 * MARK_H) / MARK_W), splashMark);
 magick('-size', '1024x1024', 'xc:none', splashMark, '-gravity', 'center', '-composite',

@@ -18,9 +18,15 @@ function check(name, cond, extra) {
 const exists = (p) => fs.existsSync(path.join(root, p));
 
 (async () => {
-  const app = JSON.parse(read('app.json')).expo;
-  check('app.json extra.homepage is the Maglev page', app.extra && app.extra.homepage === 'https://harshdayal.dev/maglev');
-  check('app.json extra.privacyUrl is the Maglev privacy page', app.extra && app.extra.privacyUrl === 'https://harshdayal.dev/maglev/privacy');
+  // The About links come from string resources the platform module hands to JS as expoConfig.extra.
+  const config = read('modules/maglev-engine/android/src/main/res/values/config.xml');
+  const stringRes = (name) => {
+    const m = new RegExp(`<string name="${name}"[^>]*>([^<]+)</string>`).exec(config);
+    return m && m[1];
+  };
+  check('the homepage string is the Maglev page', stringRes('maglev_homepage') === 'https://harshdayal.dev/maglev');
+  check('the privacy string is the Maglev privacy page', stringRes('maglev_privacy_url') === 'https://harshdayal.dev/maglev/privacy');
+  check('the install flag is a boolean resource', /<bool name="maglev_can_install_apks">true<\/bool>/.test(config));
 
   const licenceFile = read('LICENSE');
   check('LICENSE at repo root is GPL v3', /GNU GENERAL PUBLIC LICENSE\s+Version 3/.test(licenceFile));

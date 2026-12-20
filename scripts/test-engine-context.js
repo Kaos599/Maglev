@@ -62,10 +62,8 @@ check('NoticeHost uses useEngineNotice', /useEngineNotice\(\)/.test(noticeHost) 
 check('StarPrompt uses useEngineLastCompleted', /useEngineLastCompleted\(\)/.test(starPrompt) && !/useMaglevEngine/.test(starPrompt));
 
 // ---- fonts embedded at build time
-const app = JSON.parse(read('app.json')).expo;
-const entry = (app.plugins || []).find((p) => Array.isArray(p) && p[0] === 'expo-font');
-check('app.json registers the expo-font plugin with options', !!entry && typeof entry[1] === 'object');
-const fonts = (entry && entry[1].android && entry[1].android.fonts) || [];
+const fontFacts = require('./lib/android-fonts');
+const embedded = fontFacts.registeredFonts();
 const names = (() => {
   const src = read('constants/fontStyles.ts');
   const m = /FONT_NAMES\s*=\s*\{([\s\S]*?)\}\s*as const/.exec(src);
@@ -74,11 +72,10 @@ const names = (() => {
 // Seven faces for the font styles, plus Inter ExtraBold for the year share card's big number.
 check('FONT_NAMES parsed', Object.keys(names).length === 8, String(Object.keys(names).length));
 for (const [key, family] of Object.entries(names)) {
-  const f = fonts.find((x) => x && x.fontFamily === family);
-  check(`font family ${family} (${key}) is embedded`, !!f);
-  const p = f && (f.path || (f.fontDefinitions[0] && f.fontDefinitions[0].path));
-  check(`${family}: font file exists`, !!p && fs.existsSync(path.join(root, p)), String(p));
-  check(`${family}: full file from @expo-google-fonts, not a subset`, !!p && /@expo-google-fonts\//.test(p));
+  check(`font family ${family} (${key}) is registered in MainApplication`, !!embedded[family]);
+  const files = embedded[family] ? fontFacts.familyFiles(embedded[family]) : null;
+  check(`${family}: family XML lists a face`, !!files && files.length > 0);
+  check(`${family}: font file exists`, !!files && files.every((f) => fs.existsSync(path.join(root, fontFacts.FONT_DIR, `${f}.ttf`))));
 }
 check('_layout no longer gates first paint on useFonts', !/useFonts/.test(layout));
 

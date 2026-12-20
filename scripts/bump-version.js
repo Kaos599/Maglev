@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * Maglev versions are <major>.<minor> for a feature release and <major>.<minor>.<patch> for a fix release
- * (1.0, 1.0.1, 1.0.2, 1.1). app.json holds the truth:
- *   expo.version              "1.0.1"   (a patch of 0 is never written: "1.1", not "1.1.0")
- *   expo.android.versionCode  major*10000 + minor*100 + patch  (1.0 = 10000, 1.0.1 = 10001, 1.1 = 10100)
- *                             ABI splits then use code*10 + abi digit (10000 -> 100000 universal, 100004 arm64)
+ * (1.0, 1.0.1, 1.0.2, 1.1). android/app/build.gradle holds the truth:
+ *   versionName  "1.0.1"  (a patch of 0 is never written: "1.1", not "1.1.0")
+ *   versionCode  major*10000 + minor*100 + patch  (1.0 = 10000, 1.0.1 = 10001, 1.1 = 10100)
+ *                ABI splits then use code*10 + abi digit (10000 -> 100000 universal, 100004 arm64)
  * package.json mirrors it as semver "<major>.<minor>.<patch>" because npm requires three parts.
  * Release tags were v0.x-beta during the beta; from 1.0 they are v<version>, for example v1.0 and v1.0.1.
  *
@@ -13,13 +13,14 @@
  *   node scripts/bump-version.js minor     0.1 -> 0.2, 1.0.1 -> 1.1 (patch resets)
  *   node scripts/bump-version.js major     0.12 -> 1.0
  *   node scripts/bump-version.js set 0.1   write an exact version
- *   node scripts/bump-version.js check <tag>   exit 1 unless the tag matches app.json and the README download links
- *                                              point at it (used by the release workflow)
+ *   node scripts/bump-version.js check <tag>   exit 1 unless the tag matches android/app/build.gradle and the README
+ *                                              download links point at it (used by the release workflow)
  * The README Download table links to the release assets by tag (Maglev-<tag>-<abi>.apk, SHA256SUMS); a bump rewrites
  * them in the same run, and refuses to touch anything if they are missing or already disagree on the version.
  */
 const fs = require('fs');
 const path = require('path');
+const { readVersion, writeVersion } = require('./lib/android-version');
 
 function parseVersion(v) {
   const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(String(v).trim());
@@ -103,23 +104,20 @@ function rewriteReadme(text, tag) {
 
 function main(argv) {
   const root = path.join(__dirname, '..');
-  const appPath = path.join(root, 'app.json');
   const pkgPath = path.join(root, 'package.json');
   const readmePath = path.join(root, 'README.md');
-  const app = JSON.parse(fs.readFileSync(appPath, 'utf8'));
-  const current = app.expo.version;
+  const { version: current, versionCode: code } = readVersion(root);
   const [cmd, arg] = argv;
 
   if (cmd === 'check') {
     if (!checkTag(arg, current)) {
-      console.error(`Tag ${arg} does not match app.json version ${current} (expected ${releaseTag(current)})`);
+      console.error(`Tag ${arg} does not match android version ${current} (expected ${releaseTag(current)})`);
       process.exit(1);
     }
     // The ABI splits and the updater's ordering both read this number, so a hand-edited version that left it behind
     // would ship a release phones rank wrongly.
-    const code = app.expo.android && app.expo.android.versionCode;
     if (code !== versionCode(current)) {
-      console.error(`app.json android.versionCode is ${code}, expected ${versionCode(current)} for version ${current} (major*10000 + minor*100 + patch)`);
+      console.error(`android/app/build.gradle versionCode is ${code}, expected ${versionCode(current)} for version ${current} (major*10000 + minor*100 + patch)`);
       process.exit(1);
     }
     let linked;
@@ -154,9 +152,7 @@ function main(argv) {
     process.exit(1);
   }
 
-  app.expo.version = next;
-  app.expo.android = { ...app.expo.android, versionCode: versionCode(next) };
-  fs.writeFileSync(appPath, JSON.stringify(app, null, 2) + '\n');
+  writeVersion(root, next, versionCode(next));
 
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   pkg.version = semver(next);

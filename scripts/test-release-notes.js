@@ -18,8 +18,8 @@ t('wrong order fails', parse("## What's fixed\n- x\n## What's new\n- y\n").error
 t('duplicate section fails', parse("## What's new\n- x\n## What's new\n- y\n").errors.length > 0);
 t('text outside a list fails', parse("## What's new\nSome prose.\n").errors.length > 0);
 
-const version = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo.version;
-t(`notes exist and parse for app.json version ${version}`, (() => {
+const version = require('./lib/android-version').readVersion(root).version;
+t(`notes exist and parse for the Gradle version ${version}`, (() => {
   const p = path.join(root, 'release-notes', `${version}.md`);
   return fs.existsSync(p) && parse(fs.readFileSync(p, 'utf8')).errors.length === 0;
 })());
