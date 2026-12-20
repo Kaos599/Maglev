@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Text } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
 import { historyCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';

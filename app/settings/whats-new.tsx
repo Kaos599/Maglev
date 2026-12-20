@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
 import { Constants } from 'maglev-engine';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';

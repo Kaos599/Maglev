@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { useFocusEffect, useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { SettingsPage } from '../../components/settings/SettingsParts';
 import { HostList } from '../../components/browser/HostList';

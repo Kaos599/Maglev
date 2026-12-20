@@ -1,5 +1,5 @@
 import React from 'react';
-import { Stack } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
 import { useSettings } from '../../context/SettingsContext';
 import { ListRow, Toggle } from '../../components/ui';
 import { Card, SettingsPage, parseIntIn } from '../../components/settings/SettingsParts';

@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { spacing } from '../../constants/theme';
 import { ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';

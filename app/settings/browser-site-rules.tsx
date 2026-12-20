@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack } from '../../modules/maglev-engine/src/platform/router.tsx';
+import { useLocalSearchParams, useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { siteSheetCopy } from '../../constants/copy';
 import { Card, ChipGroup, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
