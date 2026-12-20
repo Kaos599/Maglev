@@ -56,7 +56,10 @@ pub enum ChildState {
 /// tests implement it with a fake.
 pub trait Host: Send + Sync {
     /// Start a link download for one file, marked secret. Returns the download's id.
-    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, service: &str) -> Result<String, EngineError>;
+    /// Starts one link download for a job file. `sort` is false when the file's folder is a tree of
+    /// its own (see [`Job::keeps_own_tree`]): the type sorter must not add a folder inside it.
+    #[allow(clippy::too_many_arguments)]
+    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, sort: bool, service: &str) -> Result<String, EngineError>;
     fn refresh_child<'a>(&'a self, download_id: &'a str, url: &'a str) -> BoxFut<'a, Result<(), EngineError>>;
     fn child_state(&self, download_id: &str) -> ChildState;
     /// Run a child that stopped on a network or stall error again, on the same link.
@@ -227,6 +230,24 @@ fn clean_segment(s: &str) -> String {
 /// File path segments safe to use as folders: no `..`, no empty parts, no leading slash.
 fn safe_segments(path: &str) -> Vec<String> {
     path.split(['/', '\\']).filter(|s| !s.is_empty() && *s != "." && *s != "..").map(clean_segment).collect()
+}
+
+/// The folder one job file goes in: the job's folder, the torrent's name for a flat path in a job
+/// with several files (the service gave it no folder), then the file's own folders. A service that
+/// lists a torrent's files from the torrent's own folder already (TorBox, Real-Debrid, AllDebrid) is
+/// not wrapped in the name a second time.
+fn child_folder(job: &Job, path: &str) -> PathBuf {
+    let parts = safe_segments(path);
+    let mut folder = PathBuf::from(&job.folder);
+    if parts.len() == 1 && job.files.len() > 1 {
+        for s in safe_segments(&job.name) {
+            folder.push(s);
+        }
+    }
+    for s in parts.iter().take(parts.len().saturating_sub(1)) {
+        folder.push(s);
+    }
+    folder
 }
 
 /// Turns the paths the user picked on the add screen (the service's `checkcached` list, or a .torrent's own list) into
@@ -1475,19 +1496,12 @@ impl DebridJobs {
             None => {
                 let parts = safe_segments(&f.path);
                 let name = parts.last().cloned().unwrap_or_else(|| "download".to_string());
-                let mut folder = PathBuf::from(&job.folder);
-                if job.files.len() > 1 {
-                    for s in safe_segments(&job.name) {
-                        folder.push(s);
-                    }
-                }
-                for s in parts.iter().take(parts.len().saturating_sub(1)) {
-                    folder.push(s);
-                }
+                let folder = child_folder(job, &f.path);
                 // Reserve, start, confirm: the host call cannot run under `inner`, so the job is checked again in the
                 // same lock section that registers the download. A cancel or disconnect that landed during the start
                 // is seen here, and the download is removed rather than left running for a job that is over.
-                match self.host.start_child(&url, &job.id, &f.key, &name, &folder.to_string_lossy(), job.service.display()) {
+                let sort = !job.keeps_own_tree();
+                match self.host.start_child(&url, &job.id, &f.key, &name, &folder.to_string_lossy(), sort, job.service.display()) {
                     Ok(did) => {
                         let registered = self
                             .with(&job.id, |j, _| {
@@ -1767,7 +1781,7 @@ mod tests {
     #[derive(Default)]
     struct FakeHost {
         children: Mutex<HashMap<String, ChildState>>,
-        started: Mutex<Vec<(String, String, String)>>,
+        started: Mutex<Vec<(String, String, String, String, bool)>>,
         refreshed: Mutex<Vec<String>>,
         removed: Mutex<Vec<String>>,
         torrents: Mutex<Vec<String>>,
@@ -1796,10 +1810,11 @@ mod tests {
     }
 
     impl Host for FakeHost {
-        fn start_child(&self, url: &str, job_id: &str, file_key: &str, _name: &str, _folder: &str, _service: &str) -> Result<String, EngineError> {
+        #[allow(clippy::too_many_arguments)]
+        fn start_child(&self, url: &str, job_id: &str, file_key: &str, _name: &str, folder: &str, sort: bool, _service: &str) -> Result<String, EngineError> {
             let id = format!("dl_{}", self.children.lock().len() + 1);
             self.children.lock().insert(id.clone(), ChildState::Running);
-            self.started.lock().push((url.to_string(), job_id.to_string(), file_key.to_string()));
+            self.started.lock().push((url.to_string(), job_id.to_string(), file_key.to_string(), folder.to_string(), sort));
             if let Some(f) = self.on_start_child.lock().as_ref() {
                 f();
             }
@@ -1909,6 +1924,38 @@ mod tests {
         }
     }
 
+    fn job_with(folder: &str, name: &str, paths: &[&str]) -> Job {
+        let mut j = Job::default();
+        j.folder = folder.into();
+        j.name = name.into();
+        j.files = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| JobFile { key: format!("f{i}"), path: (*p).into(), size: 1, service_id: "s".into() })
+            .collect();
+        j
+    }
+
+    #[test]
+    fn a_torrents_own_tree_is_kept_and_not_wrapped_in_its_name_again() {
+        let j = job_with("/d", "TorBox torrent name", &["Anime/a.mkv", "Anime/b.mkv"]);
+        assert_eq!(child_folder(&j, "Anime/a.mkv"), PathBuf::from("/d/Anime"));
+        assert!(j.keeps_own_tree(), "a path with a folder is a tree of its own");
+    }
+
+    #[test]
+    fn a_flat_path_in_a_multi_file_job_takes_the_torrent_name() {
+        let j = job_with("/d", "Show", &["a.mkv", "b.srt"]);
+        assert_eq!(child_folder(&j, "a.mkv"), PathBuf::from("/d/Show"));
+        assert!(!j.keeps_own_tree(), "flat paths still sort by type");
+    }
+
+    #[test]
+    fn one_flat_file_stays_in_the_job_folder() {
+        let j = job_with("/d", "Show", &["a.mkv"]);
+        assert_eq!(child_folder(&j, "a.mkv"), PathBuf::from("/d"));
+    }
+
     #[tokio::test]
     async fn torbox_cached_torrent_goes_all_the_way_and_removes_its_copy() {
         let r = rig("torbox-happy");
@@ -1924,7 +1971,12 @@ mod tests {
         ticks(&r, 5).await;
         let j = only_job(&r);
         assert_eq!(j.phase, Phase::Downloading, "{:?}", r.net.log.lock());
-        assert_eq!(r.host.started.lock()[0].0, LINK);
+        let started = r.host.started.lock()[0].clone();
+        assert_eq!(started.0, LINK);
+        // The service's path already starts at the torrent's folder: no second name level, and no type
+        // folder inside the torrent's tree.
+        assert_eq!(PathBuf::from(started.3.as_str()), r.dir.join("dl").join("movie"));
+        assert!(!started.4, "a torrent's tree is not sorted by type inside");
         // The link is in memory and the child only; the job file never holds it.
         let saved = std::fs::read_to_string(store::path_in(&r.dir)).unwrap();
         assert!(!saved.contains("secret-link") && !saved.contains(KEY));

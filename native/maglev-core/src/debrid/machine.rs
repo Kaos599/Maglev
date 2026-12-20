@@ -500,6 +500,13 @@ impl Job {
             None => Vec::new(),
         }
     }
+
+    /// True when the service's file list carries folders of its own: a torrent, or a host that
+    /// shares a folder. Each file then keeps its path, with no type folder added inside it - the
+    /// tree is the download's own, as the torrent engine's is.
+    pub fn keeps_own_tree(&self) -> bool {
+        self.files.iter().any(|f| f.path.contains('/') || f.path.contains('\\'))
+    }
 }
 
 #[cfg(test)]

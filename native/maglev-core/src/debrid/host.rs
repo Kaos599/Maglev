@@ -36,10 +36,13 @@ impl EngineHost {
 }
 
 impl Host for EngineHost {
-    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, service: &str) -> Result<String, EngineError> {
+    #[allow(clippy::too_many_arguments)]
+    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, sort: bool, service: &str) -> Result<String, EngineError> {
         let opts = json!({
             "name": name,
             "folder": folder,
+            // A debrid file keeps the folders its service gave it; a flat one still sorts by type.
+            "sort": sort,
             "segments": PARTS,
             "secret_link": true,
             "debrid_job_id": job_id,
