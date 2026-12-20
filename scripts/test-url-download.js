@@ -97,6 +97,11 @@ async function main() {
   check('offline pause', copy.downloadStatus(d({ state: 'paused', pausedBy: 'offline' })).lead === 'No internet connection' && copy.downloadAction(d({ state: 'paused', pausedBy: 'offline' })) === null);
   check('folder gone pause offers Pick folder again', copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).lead === 'Folder not available' && copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).tone === 'danger' && /SD card/.test(copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).text) && kinds(d({ state: 'paused', pausedBy: 'storage_unavailable' })) === 'pickFolder');
   check('folder gone error', copy.downloadStatus(err('STORAGE_UNAVAILABLE')).lead === 'Folder not available' && /SD card/.test(copy.downloadStatus(err('STORAGE_UNAVAILABLE')).text) && kinds(err('STORAGE_UNAVAILABLE')) === 'pickFolder');
+  // A finished file whose move to the SD card failed says why when the card is the reason.
+  const moved = (extra) => d({ state: 'finished', copyFailed: true, ...extra });
+  check('a move too big for the card says so', copy.downloadCaption(moved({ copyFailedReason: 'too_big' })) === "This file is bigger than the card's format allows (4 GB). Use phone storage." && copy.downloadStatus(moved({ copyFailedReason: 'too_big' })).text.includes('(4 GB)'));
+  check('a move to a full card says so', copy.downloadCaption(moved({ copyFailedReason: 'card_full' })) === 'Your SD card is full. Free up space on it and Maglev tries again.');
+  check('any other failed move keeps the general words', copy.downloadCaption(moved({})) === copy.COPY_FAILED_TEXT && copy.downloadStatus(moved({})).lead === copy.COPY_FAILED_LEAD);
   check('too big for the card', copy.downloadStatus(err('FILE_TOO_LARGE')).lead === "This file is bigger than the card's format allows (4 GB). Use phone storage." && kinds(err('FILE_TOO_LARGE')) === 'pickFolder');
   check('local redirect is blocked, Remove only', copy.downloadStatus(err('LOCAL_REDIRECT')).lead === 'A redirect tried to send Maglev to a device on your network, so it stopped.' && kinds(err('LOCAL_REDIRECT')) === 'remove');
   check('policy block opens settings', copy.downloadStatus(err('BLOCKED')).lead === 'Blocked by your Wi-Fi-only or VPN setting.' && kinds(err('BLOCKED')) === 'openNetworkSettings,retry');

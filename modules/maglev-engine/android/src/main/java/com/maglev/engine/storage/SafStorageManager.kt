@@ -742,8 +742,20 @@ object SafStorageManager {
             } ?: return "Couldn't write $label in your folder."
             if (doc.length() != source.length()) "Copy of $label didn't finish. Maglev will try again." else null
         } catch (e: Exception) {
-            e.message ?: "Copy failed for $label"
+            // A card that can't hold the file (FAT32's 4 GB) or is full says so in plain words, not "EFBIG (File too large)".
+            SafCopyTemp.driveFailure(e.message, errnoOf(e)) ?: e.message ?: "Copy failed for $label"
         }
+    }
+
+    /** The errno of the first `ErrnoException` in [e]'s causes, or null. */
+    private fun errnoOf(e: Throwable): Int? {
+        var t: Throwable? = e
+        var depth = 0
+        while (t != null && depth++ < 8) {
+            if (t is android.system.ErrnoException) return t.errno
+            t = t.cause
+        }
+        return null
     }
 
     /** The old direct write: create [name] and fill it. Used when the provider can't rename. Deletes only what it made. */

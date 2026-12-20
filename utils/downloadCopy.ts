@@ -74,6 +74,18 @@ export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
 /** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
 export const COPY_FAILED_LEAD = "Couldn't save to your folder";
 export const COPY_FAILED_TEXT = "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.";
+/** The move failed because the SD card is full (Kotlin's `copy_failed_reason: card_full`). It is tried again. */
+const CARD_FULL_TEXT = 'Your SD card is full. Free up space on it and Maglev tries again.';
+
+/**
+ * What a failed move says. The card's own limits get their own words: a file over 4 GB on a FAT32 card (the same line
+ * as the engine's FILE_TOO_LARGE; it is not tried again in that folder) and a full card. Anything else: COPY_FAILED_TEXT.
+ */
+export function copyFailedText(d: Pick<DownloadSnapshot, 'copyFailedReason'>): string {
+  if (d.copyFailedReason === 'too_big') return TOO_BIG_TEXT;
+  if (d.copyFailedReason === 'card_full') return CARD_FULL_TEXT;
+  return COPY_FAILED_TEXT;
+}
 const FILE_MISSING_TEXT = 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.';
 const PROBE_BLOCKED_BODY =
   'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.';
@@ -346,7 +358,7 @@ export function downloadStatus(
       return mk('Finishing', 'muted', null, size, 'size');
     }
     case 'finished':
-      if (d.copyFailed) return mk(COPY_FAILED_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, COPY_FAILED_TEXT);
+      if (d.copyFailed) return mk(COPY_FAILED_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, copyFailedText(d));
       // Still in app storage: the move into the folder is running and may yet fail, so it is not Done.
       if (d.copyPending) return mk('Finishing', 'muted', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined);
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
@@ -445,7 +457,7 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
     return `${r.title}. ${r.body}`;
   }
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
-  if (d.state === 'finished' && d.copyFailed) return COPY_FAILED_TEXT;
+  if (d.state === 'finished' && d.copyFailed) return copyFailedText(d);
   if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
   if (d.debridJobId && d.state === 'needs_link') return null;
   if (d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED') return AUTH_BODY;

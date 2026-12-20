@@ -23,6 +23,17 @@ class SafCopyTempTest {
     }
 
     @Test
+    fun `a copy the card can't hold or has no room for gets plain words, other failures none`() {
+        assertEquals(SafCopyTemp.TOO_BIG, SafCopyTemp.driveFailure("write failed: EFBIG (File too large)", null))
+        assertEquals(SafCopyTemp.TOO_BIG, SafCopyTemp.driveFailure(null, SafCopyTemp.EFBIG))
+        assertEquals(SafCopyTemp.NO_SPACE, SafCopyTemp.driveFailure("write failed: ENOSPC (No space left on device)", null))
+        assertEquals(SafCopyTemp.NO_SPACE, SafCopyTemp.driveFailure("Something", SafCopyTemp.ENOSPC))
+        assertNull(SafCopyTemp.driveFailure("open failed: EACCES (Permission denied)", 13))
+        assertNull(SafCopyTemp.driveFailure(null, null))
+        assertEquals("Your SD card is full.", SafCopyTemp.NO_SPACE)
+    }
+
+    @Test
     fun `a leftover temp file never causes FreeName to number the real file`() {
         val taken = setOf(SafCopyTemp.tempName("movie.mp4", "ab12cd34"))
         assertEquals("movie.mp4", FreeName.pick("movie.mp4") { it in taken })

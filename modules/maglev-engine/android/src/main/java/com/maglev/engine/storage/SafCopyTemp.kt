@@ -16,4 +16,27 @@ object SafCopyTemp {
      * after it, so this is a contains check. It only confirms a URI Maglev recorded; it never selects files by itself.
      */
     fun isTempName(name: String?): Boolean = name != null && name.contains(SUFFIX)
+
+    /** EFBIG and ENOSPC on Linux (`android.system.OsConstants` is Android-only). */
+    const val EFBIG = 27
+    const val ENOSPC = 28
+
+    /** A copy the folder's drive can never hold: FAT32 stops at 4 GB. Same words as the engine's FILE_TOO_LARGE. */
+    const val TOO_BIG = "This file is bigger than the card's format allows (4 GB). Use phone storage."
+
+    /** A copy that ran out of room on the folder's drive. */
+    const val NO_SPACE = "Your SD card is full."
+
+    /**
+     * Plain words for a copy that failed because of the drive it writes to, from the exception's [errno] (its
+     * `ErrnoException` cause) or its [message] ("write failed: EFBIG (File too large)"); null for any other failure.
+     */
+    fun driveFailure(message: String?, errno: Int?): String? {
+        val m = message.orEmpty()
+        return when {
+            errno == EFBIG || m.contains("EFBIG") || m.contains("File too large", ignoreCase = true) -> TOO_BIG
+            errno == ENOSPC || m.contains("ENOSPC") || m.contains("No space left", ignoreCase = true) -> NO_SPACE
+            else -> null
+        }
+    }
 }

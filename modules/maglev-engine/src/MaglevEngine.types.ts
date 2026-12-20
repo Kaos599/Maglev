@@ -973,6 +973,11 @@ export interface DownloadSnapshot {
   fileMissing?: boolean;
   /** True on a `finished` download whose move into the chosen folder failed. The file waits in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /**
+   * With `copyFailed`, when the card is the reason: `too_big`, the file is over 4 GB and the card's format (FAT32) can't
+   * hold it (not tried again in that folder); `card_full`, the SD card is full (tried again). Absent for any other failure.
+   */
+  copyFailedReason?: 'too_big' | 'card_full';
   /** True on a `finished` download still in app storage whose move into the chosen folder has not landed yet. Show Finishing, not Done. */
   copyPending?: boolean;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */

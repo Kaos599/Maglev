@@ -304,6 +304,16 @@ object EngineHost {
 
     private val copying = ConcurrentHashMap.newKeySet<String>()
     private val copyFailedAt = ConcurrentHashMap<String, Long>()
+    /**
+     * Why a copy failed, when the folder's drive is the reason: `too_big` (FAT32 stops at 4 GB) or `card_full`. Rows
+     * carry it as `copy_failed_reason`, so the app names the cause instead of asking to pick the folder again.
+     */
+    private val copyFailedWhy = ConcurrentHashMap<String, String>()
+    /**
+     * Copies the folder can never hold (too big for its card's format), with the folder they failed in. They are not
+     * tried again every [COPY_RETRY_MS]: each try would write up to 4 GB to the card for nothing. Another folder tries.
+     */
+    private val copyGaveUp = ConcurrentHashMap<String, String>()
     /** When a finished staged download was first seen waiting for a copy that has not started. */
     private val copyPendingSince = ConcurrentHashMap<String, Long>()
     private val safSweepStarted = AtomicBoolean(false)
@@ -1307,6 +1317,7 @@ object EngineHost {
                         if (missing) it["file_missing"] = true
                         if (fallback) it["sort_fallback"] = true
                         if (copyFailed) it["copy_failed"] = true
+                        if (copyFailed) id?.let { k -> copyFailedWhy[DL_PREFIX + k] }?.let { w -> it["copy_failed_reason"] = w }
                         if (copyPending) it["copy_pending"] = true
                     }
                 } else {
@@ -2475,7 +2486,7 @@ object EngineHost {
             if (staged != null && c != null) freeStagedAsync(c, staged.first, staged.second, StorageManager.copyNames(c, id))
             ctx?.let { StorageManager.clearCopied(it, id) }
             if (copying.contains(id)) cancelledCopies.add(id)
-            copyFailedAt.remove(id)
+            forgetCopyFailure(id)
             dropPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
             dropFinishedNotice(DownloadNoticeModel.keyOfTorrent(id), id)
         }
@@ -3954,7 +3965,7 @@ object EngineHost {
         val key = DL_PREFIX + id
         StorageManager.clearCopied(c, key)
         mediaScanned.remove(key)
-        copyFailedAt.remove(key)
+        forgetCopyFailure(key)
         val res = call { NativeCore.nativeRetryDownload(id, false) }
         if (isOk(res)) missingDownloads.remove(id)
         pollNow()
@@ -4023,7 +4034,7 @@ object EngineHost {
                 cancelledCopies.add(key)
                 if (deleteFiles) deleteCopyTargets.add(key)
             }
-            copyFailedAt.remove(key)
+            forgetCopyFailure(key)
             copyPendingSince.remove(key)
             mediaScanned.remove(key)
             missingDownloads.remove(id)
@@ -4285,6 +4296,7 @@ object EngineHost {
             if (!StorageManager.isStagingPath(c, folder) || StorageManager.isCopied(c, id, folder, treeStr)) continue
             val failedAt = copyFailedAt[id]
             if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < COPY_RETRY_MS) continue
+            if (copyGaveUp[id] == treeStr) continue
             if (!copying.add(id)) continue
             ioScope.launch {
                 try {
@@ -4337,6 +4349,8 @@ object EngineHost {
                 StorageManager.markSortFallback(c, id)
                 forceEmit = true
             }
+            copyFailedWhy.remove(id)
+            copyGaveUp.remove(id)
             if (copyFailedAt.remove(id) != null) Notifications.cancel(c, Notifications.copyFailedId(id))
             lastCopyError = null
             // Only when the tree resolves to a real path. Otherwise the document provider indexes it itself.
@@ -4346,6 +4360,7 @@ object EngineHost {
             }
         } else {
             val firstFailure = copyFailedAt.put(id, SystemClock.elapsedRealtime()) == null
+            noteCopyFailure(id, tree, error)
             lastCopyError = error
             forceEmit = true
             if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfTorrent(id), id, (detail["snapshot"] as? Map<*, *>)?.get("name") as? String ?: id)
@@ -4373,6 +4388,7 @@ object EngineHost {
             if (!StorageManager.isStagingPath(c, folder) || StorageManager.isCopied(c, key, folder, treeStr)) continue
             val failedAt = copyFailedAt[key]
             if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < COPY_RETRY_MS) continue
+            if (copyGaveUp[key] == treeStr) continue
             if (!copying.add(key)) continue
             ioScope.launch {
                 try {
@@ -4445,6 +4461,8 @@ object EngineHost {
                     }
                 }
             }
+            copyFailedWhy.remove(key)
+            copyGaveUp.remove(key)
             if (copyFailedAt.remove(key) != null) Notifications.cancel(c, Notifications.copyFailedId(downloadId))
             lastCopyError = null
             val treePath = SafStorageManager.treeToPosixPath(tree)
@@ -4454,11 +4472,33 @@ object EngineHost {
             try { StorageManager.freeStagedDownload(c, folder, name, copiedRel) } catch (t: Throwable) { Log.w(TAG, "staged cleanup failed", t) }
         } else {
             val firstFailure = copyFailedAt.put(key, SystemClock.elapsedRealtime()) == null
+            noteCopyFailure(key, tree, error)
             lastCopyError = error ?: "Copy failed"
             forceEmit = true
             if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfDownload(key.removePrefix(DL_PREFIX)), key.removePrefix(DL_PREFIX), name)
         }
         emitStorageStatus()
+    }
+
+    /** Notes why the copy of [key] into [tree] failed, when the drive is the reason ([copyFailedWhy], [copyGaveUp]). */
+    private fun noteCopyFailure(key: String, tree: android.net.Uri, error: String?) {
+        val why = when (error) {
+            com.maglev.engine.storage.SafCopyTemp.TOO_BIG -> "too_big"
+            // Only a card is called a card: a full folder on the phone keeps the general words.
+            com.maglev.engine.storage.SafCopyTemp.NO_SPACE ->
+                if (Admission.driveOf(SafStorageManager.treeToPosixPath(tree)) == "internal") null else "card_full"
+            else -> null
+        }
+        if (why != null) copyFailedWhy[key] = why else copyFailedWhy.remove(key)
+        // Too big never fits this folder; a full card can be cleared, so that one is tried again.
+        if (why == "too_big") copyGaveUp[key] = tree.toString() else copyGaveUp.remove(key)
+    }
+
+    /** A removed or retried item starts with no copy failure. */
+    private fun forgetCopyFailure(key: String) {
+        copyFailedAt.remove(key)
+        copyFailedWhy.remove(key)
+        copyGaveUp.remove(key)
     }
 
     /**
