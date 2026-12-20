@@ -182,6 +182,7 @@ test-bookmark-suggestions|browser|Address bar suggestions: bookmarks first, then
 test-browser-open-repeat|browser|Opening the same address twice works; Open in new tab opens a tab.
 test-media-hit|browser|Long press on an image or video: payload, URL, menu rows, injected script.
 test-window-background|build,ui|The cold-start window colour is Void.
+test-expo-inventory|build|No Expo import outside the allow-list; the remaining ones are counted per package.
 test-page-url|browser,engine|pageUrl types, redirect handling and Kotlin wiring.
 test-browser-integration|browser|Start page, bookmark toggle, media long-press, pull to reload, dark pages.
 test-032-ui|ui,settings|Per-download folder, downloader wording, torrent internals page, restart banner.
