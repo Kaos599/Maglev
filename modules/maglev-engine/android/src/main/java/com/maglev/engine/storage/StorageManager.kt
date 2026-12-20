@@ -282,13 +282,21 @@ object StorageManager {
      */
     fun markMovedTo(context: Context, id: String, path: String) {
         prefs(context).edit().putString(MOVED_PREFIX + id, path).commit()
+        anyMoved = true
     }
+
+    /** Whether any file was moved this way, so the list only looks up [movedTo] when one was. Read once, then kept. */
+    fun hasAnyMoved(context: Context): Boolean =
+        anyMoved ?: prefs(context).all.keys.any { it.startsWith(MOVED_PREFIX) }.also { anyMoved = it }
+
+    @Volatile private var anyMoved: Boolean? = null
 
     fun movedTo(context: Context, id: String): String? = prefs(context).getString(MOVED_PREFIX + id, null)
 
     fun clearMovedTo(context: Context, id: String) {
         val p = prefs(context)
         if (p.contains(MOVED_PREFIX + id)) p.edit().remove(MOVED_PREFIX + id).apply()
+        anyMoved = null
     }
 
     private fun copiedUriKey(id: String) = "copied_uri:$id"

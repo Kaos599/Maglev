@@ -90,6 +90,8 @@ const COPY_TOO_BIG_TEXT = "This file is bigger than the card's format allows (4 
  */
 export const CARD_TOO_BIG_TITLE = 'Too big for the SD card';
 export const CARD_TOO_BIG_TEXT = TOO_BIG_TEXT;
+/** While Move to phone storage runs: a big file can take a minute when Android copies it. */
+export const MOVING_TO_PHONE_TEXT = 'Moving to phone storage…';
 /** After Move to phone storage: where the file is now. */
 export const MOVED_TO_PHONE_TEXT = (folder: string) => `Moved to ${folder} on your phone.`;
 export const MOVE_TO_PHONE_FAILED_TEXT = "Couldn't move the file. It's still in Maglev.";

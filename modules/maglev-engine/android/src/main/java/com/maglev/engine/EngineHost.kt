@@ -1295,7 +1295,8 @@ object EngineHost {
         val stagingTree = c?.let { StorageManager.customUri(it) }
         // No custom folder means nothing waits for a copy, so a leftover grace timer must not carry over to a later folder.
         if (stagingTree == null) copyPendingSince.clear()
-        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty() && stagingTree == null) return res
+        val hasMoved = c != null && StorageManager.hasAnyMoved(c)
+        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty() && stagingTree == null && !hasMoved) return res
         val out = LinkedHashMap(res)
         if (res["downloads"] != null) {
             out["downloads"] = Json.list(res["downloads"]).map { d ->
@@ -1315,8 +1316,18 @@ object EngineHost {
                 if (!awaitingCopy && id != null) copyPendingSince.remove(DL_PREFIX + id)
                 val copyFailed = failedBefore || stuck
                 val copyPending = awaitingCopy && !stuck
-                if (missing || fallback || copyFailed || copyPending) {
+                // Moved to phone storage: the row names where the file is now, not the staging folder its record keeps.
+                val moved = if (hasMoved && id != null && d["state"] == "finished") {
+                    StorageManager.movedTo(c!!, DL_PREFIX + id)?.let { File(it) }?.takeIf { it.isFile }
+                } else {
+                    null
+                }
+                if (missing || fallback || copyFailed || copyPending || moved != null) {
                     LinkedHashMap(d).also {
+                        if (moved != null) {
+                            it["folder"] = moved.parent
+                            it["name"] = moved.name
+                        }
                         if (missing) it["file_missing"] = true
                         if (fallback) it["sort_fallback"] = true
                         if (copyFailed) it["copy_failed"] = true
@@ -4764,7 +4775,8 @@ object EngineHost {
      * "Move to phone storage" for a finished file whose copy into the picked folder can never land (too big for the
      * card's format, `copy_failed_reason: too_big`). It sits in app storage, which Android 11 and later hide from
      * file managers and which goes when Maglev is uninstalled. A link download's file is renamed into the default
-     * Download/Maglev (the same drive, so it is instant; a copy when a rename is refused) and its record keeps
+     * Download/Maglev (a copy, then the original removed, when Android refuses the rename out of app storage, which
+     * takes about a minute for 4 GB) and its record keeps
      * naming the staging folder: Open, Share, the file check and Delete file follow [StorageManager.movedTo]. A
      * torrent moves with [moveStorage], so it keeps seeding from there. The picked folder stays for later downloads.
      * Errors: NOT_FOUND, INVALID_STATE (not finished), UNSUPPORTED

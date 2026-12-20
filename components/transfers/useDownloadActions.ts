@@ -7,6 +7,7 @@ import {
   FRESH_LINK_FAILED_TEXT,
   MOVED_TO_PHONE_TEXT,
   MOVE_TO_PHONE_FAILED_TEXT,
+  MOVING_TO_PHONE_TEXT,
   OPEN_FOLDER_FAILED_TEXT,
   SHARE_FAILED_TEXT,
   actionRoute,
@@ -168,6 +169,7 @@ export function useDownloadActions(): DownloadActions {
         case 'moveToPhone':
           if (inFlightRef.current.has(d.id)) break;
           inFlightRef.current.add(d.id);
+          showNotice({ message: MOVING_TO_PHONE_TEXT });
           void maglevEngine
             .moveToPhoneStorage(d.id)
             .then((res) => showNotice({ message: res.ok ? MOVED_TO_PHONE_TEXT(res.folder) : res.debugMessage || MOVE_TO_PHONE_FAILED_TEXT }))
