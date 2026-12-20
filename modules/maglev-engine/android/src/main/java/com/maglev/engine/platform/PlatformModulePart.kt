@@ -85,6 +85,9 @@ internal class PlatformPart(
         if (homepage != 0) extra["homepage"] = res.getString(homepage)
         val privacy = res.getIdentifier("maglev_privacy_url", "string", c.packageName)
         if (privacy != 0) extra["privacyUrl"] = res.getString(privacy)
+        // Only the PR build defines this (android/app/src/pr): it installs next to the real app.
+        val listenPort = res.getIdentifier("maglev_default_listen_port", "integer", c.packageName)
+        if (listenPort != 0) extra["defaultListenPort"] = res.getInteger(listenPort)
         return mapOf("version" to version, "extra" to extra)
     }
 
