@@ -33,17 +33,13 @@ const ANY_FILE = '*';
 // is left. Anything not listed here fails the check, so a new Expo dependency cannot
 // slip in.
 const ALLOW = {
-  'expo-router': {
-    files: ANY_FILE,
-    why: 'aliased to the Kotlin-backed facade in metro.config.js and tsconfig.json',
-  },
   'expo-modules-core': {
     files: ANY_FILE,
     why: 'the Expo module host, until the plain React Native host replaces it',
   },
   expo: {
-    files: ['metro.config.js', 'scripts/rehearsal-retarget.js', 'scripts/test-window-background.js'],
-    why: 'build tooling only: the Metro config and Expo config-plugin scripts',
+    files: ['scripts/rehearsal-retarget.js', 'scripts/test-window-background.js'],
+    why: 'build tooling only: the Expo config-plugin scripts',
   },
   'expo-constants': {
     files: ['utils/installFlag.ts'],
