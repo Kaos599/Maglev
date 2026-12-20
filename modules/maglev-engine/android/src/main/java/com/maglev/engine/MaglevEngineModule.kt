@@ -104,6 +104,9 @@ class MaglevEngineModule(reactContext: ReactApplicationContext) :
     private val context: Context?
         get() = reactApplicationContext.applicationContext
 
+    private val app: Application?
+        get() = reactApplicationContext.applicationContext as? Application
+
     @Volatile
     private var networkWatcher: NetworkWatcher? = null
 
@@ -130,8 +133,8 @@ class MaglevEngineModule(reactContext: ReactApplicationContext) :
     override fun initialize() {
         reactApplicationContext.addLifecycleEventListener(this)
         reactApplicationContext.addActivityEventListener(this)
-        reactApplicationContext.currentActivity?.application?.registerActivityLifecycleCallbacks(splashWatchdog)
-        reactApplicationContext.currentActivity?.application?.registerActivityLifecycleCallbacks(activityLifecycle)
+        app?.registerActivityLifecycleCallbacks(splashWatchdog)
+        app?.registerActivityLifecycleCallbacks(activityLifecycle)
         // Start watching the splash before the first draw: the activity is already made when the module starts.
         reactApplicationContext.currentActivity?.let { splashWatchdog.onActivityCreated(it, null) }
         context?.let {
@@ -159,8 +162,8 @@ class MaglevEngineModule(reactContext: ReactApplicationContext) :
     override fun invalidate() {
         reactApplicationContext.removeLifecycleEventListener(this)
         reactApplicationContext.removeActivityEventListener(this)
-        reactApplicationContext.currentActivity?.application?.unregisterActivityLifecycleCallbacks(splashWatchdog)
-        reactApplicationContext.currentActivity?.application?.unregisterActivityLifecycleCallbacks(activityLifecycle)
+        app?.unregisterActivityLifecycleCallbacks(splashWatchdog)
+        app?.unregisterActivityLifecycleCallbacks(activityLifecycle)
         networkWatcher?.stop()
         networkWatcher = null
         context?.let { AppIconManager.applyPending(it) }
@@ -2140,29 +2143,33 @@ fun clearUpdateNotice(kind: String, promiseRaw: Promise) {
                 promise.reject("VIEW_GONE", "The browser was closed.", null)
                 return@runOnUiThread
             }
-            when (command) {
-                "goBack" -> view.goBack()
-                "goForward" -> view.goForward()
-                "reload" -> view.reload()
-                "stop" -> view.stop()
-                "loadUrl" -> view.loadTyped(values["url"] as? String ?: "")
-                "setVisitExempt" -> view.setVisitExempt(values["on"] == true)
-                "openAnyway" -> view.openAnyway(values["url"] as? String ?: "")
-                "forgetPage" -> view.forgetPage()
-                "scan" -> view.scan()
-                "resetFound" -> view.resetFound(promise)
-                "clearData" -> view.clearData(values["cookies"] == true, values["cache"] == true)
-                "followRedirect" -> view.followRedirect(values["url"] as? String ?: "", promise)
-                "openApp" -> view.openApp(values["url"] as? String ?: "", promise)
-                "clearHistoryList" -> view.clearHistoryList()
-                "clearSiteStorage" -> view.clearSiteStorage()
-                "findInPage" -> view.findInPage(values["query"] as? String ?: "", promise)
-                "findNext" -> view.findNext(values["forward"] == true, promise)
-                "clearFind" -> view.clearFind(promise)
-                else -> promise.reject("INVALID_ARGUMENT", "Unknown browser command: $command", null)
-            }
-            if (command !in setOf("resetFound", "followRedirect", "openApp", "findInPage", "findNext", "clearFind")) {
-                promise.resolve(null)
+            try {
+                when (command) {
+                    "goBack" -> view.goBack()
+                    "goForward" -> view.goForward()
+                    "reload" -> view.reload()
+                    "stop" -> view.stop()
+                    "loadUrl" -> view.loadTyped(values["url"] as? String ?: "")
+                    "setVisitExempt" -> view.setVisitExempt(values["on"] == true)
+                    "openAnyway" -> view.openAnyway(values["url"] as? String ?: "")
+                    "forgetPage" -> view.forgetPage()
+                    "scan" -> view.scan()
+                    "resetFound" -> view.resetFound(promise)
+                    "clearData" -> view.clearData(values["cookies"] == true, values["cache"] == true)
+                    "followRedirect" -> view.followRedirect(values["url"] as? String ?: "", promise)
+                    "openApp" -> view.openApp(values["url"] as? String ?: "", promise)
+                    "clearHistoryList" -> view.clearHistoryList()
+                    "clearSiteStorage" -> view.clearSiteStorage()
+                    "findInPage" -> view.findInPage(values["query"] as? String ?: "", promise)
+                    "findNext" -> view.findNext(values["forward"] == true, promise)
+                    "clearFind" -> view.clearFind(promise)
+                    else -> promise.reject("INVALID_ARGUMENT", "Unknown browser command: $command", null)
+                }
+                if (command !in setOf("resetFound", "followRedirect", "openApp", "findInPage", "findNext", "clearFind")) {
+                    promise.resolve(null)
+                }
+            } catch (t: Throwable) {
+                promise.reject("INTERNAL", t.message ?: "The browser command failed", t)
             }
         }
     }
