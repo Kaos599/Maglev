@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.screens.onboarding.OnboardingScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -43,6 +44,12 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
             // Settings › Tips, the pilot screen (US54).
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
+            },
+            // First run (US19). The steps read the host's one settings payload and the folder and
+            // permission answers; finishing writes `onboarded`, which the root guard follows.
+            "/onboarding" to ComposeScreen { _, _ ->
+                val settings = ComposeData.settings
+                if (settings != null) OnboardingScreen(settings, ComposeData.engineStatus)
             },
             // The Settings hub (US06). Every row opens its page; a search result carries the focus id.
             "/settings" to ComposeScreen { _, navigation ->
