@@ -14,7 +14,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "U0"
     },
     {
       "id": "U0.2",
@@ -27,7 +28,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "U0"
     },
     {
       "id": "U0.3",
@@ -39,7 +41,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "U0"
     },
     {
       "id": "U0.4",
@@ -51,7 +54,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "U0"
     },
     {
       "id": "U0.5",
@@ -63,7 +67,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "U0"
     },
     {
       "id": "U0.6",
@@ -75,7 +80,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "U0"
     },
     {
       "id": "US01",
@@ -91,7 +97,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "TABS"
     },
     {
       "id": "US02",
@@ -107,7 +114,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "TABS"
     },
     {
       "id": "US03",
@@ -123,7 +131,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "TABS"
     },
     {
       "id": "US04",
@@ -139,7 +148,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "TABS"
     },
     {
       "id": "US05",
@@ -155,7 +165,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "TABS"
     },
     {
       "id": "US06",
@@ -171,7 +182,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "TABS"
     },
     {
       "id": "US07",
@@ -187,7 +199,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "ADD"
     },
     {
       "id": "US08",
@@ -203,7 +216,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "ADD"
     },
     {
       "id": "US09",
@@ -219,7 +233,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "ADD"
     },
     {
       "id": "US10",
@@ -235,7 +250,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "BROWSER"
     },
     {
       "id": "US11",
@@ -251,7 +267,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "BROWSER"
     },
     {
       "id": "US12",
@@ -267,7 +284,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "BROWSER"
     },
     {
       "id": "US13",
@@ -283,7 +301,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "ADD"
     },
     {
       "id": "US14",
@@ -299,7 +318,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "DETAIL"
     },
     {
       "id": "US15",
@@ -315,7 +335,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "DETAIL"
     },
     {
       "id": "US16",
@@ -331,7 +352,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "DETAIL"
     },
     {
       "id": "US17",
@@ -347,7 +369,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SHELL"
     },
     {
       "id": "US18",
@@ -363,7 +386,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "ADD"
     },
     {
       "id": "US19",
@@ -379,7 +403,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SHELL"
     },
     {
       "id": "US20",
@@ -395,7 +420,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US21",
@@ -411,7 +437,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US22",
@@ -427,7 +454,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US23",
@@ -443,7 +471,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US24",
@@ -459,7 +488,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US25",
@@ -475,7 +505,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US26",
@@ -491,7 +522,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US27",
@@ -507,7 +539,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US28",
@@ -523,7 +556,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US29",
@@ -539,7 +573,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US30",
@@ -555,7 +590,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US31",
@@ -571,7 +607,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US32",
@@ -587,7 +624,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US33",
@@ -603,7 +641,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US34",
@@ -619,7 +658,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US35",
@@ -635,7 +675,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US36",
@@ -651,7 +692,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US37",
@@ -667,7 +709,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US38",
@@ -683,7 +726,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US39",
@@ -699,7 +743,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US40",
@@ -715,7 +760,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US41",
@@ -731,7 +777,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US42",
@@ -747,7 +794,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US43",
@@ -763,7 +811,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US44",
@@ -779,7 +828,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US45",
@@ -795,7 +845,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US46",
@@ -811,7 +862,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US47",
@@ -827,7 +879,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US48",
@@ -843,7 +896,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US49",
@@ -859,7 +913,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US50",
@@ -875,7 +930,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US51",
@@ -891,7 +947,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US52",
@@ -907,7 +964,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US53",
@@ -923,7 +981,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US54",
@@ -939,7 +998,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US55",
@@ -955,7 +1015,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US56",
@@ -971,7 +1032,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US57",
@@ -987,7 +1049,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US58",
@@ -1003,7 +1066,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US59",
@@ -1019,7 +1083,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SETTINGS"
     },
     {
       "id": "US60",
@@ -1035,7 +1100,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "SHELL"
     },
     {
       "id": "US61",
@@ -1051,7 +1117,8 @@
       "verify": [
         "./gradlew :app:assembleDebug"
       ],
-      "status": "todo"
+      "status": "todo",
+      "track": "DETAIL"
     }
   ]
 }
