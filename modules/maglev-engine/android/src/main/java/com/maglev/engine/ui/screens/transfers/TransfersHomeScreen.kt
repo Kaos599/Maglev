@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -411,8 +412,10 @@ internal fun TransfersHomeScreen(
 
         if (moreOpen) {
             MoreSheet(
-                canPause = state.torrents.any { it.state == "DOWNLOADING" || it.state == "SEEDING" } || state.downloads.any { it.state == "downloading" },
-                canResume = state.torrents.any { it.state == "PAUSED" } || state.downloads.any { it.state == "paused" },
+                canPause = state.torrents.any { it.state == "DOWNLOADING" || it.state == "SEEDING" || it.state == "QUEUED" } ||
+                    state.downloads.any { it.state == "downloading" || it.state == "queued" },
+                // Rows added with Add to queue are left out: their header has Start all.
+                canResume = state.torrents.any { it.state == "PAUSED" && !it.notStarted } || state.downloads.any { it.state == "paused" && !it.notStarted },
                 canSelect = rows.isNotEmpty(),
                 finishedCount = finishedCount,
                 onPauseAll = {
@@ -730,7 +733,7 @@ private fun FilterRow(value: TransferFilter, counts: Map<TransferFilter, Int>, o
     Box(Modifier.fillMaxWidth()) {
         LazyRow(
             state = state,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = TransfersHomeCopy.filterGroup },
+            modifier = Modifier.fillMaxWidth().selectableGroup().semantics { contentDescription = TransfersHomeCopy.filterGroup },
             contentPadding = PaddingValues(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.sm),
             horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
         ) {
