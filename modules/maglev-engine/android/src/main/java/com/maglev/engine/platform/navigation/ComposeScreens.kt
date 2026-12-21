@@ -22,6 +22,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.data.HubData
+import com.maglev.engine.ui.screens.choosevideos.ChooseVideosScreen
+import com.maglev.engine.ui.screens.choosevideos.EngineChooseVideosHost
+import com.maglev.engine.ui.screens.choosevideos.VideoPrefs
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -61,7 +65,28 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
             },
+            // Choose videos (US13). The host runs the same Kotlin calls the bridge does; the prefs come from the one hub store.
+            "/choose-videos" to ComposeScreen { params, navigation ->
+                val hub = ComposeData.hub
+                if (hub != null) {
+                    val data by hub.data.collectAsState()
+                    ChooseVideosScreen(params, navigation, EngineChooseVideosHost(context), videoPrefsOf(data))
+                }
+            },
         ),
+    )
+
+/** The browser prefs Choose Videos reads, one field each from the one hub payload. */
+private fun videoPrefsOf(data: HubData): VideoPrefs =
+    VideoPrefs(
+        videoType = data.videoType,
+        streamQuality = data.streamQuality,
+        audioQuality = data.audioQuality,
+        audioFormat = data.audioFormat,
+        mp3Bitrate = data.mp3Bitrate,
+        playlistFolders = data.playlistFolders,
+        playlistNumbering = data.playlistNumbering,
+        privateBrowsing = data.privateBrowsing,
     )
 
 /** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */

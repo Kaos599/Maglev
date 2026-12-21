@@ -57,6 +57,17 @@ class HubValuesTest {
         assertEquals("720", saved.streamQuality)
         assertEquals("128", saved.audioQuality)
         assertEquals("m4a", saved.audioFormat)
+        // Choose Videos' fields, with the browser hook's defaults.
+        val videos = hubBrowserPrefs(HubData(), null)
+        assertEquals("variable", videos.mp3Bitrate)
+        assertEquals(true, videos.playlistFolders)
+        assertEquals(true, videos.playlistNumbering)
+        assertEquals(false, videos.privateBrowsing)
+        val off = hubBrowserPrefs(HubData(), """{"mp3Bitrate":"192","playlistFolders":false,"playlistNumbering":false,"privateBrowsing":true}""")
+        assertEquals("192", off.mp3Bitrate)
+        assertEquals(false, off.playlistFolders)
+        assertEquals(false, off.playlistNumbering)
+        assertEquals(true, off.privateBrowsing)
     }
 
     @Test

@@ -31,6 +31,10 @@ internal data class HubData(
     val streamQuality: String = "1080",
     val audioQuality: String = "best",
     val audioFormat: String = "best",
+    val mp3Bitrate: String = "variable",
+    val playlistFolders: Boolean = true,
+    val playlistNumbering: Boolean = true,
+    val privateBrowsing: Boolean = false,
     /** Null when no search prefs are saved: the default provider list is not known here. */
     val searchEnabled: Int? = null,
     val feedEnabled: Boolean = false,
@@ -142,6 +146,11 @@ internal fun hubBrowserPrefs(data: HubData, raw: String?): HubData {
         streamQuality = o.string("streamQuality") ?: "1080",
         audioQuality = o.string("audioQuality") ?: "best",
         audioFormat = o.string("audioFormat") ?: "best",
+        // The browser hook's own defaults: a missing value is the default, an explicit false is off.
+        mp3Bitrate = o.string("mp3Bitrate") ?: "variable",
+        playlistFolders = o.bool("playlistFolders") ?: true,
+        playlistNumbering = o.bool("playlistNumbering") ?: true,
+        privateBrowsing = o.bool("privateBrowsing") ?: false,
     )
 }
 
