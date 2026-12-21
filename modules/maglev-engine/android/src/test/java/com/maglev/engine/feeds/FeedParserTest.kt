@@ -126,6 +126,46 @@ class FeedParserTest {
         assertEquals("magnet:?xt=urn:btih:4444444444444444444444444444444444444444", items[0].source)
     }
 
+    @Test fun feedTitleAndEntryMetadata() {
+        val xml = """<rss version="2.0" xmlns:nyaa="https://nyaa.si/xmlns/nyaa"><channel><title>My Feed</title>
+            <item><title>Show S01E02</title><guid>g-1</guid>
+            <enclosure url="https://x.test/1.torrent" type="application/x-bittorrent" length="1536"/>
+            <pubDate>Tue, 03 Jun 2008 11:05:30 GMT</pubDate></item>
+            <item><title>Show S01E01</title><guid>g-2</guid>
+            <nyaa:size>1.5 GB</nyaa:size>
+            <pubDate>not a date</pubDate></item>
+            </channel></rss>"""
+        val p = KXmlParser()
+        p.setInput(StringReader(xml))
+        val parsed = FeedParser.parseFeed(p)
+        assertEquals("My Feed", parsed.title)
+        assertEquals(2, parsed.items.size)
+        assertEquals(1536L, parsed.items[0].sizeBytes)
+        assertEquals(1212491130000L, parsed.items[0].publishedAt)
+        assertEquals(1610612736L, parsed.items[1].sizeBytes)
+        assertNull(parsed.items[1].publishedAt)
+    }
+
+    @Test fun atomDatesAndMagnetInfoHash() {
+        val xml = """<feed xmlns="http://www.w3.org/2005/Atom"><title>F</title>
+            <entry><title>E</title><id>tag:x,1</id>
+            <link href="magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"/>
+            <updated>2024-01-02T03:04:05Z</updated></entry></feed>"""
+        val p = KXmlParser()
+        p.setInput(StringReader(xml))
+        val items = FeedParser.parse(p)
+        assertEquals(1704164645000L, items[0].publishedAt)
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", items[0].infoHash)
+    }
+
+    @Test fun sizeAndDateHelpers() {
+        assertEquals(1024L, FeedParser.parseSize("1 KB"))
+        assertEquals(1610612736L, FeedParser.parseSize("1.5 GiB"))
+        assertNull(FeedParser.parseSize("big"))
+        assertNull(FeedParser.parseFeedDate(null))
+        assertEquals(0L, FeedParser.parseFeedDate("1970-01-01T00:00:00Z"))
+    }
+
     @Test fun emptyOrInvalidMagnetUriFallsBackAndPreservesValidMagnet() {
         val xml = """<rss version="2.0" xmlns:torrent="http://xmlns.ezrss.it/0.1/" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
             <item><title>Empty falls back to enclosure</title><guid>g-7</guid>
