@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.data.NameLinesStore
 import com.maglev.engine.ui.data.TabPrefsStore
+import com.maglev.engine.ui.screens.download.DownloadScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
@@ -53,6 +54,8 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
             },
+            // Download detail (US16): one link download's page, from the host's transfers and blocks.
+            "/download/[id]" to ComposeScreen { params, navigation -> DownloadScreen(params, navigation) },
         ),
     )
 
