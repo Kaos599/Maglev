@@ -106,6 +106,9 @@ internal data class ExistingFile(
     val tracks: List<ExistingTrack>,
 )
 
+/** The detail page's name for [ExistingFile]: it reads kind, own, checked and size. */
+internal typealias ExistingFileRow = ExistingFile
+
 /** `audioConvert`: the sound conversion after a download; the row reads the format and progress. */
 internal data class AudioConvert(
     val format: String,
@@ -119,7 +122,11 @@ internal data class AudioConvert(
     val asIs: Boolean,
 )
 
-/** One link download's list row, the fields of `DownloadSnapshot` the transfers list reads. */
+/**
+ * One link download's row, the fields of `DownloadSnapshot` the list and detail screens read.
+ * The first group is what the transfers list needs; the second is what the download page adds
+ * (`app/download/[id].tsx`), so both screens read one mapping and there is no second snapshot.
+ */
 internal data class DownloadRow(
     val id: String,
     val name: String,
@@ -169,7 +176,25 @@ internal data class DownloadRow(
     val audioConvert: AudioConvert?,
     /** Maglev fell back to the root folder because the type folder wasn't writable. */
     val sortFallback: Boolean,
-)
+    // The detail page's fields.
+    /** Boost did not use mobile data for this download. */
+    val boostOff: Boolean = false,
+    /** This download's own speed limit, 0 = none. */
+    val downLimitBps: Long = 0,
+    val sortedInto: String? = null,
+    /** The file's key inside its debrid job. */
+    val fileKey: String? = null,
+    /** Payload bytes this engine downloaded: the average speed. */
+    val sessionBytes: Long = 0,
+    val bytesWifi: Long = 0,
+    val bytesMobile: Long = 0,
+) {
+    /** The HTTP status of the error, the detail page's name for [errorHttpStatus]. */
+    val httpStatus: Int? get() = errorHttpStatus
+
+    /** `audioConvert.format` while the sound is converted after downloading, else null. */
+    val audioFormat: String? get() = audioConvert?.format
+}
 
 /** One debrid job's list row, the scalar fields of `DebridJob`. Its files belong to the detail screen. */
 internal data class DebridRow(
@@ -318,6 +343,13 @@ internal fun downloadRow(raw: Map<String, Any?>): DownloadRow = DownloadRow(
     linkNotKept = raw.flag("linkNotKept"),
     audioConvert = audioConvertOf(raw["audioConvert"]),
     sortFallback = raw.flag("sortFallback"),
+    boostOff = raw.flag("boostOff"),
+    downLimitBps = raw.long("downLimitBps"),
+    sortedInto = raw.textOrNull("sortedInto"),
+    fileKey = raw.textOrNull("fileKey"),
+    sessionBytes = raw.long("sessionBytes"),
+    bytesWifi = raw.long("bytesWifi"),
+    bytesMobile = raw.long("bytesMobile"),
 )
 
 /** A `DebridJob` as a row. `addedByMaglev` stays null for an older engine that did not say. */

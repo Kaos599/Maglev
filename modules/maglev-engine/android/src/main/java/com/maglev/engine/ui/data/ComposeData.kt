@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 internal object ComposeData {
     val transfers: TransfersStore = TransfersStore()
     val engineStatus: EngineStatusStore = EngineStatusStore()
+    val blocks: BlocksStore = BlocksStore()
 
     private val assistant = MutableStateFlow(false)
 
@@ -126,6 +127,7 @@ internal object ComposeData {
         when (name) {
             "onTelemetry" -> transfers.onTelemetry(body)
             "onStorageStatus" -> engineStatus.onStorageStatus(body)
+            "onBlocksChanged" -> blocks.onBlocksChanged(body)
         }
     }
 

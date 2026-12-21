@@ -24,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.data.NameLinesStore
+import com.maglev.engine.ui.data.TabPrefsStore
+import com.maglev.engine.ui.screens.download.DownloadScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.downloads.DownloadsScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
@@ -82,6 +85,8 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
                     DownloadsScreen(navigation, settings, downloadsPrefs)
                 }
             },
+            // Download detail (US16): one link download's page, from the host's transfers and blocks.
+            "/download/[id]" to ComposeScreen { params, navigation -> DownloadScreen(params, navigation) },
         ),
     )
 }

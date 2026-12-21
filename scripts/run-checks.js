@@ -242,6 +242,8 @@ test-compose-settings-jvm|ui|The pure settings suite (index search, focus matchi
 test-compose-downloads|ui|The Compose Settings › Downloads screen keeps the RN copy, keys, order and accessibility contract.
 test-compose-transfers|ui|The Transfers home keeps the RN filters, sort, copy and format vectors, and draws from the one store and the kit.
 test-compose-transfers-jvm|ui|The pure Transfers home suite (filters, counts, sort, grouping, empty states, status, actions, formatters) runs green under JUnit against android.jar.
+test-compose-download|ui|The Compose Download detail screen keeps the RN copy, tables, order and accessibility contract.
+test-compose-download-jvm|ui|The download page's pure Kotlin rules run under JUnit with the cached compiler.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
