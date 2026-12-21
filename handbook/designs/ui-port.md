@@ -95,6 +95,21 @@ The Settings tab: `ui/screens/settings/hub/` ports `app/(tabs)/settings.tsx` wit
 
 **Unverified.** No Compose artifacts and no emulator here: `SettingsHubScreen`, the focus provider and the tab-bar collection are source-checked only, never compiled or rendered, and no Gradle build or instrumentation test ran. The JVM suite proves the pure rows, search and parsing, not the composables.
 
+## Settings · Scheduling (US47)
+
+The Scheduling page: `ui/screens/settings/scheduling/` ports `app/settings/scheduling.tsx` with the shared parts it reads (`RuleSheet`, `TimePickerSheet`, `utils/prefs/schedule.ts`), and `ui/data/ScheduleState.kt` plus `ScheduleStore.kt` are its saved schedule.
+
+- **Copy and structure.** `SchedulingCopy.kt` carries every string: the page title, the switch and its subtitle, the status line's states, the night preset button, the Rules header, the empty block (from `constants/copy.ts`), the rule sheet (days, times, action, limits, errors, actions) and the time picker. `SchedulingLogic.kt` holds the pure decisions: the status line (off, checking, paused until, the active limit, nothing active), `actionLabel`, `daysLabel`, `speedLabel`, the all-day and overnight notes, the day toggle, the action and limit fallbacks, the save gate and the new rule id.
+- **Data.** `ScheduleState.kt` is the TypeScript store's `normalize()`, rule for rule: the same time shape, day filter, action default and floored limits, the same payload field names and the same status fields. `ScheduleStore.kt` is the one writer of `maglev.schedule.v1` in the Compose layer; `ComposeData` owns it, and the hub's summary reloads from the same key after a write, so the Settings row and this page cannot disagree. The write reaches the engine through the module's own `EngineHost.setSchedule`, one call at a time, and the status is `ScheduleManager.status`, the same answer `getScheduleStatus` resolves.
+- **Polling.** 250 ms after opening or a change, then every 30 s; one quick read 600 ms after a change, as the RN `useForegroundPoll` and its second effect do.
+- **Kit.** `Sheet` (its scroll column), `Button`, `Chip` (radio for the limits and the clock), `SegmentedControl`, `Toggle`, `ListRow`, `SectionHeader`, `EmptyBlock` and `FocusAnchor` on the rows and the Rules header.
+
+**Verification.** `scripts/test-compose-scheduling.js` compares the copy string by string (51 fixed strings, 5 templates, 35 copy consts), the day labels, the five speed presets and the night hours, the one saved key, the payload and status fields against the TypeScript types, the section order, the accessibility contract (polite live status, labelled switch and groups, 44 dp chips, 56 dp time fields, Save off while invalid, Delete only for a saved rule) and the wiring (one store in `ComposeData`, no kv read in the screen, no hex). The shared JVM suite (`test-compose-settings-jvm`) compiles the pure files against `android.jar` with the cached Kotlin compiler and runs `SchedulingLogicTest`, `ScheduleStateTest` and `ScheduleStoreTest` beside the earlier classes (70 JUnit tests in all).
+
+**Known divergences.** The status poll runs while the screen is in the composition, with no AppState gate and no immediate refresh on returning to the foreground (the RN hook pauses in the background and refreshes on resume); it reads again within 30 s. The rule draft and the open sheet are `remember`ed, not saved across a configuration change (the RN keeps them in the JS tree). The kit's `Sheet` has no slide animation or drag-to-dismiss, so the nested time picker appears at once over the rule sheet. `ButtonPair` is a plain Row, and a time field draws its border on the inner column rather than on the pressable itself.
+
+**Unverified.** No Compose artifacts and no emulator here: `SchedulingScreen`, `RuleSheet` and `TimePickerSheet` are source-checked only (brackets balanced, imports and kit APIs read by hand), never compiled or rendered, and `./gradlew :app:assembleDebug` was not run. The JVM suite proves the pure logic, not the composables.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
