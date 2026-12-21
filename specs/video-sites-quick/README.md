@@ -254,3 +254,20 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 - **Subtitles.** They're fetched at add time and copied next to the video when it finishes; a failure never touches the video's states. Their staging (`SubtitleStaging`) is one lock for the folder's state; a fetch marker with no running fetch (the app was killed) counts as failed.
 - **The single-video card's own adds while it's open** (Add a link in the app). That screen adds directly and has no background step. Its read and its one hand-off, a post with photos opened on Download options, are modelled by `AddLinkHandoff.cfg` (the actions table); the rest of the screen is not.
 - **Music sites.** A link on YouTube Music, SoundCloud or JioSaavn starts on Audio whatever Save as says, and the Save as row says so. An album, a set or a curated playlist counts as a playlist for Download right away too (it opens Choose videos, never saves one song). Which paths are a song, an album or a set is the host list's `path` and `list` patterns (`constants/videoHosts.json`), checked by one link table in `scripts/test-video-sites.js` and `VideoSitesTest.kt`. No state changes: only the starting chip does.
+
+### Optional engine check
+
+ProbeStart models one library initialization, one optional worker and one cancellation.
+Start maps to startOptionalProbe in VideoSites.ensureInit, including failure to launch.
+Complete maps to the cached JsEngine.works check. Cancel releases a read, leaving
+the process-wide probe alone. Finish maps to YoutubeDL.init returning or failing.
+Optional forbids a launch failure from blocking library startup. RequiredProbe
+rejects the old dependency. Progress assumes library initialization eventually
+returns or throws. Neither process timing nor the platform scheduler is modeled.
+ProbeStartTest exercises rejected launches and a late failing worker.
+
+Two callers wait for readiness. Cancel can withdraw the first. Demand maps to
+the synchronized JsEngine.works call on a supported reader after a rejected
+launch. Answer releases callers on a cached result or library error. Progress
+assumes a scheduled probe returns and each continuously enabled action runs.
+It checks that the second caller can finish even if the first cancels.
