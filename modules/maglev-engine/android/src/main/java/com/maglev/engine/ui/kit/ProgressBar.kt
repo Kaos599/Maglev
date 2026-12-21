@@ -82,6 +82,8 @@ internal fun ProgressBar(
             ProgressTone.Seed -> colors.upload
             ProgressTone.Paused -> colors.paused
             ProgressTone.Error -> colors.danger
+            // A plain share of something, such as Boost's mobile data against its limit.
+            ProgressTone.Accent -> colors.accent
         }
     val p = progressClamp(progress)
     var width by remember { mutableStateOf(0) }
