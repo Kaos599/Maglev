@@ -17,8 +17,6 @@ class BackupLogicTest {
         torrents: Int = 0,
         downloads: Int = 0,
         stats: Boolean = false,
-        debrid: List<String> = emptyList(),
-        resetSortFolders: List<String> = emptyList(),
     ) = BackupFile(
         mapOf(
             "created" to 1_700_000_000_000L,
@@ -27,8 +25,6 @@ class BackupLogicTest {
             "torrents" to List(torrents) { emptyMap<String, Any?>() },
             "downloads" to List(downloads) { emptyMap<String, Any?>() },
             "stats" to if (stats) mapOf("days" to 3) else null,
-            "debridServices" to debrid,
-            "resetSortFolders" to resetSortFolders,
         ),
     )
 

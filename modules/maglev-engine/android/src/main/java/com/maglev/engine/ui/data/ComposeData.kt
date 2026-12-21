@@ -87,6 +87,7 @@ internal object ComposeData {
         val now = attached ?: return
         now.settings.reload(systemLight())
         now.hub.reload()
+        now.backupPrefs.reload()
         appContext?.let {
             assistant.value = assistantEnabled(it)
             // The person may have changed a permission in the system settings; the answer is read again, not cached.

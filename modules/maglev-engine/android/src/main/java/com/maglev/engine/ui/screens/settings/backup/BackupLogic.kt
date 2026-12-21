@@ -66,14 +66,6 @@ internal class BackupFile(val body: Map<String, Any?> = emptyMap()) {
     val torrents: Int = (body["torrents"] as? List<*>)?.size ?: 0
     val downloads: Int = (body["downloads"] as? List<*>)?.size ?: 0
     val hasStats: Boolean = body["stats"] != null
-
-    /** Debrid services connected on the old phone, by id; names only, a key never travels. */
-    val debridServices: List<String> = strings(body["debridServices"])
-
-    /** Type folders whose saved names were invalid and reverted to defaults while the file was read. */
-    val resetSortFolders: List<String> = strings(body["resetSortFolders"])
-
-    private fun strings(value: Any?): List<String> = (value as? List<*>)?.filterIsInstance<String>() ?: emptyList()
 }
 
 /** The summary previewSentence speaks. Same fields as BackupPreview in utils/backup/format.ts. */

@@ -189,6 +189,7 @@ const unique = (list) => [...new Set(list)];
   // Words only: a regex fragment or a zero-width break is code, not copy.
   const extra = ktPieces.filter((s) => /[A-Za-z]/.test(s) && !rnAllPieces.has(s) && !rnRawText.includes(s));
   check(`BackupCopy.kt invents nothing (${ktPieces.length})`, extra.length === 0, extra.join(' | '));
+  check('the screen\'s one literal stays Cancel', /label="Cancel"/.test(rnScreen) && /const val cancel = "Cancel"/.test(ktCopy));
 
   const rnPartLabels = [...block(rnCopy, 'parts: {', '}').matchAll(/(\w+): '([^']+)'/g)].map((m) => [m[1], m[2]]);
   const ktPartConsts = Object.fromEntries([...ktCopy.matchAll(/const val (\w+) = "([^"]*)"/g)].map((m) => [m[1], m[2]]));
@@ -285,6 +286,9 @@ const unique = (list) => [...new Set(list)];
   check('the host owns the file and restore work', ['export\\(includeStats', 'pick\\(\\)', 'restore\\(backup', 'startAdded\\(result'].every((m) => new RegExp(m).test(ktHost)));
   check('no file, picker or engine call in the screen', !/DocumentPicker|Directory|File\(|maglevEngine|EngineHost/.test(ktScreen));
   check('the preview reads the file through the one model', /previewCounts\(st\.backup\)/.test(ktScreen) && /availableParts\(st\.backup\)/.test(ktScreen) && /hasStats\(st\.backup\)/.test(ktScreen));
+  // Icons and routes are lowercase ids; copy is a sentence, so it always has a capital, a space or punctuation.
+  const screenStrings = [...ktScreen.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]).filter((s) => !/^[a-z0-9/-]+$/.test(s));
+  check('the screen names no copy of its own: every word comes from BackupCopy', screenStrings.length === 0, screenStrings.join(' | '));
 
   // --- theme only ----------------------------------------------------------------------------
   console.log('Theme only');
