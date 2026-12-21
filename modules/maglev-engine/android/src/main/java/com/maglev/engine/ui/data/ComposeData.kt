@@ -36,6 +36,7 @@ internal object ComposeData {
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)
+        val browser: BrowserPrefsStore = BrowserPrefsStore.open(context)
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -53,6 +54,10 @@ internal object ComposeData {
     /** The Settings hub's payload reads. */
     val hub: SettingsHubStore?
         get() = attached?.hub
+
+    /** The one browser prefs store: the browser screen and every browser settings page read it. */
+    val browserPrefs: BrowserPrefsStore?
+        get() = attached?.browser
 
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
@@ -82,6 +87,7 @@ internal object ComposeData {
         val now = attached ?: return
         now.settings.reload(systemLight())
         now.hub.reload()
+        now.browser.reload()
         appContext?.let {
             assistant.value = assistantEnabled(it)
             // The person may have changed a permission in the system settings; the answer is read again, not cached.
