@@ -36,6 +36,8 @@ import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.MaglevHaptic
 import com.maglev.engine.ui.kit.PressableScale
 import com.maglev.engine.ui.kit.a11yHidden
+import com.maglev.engine.ui.screens.settings.Caption
+import com.maglev.engine.ui.screens.settings.GroupLabel
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
 import com.maglev.engine.ui.theme.MaglevTypeSize
