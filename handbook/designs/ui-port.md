@@ -95,6 +95,21 @@ The Settings tab: `ui/screens/settings/hub/` ports `app/(tabs)/settings.tsx` wit
 
 **Unverified.** No Compose artifacts and no emulator here: `SettingsHubScreen`, the focus provider and the tab-bar collection are source-checked only, never compiled or rendered, and no Gradle build or instrumentation test ran. The JVM suite proves the pure rows, search and parsing, not the composables.
 
+## Assistant (US01)
+
+The Assistant tab: `ui/screens/assistant/` ports `app/(tabs)/assistant.tsx` and the chat view it draws (`AssistantChatView`, `Composer`, `Message`, `Trace`, `WorkingRow`, `ResultCard`, `ProposalCard`, `Questionnaire`, `CapabilitiesSheet`, `JargonSheet`, `WhatsInside`, `Collapsible`, and the pure helpers of `utils/assistant/chatView.ts`).
+
+- **Copy and structure.** `AssistantCopy.kt` carries every string: the first-use notice's five points, the gate lines, the header, the empty chat, the composer, the sheets, a card's labels and a result's actions. `AssistantViewLogic.kt` is `chatView.ts`: step labels and summary, light formatting, What's-inside counts, short counts and the token line, the screen routes, the capability facts and the announcement lines.
+- **The chat.** `AssistantModels.kt` is `runtime.ts`'s view-model union (`ChatItem`, `ResultCardView`, `ProposalCardView`, `CardState`, `ScreenTarget`, `ChatGate`, `ChatPhase`) and `AssistantHost`, the one host-owned state and actions the screen draws. The screen never talks to the model, the engine or search, and keeps no copy of the chat.
+- **The notice is real.** `AssistantPrefsState.kt` (data) reads and writes the same `maglev.assistant.prefs.v1` payload as the RN store for `warningAcceptedAt` and `capabilitiesSeenAt`, keeping every other field, so accepting the notice in one UI is seen by the other.
+- **The glossary.** `JargonGlossary.kt` is generated from `utils/assistant/glossary.ts` by `scripts/gen-compose-glossary.js` (64 terms, `--check` compares); `JargonScan.kt` is `jargonScan.ts`'s longest-match scan.
+
+**Verification.** `scripts/test-compose-assistant.js` compares the copy string by string, the capabilities lists, the section order, each state (notice, gate, empty, chat, busy, error), all nine item kinds, the accessibility contract and 44 dp targets, the generated glossary, and the wiring (one host, one prefs store, no hex outside the theme). `test-compose-assistant-jvm.js` compiles the pure files with the cached Kotlin compiler against android.jar and runs 30 JUnit tests (`AssistantViewLogicTest`, `JargonScanTest`, `AssistantPrefsStateTest`), pinned to the TS helpers' own output. `test-compose-assistant-compile.js` compiles the screen, the kit it draws, the theme, the prefs store and the navigation types with the Compose compiler plugin against the cached Compose 1.7.6 artifacts.
+
+**Known divergences.** The tab registers only once a Kotlin chat host exists: the chat runtime (controller, turn machine, tools, streaming, saved chats) is still React Native, so the Assistant tab stays on the RN screen until it is ported, and no hostless composer ships. The keyboard avoids the IME with `imePadding` rather than the RN hook's measured inset, and dragging the list dismisses it. A jargon term is solid-underlined (Compose has no dotted decoration). Result chips take a 44 dp row as their target where RN used `hitSlop`. The clear and risky sheets keep two halves side by side where `ButtonPair` may stack, and their main action is met first through `traversalIndex`. The sheet has no slide animation or drag (the kit's limit). Announcements go through `View.announceForAccessibility`. The unseen-reply badge belongs to the tab bar, not this screen.
+
+**Unverified.** No emulator or device here: nothing is rendered; the keyboard, the streaming pinning, TalkBack behavior and the notice round-trip are unproven on a device, and the Assistant tab is not reachable until the chat host lands. The Gradle verify step (`./gradlew :app:assembleDebug`) was not run.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
