@@ -29,6 +29,18 @@ check('EngineHost wires onSwitched to nativeNetworkChanged', /onSwitched = \{[^\
 check('no fake-unvalidated hold is left', !/SWITCH_HOLD_MS|endSwitch/.test(mgr));
 check('the manager no longer reads the Wi-Fi name (it needs the location permission Maglev does not ask for)', !/currentSsid|WifiManager/.test(mgr));
 
+// The cleartext policy for the assistant's Ollama provider on the home network.
+const nsc = read('android/app/src/main/res/xml/maglev_network_security_config.xml');
+const baseTag = /<base-config\b([^>]*)>/.exec(nsc);
+check('the base config permits cleartext', !!baseTag && /cleartextTrafficPermitted="true"/.test(baseTag[1]));
+const anchorsBlock = /<trust-anchors>([\s\S]*?)<\/trust-anchors>/.exec(nsc);
+const anchors = anchorsBlock ? [...anchorsBlock[1].matchAll(/<certificates\s+src="([^"]+)"\s*\/>/g)].map((m) => m[1]) : [];
+check('trust anchors are the system store plus the bundled ISRG root only', JSON.stringify(anchors) === JSON.stringify(['system', '@raw/isrg_root_x1']), anchors.join(','));
+check('no user-installed CA is trusted', !anchors.includes('user'));
+const isrg = path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/res/raw/isrg_root_x1.crt');
+check('the ISRG root the config names is committed', fs.existsSync(isrg) && fs.statSync(isrg).size > 0);
+check('the manifest applies the network security config', /android:networkSecurityConfig="@xml\/maglev_network_security_config"/.test(read('modules/maglev-engine/android/src/main/AndroidManifest.xml')));
+
 if (failed) {
   console.log(`\n${failed} check(s) failed`);
   process.exit(1);
