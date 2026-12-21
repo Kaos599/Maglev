@@ -237,6 +237,15 @@ function titledFileName(args: { pageTitle?: string | null; pageUrl?: string | nu
   return stem ? `${stem}${ext}` : '';
 }
 
+/** Some video players serve a .pho address even when the response specifies a known video container. */
+export function mediaName(name: string, mime?: string | null): string {
+  if (!/\.pho$/i.test(name) || !/^\s*video\//i.test(mime ?? '')) return name;
+  const ext = mimeExt(mime);
+  const stem = name.slice(0, -4);
+  if (!ext || !stem) return name;
+  return stem.toLowerCase().endsWith(ext) ? stem : stem + ext;
+}
+
 /**
  * Default filename for a direct browser file download. The file's own name is kept unless it is empty or a
  * placeholder and `pageTitle` (passed only when the file is the page's own resource) is usable. The title takes the
@@ -254,7 +263,7 @@ export function preferredFoundFileName(args: {
   /** "Name found files after the page" is on: a usable title names the file when its own name is meaningless. */
   titleFirst?: boolean;
 }): string {
-  const rawName = (args.probeName || args.itemName || '').trim();
+  const rawName = mediaName((args.probeName || args.itemName || '').trim(), args.mime);
   if (args.titleFirst && isMeaninglessFileName(rawName)) {
     const titled = titledFileName(args, rawName);
     if (titled) return titled;
@@ -266,7 +275,7 @@ export function preferredFoundFileName(args: {
   if (rawName && !isPlaceholderFileName(rawName) && !numericVideoName) {
     if (splitExtension(rawName).ext) return rawName;
     // A bare name (a signed link has none of its own): the page's own name for it, else the type's extension.
-    const item = (args.itemName ?? '').trim();
+    const item = mediaName((args.itemName ?? '').trim(), args.mime);
     if (item && item !== rawName && splitExtension(item).ext && !isPlaceholderFileName(item)) return item;
     // Servers send text/plain for files they don't know; a bare name keeps no extension then, so the engine reads the
     // finished file's first bytes for the real type instead.

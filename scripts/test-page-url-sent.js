@@ -34,7 +34,7 @@ if (hasHelper) {
   privateOn = true;
   check('nothing is sent while Private browsing is on', JSON.stringify(pageUrlOption('https://site.test/watch')) === '{}');
   privateOn = false;
-  ({ startFound } = load('components/browser/startFound.ts', { './pageUrlOption': { pageUrlOption } }));
+  ({ startFound } = load('components/browser/startFound.ts', { './pageUrlOption': { pageUrlOption }, './defaultName': load('components/browser/defaultName.ts') }));
 }
 const safe = (f) => { try { return f(); } catch { return 'threw'; } };
 check('https page is sent', JSON.stringify(safe(() => pageUrlOption('https://site.test/watch?v=1'))) === '{"pageUrl":"https://site.test/watch?v=1"}');
@@ -53,6 +53,14 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
     check('startFound sends pageUrl to startDownload', !!seen && seen.pageUrl === 'https://site.test/p');
     await startFound(deps, { url: 'https://cdn.test/a.mp4', pageUrl: '', userAgent: 'ua' });
     check('startFound sends no pageUrl when it has none', !!seen && !('pageUrl' in seen));
+    const item = { url: 'https://cdn.test/media.pho', pageUrl: '', userAgent: 'ua' };
+    deps.probeUrl = async () => ({ ok: true, name: 'media.pho', contentType: 'video/mp4' });
+    await startFound(deps, item, { name: 'Sample players.pho', queued: true });
+    check('batch uses the probed media type after discovery', seen.name === 'Sample players.mp4' && seen.queued);
+    await startFound(deps, item);
+    check('batch preserves the media stem without title naming', seen.name === 'media.mp4');
+    await startFound(deps, item, { name: 'clip.mp4.pho' });
+    check('batch does not add the same extension twice', seen.name === 'clip.mp4');
   } else {
     check('startFound sends pageUrl to startDownload', false);
   }

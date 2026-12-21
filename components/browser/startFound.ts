@@ -4,6 +4,7 @@
  * The engine and the header builder are passed in so the function runs without React or native modules.
  */
 import type { DownloadOptions, EngineResult, UrlProbe } from '../../modules/maglev-engine/src/MaglevEngine.types';
+import { mediaName } from './defaultName';
 import { pageUrlOption } from './pageUrlOption';
 
 export interface StartDeps {
@@ -20,6 +21,12 @@ export async function startFound(
   const headers = await deps.headersFor(t);
   const probe = await deps.probeUrl(t.url, { headers });
   if (!probe.ok) return { ok: false, code: probe.code, debugMessage: probe.debugMessage };
-  const res = await deps.startDownload(t.url, { headers, ...pageUrlOption(t.pageUrl), ...extra });
+  // The browser may have found the URL before the server sent a media type.
+  const original = extra.name || probe.name;
+  const name = original && mediaName(original, probe.contentType);
+  const res = await deps.startDownload(t.url, {
+    headers, ...pageUrlOption(t.pageUrl), ...extra,
+    ...(name && name !== original ? { name } : {}),
+  });
   return res.ok ? { ok: true, id: res.id } : { ok: false, code: res.code, debugMessage: res.debugMessage };
 }

@@ -308,6 +308,14 @@ async function main() {
   const U = 'https://site.test/v/1';
   const title = (t, url = U) => d.usablePageTitle(t, url);
   const found = (a) => d.preferredFoundFileName({ pageUrl: U, ...a });
+  const media = { itemName: 'media.pho', pageTitle: 'Sample players', mime: 'Video/MP4; charset=binary', titleFirst: true };
+  check('a disguised video uses its media type with the page title', found(media) === 'Sample players.mp4');
+  check('a disguised video keeps a meaningful stem', found({ ...media, probeName: 'Concert.PHO' }) === 'Concert.mp4');
+  check('no title is needed for a recognized video type', found({ ...media, pageTitle: '', mime: 'video/webm' }) === 'media.webm');
+  check('leave unknown types, non-video files and existing video names alone',
+    found({ ...media, itemName: 'Concert.pho', mime: 'application/octet-stream', video: true }) === 'Concert.pho'
+      && found({ ...media, itemName: 'Report.pho', mime: 'application/pdf' }) === 'Report.pho'
+      && found({ ...media, itemName: 'Concert.m4v' }) === 'Concert.m4v');
   check(
     'usablePageTitle drops empty and raw WebView URL titles',
     title('') === '' && title(U) === '' && title('http://site.test/v/1') === '' && title('site.test/v/1') === '' && title('about:blank', 'about:blank') === '',
