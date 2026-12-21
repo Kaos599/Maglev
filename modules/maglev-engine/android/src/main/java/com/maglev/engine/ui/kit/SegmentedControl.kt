@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,7 +66,9 @@ internal fun <T> SegmentedControl(
     testID: String? = null,
 ) {
     val colors = MaglevTheme.colors
-    val labelsKey = options.joinToString("|") { it.label }
+    // The font scale is part of the key: a report made at one scale goes stale at another.
+    val fontScale = LocalDensity.current.fontScale
+    val labelsKey = "$fontScale|" + options.joinToString("|") { it.label }
     // A wrapped label is the cue to stack; a new width lets the row try again.
     var wrappedAt by remember { mutableStateOf<String?>(null) }
     var width by remember { mutableStateOf(0) }
@@ -184,7 +187,10 @@ private fun <T> Segment(
             haptic = MaglevHaptic.Select,
             shape = shape,
             focusRingOffset = ringOffset,
-            modifier = Modifier.width(MaglevTouch.min),
+            modifier =
+                Modifier
+                    .width(MaglevTouch.min)
+                    .semantics { contentDescription = trailing.accessibilityLabel },
         ) {
             Box(Modifier.heightIn(min = if (stack) MaglevTouch.min else MaglevTouch.min - 6.dp), contentAlignment = Alignment.Center) {
                 PixelIcon("chevron-down", size = 24.dp, color = if (active) colors.onAccent else colors.textMuted)

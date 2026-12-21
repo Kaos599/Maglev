@@ -1,5 +1,6 @@
 package com.maglev.engine.ui.kit
 
+import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -8,7 +9,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -31,10 +36,21 @@ internal fun PixelIcon(
 ) {
     val d = MAGLEV_ICON_PATHS[name] ?: return
     val path = remember(d) { pixelPath(d) }
+    val androidPath = remember(path) { path.asAndroidPath() }
+    // React Native renders these glyphs with shapeRendering crispEdges; Compose's drawPath is
+    // anti-aliased, which smears a 16 or 20 dp icon. A native paint with anti-aliasing off keeps
+    // the rectangles hard at any scale, the same pixels RN draws.
+    val paint =
+        remember(color) {
+            Paint().apply {
+                isAntiAlias = false
+                this.color = color.toArgb()
+            }
+        }
     val semantics = if (label != null) Modifier.semantics { contentDescription = label } else Modifier
     Canvas(modifier.size(size).then(semantics)) {
         scale(this.size.minDimension / ICON_GRID, pivot = Offset.Zero) {
-            drawPath(path, color)
+            drawIntoCanvas { canvas -> canvas.nativeCanvas.drawPath(androidPath, paint) }
         }
     }
 }

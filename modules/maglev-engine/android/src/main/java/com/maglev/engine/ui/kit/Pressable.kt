@@ -48,8 +48,6 @@ internal fun PressableScale(
     val pressed by interaction.collectIsPressedAsState()
     val amount = pressAmount(pressed, enabled)
     val haptics = LocalHapticFeedback.current
-    val scale = 1f + (scaleTo - 1f) * amount
-    val sink = (KitMotion.sinkDp * amount).roundToInt().dp
     val chosen = selected
     val press: () -> Unit = {
         onPress()
@@ -60,11 +58,13 @@ internal fun PressableScale(
             modifier
                 .focusRing(shape = shape, offset = focusRingOffset, enabled = enabled)
                 .graphicsLayer {
+                    // Read here, not in composition: a press frame updates the layer only.
+                    val progress = amount.value
                     if (feedback == PressFeedback.Scale) {
-                        scaleX = scale
-                        scaleY = scale
+                        scaleX = 1f + (scaleTo - 1f) * progress
+                        scaleY = 1f + (scaleTo - 1f) * progress
                     } else {
-                        translationY = sink.toPx()
+                        translationY = (KitMotion.sinkDp * progress).roundToInt().dp.toPx()
                     }
                 }
                 .then(

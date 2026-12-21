@@ -12,6 +12,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,21 +56,18 @@ internal fun animatorsDisabled(resolver: ContentResolver): Boolean {
 }
 
 /**
- * A short press animation: 120 ms in, 160 ms out, ease-out, and nothing at all with reduce
- * motion. Returns the current press amount, 0 at rest and 1 fully pressed.
+ * A short press animation: 120 ms both ways (PressableScale.tsx uses `motion.press` in and out),
+ * ease-out, and nothing at all with reduce motion. Returns the press amount as state, 0 at rest
+ * and 1 fully pressed, so a caller can read it in a draw layer instead of recomposing each frame.
  */
 @Composable
-internal fun pressAmount(pressed: Boolean, enabled: Boolean): Float {
+internal fun pressAmount(pressed: Boolean, enabled: Boolean): State<Float> {
     val reduce = rememberReduceMotion()
-    val amount by
+    val amount =
         animateFloatAsState(
             targetValue = if (pressed && enabled) 1f else 0f,
-            animationSpec =
-                tween(
-                    durationMillis = if (pressed) KitMotion.press else KitMotion.release,
-                    easing = FastOutSlowInEasing,
-                ),
+            animationSpec = tween(durationMillis = KitMotion.press, easing = FastOutSlowInEasing),
             label = "press",
         )
-    return if (reduce) 0f else amount
+    return remember(reduce, amount) { derivedStateOf { if (reduce) 0f else amount.value } }
 }

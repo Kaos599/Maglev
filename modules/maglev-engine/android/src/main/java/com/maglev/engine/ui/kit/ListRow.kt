@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -134,11 +135,13 @@ internal fun ListRow(
             else -> {
                 if (hasValue && !valueBelow) {
                     // A share of the row with the title: 0.82 / 1.82 is about 45%, RN's maxWidth.
+                    // The row's label already carries the value, so the text itself stays out of the
+                    // merged node: otherwise TalkBack reads it twice.
                     KitText(
                         value.orEmpty(),
                         type.body,
                         colors.textMuted,
-                        Modifier.weight(0.82f, fill = false),
+                        Modifier.weight(0.82f, fill = false).a11yHidden(),
                         MaglevTypeSize.md,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -189,6 +192,8 @@ internal fun ListRow(
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .clip(shape)
+                // On the content, so a focused row keeps a solid ring (RN dims the inner view only).
+                .alpha(if (disabled) 0.4f else 1f)
                 .background(if (pressed) colors.surfaceRaised else Color.Transparent)
                 .padding(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.sm),
             horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.md),

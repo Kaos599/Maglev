@@ -221,6 +221,9 @@ console.log('TextField');
   check('TextField: selection colour is the accent at the contrast-safe opacity', /selectionOpacity\(/.test(ktSrc) && /backgroundColor =\s*colors\.accent\.copy\(\s*alpha =\s*selectionOpacity\(/.test(ktSrc.replace(/\n\s*/g, ' ')));
   check('TextField: mono turns off autocapitalize', /KeyboardCapitalization\.None/.test(ktSrc));
   check('TextField: 44 dp minimum (48 for lg)', /MaglevTouch\.min\.dp/.test(ktSrc) && /MaglevTouch\.min\.dp \+ MaglevSpacing\.xs/.test(ktSrc));
+  // The input is one line tall inside the box; a tap on the box's padding must still focus it.
+  check('TextField: a tap anywhere in the box focuses the field', /detectTapGestures\(onTap = \{ focusRequester\.requestFocus\(\) \}\)/.test(ktSrc));
+  check('TextField: an empty error is not invalid', /val invalid = !error\.isNullOrEmpty\(\)/.test(ktSrc));
 }
 
 console.log('Tokens');
@@ -265,6 +268,19 @@ console.log('Tokens');
     check(`${name}: builds on PressableScale (press, disabled, focus ring)`, new RegExp(`internal fun (?:<[^>]+> )?${name}\\(`).test(src) && /PressableScale\(/.test(src));
   }
   check('Toggle: draws its own focus ring', /focusRing\(/.test(sources['Toggle.kt']));
+  // Animated values are read in the draw layer: a press frame must redraw, not recompose.
+  const pressable = sources['Pressable.kt'];
+  check(
+    'Pressable: the press amount is read in the layer',
+    /pressAmount\(pressed: Boolean, enabled: Boolean\): State<Float>/.test(sources['Motion.kt']) &&
+      /graphicsLayer \{[\s\S]*?amount\.value/.test(pressable) &&
+      !/val amount by pressAmount/.test(pressable),
+  );
+  const empty = sources['EmptyBlock.kt'];
+  check(
+    'EmptyBlock: the entrance phases are read in the layer',
+    /graphicsLayer \{[\s\S]*?val tilePhase = phase\(enter\.value/.test(empty) && /graphicsLayer \{[\s\S]*?val copyPhase = phase\(enter\.value/.test(empty),
+  );
 }
 
 console.log('Accessibility contract');
@@ -273,24 +289,46 @@ console.log('Accessibility contract');
   check('Toggle: switch role and toggleable state', /toggleable\(/.test(toggle) && /role = Role\.Switch/.test(toggle));
   check('Toggle: accessibilityLabel is required (no default)', !kotlinHasDefault(toggle, 'Toggle', 'accessibilityLabel'));
   check('Toggle: 44 dp target', /size\(MIN_TOUCH_DP\.dp\)/.test(toggle));
+  // The ring belongs to the 26 dp track (RN draws it on the track Pressable), not the 44 dp box.
+  const track = toggle.slice(toggle.indexOf('.width(ToggleGeometry.width.dp)'));
+  check(
+    'Toggle: the focus ring hugs the track, not the 44 dp box',
+    /onFocusChanged \{ focused = it\.isFocused \}/.test(toggle) && /focusRing\(/.test(track.slice(0, track.indexOf('.background('))),
+  );
   const button = read(path.join(KIT, 'Button.kt'));
   check('IconButton: accessibilityLabel is required (no default)', !kotlinHasDefault(button, 'IconButton', 'accessibilityLabel'));
   check('IconButton: 44 dp box', /size\(MaglevTouch\.min, MaglevTouch\.min\)/.test(button));
   check('Button: loading is announced and disables the press', /stateDescription = "Loading"/.test(button) && /enabled = !inactive/.test(button));
   check('Button: disabled dims to 0.4', /alpha\(if \(disabled\) 0\.4f/.test(button));
+  check('Button: the stacked icon box only exists with an icon or loading', /if \(loading \|\| icon != null\) \{\s*Box\(Modifier\.height\(20\.dp\)/.test(button));
   const list = read(path.join(KIT, 'ListRow.kt'));
   check('ListRow: selected rows are radios', /role == RowRole\.Radio.*Role\.RadioButton/s.test(list) && /selected = if \(role == RowRole\.Radio\) selected else null/.test(list));
   check('ListRow: a row with an accessory is not merged', /if \(accessory == null\)/.test(list) && /mergeDescendants = true/.test(list));
+  // RN dims the inner view, not the focus ring, so the alpha must sit in the content lambda.
+  const listContent = list.slice(list.lastIndexOf(') { pressed ->'));
+  check('ListRow: disabled dims the content to 0.4', /alpha\(if \(disabled\) 0\.4f else 1f\)/.test(listContent));
+  // The row sets the label itself; a visible value left in the tree would be read after it.
+  check('ListRow: the trailing value is hidden from the merged label', /weight\(0\.82f, fill = false\)\.a11yHidden\(\)/.test(list));
   const chip = read(path.join(KIT, 'Chip.kt'));
   check('Chip: radio, tab and button roles', /Role\.RadioButton/.test(chip) && /Role\.Tab/.test(chip) && /Role\.Button/.test(chip));
+  const chipContent = chip.slice(chip.lastIndexOf(') { pressed ->'));
+  check('Chip: disabled dims the content to 0.4', /alpha\(if \(disabled\) 0\.4f else 1f\)/.test(chipContent));
   const seg = read(path.join(KIT, 'SegmentedControl.kt'));
   check('SegmentedControl: a selectable group with radio segments', /selectableGroup\(\)/.test(seg) && /role = Role\.RadioButton/.test(seg));
+  check('SegmentedControl: the wrap report is keyed by font scale too', /val labelsKey = "\$fontScale\|" \+ options\.joinToString/.test(seg));
+  const section = read(path.join(KIT, 'SectionHeader.kt'));
+  check('SectionHeader: the action keeps a 44 dp target', /widthIn\(min = MaglevTouch\.min\)/.test(section));
+  // The trailing chevron is its own button, so it needs the name SegmentTrailing carries.
+  const trailingButton = seg.slice(seg.indexOf('trailing.onPress'));
+  check('SegmentedControl: the trailing chevron is named by its accessibilityLabel', /contentDescription = trailing\.accessibilityLabel/.test(trailingButton));
   const banner = read(path.join(KIT, 'Banner.kt'));
   check('Banner: assertive for danger, polite otherwise', /if \(tone == BannerTone\.Danger\) LiveRegionMode\.Assertive else LiveRegionMode\.Polite/.test(banner));
   const bar = read(path.join(KIT, 'ProgressBar.kt'));
   check('ProgressBar: a range for determinate bars, nothing when decorative', /progressBarRangeInfo = ProgressBarRangeInfo/.test(bar) && /clearAndSetSemantics \{\}/.test(bar));
   const focus = read(path.join(KIT, 'FocusRing.kt'));
   check('focus ring is 2 dp at a 2 dp gap', /FOCUS_RING_WIDTH_DP: Int = 2/.test(focus) && /FOCUS_RING_OFFSET_DP: Int = 2/.test(focus));
+  const pixel = read(path.join(KIT, 'PixelIcon.kt'));
+  check('PixelIcon: hard edges, like the RN crispEdges renderer', /isAntiAlias = false/.test(pixel) && /nativeCanvas\.drawPath/.test(pixel));
 }
 
 console.log('Icons');

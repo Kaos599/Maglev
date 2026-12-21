@@ -33,6 +33,8 @@ internal const val FOCUS_RING_OFFSET_DP: Int = 2
  * containers (a segmented control, a sheet).
  *
  * Place it before the control's clickable in the chain: it listens to the focus target inside it.
+ * When the ring is drawn on something smaller than the focus target (a toggle's track inside its
+ * 44 dp box), pass [focused] from the owner's interaction source instead.
  */
 @Composable
 internal fun Modifier.focusRing(
@@ -40,14 +42,16 @@ internal fun Modifier.focusRing(
     offset: Dp = FOCUS_RING_OFFSET_DP.dp,
     color: Color? = null,
     enabled: Boolean = true,
+    focused: Boolean? = null,
 ): Modifier {
     val ringColor = color ?: MaglevTheme.colors.focus
-    var focused by remember { mutableStateOf(false) }
+    var observed by remember { mutableStateOf(false) }
+    val show = focused ?: observed
     return this
-        .onFocusChanged { state -> focused = state.isFocused }
+        .then(if (focused == null) Modifier.onFocusChanged { state -> observed = state.isFocused } else Modifier)
         .drawWithContent {
             drawContent()
-            if (!focused || !enabled) return@drawWithContent
+            if (!show || !enabled) return@drawWithContent
             val stroke = FOCUS_RING_WIDTH_DP.dp.toPx()
             val gap = offset.toPx()
             // Positive offset grows the ring outward; the stroke sits centred on that line.

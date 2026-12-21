@@ -2,6 +2,7 @@ package com.maglev.engine.ui.kit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
@@ -86,7 +88,7 @@ internal fun TextField(
     val type = MaglevTheme.type
     var focused by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
-    val invalid = error != null
+    val invalid = !error.isNullOrEmpty()
     val showClear = clearable && enabled && value.isNotEmpty()
     val fontSize = if (size == FieldSize.Lg) MaglevTypeSize.lg else MaglevTypeSize.base
     // RN's line height is 1.4 of the font size, in points for the text and dp for the box.
@@ -166,6 +168,17 @@ internal fun TextField(
                 else -> colors.borderStrong
             }
         val minHeight = if (size == FieldSize.Lg) MaglevTouch.min.dp + MaglevSpacing.xs else MaglevTouch.min.dp
+        // BasicTextField is only as tall as its one line, so a tap in the box's padding would go
+        // nowhere. This focuses the field from anywhere in the box; the input, the trailing slot and
+        // the clear button consume their own taps first.
+        val focusBox =
+            if (enabled) {
+                Modifier.pointerInput(focusRequester) {
+                    detectTapGestures(onTap = { focusRequester.requestFocus() })
+                }
+            } else {
+                Modifier
+            }
         val boxHeight =
             if (multiline) {
                 Modifier.heightIn(
@@ -185,6 +198,7 @@ internal fun TextField(
                     .then(boxHeight)
                     .background(if (onSurface) colors.bg else colors.surface, shape)
                     .border(1.dp, border, shape)
+                    .then(focusBox)
                     .padding(start = MaglevSpacing.md, end = MaglevSpacing.xs),
                 horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
                 verticalAlignment = if (multiline) Alignment.Top else Alignment.CenterVertically,
