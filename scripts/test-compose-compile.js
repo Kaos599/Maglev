@@ -8,8 +8,7 @@
  * local SDK. This is a real compile of the composables, so a wrong Compose API, a missing
  * import or a broken bracket fails here; it does not render anything.
  *
- *   node scripts/test-compose-compile.js             the Browser History screen and what it draws
- *   node scripts/test-compose-compile.js --all       every ui file that needs no host-only type
+ *   node scripts/test-compose-compile.js       the Browser History screen and what it draws
  *
  * Skips (exit 0) when the compiler, the compose plugin, the Compose artifacts or android.jar
  * is missing: Gradle compiles the same files in CI.
@@ -160,10 +159,7 @@ const composeCp = classpathFor([
   'androidx.annotation',
   'androidx.lifecycle',
 ]);
-if (!composeCp.some((j) => /compose\/ui\/ui\//.test(j) || /ui-release/.test(j) || /classes\.jar/.test(j))) {
-  // The artifacts were found by module; a cache with none of them is a skip, not a failure.
-  if (!composeCp.length) skip('no Compose 1.7 artifacts in the Gradle cache, so nothing was compiled');
-}
+if (!composeCp.length) skip('no Compose 1.7 artifacts in the Gradle cache, so nothing was compiled');
 const coroutines = moduleJars('org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm');
 const stdlib = moduleJars('org.jetbrains.kotlin/kotlin-stdlib', compiler.version);
 const runtimeCp = [...composeCp, ...stdlib, ...coroutines, androidJar].join(path.delimiter);
@@ -192,12 +188,8 @@ const historySources = [
   ...fs.readdirSync(path.join(ROOT, HISTORY)).filter((f) => f.endsWith('.kt')).map((f) => `${HISTORY}/${f}`),
 ];
 
-const all = process.argv.includes('--all');
-if (all) console.log('--all has no wider set yet: every ui file outside this list needs a host-only type; compiling the history screen.');
-
 const sources = historySources.filter((f) => fs.existsSync(path.join(ROOT, f)));
 check(`the history screen is in the set (${sources.filter((f) => f.startsWith(HISTORY)).length} files)`, sources.some((f) => f.endsWith('BrowserHistoryScreen.kt')));
-
 // Host types a screen only names, at their signatures: the screen itself is what compiles.
 const stubDir = path.join(tmp, 'stubs');
 fs.mkdirSync(stubDir);
