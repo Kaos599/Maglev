@@ -68,6 +68,8 @@ node site/build/check-lang-menu.mjs        # opens the language menu in a real b
 
 Rules for translators are in `i18n/TRANSLATING.md`. `_template.json` (all English strings, generated from the two sources) and `_previous.json` (the earlier compact-page translations) are not committed.
 
+The four intent guide pages (`youtube-downloader-android`, `instagram-reels-downloader`, `twitter-video-downloader`, `torrent-downloader-android`) have their own per-language files in `i18n/pages/<code>.json`, checked with `node site/build/check-i18n-pages.mjs [code...]`. A language without one keeps the English guide pages; `verify.mjs` requires all of them.
+
 ## Rules
 
 - Change words in `content.json`, then rebuild. Don't edit `index.html`, `compare/index.html`, `404.html`, `llms.txt`, `sitemap.xml`, `brand.json` or `brand/index.html` by hand.
