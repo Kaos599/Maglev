@@ -36,6 +36,7 @@ internal object ComposeData {
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)
+        val search: SearchStore = SearchStore.open(context)
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -54,8 +55,19 @@ internal object ComposeData {
     val hub: SettingsHubStore?
         get() = attached?.hub
 
+    /** The one search-prefs store: the Search screen reads and writes it. */
+    val search: SearchStore?
+        get() = attached?.search
+
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
+
+    /**
+     * The host's bridge to the one search stack, set by the host when it exists. Null keeps the
+     * Search tab on the React Native side: a Compose search box that cannot search is not shown.
+     */
+    @Volatile
+    var searchRunner: SearchRunner? = null
 
     private val noTabPrefs = MutableStateFlow<TabPrefs?>(null)
 
@@ -82,6 +94,7 @@ internal object ComposeData {
         val now = attached ?: return
         now.settings.reload(systemLight())
         now.hub.reload()
+        now.search.reload()
         appContext?.let {
             assistant.value = assistantEnabled(it)
             // The person may have changed a permission in the system settings; the answer is read again, not cached.
