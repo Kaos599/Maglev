@@ -157,6 +157,21 @@ class TransfersStateTest {
     }
 
     @Test
+    fun `a stream keeps its kind and segments`() {
+        val row = downloadRow(
+            mapOf(
+                "segmentsActive" to 4,
+                "segmentsMobile" to 2,
+                "stream" to mapOf("kind" to "hls", "segmentsDone" to 3, "segmentsTotal" to 10),
+            ),
+        )
+        assertEquals(4, row.segmentsActive)
+        assertEquals(2, row.segmentsMobile)
+        assertEquals(DownloadStream("hls", 3, 10), row.stream)
+        assertNull(downloadRow(emptyMap()).stream)
+    }
+
+    @Test
     fun `a debrid job with no addedByMaglev stays unknown`() {
         val row = debridRow(mapOf("id" to "j1", "service" to "torbox", "name" to "Show", "phase" to "cloud", "cloudProgress" to 0.5))
         assertNull(row.addedByMaglev)

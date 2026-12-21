@@ -86,6 +86,9 @@ internal data class StatsTag(
     val noSite: Boolean,
 )
 
+/** A saved stream's progress, the parts of `DownloadStream` a list row shows. */
+internal data class DownloadStream(val kind: String, val segmentsDone: Int, val segmentsTotal: Int)
+
 /** One link download's list row, the fields of `DownloadSnapshot` the transfers list reads. */
 internal data class DownloadRow(
     val id: String,
@@ -112,6 +115,10 @@ internal data class DownloadRow(
     val debridJobId: String?,
     val stalled: Boolean,
     val notice: String?,
+    val segmentsActive: Int,
+    val segmentsMobile: Int,
+    val stream: DownloadStream?,
+    val finishedAt: Long,
 )
 
 /** One debrid job's list row, the scalar fields of `DebridJob`. Its files belong to the detail screen. */
@@ -246,6 +253,10 @@ internal fun downloadRow(raw: Map<String, Any?>): DownloadRow = DownloadRow(
     debridJobId = raw.textOrNull("debridJobId"),
     stalled = raw.flag("stalled"),
     notice = raw.textOrNull("notice"),
+    segmentsActive = raw.int("segmentsActive"),
+    segmentsMobile = raw.int("segmentsMobile"),
+    stream = streamOf(raw["stream"]),
+    finishedAt = raw.long("finishedAt"),
 )
 
 /** A `DebridJob` as a row. `addedByMaglev` stays null for an older engine that did not say. */
@@ -303,6 +314,15 @@ private fun readyFilesOf(raw: Any?): ReadyFiles? {
     return ReadyFiles(
         ready = (map["ready"] as? Number)?.toInt() ?: 0,
         of = (map["of"] as? Number)?.toInt() ?: 0,
+    )
+}
+
+private fun streamOf(raw: Any?): DownloadStream? {
+    val map = raw as? Map<*, *> ?: return null
+    return DownloadStream(
+        kind = map["kind"] as? String ?: "",
+        segmentsDone = (map["segmentsDone"] as? Number)?.toInt() ?: 0,
+        segmentsTotal = (map["segmentsTotal"] as? Number)?.toInt() ?: 0,
     )
 }
 

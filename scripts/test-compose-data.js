@@ -217,6 +217,9 @@ function balanced(src) {
   const downloadMissing = downloadKt.filter((f) => !downloadTs.includes(f) && !DOWNLOAD_RENAMES[f]);
   check(`DownloadRow: every Kotlin field is a DownloadSnapshot field or a documented read${downloadMissing.length ? ' (' + downloadMissing.join(', ') + ')' : ''}`, downloadMissing.length === 0);
   check('DownloadRow maps eta to etaSeconds and keeps -1', /etaSeconds = raw\.long\("eta"\)/.test(transfers));
+  check('DownloadStream is kind/segmentsDone/segmentsTotal',
+    (kotlinParams(transfers, 'DownloadStream') || []).join() === tsProps(tsInterface(engineTypes, 'DownloadStream')).join());
+  check('a download row keeps its segments and stream', /segmentsMobile = raw\.int\("segmentsMobile"\)/.test(transfers) && /stream = streamOf\(raw\["stream"\]\)/.test(transfers));
   const debridTs = tsProps(tsInterface(engineTypes, 'DebridJob'));
   const debridKt = kotlinParams(transfers, 'DebridRow') || [];
   const debridMissing = debridKt.filter((f) => !debridTs.includes(f) && !DOWNLOAD_RENAMES[f]);
