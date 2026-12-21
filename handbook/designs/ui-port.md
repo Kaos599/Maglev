@@ -57,6 +57,13 @@ Top risks: the browser WebView bridge, the engine boundary (`EngineContext`), de
 - **Pitfalls:** many `ComposeView`s inside RN lists (own composition each), per-frame bridge traffic for progress, and double layout/nested scrolling.
 - **Order:** tokens → primitives → settings leaves → tab roots → transfers/detail/browser → onboarding/engine-error, deleting each RN screen as its destination moves.
 
+## Accessibility parity
+
+- Base: `PressableScale` owns the focus ring and the 44 dp hit area; every primitive carries a role, label and state (Button, IconButton, ListRow, Toggle, Chip, SegmentedControl, TextField, Sheet, Dialog, ProgressBar, Banner, section headers).
+- Compose mapping: `Role.*` plus `selectableGroup()`; `toggleable(state, role = Role.Switch)`; `contentDescription` only for icon-only controls; `stateDescription` for busy/expanded; `progressBarRangeInfo` for progress; `mergeDescendants` except on a row holding a Toggle; `minimumInteractiveComponentSize()`; `liveRegion` for banners; `error()` on fields; a `FocusRequester` returns focus when a sheet or dialog closes.
+- Do not copy these React Native gaps: silent badges/dots on IconButton, Dialog not restoring focus, the scrim as the first focus stop, TextField overloading its hint as the error, indeterminate progress with no label, `JargonText` double-stops, sliders exposing only text values.
+- Emulator matrix: 320 dp, font scale 2 (tab labels capped 1.15, brand 1.35), and TalkBack on sheet/dialog focus, tab badges, chip/segment selection, TextField errors, transfer progress and the browser address actions.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
