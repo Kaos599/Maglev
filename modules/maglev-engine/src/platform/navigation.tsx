@@ -3,17 +3,34 @@
  * The Activity host owns the stack; these only read it and ask for changes, so a screen
  * migrates by changing its import, not its code.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import * as nav from './navigationState.ts';
 import { resolveHref, ROUTE_DESTINATIONS, type Href } from './nav.ts';
 import { SCREEN_LOADERS } from './screenRegistry.generated.ts';
 
+/**
+ * A navigation change: the next state, nothing (the guard refused), or a function of the
+ * latest state. The function form is what makes two calls in one handler both land.
+ */
+export type NavUpdate =
+  | nav.NavigationState
+  | null
+  | ((current: nav.NavigationState) => nav.NavigationState | null);
+
+/** Runs [update] against [current]; a refused change keeps the stack as it is. */
+export function resolveUpdate(current: nav.NavigationState, update: NavUpdate): nav.NavigationState {
+  const next = typeof update === 'function' ? update(current) : update;
+  return next ?? current;
+}
+
 interface NavigationContextValue {
   state: nav.NavigationState;
   rules: nav.NavRules;
-  apply(next: nav.NavigationState | null): void;
+  apply(update: NavUpdate): void;
+  /** The latest state, including a change queued but not rendered yet. */
+  current(): nav.NavigationState;
 }
 
 const NavigationContext = createContext<NavigationContextValue | null>(null);
@@ -28,12 +45,23 @@ export function NavigationProvider({
   children: ReactNode;
 }) {
   const [state, setState] = useState<nav.NavigationState>(() => initial ?? nav.initNavigation());
-  const apply = useCallback((next: nav.NavigationState | null) => {
-    // A refused navigation (the guard said no) leaves the stack as it is.
-    if (next) setState(next);
+  // Every change goes through apply, which moves this on before React renders it, so a
+  // second call in the same handler sees the first one's result, not the render it started from.
+  const latest = useRef(state);
+  const current = useCallback(() => latest.current, []);
+  const apply = useCallback((update: NavUpdate) => {
+    const next = resolveUpdate(latest.current, update);
+    if (next === latest.current) return;
+    latest.current = next;
+    setState(next);
   }, []);
-  const value = useMemo(() => ({ state, rules, apply }), [state, rules, apply]);
-  return <NavigationContext.Provider value={value}>{children}</NavigationContext.Provider>;
+  const value = useMemo(() => ({ state, rules, apply, current }), [state, rules, apply, current]);
+  return (
+    <NavigationContext.Provider value={value}>
+      <RouterBinding />
+      {children}
+    </NavigationContext.Provider>
+  );
 }
 
 function useNavigation(): NavigationContextValue {
@@ -54,25 +82,48 @@ export interface Router {
   canDismiss(): boolean;
 }
 
+/** The tab destinations: navigating to one switches the tab instead of stacking its root. */
+const TAB_IDS: ReadonlySet<string> = new Set(nav.tabDestinations(ROUTE_DESTINATIONS).map((tab) => tab.id));
+
+/**
+ * expo-router's navigate, which is not a push: the page already on top is updated in place,
+ * and a tab destination jumps to that tab instead of opening a second copy of its root.
+ */
+export function navigateState(state: nav.NavigationState, rules: nav.NavRules, href: Href): nav.NavigationState | null {
+  const { id, params } = resolveHref(href);
+  if (nav.destinationId(state) === id) return nav.replace(state, rules, id, params);
+  if (TAB_IDS.has(id)) return nav.dismissTo(nav.switchTab(state, id), rules, id);
+  return nav.push(state, rules, id, params);
+}
+
 export function useRouter(): Router {
-  const { state, rules, apply } = useNavigation();
-  const go = useCallback((href: Href, kind: 'push' | 'replace' | 'dismissTo') => {
-    const { id, params } = resolveHref(href);
-    apply(kind === 'push' ? nav.push(state, rules, id, params) : kind === 'replace' ? nav.replace(state, rules, id, params) : nav.dismissTo(state, rules, id, params));
-  }, [state, rules, apply]);
+  const { rules, apply, current } = useNavigation();
+  const go = useCallback(
+    (href: Href, kind: 'push' | 'replace' | 'dismissTo') => {
+      const { id, params } = resolveHref(href);
+      apply((state) =>
+        kind === 'push'
+          ? nav.push(state, rules, id, params)
+          : kind === 'replace'
+            ? nav.replace(state, rules, id, params)
+            : nav.dismissTo(state, rules, id, params),
+      );
+    },
+    [rules, apply],
+  );
   return useMemo(
     () => ({
       push: (href) => go(href, 'push'),
       replace: (href) => go(href, 'replace'),
-      navigate: (href) => go(href, 'push'),
+      navigate: (href) => apply((state) => navigateState(state, rules, href)),
       dismissTo: (href) => go(href, 'dismissTo'),
-      back: () => apply(nav.back(state)),
-      dismissAll: () => apply(nav.dismissAll(state)),
-      setParams: (params) => apply(nav.setParams(state, params)),
-      canGoBack: () => state.stack.length > 1,
-      canDismiss: () => state.stack.length > 1,
+      back: () => apply((state) => nav.back(state)),
+      dismissAll: () => apply((state) => nav.dismissAll(state)),
+      setParams: (params) => apply((state) => nav.setParams(state, params)),
+      canGoBack: () => current().stack.length > 1,
+      canDismiss: () => current().stack.length > 1,
     }),
-    [go, apply, state],
+    [go, apply, rules, current],
   );
 }
 
@@ -101,6 +152,15 @@ export function useBindRouter(): void {
   }, [value]);
 }
 
+/**
+ * The provider's own child, so the imperative `router` is bound for as long as the host is
+ * mounted: a screen or a notice action outside a component can then use it.
+ */
+function RouterBinding() {
+  useBindRouter();
+  return null;
+}
+
 export function useLocalSearchParams<T extends Record<string, string> = Record<string, string>>(): T {
   return nav.localParams(useNavigation().state) as T;
 }
@@ -122,14 +182,15 @@ export function useIsFocused(): boolean {
   return true;
 }
 
-/** Runs [effect] while the screen is focused (mounted), with its cleanup on unmount. */
+/**
+ * Runs [effect] while the screen is focused (mounted), with its cleanup before a re-run and on
+ * unmount. Like expo-router, a new callback identity re-runs it: wrap the effect in useCallback.
+ */
 export function useFocusEffect(effect: () => void | (() => void)): void {
   useEffect(() => {
     const cleanup = effect();
     return typeof cleanup === 'function' ? cleanup : undefined;
-    // The caller's effect identity is the dependency expo-router left to the caller too.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [effect]);
 }
 
 /**
@@ -166,7 +227,7 @@ export function Tabs() {
             key={tab.id}
             accessibilityRole="tab"
             accessibilityState={{ selected: state.tab === tab.id }}
-            onPress={() => apply(nav.dismissTo(nav.switchTab(state, tab.id), rules, tab.id))}
+            onPress={() => apply((current) => nav.dismissTo(nav.switchTab(current, tab.id), rules, tab.id))}
             style={{ minHeight: 44, minWidth: 44, flex: 1, alignItems: 'center', justifyContent: 'center' }}
           >
             <Text>{tabLabel(tab.id)}</Text>
