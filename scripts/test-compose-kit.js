@@ -283,8 +283,13 @@ console.log('Accessibility contract');
   const list = read(path.join(KIT, 'ListRow.kt'));
   check('ListRow: selected rows are radios', /role == RowRole\.Radio.*Role\.RadioButton/s.test(list) && /selected = if \(role == RowRole\.Radio\) selected else null/.test(list));
   check('ListRow: a row with an accessory is not merged', /if \(accessory == null\)/.test(list) && /mergeDescendants = true/.test(list));
+  // RN dims the inner view, not the focus ring, so the alpha must sit in the content lambda.
+  const listContent = list.slice(list.lastIndexOf(') { pressed ->'));
+  check('ListRow: disabled dims the content to 0.4', /alpha\(if \(disabled\) 0\.4f else 1f\)/.test(listContent));
   const chip = read(path.join(KIT, 'Chip.kt'));
   check('Chip: radio, tab and button roles', /Role\.RadioButton/.test(chip) && /Role\.Tab/.test(chip) && /Role\.Button/.test(chip));
+  const chipContent = chip.slice(chip.lastIndexOf(') { pressed ->'));
+  check('Chip: disabled dims the content to 0.4', /alpha\(if \(disabled\) 0\.4f else 1f\)/.test(chipContent));
   const seg = read(path.join(KIT, 'SegmentedControl.kt'));
   check('SegmentedControl: a selectable group with radio segments', /selectableGroup\(\)/.test(seg) && /role = Role\.RadioButton/.test(seg));
   // The trailing chevron is its own button, so it needs the name SegmentTrailing carries.

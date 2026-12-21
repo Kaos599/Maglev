@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -189,6 +190,8 @@ internal fun ListRow(
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .clip(shape)
+                // On the content, so a focused row keeps a solid ring (RN dims the inner view only).
+                .alpha(if (disabled) 0.4f else 1f)
                 .background(if (pressed) colors.surfaceRaised else Color.Transparent)
                 .padding(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.sm),
             horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.md),
