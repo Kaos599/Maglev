@@ -244,6 +244,8 @@ test-compose-transfers|ui|The Transfers home keeps the RN filters, sort, copy an
 test-compose-transfers-jvm|ui|The pure Transfers home suite (filters, counts, sort, grouping, empty states, status, actions, formatters) runs green under JUnit against android.jar.
 test-compose-download|ui|The Compose Download detail screen keeps the RN copy, tables, order and accessibility contract.
 test-compose-download-jvm|ui|The download page's pure Kotlin rules run under JUnit with the cached compiler.
+test-compose-onboarding|ui|The Compose Onboarding flow keeps the RN copy, steps, keys and accessibility contract.
+test-compose-onboarding-jvm|ui|The pure onboarding suite (step machine, folder rule, payload writes) compiles against android.jar and passes under JUnit.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };

@@ -39,8 +39,9 @@ internal fun isSystemLightUiMode(uiMode: Int): Boolean =
  * copy of the schema: [appearanceOf] is the same fallback rule as ThemeContext) and writes a change
  * back into that same payload.
  *
- * The Kotlin host owns [appearance]; a screen only collects it and calls [updateAppearance] with
- * what a person picked.
+ * The Kotlin host owns [appearance], the onboarding slice ([onboarding]) and the downloads
+ * settings; a screen only collects them and calls [updateAppearance], [updateOnboarding] or
+ * [updateDownloads] with what a person picked.
  *
  * One payload, two in-memory caches while the React Native screens still run (this one and
  * MaglevSettingsStore.ts). Every write here re-reads the payload from disk under [lock] and
@@ -64,6 +65,9 @@ internal class SettingsStore(
     private val _downloads = MutableStateFlow(UiDownloads())
     val downloads: StateFlow<UiDownloads> = _downloads.asStateFlow()
 
+    private val _onboarding = MutableStateFlow(OnboardingSettings())
+    val onboarding: StateFlow<OnboardingSettings> = _onboarding.asStateFlow()
+
     /** Re-reads the saved payload. Never throws: unreadable storage keeps the last value. */
     fun reload() {
         synchronized(lock) {
@@ -75,6 +79,7 @@ internal class SettingsStore(
             val body = settingsBody(raw)
             _appearance.value = appearanceOf(body, systemLight())
             _downloads.value = downloadsOf(body)
+            _onboarding.value = onboardingOf(body)
         }
     }
 
@@ -125,6 +130,25 @@ internal class SettingsStore(
         if (next == current) return
         kv.write(downloadsJson(kv.read(), next))
         _downloads.value = next
+    }
+
+    /**
+     * Changes an onboarding field and saves it. Like [updateAppearance] it keeps every other
+     * setting and the schema version, and writes only the fields that actually changed.
+     */
+    fun updateOnboarding(transform: (OnboardingSettings) -> OnboardingSettings) {
+        val current = _onboarding.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(
+            onboardingJson(
+                kv.read(),
+                onboarded = next.onboarded.takeIf { it != current.onboarded },
+                wifiOnly = next.wifiOnly.takeIf { it != current.wifiOnly },
+                folder = next.folder.takeIf { it != current.folder },
+            ),
+        )
+        _onboarding.value = next
     }
 
     companion object {
