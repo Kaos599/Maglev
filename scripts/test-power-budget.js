@@ -50,4 +50,12 @@ const proguard = fs.readFileSync(path.join(root, 'android/app/proguard-rules.pro
 assert(/-keep class com\.maglev\.engine\.\*\* \{ \*; \}/.test(proguard), 'R8 must keep the engine classes JNI looks up');
 assert(/native <methods>;/.test(proguard), 'R8 must keep native methods');
 
+// 5. The Python runtime slimming hook stays wired into the native-library merge, and fails loudly.
+assert(fs.existsSync(path.join(root, 'scripts/slim-python-runtime.py')), 'the slimming script exists');
+assert(appGradle.includes('def maglevSlimPython = file("$rootDir/../scripts/slim-python-runtime.py")'), 'the hook points at scripts/slim-python-runtime.py');
+assert(/tasks\.matching \{ it\.name ==~ \/merge\(Debug\|Release\)NativeLibs\/ \}\.configureEach/.test(appGradle), 'the hook runs after both native-lib merges');
+assert(appGradle.includes("new ProcessBuilder(['python3', '-I', maglevSlimPython.absolutePath, 'rewrite', f.absolutePath])"), 'it rewrites the merged libpython.zip.so');
+assert(/if \(runtimes\.isEmpty\(\)\) \{\s*throw new GradleException\(/.test(appGradle), 'a missing libpython stops the build');
+assert(/if \(proc\.waitFor\(\) != 0\) throw new GradleException\("slim-python failed/.test(appGradle), 'a refused rewrite stops the build');
+
 console.log('power budget: all checks passed');
