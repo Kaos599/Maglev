@@ -302,8 +302,10 @@ function balanced(src) {
   console.log('The pure contract is a JUnit test');
   const testFile = 'modules/maglev-engine/android/src/test/java/com/maglev/engine/ui/screens/browser/history/HistoryLogicTest.kt';
   const dataTestFile = 'modules/maglev-engine/android/src/test/java/com/maglev/engine/ui/data/HistoryStateTest.kt';
+  const storeTestFile = 'modules/maglev-engine/android/src/test/java/com/maglev/engine/ui/data/HistoryStoreTest.kt';
   check('HistoryLogicTest.kt exists', fs.existsSync(path.join(ROOT, testFile)));
   check('HistoryStateTest.kt exists', fs.existsSync(path.join(ROOT, dataTestFile)));
+  check('HistoryStoreTest.kt exists', fs.existsSync(path.join(ROOT, storeTestFile)));
   const test = fs.existsSync(path.join(ROOT, testFile)) ? read(testFile) : '';
   for (const name of ['rangeBounds', 'today, yesterday', 'group newest first', 'at least', 'empty block', 'page count', 'open value', 'row speaks']) {
     check(`the logic test covers ${name}`, test.includes(name));
@@ -311,6 +313,10 @@ function balanced(src) {
   const dataTest = fs.existsSync(path.join(ROOT, dataTestFile)) ? read(dataTestFile) : '';
   for (const name of ['parsed like the TS store', 'list SQL', 'next page', 'clear ranges', 'daylight-saving', 'retention and the cap', 'save history']) {
     check(`the data test covers ${name}`, dataTest.includes(name));
+  }
+  const storeTest = fs.existsSync(path.join(ROOT, storeTestFile)) ? read(storeTestFile) : '';
+  for (const name of ['creates the pages schema once', 'chunks', 'normalises', 'one transaction', 'rolls back', 'does not bump']) {
+    check(`the store test covers ${name}`, storeTest.includes(name));
   }
 
   console.log(failed === 0 ? '\ncompose history: all checks passed' : `\ncompose history: ${failed} check(s) failed`);

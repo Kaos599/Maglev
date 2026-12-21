@@ -27,6 +27,9 @@ const PURE = [
   `${SCREEN}/HistoryCopy.kt`,
   `${SCREEN}/HistoryLogic.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/HistoryState.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/HistoryStore.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/kv/KvStore.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/sqlite/Sqlite.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',
 ];
 
@@ -120,8 +123,10 @@ const androidJar = findAndroidJar();
 if (!androidJar) skip('no android.jar under $ANDROID_HOME/platforms, so the history JVM suite did not run');
 // android.jar's org.json is a stub that throws; the Gradle cache has the real one the app uses.
 const orgJson = moduleJars('org.json/json');
+// The store's version flow is a StateFlow: the same coroutines jar the app builds with.
+const coroutines = moduleJars('org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm');
 
-const runtimeCp = [...stdlib, ...junit, ...hamcrest, ...orgJson, androidJar].join(path.delimiter);
+const runtimeCp = [...stdlib, ...junit, ...hamcrest, ...orgJson, ...coroutines, androidJar].join(path.delimiter);
 
 // --- the suite ----------------------------------------------------------------------------------
 
@@ -138,7 +143,7 @@ check(`Compose files are excluded (${impure.join(', ')})`, impure.length > 0);
 check('HistoryDate.kt stays out (Android date API)', !PURE.includes(`${SCREEN}/HistoryDate.kt`) && /android\.text\.format\.DateFormat/.test(read(`${SCREEN}/HistoryDate.kt`)));
 
 // The test files this suite owns; the other JUnit classes in the tree belong to their own suites.
-const TEST_FILES = [`${SCREEN_TEST}/HistoryLogicTest.kt`, `${DATA_TEST}/HistoryStateTest.kt`];
+const TEST_FILES = [`${SCREEN_TEST}/HistoryLogicTest.kt`, `${DATA_TEST}/HistoryStateTest.kt`, `${DATA_TEST}/HistoryStoreTest.kt`];
 const testFiles = TEST_FILES.filter((f) => fs.existsSync(path.join(ROOT, f)) && /@Test\b/.test(read(f)));
 const classes = testFiles.map((f) => {
   const src = read(f);
@@ -147,7 +152,7 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers the screen logic and the store rules', ['HistoryLogicTest', 'HistoryStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check('the suite covers the screen logic, the store rules and its writes', ['HistoryLogicTest', 'HistoryStateTest', 'HistoryStoreTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-history-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];
