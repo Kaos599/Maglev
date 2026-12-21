@@ -119,12 +119,11 @@ const cleanExtensionlessUrls = {
               .replace(/(<meta property="og:url" content=")[^"]+(")/, `$1${englishFor(selfUrl)}$2`)
               .replace(/"inLanguage":"[a-zA-Z-]+"/g, '"inLanguage":"en"');
           }
-          // The language select offers only pages that really exist in that language, and
-          // names each language so a screen reader pronounces the label in the right voice.
+          // Name each language so a screen reader pronounces the label in the right voice.
+          // Every locale stays listed even when its page is an English fallback: those pages
+          // are noindex, and the translations below them must stay reachable from the menu.
           out = out.replace(/<option value="(\/maglev\/docs[^"]*)"[^>]*>([\s\S]*?)<\/option>/g, (m, href, label) => {
             const url = href.replace(/\/$/, '') || '/maglev/docs';
-            const full = url.startsWith(DOCS_URL) ? url : `${DOCS_URL}${url.slice('/maglev/docs'.length)}`;
-            if (isFallback(full)) return '';
             const first = url.replace(/^\/maglev\/docs\/?/, '').split('/')[0];
             return `<option value="${href}" lang="${LOCALES[first] ? LOCALES[first].lang : 'en'}">${label}</option>`;
           });
