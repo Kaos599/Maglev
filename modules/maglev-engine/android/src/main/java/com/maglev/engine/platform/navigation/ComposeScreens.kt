@@ -16,12 +16,15 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.screens.add.AddDownloadScreen
+import com.maglev.engine.ui.screens.add.EngineAddDownloadHost
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -43,6 +46,16 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
             // Settings › Tips, the pilot screen (US54).
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
+            },
+            // Add a link (US07): the hub store is the one settings payload (Wi-Fi only), the host the one engine.
+            "/add-download" to ComposeScreen { params, navigation ->
+                val hub = ComposeData.hub
+                var wifiOnly = false
+                if (hub != null) {
+                    val data by hub.data.collectAsState()
+                    wifiOnly = data.wifiOnly
+                }
+                AddDownloadScreen(params, navigation, remember { EngineAddDownloadHost(context) }, wifiOnly)
             },
             // The Settings hub (US06). Every row opens its page; a search result carries the focus id.
             "/settings" to ComposeScreen { _, navigation ->

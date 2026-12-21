@@ -35,7 +35,6 @@ internal object AddDownloadCopy {
     const val notResumable = "This server can't resume. It starts over if it stops."
     const val start = "Start"
     const val addToQueue = "Add to queue"
-    const val alreadyDownloaded = "You already downloaded this."
     const val enterFileName = "Enter a file name."
     const val slashFileName = "A file name can't contain a slash."
     const val quality = "Quality"
@@ -43,9 +42,21 @@ internal object AddDownloadCopy {
 
     // --- add failures ---
     const val startDownloadFailed = "Couldn't start this download."
+    const val alreadyInTransfers = "This link is already in Transfers."
     const val downloaderStopped = "The downloader stopped"
     const val stoppedNoReason = "It couldn't be started again."
     const val startDownloader = "Start the downloader"
+    const val updateFailed = "Couldn't update video support. Check your connection and try again."
+    const val notEnoughSpace = "Not enough space"
+    const val notEnoughSpaceBody = "Free up some storage, then try again."
+
+    // --- the video-site messages this slice shows (VIDEO_SITE_MESSAGES in utils/videoSites.ts) ---
+    const val siteNoVideo = "There's no video in this post. Open it in Maglev's browser to see it."
+    const val siteNoFormat = "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy."
+    const val siteFailed = "Couldn't read this video. Try again."
+    const val siteNetwork = "Connect to the internet, then try again."
+    const val siteNotSupported = "No video Maglev can read here. Open it in Maglev's browser to find the video."
+    const val siteNeedsLogin = "This site only shows this video to people who are signed in."
 
     // --- errors ---
     const val badLink = "Couldn't use this link"
@@ -56,8 +67,8 @@ internal object AddDownloadCopy {
     const val noConnectionBody = "Check your connection, then try again."
     const val blockedBody =
         "Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed."
-    const val lanBody =
-        "This address points to a device on your network. If it's your own server, allow this device. Only do this for devices you trust."
+    const val lanText = "This address points to a device on your network."
+    const val lanBody = "If it's your own server, allow this device. Only do this for devices you trust."
     const val notAFileBody =
         "This is a web page, not a file. On the page, long-press the download button, tap Copy link address, then paste it here."
     const val authBody =
@@ -89,7 +100,7 @@ internal object AddDownloadCopy {
     fun recognisedVideo(site: String): String = "$site video"
     fun recognisedPost(site: String): String = "$site post"
     fun recognisedSong(site: String): String = "$site song"
-    fun recognisedShare(site: String, folder: Boolean): String = "$site ${if (folder) "folder" else "file"}"
+    fun recognisedShare(site: String, folder: Boolean): String = "$site " + (if (folder) "folder" else "file")
     fun recognisedSongs(site: String): String = "$site album or playlist"
     fun recognisedArtist(site: String): String = "$site artist"
     fun recognisedFeatured(site: String): String = "$site playlist"

@@ -278,7 +278,7 @@ private fun isFinal4xx(status: Int?): Boolean = status != null && status in 400.
 internal fun probeErrorView(code: String?, message: String?, httpStatus: Int?): ErrorView {
     val k = code.orEmpty().uppercase()
     if (k == "NETWORK") return ErrorView(AddDownloadCopy.noConnectionBody, ErrorPrimary.RETRY, AddDownloadCopy.noConnection)
-    if (k == "LAN_ADDRESS") return ErrorView(AddDownloadCopy.lanBody, ErrorPrimary.ALLOW_DEVICE)
+    if (k == "LAN_ADDRESS") return ErrorView(AddDownloadCopy.lanText + " " + AddDownloadCopy.lanBody, ErrorPrimary.ALLOW_DEVICE)
     if (k == "BLOCKED") return ErrorView(AddDownloadCopy.blockedBody, ErrorPrimary.BLOCKED)
     if (k == "NOT_A_FILE") return ErrorView(AddDownloadCopy.notAFileBody, ErrorPrimary.PASTE_ANOTHER)
     if (k == "AUTH_REQUIRED") return ErrorView(AddDownloadCopy.authBody, ErrorPrimary.PASTE_ANOTHER)
@@ -301,3 +301,17 @@ internal fun engineStoppedBody(answer: AddAnswer): String {
 
 /** The line an add failure shows when the engine did not stop (the RN maps sign-in codes; that copy is not ported yet). */
 internal fun startFailureText(answer: AddAnswer): String = AddDownloadCopy.startDownloadFailed
+
+/**
+ * The line a video-read code shows. Only the messages this slice needs are ported from
+ * VIDEO_SITE_MESSAGES (utils/videoSites.ts); any other code reads as a failed read, which is the
+ * RN fallback too.
+ */
+internal fun siteMessage(code: String?): String = when (code?.uppercase()) {
+    "SITE_NO_VIDEO" -> AddDownloadCopy.siteNoVideo
+    "SITE_NO_FORMAT" -> AddDownloadCopy.siteNoFormat
+    "NETWORK" -> AddDownloadCopy.siteNetwork
+    "SITE_NOT_SUPPORTED" -> AddDownloadCopy.siteNotSupported
+    "SITE_NEEDS_LOGIN", "SIGN_IN_MISSING" -> AddDownloadCopy.siteNeedsLogin
+    else -> AddDownloadCopy.siteFailed
+}

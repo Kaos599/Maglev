@@ -97,7 +97,7 @@ internal interface AddDownloadHost {
     val onMeteredNetwork: Boolean
 
     /** Whether an add of [sizeBytes] would not fit on the phone. Unknown sizes fit until known. */
-    fun doesntFit(sizeBytes: Long?): Boolean
+    suspend fun doesntFit(sizeBytes: Long?): Boolean
 
     suspend fun probeUrl(url: String, options: Map<String, Any?> = emptyMap()): ProbeAnswer
 
