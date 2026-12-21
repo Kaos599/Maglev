@@ -43,6 +43,37 @@ class ComposeNavigatorTest {
     }
 
     @Test
+    fun `a refused tab open leaves the stack and the tab`() {
+        val strict = NavRules(mainOnly = setOf("transfers", "/search"), onboardingOnly = setOf("onboarding"))
+        val nav = ComposeNavigator(strict, start.setMode(NavMode.ONBOARDING))
+        assertTrue(!nav.openTab("/search"))
+        assertEquals("onboarding", nav.state.top.destination)
+        assertEquals("transfers", nav.state.tab)
+    }
+
+    @Test
+    fun `back returns to the entry underneath with its own params`() {
+        val nav = navigator()
+        nav.push(Href.Named("/settings/tips", mapOf("topic" to "one")))
+        nav.push(Href.Named("/torrent/[id]", mapOf("id" to "abc")))
+        assertTrue(nav.back())
+        assertEquals("/settings/tips", nav.state.top.destination)
+        assertEquals(mapOf("topic" to "one"), nav.state.top.params)
+        assertEquals("/settings/tips", nav.state.pathname)
+        assertEquals(listOf("settings", "tips"), nav.state.segments)
+    }
+
+    @Test
+    fun `the Router interface is the navigator`() {
+        val router: Router = navigator()
+        assertTrue(router.push(Href.Path("settings")))
+        assertTrue(router.canGoBack())
+        assertTrue(router.back())
+        assertTrue(!router.back())
+        assertTrue(!router.canGoBack())
+    }
+
+    @Test
     fun `replace keeps the depth`() {
         val nav = navigator()
         nav.push(Href.Path("settings"))
