@@ -29,6 +29,8 @@ const PURE = [
   `${SCREEN}/OnboardingLogic.kt`,
   `${DATA}/OnboardingState.kt`,
   `${DATA}/SettingsState.kt`,
+  `${DATA}/SortFolders.kt`,
+  `${DATA}/StorageState.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',
 ];
 
@@ -123,7 +125,7 @@ if (!androidJar) skip('no android.jar under $ANDROID_HOME/platforms, so the onbo
 // android.jar's org.json is a stub that throws; the Gradle cache has the real one the app uses.
 const orgJson = moduleJars('org.json/json');
 
-const runtimeCp = [...stdlib, ...junit, ...hamcrest, ...orgJson, androidJar].join(path.delimiter);
+const runtimeCp = [...stdlib, ...junit, ...hamcrest, ...orgJson, ...moduleJars('org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm'), androidJar].join(path.delimiter);
 
 // --- the suite ----------------------------------------------------------------------------------
 

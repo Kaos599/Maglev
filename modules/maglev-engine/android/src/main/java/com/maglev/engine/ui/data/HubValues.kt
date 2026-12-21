@@ -79,18 +79,8 @@ internal const val UPDATE_PREFS_KEY = "maglev.update.prefs.v1"
 /** utils/stats/prefs.ts STATS_PREFS_KEY. */
 internal const val STATS_PREFS_KEY = "maglev.stats.prefs.v1"
 
-/** utils/prefs/linkDownloads.ts KEY. */
-internal const val LINK_DOWNLOADS_KEY = "maglev.linkDownloads.prefs.v1"
-
 /** utils/prefs/moreHint.ts MORE_HINT_KEY: "1" once the "More below" pill was dismissed. */
 internal const val MORE_HINT_KEY = "maglev.settings.moreHintSeen.v2"
-
-/** A saved payload as a map, or null when it is missing or unreadable (the hook's defaults then). */
-internal fun prefsObject(raw: String?): Map<String, Any?>? {
-    if (raw.isNullOrBlank()) return null
-    val parsed = Json.parseObject(raw)
-    return if (parsed["ok"] == false) null else parsed
-}
 
 private fun Map<String, Any?>.string(key: String): String? = this[key] as? String
 

@@ -2,9 +2,21 @@ package com.maglev.engine.ui.data
 
 import android.content.Context
 import com.maglev.engine.platform.kv.KvStore
+import com.maglev.engine.util.Json
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+/** utils/prefs/linkDownloads.ts KEY. */
+internal const val LINK_DOWNLOADS_KEY = "maglev.linkDownloads.prefs.v1"
+
+/** A saved payload as a map, or null when it is missing or unreadable (the hook's defaults then). */
+internal fun prefsObject(raw: String?): Map<String, Any?>? {
+    if (raw.isNullOrBlank()) return null
+    val parsed = Json.parseObject(raw)
+    return if (parsed["ok"] == false) null else parsed
+}
+
 
 /**
  * The settings app/settings/downloads.tsx shows and changes, the Kotlin side of the fields it

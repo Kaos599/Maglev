@@ -201,6 +201,21 @@ Ports `app/settings/speed.tsx` with the shared parts it reads: `SpeedSection`, `
 
 **Unverified.** No Compose artifacts and no emulator here: the composables are source-checked only, and US49's Gradle verify step (`./gradlew :app:assembleDebug`) was not run.
 
+## Settings · Storage (US50)
+
+The third real screen: `ui/screens/settings/storage/` ports `app/settings/storage.tsx` with the shared parts it reads (`SettingsPage`, `Card`, `Caption`, `Section`, `friendlyPath`, `RenameTypeFolderSheet`).
+
+- **Copy and structure.** `StorageCopy.kt` carries every string in the RN order: the storage banners, the download-folder card and its buttons, Sort by type with its seven subtitles, the type-folder section and its on/off captions, Saved folders, Hide from gallery, the rename sheet (title, example, label, help, errors, buttons) and the two notices. `StorageLogic.kt` holds the pure decisions: the friendly path, the folder row and its leaf, the caption that says where files land, which banner wins (lost access, then app-storage fallback, then an unwritable type folder), and the rename sheet's error text.
+- **Settings.** `SettingsStore` now also carries the storage half of the one payload: `downloadFolder`, `sortByType` (enabled and the seven names, cleaned and made distinct by a Kotlin port of `sanitizeSortByType`), `savedFolders` (normalized and capped at 20), `hideFromGallery` and the saved `defaultPath`. A write keeps every other field and the schema version, exactly as the appearance write does.
+- **Engine status.** `StorageStatusStore` holds the `onStorageStatus` answer from the same event stream JavaScript gets; `UiStorageStatus` is the Kotlin side of the `StorageStatus` type (path, fallback, safLost, copyError, type folders).
+- **Actions.** The screen takes a `StorageActions` interface; `ComposeStorageActions` in `ComposeScreens.kt` is the real host. The folder picker reuses `FolderPick.apply`, extracted from the React Native module so both pickers persist the tree the same way; Use default folder clears the native copy; Hide from gallery goes through `GalleryHide` (the setting is Kotlin's); Sort by type is merged into the running native config and applied, then the type folders are probed again.
+
+**Verification.** `scripts/test-compose-storage.js` compares the copy with the RN source (7 type subtitles, 7 rename examples, the 5 run-time templates, 33 screen strings, 35 copy consts), the section order, the five storage keys against `UiStorage`'s read and write, the accessibility contract (toggle labels, disabled rows, Retry's choice, banner actions, the saved-folders count and route, the sheet's field, 64-character cap, disabled Rename and Use-default condition, 44 dp kit targets) and that the screen has no kv read or hex of its own. `scripts/test-compose-storage-jvm.js` compiles the pure storage layer with the cached Kotlin compiler against android.jar and runs 29 JUnit tests: `SortFoldersTest` (the cleaner and its cluster cap), `StorageSettingsTest` (the payload read and write, and a write keeping another writer's change), `StorageStateTest` (the status mapping), `StorageLogicTest` (the screen's rules) and `SortConfigTest` (the config merge).
+
+**Known divergences.** The `focus` search param (scroll to a row) is not ported, as on the Interface screen. The React Native notice host has no Compose equivalent yet, so the screen shows its own compact banner for 2.5 s instead of the global toast. Sort by type is applied by merging into the running config, because the full `toNativeConfig` is still JavaScript's; a saved random listen port (0) would be pinned by that write, and the JS bridge remains the exact path. The Saved folders row opens the React Native list screen, which is US46 and not ported.
+
+**Unverified.** No Compose artifacts and no emulator here: the composables are source-checked (brackets balanced, imports and APIs read by hand), never compiled or rendered. The SAF picker, the persistable permission and the sheet's focus behaviour need a device. US50's Gradle verify step (`./gradlew :app:assembleDebug`) was not run.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.

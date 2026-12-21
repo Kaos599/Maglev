@@ -90,6 +90,9 @@ internal class SettingsStore(
     private val _boost = MutableStateFlow(UiBoost())
     val boost: StateFlow<UiBoost> = _boost.asStateFlow()
 
+    private val _storage = MutableStateFlow(UiStorage())
+    val storage: StateFlow<UiStorage> = _storage.asStateFlow()
+
     /** Re-reads the saved payload. Never throws: unreadable storage keeps the last value. */
     fun reload() {
         synchronized(lock) {
@@ -107,6 +110,7 @@ internal class SettingsStore(
             _bandwidth.value = bandwidthOf(body)
             _network.value = networkOf(body)
             _boost.value = boostOf(body)
+            _storage.value = storageOf(body)
         }
     }
 
@@ -245,6 +249,20 @@ internal class SettingsStore(
                     it.copy(uploadPreset = preset, uploadLimitBytesPerSec = if (preset == "CUSTOM") customBps else 0)
             }
         }
+    }
+
+    /**
+     * Changes a storage choice Settings › Storage shows and saves it in the same payload. The
+     * folder and the two switches are the fields this screen owns; every other setting stays as
+     * it was. A no-op change writes nothing.
+     */
+    fun updateStorage(transform: (UiStorage) -> UiStorage) {
+        val current = _storage.value
+        val next = transform(current)
+        if (next == current) return
+        // The payload is read fresh: a write here must not put back a value another writer changed meanwhile.
+        kv.write(storageJson(kv.read(), next))
+        _storage.value = next
     }
 
     companion object {

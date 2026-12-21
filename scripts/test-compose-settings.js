@@ -116,7 +116,7 @@ function block(src, start, end) {
   const ktSearch = read(`${SETTINGS}/SettingsSearch.kt`);
   const ktIndex = read(`${SETTINGS}/SettingsIndex.kt`);
   const ktAll = [ktCopy, ktLogic, ktScreen, ktFocus, ktPage, ktSearch].join('\n');
-  const ktData = read(`${DATA}/HubValues.kt`);
+  const ktData = read(`${DATA}/HubValues.kt`) + '\n' + read(`${DATA}/DownloadsState.kt`);
   const ktStore = read(`${DATA}/SettingsHubStore.kt`);
   const ktComposeData = read(`${DATA}/ComposeData.kt`);
   const ktScreens = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt');

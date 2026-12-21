@@ -59,6 +59,7 @@ internal data class UiPower(
     val batteryCutoffThreshold: Int = DEFAULT_BATTERY_CUTOFF,
 )
 
+
 /** The kv key the React Native settings store writes (MaglevSettingsStore.ts `storageKey`). */
 internal const val SETTINGS_KEY = "maglev_settings"
 
@@ -192,6 +193,7 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
     return (parsed["settings"] as? Map<String, Any?>) ?: parsed
 }
 
+
 /**
  * The stored payload with the given section written into it: [appearance], [notifications], or
  * both. A null section is left exactly as saved.
@@ -246,6 +248,12 @@ internal fun settingsJson(
         }
     }
 
+/** The stored payload with [appearance] and, when given, [storage] written: both sections in one call. */
+internal fun settingsJson(raw: String?, appearance: UiAppearance, storage: UiStorage?): String {
+    val written = settingsJson(raw, appearance)
+    return if (storage == null) written else storageJson(written, storage)
+}
+
 /**
  * The one write rule every settings section shares: read the stored payload, edit its body in
  * place, and write it back with the same envelope (or as the legacy body) it had. Never drops a
@@ -266,6 +274,35 @@ internal fun editSettingsJson(raw: String?, edit: (MutableMap<String, Any?>) -> 
     }
     return Json.toJson(out)
 }
+
+/** Writes the storage fields the screen owns, keeping every other storage key. */
+private fun writeStorage(body: MutableMap<String, Any?>, storage: UiStorage) {
+    if (storage.downloadFolder == null) {
+        body.remove("downloadFolder")
+    } else {
+        body["downloadFolder"] =
+            linkedMapOf(
+                "uri" to storage.downloadFolder.uri,
+                "displayName" to storage.downloadFolder.displayName,
+                "mode" to storage.downloadFolder.mode,
+            )
+    }
+    val storageMap = LinkedHashMap<String, Any?>()
+    val saved = body["storage"] as? Map<*, *>
+    if (saved != null) for ((key, value) in saved) storageMap[key.toString()] = value
+    storageMap["sortByType"] =
+        linkedMapOf(
+            "enabled" to storage.sortByTypeEnabled,
+            "folders" to LinkedHashMap(storage.sortFolders),
+        )
+    storageMap["savedFolders"] = storage.savedFolders
+    storageMap["hideFromGallery"] = storage.hideFromGallery
+    body["storage"] = storageMap
+}
+
+/** The stored payload with the storage choices written into it, every other field kept. */
+internal fun storageJson(raw: String?, storage: UiStorage): String =
+    editSettingsJson(raw) { body -> writeStorage(body, storage) }
 
 /**
  * The stored payload with only the power object written. A power change never rewrites the

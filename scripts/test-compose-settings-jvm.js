@@ -45,6 +45,8 @@ const PURE = [
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/DownloadsState.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/OnboardingState.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/TabPrefsState.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SortFolders.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/StorageState.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/kv/KvStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridTokenStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',

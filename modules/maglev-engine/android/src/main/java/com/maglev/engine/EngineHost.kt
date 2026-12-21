@@ -44,6 +44,7 @@ import com.maglev.engine.service.Notifications
 import com.maglev.engine.service.TransferSummary
 import com.maglev.engine.storage.FileActions
 import com.maglev.engine.storage.GalleryHide
+import com.maglev.engine.storage.mergeSortByType
 import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.MediaScanPaths
 import com.maglev.engine.storage.StorageManager
@@ -2342,6 +2343,21 @@ object EngineHost {
         if (!NativeCore.loaded) return false
         val eff = call { NativeCore.nativeGetEffectiveConfig() }
         return (eff["sort_by_type"] as? Map<*, *>)?.get("enabled") == true
+    }
+
+    /**
+     * Applies a Sort by type change to the running engine: the current config with only that
+     * field replaced, then the same native apply the JS bridge uses. Re-probes the type folders
+     * because their usability depends on the names. False when the engine isn't up or refused.
+     */
+    fun applySortByType(enabled: Boolean, folders: Map<String, String>): Boolean {
+        if (!NativeCore.loaded) return false
+        val eff = call { NativeCore.nativeGetEffectiveConfig() }
+        if (!isOk(eff)) return false
+        val applied = call { NativeCore.nativeApplyConfig(Json.toJson(mergeSortByType(eff, enabled, folders))) }
+        if (!isOk(applied)) return false
+        emitStorageStatus(probeTypes = true)
+        return true
     }
 
     fun addTorrent(source: String, options: Map<String, Any?>): Map<String, Any?> {

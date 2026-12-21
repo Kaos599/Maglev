@@ -27,6 +27,7 @@ internal object ComposeData {
     val transfers: TransfersStore = TransfersStore()
     val engineStatus: EngineStatusStore = EngineStatusStore()
     val blocks: BlocksStore = BlocksStore()
+    val storageStatus: StorageStatusStore = StorageStatusStore()
 
     private val assistant = MutableStateFlow(false)
 
@@ -138,7 +139,11 @@ internal object ComposeData {
     fun onEngineEvent(name: String, body: Map<String, Any?>) {
         when (name) {
             "onTelemetry" -> transfers.onTelemetry(body)
-            "onStorageStatus" -> engineStatus.onStorageStatus(body)
+            // Two readers of the one body: the engine status (Settings facts) and the Storage screen.
+            "onStorageStatus" -> {
+                engineStatus.onStorageStatus(body)
+                storageStatus.onStatus(body)
+            }
             "onBlocksChanged" -> blocks.onBlocksChanged(body)
         }
     }
