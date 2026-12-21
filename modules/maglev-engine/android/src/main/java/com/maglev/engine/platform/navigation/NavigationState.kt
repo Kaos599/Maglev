@@ -156,16 +156,39 @@ internal data class NavigationState(
      */
     fun localParams(entry: NavEntry = top): Map<String, String> = capturedParams(pathname(entry)) + entry.params
 
+    /**
+     * Sets params on the top screen without moving the stack or changing the screen's
+     * identity. A null value clears the key.
+     */
+    fun setParams(params: Map<String, String?>): NavigationState {
+        val entry = top
+        val merged = entry.params.toMutableMap()
+        for ((key, value) in params) {
+            if (value == null) merged.remove(key) else merged[key] = value
+        }
+        return copy(stack = stack.dropLast(1) + entry.copy(params = merged))
+    }
+
     /** The slot of a screen mounting now: it is the shown one, so the top entry is its own. */
     fun mountSlot(): ScreenSlot = ScreenSlot(stack.size - 1, top.destination, top)
 
     /**
-     * The entry a slot shows: its own stack entry while that entry still holds the slot (so
-     * setParams stays live), otherwise the entry it mounted with.
+     * The entry a slot shows: its own stack entry while that entry still holds the slot (the
+     * same key, so setParams stays live and a replace does not), otherwise the entry it
+     * mounted with.
      */
     fun slotEntry(slot: ScreenSlot): NavEntry {
         val entry = stack.getOrNull(slot.index)
-        return if (entry != null && entry.destination == slot.destination) entry else slot.entry
+        return if (entry != null && sameEntry(entry, slot.entry)) entry else slot.entry
+    }
+
+    /**
+     * Whether [entry] is the one a slot mounted for: the same key, or the same destination
+     * when either entry has no key (one built by hand).
+     */
+    private fun sameEntry(entry: NavEntry, mounted: NavEntry): Boolean {
+        if (entry.key != 0L && mounted.key != 0L) return entry.key == mounted.key
+        return entry.destination == mounted.destination
     }
 
     /**

@@ -283,12 +283,24 @@ export function mountSlot(state: NavigationState): ScreenSlot {
 }
 
 /**
- * The entry a slot shows: its own stack entry while that entry still holds the slot (so
- * setParams stays live), otherwise the entry it mounted with.
+ * The entry a slot shows: its own stack entry while that entry still holds the slot (the
+ * same key, so setParams stays live and a replace does not), otherwise the entry it mounted
+ * with.
  */
 export function slotEntry(state: NavigationState, slot: ScreenSlot): NavEntry {
   const entry = state.stack[slot.index];
-  return entry && entry.destination === slot.destination ? entry : slot.entry;
+  return entry && sameEntry(entry, slot.entry) ? entry : slot.entry;
+}
+
+/**
+ * Whether [entry] is the one a slot mounted for: the same key, or the same destination
+ * when either entry has no key (one built by hand).
+ */
+function sameEntry(entry: NavEntry, mounted: NavEntry): boolean {
+  const key = entry.key ?? 0;
+  const mountedKey = mounted.key ?? 0;
+  if (key !== 0 && mountedKey !== 0) return key === mountedKey;
+  return entry.destination === mounted.destination;
 }
 
 /**

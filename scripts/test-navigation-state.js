@@ -89,6 +89,13 @@ function check(name, cond, detail = '') {
   const pushed = nav.push(withParam, rules, '/download/[id]', { id: 'b' });
   check('a slot mounts at the top', slotA.index === 1 && slotA.destination === '/torrent/[id]');
   check('a retained slot keeps its entry', nav.slotEntry(pushed, slotA).params.id === 'abc');
+  const paramChanged = nav.setParams(withParam, { id: 'xyz' });
+  check('setParams keeps the entry identity', paramChanged.stack[1].key === withParam.stack[1].key);
+  check('a param change keeps the slot on the same screen', nav.slotEntry(paramChanged, slotA).params.id === 'xyz');
+  check(
+    'a replace moves the slot off the replaced screen',
+    nav.slotEntry(nav.replace(withParam, rules, '/torrent/[id]', { id: 'new' }), slotA).params.id === 'abc',
+  );
   check('a slot is focused only on top', nav.slotFocused(withParam, slotA, tabs) && !nav.slotFocused(pushed, slotA, tabs) && nav.slotFocused(nav.back(pushed), slotA, tabs));
   const searchState = stackOf('/search');
   const searchSlot = nav.mountSlot({ ...searchState, tab: '/search' });

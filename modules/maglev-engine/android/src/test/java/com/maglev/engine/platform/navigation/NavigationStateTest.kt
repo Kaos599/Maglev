@@ -247,6 +247,34 @@ class NavigationStateTest {
     }
 
     @Test
+    fun setParamsKeepsTheEntryIdentity() {
+        val a = start.push(rules, "/download/[id]", mapOf("id" to "a"))!!
+        val changed = a.setParams(mapOf("id" to "b"))
+        assertEquals(a.top.key, changed.top.key)
+        assertEquals("b", changed.localParams()["id"])
+    }
+
+    @Test
+    fun setParamsClearsAKeyWithNull() {
+        val a = start.push(rules, "/settings", mapOf("tab" to "network"))!!
+        assertTrue(a.setParams(mapOf<String, String?>("tab" to null)).top.params.isEmpty())
+    }
+
+    @Test
+    fun aParamChangeKeepsTheSlotOnTheSameScreen() {
+        val a = start.push(rules, "/download/[id]", mapOf("id" to "a"))!!
+        val slot = a.mountSlot()
+        assertEquals("b", a.setParams(mapOf("id" to "b")).slotEntry(slot).params["id"])
+    }
+
+    @Test
+    fun aReplaceMovesTheSlotOffTheReplacedScreen() {
+        val a = start.push(rules, "/download/[id]", mapOf("id" to "a"))!!
+        val slot = a.mountSlot()
+        assertEquals("a", a.replace(rules, "/download/[id]", mapOf("id" to "b"))!!.slotEntry(slot).params["id"])
+    }
+
+    @Test
     fun aSlotIsFocusedOnlyOnTop() {
         val a = start.push(rules, "/settings/about")!!
         val slot = a.mountSlot()
