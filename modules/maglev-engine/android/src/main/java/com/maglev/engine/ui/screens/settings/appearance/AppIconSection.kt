@@ -62,8 +62,6 @@ private const val PREVIEW_PX = PREVIEW_DP * 3
  */
 @Composable
 internal fun AppIconSection() {
-    val colors = MaglevTheme.colors
-    val type = MaglevTheme.type
     val context = LocalContext.current
     var current by remember { mutableStateOf(AppIconManager.current(context)) }
 
@@ -102,7 +100,6 @@ private fun AppIconCell(id: String, selected: Boolean, onPress: () -> Unit, modi
     val name = InterfaceCopy.appIconName(id)
     PressableScale(
         onPress = { if (!selected) onPress() },
-        haptic = MaglevHaptic.Select,
         selected = selected,
         role = Role.RadioButton,
         modifier = modifier.semantics { contentDescription = InterfaceCopy.appIconA11y(name, selected) },

@@ -303,6 +303,13 @@ console.log('Accessibility contract');
   check('ProgressBar: a range for determinate bars, nothing when decorative', /progressBarRangeInfo = ProgressBarRangeInfo/.test(bar) && /clearAndSetSemantics \{\}/.test(bar));
   const focus = read(path.join(KIT, 'FocusRing.kt'));
   check('focus ring is 2 dp at a 2 dp gap', /FOCUS_RING_WIDTH_DP: Int = 2/.test(focus) && /FOCUS_RING_OFFSET_DP: Int = 2/.test(focus));
+  const pressable = read(path.join(KIT, 'Pressable.kt'));
+  check('PressableScale: its haptic is gated by the theme flag', /haptic != null && hapticsEnabled/.test(pressable) && /LocalHapticsEnabled\.current/.test(pressable));
+  check('Toggle: its haptic is gated by the theme flag', /!silent && hapticsEnabled/.test(toggle) && /LocalHapticsEnabled\.current/.test(toggle));
+  const sheet = read(path.join(KIT, 'Sheet.kt'));
+  check('Sheet: the backdrop is a labelled Close button', /contentDescription = "Close"/.test(sheet) && /role = Role\.Button/.test(sheet));
+  check('Sheet: the title is a heading', /semantics \{ heading\(\) \}/.test(sheet));
+  check('Sheet: the surface eats taps without a semantics node', /detectTapGestures\(onTap = \{\}\)/.test(sheet) && !/onClick = \{\}/.test(sheet));
 }
 
 console.log('Icons');

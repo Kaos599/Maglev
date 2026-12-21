@@ -35,7 +35,6 @@ internal data class NameLinesOption(val value: Int, val label: String)
 
 internal object InterfaceCopy {
     const val title = "Appearance"
-    const val back = "Go back"
 
     const val modeLabel = "Mode"
     const val modeCaption = "System follows your phone."

@@ -82,10 +82,12 @@ internal fun InterfaceScreen(
     val fileLines by nameLines.file.collectAsState()
     val systemLight = !isSystemInDarkTheme()
     MaglevTheme(
-        mode = themeMode(appearance.mode),
+        // System is resolved here, from the phone's current scheme, so it follows a change live.
+        mode = themeMode(resolveMode(appearance.modeChoice, systemLight)),
         accent = themeAccent(appearance.accent),
         fontStyle = themeFontStyle(appearance.fontStyle),
         pureBlack = appearance.pureBlack,
+        hapticsEnabled = appearance.vibration,
     ) {
         var densityOpen by rememberSaveable { mutableStateOf(false) }
         SettingsPage(title = InterfaceCopy.title, onBack = { navigation.back() }) {
@@ -215,7 +217,6 @@ private fun AccentSwatch(option: AccentOption, selected: Boolean, onPress: () ->
     val type = MaglevTheme.type
     PressableScale(
         onPress = { if (!selected) onPress() },
-        haptic = MaglevHaptic.Select,
         selected = selected,
         role = Role.RadioButton,
         modifier = modifier.semantics { contentDescription = option.label },
@@ -360,7 +361,6 @@ private fun TransfersHeading() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NameLinesRow(label: String, caption: String, value: Int, onChange: (Int) -> Unit) {
-    val colors = MaglevTheme.colors
     Column(
         Modifier
             .padding(MaglevSpacing.lg)

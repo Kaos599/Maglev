@@ -190,6 +190,11 @@ function balanced(src) {
     `every InterfaceCopy const comes from the RN source (${consts.length})${strayConsts.length ? ' (stray: ' + strayConsts.map((c) => c[0]).join(', ') + ')' : ''}`,
     strayConsts.length === 0,
   );
+  const unusedConsts = consts.filter(([name]) => !new RegExp(`InterfaceCopy\\.${name}\\b`).test(ktAll));
+  check(
+    `every InterfaceCopy const is used by the screen${unusedConsts.length ? ' (unused: ' + unusedConsts.map((c) => c[0]).join(', ') + ')' : ''}`,
+    unusedConsts.length === 0,
+  );
 
   // --- the setting keys ---------------------------------------------------------------------
   console.log('Settings: the same keys, one source');
@@ -253,12 +258,16 @@ function balanced(src) {
   // --- accessibility ------------------------------------------------------------------------
   console.log('Accessibility: the same roles, labels and states');
   check('Mode: the segmented control is labelled', /accessibilityLabel="Mode"/.test(rnScreen) && /accessibilityLabel = InterfaceCopy\.modeLabel/.test(ktScreen));
+  check('Mode: the selected segment is the saved choice, not the resolved one', /value=\{a\.mode\}/.test(rnScreen) && /value = appearance\.modeChoice/.test(ktScreen));
+  check('the theme resolves System from the phone scheme, live', /themeMode\(resolveMode\(appearance\.modeChoice, systemLight\)\)/.test(ktScreen) && /isSystemInDarkTheme\(\)/.test(ktScreen));
   check('Accent: a labelled radio group', /accessibilityRole="radiogroup" accessibilityLabel="Accent"/.test(rnScreen) &&
     /selectableGroup\(\)\.semantics \{ contentDescription = InterfaceCopy\.accentLabel \}/.test(ktScreen));
+  const accentBlock = block(ktScreen, 'private fun AccentSwatch', 'private fun FontBlock');
   check('Accent swatches are radios with a selected state', /accessibilityRole="radio"/.test(rnScreen) && /accessibilityState=\{\{ selected, checked: selected \}\}/.test(rnScreen) &&
-    /role = Role\.RadioButton/.test(ktScreen) && /selected = selected/.test(ktScreen));
+    /role = Role\.RadioButton/.test(accentBlock) && /selected = selected/.test(accentBlock));
+  const fontBlock = block(ktScreen, 'private fun FontCard', 'private fun RadioDot');
   check('Font: a labelled radio group of radio cards', /accessibilityRole="radiogroup" accessibilityLabel=\{fontStyleCopy\.label\}/.test(rnScreen) &&
-    /contentDescription = InterfaceCopy\.fontLabel/.test(ktScreen) && /selected = selected/.test(ktScreen));
+    /contentDescription = InterfaceCopy\.fontLabel/.test(ktScreen) && /role = Role\.RadioButton/.test(fontBlock) && /selected = selected/.test(fontBlock));
   check('font cards speak the title and description', /accessibilityLabel=\{`\$\{o\.title\}\. \$\{o\.description\}`\}/.test(rnScreen) && /fontCardLabel\(option\)/.test(ktScreen));
   const rnParts = read('components/settings/SettingsParts.tsx');
   check('name-line chip groups are labelled radio groups',
@@ -281,7 +290,8 @@ function balanced(src) {
     /role = Role\.RadioButton/.test(ktAppIcon) && /InterfaceCopy\.appIconA11y\(name, selected\)/.test(ktAppIcon));
   check('Tab rows: a toggle and a grip with move actions',
     /accessibilityRole="adjustable"/.test(read('components/tabs/TabsSection.tsx')) && /accessibilityActions/.test(read('components/tabs/TabsSection.tsx')) &&
-    /customActions =/.test(ktTabs) && /CustomAccessibilityAction\("Move up"\)/.test(ktTabs) && /CustomAccessibilityAction\("Move down"\)/.test(ktTabs));
+    /customActions =/.test(ktTabs) && /CustomAccessibilityAction\("Move up"\)/.test(ktTabs) && /CustomAccessibilityAction\("Move down"\)/.test(ktTabs) &&
+    /progressBarRangeInfo =/.test(ktTabs) && /setProgress \{/.test(ktTabs));
   check('the accent ring is a 44 dp target', /size\(MaglevTouch\.min\)/.test(ktScreen));
   check('the line chips are at least 44 dp wide', /widthIn\(min = MaglevTouch\.min\)/.test(ktScreen));
   check('the tab grip is a 44 dp target', /size\(MaglevTouch\.min\)/.test(ktTabs));
@@ -294,6 +304,7 @@ function balanced(src) {
   const screenNoComments = strip(ktAll);
   check('no hex or rgba in the screen', !/#[0-9a-fA-F]{3,8}\b|\brgba?\(/.test(screenNoComments));
   check('no raw Color literal', !/Color\(0x/.test(screenNoComments));
+  check('Vibration reaches the controls it lives with', /hapticsEnabled = appearance\.vibration/.test(ktScreen));
   check('the accent swatches come from the theme', /accentSwatch\(/.test(ktScreen) && /internal fun accentSwatch\(/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/theme/MaglevColor.kt')));
 
   // --- files and wiring ---------------------------------------------------------------------

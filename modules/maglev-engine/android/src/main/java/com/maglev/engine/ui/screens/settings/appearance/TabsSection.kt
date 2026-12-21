@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,10 +36,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.hint
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -103,125 +107,139 @@ internal fun TabsSection(store: TabPrefsStore) {
 
     Column {
         rows.forEachIndexed { index, id ->
-            val name = tabName(id)
-            val locked = id in LOCKED_TABS
-            val shown = id !in prefs.hidden
-            val lifted = active == index
-            val shiftTarget =
-                when {
-                    active < 0 -> 0.dp
-                    active < target && index in (active + 1)..target -> -TAB_ROW_HEIGHT
-                    active > target && index in target until active -> TAB_ROW_HEIGHT
-                    else -> 0.dp
-                }
-            val shift by animateDpAsState(shiftTarget, label = "tab-shift")
-            val dragOffset = with(density) { dragY.toDp() }
-            val shape = RoundedCornerShape(MaglevRadius.md)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .zIndex(if (lifted) 1f else 0f)
-                    .offset { IntOffset(0, (if (lifted) dragOffset else shift).roundToPx()) }
-                    .height(TAB_ROW_HEIGHT)
-                    .padding(end = MaglevSpacing.lg)
-                    .clip(shape)
-                    .background(if (lifted) colors.surfaceRaised else Color.Transparent)
-                    .border(1.dp, if (lifted) colors.accent else Color.Transparent, shape)
-                    .pointerInput(rows, index) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                active = index
-                                target = index
-                                dragY = 0f
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            },
-                            onDrag = { change, amount ->
-                                change.consume()
-                                val min = -index * rowHeightPx
-                                val max = (rows.size - 1 - index) * rowHeightPx
-                                dragY = (dragY + amount.y).coerceIn(min, max)
-                                val slot = (index + (dragY / rowHeightPx).roundToInt()).coerceIn(0, rows.size - 1)
-                                if (slot != target) {
-                                    target = slot
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            },
-                            onDragEnd = {
-                                val from = active
-                                val to = target
-                                active = -1
-                                target = -1
-                                dragY = 0f
-                                if (from >= 0 && to >= 0 && from != to) {
-                                    store.update { reorderTabs(it, rows, from, to) }
-                                    announce(rows[from], to)
-                                }
-                            },
-                            onDragCancel = {
-                                active = -1
-                                target = -1
-                                dragY = 0f
-                            },
-                        )
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
-            ) {
-                // The grip: six 3 dp squares. It is the accessible reorder control (drag is not).
-                Box(
+            key(id) {
+                val name = tabName(id)
+                val locked = id in LOCKED_TABS
+                val shown = id !in prefs.hidden
+                val lifted = active == index
+                val shiftTarget =
+                    when {
+                        active < 0 -> 0.dp
+                        active < target && index in (active + 1)..target -> -TAB_ROW_HEIGHT
+                        active > target && index in target until active -> TAB_ROW_HEIGHT
+                        else -> 0.dp
+                    }
+                val shift by animateDpAsState(shiftTarget, label = "tab-shift")
+                val dragOffset = with(density) { dragY.toDp() }
+                val shape = RoundedCornerShape(MaglevRadius.md)
+                Row(
                     Modifier
-                        .size(MaglevTouch.min)
-                        .semantics {
-                            contentDescription = InterfaceCopy.reorderGrip(name, index, rows.size)
-                            hint = "Swipe up or down to move"
-                            customActions =
-                                listOf(
-                                    CustomAccessibilityAction("Move up") {
-                                        if (index > 0) {
-                                            step(id, true)
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    },
-                                    CustomAccessibilityAction("Move down") {
-                                        if (index < rows.size - 1) {
-                                            step(id, false)
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    },
-                                )
+                        .fillMaxWidth()
+                        .zIndex(if (lifted) 1f else 0f)
+                        .offset { IntOffset(0, (if (lifted) dragOffset else shift).roundToPx()) }
+                        .height(TAB_ROW_HEIGHT)
+                        .padding(end = MaglevSpacing.lg)
+                        .clip(shape)
+                        .background(if (lifted) colors.surfaceRaised else Color.Transparent)
+                        .border(1.dp, if (lifted) colors.accent else Color.Transparent, shape)
+                        .pointerInput(rows, index) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    active = index
+                                    target = index
+                                    dragY = 0f
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    val min = -index * rowHeightPx
+                                    val max = (rows.size - 1 - index) * rowHeightPx
+                                    dragY = (dragY + amount.y).coerceIn(min, max)
+                                    val slot = (index + (dragY / rowHeightPx).roundToInt()).coerceIn(0, rows.size - 1)
+                                    if (slot != target) {
+                                        target = slot
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                },
+                                onDragEnd = {
+                                    val from = active
+                                    val to = target
+                                    active = -1
+                                    target = -1
+                                    dragY = 0f
+                                    if (from >= 0 && to >= 0 && from != to) {
+                                        store.update { reorderTabs(it, rows, from, to) }
+                                        announce(rows[from], to)
+                                    }
+                                },
+                                onDragCancel = {
+                                    active = -1
+                                    target = -1
+                                    dragY = 0f
+                                },
+                            )
                         },
-                    contentAlignment = Alignment.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        repeat(3) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                repeat(2) { Box(Modifier.size(3.dp).background(colors.textMuted)) }
+                    // The grip: six 3 dp squares. It is the accessible reorder control (drag is not).
+                    Box(
+                        Modifier
+                            .size(MaglevTouch.min)
+                            .semantics {
+                                contentDescription = InterfaceCopy.reorderGrip(name, index, rows.size)
+                                hint = "Swipe up or down to move"
+                                // RN's adjustable role: TalkBack's swipe up/down steps through the range.
+                                progressBarRangeInfo =
+                                    ProgressBarRangeInfo(index.toFloat(), 0f..(rows.size - 1).toFloat(), rows.size)
+                                setProgress { value ->
+                                    val to = value.roundToInt().coerceIn(0, rows.size - 1)
+                                    if (to == index) {
+                                        false
+                                    } else {
+                                        step(id, to < index)
+                                        true
+                                    }
+                                }
+                                customActions =
+                                    listOf(
+                                        CustomAccessibilityAction("Move up") {
+                                            if (index > 0) {
+                                                step(id, true)
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                        CustomAccessibilityAction("Move down") {
+                                            if (index < rows.size - 1) {
+                                                step(id, false)
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                    )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            repeat(3) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    repeat(2) { Box(Modifier.size(3.dp).background(colors.textMuted)) }
+                                }
                             }
                         }
                     }
-                }
-                Column(Modifier.weight(1f)) {
-                    KitText(name, type.body, colors.text, fontSize = MaglevTypeSize.lg, maxLines = 1)
-                    if (locked) {
-                        KitText(
-                            InterfaceCopy.tabsAlwaysShown,
-                            type.body,
-                            colors.textMuted,
-                            Modifier.padding(top = 2.dp),
-                            MaglevTypeSize.sm,
-                        )
+                    Column(Modifier.weight(1f)) {
+                        KitText(name, type.body, colors.text, fontSize = MaglevTypeSize.lg, maxLines = 1)
+                        if (locked) {
+                            KitText(
+                                InterfaceCopy.tabsAlwaysShown,
+                                type.body,
+                                colors.textMuted,
+                                Modifier.padding(top = 2.dp),
+                                MaglevTypeSize.sm,
+                            )
+                        }
                     }
+                    Toggle(
+                        value = locked || shown,
+                        onValueChange = { on -> store.update { setTabShown(it, id, on) } },
+                        accessibilityLabel = InterfaceCopy.showTab(name),
+                        disabled = locked,
+                    )
                 }
-                Toggle(
-                    value = locked || shown,
-                    onValueChange = { on -> store.update { setTabShown(it, id, on) } },
-                    accessibilityLabel = InterfaceCopy.showTab(name),
-                    disabled = locked,
-                )
             }
         }
         ListRow(
