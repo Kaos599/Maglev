@@ -95,6 +95,19 @@ The Settings tab: `ui/screens/settings/hub/` ports `app/(tabs)/settings.tsx` wit
 
 **Unverified.** No Compose artifacts and no emulator here: `SettingsHubScreen`, the focus provider and the tab-bar collection are source-checked only, never compiled or rendered, and no Gradle build or instrumentation test ran. The JVM suite proves the pure rows, search and parsing, not the composables.
 
+## Engine Error (US17)
+
+The shell shown when the downloader fails to start: `ui/screens/engineerror/` ports `app/engine-error.tsx` over the kit's `EmptyBlock`.
+
+- **Copy and states.** `EngineErrorCopy.kt` holds every word from the RN sources (`constants/copy.ts` `empty.engineError`, `utils/addErrorNotice.ts`'s two labels, and the screen's `Copy details`, timeout and no-reason lines). `EngineErrorLogic.kt` makes the decisions: the first action per `handbook/engine-boundary.md` (`PERMISSION`, `DISK_FULL` and `STORAGE_UNAVAILABLE` offer Pick folder again; every other code offers Start the downloader), the second action mirrored (Start when the first picks a folder, else Copy details), the body line (the engine's own message; a start still in flight reads as a timeout; no message says it did not say why), and the clipboard text (title, reason, `Platform: android <api>`).
+- **One source per thing.** The screen collects the host's one `EngineStatusStore` (`ComposeData.engineStatus`), restarts through `EngineHost.restartEngine()` on IO and feeds the answer to that same store. The folder picker saves through `savePickedDownloadFolder` in `storage/DownloadFolder.kt`, the function the React bridge's `pickDownloadFolder` now uses too, so the two pickers cannot disagree. A root destination is stored without its slash (`engine-error`), so `ComposeScreenRegistry.forDestination` falls back to the rooted registry id.
+
+**Verification.** `scripts/test-compose-engine-error.js` compares the copy string by string with the RN source, the three folder codes with both the boundary page and `engineFailureAction`, the two message fallbacks, the layout (safe area, centred warning block, primary/secondary), the accessibility contract (heading, 44 dp buttons, labelled controls, decorative icon, the root test tag), the one status store and the shared folder save, and that the screen has no hex. `scripts/test-compose-engine-error-jvm.js` compiles the copy, logic and status files against `android.jar` and runs `EngineErrorLogicTest` (12 JUnit tests), which loops over every member of the `EngineErrorCode` union.
+
+**Known divergences.** The RN screen draws `Screen` with every safe-area edge; the Compose one pads with `safeDrawingPadding`. The folder pick is Android's document-tree contract in the screen, where RN went through the module's promise (the module now shares the save). A clipboard that refuses is swallowed, as the RN screen does.
+
+**Unverified.** No Compose artifacts and no emulator here: `EngineErrorScreen` is source-checked only, never compiled or rendered, and `./gradlew :app:assembleDebug` was not run. The JUnit suite proves the pure table and text, not the composable.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
