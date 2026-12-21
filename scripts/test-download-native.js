@@ -15,6 +15,9 @@ function check(name, cond) {
 const module_ = read(kt + 'MaglevEngineModule.kt');
 const host = read(kt + 'EngineHost.kt');
 const files = read(kt + 'storage/FileActions.kt');
+check('Open folder walks recorded names exactly, without a case-insensitive fallback',
+  files.includes('exactDirectory(root, parent)') && files.includes('dir.findFile(name)') &&
+  files.includes('it.name == name') && !files.includes('findInTree(context, Uri.parse(tree), parent)'));
 const types = read('modules/maglev-engine/src/MaglevEngine.types.ts');
 const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
 const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');

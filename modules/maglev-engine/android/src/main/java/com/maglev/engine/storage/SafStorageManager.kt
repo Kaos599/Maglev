@@ -3,6 +3,7 @@ package com.maglev.engine.storage
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
@@ -472,19 +473,29 @@ object SafStorageManager {
             it.uri == treeUri && it.isReadPermission && it.isWritePermission
         }
 
-    /** `primary:Movies/X` becomes `/storage/emulated/0/Movies/X`. Other volumes map to `/storage/<id>/...`. */
+    /** Only the system storage provider uses volume-relative ids. Never interpret opaque provider ids as paths. */
+    @Suppress("DEPRECATION")
     fun treeToPosixPath(treeUri: Uri): String? {
+        if (treeUri.authority != "com.android.externalstorage.documents") return null
         return try {
-            val docId = DocumentsContract.getTreeDocumentId(treeUri)
-            val idx = docId.indexOf(':')
-            if (idx < 0) return null
-            val volume = docId.substring(0, idx)
-            val rel = docId.substring(idx + 1)
-            val root = if (volume == "primary") "/storage/emulated/0" else "/storage/$volume"
-            if (rel.isEmpty()) root else "$root/$rel"
+            pathForDocumentId(DocumentsContract.getTreeDocumentId(treeUri), Environment.getExternalStorageDirectory().absolutePath)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** The Documents shortcut and primary volume both belong to the current Android user. */
+    internal fun pathForDocumentId(id: String, primary: String): String? {
+        val volume = id.substringBefore(':', "")
+        val rel = id.substringAfter(':', "")
+        if (volume.isEmpty() || '/' in volume || volume in setOf(".", "..", "self", "emulated")) return null
+        val root = when (volume) {
+            "primary" -> primary.trimEnd('/')
+            "home" -> primary.trimEnd('/') + "/Documents"
+            else -> "/storage/$volume"
+        }
+        val path = if (rel.isEmpty()) root else "$root/$rel"
+        return path.takeIf { documentIdForPath(it, primary) != null }
     }
 
     /**
@@ -492,25 +503,41 @@ object SafStorageManager {
      * becomes `primary:Download/X`, and `/storage/1234-ABCD/X` (an SD card) becomes `1234-ABCD:X`. Null for a path on no
      * shared volume (app-private folders), which the picker can't open at.
      */
-    fun documentUriForPath(path: String): Uri? {
-        val clean = path.trimEnd('/')
-        val primary = "/storage/emulated/0"
-        val docId = when {
-            clean == primary -> "primary:"
-            clean.startsWith("$primary/") -> "primary:" + clean.removePrefix("$primary/")
-            clean.startsWith("/storage/") -> {
-                val rest = clean.removePrefix("/storage/")
-                val volume = rest.substringBefore('/')
-                if (volume.isEmpty() || volume == "emulated" || volume == "self") return null
-                "$volume:" + rest.substringAfter('/', "")
-            }
-            else -> return null
-        }
+    @Suppress("DEPRECATION") // The per-user primary root; Environment has no undeprecated getter for it.
+    fun documentUriForPath(path: String, primary: String = Environment.getExternalStorageDirectory().absolutePath): Uri? {
+        val docId = documentIdForPath(path, primary) ?: return null
         return try {
             DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * The document id [documentUriForPath] builds: `primary:Download/X` under [primary] (the current user's
+     * emulated storage, not always /storage/emulated/0), `1234-ABCD:X` on a card, and null for a path on no
+     * shared volume. Pure, so the mapping can be tested off-device.
+     */
+    fun documentIdForPath(path: String, primary: String): String? {
+        val clean = path.trimEnd('/')
+        val root = primary.trimEnd('/')
+        if (root.isEmpty() || clean.split('/').any { it == "." || it == ".." } || "//" in clean) return null
+        val id = when {
+            clean == root -> "primary:"
+            clean.startsWith("$root/") -> "primary:" + clean.removePrefix("$root/")
+            clean.startsWith("/storage/") -> {
+                val rest = clean.removePrefix("/storage/")
+                val volume = rest.substringBefore('/')
+                if (volume.isEmpty() || volume == "emulated" || volume == "self" || ':' in volume) null
+                else "$volume:" + rest.substringAfter('/', "")
+            }
+            else -> null
+        } ?: return null
+        // External app storage is under the primary mount too. It must never become a public folder intent.
+        val parts = id.substringAfter(':').split('/', limit = 3)
+        if (parts.first().equals("Android", ignoreCase = true) &&
+            parts.getOrNull(1)?.lowercase(Locale.ROOT) in setOf("data", "obb")) return null
+        return id
     }
 
     fun displayName(context: Context, treeUri: Uri): String =

@@ -4630,7 +4630,7 @@ object EngineHost {
         @Suppress("UNCHECKED_CAST")
         val folder = (d["snapshot"] as? Map<String, Any?>)?.get("output_folder") as? String
             ?: return Json.failure("NOT_FOUND", "Folder not found")
-        val err = FileActions.openFolder(c, folder)
+        val err = FileActions.openFolder(c, folder, id)
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
@@ -4659,13 +4659,14 @@ object EngineHost {
     /** Opens the folder of a link download in any state. Same result shape as [openFolder]. */
     fun openDownloadFolder(id: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-        val res = call { NativeCore.nativeListTorrents() }
+        // Use the same folder as the row shown in Transfers.
+        val res = listTorrents()
         if (!isOk(res)) return res
         val d = Json.list(res["downloads"]).firstOrNull { it["id"] == id }
             ?: return Json.failure("NOT_FOUND", "That download isn't in your list")
         val folder = d["folder"] as? String
         if (folder.isNullOrEmpty()) return Json.failure("NOT_FOUND", "Folder not found")
-        val err = FileActions.openFolder(c, folder)
+        val err = FileActions.openFolder(c, folder, DL_PREFIX + id)
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 

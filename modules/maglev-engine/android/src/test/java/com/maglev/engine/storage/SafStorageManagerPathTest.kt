@@ -1,0 +1,110 @@
+package com.maglev.engine.storage
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** The external-storage document id for a path, as the folder and picker actions build it. */
+class SafStorageManagerPathTest {
+    private val primary = "/storage/emulated/0"
+
+    @Test
+    fun primaryStorageIsThePrimaryRoot() {
+        assertEquals("primary:Download/Maglev/Other", SafStorageManager.documentIdForPath("$primary/Download/Maglev/Other", primary))
+        assertEquals("primary:", SafStorageManager.documentIdForPath(primary, primary))
+        assertEquals("primary:Download", SafStorageManager.documentIdForPath("$primary/Download/", primary))
+    }
+
+    @Test
+    fun aWorkProfileHasItsOwnPrimaryRoot() {
+        assertEquals(
+            "primary:Download/Maglev",
+            SafStorageManager.documentIdForPath("/storage/emulated/10/Download/Maglev", "/storage/emulated/10"),
+        )
+    }
+
+    @Test
+    fun aCardOrUsbDriveKeepsItsVolume() {
+        assertEquals("1234-ABCD:Movies/a.mkv", SafStorageManager.documentIdForPath("/storage/1234-ABCD/Movies/a.mkv", primary))
+    }
+
+    @Test
+    fun aPathOnNoSharedVolumeHasNoDocument() {
+        assertNull(SafStorageManager.documentIdForPath("/data/user/0/com.maglev/files/Download/x", primary))
+        assertNull(SafStorageManager.documentIdForPath("/storage/self/primary/Download/x", primary))
+    }
+
+    @Test fun privateStagingAndTraversalNeverProduceSharedDocuments() {
+        for (rel in listOf("Android/data/com.maglev/files/Download/Staging/.picked/id", "Android/obb/game", "Download/../Android/data")) {
+            assertNull(SafStorageManager.documentIdForPath("$primary/$rel", primary))
+            assertNull(SafStorageManager.documentIdForPath("/storage/CARD/$rel", primary))
+        }
+    }
+
+    @Test fun nestedNamesStayLiteralUntilAndroidEncodesTheDocumentId() {
+        val rel = "Movies/A #1 + 50%/日本語 %2F"
+        assertEquals("CARD:$rel", SafStorageManager.documentIdForPath("/storage/CARD/$rel/", primary))
+        assertEquals("primary:$rel", SafStorageManager.documentIdForPath("$primary/$rel", primary))
+    }
+
+    @Test fun bothDirectionsUseTheSameProfileAndOnlyExternalDocumentIds() {
+        val profile = "/storage/emulated/10"
+        val folder = SafStorageManager.pathForDocumentId("primary:Download/Apps", profile)
+        assertEquals("$profile/Download/Apps", folder)
+        assertEquals("primary:Download/Apps", SafStorageManager.documentIdForPath(folder!!, profile))
+        assertEquals("$profile/Documents/Test", SafStorageManager.pathForDocumentId("home:Test", profile))
+        assertEquals("/storage/CARD/Movies", SafStorageManager.pathForDocumentId("CARD:Movies", profile))
+        assertNull(SafStorageManager.pathForDocumentId("primary:Download/../other", profile))
+    }
+
+    @Test fun aRecordedTreeWinsAndMissingBindingsNeverUseSettings() {
+        val root = "/data/Staging"
+        fun resolve(dir: String, record: String? = null, granted: Boolean = true) =
+            FileActions.stagedTree(root, dir, record, { if (it == "a") "A" else null }, { "B" }, { granted })
+        assertEquals("original", resolve(root, "original"))
+        assertEquals("A", resolve("$root/.picked/a/sub"))
+        assertEquals("B", resolve("$root/Apps"))
+        assertNull(resolve("$root/.picked/unbound"))
+        assertNull(resolve("$root/.picked"))
+        assertNull(resolve("$root/.picked/"))
+        assertNull(resolve("$root/.picked/a", granted = false))
+        assertNull(resolve(root, "original", granted = false))
+    }
+
+    @Test fun recordedParentsKeepRenamesAndNeverGuessASibling() {
+        assertEquals("Movies (1)/Series", FileActions.commonParent(listOf("Movies (1)/Series/a", "Movies (1)/Series/b")))
+        assertEquals("Mix", FileActions.commonParent(listOf("Mix/one/a", "Mix/two/b")))
+        assertEquals("", FileActions.commonParent(listOf("a", "other/b")))
+        assertEquals("A #1/%2F", FileActions.commonParent(listOf("A #1/%2F/file")))
+        assertNull(FileActions.commonParent(listOf("../outside/file")))
+    }
+
+    @Test fun missingDirectoryNeverOpensACaseVariant() {
+        fun resolve(path: String) = FileActions.exactDirectory("root", path) { dir, name ->
+            val names = if (dir == "root") listOf("Movies", "movies") else listOf("shows")
+            names.firstOrNull { it == name }
+        }
+        assertEquals("root", resolve(""))
+        assertEquals("shows", resolve("Movies/shows"))
+        assertNull(resolve("Movies/Shows"))
+        assertNull(resolve("MOVIES"))
+        assertNull(resolve("Movies//shows"))
+        assertNull(resolve("Movies/../shows"))
+    }
+
+    @Test fun handoffOrderKeepsLegacyAndDoesNotRequestNewPermissions() {
+        fun attempts(api: Int, success: String, target: String? = "Apps"): List<String> {
+            val tried = mutableListOf<String>()
+            fun attempt(name: String): Boolean { tried.add(name); return name == success }
+            val opened = FileActions.reveal(api, { tried.add("resolve"); target },
+                { attempt("view $it") }, { attempt("picker $it") }, { attempt("downloads") })
+            assertEquals(success != "none", opened)
+            return tried
+        }
+        for (api in listOf(24, 27, 28)) assertEquals(listOf("downloads"), attempts(api, "downloads"))
+        assertEquals(listOf("resolve","view Apps"), attempts(29, "view Apps"))
+        assertEquals(listOf("resolve","view Apps","picker Apps"), attempts(36, "picker Apps"))
+        assertEquals(listOf("resolve","view Apps","picker Apps","downloads"), attempts(36, "none"))
+        assertEquals(listOf("resolve","downloads"), attempts(36, "downloads", null))
+    }
+}

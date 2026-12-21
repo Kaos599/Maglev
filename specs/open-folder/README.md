@@ -1,0 +1,35 @@
+# Open containing folder
+
+A tap should reveal the shared folder that holds this transfer. A change in Settings
+cannot redirect a recorded copy. Opening a folder never saves a picker result.
+
+```mermaid
+flowchart LR
+  Resolve -->|Android 10+ and known accessible target|View
+  Resolve -->|older or no target|Downloads
+  View -->|launch failed|Picker
+  Picker -->|launch failed|Downloads
+  Downloads -->|launch failed|Error
+  View --> Done
+  Picker --> Done
+  Downloads --> Done
+```
+
+- EngineHost passes the torrent id or prefixed download id. The decorated download
+  row follows recovery to phone storage.
+- FileActions resolves a recorded copy first, then the one-off binding, then
+  Settings for ordinary staging. A staged target requires persisted read access.
+  Saved file paths give the common parent, including provider renames. A missing recorded name never resolves to a sibling that differs only by case.
+- SafStorageManager maps shared paths using the current profile. Private paths
+  and missing destinations go to Downloads. The picker gets the same initial URI
+  as VIEW and acquires no new grant.
+
+Run `node scripts/check-models.js specs/open-folder --jobs 1`. One tap spans two
+API groups, seven locations, both grant states and either launch outcome. Exact,
+Consent and Legacy protect the target. Attempt and Terminates require a launch
+attempt where possible and a finite result under weak fairness. Sibling, UseDefault,
+Private, Revoked and PreQ each violate a safety rule in one step.
+
+The model treats resolution as one snapshot. It cannot tell whether a file
+manager ignores an accepted intent or access changes after the check.
+Verify those cases and the initial directory on devices.
