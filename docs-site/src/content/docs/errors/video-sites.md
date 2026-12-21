@@ -221,7 +221,11 @@ Maglev could not reach the site over your current connection.
 
 <p class="maglev-err-code">Code: <code>NETWORK</code></p>
 
-<h3 id="site-js-engine-failed">YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it.</h3>
+<h3 id="site-reader-failed">The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again.</h3>
+
+<p class="maglev-err-code">Code: <code>SITE_READER_FAILED</code></p>
+
+<h3 id="site-js-engine-failed">The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is.</h3>
 
 The helper needed to read this site's page stopped unexpectedly.
 
