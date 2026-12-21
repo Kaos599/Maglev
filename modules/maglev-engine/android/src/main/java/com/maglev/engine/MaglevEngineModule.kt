@@ -57,6 +57,7 @@ import com.maglev.engine.share.TrustedShare
 import com.maglev.engine.service.Notifications
 import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.StorageManager
+import com.maglev.engine.storage.savePickedDownloadFolder
 import com.maglev.engine.subtitles.SubtitleException
 import com.maglev.engine.subtitles.SubtitleFiles
 import com.maglev.engine.subtitles.SubtitleZip
@@ -82,7 +83,6 @@ import com.maglev.engine.videosites.VideoSitesUpdater
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.ZipEntryText
 import kotlinx.coroutines.launch
-import java.io.File
 
 /**
  * React Native module `MaglevEngine`. The methods mirror `MaglevEngineApi` in `MaglevEngine.types.ts`.
@@ -475,21 +475,15 @@ class MaglevEngineModule(reactContext: ReactApplicationContext) :
         }
         // Probing touches the disk, so leave the main thread.
         EngineHost.scope.launch {
-            val persisted = SafStorageManager.takePersistablePermission(c, tree)
-            val path = SafStorageManager.treeToPosixPath(tree)
-            val direct = path != null && StorageManager.probeWritable(File(path))
-            val mode = if (direct) "direct" else "staging"
-            val name = SafStorageManager.displayName(c, tree)
-            if (saves) StorageManager.saveCustomFolder(c, tree.toString(), if (direct) path else null, mode, name)
-            if (saves) com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
+            val picked = savePickedDownloadFolder(c, tree, saves)
             promise.resolve(
                 linkedMapOf(
                     "ok" to true,
-                    "uri" to tree.toString(),
-                    "displayName" to name,
-                    "mode" to mode,
-                    "path" to (if (direct) path else null),
-                    "permissionPersisted" to persisted,
+                    "uri" to picked.uri,
+                    "displayName" to picked.displayName,
+                    "mode" to picked.mode,
+                    "path" to picked.path,
+                    "permissionPersisted" to picked.permissionPersisted,
                 ),
             )
             if (saves) EngineHost.emitStorageStatus(probeTypes = true)
