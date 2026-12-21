@@ -138,6 +138,8 @@ const FACADE = [
   { ts: 'screenFor', kt: 'fun forDestination', file: 'ComposeHost.kt', why: 'the Compose screen registry looks the same id up' },
   { ts: 'tabDestinations', kt: 'fun tabDestinations', file: 'Tabs.kt' },
   { ts: 'hrefsForScreen', kt: 'fun hrefsForScreen', file: 'Tabs.kt' },
+  { ts: 'queryOf', kt: 'fun queryOf', file: 'DeepLink.kt', why: 'a link\'s query values are params on both sides' },
+  { ts: 'openDeepLink', kt: 'fun openDeepLink', file: 'ComposeNavigator.kt', why: 'a link enters the one stack, with the anchor on launch' },
 ];
 const exported = new Set([...navStateTs.matchAll(/export function (\w+)/g)].map((m) => m[1]));
 for (const row of FACADE) {
@@ -157,7 +159,6 @@ const PORT_ONLY = [
   { kt: 'fun openTab', file: 'ComposeNavigator.kt', why: 'the tab bar selects a tab and drops the stack above it' },
   { kt: 'fun handleBack', file: 'ComposeNavigator.kt', why: "Android's back, with the tab-root fallback (Issue #77)" },
   { kt: 'fun canHandleBack', file: 'ComposeNavigator.kt', why: 'a BackHandler enables itself only when back does something' },
-  { kt: 'fun openDeepLink', file: 'ComposeNavigator.kt', why: 'a link enters the one stack, with the anchor on launch' },
   { kt: 'fun tabs', file: 'ComposeNavigator.kt', why: 'the tab bar reads the registry' },
   { kt: 'fun open', file: 'ComposeNavigator.kt', why: "a tip's action: select a tab, or push with its focus" },
   { kt: 'fun tabIdFor', file: 'Tabs.kt', why: 'the model root transfers and the registry root / are the same tab' },

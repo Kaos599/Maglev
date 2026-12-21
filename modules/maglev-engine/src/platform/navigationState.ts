@@ -2,6 +2,7 @@
  * The navigation host's state, mirroring specs/expo-port/Navigation.tla and the Kotlin
  * NavigationState. Pure: no React, no native call, so it is tested under node.
  */
+import { matchRoute, ROUTE_DESTINATIONS } from './nav.ts';
 
 export type NavMode = 'main' | 'onboarding' | 'unavailable';
 
@@ -91,6 +92,54 @@ export function switchTab(state: NavigationState, tab: string): NavigationState 
 /** The guard resolved: the stack restarts at that mode's root. */
 export function setMode(state: NavigationState, mode: NavMode): NavigationState {
   return { ...state, mode, stack: [{ destination: rootFor(mode), params: {} }] };
+}
+
+/**
+ * The query values of [path], decoded the way expo-linking decoded them: '+' is a space,
+ * a malformed escape stays as it was. A repeated key keeps its last value.
+ */
+export function queryOf(path: string): Record<string, string> {
+  const start = path.indexOf('?');
+  if (start < 0) return {};
+  const query = path.slice(start + 1).split('#')[0];
+  const out: Record<string, string> = {};
+  for (const pair of query.split('&')) {
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const key = decode(eq < 0 ? pair : pair.slice(0, eq), true);
+    if (!key) continue;
+    out[key] = decode(eq < 0 ? '' : pair.slice(eq + 1), true);
+  }
+  return out;
+}
+
+function decode(value: string, plusIsSpace: boolean): string {
+  try {
+    return decodeURIComponent(plusIsSpace ? value.replace(/\+/g, ' ') : value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * A link from outside the app, in the same rules as the Kotlin host (ComposeNavigator.openDeepLink):
+ * a link to a tab selects that tab (cold or warm), a launch link keeps the mode root underneath it
+ * so Back lands on the shell, and any other link pushes. Null when the link names no screen or the
+ * guard refuses it. [link] is already the router path (+native-intent rewrote the intent).
+ */
+export function openDeepLink(state: NavigationState, rules: NavRules, link: string, initial = false): NavigationState | null {
+  const match = matchRoute(link);
+  if (!match) return null;
+  const id = match.destination.id;
+  if (!allows(rules, state.mode, id)) return null;
+  const params = { ...match.params, ...queryOf(link) };
+  const isTab = tabDestinations(ROUTE_DESTINATIONS).some((tab) => tab.id === id);
+  if (isTab) {
+    const selected = dismissTo(state, rules, id, params);
+    return selected ? switchTab(selected, id) : null;
+  }
+  if (initial) return push(setMode(state, state.mode), rules, id, params);
+  return push(state, rules, id, params);
 }
 
 /** The href of the top screen, with [name] slots filled. This is what usePathname returns. */

@@ -3,9 +3,9 @@
  * The Activity host owns the stack; these only read it and ask for changes, so a screen
  * migrates by changing its import, not its code.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { BackHandler, Pressable, Text, View } from 'react-native';
 import * as nav from './navigationState.ts';
 import { resolveHref, ROUTE_DESTINATIONS, type Href } from './nav.ts';
 import { SCREEN_LOADERS } from './screenRegistry.generated.ts';
@@ -33,7 +33,48 @@ export function NavigationProvider({
     if (next) setState(next);
   }, []);
   const value = useMemo(() => ({ state, rules, apply }), [state, rules, apply]);
-  return <NavigationContext.Provider value={value}>{children}</NavigationContext.Provider>;
+  return (
+    <NavigationContext.Provider value={value}>
+      {/* Before the screens, so its back handler is the last one Android asks (RN runs them LIFO). */}
+      <StackBack />
+      {children}
+    </NavigationContext.Provider>
+  );
+}
+
+/**
+ * Android's back: pops the top screen, and on a tab root other than Transfers goes to
+ * Transfers first (Issue #77), exactly as the Kotlin navigator's handleBack. It is registered
+ * before every screen's own handler, so a screen that handles back (the browser's page
+ * history, a selection) still wins, and this only sees the press they left alone. At the
+ * Transfers root it does nothing and the system leaves the app as before.
+ */
+function StackBack() {
+  const { state, rules, apply } = useNavigation();
+  const latest = useRef({ state, rules });
+  latest.current = { state, rules };
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const { state: current, rules: currentRules } = latest.current;
+      const popped = nav.back(current);
+      if (popped) {
+        apply(popped);
+        return true;
+      }
+      const top = nav.destinationId(current);
+      const tab = top === nav.MAIN_ROOT ? '/' : top;
+      if (tab !== '/' && nav.tabDestinations(ROUTE_DESTINATIONS).some((each) => each.id === tab)) {
+        const home = nav.dismissTo(current, currentRules, nav.MAIN_ROOT);
+        if (home) {
+          apply(nav.switchTab(home, '/'));
+          return true;
+        }
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [apply]);
+  return null;
 }
 
 function useNavigation(): NavigationContextValue {
@@ -99,6 +140,24 @@ export function useBindRouter(): void {
       if (activeRouter === value) activeRouter = null;
     };
   }, [value]);
+}
+
+/**
+ * Opens a link from outside the app (a share, a notification, a maglev:// URL) in the one stack,
+ * with the same rules as the Kotlin host: a tab is selected, a launch link keeps its anchor,
+ * anything else pushes. Returns a stable function; the current state is read when it runs.
+ */
+export function useDeepLink(): (link: string, initial?: boolean) => void {
+  const { state, rules, apply } = useNavigation();
+  const latest = useRef({ state, rules });
+  latest.current = { state, rules };
+  return useCallback(
+    (link: string, initial = false) => {
+      const next = nav.openDeepLink(latest.current.state, latest.current.rules, link, initial);
+      if (next) apply(next);
+    },
+    [apply],
+  );
 }
 
 export function useLocalSearchParams<T extends Record<string, string> = Record<string, string>>(): T {

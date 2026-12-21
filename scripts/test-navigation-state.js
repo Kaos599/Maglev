@@ -51,6 +51,22 @@ function check(name, cond, detail = '') {
   ]);
   check('tabDestinations keeps only the (tabs) group', JSON.stringify(tabs.map((t) => t.id)) === JSON.stringify(['/', '/search']));
 
+  check('query values are decoded, + is a space', JSON.stringify(nav.queryOf('/x?a=1&b=two+words&b=last')) === JSON.stringify({ a: '1', b: 'last' }));
+  check('a malformed query escape stays as it was', nav.queryOf('/x?a=%zz').a === '%zz');
+  check('no query is no params', JSON.stringify(nav.queryOf('/x')) === '{}');
+  // The registry ids are rooted ("/onboarding"), so the guard's sets are too.
+  const linkRules = { mainOnly: new Set(['/transfers']), onboardingOnly: new Set(['/onboarding']) };
+  const linkedTab = nav.openDeepLink(start, linkRules, '/settings');
+  check('a link to a tab selects it, no stack above it', dests(linkedTab).join() === '/settings' && linkedTab.tab === '/settings');
+  const linkedStack = nav.openDeepLink(start, linkRules, '/settings/tips?topic=net');
+  check('a warm link pushes with its params', dests(linkedStack).join() === 'transfers,/settings/tips' && nav.localParams(linkedStack).topic === 'net');
+  const linkedLaunch = nav.openDeepLink(start, linkRules, '/settings/tips', true);
+  check('a launch link keeps its anchor underneath', dests(linkedLaunch).join() === 'transfers,/settings/tips');
+  const linkedDynamic = nav.openDeepLink(start, linkRules, '/torrent/abc?x=1');
+  check('a dynamic segment and a query both become params', nav.localParams(linkedDynamic).id === 'abc' && nav.localParams(linkedDynamic).x === '1');
+  check('a link the guard refuses changes nothing', nav.openDeepLink(start, linkRules, '/onboarding') === null);
+  check('a link to no screen changes nothing', nav.openDeepLink(start, linkRules, '/no-such-screen') === null);
+
   const { ROUTE_DESTINATIONS } = await import(path.join(__dirname, '..', 'modules/maglev-engine/src/platform/routeRegistry.generated.ts'));
   const tabsAll = nav.hrefsForScreen('(tabs)', ROUTE_DESTINATIONS);
   check('(tabs) covers every tab file', tabsAll.includes('/') && tabsAll.includes('/search') && tabsAll.includes('/settings'));
