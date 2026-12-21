@@ -296,6 +296,8 @@ console.log('Accessibility contract');
   check('ProgressBar: a range for determinate bars, nothing when decorative', /progressBarRangeInfo = ProgressBarRangeInfo/.test(bar) && /clearAndSetSemantics \{\}/.test(bar));
   const focus = read(path.join(KIT, 'FocusRing.kt'));
   check('focus ring is 2 dp at a 2 dp gap', /FOCUS_RING_WIDTH_DP: Int = 2/.test(focus) && /FOCUS_RING_OFFSET_DP: Int = 2/.test(focus));
+  const pixel = read(path.join(KIT, 'PixelIcon.kt'));
+  check('PixelIcon: hard edges, like the RN crispEdges renderer', /isAntiAlias = false/.test(pixel) && /nativeCanvas\.drawPath/.test(pixel));
 }
 
 console.log('Icons');
