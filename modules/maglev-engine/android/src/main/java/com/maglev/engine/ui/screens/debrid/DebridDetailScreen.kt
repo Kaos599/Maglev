@@ -241,8 +241,8 @@ private fun DebridDetailBody(
         }
         scope.launch {
             busy = true
-            val res = host.runAction(job.id, kind)
-            busy = false
+            // A host that throws must not leave the page spinning forever.
+            val res = try { host.runAction(job.id, kind) } finally { busy = false }
             if (!res.ok) {
                 notify(debridFailText(res.code, job.service))
             } else if (kind == DebridActionKind.Maglev) {
@@ -478,8 +478,7 @@ private fun DebridDetailBody(
                                 busy = true
                                 val all = picked.size == job.files.size
                                 val keys = if (all) null else job.files.filterIndexed { i, _ -> i in picked }.map { it.key }
-                                val res = host.chooseFiles(job.id, keys)
-                                busy = false
+                                val res = try { host.chooseFiles(job.id, keys) } finally { busy = false }
                                 if (!res.ok) notify(debridFailText(res.code, job.service))
                             }
                         },
