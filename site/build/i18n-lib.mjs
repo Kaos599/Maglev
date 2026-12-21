@@ -55,6 +55,39 @@ export function template(C, cmp) {
   return { ...readJson(path.join(I18N_DIR, 'en.json')), ...contentStrings(C, cmp) };
 }
 
+/** English strings for the intent guide pages (guides.json), keyed like pages/<code>.json. */
+export function guideTemplate(G) {
+  const out = {
+    'guide.howToInstall': 'How to install',
+    'guide.meta': 'Free, GPL-3.0, no ads, no tracking, no account. Android 7 and up. Version {{VERSION}}, updated {{DATE}}.',
+    'guide.moreAbout': 'More about {{SHORT}} downloads',
+    'guide.doesntWork': "What doesn't work",
+    'guide.also': 'Maglev also downloads files, magnet links and torrents. See the [comparison with other Android download apps](compare).',
+    'guide.faqTitle': 'Questions about {{SHORT}} downloads',
+    'guide.respect': G.respect,
+  };
+  for (const g of G.guides) {
+    const k = (s) => `guide.${g.slug}.${s}`;
+    out[k('title')] = g.title;
+    out[k('description')] = g.description;
+    out[k('h1')] = g.h1;
+    out[k('answer')] = g.answer;
+    out[k('stepsTitle')] = g.stepsTitle;
+    g.steps.forEach(([name, text], i) => {
+      out[k(`steps.${i}.name`)] = name;
+      out[k(`steps.${i}.text`)] = text;
+    });
+    out[k('extra.heading')] = g.extra.heading;
+    g.extra.body.forEach((b, i) => { out[k(`extra.body.${i}`)] = b; });
+    g.limits.forEach((x, i) => { out[k(`limits.${i}`)] = x; });
+    g.faq.forEach(([q, a], i) => {
+      out[k(`faq.${i}.q`)] = q;
+      out[k(`faq.${i}.a`)] = a;
+    });
+  }
+  return out;
+}
+
 /** One translated string. Throws instead of silently shipping English. */
 export function lookup(strings, key) {
   const v = strings && strings[key];

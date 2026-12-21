@@ -73,6 +73,11 @@ const LOCALES = Object.fromEntries(LANGS.map((l) => {
   if (!loc) throw new Error(`i18n: ${l.code} is listed in i18n.json but site/build/i18n/${l.code}.json is missing`);
   return [l.code, loc];
 }));
+/** Translated intent pages, when i18n/pages/<code>.json exists. verify.mjs wants one for every language. */
+function pageLocale(code) {
+  const file = path.join(HERE, 'i18n', 'pages', `${code}.json`);
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+}
 /** Locale string from a strings map, with {{PLACEHOLDER}} values filled in. */
 const t = (strings, key, vars) => fillVars(lookup(strings, key), { FINGERPRINT, ...vars });
 const en = (key, vars) => t(EN, key, vars);
@@ -87,12 +92,16 @@ const humanIn = (iso, hreflang) => {
     return human(iso);
   }
 };
-const hreflangTags = () =>
-  [
-    `<link rel="alternate" hreflang="en" href="${SITE_URL}">`,
-    ...I18N.languages.map((l) => `<link rel="alternate" hreflang="${l.hreflang}" href="${abs(l.code)}">`),
-    `<link rel="alternate" hreflang="x-default" href="${SITE_URL}">`,
+/** Alternate links for one page path ('' is the home page), shared by English and every translation. */
+const hreflangTagsFor = (slug = '') => {
+  const at = (code = '') => abs([code, slug].filter(Boolean).join('/'));
+  return [
+    `<link rel="alternate" hreflang="en" href="${at()}">`,
+    ...I18N.languages.filter((l) => !slug || pageLocale(l.code)).map((l) => `<link rel="alternate" hreflang="${l.hreflang}" href="${at(l.code)}">`),
+    `<link rel="alternate" hreflang="x-default" href="${at()}">`,
   ].join('\n');
+};
+const hreflangTags = () => hreflangTagsFor('');
 
 // ---------------------------------------------------------------- helpers
 
@@ -487,6 +496,20 @@ function teaser(d, strings = EN) {
 
 const DOC_CARD_LINKS = [`${BASE_PATH}/docs/start/install`, `${BASE_PATH}/docs/guides/video-and-audio`, `${BASE_PATH}/docs/guides/torrents`, `${BASE_PATH}/docs/troubleshooting`];
 
+/** The maker card at the bottom of the landing and guide pages. */
+function makerSection(strings) {
+  const s = (k, vars) => t(strings, k, vars);
+  return `<section id="maker" class="maker" aria-labelledby="maker-title">
+  <div class="wrap narrow">
+    <div class="card maker-card">
+      <h2 id="maker-title" class="h3">${esc(s('home.maker.title'))}</h2>
+      <p>${esc(s('home.maker.text', { MAKER: MAKER.name }))}</p>
+      <p class="maker-links"><a class="btn" href="${MAKER.url}" rel="author">${icon('external')}<span>harshdayal.dev</span></a> <a class="btn" href="${MAKER.github}" rel="me">${icon('github')}<span>${esc(s('home.maker.github'))}</span></a> <a class="btn" href="${SPONSOR}">${icon('heart')}<span>${esc(s('home.maker.support'))}</span></a></p>
+    </div>
+  </div>
+</section>`;
+}
+
 /**
  * The home-page sections, shared by the English page and every localized one.
  * strings: flat i18n map; content: features, faq, howItWorks and screenAlt already in that language.
@@ -606,15 +629,7 @@ ${faqList(content.faq)}
   </div>
 </section>
 
-<section id="maker" class="maker" aria-labelledby="maker-title">
-  <div class="wrap narrow">
-    <div class="card maker-card">
-      <h2 id="maker-title" class="h3">${esc(s('home.maker.title'))}</h2>
-      <p>${esc(s('home.maker.text', { MAKER: MAKER.name }))}</p>
-      <p class="maker-links"><a class="btn" href="${MAKER.url}" rel="author">${icon('external')}<span>harshdayal.dev</span></a> <a class="btn" href="${MAKER.github}" rel="me">${icon('github')}<span>${esc(s('home.maker.github'))}</span></a> <a class="btn" href="${SPONSOR}">${icon('heart')}<span>${esc(s('home.maker.support'))}</span></a></p>
-    </div>
-  </div>
-</section>
+${makerSection(strings)}
 </main>`;
 }
 
@@ -939,7 +954,7 @@ function guidePage(g) {
     description: plain(g.answer),
     step: g.steps.map(([name, text], i) => ({ '@type': 'HowToStep', position: i + 1, name, text: plain(text) })),
   };
-  return `${head({ title: g.title, desc: g.description, base: A, canonical: url })}
+  return `${head({ title: g.title, desc: g.description, base: A, canonical: url, alternates: hreflangTagsFor(g.slug) })}
 ${ogTags({ title: g.title, desc: g.description, url })}
 ${ldBlock(ld)}
 ${ldBlock(howTo)}
@@ -1294,6 +1309,111 @@ ${footer(HOME, { compare: !!cmp })}
 </html>
 `;
 
+function localizedGuidePage(meta, pl, g, cmp) {
+  const strings = pl.strings;
+  const ui = LOCALES[meta.code].strings;
+  const s = (k, vars) => t(strings, k, vars);
+  const url = abs(`${meta.code}/${g.slug}`);
+  const home = `${BASE_PATH}/${meta.code}`;
+  const faq = g.faq.map((_, i) => [s(`guide.${g.slug}.faq.${i}.q`), s(`guide.${g.slug}.faq.${i}.a`)]);
+  const title = s(`guide.${g.slug}.title`);
+  const description = s(`guide.${g.slug}.description`);
+  const h1 = s(`guide.${g.slug}.h1`);
+  const ld = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      SITE_NODE,
+      {
+        '@type': 'WebPage',
+        '@id': `${url}#webpage`,
+        url,
+        name: title,
+        description,
+        inLanguage: meta.hreflang,
+        isPartOf: { '@id': `${SITE_URL}#website` },
+        about: { '@id': `${SITE_URL}#app` },
+        datePublished: UPDATED,
+        dateModified: UPDATED,
+        author: PERSON_REF,
+        breadcrumb: { '@id': `${url}#breadcrumb` },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        '@id': `${url}#breadcrumb`,
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Maglev', item: SITE_URL },
+          { '@type': 'ListItem', position: 2, name: h1, item: url },
+        ],
+      },
+      APP_NODE,
+      PERSON,
+    ],
+  };
+  const howTo = {
+    '@context': 'https://schema.org',
+    '@type': 'HowTo',
+    name: s(`guide.${g.slug}.stepsTitle`),
+    description: plain(s(`guide.${g.slug}.answer`)),
+    step: g.steps.map((_, i) => ({ '@type': 'HowToStep', position: i + 1, name: s(`guide.${g.slug}.steps.${i}.name`), text: plain(s(`guide.${g.slug}.steps.${i}.text`)) })),
+  };
+  return `${head({ title, desc: description, base: A, canonical: url, lang: meta.hreflang, dir: meta.dir, alternates: hreflangTagsFor(g.slug) })}
+${ogTags({ title, desc: description, url, ogLocale: OG_LOCALE[meta.code] })}
+${ldBlock(ld)}
+${ldBlock(howTo)}
+${ldBlock(faqLd(faq))}
+</head>
+<body>
+${header(A, home, { compare: !!cmp, lang: meta.code, strings: ui })}
+<script src="${A}assets/site.js" defer></script>
+<script src="${A}assets/download.js" defer></script>
+<main id="main">
+<section class="page-head" aria-labelledby="page-title">
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${home}">Maglev</a></li><li aria-current="page">${esc(h1)}</li></ol></nav>
+    <h1 id="page-title">${esc(h1)}</h1>
+    <p class="lede">${md(s(`guide.${g.slug}.answer`))}</p>
+    <div class="ctas">${dlButton(ui)}<a class="btn" href="${home}#install">${esc(s('guide.howToInstall'))}</a></div>
+    <p class="meta">${esc(s('guide.meta', { VERSION, DATE: humanIn(UPDATED, meta.hreflang) }))}</p>
+  </div>
+</section>
+
+<section class="install" aria-labelledby="steps-title">
+  <div class="wrap">
+    <h2 id="steps-title" class="h2">${esc(s(`guide.${g.slug}.stepsTitle`))}</h2>
+    <ol class="steps">
+${g.steps.map((_, i) => `      <li class="card"><span class="n">${i + 1}</span><h3>${esc(s(`guide.${g.slug}.steps.${i}.name`))}</h3><p>${md(s(`guide.${g.slug}.steps.${i}.text`))}</p></li>`).join('\n')}
+    </ol>
+  </div>
+</section>
+
+<section class="prose-sec" aria-label="${esc(s('guide.moreAbout', { SHORT: g.short }))}">
+  <div class="wrap narrow prose">
+    <h2 class="h2">${esc(s(`guide.${g.slug}.extra.heading`))}</h2>
+${g.extra.body.map((_, i) => `    <p>${md(s(`guide.${g.slug}.extra.body.${i}`))}</p>`).join('\n')}
+    <h2 class="h2">${esc(s('guide.doesntWork'))}</h2>
+    <ul class="specs">
+${g.limits.map((_, i) => `      <li>${md(s(`guide.${g.slug}.limits.${i}`))}</li>`).join('\n')}
+    </ul>
+    <p>${md(s('guide.respect'))}</p>
+    <p>${md(s('guide.also'))}</p>
+  </div>
+</section>
+
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="wrap narrow">
+    <h2 id="faq-title" class="h2">${esc(s('guide.faqTitle', { SHORT: g.short }))}</h2>
+${faqList(faq)}
+  </div>
+</section>
+${makerSection(ui)}
+</main>
+${footer(home, { compare: !!cmp, strings: ui })}
+</body>
+</html>
+`;
+}
+
 function localizedPage(meta, cmp) {
   const loc = LOCALES[meta.code];
   const strings = loc.strings;
@@ -1404,7 +1524,11 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
   <url>
     <loc>${abs(x.slug)}</loc>
     <lastmod>${UPDATED}</lastmod>
-  </url>`).join('')}${C.privacy ? `
+  </url>`).join('')}${I18N.languages.filter((l) => pageLocale(l.code)).map((l) => G.guides.map((x) => `
+  <url>
+    <loc>${abs(`${l.code}/${x.slug}`)}</loc>
+    <lastmod>${UPDATED}</lastmod>
+  </url>`).join('')).join('')}${C.privacy ? `
   <url>
     <loc>${abs('privacy')}</loc>
     <lastmod>${C.privacy.updated}</lastmod>
@@ -1493,6 +1617,10 @@ if (cmp) files['compare/index.html'] = comparePage(cmp);
 if (cmp) for (const alt of cmp.alternatives || []) files[`${alt.slug}/index.html`] = alternativePage(cmp, alt);
 for (const g of G.guides) files[`${g.slug}/index.html`] = guidePage(g);
 for (const loc of LANGS) files[`${loc.code}/index.html`] = localizedPage(loc, cmp);
+for (const loc of LANGS) {
+  const pl = pageLocale(loc.code);
+  if (pl) for (const g of G.guides) files[`${loc.code}/${g.slug}/index.html`] = localizedGuidePage(loc, pl, g, cmp);
+}
 files['brand/index.html'] = brandPage(cmp);
 if (C.sponsor) files['sponsor/index.html'] = sponsorPage(C.sponsor, cmp);
 if (C.privacy) files['privacy/index.html'] = privacyPage(C.privacy, cmp);

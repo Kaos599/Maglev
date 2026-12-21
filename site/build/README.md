@@ -56,6 +56,18 @@ PY
 
 `assets/qr-upi.svg` encodes `UPI_URL` and `assets/qr-kofi.svg` encodes `KOFI_URL` from `constants/aboutCopy.ts`, made with the recipe above (same colours, 4-module quiet zone) with the data swapped and one extra attribute, `data-source-sha256`, the SHA-256 of the encoded text. `verify.mjs` recomputes it, so changing a link without regenerating its code fails the check.
 
+## Languages
+
+The English page is the source. Home-page prose and chrome labels live in `i18n/en.json`; the long sections (features, FAQ, How it works, screen alt text) come from `content.json`. Each language is one flat file, `i18n/<code>.json`, with exactly the same keys: `code`, `hreflang`, `dir`, `label`, `title`, `description` and `strings`. `i18n.json` is the language menu order and metadata. A language listed there without a file stops the build.
+
+```bash
+node site/build/check-i18n.mjs [code...]   # key parity, placeholders, links, title/description width, RTL isolation, Persian ZWNJ
+node site/build/audit-seo.mjs              # every built page: lang/dir, one h1, widths, canonical, JSON-LD, hreflang, sitemap
+node site/build/check-lang-menu.mjs        # opens the language menu in a real browser at 390 and 1280 px
+```
+
+Rules for translators are in `i18n/TRANSLATING.md`. `_template.json` (all English strings, generated from the two sources) and `_previous.json` (the earlier compact-page translations) are not committed.
+
 ## Rules
 
 - Change words in `content.json`, then rebuild. Don't edit `index.html`, `compare/index.html`, `404.html`, `llms.txt`, `sitemap.xml`, `brand.json` or `brand/index.html` by hand.

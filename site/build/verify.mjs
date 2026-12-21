@@ -119,10 +119,33 @@ function checkLocale(l) {
   if ((l.dir === 'rtl') !== rtl) fail(`${name}: dir should ${l.dir === 'rtl' ? '' : 'not '}be rtl`);
   const canon = (html.match(/<link rel="canonical" href="([^"]+)"/) || [])[1];
   if (canon !== `https://harshdayal.dev/maglev/${l.code}`) fail(`${name}: canonical is ${canon}`);
+  checkAlternates(l, name, html, canon);
+  const pagesFile = path.join(HERE, 'i18n', 'pages', `${l.code}.json`);
+  if (!fs.existsSync(pagesFile)) return fail(`${name}: no i18n/pages/${l.code}.json`);
+  const pl = JSON.parse(fs.readFileSync(pagesFile, 'utf8')).strings;
+  for (const g of guideList()) {
+    const guideName = `${l.code}/${g.slug}/index.html`;
+    if (!fs.existsSync(path.join(SITE, guideName))) { fail(`${guideName} missing`); continue; }
+    const gh = fs.readFileSync(path.join(SITE, guideName), 'utf8');
+    const gcanon = `https://harshdayal.dev/maglev/${l.code}/${g.slug}`;
+    if ((gh.match(/<link rel="canonical" href="([^"]+)"/) || [])[1] !== gcanon) fail(`${guideName}: canonical is not ${gcanon}`);
+    if ((gh.match(/<html lang="([^"]+)"/) || [])[1] !== l.hreflang) fail(`${guideName}: html lang does not match ${l.hreflang}`);
+    if ((l.dir === 'rtl') !== /<html[^>]*\bdir="rtl"/.test(gh)) fail(`${guideName}: wrong dir`);
+    checkAlternates(l, guideName, gh, gcanon, g.slug);
+    if (!pl[`guide.${g.slug}.h1`]) fail(`${l.code}.json: no guide.${g.slug}.h1`);
+  }
+}
+
+/** Every language links to every other one, and x-default points at the English page. */
+function checkAlternates(l, name, html, canon, slug = '') {
   const alts = new Map([...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g)].map((m) => [m[1], m[2]]));
-  if (alts.get('en') !== 'https://harshdayal.dev/maglev') fail(`${name}: no hreflang="en" for the English page`);
-  if (alts.get('x-default') !== 'https://harshdayal.dev/maglev') fail(`${name}: no x-default for the English page`);
-  for (const other of i18nList()) if (alts.get(other.hreflang) !== `https://harshdayal.dev/maglev/${other.code}`) fail(`${name}: no hreflang="${other.hreflang}"`);
+  const en = `https://harshdayal.dev/maglev${slug ? `/${slug}` : ''}`;
+  if (alts.get('en') !== en) fail(`${name}: no hreflang="en" for ${en}`);
+  if (alts.get('x-default') !== en) fail(`${name}: no x-default for ${en}`);
+  for (const other of i18nList()) {
+    const want = `https://harshdayal.dev/maglev/${other.code}${slug ? `/${slug}` : ''}`;
+    if (alts.get(other.hreflang) !== want) fail(`${name}: no hreflang="${other.hreflang}" for ${want}`);
+  }
   if (alts.get(l.hreflang) !== canon) fail(`${name}: its own hreflang does not point at its canonical`);
 }
 
@@ -193,7 +216,7 @@ function checkSponsor() {
 }
 
 function staticChecks() {
-  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
+  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => guideList().map((g) => `${l.code}/${g.slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
   if (!pages.includes('sponsor/index.html')) fail('sponsor/index.html missing (content.json needs a sponsor section)');
