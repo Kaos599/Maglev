@@ -77,17 +77,28 @@ internal fun rememberBookmarkFiles(): BookmarkFiles {
     return object : BookmarkFiles {
         override fun pick(onResult: (BookmarkFileRead) -> Unit) {
             pendingImport = onResult
-            // The same types bookmarkTransfer asks the document picker for.
-            importLauncher.launch(
-                arrayOf("text/html", "application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"),
-            )
+            try {
+                // The same types bookmarkTransfer asks the document picker for.
+                importLauncher.launch(
+                    arrayOf("text/html", "application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"),
+                )
+            } catch (_: Exception) {
+                // No picker app answered: the same line as an unreadable file, with another try.
+                pendingImport = null
+                onResult(BookmarkFileRead.Failed(BookmarkFileFailure.Unreadable))
+            }
         }
 
         override fun save(html: String, fileName: String, count: Int, onResult: (BookmarkFileWrite) -> Unit) {
             exportHtml = html
             exportCount = count
             pendingExport = onResult
-            exportLauncher.launch(fileName)
+            try {
+                exportLauncher.launch(fileName)
+            } catch (_: Exception) {
+                pendingExport = null
+                onResult(BookmarkFileWrite.Failed(BookmarkWriteFailure.Picker))
+            }
         }
     }
 }

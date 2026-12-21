@@ -95,6 +95,20 @@ The Settings tab: `ui/screens/settings/hub/` ports `app/(tabs)/settings.tsx` wit
 
 **Unverified.** No Compose artifacts and no emulator here: `SettingsHubScreen`, the focus provider and the tab-bar collection are source-checked only, never compiled or rendered, and no Gradle build or instrumentation test ran. The JVM suite proves the pure rows, search and parsing, not the composables.
 
+## Browser Bookmarks (US10)
+
+The bookmark list under the browser: `ui/screens/browser/bookmarks/` ports `app/browser-bookmarks.tsx` with the parts it reads (`BookmarkSheet`, `bookmarkActions`, `bookmarkTransfer`, `openBrowser`).
+
+- **Copy and structure.** `BookmarksCopy.kt` carries every string the screen and its three sheets show: the header, the search field, both empty states, the row menu, the add/edit sheet, Import and Export, and the notice lines (add, remove with Undo, import and export results). `BookmarksLogic.kt` holds the pure decisions: the Empty/NoResults/Rows states, when search, Export and Move to top show, the row and more-button labels, the notice an outcome makes, and the page hand-off's params.
+- **Data, once.** `BookmarksStore.kt` in `ui/data` is the one list the screen collects (opened once by `ComposeData`, reloaded on foreground). It reads and writes the same `maglev.browser.bookmarks.v1` payload through the model the Browser settings port already wrote in `com.maglev.engine.browser` (`Bookmarks.kt`, `BookmarkFile.kt`, reused unchanged: key, schema, parser, import merge and HTML writer), plus `BookmarksList.kt` for the list edits (add, remove, rename, move, restore, filter). No second schema and no second key.
+- **The device edge.** `BookmarkFiles` is what the screen asks for a file; `rememberBookmarkFiles()` implements it with the system document pickers, reads HTML or a Safari ZIP through the existing `ZipEntryText`, and writes the export back as Netscape HTML.
+
+**Verification.** `scripts/test-compose-bookmarks.js` compares the copy string by string (every const, the assembled import/export lines), the row order, the one store and key, the accessibility contract (row label and hint, more labels, search label, 56 dp rows, 44 dp buttons, the polite notice) and the theme-only rule against the RN sources. `scripts/test-compose-bookmarks-jvm.js` compiles the pure layer with the cached Kotlin compiler against `android.jar` and runs the payload, file, list and screen-logic suites (41 JUnit tests). `scripts/test-compose-bookmarks-compose.js` compiles the real kit, theme, model, store and screen with the cached Kotlin 2.2.10 compiler, the Compose compiler plugin and the Compose 1.7.6 AARs.
+
+**Known divergences.** The notice is the screen's own bottom bar, with the RN copy, timeout and Undo: the Compose host has no notice host yet. "Importing bookmarks…" is not shown; the file is read off the main thread and the picker itself is the progress. Export uses the document picker (CreateDocument), so the "can't save into Download" failure never happens, though its line stays in the copy table. The two-button footer composes the main action first (spoken first, as in the RN ButtonPair) and places it on the right; the RN pair also stacks at a large font, which this one does not. The sheets have no slide animation (the kit's documented limit), and the menu-opens-after-close delay is gone because the dialog leaves at once. The long press is `combinedClickable` on the shared pressable, and its haptic is the press's Tap, not the RN's Select.
+
+**Unverified.** No emulator here: the document pickers, the ZIP read, the export write and the long press have not run; the composables are compiled, not rendered.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.

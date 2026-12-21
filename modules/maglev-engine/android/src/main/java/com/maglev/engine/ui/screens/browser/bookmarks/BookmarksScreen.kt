@@ -414,7 +414,11 @@ private fun NoticeBar(notice: BookmarksNotice, onAction: (NoticeAction) -> Unit,
         val action = notice.action
         val label = notice.actionLabel
         if (action != null && label != null) {
-            PressableScale(onPress = { onAction(action) }, shape = shape) {
+            PressableScale(
+                onPress = { onAction(action) },
+                shape = shape,
+                modifier = Modifier.heightIn(min = MaglevTouch.min),
+            ) {
                 KitText(label, type.bodyStrong, colors.accentText, fontSize = MaglevTypeSize.md)
             }
         }
