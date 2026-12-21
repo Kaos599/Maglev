@@ -92,6 +92,8 @@ class ComposeNavigatorTest {
     fun `the pathname fills a dynamic segment from params`() {
         val nav = navigator()
         nav.push(Href.Named("/torrent/[id]", mapOf("id" to "abc")))
+        // The stack keeps the pattern; only the pathname a screen reads is concrete.
+        assertEquals("/torrent/[id]", nav.state.top.destination)
         assertEquals("/torrent/abc", nav.state.pathname)
         assertEquals(listOf("torrent", "abc"), nav.state.segments)
     }
@@ -152,11 +154,52 @@ class ComposeNavigatorTest {
         val nav = navigator()
         // On Transfers, back leaves the app.
         assertTrue(!nav.canHandleBack())
-        nav.switchTab("/search")
+        nav.openTab("/search")
         assertTrue(nav.canHandleBack())
         assertTrue(nav.handleBack())
         assertEquals("transfers", nav.state.tab)
         assertEquals(listOf("transfers"), nav.state.stack.map { it.destination })
+    }
+
+    @Test
+    fun `a push to a tab selects it and back returns`() {
+        val nav = navigator()
+        assertTrue(nav.push(Href.Path("/search")))
+        assertEquals("/search", nav.state.tab)
+        assertEquals(listOf("transfers", "/search"), nav.state.stack.map { it.destination })
+        assertTrue(nav.back())
+        assertEquals("transfers", nav.state.tab)
+        assertEquals(listOf("transfers"), nav.state.stack.map { it.destination })
+    }
+
+    @Test
+    fun `back is never claimed when the anchor is blocked`() {
+        val nav = navigator(NavMode.ONBOARDING)
+        // The main root is main-only, so a Back press on the onboarding root must go to Android.
+        assertTrue(!nav.canHandleBack())
+        assertTrue(!nav.handleBack())
+        assertEquals("onboarding", nav.state.top.destination)
+    }
+
+    @Test
+    fun `a tab keeps its params across a switch`() {
+        val nav = navigator()
+        nav.openTab("/search")
+        nav.setParams(mapOf("q" to "compose"))
+        nav.openTab("/settings")
+        nav.openTab("/search")
+        assertEquals("/search", nav.state.top.destination)
+        assertEquals("compose", nav.state.top.params["q"])
+    }
+
+    @Test
+    fun `a link to the root selects Transfers under its model name`() {
+        val nav = navigator()
+        nav.push(Href.Path("/settings"))
+        val result = nav.openDeepLink("/")
+        assertEquals(DeepLinkResult.Opened("/", emptyMap()), result)
+        assertEquals(listOf("transfers"), nav.state.stack.map { it.destination })
+        assertEquals("transfers", nav.state.tab)
     }
 
     @Test
