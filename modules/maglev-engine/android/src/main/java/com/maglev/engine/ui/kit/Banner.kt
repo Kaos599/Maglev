@@ -176,6 +176,9 @@ internal fun Banner(
                         colors.textMuted,
                         Modifier.padding(top = 2.dp),
                         MaglevTypeSize.md,
+                        onTextLayout = {
+                            if (inline && it.lineCount > BANNER_BESIDE_MAX_BODY_LINES) stackedKey = textKey
+                        },
                     )
                 }
                 if (actionRow) {

@@ -74,6 +74,7 @@ internal fun Chip(
         val border = if (selected) colors.accent else colors.border
         Row(
             Modifier
+                .heightIn(min = MaglevTouch.min)
                 .background(fill, shape)
                 .border(1.dp, border, shape)
                 .padding(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.xs),

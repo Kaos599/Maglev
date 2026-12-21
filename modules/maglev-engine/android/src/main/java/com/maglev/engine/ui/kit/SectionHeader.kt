@@ -2,7 +2,9 @@ package com.maglev.engine.ui.kit
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -46,12 +48,15 @@ internal fun SectionHeader(
             title,
             type.bodyStrong,
             colors.textMuted,
-            Modifier.weight(1f).semantics { heading() },
+            Modifier.semantics { heading() },
             MaglevTypeSize.sm,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (trailing != null) trailing()
+        if (trailing != null) {
+            Box(Modifier.padding(start = MaglevSpacing.sm)) { trailing() }
+        }
+        Spacer(Modifier.weight(1f))
         if (actionLabel != null && onAction != null) {
             PressableScale(onPress = onAction, shape = RoundedCornerShape(MaglevRadius.sm)) {
                 Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {

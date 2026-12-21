@@ -6,6 +6,7 @@ import com.maglev.engine.ui.theme.MaglevMode
 import com.maglev.engine.ui.theme.buildMaglevColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,7 +40,7 @@ class KitTokensTest {
         assertEquals(44, buttonMinHeight(ButtonSize.Md))
         assertEquals(52, buttonMinHeight(ButtonSize.Lg))
         assertEquals(1, buttonLabelLines(stacked = true))
-        assertEquals(null, buttonLabelLines(stacked = false))
+        assertNull(buttonLabelLines(stacked = false))
     }
 
     @Test

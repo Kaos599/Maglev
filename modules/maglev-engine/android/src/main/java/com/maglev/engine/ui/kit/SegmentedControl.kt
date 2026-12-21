@@ -128,12 +128,12 @@ private fun <T> Segment(
             focusRingOffset = ringOffset,
             modifier =
                 mainModifier
-                    .heightIn(min = MaglevTouch.min)
+                    .then(if (stack) Modifier.heightIn(min = MaglevTouch.min) else Modifier)
                     .semantics { contentDescription = option.accessibilityLabel ?: option.label },
         ) { pressed ->
             Row(
                 Modifier
-                    .heightIn(min = MaglevTouch.min)
+                    .heightIn(min = if (stack) MaglevTouch.min else MaglevTouch.min - 6.dp)
                     .then(
                         if (trailing == null) {
                             Modifier.background(
@@ -173,7 +173,7 @@ private fun <T> Segment(
     }
     Row(
         modifier
-            .heightIn(min = MaglevTouch.min)
+            .then(if (stack) Modifier.heightIn(min = MaglevTouch.min) else Modifier)
             .clip(shape)
             .background(if (active) colors.accent else Color.Transparent),
         verticalAlignment = Alignment.CenterVertically,
@@ -184,9 +184,9 @@ private fun <T> Segment(
             haptic = MaglevHaptic.Select,
             shape = shape,
             focusRingOffset = ringOffset,
-            modifier = Modifier.width(MaglevTouch.min).heightIn(min = MaglevTouch.min),
+            modifier = Modifier.width(MaglevTouch.min),
         ) {
-            Box(Modifier.heightIn(min = MaglevTouch.min), contentAlignment = Alignment.Center) {
+            Box(Modifier.heightIn(min = if (stack) MaglevTouch.min else MaglevTouch.min - 6.dp), contentAlignment = Alignment.Center) {
                 PixelIcon("chevron-down", size = 24.dp, color = if (active) colors.onAccent else colors.textMuted)
             }
         }

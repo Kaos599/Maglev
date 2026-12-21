@@ -93,6 +93,7 @@ internal fun TextField(
     val lineHeight = (fontSize.value * 1.4f).sp
     val lineHeightDp = (fontSize.value * 1.4f).dp
     val labelText = accessibilityLabel ?: label ?: placeholder
+    val errorText = error
     val textStyle =
         (if (mono) type.mono else type.body).copy(
             color = if (enabled) colors.text else colors.textFaint,
@@ -128,7 +129,7 @@ internal fun TextField(
                     .semantics {
                         labelText?.let { contentDescription = it }
                         accessibilityHint?.let { hint = it }
-                        error?.let { error(it) }
+                        errorText?.let { error(it) }
                     }
                     .testTagIf(testID),
             enabled = enabled,

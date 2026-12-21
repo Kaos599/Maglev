@@ -216,7 +216,7 @@ console.log('TextField');
   check('TextField: editable is enabled', kt.includes('enabled') && !kt.includes('editable'));
   check('TextField: the rest of TextInputProps is a documented subset (keyboard options and actions, visual transformation)', kt.includes('keyboardOptions') && kt.includes('keyboardActions') && kt.includes('visualTransformation'));
   check('TextField: clearLabel defaults to "Clear"', /clearLabel: String = "Clear"/.test(ktSrc));
-  check('TextField: the error is exposed to accessibility', /error\?\.let \{ error\(it\) \}/.test(ktSrc));
+  check('TextField: the error is exposed to accessibility', /errorText\?\.let \{ error\(it\) \}/.test(ktSrc));
   check('TextField: the error message is a polite live region', /liveRegion = LiveRegionMode\.Polite/.test(ktSrc));
   check('TextField: selection colour is the accent at the contrast-safe opacity', /selectionOpacity\(/.test(ktSrc) && /backgroundColor =\s*colors\.accent\.copy\(\s*alpha =\s*selectionOpacity\(/.test(ktSrc.replace(/\n\s*/g, ' ')));
   check('TextField: mono turns off autocapitalize', /KeyboardCapitalization\.None/.test(ktSrc));
