@@ -341,7 +341,7 @@ private fun downloadValue(d: DownloadRow, key: SortKey): Double =
     }
 
 /** The job's numbers from its link downloads alone: the job's own file list is not in the row. */
-internal data class DebridTotals(val downloaded: Long, val size: Long, val downBps: Long, val etaSeconds: Long)
+internal data class DebridTotals(val downloaded: Long, val size: Long, val downBps: Long, val etaSeconds: Double)
 
 internal fun debridTotals(r: DebridItem): DebridTotals {
     val fromChildren = r.children.sumOf { it.size ?: 0L }
@@ -354,7 +354,7 @@ internal fun debridTotals(r: DebridItem): DebridTotals {
         if (d.state == "downloading") downBps += d.downBps
     }
     val left = size - downloaded
-    return DebridTotals(downloaded, size, downBps, if (downBps > 0 && left > 0) left / downBps else -1)
+    return DebridTotals(downloaded, size, downBps, if (downBps > 0 && left > 0) left.toDouble() / downBps else -1.0)
 }
 
 /** 0 to 1: the service's own progress while it fetches, then the bytes that arrived. */
@@ -981,7 +981,7 @@ internal fun downloadStatus(d: DownloadRow, etaLabel: String = UNKNOWN_ETA, ctx:
             // `existing` is not in the Kotlin row yet: that branch waits for the data layer.
             if (d.pausedBy == "storage_full") return held(reasonFor("storage_full")?.short ?: "Storage full", "danger")
             if (d.pausedBy == "storage_unavailable") return held("Folder not available", "danger", "The folder isn't available. Is the SD card in?")
-            if (d.notStarted && (d.pausedBy == null || d.pausedBy == "user")) return held("In the queue", "muted")
+            if (d.notStarted && (d.pausedBy == null || d.pausedBy == "user")) return held(TransfersHomeCopy.notStartedRow, "muted")
             return held(reasonFor(displayHold(d.pausedBy, ctx.blocks), ctx)?.short ?: "Paused", "muted")
         }
         "verifying" -> {
@@ -1112,15 +1112,14 @@ private val A_CHOOSE_EXISTING = DownloadAction(DownloadActionKind.ChooseExisting
 /**
  * Every action that makes sense now, the most useful first. The card shows the first.
  *
- * [freshLinkOffered] stands for `offersFreshLink(d)` and [refreshFailed] for its last read: both
- * live in the JS video-site layer, which this port does not have. [canInstallApks] is the build
- * flag (a Play build cannot install).
+ * [freshLinkOffered] stands for `offersFreshLink(d)`: it lives in the JS video-site layer,
+ * which this port does not have. [canInstallApks] is the build flag (a Play build cannot
+ * install).
  */
 internal fun downloadActions(
     d: DownloadRow,
     ctx: BlockContext = BlockContext(),
     freshLinkOffered: Boolean = false,
-    refreshFailed: Boolean = false,
     canInstallApks: Boolean = false,
 ): List<DownloadAction> {
     if (d.debridJobId != null && (d.state == "needs_link" || (d.state == "error" && errorKind(d.errorCode) in setOf(ErrorKind.AuthRequired, ErrorKind.LinkRefused)))) {
@@ -1148,9 +1147,8 @@ internal fun downloadActions(
         }
         "needs_link" -> {
             val links = if (freshLinkOffered) mutableListOf(A_FRESH_LINK, A_NEW_LINK) else mutableListOf(A_NEW_LINK)
-            // A pause kept for the wait is taken back by Resume. Its page-read flags are not in this port:
-            // [refreshFailed] keeps the row from claiming Paused while it reads.
-            if (d.pausedBy != null && d.pausedBy == "user" && !refreshFailed) return listOf(A_RESUME) + links
+            // The kept pause's Resume, Start over and the page-read flags wait on fields the row does not
+            // carry yet (`keepsPause`, `unprovenWhole`) and on the video-site layer (`refreshFailed`).
             links
         }
         "finished" -> {

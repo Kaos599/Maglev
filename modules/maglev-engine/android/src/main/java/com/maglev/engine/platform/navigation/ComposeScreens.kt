@@ -76,6 +76,23 @@ private class HostTransfersActions : TransfersActions {
         EngineHost.resumeDownload(id)
     }
 
+    override fun resumeAnyway(id: String) {
+        EngineHost.resumeDownloadAnyway(id)
+    }
+
+    override fun retryDownload(id: String) {
+        EngineHost.retryDownload(id)
+    }
+
+    override fun openDownload(id: String) {
+        EngineHost.openDownload(id)
+    }
+
+    override fun allowDevice(id: String) {
+        EngineHost.allowLanHost(id)
+        EngineHost.retryDownload(id)
+    }
+
     override fun removeTorrent(id: String, deleteFiles: Boolean) {
         EngineHost.deleteTorrent(id, deleteFiles)
     }
@@ -92,6 +109,10 @@ private class HostTransfersActions : TransfersActions {
         if (over) drop()
         EngineHost.call { NativeCore.nativeDebridJobAction(row.job.id, if (over) "forget" else "cancel") }.also { EngineHost.pollNow() }
         if (!over) drop()
+    }
+
+    override fun refreshDebridLink(jobId: String) {
+        EngineHost.call { NativeCore.nativeDebridRefreshLink(jobId) }.also { EngineHost.pollNow() }
     }
 
     override fun pauseAll() {

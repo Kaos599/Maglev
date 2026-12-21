@@ -2,6 +2,7 @@ package com.maglev.engine.ui.screens.transfers
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -33,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -182,6 +184,18 @@ internal fun TransfersHomeScreen(
     val stackClear = stackClearRow(config.fontScale, config.screenWidthDp)
 
     val exitSelection = { selectedIds = emptySet() }
+    // Android Back leaves selection mode before anything else (the RN screen's BackHandler).
+    BackHandler(enabled = selectionMode) { exitSelection() }
+    // Drop selections that no longer exist (deleted or removed elsewhere).
+    LaunchedEffect(state.torrents, plainDownloads, debridRows, selectedIds) {
+        if (selectedIds.isEmpty()) return@LaunchedEffect
+        val live =
+            state.torrents.map { selectionKey('t', it.id) }.toSet() +
+                plainDownloads.map { selectionKey('d', it.id) }.toSet() +
+                debridRows.map { selectionKey('b', it.job.id) }.toSet()
+        val next = selectedIds.filter { it in live }.toSet()
+        if (next.size != selectedIds.size) selectedIds = next
+    }
     val toggleSelected: (String) -> Unit = { key -> selectedIds = if (key in selectedIds) selectedIds - key else selectedIds + key }
     val selectAll: () -> Unit = {
         selectedIds =
@@ -479,26 +493,46 @@ internal interface TransfersActions {
     fun resumeTorrent(id: String)
     fun pauseDownload(id: String)
     fun resumeDownload(id: String)
+    fun resumeAnyway(id: String)
+    fun retryDownload(id: String)
+    fun openDownload(id: String)
+    fun allowDevice(id: String)
     fun removeTorrent(id: String, deleteFiles: Boolean)
     fun removeDownload(id: String, deleteFiles: Boolean)
     fun removeDebridJob(row: DebridItem, deleteFiles: Boolean)
+    fun refreshDebridLink(jobId: String)
     fun pauseAll()
     fun resumeAll()
     fun openDownloadFolder()
     fun startQueued(rows: List<QueuedRow>)
 }
 
-/** What a card's action button does: routes go to navigation, engine actions to the host. */
+/**
+ * What a card's action button does, the same switch as useDownloadActions.ts `run`: routes go
+ * to navigation, engine calls to the host, Remove to the sheet that asks about the file.
+ */
 private fun runDownloadAction(d: DownloadRow, action: DownloadAction, actions: TransfersActions, navigation: ComposeNavigation) {
     val route = actionRoute(action.kind, action.route)
-    when {
-        route != null -> navigation.open(route)
-        action.kind == DownloadActionKind.Remove -> actions.removeDownload(d.id, deleteFiles = false)
-        action.kind == DownloadActionKind.Pause -> actions.pauseDownload(d.id)
-        action.kind == DownloadActionKind.Resume || action.kind == DownloadActionKind.ResumeAnyway -> actions.resumeDownload(d.id)
-        // Retry, restart, a fresh link and "open" are engine calls the host has not wired yet:
-        // they are in the port notes instead of pretending to work.
-        else -> Unit
+    if (route != null) {
+        navigation.open(route)
+        return
+    }
+    when (action.kind) {
+        DownloadActionKind.Pause -> actions.pauseDownload(d.id)
+        DownloadActionKind.Resume -> actions.resumeDownload(d.id)
+        DownloadActionKind.ResumeAnyway -> actions.resumeAnyway(d.id)
+        DownloadActionKind.Retry, DownloadActionKind.Restart, DownloadActionKind.DownloadAgain -> actions.retryDownload(d.id)
+        // The card's sheet step: the download's page has the menu with Remove.
+        DownloadActionKind.Remove -> navigation.push(Href.Named("/download/[id]", mapOf("id" to d.id)))
+        DownloadActionKind.Open -> actions.openDownload(d.id)
+        DownloadActionKind.AllowDevice -> actions.allowDevice(d.id)
+        // The page opens the sheet that asks what to do with the file already there, or pastes a new link.
+        DownloadActionKind.NewLink, DownloadActionKind.ChooseExisting -> navigation.push(Href.Named("/download/[id]", mapOf("id" to d.id)))
+        // A debrid file asks its job for a fresh link; a video-site one needs the JS refresh layer, so its page opens.
+        DownloadActionKind.FreshLink ->
+            if (d.debridJobId != null) actions.refreshDebridLink(d.debridJobId) else navigation.push(Href.Named("/download/[id]", mapOf("id" to d.id)))
+        DownloadActionKind.PasteAnother -> navigation.open("/add-download")
+        DownloadActionKind.FreeSpace, DownloadActionKind.PickFolder, DownloadActionKind.OpenNetworkSettings -> Unit
     }
 }
 
@@ -865,7 +899,9 @@ private fun DownloadCard(
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
     val action = downloadAction(download, blockCtx)
-    val etaLabel = remember(download.id, download.etaSeconds) { formatEtaLabel(download.etaSeconds, null) }
+    // The label shown last, so a small change keeps it (utils/rates.ts hysteresis, the RN card's etaRef).
+    val etaHold = remember(download.id) { EtaHold() }
+    val etaLabel = formatEtaLabel(download.etaSeconds, etaHold.label).also { etaHold.label = if (it == "—") null else it }
     val status = downloadStatus(download, etaLabel, blockCtx)
     val label = downloadCardLabel(download, status, selectionMode, selected)
     val heights = cardMinHeights(DEFAULT_NAME_LINES)
@@ -960,7 +996,9 @@ private fun TorrentCard(
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
-    val summary = torrentSummary(torrent, blockCtx)
+    val etaHold = remember(torrent.id) { EtaHold() }
+    val etaLabel = formatEtaLabel(torrent.etaSeconds, etaHold.label).also { etaHold.label = if (it == "—") null else it }
+    val summary = torrentSummary(torrent, blockCtx, etaLabel = etaLabel)
     val heights = cardMinHeights(DEFAULT_NAME_LINES)
     val shape = RoundedCornerShape(MaglevRadius.lg)
     Box(
@@ -1496,6 +1534,9 @@ private fun clipboardHint(clip: String?): String? {
         if (t.length > 40) "${t.take(40)}…" else t
     }
 }
+
+/** The last ETA label drawn for one row: a plain holder, like the RN card's ref (never state). */
+private class EtaHold(var label: String? = null)
 
 // ---------------------------------------------------------------------------------------------
 // Small platform reads the screen owns
