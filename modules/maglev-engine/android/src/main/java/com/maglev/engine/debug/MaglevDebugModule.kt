@@ -89,4 +89,11 @@ class MaglevDebugModule(reactContext: ReactApplicationContext) : ReactContextBas
         context?.let { if (PrDebugHooks.enabled(it)) DebugActions.finishFromApp(it, id, ok, error, resultJson) }
         return true
     }
+
+    // NativeEventEmitter requires both of these; the debug events go out through emitJsEvent.
+    @ReactMethod
+    fun addListener(eventName: String) = Unit
+
+    @ReactMethod
+    fun removeListeners(count: Int) = Unit
 }

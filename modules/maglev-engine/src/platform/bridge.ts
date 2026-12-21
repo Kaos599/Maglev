@@ -1,4 +1,4 @@
-import { NativeModules, Platform } from 'react-native';
+import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
 /**
  * The MaglevEngine Kotlin module, or null where there is none (web, Node tests, an older APK).
@@ -42,4 +42,21 @@ export function callNativeSync<T>(method: string, ...args: unknown[]): T | null 
 /** Whether the Kotlin module is present. Registration code uses it to skip a dead backend. */
 export function hasNativeModule(): boolean {
   return nativeModule != null;
+}
+
+/** The module's events. React Native keeps addListener on an emitter, not on the module object. */
+let nativeEvents: NativeEventEmitter | null = null;
+
+/**
+ * Subscribes to one of the module's events, or returns null where there is no module.
+ * The Kotlin addListener/removeListeners are no-ops; the emitter is what registers the callback.
+ */
+export function addNativeListener(name: string, listener: (payload: any) => void): { remove(): void } | null {
+  if (!nativeModule) return null;
+  try {
+    nativeEvents = nativeEvents ?? new NativeEventEmitter(nativeModule);
+    return nativeEvents.addListener(name, listener);
+  } catch {
+    return null;
+  }
 }

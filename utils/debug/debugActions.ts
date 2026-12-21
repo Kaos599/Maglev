@@ -7,7 +7,7 @@
  * Never here: signing in, cookies, tokens, history. Answers carry counts and states, not addresses or names, and the
  * native side cleans them again the way the state dump is cleaned.
  */
-import { Keyboard, Linking, NativeModules } from 'react-native';
+import { Keyboard, Linking, NativeEventEmitter, NativeModules } from 'react-native';
 import type { useRouter } from '../../modules/maglev-engine/src/platform/navigation.tsx';
 import { DEFAULT_SETTINGS, migrateSettings, settingsStore } from 'maglev-engine';
 import type { EngineActions } from '../../context/EngineContext';
@@ -499,7 +499,6 @@ export async function runDebugAction(action: string, args: Args, deps: () => Deb
 }
 
 interface Native {
-  addListener?: (name: string, cb: (e: { id?: string; action?: string; args?: string }) => void) => { remove(): void };
   setUiTrace?: (json: string) => void;
   setAppSettings?: (json: string) => void;
   debugActionsReady?: (ready: boolean) => void;
@@ -518,8 +517,17 @@ export function startDebugActions(deps: () => DebugDeps): () => void {
   } catch {
     native = null;
   }
+  // React Native keeps addListener on an emitter, not on the module object.
+  let events: NativeEventEmitter | null = null;
+  if (native) {
+    try {
+      events = new NativeEventEmitter(native as any);
+    } catch {
+      events = null;
+    }
+  }
   let queue: Promise<void> = Promise.resolve();
-  const sub = native?.addListener?.('debugAction', (e) => {
+  const sub = events?.addListener('debugAction', (e: { id?: string; action?: string; args?: string }) => {
     const id = e.id ?? '';
     queue = queue.then(async () => {
       let args: Args = {};
@@ -538,7 +546,7 @@ export function startDebugActions(deps: () => DebugDeps): () => void {
     });
   });
   // A dump asks for the screen state as it is now. The settings go last: native waits for them.
-  const refreshSub = native?.addListener?.('debugUiRefresh', () => {
+  const refreshSub = events?.addListener('debugUiRefresh', () => {
     try {
       native?.setUiTrace?.(JSON.stringify(buildUiSnapshot(deps().where(), Date.now())));
     } catch {

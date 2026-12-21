@@ -46,6 +46,13 @@ class MaglevQuickShareModule(reactContext: ReactApplicationContext) : ReactConte
     @ReactMethod(isBlockingSynchronousMethod = true)
     fun openLinksState(): WritableMap? = OpenLinks.state(reactApplicationContext)?.let { toJsValue(it) as WritableMap }
 
+    // NativeEventEmitter requires both of these; the card's event goes out through emitJsEvent.
+    @ReactMethod
+    fun addListener(eventName: String) = Unit
+
+    @ReactMethod
+    fun removeListeners(count: Int) = Unit
+
     @ReactMethod(isBlockingSynchronousMethod = true)
     fun open(url: String): Boolean {
         val activity = reactApplicationContext.currentActivity

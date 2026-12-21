@@ -1,4 +1,4 @@
-import { NativeModules, Platform } from 'react-native';
+import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
 // Opens the quick share card (QuickShareActivity) for a link. Native side: share/MaglevQuickShareModule.kt.
 
@@ -8,6 +8,9 @@ try {
 } catch {
   Native = null;
 }
+
+/** The module's events. React Native keeps addListener on an emitter, not on the module object. */
+const NativeEvents = Native ? new NativeEventEmitter(Native) : null;
 
 /** True when the card opened. False (module missing, or the launch failed): the caller falls back to its own screen. */
 export function openQuickShare(url: string): boolean {
@@ -46,10 +49,11 @@ export function dropPendingShare(): void {
 /** Calls [cb] when the card leaves a link while the app runs. Returns the way to stop. */
 export function onShareWaiting(cb: () => void): () => void {
   try {
-    const sub = Native?.addListener?.('onShareWaiting', cb);
+    if (!NativeEvents) return () => {};
+    const sub = NativeEvents.addListener('onShareWaiting', () => cb());
     return () => {
       try {
-        sub?.remove?.();
+        sub.remove();
       } catch {
         // Already gone.
       }

@@ -82,7 +82,7 @@ check('receiver checks its action name and PrDebugHooks.enabled', /intent\.actio
 check('the app side answers only in a build with hooks', /PrDebugHooks\.enabled\(it\)\) DebugActions\.finishFromApp/.test(debugModuleKt) && /ready && \(context\?\.let \{ PrDebugHooks\.enabled\(it\) \}/.test(debugModuleKt));
 check('an app action with no app running says so in its answer file', /app_not_ready/.test(actionsKt) && /app_no_answer/.test(actionsKt) && /action-\$id\.json/.test(actionsKt));
 check('answers are cleaned like the dump', /DebugLogRedactor\.redact\(o\.toString\(2\), secrets\)/.test(actionsKt));
-check('debug module declares each function as its own ReactMethod', (debugModuleKt.match(/@ReactMethod/g) || []).length === 7);
+check('debug module declares each function as its own ReactMethod', (debugModuleKt.match(/@ReactMethod/g) || []).length === 9 && /fun addListener\(eventName: String\) = Unit/.test(debugModuleKt) && /fun removeListeners\(count: Int\) = Unit/.test(debugModuleKt));
 check('plugin adds both receivers behind the DUMP permission and removes both at level 0', /DEBUG_RECEIVERS/.test(read('plugins/withPrBuild.js')) && /android\.permission\.DUMP/.test(read('plugins/withPrBuild.js')));
 const ciText = read('.github/workflows/ci.yml');
 check('CI fails a release APK that has the action receiver or its action name', /HAS_ACTIONS" = "\$WANT_RECEIVER"/.test(ciText) && /HAS_ACTION_NAME" = "\$WANT_RECEIVER"/.test(ciText));
