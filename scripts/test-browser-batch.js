@@ -88,7 +88,7 @@ async function main() {
   check('one failed says file, not files', s(0, 0, 1) === "Couldn't add 1 file.");
 
   console.log('batch naming');
-  const clean = (raw) => raw.split(/[/\\]/).pop().replace(/[:*?"<>|]/g, '_').trim() || 'download';
+  const { sanitizeFileName: clean } = await import('../modules/maglev-engine/src/downloadLink.ts');
   const genericVideo = item('vid1', {
     name: 'videoplayback.mp4',
     kind: 'video',
@@ -122,6 +122,50 @@ async function main() {
     b.resolveBatchName(item('a'), { a: '  dir/my:file.pdf  ' }, 'default.pdf', clean) === 'my_file.pdf',
   );
   check(
+    'resolveBatchName preserves default extension when user omits extension',
+    b.resolveBatchName(genericVideo, { vid1: 'my clip' }, 'Cool Video.mp4', clean) === 'my clip.mp4',
+  );
+  check(
+    'resolveBatchName preserves item extension when default has none',
+    b.resolveBatchName(item('a'), { a: 'report' }, 'doc', clean) === 'report.pdf',
+  );
+  check(
+    'resolveBatchName preserves compound extension like .tar.gz',
+    b.resolveBatchName(item('arc', { name: 'data.tar.gz', ext: 'gz' }), { arc: 'backup' }, 'data.tar.gz', clean) === 'backup.tar.gz',
+  );
+  check(
+    'resolveBatchName keeps explicit extension typed by user',
+    b.resolveBatchName(genericVideo, { vid1: 'my clip.webm' }, 'Cool Video.mp4', clean) === 'my clip.webm',
+  );
+  check(
+    'resolveBatchName strips path traversal and preserves basename',
+    b.resolveBatchName(genericVideo, { vid1: '../../evil.mp4' }, 'Cool Video.mp4', clean) === 'evil.mp4',
+  );
+  check(
+    'resolveBatchName strips path traversal and appends extension when omitted',
+    b.resolveBatchName(genericVideo, { vid1: '..\\..\\evil' }, 'Cool Video.mp4', clean) === 'evil.mp4',
+  );
+  check(
+    'resolveBatchName replaces reserved characters and preserves extension',
+    b.resolveBatchName(genericVideo, { vid1: 'my:bad*file?"<>|' }, 'Cool Video.mp4', clean) === 'my_bad_file_____.mp4',
+  );
+  check(
+    'resolveBatchName falls back to default on dot-only, traversal-only, punctuation-only, or invisible input',
+    ['...', '..', '. . .', '../../', 'foo/', '///', ':::*?"<>|', '***', '\u200b\u202e'].every(
+      (bad) => b.resolveBatchName(item('a'), { a: bad }, 'page-title.pdf', clean) === 'page-title.pdf',
+    ),
+  );
+  check(
+    'resolveBatchName returns undefined when invalid custom name collapses and default matches item name',
+    ['...', '../../', '***', '   '].every(
+      (bad) => b.resolveBatchName(item('a'), { a: bad }, 'a.pdf', clean) === undefined,
+    ),
+  );
+  check(
+    'resolveBatchName keeps literal "download" when typed intentionally',
+    b.resolveBatchName(item('a'), { a: 'download' }, 'a.pdf', clean) === 'download.pdf',
+  );
+  check(
     'resolveBatchName falls back to default when custom name is blank or whitespace',
     b.resolveBatchName(item('a'), { a: '   ' }, 'page-title.pdf', clean) === 'page-title.pdf',
   );
@@ -153,7 +197,8 @@ async function main() {
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(scr) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
-  check('the batch sheet passes custom names to onStart', /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
+  check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
+  check('the batch sheet reuses resolveBatchName and passes custom names to onStart', /resolveBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
   check('runBatchFor resolves names with resolveBatchName and preserves customNames on Retry', /resolveBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames\)/.test(scr));
 }

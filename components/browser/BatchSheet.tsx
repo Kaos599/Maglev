@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { sanitizeFileName, type FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineState } from '../../context/EngineContext';
@@ -14,7 +14,7 @@ import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { batchTotals, defaultBatchName } from './foundBatch';
+import { batchTotals, defaultBatchName, resolveBatchName } from './foundBatch';
 import { isInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
 
@@ -66,8 +66,11 @@ export function BatchSheet({
     startedRef.current = true;
     const finalNames: Record<string, string> = {};
     for (const item of list) {
-      const trimmed = customNames[item.id]?.trim();
-      if (trimmed) finalNames[item.id] = sanitizeFileName(trimmed);
+      const raw = customNames[item.id]?.trim();
+      if (!raw) continue;
+      const defaultName = defaults[item.id] ?? item.name;
+      const resolved = resolveBatchName(item, customNames, defaultName, sanitizeFileName);
+      if (resolved && resolved !== defaultName) finalNames[item.id] = resolved;
     }
     try {
       onStart(list, queued, finalNames);
@@ -89,11 +92,16 @@ export function BatchSheet({
       <View style={styles.body}>
         <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
         {list.length > 0 ? (
-          <View style={styles.list}>
+          <ScrollView
+            style={[styles.list, list.length > 4 && styles.listBounded]}
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={list.length > 4}
+          >
             {list.map((item, idx) => {
               const defaultName = defaults[item.id] ?? item.name;
               const rawCustom = customNames[item.id];
-              const shownName = rawCustom?.trim() || defaultName;
+              const shownName = resolveBatchName(item, customNames, defaultName, sanitizeFileName) ?? defaultName;
               const size = knownSizeOf(item);
               const editing = editingId === item.id;
               return (
@@ -143,7 +151,7 @@ export function BatchSheet({
                 </View>
               );
             })}
-          </View>
+          </ScrollView>
         ) : null}
         {settings.storage.sortByType.enabled ? <NoteRow text={sortByTypeCopy.preview.batchSaveTo(rootLeaf)} /> : null}
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
@@ -168,6 +176,7 @@ const makeStyles = (c: ThemeColors) =>
     body: { gap: spacing.sm },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     list: { marginTop: spacing.xs },
+    listBounded: { maxHeight: 260 },
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs, minHeight: touch.min },
     rowBorder: { borderTopWidth: 1, borderTopColor: c.border },
     rowText: { flex: 1, minWidth: 0, gap: 2 },

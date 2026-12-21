@@ -130,9 +130,30 @@ export function defaultBatchName(
   return name && name !== item.name ? sanitize(name) : item.name;
 }
 
+const RESERVED_OR_INVISIBLE = /[\u0000-\u001f\u007f:*?"<>|\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const COMPOUND_EXT = /^(.+?)(\.tar\.(?:gz|bz2|xz|zst|lz|lz4)|\.part\d+\.rar|\.user\.js)$/i;
+
+/** Extracts the file extension (including dot), matching defaultName.ts and respecting compound extensions. */
+function fileExtension(name: string): string {
+  const trimmed = name.trim();
+  const compound = COMPOUND_EXT.exec(trimmed);
+  if (compound) return compound[2];
+  const i = trimmed.lastIndexOf('.');
+  if (i <= 0 || trimmed.length - i > 9 || /\s/.test(trimmed.slice(i))) return '';
+  return trimmed.slice(i);
+}
+
+/** True when a custom name still has real characters after stripping path prefixes, reserved/invisible chars, and edge dots/spaces. */
+function hasRealFileName(raw: string): boolean {
+  const last = raw.split(/[/\\]/).pop() ?? '';
+  const stripped = last.replace(RESERVED_OR_INVISIBLE, '').replace(/^[ .]+|[ .]+$/g, '');
+  return /[\p{L}\p{N}]/u.test(stripped);
+}
+
 /**
- * Resolves the filename to pass to `startFound` for a batch item. A non-empty user-entered name overrides the
- * default (sanitized). Otherwise, returns `defaultName` only when it differs from `item.name`.
+ * Resolves the filename to pass to `startFound` for a batch item. A valid user-entered name overrides the
+ * default (sanitized), preserving the original extension when the user omits one. Empty, dot-only, traversal-only,
+ * or punctuation-only inputs fall back to `defaultName` (returning `undefined` when it matches `item.name`).
  */
 export function resolveBatchName(
   item: Pick<FoundItem, 'id' | 'name'>,
@@ -140,7 +161,14 @@ export function resolveBatchName(
   defaultName: string,
   sanitize: (raw: string) => string,
 ): string | undefined {
-  const custom = customNames?.[item.id]?.trim();
-  if (custom) return sanitize(custom);
+  const raw = customNames?.[item.id]?.trim();
+  if (raw && hasRealFileName(raw)) {
+    const cleaned = sanitize(raw).replace(/^[ .]+|[ .]+$/g, '');
+    if (cleaned && cleaned !== '.' && cleaned !== '..') {
+      const fallbackExt = fileExtension(defaultName) || fileExtension(item.name);
+      if (fallbackExt && !fileExtension(cleaned)) return `${cleaned}${fallbackExt}`;
+      return cleaned;
+    }
+  }
   return defaultName && defaultName !== item.name ? defaultName : undefined;
 }
