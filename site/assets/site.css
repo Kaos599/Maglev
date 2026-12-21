@@ -41,13 +41,13 @@ p { margin: 0; text-wrap: pretty; }
 a { color: var(--lime); text-underline-offset: 3px; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 6px; }
-code { font: 0.9em/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--text); background: var(--raised); border: 1px solid var(--hairline); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
+code { font: 0.9em/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--text); background: var(--raised); border: 1px solid var(--hairline); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; direction: ltr; unicode-bidi: isolate; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .wrap { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 var(--gutter); }
 .wrap.narrow { max-width: 800px; }
 
-.skip { position: absolute; left: 8px; top: 8px; transform: translateY(calc(-100% - 16px)); z-index: 10; background: var(--lime); color: var(--void); padding: 10px 14px; border-radius: 10px; font-weight: 700; }
+.skip { position: absolute; inset-inline-start: 8px; top: 8px; transform: translateY(calc(-100% - 16px)); z-index: 10; background: var(--lime); color: var(--void); padding: 10px 14px; border-radius: 10px; font-weight: 700; }
 .skip:focus { transform: none; }
 
 .px { width: 24px; height: 24px; flex: none; shape-rendering: crispEdges; }
@@ -105,7 +105,7 @@ code { font: 0.9em/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; colo
 .maker-link.strip { display: block; font-size: 0.875rem; border-bottom: 1px solid var(--hairline); }
 .strip-in { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
 .strip-url { font-weight: 400; color: var(--copy); }
-.strip-url::before { content: '·'; margin-right: 8px; color: var(--muted); }
+.strip-url::before { content: '·'; margin-inline-end: 8px; color: var(--muted); }
 /* The band spans the viewport, so an outward ring would fall off the top of the page or under the sticky header. */
 .maker-link.strip:focus-visible { outline-offset: -3px; border-radius: 0; }
 .maker-link.strip:active .strip-in { transform: translateY(1px); }
@@ -243,8 +243,7 @@ section { padding: 56px 0; }
 .cmp thead th a { color: var(--text); }
 .cmp thead .kind { display: block; color: var(--muted); font-weight: 400; font-size: 0.75rem; }
 .cmp tbody th { color: var(--text); font-weight: 700; }
-.cmp th[scope="row"], .cmp thead th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--void); min-width: 132px; max-width: 200px; box-shadow: 1px 0 0 var(--hairline); }
-[dir="rtl"] .cmp th[scope="row"], [dir="rtl"] .cmp thead th:first-child { box-shadow: -1px 0 0 var(--hairline); }
+.cmp th[scope="row"], .cmp thead th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--void); min-width: 132px; max-width: 200px; border-inline-end: 1px solid var(--hairline); }
 .cmp thead th:first-child { background: var(--card); }
 .cmp .help { display: none; margin-top: 2px; color: var(--muted); font-weight: 400; font-size: 0.75rem; }
 .cmp .grp th { background: var(--card); color: var(--muted); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; padding-top: 14px; }
@@ -347,8 +346,8 @@ section { padding: 56px 0; }
 .dlg { padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: hidden; color: var(--copy); background: var(--card); border: 1px solid var(--hairline-strong); border-radius: var(--radius); }
 .dlg::backdrop { background: rgb(5 7 10 / 0.8); }
 .dlg-in { position: relative; max-height: calc(100dvh - 50px); overflow-y: auto; overscroll-behavior: contain; padding: 20px; }
-.dlg-close { position: absolute; top: 12px; right: 12px; }
-.dlg h2 { padding-right: 84px; margin-top: 4px; font-size: clamp(1.5rem, 1.2rem + 1.4vw, 1.75rem); line-height: 1.2; }
+.dlg-close { position: absolute; top: 12px; inset-inline-end: 12px; }
+.dlg h2 { padding-inline-end: 84px; margin-top: 4px; font-size: clamp(1.5rem, 1.2rem + 1.4vw, 1.75rem); line-height: 1.2; }
 .dlg p { margin-top: 8px; }
 .dlg-sum { color: var(--text); font-weight: 700; }
 .dlg-date { font-size: 0.8125rem; color: var(--muted); margin-top: 2px !important; }

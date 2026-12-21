@@ -285,7 +285,8 @@ ${alternates ? `${alternates}\n` : ''}<meta name="theme-color" content="#05070A"
 <link rel="preload" href="${base}assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="${base}assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="${base}assets/fonts/silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="${base}assets/site.css">`;
+<link rel="stylesheet" href="${base}assets/site.css">
+<link rel="alternate" type="text/plain" title="llms.txt" href="${base}llms.txt">`;
 
 const ogTags = ({ title, desc, url, ogLocale = 'en_US' }) => `<meta property="og:type" content="website">
 <meta property="og:site_name" content="Maglev">
@@ -346,11 +347,11 @@ const header = (base, home, { compare = true, current = '', lang = 'en', strings
 </header>`;
 };
 
-const footer = (home, { compare = true, strings = EN } = {}) => `<footer class="foot" dir="ltr">
+const footer = (home, { compare = true, strings = EN } = {}) => `<footer class="foot">
   <div class="wrap foot-in">
     <p class="made">${esc(t(strings, 'chrome.footer.madeBy'))} <a href="${MAKER.url}" rel="author">${MAKER.name}</a></p>
     <ul class="foot-links">
-      <li><a href="${BAKED_APK}" data-dl="link" rel="noopener">${esc(t(strings, 'chrome.footer.download'))}</a></li>
+      <li><a href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${esc(t(strings, 'home.download.title', { VERSION }))} APK">${esc(t(strings, 'chrome.footer.download'))}</a></li>
       <li><a href="${BASE_PATH}/docs">${esc(t(strings, 'chrome.footer.docs'))}</a></li>
       <li><a href="${REPO}" rel="noopener">${esc(t(strings, 'chrome.footer.source'))}</a></li>${compare ? `\n      <li><a href="${COMPARE}">${esc(t(strings, 'chrome.footer.compare'))}</a></li>` : ''}
       <li><a href="${home}#faq">${esc(t(strings, 'chrome.footer.faq'))}</a></li>
@@ -361,8 +362,8 @@ const footer = (home, { compare = true, strings = EN } = {}) => `<footer class="
       <li><a href="${BRAND}">${esc(t(strings, 'chrome.footer.brand'))}</a></li>
       <li><a href="${LICENSE_URL}" rel="noopener">${esc(t(strings, 'chrome.footer.license'))}</a></li>
     </ul>
-    <p class="fine">${esc(t(strings, 'chrome.footer.languages'))}: <a href="${HOME}" hreflang="en" lang="en">English</a>${I18N.languages.map((l) => ` · <a href="${BASE_PATH}/${l.code}" hreflang="${l.hreflang}" lang="${l.hreflang}">${esc(l.label)}</a>`).join('')}</p>
-    <p class="fine">${esc(t(strings, 'chrome.footer.fine', { VERSION, DATE: UPDATED_HUMAN })).replace('Pixelarticons', `<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>`)}</p>
+    <p class="fine" dir="ltr">${esc(t(strings, 'chrome.footer.languages'))}: <a href="${HOME}" hreflang="en" lang="en">English</a>${I18N.languages.map((l) => ` · <a href="${BASE_PATH}/${l.code}" hreflang="${l.hreflang}" lang="${l.hreflang}">${esc(l.label)}</a>`).join('')}</p>
+    <p class="fine" dir="ltr">${esc(t(EN, 'chrome.footer.fine', { VERSION, DATE: UPDATED_HUMAN })).replace('Pixelarticons', `<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>`)}</p>
   </div>
 </footer>`;
 
@@ -1295,6 +1296,7 @@ ${footer(HOME, { compare: !!cmp })}
 // GitHub Pages serves 404.html at whatever path was asked for, so relative paths would break:
 // its assets and links are root-absolute under BASE_PATH like every other page.
 const notFound = (cmp) => `${head({ title: 'Page not found | Maglev for Android', desc: 'This Maglev page does not exist or has moved. Return to the Maglev home page to download the Android app or browse the user documentation.', base: A, noindex: true })}
+${ogTags({ title: 'Page not found | Maglev for Android', desc: 'This Maglev page does not exist or has moved. Return to the Maglev home page to download the Android app or browse the user documentation.', url: `${BASE_PATH}/404` })}
 <script src="${A}assets/site.js" defer></script>
 </head>
 <body class="nf-body">
@@ -1370,7 +1372,7 @@ ${ldBlock(howTo)}
 ${ldBlock(faqLd(faq))}
 </head>
 <body>
-${header(A, home, { compare: !!cmp, lang: meta.code, strings: ui })}
+${header(A, home, { compare: !!cmp, lang: meta.code, strings: ui, langHref: (l) => (pageLocale(l.code) ? `${BASE_PATH}/${l.code}/${g.slug}` : `${BASE_PATH}/${l.code}`) })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
 <main id="main">
@@ -1551,7 +1553,20 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
 </urlset>
 `;
 
-const llms = (cmp) => `# Maglev
+/** A short index for assistants. The full text is in llms-full.txt. */
+const llmsIndex = (cmp) => `# Maglev
+
+> Maglev is a free, open source Android app for downloading almost any link: videos from YouTube, Instagram, X, Reddit, TikTok and 1,000+ yt-dlp sites, direct files, magnet links and torrents. No ads, no tracking, no account. Android 7.0 or later. Version ${VERSION}.
+
+Made by ${MAKER.name} (${MAKER.url}, GitHub: ${MAKER.github}). License: GPL-3.0.
+
+- [Full text for assistants](${abs('llms-full.txt')}): every feature, the comparison table and all FAQ answers.
+- [Website](${SITE_URL}) · [User docs](${SITE_URL}/docs)${cmp ? ` · [Comparison](${abs('compare')})` : ''} · [Support Maglev](${abs('sponsor')})
+- [Download the latest APK](${RELEASES}) · [Source code](${REPO}) · [Get updates with Obtainium](${OBTAINIUM})
+- Languages: the home page and the four guides (${G.guides.map((g) => g.slug).join(', ')}) are translated under each language path: ${I18N.languages.map((l) => `${l.label} (${abs(l.code)})`).join(', ')}.
+`;
+
+const llmsFull = (cmp) => `# Maglev
 
 > Maglev is a free, open source Android app that downloads almost any link. Paste, share or select a link from YouTube, X (Twitter), Instagram, Reddit, Vimeo or TikTok, a web file, a magnet link or a .torrent file, and Maglev downloads it with a quality picker (including Audio only) for videos, multi-part HTTP acceleration, pause, resume and auto-retry. It also has a Browser tab with an ad blocker built on Brave's blocking engine and uBlock Origin's filter lists that saves HLS and DASH streams, search across 40+ torrent sources, optional debrid services (TorBox, AllDebrid, Real-Debrid and Offcloud, each needing its own paid plan; Maglev itself is free), RSS feeds, watches, subtitles from 22 sources including OpenSubtitles, and an optional assistant. No ads, no tracking, no account. Android 7 and later. Version ${VERSION}.
 
@@ -1620,7 +1635,8 @@ const files = {
   '404.html': notFound(cmp),
   'sitemap.xml': sitemap(cmp),
   'brand.json': brandJson(),
-  'llms.txt': llms(cmp),
+  'llms.txt': llmsIndex(cmp),
+  'llms-full.txt': llmsFull(cmp),
 };
 if (cmp) files['compare/index.html'] = comparePage(cmp);
 if (cmp) for (const alt of cmp.alternatives || []) files[`${alt.slug}/index.html`] = alternativePage(cmp, alt);

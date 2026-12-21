@@ -123,7 +123,7 @@
     "guide.torrent-downloader-android.extra.body.0": "Pour les torrents vidéo, vous pouvez lire un fichier en flux avant la fin du téléchargement avec un lecteur installé sur votre téléphone, comme VLC.",
     "guide.torrent-downloader-android.extra.body.1": "Si vous payez déjà TorBox, AllDebrid, Real-Debrid ou Offcloud, vous pouvez connecter votre compte dans les Réglages pour que les torrents se téléchargent via un lien direct, sans partage entre pairs.",
     "guide.torrent-downloader-android.limits.0": "Ne téléchargez que les fichiers que vous avez le droit de partager ou d’enregistrer.",
-    "guide.torrent-downloader-android.limits.1": "Les magnets uniquement BitTorrent v2 et la création de nouveaux fichiers .torrent ne sont pas encore pris en charge.",
+    "guide.torrent-downloader-android.limits.1": "Les liens magnet exclusivement BitTorrent v2 et la création de nouveaux fichiers .torrent ne sont pas encore pris en charge.",
     "guide.torrent-downloader-android.limits.2": "Lire un torrent en flux pendant son téléchargement nécessite un lecteur externe installé sur Android, comme VLC.",
     "guide.torrent-downloader-android.limits.3": "Maglev n’est pas sur Google Play. Installez-le uniquement depuis GitHub Releases, Obtainium ou une autre source officielle listée sur la page d’accueil.",
     "guide.torrent-downloader-android.faq.0.q": "Maglev est-il un téléchargeur de torrents gratuit et sans publicité\u00a0?",

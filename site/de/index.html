@@ -32,6 +32,7 @@
 <link rel="preload" href="/maglev/assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/maglev/assets/fonts/silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/maglev/assets/site.css">
+<link rel="alternate" type="text/plain" title="llms.txt" href="/maglev/llms.txt">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Maglev">
 <meta property="og:title" content="Maglev APK: Video-, Link- und Torrent-Downloader für Android">
@@ -227,7 +228,7 @@
       "name": "Wie speichere ich einen HLS- oder m3u8-Stream auf Android?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Spiele das Video im Browser von Maglev ab und tippe dann den Stream in der Dateien-Leiste an. Wähle Qualität und Tonsprache und tippe auf Start. Maglev lädt die Teile herunter und speichert eine Videodatei, ein MP4, wann immer das Video es erlaubt. Es speichert On-Demand-HLS- und DASH-Streams, auch HLS mit standardmäßiger AES-128-Verschlüsselung."
+        "text": "Spiele das Video im Browser von Maglev ab und tippe dann den Stream in der Dateien-Leiste an. Wähle Qualität und Tonsprache und tippe auf Start. Maglev lädt die Teile herunter und speichert eine Videodatei, ein MP4, wann immer das Video es erlaubt. Es speichert On-Demand-HLS- und DASH-Streams, auch HLS mit der üblichen AES-128-Verschlüsselung."
       }
     },
     {
@@ -363,7 +364,7 @@
       "name": "Wo finde ich Torrents zum Herunterladen?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Im Tab Suche von Maglev. Eine Suche fragt über 40 eingebaute öffentliche Torrent-Verzeichnisse, fasst Duplikate in einer Zeile zusammen und sortiert nach Beste Übereinstimmung. Quellen, die für gefälschte Uploads bekannt sind, tragen eine Warnung, und du kannst nach Kategorie, per Schieberegler oder nach genauem Größenbereich filtern oder deinen eigenen Jackett- oder Prowlarr-Indexer hinzufügen."
+        "text": "Im Tab Suche von Maglev. Eine Suche durchsucht über 40 eingebaute öffentliche Torrent-Verzeichnisse, fasst Duplikate in einer Zeile zusammen und sortiert nach Beste Übereinstimmung. Quellen, die für gefälschte Uploads bekannt sind, tragen eine Warnung, und du kannst nach Kategorie, per Schieberegler oder nach genauem Größenbereich filtern oder deinen eigenen Jackett- oder Prowlarr-Indexer hinzufügen."
       }
     },
     {
@@ -459,7 +460,7 @@
       "name": "Prüft Maglev auf Updates, und was wird dabei gesendet?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Einmal täglich und wenn du auf Jetzt prüfen tippst, fragt Maglev api.github.com (oder github.com, wenn die API gedrosselt ist) nach den neuesten signierten Release-Infos. GitHub sieht deine IP-Adresse und die App-Version. Schaltest du Automatisch prüfen unter Einstellungen → Updates aus, entfällt die tägliche Anfrage. Die Update-Datei lädt von den Release-Dateiservern von GitHub."
+        "text": "Einmal täglich und wenn du auf Jetzt prüfen tippst, fragt Maglev api.github.com (oder github.com, wenn die API gedrosselt ist) nach den neuesten signierten Release-Infos. GitHub sieht deine IP-Adresse und die App-Version. Schaltest du Automatisch prüfen unter Einstellungen → Updates aus, entfällt die tägliche Anfrage. Die Update-Datei wird von den Release-Dateiservern von GitHub heruntergeladen."
       }
     },
     {
@@ -475,7 +476,7 @@
       "name": "Ist Maglev Open Source?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Ja. Maglev ist freie Software unter der GNU General Public License v3.0: Du darfst sie nutzen, untersuchen, verändern und weitergeben. Der Quellcode ist auf GitHub. Die Torrent-Engine ist eine veränderte Kopie von librqbit von Igor Katson unter der Apache License 2.0. Ihre Untertitelquellen stammen aus dem Bazarr+-Anbieterkatalog (MIT)."
+        "text": "Ja. Maglev ist freie Software unter der GNU General Public License v3.0: Du darfst sie nutzen, untersuchen, verändern und weitergeben. Der Quellcode ist auf GitHub. Die Torrent-Engine ist eine veränderte Kopie von librqbit von Igor Katson unter der Apache License 2.0. Die Untertitelquellen von Maglev stammen aus dem Bazarr+-Anbieterkatalog (MIT)."
       }
     },
     {
@@ -528,7 +529,7 @@
 <header class="top">
   <div class="wrap top-in">
     <a class="brand" href="/maglev/de"><img src="/maglev/assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
-    <nav class="links" aria-label="Haupt">
+    <nav class="links" aria-label="Hauptnavigation">
       <a href="/maglev/de#features">Funktionen</a>
       <a href="/maglev/docs">Doku</a>
       <a href="/maglev/compare">Vergleich</a>
@@ -614,7 +615,7 @@
           <li>Eine MP3- oder Opus-Datei erhält Titel, Uploader und Cover, und die Untertitel der Seite können neben dem Video gespeichert werden</li>
           <li>Ein Link von jeder Seite, die yt-dlp lesen kann, wird versucht, nicht nur von den großen</li>
           <li>Wähle die Tonsprache, wenn ein Video Synchronfassungen hat, in der Originalsprache oder der Sprache deines Handys</li>
-          <li>Ein langsamer oder hängender Download kann auf einen anderen Link wechseln: Link ändern behält die Datei und macht dort weiter, wo sie aufgehört hat</li>
+          <li>Ein langsamer oder hängender Download kann auf einen anderen Link wechseln: Link ändern behält die Datei und macht dort weiter, wo der Download aufgehört hat</li>
           <li>Fügt getrennte Video- und Tondateien automatisch auf deinem Handy zusammen</li>
           <li>Halte ein Video im Browser von Maglev gedrückt und tippe auf Dieses Video herunterladen</li>
           <li>Aktualisiert yt-dlp einmal täglich selbst über Wi-Fi, mit Prüfsummenkontrolle und automatischem Rollback, falls ein neuer Build fehlschlägt</li>
@@ -733,9 +734,9 @@
     <article class="ft" id="streams">
       <div class="ft-text">
         <h3>Streaming-Video, gespeichert als eine Datei</h3>
-        <p>Viele Seiten geben Videos als kleine Teile wieder, die in einer <a href="https://www.rfc-editor.org/rfc/rfc8216" rel="noopener">HLS</a>- (.m3u8) oder DASH- (.mpd) Playlist aufgeführt sind. Maglev liest die Playlist, lässt dich Qualität und Tonsprache wählen, lädt die Teile herunter und speichert eine Videodatei, ein MP4, wann immer das Video es erlaubt.</p>
+        <p>Viele Seiten geben Videos als kleine Teile wieder, die in einer <a href="https://www.rfc-editor.org/rfc/rfc8216" rel="noopener">HLS</a>-Playlist (.m3u8) oder einer DASH-Playlist (.mpd) aufgeführt sind. Maglev liest die Playlist, lässt dich Qualität und Tonsprache wählen, lädt die Teile herunter und speichert eine Videodatei, ein MP4, wann immer das Video es erlaubt.</p>
         <ul class="specs">
-          <li>Speichert On-Demand-HLS- und DASH-Streams, auch HLS mit standardmäßiger AES-128-Verschlüsselung</li>
+          <li>Speichert On-Demand-HLS- und DASH-Streams, auch HLS mit der üblichen AES-128-Verschlüsselung</li>
           <li>Erfasst Videos in eingebetteten Fremd-Playern mit Referrer, Cookies und User-Agent des Players</li>
           <li>Packt Stream-Segmente aus, die mit Bild-Headern getarnt sind, damit sie normal abspielen</li>
           <li>Getrennte Video- und Tonspuren werden ohne Neukodierung zusammengeführt; DRM-geschützte und Live-Streams werden mit klarer Begründung abgelehnt</li>
@@ -746,7 +747,7 @@
         <picture>
           <source type="image/avif" srcset="/maglev/assets/screens/stream-sheet-540.avif 540w, /maglev/assets/screens/stream-sheet-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
           <source type="image/webp" srcset="/maglev/assets/screens/stream-sheet-540.webp 540w, /maglev/assets/screens/stream-sheet-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
-          <img src="/maglev/assets/screens/stream-sheet-540.webp" srcset="/maglev/assets/screens/stream-sheet-540.webp 540w, /maglev/assets/screens/stream-sheet-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Das Blatt Video-Stream: Qualitätsoptionen 1080p (etwa 580.8 MB), 720p und 480p, Audio auf Englisch oder Español, ein Dateiname und die Buttons Link kopieren und Start." loading="lazy" decoding="async">
+          <img src="/maglev/assets/screens/stream-sheet-540.webp" srcset="/maglev/assets/screens/stream-sheet-540.webp 540w, /maglev/assets/screens/stream-sheet-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Der Video-Stream-Dialog: Qualitätsoptionen 1080p (etwa 580,8 MB), 720p und 480p, Audio auf Englisch oder Español, ein Dateiname und die Buttons Link kopieren und Start." loading="lazy" decoding="async">
         </picture>
       </figure>
     </article>
@@ -758,7 +759,7 @@
           <li>Zwei große Quellen (Gestdown und Subf2m) sind standardmäßig an; 19 regionale Quellen sind Schalter in den Einstellungen</li>
           <li>OpenSubtitles.com braucht deinen eigenen kostenlosen API-Schlüssel (Einstellungen → Untertitel → OpenSubtitles hinzufügen); mit einem kostenlosen Konto steigt das Limit von 5 auf 20 Downloads pro Tag</li>
           <li>Ergebnisse erscheinen live, während die Quellen antworten, gruppiert als Passt zu dieser Datei, Passt wahrscheinlich und Möglicherweise nicht synchron, mit Jetzt auswählen, während noch gesucht wird</li>
-          <li>Bearbeite den Suchnamen direkt im Blatt (das Jahr bleibt erhalten) und führe passende Releases aus mehreren Quellen mit automatischem Rückfall zusammen</li>
+          <li>Bearbeite den Suchnamen direkt im Untertitel-Bereich (das Jahr bleibt erhalten) und führe passende Releases aus mehreren Quellen mit automatischem Fallback zusammen</li>
           <li>Bei Torrents mit mehreren Episoden zeigt Alle ansehen jede Episode, und Beste Übereinstimmung verwenden speichert klare Treffer mit einem Tippen</li>
           <li>Drei Quellen gleichen per Datei-Fingerabdruck ab (Subtis für Spanisch, Napisy24 für Polnisch und OpenSubtitles); der Rest gleicht per Name ab</li>
           <li>Gespeichert als &lt;Videoname&gt;.&lt;Sprache&gt;.srt (oder .ass oder .vtt), mit Ersetzen oder Beide behalten, wenn bereits eine Datei existiert</li>
@@ -768,14 +769,14 @@
         <picture>
           <source type="image/avif" srcset="/maglev/assets/screens/subtitles-540.avif 540w, /maglev/assets/screens/subtitles-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
           <source type="image/webp" srcset="/maglev/assets/screens/subtitles-540.webp 540w, /maglev/assets/screens/subtitles-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
-          <img src="/maglev/assets/screens/subtitles-540.webp" srcset="/maglev/assets/screens/subtitles-540.webp 540w, /maglev/assets/screens/subtitles-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Das Blatt Untertitel für Sintel.2010.1080p.mkv: Spanisch ausgewählt, das erste Ergebnis als Passt zu dieser Datei markiert, drei weitere Releases und ein Button Spanischen Untertitel herunterladen." loading="lazy" decoding="async">
+          <img src="/maglev/assets/screens/subtitles-540.webp" srcset="/maglev/assets/screens/subtitles-540.webp 540w, /maglev/assets/screens/subtitles-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Der Untertitel-Bereich für Sintel.2010.1080p.mkv: Spanisch ausgewählt, das erste Ergebnis als Passt zu dieser Datei markiert, drei weitere Releases und ein Button Spanischen Untertitel herunterladen." loading="lazy" decoding="async">
         </picture>
       </figure>
     </article>
     <article class="ft" id="search">
       <div class="ft-text">
         <h3>Eine Suche über 40+ Torrent-Quellen</h3>
-        <p>Einmal tippen, und Maglev fragt über 40 eingebaute öffentliche Torrent-Quellen gleichzeitig. Doppelte Torrents werden zu einer Zeile zusammengefasst, die jede Quelle zeigt, die ihn hat, standardmäßig sortiert nach Beste Übereinstimmung.</p>
+        <p>Einmal tippen, und Maglev durchsucht über 40 eingebaute öffentliche Torrent-Quellen gleichzeitig. Doppelte Torrents werden zu einer Zeile zusammengefasst, die jede Quelle zeigt, die ihn hat, standardmäßig sortiert nach Beste Übereinstimmung.</p>
         <ul class="specs">
           <li>Filtere nach Kategorie, sortiere nach Beste Übereinstimmung, Am häufigsten geteilt, Größe oder Datum und filtere per Schieberegler oder nach genauem Größenbereich in KB, MB, GB oder TB</li>
           <li>Quellen, die für gefälschte Uploads bekannt sind, tragen eine Warnung, und Ergebnisse für Erwachsene bleiben aus Alle heraus, solange du nicht zustimmst</li>
@@ -833,7 +834,7 @@
       </div>
       <ul class="specs cols">
         <li>Nur Wi-Fi, nur VPN, nur beim Laden, Pause bei niedrigem Akkustand, Geschwindigkeitslimits und Zeitpläne</li>
-        <li>Geprüfte App-Updates: tägliche Prüfung im Hintergrund mit signierten Release-Infos, exakter Datei-Hash-Prüfung, fortsetzbaren Downloads und github.com als Rückfall</li>
+        <li>Geprüfte App-Updates: tägliche Prüfung im Hintergrund mit signierten Release-Infos, exakter Datei-Hash-Prüfung, fortsetzbaren Downloads und github.com als Fallback</li>
         <li>Suchquellen, Untertitelquellen, Tracker und Filterlisten aktualisieren sich einmal täglich über Wi-Fi ohne App-Update</li>
         <li>OLED-, Gedimmt-, Hell- und System-Design, 8 Akzentfarben, Schriftstile Clean, Retro und Mono, 20 Launcher-Symbole und anpassbare Tabs</li>
         <li>Statistiken nur lokal, mit einer Pixel-City-Ansicht nach Woche, Monat oder Jahr, dazu 76 eingebaute Tipps in den Einstellungen</li>
@@ -860,7 +861,7 @@
         <picture>
           <source type="image/avif" srcset="/maglev/assets/screens/boost-540.avif 540w, /maglev/assets/screens/boost-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
           <source type="image/webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
-          <img src="/maglev/assets/screens/boost-540.webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Der Übertragungen-Tab mit aktivem Boost-Modus: eine Leiste mit 6.10 MB/s über mobile Daten und 327 MB von 1 GB heute verbraucht, einem Stopp-Button und drei Downloads, deren Balken einen Blitz und Wi-Fi- sowie Mobil-Symbole zeigen." loading="lazy" decoding="async">
+          <img src="/maglev/assets/screens/boost-540.webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Der Übertragungen-Tab mit aktivem Boost-Modus: eine Leiste mit 6,10 MB/s über mobile Daten und 327 MB von 1 GB heute verbraucht, einem Stopp-Button und drei Downloads, deren Balken einen Blitz und Wi-Fi- sowie Mobil-Symbole zeigen." loading="lazy" decoding="async">
         </picture>
       </figure>
     </article>
@@ -886,7 +887,7 @@
 <section class="how" aria-labelledby="how-title">
   <div class="wrap">
     <h2 id="how-title" class="h2">So funktioniert es</h2>
-    <p class="section-lede">Für Neugierige. Jeder Engine-Build wird von GitHub Actions kompiliert, die ihn auf librqbit-Symbole und 16 KB Seitenausrichtung prüfen.</p>
+    <p class="section-lede">Für Neugierige. Jeder Engine-Build wird von GitHub Actions kompiliert, die ihn auf librqbit-Symbole und 16-KB-Seitenausrichtung prüfen.</p>
     <div class="how-grid">
       <div class="how-item"><h3>Torrents</h3><p>Eine veränderte Kopie von <a href="https://github.com/ikatson/rqbit" rel="noopener">librqbit</a>, geschrieben in Rust, mit DHT, Trackern, lokaler Peer-Erkennung und Web-Seeds.</p></div>
       <div class="how-item"><h3>Links und Streams</h3><p>Dieselbe Rust-Engine führt mehrteilige HTTP-Downloads und Stream-Teile aus, bewahrt Fortsetzungsdaten neben der Datei auf, führt Video- und Tondateien zusammen und prüft den freien Speicher, bevor sie startet.</p></div>
@@ -1000,7 +1001,7 @@
     </details>
     <details>
       <summary><span class="q">Wie speichere ich einen HLS- oder m3u8-Stream auf Android?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Spiele das Video im Browser von Maglev ab und tippe dann den Stream in der Dateien-Leiste an. Wähle Qualität und Tonsprache und tippe auf Start. Maglev lädt die Teile herunter und speichert eine Videodatei, ein MP4, wann immer das Video es erlaubt. Es speichert On-Demand-HLS- und DASH-Streams, auch HLS mit standardmäßiger AES-128-Verschlüsselung.</p></div>
+      <div class="a"><p>Spiele das Video im Browser von Maglev ab und tippe dann den Stream in der Dateien-Leiste an. Wähle Qualität und Tonsprache und tippe auf Start. Maglev lädt die Teile herunter und speichert eine Videodatei, ein MP4, wann immer das Video es erlaubt. Es speichert On-Demand-HLS- und DASH-Streams, auch HLS mit der üblichen AES-128-Verschlüsselung.</p></div>
     </details>
     <details>
       <summary><span class="q">Welcher m3u8- oder HLS-Downloader ist gut für Android?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1068,7 +1069,7 @@
     </details>
     <details>
       <summary><span class="q">Wo finde ich Torrents zum Herunterladen?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Im Tab Suche von Maglev. Eine Suche fragt über 40 eingebaute öffentliche Torrent-Verzeichnisse, fasst Duplikate in einer Zeile zusammen und sortiert nach Beste Übereinstimmung. Quellen, die für gefälschte Uploads bekannt sind, tragen eine Warnung, und du kannst nach Kategorie, per Schieberegler oder nach genauem Größenbereich filtern oder deinen eigenen Jackett- oder Prowlarr-Indexer hinzufügen.</p></div>
+      <div class="a"><p>Im Tab Suche von Maglev. Eine Suche durchsucht über 40 eingebaute öffentliche Torrent-Verzeichnisse, fasst Duplikate in einer Zeile zusammen und sortiert nach Beste Übereinstimmung. Quellen, die für gefälschte Uploads bekannt sind, tragen eine Warnung, und du kannst nach Kategorie, per Schieberegler oder nach genauem Größenbereich filtern oder deinen eigenen Jackett- oder Prowlarr-Indexer hinzufügen.</p></div>
     </details>
     <details>
       <summary><span class="q">Welche APK-Datei soll ich herunterladen?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1116,7 +1117,7 @@
     </details>
     <details>
       <summary><span class="q">Prüft Maglev auf Updates, und was wird dabei gesendet?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Einmal täglich und wenn du auf Jetzt prüfen tippst, fragt Maglev api.github.com (oder github.com, wenn die API gedrosselt ist) nach den neuesten signierten Release-Infos. GitHub sieht deine IP-Adresse und die App-Version. Schaltest du Automatisch prüfen unter Einstellungen → Updates aus, entfällt die tägliche Anfrage. Die Update-Datei lädt von den Release-Dateiservern von GitHub.</p></div>
+      <div class="a"><p>Einmal täglich und wenn du auf Jetzt prüfen tippst, fragt Maglev api.github.com (oder github.com, wenn die API gedrosselt ist) nach den neuesten signierten Release-Infos. GitHub sieht deine IP-Adresse und die App-Version. Schaltest du Automatisch prüfen unter Einstellungen → Updates aus, entfällt die tägliche Anfrage. Die Update-Datei wird von den Release-Dateiservern von GitHub heruntergeladen.</p></div>
     </details>
     <details>
       <summary><span class="q">Was macht der KI-Assistent, und brauche ich ihn?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1124,7 +1125,7 @@
     </details>
     <details>
       <summary><span class="q">Ist Maglev Open Source?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Ja. Maglev ist freie Software unter der GNU General Public License v3.0: Du darfst sie nutzen, untersuchen, verändern und weitergeben. Der Quellcode ist auf <a href="https://github.com/Kaos599/Maglev" rel="noopener">GitHub</a>. Die Torrent-Engine ist eine veränderte Kopie von <a href="https://github.com/ikatson/rqbit" rel="noopener">librqbit</a> von Igor Katson unter der Apache License 2.0. Ihre Untertitelquellen stammen aus dem <a href="https://github.com/LavX/bazarr-provider-catalog" rel="noopener">Bazarr+</a>-Anbieterkatalog (MIT).</p></div>
+      <div class="a"><p>Ja. Maglev ist freie Software unter der GNU General Public License v3.0: Du darfst sie nutzen, untersuchen, verändern und weitergeben. Der Quellcode ist auf <a href="https://github.com/Kaos599/Maglev" rel="noopener">GitHub</a>. Die Torrent-Engine ist eine veränderte Kopie von <a href="https://github.com/ikatson/rqbit" rel="noopener">librqbit</a> von Igor Katson unter der Apache License 2.0. Die Untertitelquellen von Maglev stammen aus dem <a href="https://github.com/LavX/bazarr-provider-catalog" rel="noopener">Bazarr+</a>-Anbieterkatalog (MIT).</p></div>
     </details>
     <details>
       <summary><span class="q">Ist Maglev fertig?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1159,11 +1160,11 @@
   </div>
 </section>
 </main>
-<footer class="foot" dir="ltr">
+<footer class="foot">
   <div class="wrap foot-in">
     <p class="made">Entwickelt von <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
     <ul class="foot-links">
-      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener">Herunterladen</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7 herunterladen APK">Herunterladen</a></li>
       <li><a href="/maglev/docs">Doku</a></li>
       <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">Quellcode</a></li>
       <li><a href="/maglev/compare">Apps vergleichen</a></li>
@@ -1175,8 +1176,8 @@
       <li><a href="/maglev/brand">Marke</a></li>
       <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0-Lizenz</a></li>
     </ul>
-    <p class="fine">Sprachen: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
-    <p class="fine">Symbole sind <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> von Gerrit Halfmann (MIT). Schriften sind Inter und Silkscreen (SIL Open Font License) und werden von dieser Seite geladen. Maglev v1.7, Seite aktualisiert am 21 December 2026.</p>
+    <p class="fine" dir="ltr">Sprachen: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
+    <p class="fine" dir="ltr">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.7, page updated 21 December 2026.</p>
   </div>
 </footer>
 </body>

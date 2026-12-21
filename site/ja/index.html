@@ -32,6 +32,7 @@
 <link rel="preload" href="/maglev/assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/maglev/assets/fonts/silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/maglev/assets/site.css">
+<link rel="alternate" type="text/plain" title="llms.txt" href="/maglev/llms.txt">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Maglev">
 <meta property="og:title" content="Maglev APK：Android向け無料の動画・リンク・トレントダウンローダー">
@@ -347,7 +348,7 @@
       "name": "MaglevはLibreTorrentやFludの代替になりますか？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "なる場合があります。LibreTorrentやFludと同様、Maglevもトレントとマグネットリンクをダウンロードし、ファイルを選択でき、ダウンロード中にファイルを移動し、RSSフィードを購読できます。LibreTorrentは.torrentファイルの作成やBitTorrent 2.0にも対応し、Fludにはタブレット向けのレイアウトがあります。Maglevは動画リンク、分割Webダウンロード、ストリーム取得付きの広告なしブラウザ、40以上のソースを対象とするトレント検索、任意のDebridサービスを追加できます。比較ページには各アプリの公式ページの記載がまとまっています。"
+        "text": "なる場合があります。LibreTorrentやFludと同様、Maglevもトレントとマグネットリンクをダウンロードし、ファイルを選択でき、ダウンロード中にファイルを移動し、RSSフィードを購読できます。LibreTorrentは.torrentファイルの作成やBitTorrent 2.0にも対応し、Fludにはタブレット向けのレイアウトがあります。Maglevは動画リンク、分割Webダウンロード、ストリーム取得付きの広告なしブラウザ、40以上のソースを対象とするトレント検索、オプションのDebridサービスを追加できます。比較ページには各アプリの公式ページの記載がまとまっています。"
       }
     },
     {
@@ -379,7 +380,7 @@
       "name": "Maglevが必要とする権限とその理由は？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "ダウンロードに必要なものだけです。通知は進捗と完了したダウンロードを表示します。フォアグラウンドサービスとウェイクロックが画面オフでもダウンロードを続けます。ネットワーク状態はWi-Fiのみのルールに使います。ストレージの権限はAndroid 10以前でのみ要求されます。Maglevはバッテリー最適化のスキップと再起動後のダウンロード再開を求めることもあります。"
+        "text": "ダウンロードに必要なものだけです。通知は進捗と完了したダウンロードを表示します。フォアグラウンドサービスとウェイクロックが画面オフでもダウンロードを続けます。ネットワーク状態はWi-Fi onlyのルールに使います。ストレージの権限はAndroid 10以前でのみ要求されます。Maglevはバッテリー最適化のスキップと再起動後のダウンロード再開を求めることもあります。"
       }
     },
     {
@@ -435,7 +436,7 @@
       "name": "Wi-Fi接続時のみダウンロードできますか？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "はい。MaglevをWi-Fiのみ、VPN接続中のみ、充電中のみでダウンロードするよう設定できます。速度制限や、ダウンロードを実行・制限する時間帯のスケジュールも設定できます。"
+        "text": "はい。MaglevをWi-Fi only、VPN only、充電中のみでダウンロードするよう設定できます。速度制限や、ダウンロードを実行・制限する時間帯のスケジュールも設定できます。"
       }
     },
     {
@@ -467,7 +468,7 @@
       "name": "AIアシスタントは何をしますか？必要ですか？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "必要ありません。アシスタントは任意の機能で、検索し、結果を比較し、サイズと空き容量を確認し、問題を説明し、常にConfirmをタップするまで待ちます。OpenRouter、OpenAI、Anthropic、Groq、Google Gemini、またはローカルのOllamaやカスタムサーバーの自分のキーで使え、無料モデルも利用できます。キーはAndroidの暗号化ストレージに保存されます。オフにするとタブごと消えます。"
+        "text": "必要ありません。アシスタントはオプションの機能で、検索し、結果を比較し、サイズと空き容量を確認し、問題を説明し、常にConfirmをタップするまで待ちます。OpenRouter、OpenAI、Anthropic、Groq、Google Geminiの自分のキー、またはローカルのOllamaやカスタムサーバーで使え、無料モデルも利用できます。キーはAndroidの暗号化ストレージに保存されます。オフにするとタブごと消えます。"
       }
     },
     {
@@ -580,14 +581,14 @@
     <div class="hero-copy">
       <p class="wordmark"><img src="/maglev/assets/wordmark.svg" width="280" height="56" alt="Maglev"></p>
       <h1 id="hero-title">Androidで動画・ファイル・トレントをダウンロード</h1>
-      <p class="lede">YouTube、Instagram、X、Reddit、Vimeo、TikTokのリンクや、Web上のファイル、マグネット、トレントを貼り付けるか、共有するか、選択してください。Maglevがバックグラウンドでダウンロードし、一時停止・再開、動画の画質選択、広告ブロックブラウザ、字幕、任意のDebridサービスも使えます。無料のオープンソースで、広告はありません。</p>
+      <p class="lede">YouTube、Instagram、X、Reddit、Vimeo、TikTokのリンクや、Web上のファイル、マグネット、トレントを貼り付けるか、共有するか、選択してください。Maglevがバックグラウンドでダウンロードし、一時停止・再開、動画の画質選択、広告ブロックブラウザ、字幕、オプションのDebridサービスも使えます。無料のオープンソースで、広告はありません。</p>
       <div class="ctas">
         <a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="main" title="Maglev 1.7をダウンロード" aria-label="最新版Maglev 1.7をダウンロード" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>最新版をダウンロード</span></a>
         <a class="btn" href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 4h2v6h-2zm-2-2h2v2h-2zm0 2h2v8h-2zM4 8H2v5h2zM4 6h16v2H4zm4 14H6v-6h2zm2 2H8v-2h2zm0-2H8v-8h2zm10-4h2v-5h-2zM20 18H4v-2h16z"/></svg><span>Obtainiumで更新を受け取る</span></a>
       </div>
       <p class="cta-note" data-dl-note>ボタンを押すと、お使いのスマホに合ったファイルが選ばれます。タップしたあとで別のファイルを選ぶこともできます。</p>
       <p class="cta-note" data-dl-note-desktop hidden>MaglevはAndroidアプリです。「ダウンロード」をクリックし、表示されたコードをスマホで読み取ってください。</p>
-      <p class="meta">v1.7 · 更新日 <time datetime="2026-12-21">2026年12月21日</time> · 作者 <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+      <p class="meta">v1.7 · 更新日 <time datetime="2026-12-21">2026年12月21日</time> · 開発者 <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
       <ul class="facts" aria-label="概要">
         <li>無料</li><li>広告なし</li><li>オープンソース、GPL-3.0</li><li>Android 7以上</li>
       </ul>
@@ -610,7 +611,7 @@
         <p>YouTube、Instagram、X、TikTok、SoundCloudなど多くのサイトで動画ページを共有すると、今使っていたアプリの上にカードがすぐに開きます。Downloadをタップすると普段の画質で保存でき、More optionsでは最大8種類の画質、Audio only、音声言語、字幕を選べます。プレイリストのリンクなら、欲しい動画にチェックを入れるだけです。</p>
         <ul class="specs">
           <li>最大4Kの画質を選ぶか、Audio onlyをBest quality、Original、Opus、M4A、MP3として保存できます。ビットレートは各サイズを表示する一覧から選べます。</li>
-          <li>プレイリストのリンクを貼り付け、画像付きで表示される動画から欲しいものにチェックを入れると、Maglevがチェックした動画を順番にダウンロードします。</li>
+          <li>プレイリストのリンクを貼り付け、画像付きで表示される動画から欲しいものにチェックを入れると、Maglevがチェックした動画をキューに追加します。</li>
           <li>MP3やOpusのファイルにはタイトル、アップロード者、カバーアートが付き、サイトの字幕は動画の隣に保存できます。</li>
           <li>大手サイトだけでなく、yt-dlpが読み取れるサイトのリンクならどれでも試します。</li>
           <li>吹き替えがある動画では、オリジナル言語か端末の言語を音声言語として選べます。</li>
@@ -652,7 +653,7 @@
         <h3>投稿の写真を保存</h3>
         <p>写真のあるInstagram、X、Bluesky、Pinterest、Tumblr、Flickrの投稿を共有または貼り付けると、ダウンロードのオプションにVideoとAudioの横のPhotoが表示されます。写真は元のサイズのまま1枚ずつ、投稿内の順番に番号を付けて保存されます。写真と動画が混在する投稿はAllで開くので、1回のタップですべて保存できます。個別に選びたい項目だけにチェックを入れることもできます。</p>
         <ul class="specs">
-          <li>すべて選択・すべて解除ができ、ダウンロードをタップする前に写真と動画が何個になるか確認できます。</li>
+          <li>すべて選択・すべて解除ができ、Downloadをタップする前に写真と動画が何個になるか確認できます。</li>
           <li>写真と動画が混在する投稿でAllを選ぶと、写真は写真として、動画はVideo sitesの設定の画質で動画として、順番に保存されます。</li>
           <li>リールや単体の動画はVideoかAudioのみです。</li>
           <li>ログインやキーは不要ですが、Instagramがアカウントを求めるときは、MaglevのブラウザでInstagramにログインしてからもう一度お試しください。</li>
@@ -686,11 +687,11 @@
           <li>マグネット、.torrentファイル（1つでも複数でも）、任意のアプリからのリンクを共有できます。.binや.csvなど不明な拡張子のファイルは、まずサーバーに問い合わせます。</li>
           <li>リンク、動画、ブラウザ、プレイリストのダウンロードは分割ダウンロード（1〜32パーツ、デフォルト8）に対応し、サーバーが接続を制限すると自動で分割数を減らします。動画のチャンクを同時に読み込む数の設定もあります。</li>
           <li>ダウンロードのページで期限切れのリンクを更新すると、止まったところから続行できます。失敗したダウンロードは設定したスケジュールで自動リトライされます。</li>
-          <li>トレント内のダウンロードするファイルを選び（Filter filesに入力して探せ、合計が空き容量に収まるかは1枚のカードに表示されます）、1つを優先に設定し、ダウンロード中にファイルを移動し、完了前に動画を再生できます。</li>
+          <li>トレント内のダウンロードするファイルを選び（Filter filesに入力して探すことができ、合計が空き容量に収まるかは1枚のカードに表示されます）、1つを優先に設定し、ダウンロード中にファイルを移動し、完了前に動画を再生できます。</li>
           <li>ファイルが移動または削除されたトレントはNeeds your choiceとして待機します。Maglevが確認なしにフォルダを切り替えたり最初からやり直したりすることはありません。</li>
           <li>トレントはuTPとIPv6でより多くのピアに接続でき、デフォルトで各60接続です。カードには到達可能なピアの数が表示されます。</li>
           <li>Debridサービス（試験的）：トレントを自分のTorBox、AllDebrid、Real-Debrid、Offcloudアカウントに送り、ファイルをスマホに保存します。各サービスにはそれぞれ有料プランが必要ですが、Maglev自体は無料のままです。</li>
-          <li>ダウンロードが止まっている理由（Wi-Fiのみ、VPN、バッテリー、スケジュール、ストレージ不足）を表示し、その設定を変更するボタンも表示します。</li>
+          <li>ダウンロードが止まっている理由（Wi-Fi only、VPN、バッテリー、スケジュール、ストレージ不足）を表示し、その設定を変更するボタンも表示します。</li>
           <li>空き容量をどこでも同じ方法で確認し、ファイルがMaglevの外で削除・変更された場合はお知らせします。</li>
           <li>右にスワイプで一時停止・再開、左にスワイプでリストから削除（元に戻すも可能）。コンパクト表示か詳細表示、ファイル名を1〜3行か全体表示から選べます。</li>
           <li>バックグラウンドで動作し、通知にはPause all、Resume all、Shut downがあります。Android 16以降ではライブチップも表示されます。</li>
@@ -737,7 +738,7 @@
         <ul class="specs">
           <li>オンデマンドのHLSとDASHストリームを保存できます。標準のAES-128暗号化を使ったHLSにも対応します。</li>
           <li>サードパーティの埋め込みプレーヤー内の動画も、プレーヤーのリファラー、Cookie、User-Agentを使って取得します。</li>
-          <li>画像のヘッダーで偽装されたストリームのセグメントを解除し、正常に再生できるようにします。</li>
+          <li>画像ヘッダーで偽装されたストリームのセグメントを展開し、正常に再生できるようにします。</li>
           <li>分かれた動画と音声のトラックは再エンコードなしで結合されます。DRM保護されたストリームとライブストリームは、明確な理由とともに拒否されます。</li>
           <li>1つのトラックとして届くストリームは、以前は.tsで保存されていましたが、今はどこでも再生・共有できるMP4として完成します。再エンコードも、オンにする設定も必要ありません。動画をMP4にできない場合（一部のコーデックや、広告の切れ目のような時間跳びなど）は、Maglevが代わりに.tsファイルのまま保存します。</li>
         </ul>
@@ -757,7 +758,7 @@
         <ul class="specs">
           <li>幅広い2つのソース（GestdownとSubf2m）はデフォルトでオン、地域別の19ソースはSettingsのスイッチで切り替えます。</li>
           <li>OpenSubtitles.comには自分の無料APIキーが必要です（Settings → Subtitles → Add OpenSubtitles）。無料アカウントでログインすると、1日の上限が5回から20回に上がります。</li>
-          <li>検索中でも結果はソースの応答に合わせてリアルタイムに表示され、Fits this file、Probably fits、May be out of syncにグループ化されます。検索中でもPick nowで選べます。</li>
+          <li>結果はソースの応答に合わせてリアルタイムに表示され、Fits this file、Probably fits、May be out of syncにグループ化されます。まだ検索中でもPick nowで選べます。</li>
           <li>シート上で検索名を直接編集し（年は保持）、一致するリリースをソース間で統合し、自動フォールバックも使えます。</li>
           <li>複数エピソードのトレントではSee allで全エピソードを確認でき、Use the best matchで明確に一致する字幕をワンタップで保存できます。</li>
           <li>3つのソースはファイルのフィンガープリントで照合し（スペイン語のSubtis、ポーランド語のNapisy24、OpenSubtitles）、残りは名前で照合します。</li>
@@ -810,10 +811,10 @@
     </article>
     <article class="ft" id="assistant">
       <div class="ft-text">
-        <h3>まず確認してくれる、任意のアシスタント</h3>
+        <h3>まず確認してくれるオプションのアシスタント</h3>
         <p>「この番組の最新シーズンを1080pで探して」「ストレージを圧迫しているものは？」のように、普段の言葉で頼めます。検索し、結果を比較し、サイズと空き容量を確認して、AddかConfirmをタップするまで待ちます。</p>
         <ul class="specs">
-          <li>OpenRouter、OpenAI、Anthropic、Groq、Google Gemini、またはローカルのOllamaやカスタムサーバーの自分のキーで使えます。</li>
+          <li>OpenRouter、OpenAI、Anthropic、Groq、Google Geminiの自分のキー、またはローカルのOllamaやカスタムサーバーで使えます。</li>
           <li>無料モデルはOpenRouter、Groq、Geminiで利用でき、キーはAndroidの暗号化ストレージに保存されます。</li>
           <li>タブを切り替えても動作を続け、再起動してもチャットは保存され、オフにすると完全に消えます。</li>
         </ul>
@@ -832,12 +833,12 @@
         <p>データプラン、バッテリー、ストレージ、好みに合わせたルール、バックアップ、統計、テーマ。広告も解析もありません。</p>
       </div>
       <ul class="specs cols">
-        <li>Wi-Fiのみ、VPNのみ、充電中のみ、低バッテリー時の一時停止、速度制限、スケジュール</li>
+        <li>Wi-Fi only、VPN only、充電中のみ、低バッテリー時の一時停止、速度制限、スケジュール</li>
         <li>検証済みのアプリ更新：署名済みリリース情報による毎日のバックグラウンド確認、ファイルハッシュの厳密な照合、中断可能なダウンロード、github.comへのフォールバック</li>
         <li>検索ソース、字幕ソース、トラッカー、フィルターリストは、アプリの更新なしでWi-Fi接続時に1日1回更新されます。</li>
         <li>OLED、Dim、ライト、システムのテーマ、8つのアクセントカラー、Clean、Retro、Monoのフォントスタイル、20種類のランチャーアイコン、カスタマイズ可能なタブ</li>
         <li>端末内だけで動く統計には週・月・年ごとのPixel Cityビューがあり、設定には76個のヒントも用意されています。</li>
-        <li>1つのファイルでバックアップと復元ができます（設定、ソース、フィード、ブックマーク、転送、任意の統計。APIキーは決してエクスポートされません）。</li>
+        <li>1つのファイルでバックアップと復元ができます（設定、ソース、フィード、ブックマーク、転送、オプションの統計。APIキーは決してエクスポートされません）。</li>
         <li>Download/Maglevまたは任意のSAFフォルダに保存でき、クイック設定タイル、設定の検索、SOCKS5プロキシ、IPブロックリスト、Aboutのプライバシー処理済みデバッグログも利用できます。</li>
         <li>解析SDKも広告SDKもありません。</li>
       </ul>
@@ -891,7 +892,7 @@
       <div class="how-item"><h3>トレント</h3><p>Rustで書かれた<a href="https://github.com/ikatson/rqbit" rel="noopener">librqbit</a>の改変コピーで、DHT、トラッカー、ローカルピア探索、Webシードに対応します。</p></div>
       <div class="how-item"><h3>リンクとストリーム</h3><p>同じRustエンジンが分割HTTPダウンロードとストリームの断片を処理し、再開用データをファイルの隣に保存し、動画と音声のパーツを結合し、開始前に空き容量を確認します。</p></div>
       <div class="how-item"><h3>ブラウザと動画サイト</h3><p>リクエストを検査するネイティブビュー内のAndroid標準のWebView。広告をブロックしてストリームを取得するため、スマホ上でBraveのブロックエンジン（adblock-rust）が動き、対応する動画ページにはオンデバイスのyt-dlpを組み合わせています。</p></div>
-      <div class="how-item"><h3>Debrid</h3><p>任意の試験的なステップです：トレントを自分のDebridアカウント（TorBox、AllDebrid、Real-Debrid、Offcloud）に送ると、サービスがダウンロードし、Maglevがサービスからスマホにファイルを保存します。</p></div>
+      <div class="how-item"><h3>Debrid</h3><p>オプションの試験的なステップです：トレントを自分のDebridアカウント（TorBox、AllDebrid、Real-Debrid、Offcloud）に送ると、サービスがダウンロードし、Maglevがサービスからスマホにファイルを保存します。</p></div>
     </div>
   </div>
 </section>
@@ -899,7 +900,7 @@
 <section id="compare" class="compare" aria-labelledby="compare-title">
   <div class="wrap">
     <h2 id="compare-title" class="h2">Maglevの比較</h2>
-    <p class="section-lede">各アプリの公式ページの記載にもとづき、2026年12月2日に確認。アプリのページに記載がない項目は「いいえ」としています。</p>
+    <p class="section-lede">各アプリの公式ページの記載にもとづき、2026年12月2日に確認。アプリのページに記載がない項目は「非対応」としています。</p>
     <div class="table-scroll" role="region" aria-label="MaglevとFlud, LibreTorrent, 1DM+, Sealの比較" tabindex="0">
       <table class="cmp">
         <caption class="vh">MaglevとFlud, LibreTorrent, 1DM+, Sealの比較</caption>
@@ -1060,7 +1061,7 @@
     </details>
     <details>
       <summary><span class="q">MaglevはLibreTorrentやFludの代替になりますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>なる場合があります。LibreTorrentやFludと同様、Maglevもトレントとマグネットリンクをダウンロードし、ファイルを選択でき、ダウンロード中にファイルを移動し、RSSフィードを購読できます。LibreTorrentは.torrentファイルの作成やBitTorrent 2.0にも対応し、Fludにはタブレット向けのレイアウトがあります。Maglevは動画リンク、分割Webダウンロード、ストリーム取得付きの広告なしブラウザ、40以上のソースを対象とするトレント検索、任意のDebridサービスを追加できます。<a href="/maglev/compare" rel="noopener">比較ページ</a>には各アプリの公式ページの記載がまとまっています。</p></div>
+      <div class="a"><p>なる場合があります。LibreTorrentやFludと同様、Maglevもトレントとマグネットリンクをダウンロードし、ファイルを選択でき、ダウンロード中にファイルを移動し、RSSフィードを購読できます。LibreTorrentは.torrentファイルの作成やBitTorrent 2.0にも対応し、Fludにはタブレット向けのレイアウトがあります。Maglevは動画リンク、分割Webダウンロード、ストリーム取得付きの広告なしブラウザ、40以上のソースを対象とするトレント検索、オプションのDebridサービスを追加できます。<a href="/maglev/compare" rel="noopener">比較ページ</a>には各アプリの公式ページの記載がまとまっています。</p></div>
     </details>
     <details>
       <summary><span class="q">Maglevはマグネットリンクと.torrentファイルを開けますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1076,7 +1077,7 @@
     </details>
     <details>
       <summary><span class="q">Maglevが必要とする権限とその理由は？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>ダウンロードに必要なものだけです。通知は進捗と完了したダウンロードを表示します。フォアグラウンドサービスとウェイクロックが画面オフでもダウンロードを続けます。ネットワーク状態はWi-Fiのみのルールに使います。ストレージの権限はAndroid 10以前でのみ要求されます。Maglevはバッテリー最適化のスキップと再起動後のダウンロード再開を求めることもあります。</p></div>
+      <div class="a"><p>ダウンロードに必要なものだけです。通知は進捗と完了したダウンロードを表示します。フォアグラウンドサービスとウェイクロックが画面オフでもダウンロードを続けます。ネットワーク状態はWi-Fi onlyのルールに使います。ストレージの権限はAndroid 10以前でのみ要求されます。Maglevはバッテリー最適化のスキップと再起動後のダウンロード再開を求めることもあります。</p></div>
     </details>
     <details>
       <summary><span class="q">Maglevを使うにはrootやVPNが必要ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1104,7 +1105,7 @@
     </details>
     <details>
       <summary><span class="q">Wi-Fi接続時のみダウンロードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>はい。MaglevをWi-Fiのみ、VPN接続中のみ、充電中のみでダウンロードするよう設定できます。速度制限や、ダウンロードを実行・制限する時間帯のスケジュールも設定できます。</p></div>
+      <div class="a"><p>はい。MaglevをWi-Fi only、VPN only、充電中のみでダウンロードするよう設定できます。速度制限や、ダウンロードを実行・制限する時間帯のスケジュールも設定できます。</p></div>
     </details>
     <details>
       <summary><span class="q">Maglevはバッテリーを消耗しますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1120,7 +1121,7 @@
     </details>
     <details>
       <summary><span class="q">AIアシスタントは何をしますか？必要ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>必要ありません。アシスタントは任意の機能で、検索し、結果を比較し、サイズと空き容量を確認し、問題を説明し、常にConfirmをタップするまで待ちます。OpenRouter、OpenAI、Anthropic、Groq、Google Gemini、またはローカルのOllamaやカスタムサーバーの自分のキーで使え、無料モデルも利用できます。キーはAndroidの暗号化ストレージに保存されます。オフにするとタブごと消えます。</p></div>
+      <div class="a"><p>必要ありません。アシスタントはオプションの機能で、検索し、結果を比較し、サイズと空き容量を確認し、問題を説明し、常にConfirmをタップするまで待ちます。OpenRouter、OpenAI、Anthropic、Groq、Google Geminiの自分のキー、またはローカルのOllamaやカスタムサーバーで使え、無料モデルも利用できます。キーはAndroidの暗号化ストレージに保存されます。オフにするとタブごと消えます。</p></div>
     </details>
     <details>
       <summary><span class="q">Maglevはオープンソースですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1152,18 +1153,18 @@
 <section id="maker" class="maker" aria-labelledby="maker-title">
   <div class="wrap narrow">
     <div class="card maker-card">
-      <h2 id="maker-title" class="h3">制作者について</h2>
+      <h2 id="maker-title" class="h3">開発者について</h2>
       <p>MaglevはHarsh Dayalが開発しています。</p>
       <p class="maker-links"><a class="btn" href="https://harshdayal.dev" rel="author"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>harshdayal.dev</span></a> <a class="btn" href="https://github.com/Kaos599" rel="me"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHubのKaos599</span></a> <a class="btn" href="/maglev/sponsor"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 22h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 16H5v-2h2v2Zm12 0h-2v-2h2v2ZM5 14H3v-2h2v2Zm16 0h-2v-2h2v2ZM3 12H1V6h2v6Zm20 0h-2V6h2v6ZM13 8h-2V6h2v2ZM5 6H3V4h2v2Zm6 0H9V4h2v2Zm4 0h-2V4h2v2Zm6 0h-2V4h2v2ZM9 4H5V2h4v2Zm10 0h-4V2h4v2Z"/></svg><span>Maglevを支援する</span></a></p>
     </div>
   </div>
 </section>
 </main>
-<footer class="foot" dir="ltr">
+<footer class="foot">
   <div class="wrap foot-in">
-    <p class="made">制作 <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+    <p class="made">開発者 <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
     <ul class="foot-links">
-      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener">ダウンロード</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7をダウンロード APK">ダウンロード</a></li>
       <li><a href="/maglev/docs">ドキュメント</a></li>
       <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">ソースコード</a></li>
       <li><a href="/maglev/compare">アプリを比較</a></li>
@@ -1175,8 +1176,8 @@
       <li><a href="/maglev/brand">ブランド</a></li>
       <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0ライセンス</a></li>
     </ul>
-    <p class="fine">言語: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
-    <p class="fine">アイコンはGerrit Halfmannによる<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>（MIT）です。フォントはInterとSilkscreen（SIL Open Font License）で、このサイトから配信しています。Maglev v1.7、ページ更新日 21 December 2026。</p>
+    <p class="fine" dir="ltr">言語: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
+    <p class="fine" dir="ltr">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.7, page updated 21 December 2026.</p>
   </div>
 </footer>
 </body>

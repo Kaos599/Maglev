@@ -6,10 +6,10 @@
   "strings": {
     "guide.howToInstall": "Como instalar",
     "guide.meta": "Grátis, GPL-3.0, sem anúncios, sem rastreamento, sem conta. Android 7 ou superior. Versão {{VERSION}}, atualizada em {{DATE}}.",
-    "guide.moreAbout": "Mais sobre downloads: {{SHORT}}",
+    "guide.moreAbout": "Mais sobre downloads de {{SHORT}}",
     "guide.doesntWork": "O que não funciona",
     "guide.also": "O Maglev também baixa arquivos, links magnet e torrents. Veja a [comparação com outros apps de download para Android](compare).",
-    "guide.faqTitle": "Perguntas sobre downloads: {{SHORT}}",
+    "guide.faqTitle": "Perguntas sobre downloads de {{SHORT}}",
     "guide.respect": "Baixe só o que você tem o direito de baixar. O Maglev é uma ferramenta, e o que você salva é escolha sua.",
     "guide.youtube-downloader-android.title": "Baixar vídeos do YouTube no Android (sem anúncios, 4K e MP3) | Maglev",
     "guide.youtube-downloader-android.description": "APK grátis e de código aberto do baixador de YouTube para Android. Salve vídeos até 4K, Shorts e Audio only (Opus, M4A, MP3) com pausa e retomada. Sem anúncios.",
