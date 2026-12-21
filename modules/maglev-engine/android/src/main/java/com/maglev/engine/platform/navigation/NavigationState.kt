@@ -32,6 +32,26 @@ internal data class NavigationState(
 ) {
     val top: NavEntry get() = stack.last()
 
+    /** The destination id of the screen on top. */
+    val destinationId: String get() = top.destination
+
+    /** The href of the top screen, with [name] slots filled. This is what usePathname returned. */
+    val pathname: String
+        get() {
+            val entry = top
+            // expo-router's pathname is always rooted, whatever form the destination was stored in.
+            var path = if (entry.destination.startsWith("/")) entry.destination else "/${entry.destination}"
+            for ((key, value) in entry.params) path = path.replace("[$key]", value)
+            return path
+        }
+
+    /** The pathname split on '/', as expo-router's useSegments returned it. */
+    val segments: List<String>
+        get() = pathname.trim('/').split('/').filter { it.isNotEmpty() }
+
+    /** The top screen's params: dynamic route values and query values together, as useLocalSearchParams returns them. */
+    val localParams: Map<String, String> get() = top.params
+
     fun push(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? =
         if (!rules.allows(mode, destination)) null else copy(stack = stack + NavEntry(destination, params))
 
@@ -41,6 +61,22 @@ internal data class NavigationState(
 
     /** The back button: null at the root, where the host hands the press to Android. */
     fun back(): NavigationState? = if (stack.size <= 1) null else copy(stack = stack.dropLast(1))
+
+    /** Dismiss every screen above the stack root. */
+    fun dismissAll(): NavigationState? = if (stack.size <= 1) null else copy(stack = stack.take(1))
+
+    /**
+     * Sets params on the top screen without moving the stack. A null value clears the key, as
+     * expo-router's setParams({ key: undefined }) did.
+     */
+    fun setParams(params: Map<String, String?>): NavigationState {
+        val entry = top
+        val merged = LinkedHashMap(entry.params)
+        for ((key, value) in params) {
+            if (value == null) merged.remove(key) else merged[key] = value
+        }
+        return copy(stack = stack.dropLast(1) + entry.copy(params = merged))
+    }
 
     fun dismissTo(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? =
         if (!rules.allows(mode, destination)) null else copy(stack = listOf(NavEntry(destination, params)))
