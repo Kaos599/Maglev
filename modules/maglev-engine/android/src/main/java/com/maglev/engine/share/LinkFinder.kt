@@ -40,6 +40,20 @@ object LinkFinder {
         else -> null
     }
 
+    /**
+     * The hex info hash of a bare 40 hex or 32 base32 hash, or null. `infoHashToMagnet` in magnet.ts:
+     * Add a link hands a bare hash to Add torrent as a magnet. Any base32 letter counts here (the
+     * whole text is the hash), while [keys] only takes one with a digit, to tell a hash from a word.
+     */
+    fun bareInfoHash(text: String): String? {
+        val t = text.trim()
+        return when {
+            HEX_HASH.matches(t) -> t.lowercase()
+            BASE32_HASH.matches(t) -> base32ToHex(t)
+            else -> null
+        }
+    }
+
     /** Counts once and trims by index, so a link followed by thousands of `)` stays linear. */
     private fun trimLink(raw: String): String {
         var opens = 0
