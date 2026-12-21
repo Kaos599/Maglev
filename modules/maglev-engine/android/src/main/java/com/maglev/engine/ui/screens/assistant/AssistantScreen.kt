@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.maglev.engine.ui.screens.assistant
 
 import androidx.compose.foundation.background
@@ -5,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -65,6 +69,7 @@ import com.maglev.engine.ui.kit.PressFeedback
 import com.maglev.engine.ui.kit.PressableScale
 import com.maglev.engine.ui.kit.Sheet
 import com.maglev.engine.ui.kit.TextField
+import com.maglev.engine.ui.kit.a11yHidden
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
@@ -378,7 +383,8 @@ private fun ChatList(
 ) {
     val newestFirst = remember(items) { items.asReversed() }
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        // Dragging the list dismisses the keyboard, as keyboardDismissMode="on-drag" did.
+        modifier = Modifier.fillMaxSize().imeNestedScroll(),
         reverseLayout = true,
         contentPadding = PaddingValues(MaglevSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(MaglevSpacing.md),
@@ -441,6 +447,7 @@ private fun ComposerBar(
                         .semantics { contentDescription = AssistantCopy.modelLabel(modelText) },
             ) {
                 Row(
+                    Modifier.a11yHidden(),
                     horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -501,6 +508,7 @@ private fun ComposerBar(
                         if (busy) AssistantCopy.STOP else AssistantCopy.SEND,
                         type.bodyStrong,
                         if (busy) colors.danger else colors.accentText,
+                        Modifier.a11yHidden(),
                         fontSize = MaglevTypeSize.md,
                     )
                 }

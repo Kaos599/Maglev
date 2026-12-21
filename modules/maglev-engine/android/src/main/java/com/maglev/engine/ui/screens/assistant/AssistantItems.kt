@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.maglev.engine.ui.kit.Banner
@@ -49,6 +50,7 @@ import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.MaglevHaptic
 import com.maglev.engine.ui.kit.PixelIcon
 import com.maglev.engine.ui.kit.PressableScale
+import com.maglev.engine.ui.kit.a11yHidden
 import com.maglev.engine.ui.kit.Sheet
 import com.maglev.engine.ui.kit.rememberReduceMotion
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -75,17 +77,16 @@ internal fun ChatItemView(
 ) {
     when (item) {
         is ChatItem.User, is ChatItem.Assistant, is ChatItem.Note, is ChatItem.ErrorNote ->
-            MessageItem(item as ChatItem, onTerm, onOpenSettings, onRetry)
+            MessageItem(item, onTerm, onOpenSettings, onRetry)
         is ChatItem.Progress -> TraceItem(item.steps)
         is ChatItem.Results ->
             Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.md)) {
                 item.results.forEach { result ->
+                    val source = host.sourceFor(result.handle)
                     ResultCard(
                         view = result,
-                        canChoose = host.sourceFor(result.handle) != null,
-                        onChooseFiles = {
-                            host.sourceFor(result.handle)?.let(onChooseFiles)
-                        },
+                        canChoose = source != null,
+                        onChooseFiles = { if (source != null) onChooseFiles(source) },
                         onAskAbout = { host.askAbout(result.handle) },
                         onChip = onTerm,
                     )
@@ -381,6 +382,7 @@ private fun ResultCard(
                                 chip.label,
                                 type.mono,
                                 colors.accentText,
+                                Modifier.a11yHidden(),
                                 fontSize = MaglevTypeSize.md,
                             )
                         }
@@ -664,18 +666,19 @@ private fun ProposalCard(
         actions = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
                 Button(
+                    label = AssistantCopy.CANCEL,
+                    onPress = { riskyOpen = false },
+                    modifier = Modifier.weight(1f),
+                    variant = ButtonVariant.Secondary,
+                )
+                Button(
                     label = AssistantCopy.RISKY_ADD,
                     onPress = {
                         riskyOpen = false
                         onConfirm()
                     },
-                    modifier = Modifier.weight(1f),
-                )
-                Button(
-                    label = AssistantCopy.CANCEL,
-                    onPress = { riskyOpen = false },
-                    modifier = Modifier.weight(1f),
-                    variant = ButtonVariant.Secondary,
+                    // ButtonPair puts the main action on the right; TalkBack meets it first.
+                    modifier = Modifier.weight(1f).semantics { traversalIndex = -1f },
                 )
             }
         },
@@ -765,6 +768,7 @@ private fun Questionnaire(
                             option,
                             type.bodyStrong,
                             if (chosen) colors.accentText else colors.text,
+                            Modifier.a11yHidden(),
                             fontSize = MaglevTypeSize.md,
                         )
                     }

@@ -53,6 +53,7 @@ import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.MaglevHaptic
 import com.maglev.engine.ui.kit.PixelIcon
 import com.maglev.engine.ui.kit.PressableScale
+import com.maglev.engine.ui.kit.a11yHidden
 import com.maglev.engine.ui.kit.rememberReduceMotion
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
@@ -138,7 +139,7 @@ internal fun Collapsible(
                 horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
             ) {
                 Row(
-                    Modifier.weight(1f),
+                    Modifier.weight(1f).a11yHidden(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
                     content = header,

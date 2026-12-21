@@ -396,9 +396,9 @@ internal const val CARD_EXPIRED_CAPTION = "Expired. Ask again for a fresh plan."
 /** The label on Confirm, by card state. */
 internal fun cardConfirmLabel(state: CardState, view: ProposalCardView): String =
     when (state) {
-        is CardState.Confirming -> "Checking\u2026"
-        is CardState.Executing -> "Working\u2026"
-        is CardState.Failed -> "Try again"
+        is CardState.Confirming -> AssistantCopy.CHECKING
+        is CardState.Executing -> AssistantCopy.WORKING_CARD
+        is CardState.Failed -> AssistantCopy.TRY_AGAIN
         else -> view.confirmLabel
     }
 

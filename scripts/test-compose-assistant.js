@@ -262,7 +262,7 @@ const composeData = read(`${DATA}/ComposeData.kt`);
 const composeScreens = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt');
 check('one prefs store in the data layer', /val assistantPrefs: AssistantPrefsStore = AssistantPrefsStore\.open\(context\)/.test(composeData) && /ComposeData\.assistantPrefs/.test(composeScreens));
 check('one chat host, attached by the module', /fun attachAssistant\(host: AssistantHost\)/.test(composeData) && /ComposeData\.assistantChat/.test(composeScreens));
-check('the tab registers only with a host', /if \(assistant != null && assistantPrefs != null\)[\s\S]{0,200}put\("\/assistant"\)/.test(composeScreens));
+check('the tab registers only with a host', /assistantScreens\(\)/.test(composeScreens) && /"\/assistant" to ComposeScreen/.test(composeScreens) && /assistantChat \?: return emptyMap\(\)/.test(composeScreens) && /assistantPrefs \?: return emptyMap\(\)/.test(composeScreens));
 check('the route exists in the registry', /Destination\("\/assistant"/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/RouteRegistry.kt')));
 
 // --- the generated glossary ---------------------------------------------------------------------
