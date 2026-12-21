@@ -27,6 +27,8 @@ const PURE = [
   `${SCREEN}/SettingsIndex.kt`,
   `${SCREEN}/SettingsSearch.kt`,
   `${SCREEN}/SliderLogic.kt`,
+  `${SCREEN}/downloads/DownloadsCopy.kt`,
+  `${SCREEN}/downloads/DownloadsLogic.kt`,
   `${SCREEN}/appearance/InterfaceCopy.kt`,
   `${SCREEN}/hub/SettingsHubCopy.kt`,
   `${SCREEN}/hub/SettingsHubLogic.kt`,
@@ -155,6 +157,7 @@ const TEST_FILES = [
   `${SCREEN_TEST}/SettingsSearchTest.kt`,
   `${SCREEN_TEST}/SettingsHubLogicTest.kt`,
   `${SCREEN_TEST}/SliderLogicTest.kt`,
+  `${SCREEN_TEST}/downloads/DownloadsLogicTest.kt`,
   `${DATA_TEST}/HubValuesTest.kt`,
   `${DATA_TEST}/SettingsStateTest.kt`,
   `${DATA_TEST}/DownloadsStateTest.kt`,
@@ -168,7 +171,7 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers search, focus, the hub rows, the slider stops and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'HubValuesTest', 'SettingsStateTest', 'DownloadsStateTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check('the suite covers search, focus, the hub rows, the slider stops, the retry and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'DownloadsLogicTest', 'HubValuesTest', 'SettingsStateTest', 'DownloadsStateTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-settings-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];

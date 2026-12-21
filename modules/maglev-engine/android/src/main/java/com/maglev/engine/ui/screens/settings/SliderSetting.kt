@@ -54,6 +54,7 @@ internal fun SliderSetting(
     modifier: Modifier = Modifier,
     caption: String? = null,
     typing: SliderTyping? = null,
+    customLabel: String? = null,
     exactPosition: Boolean = false,
 ) {
     val colors = MaglevTheme.colors
@@ -75,7 +76,7 @@ internal fun SliderSetting(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 KitText(label, type.bodyStrong, colors.text, Modifier.weight(1f), MaglevTypeSize.base)
-                if (typing != null) {
+                if (typing != null && customLabel == null) {
                     PressableScale(
                         onPress = { open = true },
                         haptic = MaglevHaptic.Tap,
@@ -90,6 +91,19 @@ internal fun SliderSetting(
                 } else {
                     // The slider itself speaks the value; the text beside the label would repeat it.
                     KitText(text, type.mono, colors.text, Modifier.a11yHidden(), MaglevTypeSize.base)
+                }
+                if (typing != null && customLabel != null) {
+                    KitText("·", type.mono, colors.textMuted, Modifier.a11yHidden(), MaglevTypeSize.base)
+                    PressableScale(
+                        onPress = { open = true },
+                        haptic = MaglevHaptic.Tap,
+                        modifier =
+                            Modifier.semantics {
+                                contentDescription = "$customLabel ${label.lowercase()}"
+                            },
+                    ) {
+                        KitText(customLabel, type.bodyStrong, colors.accentText, fontSize = MaglevTypeSize.base)
+                    }
                 }
             }
             StepSlider(

@@ -23,6 +23,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.downloads.DownloadsScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
@@ -59,6 +60,15 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 val tabPrefs = ComposeData.tabPrefs
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                }
+            },
+            // Settings › Downloads (US37). The payload comes from SettingsStore, the two auxiliary
+            // prefs from the host's DownloadsPrefsStore.
+            "/settings/downloads" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                val downloadsPrefs = ComposeData.downloadsPrefs
+                if (settings != null && downloadsPrefs != null) {
+                    DownloadsScreen(navigation, settings, downloadsPrefs)
                 }
             },
         ),
