@@ -238,6 +238,8 @@ test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stac
 test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
 test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
 test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, payload reads) compiles against android.jar and passes under JUnit.
+test-compose-choose-videos|ui|The Compose Choose Videos screen keeps the RN copy, sections, states, accessibility and one source of truth.
+test-compose-choose-videos-jvm|ui|The pure Choose Videos suite compiles against android.jar and passes under JUnit, and the screen compiles against Compose 1.7.6.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
