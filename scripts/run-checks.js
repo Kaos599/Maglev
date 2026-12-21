@@ -250,6 +250,7 @@ test-compose-about|ui|The Compose About screen keeps the RN copy, rows, states, 
 test-compose-about-jvm|ui|The pure About logic and crash-log suite runs green under JUnit.
 test-compose-licenses|ui|The Compose Settings › Licenses screen keeps the generated rows, the RN copy and accessibility contract.
 test-compose-notifications|ui|The Compose Settings › Notifications screen keeps the RN copy, keys, states and accessibility contract.
+test-compose-power|ui|The Compose Settings › Power screen keeps the RN copy, stops, keys, states and accessibility contract.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };

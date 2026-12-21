@@ -36,12 +36,13 @@ internal fun isSystemLightUiMode(uiMode: Int): Boolean =
 
 /**
  * The settings a Compose screen collects. It reads the payload the app already saved (no second
- * copy of the schema: [appearanceOf] is the same fallback rule as ThemeContext) and writes a change
- * back into that same payload.
+ * copy of the schema: [appearanceOf] is the same fallback rule as ThemeContext, [powerOf] the
+ * screen's own reads) and writes a change back into that same payload.
  *
- * The Kotlin host owns [appearance], the onboarding slice ([onboarding]) and the downloads
- * settings; a screen only collects them and calls [updateAppearance], [updateOnboarding] or
- * [updateDownloads] with what a person picked.
+ * The Kotlin host owns [appearance], [power], the onboarding slice ([onboarding]), the notices
+ * and the downloads settings; a screen only collects them and calls [updateAppearance],
+ * [updatePower], [updateOnboarding], [updateNotifications] or [updateDownloads] with what a
+ * person picked.
  *
  * One payload, two in-memory caches while the React Native screens still run (this one and
  * MaglevSettingsStore.ts). Every write here re-reads the payload from disk under [lock] and
@@ -77,6 +78,9 @@ internal class SettingsStore(
     private val _notifications = MutableStateFlow(UiNotifications())
     val notifications: StateFlow<UiNotifications> = _notifications.asStateFlow()
 
+    private val _power = MutableStateFlow(UiPower())
+    val power: StateFlow<UiPower> = _power.asStateFlow()
+
     /** Re-reads the saved payload. Never throws: unreadable storage keeps the last value. */
     fun reload() {
         synchronized(lock) {
@@ -90,6 +94,7 @@ internal class SettingsStore(
             _downloads.value = downloadsOf(body)
             _onboarding.value = onboardingOf(body)
             _notifications.value = notificationsOf(body)
+            _power.value = powerOf(body)
         }
     }
 
@@ -173,6 +178,19 @@ internal class SettingsStore(
         kv.write(settingsJson(kv.read(), notifications = next))
         _notifications.value = next
         onNotificationsSaved(next)
+    }
+
+    /**
+     * Changes the power settings and saves them into the same payload. A no-op change writes
+     * nothing, and only the power object is rewritten: the appearance and every other field
+     * stay exactly as they are on disk.
+     */
+    fun updatePower(transform: (UiPower) -> UiPower) {
+        val current = _power.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(powerJson(kv.read(), next))
+        _power.value = next
     }
 
     companion object {

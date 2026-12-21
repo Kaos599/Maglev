@@ -154,7 +154,7 @@ function balanced(src) {
   const noticesTs = read('modules/maglev-engine/src/MaglevSettings.types.ts');
   const interfaceProps = [...block(noticesTs, 'export interface NotificationSettings {', '}').matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1]);
   const ktFields = [...ktSettings.matchAll(/val (\w+): (?:String|Boolean)/g)].map((m) => m[1]);
-  const uiFields = [...block(ktSettings, 'internal data class UiNotifications(', ') {').matchAll(/val (\w+): (?:String|Boolean)/g)].map((m) => m[1]);
+  const uiFields = [...block(ktSettings, 'internal data class UiNotifications(', '\n)').matchAll(/val (\w+): (?:String|Boolean)/g)].map((m) => m[1]);
   check(`NotificationSettings has ${interfaceProps.length} fields (${interfaceProps.join(', ')})`, interfaceProps.length === 2);
   check('UiNotifications has exactly the schema fields', JSON.stringify(interfaceProps) === JSON.stringify(uiFields), `TS ${interfaceProps} KT ${uiFields}`);
   check('both fields are in the one settings payload', interfaceProps.every((f) => ktFields.includes(f) || new RegExp(`notifications\\["${f}"\\]`).test(ktSettings)));

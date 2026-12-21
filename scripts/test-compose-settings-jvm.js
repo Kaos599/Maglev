@@ -2,8 +2,9 @@
 /**
  * Runs the pure Kotlin settings suite with JUnit, without Gradle and without a device.
  *
- * Compiles the settings index/search, the hub's pure row model and their JUnit files with a
- * Kotlin compiler (from the Gradle cache when kotlinc is not installed), against android.jar
+ * Compiles the settings index/search, the hub's pure row model, the Power slider's decisions,
+ * the settings payload store and their JUnit files with a Kotlin compiler (from the Gradle
+ * cache when kotlinc is not installed), against android.jar
  * from the local SDK, and runs each test class through JUnit. The same classes run in CI as part
  * of `:maglev-engine:testDebugUnitTest`; this is the same evidence, sooner.
  *
@@ -34,6 +35,8 @@ const PURE = [
   `${SCREEN}/hub/SettingsHubLogic.kt`,
   `${SCREEN}/notifications/NotificationsCopy.kt`,
   `${SCREEN}/notifications/NotificationsLogic.kt`,
+  `${SCREEN}/power/PowerCopy.kt`,
+  `${SCREEN}/power/PowerLogic.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/HubValues.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/EngineFacts.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsState.kt',
@@ -162,6 +165,7 @@ const TEST_FILES = [
   `${SCREEN_TEST}/SliderLogicTest.kt`,
   `${SCREEN_TEST}/downloads/DownloadsLogicTest.kt`,
   `${SCREEN_TEST}/notifications/NotificationsLogicTest.kt`,
+  `${SCREEN_TEST}/power/PowerLogicTest.kt`,
   `${DATA_TEST}/HubValuesTest.kt`,
   `${DATA_TEST}/SettingsStateTest.kt`,
   `${DATA_TEST}/DownloadsStateTest.kt`,
@@ -175,7 +179,7 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers search, focus, the hub rows, the slider stops, the retry, the notifications decisions and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'DownloadsLogicTest', 'NotificationsLogicTest', 'HubValuesTest', 'SettingsStateTest', 'DownloadsStateTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check('the suite covers search, focus, the hub rows, the slider stops, the retry, the notifications and power decisions and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'DownloadsLogicTest', 'NotificationsLogicTest', 'PowerLogicTest', 'HubValuesTest', 'SettingsStateTest', 'DownloadsStateTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-settings-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];

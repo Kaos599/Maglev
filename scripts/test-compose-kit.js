@@ -234,7 +234,7 @@ console.log('TextField');
   check('TextField: mono turns off autocapitalize', /KeyboardCapitalization\.None/.test(ktSrc));
   check('TextField: 44 dp minimum (48 for lg)', /MaglevTouch\.min\.dp/.test(ktSrc) && /MaglevTouch\.min\.dp \+ MaglevSpacing\.xs/.test(ktSrc));
   // The input is one line tall inside the box; a tap on the box's padding must still focus it.
-  check('TextField: a tap anywhere in the box focuses the field', /detectTapGestures\(onTap = \{ focusRequester\.requestFocus\(\) \}\)/.test(ktSrc));
+  check('TextField: a tap anywhere in the box focuses the field', /detectTapGestures\(onTap = \{ effectiveRequester\.requestFocus\(\) \}\)/.test(ktSrc));
   check('TextField: an empty error is not invalid', /val invalid = !error\.isNullOrEmpty\(\)/.test(ktSrc));
 }
 

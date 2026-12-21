@@ -171,6 +171,20 @@ First run: `ui/screens/onboarding/` ports `app/onboarding.tsx` with its parts fr
 
 **Unverified.** No Compose artifacts and no emulator here: `LicensesScreen.kt` is source-checked, never compiled or rendered. US40's Gradle verify step (`./gradlew :app:assembleDebug`) was not run.
 
+## Settings · Power (US45)
+
+`ui/screens/settings/power/` ports `app/settings/power.tsx` with the shared parts it reads (`SettingsPage`, `Card`, `Caption`, `ListRow`, `Toggle`, `SliderSetting`, `StepSlider`, `InputSheet`).
+
+- **Copy and structure.** `PowerCopy.kt` carries every string the page shows (the title, both rows and their captions, Off and the percent, the typing sheet's unit, error and buttons) and `PowerLogic.kt` the pure decisions: the 21 five-percent cutoff stops, the nearest stop and the exact thumb position for a value between two, the Off/percent label, the stop names (none for 21 stops, as in `SliderSetting`), and the typed-level rule (`parseIntIn(raw, 0, 100)`).
+- **Kit.** `StepSlider.kt` joins the kit: one thumb on a track, the whole 44 dp strip as the grab area, a tick per stop (gated by Vibration), stop names under the track, and the adjustable contract (spoken label and value, a range with its steps, TalkBack's increment and decrement). The thumb is touched before it steps, so a saved value between stops is not snapped by a touch.
+- **Settings.** `UiPower` and `powerOf` in the data layer read the same `power` object the React Native screen reads, and `SettingsStore.updatePower` writes it back with `powerJson`: only the power object changes, and the appearance, the schema version and every field it does not know stay exactly as they are on disk. Nothing on the screen opens its own kv.
+
+**Verification.** `scripts/test-compose-power.js` compares the copy string by string, the stops, the two setting keys and their schema defaults against `MaglevSettings.types.ts`, the engine config's reads of the same keys, the section order, the accessibility contract (switch label, adjustable slider, the value button and its hint, 44 dp targets, hidden inner text, the typing sheet's label, error and Save) and the one-store rule. `PowerLogicTest` (7 tests) runs the slider decisions and `SettingsStateTest` (3 more) the power payload reads and writes; `scripts/test-compose-settings-jvm.js` compiles 15 pure files and 6 JUnit classes against `android.jar` with the cached Kotlin compiler and runs 65 tests.
+
+**Known divergences.** The slider has no thumb-grow animation and no drag-to-dismiss interplay with the sheet; a vertical drag scrolls the page (the slider only takes horizontal drags), where RN fails its pan after 12 dp. The typing sheet is a plain Compose `Sheet`: no slide animation, and focus is requested when it opens rather than when a slide ends. `TextField` gained an optional `FocusRequester` for that focus. The stop names are placed by the slider, not clamped, as in RN.
+
+**Unverified.** No Compose artifacts and no emulator here: `PowerScreen`, `StepSlider` and the sheet are source-checked, never compiled or rendered, and no Gradle build or instrumentation test ran. The JVM suite proves the pure stops, labels, parsing and payload writes, not the composables.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.

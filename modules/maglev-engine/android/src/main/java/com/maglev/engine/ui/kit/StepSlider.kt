@@ -2,7 +2,7 @@ package com.maglev.engine.ui.kit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -50,11 +51,12 @@ import kotlin.math.roundToInt
  * each stop is named under the track inside the same strip.
  *
  * [index] may be a fraction, for a saved value between two stops; [nearestIndex] is the stop
- * named as current (the lit label and the spoken value). A touch on the thumb never snaps a
- * fractional value onto its nearest stop; a screen reader's increment or decrement does.
+ * named as current (the lit label and the spoken value). Touching the thumb never snaps a
+ * fractional value onto its nearest stop; a screen reader's increment, decrement or progress
+ * change does.
  *
  * Compose has no adjustable role with a text value: the slider reports a range and its stop,
- * and its label carries the words (RN also reads `valueText`).
+ * and [valueText] is the spoken state description.
  */
 @Composable
 internal fun StepSlider(
@@ -75,6 +77,7 @@ internal fun StepSlider(
     val last = maxOf(steps - 1, 1)
     val nearest = nearestIndex ?: Math.round(index).toInt()
     val labelled = stopLabels != null && stopLabels.size == steps
+    // The track sits high enough in the 44 dp strip that stop names fit under it.
     val trackCy = if (labelled) 16.dp else MaglevTouch.min / 2
     var widthPx by remember { mutableIntStateOf(0) }
     val inset = MaglevTouch.min / 2
@@ -100,6 +103,7 @@ internal fun StepSlider(
         return (((x - insetPx) / trackWidthPx).coerceIn(0f, 1f) * last).roundToInt()
     }
 
+    // Gesture callbacks read the latest values through these, so a drag never sees a stale index.
     val moveNow = rememberUpdatedState<(Int, Boolean) -> Unit> { next, stepping -> move(next, stepping) }
     val indexAtNow = rememberUpdatedState<(Float) -> Int> { x -> indexAt(x) }
 
@@ -113,6 +117,9 @@ internal fun StepSlider(
                     contentDescription = label
                     stateDescription = valueText(nearest)
                     progressBarRangeInfo = ProgressBarRangeInfo(nearest.toFloat(), 0f..last.toFloat())
+                    // TalkBack's increment and decrement, the RN accessibility actions: from a
+                    // fractional index, increment floors and decrement ceils, so both land on a
+                    // stop instead of snapping the saved value onto its nearest one.
                     customActions =
                         listOf(
                             CustomAccessibilityAction("Increment") {
@@ -124,14 +131,20 @@ internal fun StepSlider(
                                 true
                             },
                         )
+                    setProgress { target ->
+                        val next = if (target >= nearest) floor(index).toInt() + 1 else ceil(index).toInt() - 1
+                        moveNow.value(next, true)
+                        true
+                    }
                 }
                 .pointerInput(last, widthPx) {
                     detectTapGestures { offset -> moveNow.value(indexAtNow.value(offset.x), false) }
                 }
                 .pointerInput(last, widthPx) {
-                    detectDragGestures(
+                    // Horizontal only: a vertical drag stays with the settings page's scroll.
+                    detectHorizontalDragGestures(
                         onDragStart = { offset -> moveNow.value(indexAtNow.value(offset.x), false) },
-                        onDrag = { change, _ ->
+                        onHorizontalDrag = { change, _ ->
                             change.consume()
                             moveNow.value(indexAtNow.value(change.position.x), false)
                         },
@@ -160,7 +173,7 @@ internal fun StepSlider(
         ) {
             Box(
                 Modifier
-                    .size(20.dp) // design-exception: thumb geometry, the radius is half of it
+                    .size(20.dp) // design-exception: thumb geometry, its radius is half of it
                     .background(colors.accent, CircleShape)
                     .border(2.dp, colors.bg, CircleShape),
             )

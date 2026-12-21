@@ -34,6 +34,7 @@ import com.maglev.engine.ui.screens.settings.licenses.LicensesScreen
 import com.maglev.engine.ui.screens.settings.downloads.DownloadsScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.settings.notifications.NotificationsScreen
+import com.maglev.engine.ui.screens.settings.power.PowerScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.screens.transfers.DebridItem
@@ -108,6 +109,10 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
                     val permissions by ComposeData.engineStatus.permissions.collectAsState()
                     NotificationsScreen(navigation, settings, permissions)
                 }
+            },
+            // Settings › Power (US45): reads and writes the same settings payload.
+            "/settings/power" to ComposeScreen { _, navigation ->
+                ComposeData.settings?.let { settings -> PowerScreen(navigation, settings) }
             },
         ),
     )

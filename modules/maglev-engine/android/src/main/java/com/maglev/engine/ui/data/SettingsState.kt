@@ -49,6 +49,16 @@ internal data class UiNotifications(
     val bigOwn: Boolean = DEFAULT_BIG_OWN_NOTICE,
 )
 
+/**
+ * The power settings a Compose screen reads and writes (MaglevSettings.types.ts PowerSettings):
+ * whether downloads wait for the charger, and the battery level under which they pause
+ * (0 turns it off).
+ */
+internal data class UiPower(
+    val downloadOnlyWhileCharging: Boolean = DEFAULT_DOWNLOAD_ONLY_WHILE_CHARGING,
+    val batteryCutoffThreshold: Int = DEFAULT_BATTERY_CUTOFF,
+)
+
 /** The kv key the React Native settings store writes (MaglevSettingsStore.ts `storageKey`). */
 internal const val SETTINGS_KEY = "maglev_settings"
 
@@ -66,6 +76,8 @@ internal const val DEFAULT_SHOW_FILE_ICONS = true
 internal const val DEFAULT_VIBRATION = true
 internal const val DEFAULT_DOWNLOAD_NOTICES = "summary"
 internal const val DEFAULT_BIG_OWN_NOTICE = false
+internal const val DEFAULT_DOWNLOAD_ONLY_WHILE_CHARGING = false
+internal const val DEFAULT_BATTERY_CUTOFF = 20
 
 /** Every value the downloads-in-notifications choice offers (NotificationSettings.downloads). */
 internal val DOWNLOAD_NOTICE_MODES: Set<String> = setOf("summary", "each")
@@ -156,6 +168,19 @@ internal fun notificationsOf(settings: Map<String, Any?>): UiNotifications {
 }
 
 /**
+ * The power settings a saved body asks for, read exactly as the React Native screen reads them
+ * (`settings.power` in app/settings/power.tsx): a missing or mistyped field is the schema default.
+ * The cutoff is not clamped here: the schema says 0 to 100, and the slider shows whatever is saved.
+ */
+internal fun powerOf(settings: Map<String, Any?>): UiPower {
+    val power = settings["power"] as? Map<*, *> ?: emptyMap<Any, Any>()
+    return UiPower(
+        downloadOnlyWhileCharging = power["downloadOnlyWhileCharging"] as? Boolean ?: DEFAULT_DOWNLOAD_ONLY_WHILE_CHARGING,
+        batteryCutoffThreshold = (power["batteryCutoffThreshold"] as? Number)?.toInt() ?: DEFAULT_BATTERY_CUTOFF,
+    )
+}
+
+/**
  * The settings body of a stored payload. The store saves `{version, settings}`; an older payload
  * is the body itself. Unreadable or empty JSON is an empty body, which reads as every default.
  */
@@ -165,6 +190,30 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
     if (parsed["ok"] == false) return emptyMap()
     @Suppress("UNCHECKED_CAST")
     return (parsed["settings"] as? Map<String, Any?>) ?: parsed
+}
+
+/** The parsed payload and whether it has the `{version, settings}` envelope. */
+private fun parsePayload(raw: String?): Pair<Map<String, Any?>, Boolean> {
+    val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
+    return parsed to (parsed["settings"] is Map<*, *>)
+}
+
+/** The payload's settings body, mutable, keeping every field the caller does not change. */
+private fun bodyOf(parsed: Map<String, Any?>): LinkedHashMap<String, Any?> {
+    @Suppress("UNCHECKED_CAST")
+    return LinkedHashMap(((if (parsed["settings"] is Map<*, *>) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
+}
+
+/** [body] written back into the payload, keeping the envelope and its version when there was one. */
+private fun payloadJson(parsed: Map<String, Any?>, envelope: Boolean, body: Map<String, Any?>): String {
+    val out = LinkedHashMap<String, Any?>()
+    if (envelope) {
+        out.putAll(parsed)
+        out["settings"] = body
+    } else {
+        out.putAll(body)
+    }
+    return Json.toJson(out)
 }
 
 /**
@@ -240,5 +289,27 @@ internal fun editSettingsJson(raw: String?, edit: (MutableMap<String, Any?>) -> 
         out.putAll(body)
     }
     return Json.toJson(out)
+
+}
+
+/**
+ * The stored payload with only the power object written. A power change never rewrites the
+ * appearance (or any other field), so the cached appearance cannot go stale over it.
+ */
+internal fun powerJson(raw: String?, power: UiPower): String {
+    val (parsed, envelope) = parsePayload(raw)
+    val body = bodyOf(parsed)
+    writePower(body, power)
+    return payloadJson(parsed, envelope, body)
+}
+
+/** Writes [power] into a settings body, keeping the power fields this host does not know. */
+private fun writePower(body: MutableMap<String, Any?>, power: UiPower) {
+    val powerMap = LinkedHashMap<String, Any?>()
+    val savedPower = body["power"] as? Map<*, *>
+    if (savedPower != null) for ((key, value) in savedPower) powerMap[key.toString()] = value
+    powerMap["downloadOnlyWhileCharging"] = power.downloadOnlyWhileCharging
+    powerMap["batteryCutoffThreshold"] = power.batteryCutoffThreshold
+    body["power"] = powerMap
 }
 
