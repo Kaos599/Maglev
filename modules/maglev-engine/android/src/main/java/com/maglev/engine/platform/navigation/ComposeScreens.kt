@@ -49,6 +49,7 @@ import com.maglev.engine.ui.screens.settings.power.PowerScreen
 import com.maglev.engine.ui.screens.settings.speed.SpeedScreen
 import com.maglev.engine.ui.screens.settings.storage.StorageScreen
 import com.maglev.engine.ui.screens.settings.updates.UpdatesScreen
+import com.maglev.engine.ui.screens.settings.whatsnew.WhatsNewScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.screens.transfers.DebridItem
@@ -152,6 +153,10 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
             "/settings/updates" to ComposeScreen { _, navigation ->
                 val updates = ComposeData.updates
                 if (updates != null) UpdatesScreen(navigation, updates)
+            },
+            // Settings › What's New (US59).
+            "/settings/whats-new" to ComposeScreen { _, navigation ->
+                WhatsNewScreen(navigation, version = installedVersion(context))
             },
         ),
     )
@@ -281,6 +286,14 @@ private class ComposeStorageActions(context: Context) : StorageActions {
         }
     }
 }
+
+/** The version expo-constants reports on the React Native side: the installed package's versionName. */
+private fun installedVersion(context: Context): String =
+    try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+    } catch (_: Throwable) {
+        ""
+    }
 
 /** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */
 @Composable
