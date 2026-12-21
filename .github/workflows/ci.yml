@@ -405,7 +405,7 @@ jobs:
       MAGLEV_KEYSTORE_PASSWORD: maglev-test
       MAGLEV_KEY_ALIAS: maglev-test
       MAGLEV_KEY_PASSWORD: maglev-test
-      # ccache for the C++ in React Native libraries (gesture-handler, reanimated, worklets, expo-modules-core, the app).
+      # ccache for the C++ in React Native libraries (gesture-handler, reanimated, worklets, the app).
       # NDK r27 reads NDK_CCACHE only as a CMake variable, not from the environment; CMake (3.17+) reads these two
       # environment variables for every module, including third-party ones.
       CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -502,19 +502,16 @@ jobs:
       - name: Build the scriptlet and redirect resources the APK carries
         run: node scripts/build-filter-resources.js
 
-      - name: Prebuild Android project
-        run: npx expo prebuild --platform android --clean
-
       - name: Build release APKs
-        # Signed with the test key (job env, plugins/withReleaseSigning.js).
+        # Signed with the test key (job env, android/app/build.gradle).
         run: |
           cd android
           chmod +x gradlew
           # --profile writes per-task timings to android/build/reports/profile (uploaded below).
-          # bundleRelease stays a separate run: plugins/withAbiSplits.js turns ABI splits off whenever a
-          # bundle task is in the same invocation (AGP refuses splits with a bundle), which would leave one APK.
+          # bundleRelease stays a separate run: the ABI splits are off whenever a bundle task is in the
+          # same invocation (AGP refuses splits with a bundle), which would leave one APK.
           # gradle-retry.sh runs Gradle again when a dependency download failed, not when the build did.
-          bash ../scripts/ci/gradle-retry.sh assembleRelease --stacktrace --profile
+          bash ../scripts/ci/gradle-retry.sh assembleRelease --stacktrace --profile -PreactNativeArchitectures=$MAGLEV_ABIS
           ccache --show-stats || true
 
       - name: Upload Gradle profile (per-task build times)
@@ -587,7 +584,7 @@ jobs:
             || { echo "::error::Expected $(echo $WANT), built $(echo $GOT_SET)"; exit 1; }
           AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
           # A dev or pull request build (MAGLEV_BUILD_LABEL set) is one base below the release.
-          BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode - (process.env.MAGLEV_BUILD_LABEL ? 1 : 0)")
+          BASE=$(node -p "require('./scripts/lib/android-version').readVersion('.').versionCode - (process.env.MAGLEV_BUILD_LABEL ? 1 : 0)")
           declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
           for apk in android/app/build/outputs/apk/release/*.apk; do
             NAME=$(basename "$apk" -release.apk); ABI=${NAME#app-}
@@ -596,7 +593,7 @@ jobs:
             echo "$NAME: versionCode $GOT (want $WANT)"
             [ "$GOT" = "$WANT" ] || { echo "::error::$NAME has versionCode $GOT, expected $WANT"; exit 1; }
             NAME_GOT=$("$AAPT2" dump badging "$apk" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
-            NAME_WANT=$(node -p "(require('./app.json').expo).version + (process.env.MAGLEV_BUILD_LABEL ? '-' + process.env.MAGLEV_BUILD_LABEL : '')")
+            NAME_WANT=$(node -p "require('./scripts/lib/android-version').readVersion('.').version + (process.env.MAGLEV_BUILD_LABEL ? '-' + process.env.MAGLEV_BUILD_LABEL : '')")
             [ "$NAME_GOT" = "$NAME_WANT" ] || { echo "::error::$NAME has versionName $NAME_GOT, expected $NAME_WANT"; exit 1; }
           done
 
@@ -691,7 +688,7 @@ jobs:
           cd android
           LINT=""
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$GITHUB_BASE_REF" = main ]; then LINT=":maglev-engine:lintRelease :app:lintRelease -PmaglevNewApiLint"; fi
-          bash ../scripts/ci/gradle-retry.sh --continue :maglev-engine:testDebugUnitTest $LINT --stacktrace
+          bash ../scripts/ci/gradle-retry.sh --continue :maglev-engine:testDebugUnitTest $LINT -PreactNativeArchitectures=$MAGLEV_ABIS --stacktrace
 
       - name: Print the lint findings
         if: failure()
@@ -758,14 +755,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
-      - name: Prebuild Android project
-        run: npx expo prebuild --platform android --clean
-
       - name: Android Lint (calls newer than minSdk 24)
         run: |
           cd android
           chmod +x gradlew
-          bash ../scripts/ci/gradle-retry.sh :maglev-engine:lintRelease :app:lintRelease -PmaglevNewApiLint --stacktrace
+          bash ../scripts/ci/gradle-retry.sh :maglev-engine:lintRelease :app:lintRelease -PmaglevNewApiLint -PreactNativeArchitectures=$MAGLEV_ABIS --stacktrace
 
       - name: Print the lint findings
         if: failure()
@@ -885,13 +879,10 @@ jobs:
       - name: Build the scriptlet and redirect resources the APK carries
         run: node scripts/build-filter-resources.js
 
-      - name: Prebuild Android project
-        run: npx expo prebuild --platform android --clean
-
       - name: Build the app bundle and try the APK set with the test key
         run: |
           set -euo pipefail
-          (cd android && bash ../scripts/ci/gradle-retry.sh bundleRelease --stacktrace)
+          (cd android && bash ../scripts/ci/gradle-retry.sh bundleRelease -PreactNativeArchitectures=$MAGLEV_ABIS --stacktrace)
           ccache --show-stats || true
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -f "$AAB"
@@ -899,7 +890,7 @@ jobs:
           curl -fsSL -o "$JAR" "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
           echo "$BUNDLETOOL_SHA256  $JAR" | sha256sum -c -
           # The AAB must carry the same scheme as the universal APK (base*10), or the APK set cannot upgrade it.
-          WANT=$(( $(node -p "const a=require('./app.json');(a.expo||a).android.versionCode") * 10 ))
+          WANT=$(( $(node -p "require('./scripts/lib/android-version').readVersion('.').versionCode") * 10 ))
           GOT=$(java -jar "$JAR" dump manifest --bundle="$AAB" --xpath /manifest/@android:versionCode)
           echo "AAB versionCode $GOT (want $WANT)"
           [ "$GOT" = "$WANT" ] || { echo "::error::AAB versionCode $GOT, expected $WANT"; exit 1; }
@@ -948,7 +939,8 @@ jobs:
         with:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            app.json
+            android/app/build.gradle
+            scripts/lib/android-version.js
             android-test-key/maglev-test.jks
             modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt
 
@@ -983,7 +975,7 @@ jobs:
           AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
           TEST_CERT=$(keytool -exportcert -keystore android-test-key/maglev-test.jks -storepass maglev-test -alias maglev-test | sha256sum | cut -d' ' -f1)
           # A dev or pull request build (MAGLEV_BUILD_LABEL set) is one base below the release.
-          BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode - (process.env.MAGLEV_BUILD_LABEL ? 1 : 0)")
+          BASE=$(node -p "require('./scripts/lib/android-version').readVersion('.').versionCode - (process.env.MAGLEV_BUILD_LABEL ? 1 : 0)")
           declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
           # dev and main both build every ABI and the universal APK.
           for abi in universal arm64-v8a armeabi-v7a x86_64; do
@@ -1103,7 +1095,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if git diff --name-only "$BASE" HEAD | grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)'; then
+          if git diff --name-only "$BASE" HEAD | grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|scripts/lib/android-version\.js|android/app/build\.gradle|android/gradle\.properties)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "Nothing the updater guards depend on changed."
@@ -1123,7 +1115,7 @@ jobs:
         run: |
           set -euo pipefail
           read -r V P N < <(node -e "
-            const v = require('./app.json').expo.version.split('.').map(Number);
+            const v = require('./scripts/lib/android-version').readVersion('.').version.split('.').map(Number);
             const [a, b, c = 0] = v;
             console.log('v' + v.join('.'), 'v' + a + '.' + b + '.' + (c + 1), 'v' + a + '.' + (b + 1));")
           for tag in "$V" "$P" "$N"; do

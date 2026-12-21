@@ -57,11 +57,10 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   assert(KOTLIN.includes('ACTION_SEND_MULTIPLE') && KOTLIN.includes('magnet:'));
   const fs = require('fs');
   const path = require('path');
-  const app = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'app.json'), 'utf8')).expo;
-  const filters = app.android.intentFilters;
-  assert(filters.some((f) => f.action === 'SEND' && f.data.some((d) => d.mimeType === 'text/plain')), 'SEND text/plain filter');
-  assert(filters.some((f) => f.action === 'SEND_MULTIPLE'), 'SEND_MULTIPLE filter');
-  assert(app.plugins.includes('./plugins/withBackupRules.js') && app.plugins.includes('./plugins/withShareIntents.js'));
+  const manifest = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/AndroidManifest.xml'), 'utf8');
+  assert(manifest.includes('android.intent.action.SEND') && manifest.includes('text/plain'), 'SEND text/plain filter');
+  assert(manifest.includes('android.intent.action.SEND_MULTIPLE'), 'SEND_MULTIPLE filter');
+  assert(manifest.includes('android:fullBackupContent="@xml/maglev_backup_rules"') && manifest.includes('com.maglev.engine.share.QuickShareActivity'));
 }
 // --- cleartext for the home network (custom assistant provider) ---
 {
@@ -79,8 +78,11 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   const other = { $: { 'android:networkSecurityConfig': '@xml/other' } };
   assert.strictEqual(applyNetworkSecurityConfig(other), false, 'existing config is kept');
   assert.strictEqual(other.$['android:networkSecurityConfig'], '@xml/other');
-  const app = require('../app.json').expo.android || require('../app.json').expo;
-  assert((app.plugins || require('../app.json').expo.plugins).includes('./plugins/withCleartextLan.js'), 'registered');
+  const fs = require('fs');
+  const path = require('path');
+  const manifest = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/AndroidManifest.xml'), 'utf8');
+  assert(manifest.includes('android:networkSecurityConfig="@xml/maglev_network_security_config"'), 'the manifest uses the network security config');
+  assert(fs.existsSync(path.join(__dirname, '..', 'android/app/src/main/res/xml/maglev_network_security_config.xml')), 'the config is committed');
 }
 // --- release signing (env-driven, debug fallback) ---
 {
@@ -98,6 +100,7 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   assert.strictEqual(out.split(MARKER).length - 1, 1, 'single marker');
   assert.strictEqual(applyReleaseSigning(out), out, 'release signing not idempotent');
   assert.throws(() => applyReleaseSigning('dependencies {}'), /android \{/);
-  assert(require('../app.json').expo.plugins.includes('./plugins/withReleaseSigning.js'), 'registered');
+  const gradle = require('fs').readFileSync(require('path').join(__dirname, '..', 'android/app/build.gradle'), 'utf8');
+  assert(gradle.includes('MAGLEV_KEYSTORE_PATH') && gradle.includes('enableV1Signing = false') && gradle.includes('enableV2Signing = true') && gradle.includes('enableV3Signing = true'), 'the committed Gradle has the release signing');
 }
 console.log('test-plugins: all assertions passed');

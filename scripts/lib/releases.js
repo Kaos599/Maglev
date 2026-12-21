@@ -71,14 +71,27 @@ function git(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
 }
 
-/** expo.android.versionCode at a tag (the base code), or the tag's formula when git or the file can't say. */
+/** versionCode in android/app/build.gradle at a tag (the base code), or the tag's formula when git or the file can't say. */
 function baseCodeAtTag(tag) {
-  try {
-    const app = JSON.parse(git(['show', `${tag}:app.json`]));
-    const code = (app.expo || app).android.versionCode;
-    if (Number.isInteger(code) && code > 0) return code;
-  } catch {
-    // No history here (a shallow checkout) or no app.json at that tag.
+  const sources = [
+    // Tags after the Expo removal carry the version in the Gradle build.
+    { file: 'android/app/build.gradle', read: (text) => require('./android-version').parseGradle(text).versionCode },
+    // Older tags still carry app.json, and their releases are already published with its codes.
+    {
+      file: 'app.json',
+      read: (text) => {
+        const app = JSON.parse(text);
+        return ((app.expo || app).android || {}).versionCode;
+      },
+    },
+  ];
+  for (const source of sources) {
+    try {
+      const code = source.read(git(['show', `${tag}:${source.file}`]));
+      if (Number.isInteger(code) && code > 0) return code;
+    } catch {
+      // No history here (a shallow checkout), or no such file at that tag.
+    }
   }
   return baseCodeFromTag(tag);
 }

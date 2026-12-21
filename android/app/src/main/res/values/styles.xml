@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- AppTheme is the post-splash theme (MainActivity calls setTheme before super.onCreate). Its window
-         background is Void so no platform grey shows between the splash leaving and the first React frame. -->
+    <!-- AppTheme is the theme React draws in. Its window background is Void so no platform grey
+         shows between the splash leaving and the first React frame. -->
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/maglev_window_background</item>
+    </style>
+
+    <!-- The launch theme MainActivity starts in: the splash mark centered on Void, drawn as the window
+         background until React's first frame covers it. -->
+    <style name="Theme.Maglev.Splash" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@drawable/maglev_splash</item>
+        <item name="android:statusBarColor">@color/maglev_window_background</item>
+        <item name="android:navigationBarColor">@color/maglev_window_background</item>
     </style>
 </resources>

@@ -59,17 +59,13 @@ async function main() {
   check('the style is UI only: toNativeConfig never reads it', !/fontStyle/.test(nativeCfg));
 
   // ---- every style maps every slot to a loaded font
-  // Fonts are built into the APK by the expo-font config plugin (app.json), under the FONT_NAMES family names.
-  const appJson = JSON.parse(read('app.json'));
-  const fontPlugin = (appJson.expo.plugins || []).find((p) => Array.isArray(p) && p[0] === 'expo-font');
-  const families = (fontPlugin && fontPlugin[1] && fontPlugin[1].android && fontPlugin[1].android.fonts) || [];
-  const loaded = new Set();
-  for (const f of families) {
-    loaded.add(f.fontFamily);
-    for (const d of f.fontDefinitions || []) check(`font file exists for ${f.fontFamily}`, fs.existsSync(path.join(root, d.path)), d.path);
-  }
+  // Fonts are built into the APK: MainApplication registers each FONT_NAMES family from
+  // android/app/src/main/res/font, and the family XML files reference the bundled ttf faces.
+  const fonts = require('./lib/android-fonts');
+  const loaded = new Set(Object.keys(fonts.registeredFonts()));
+  check('every registered family has a font file', fonts.fontsPresent().length === 0, fonts.fontsPresent().join(','));
   const names = Object.values(FS.FONT_NAMES);
-  check('app.json embeds every FONT_NAMES family', names.every((n) => loaded.has(n)), `${names.filter((n) => loaded.has(n)).length} of ${names.length}`);
+  check('MainApplication embeds every FONT_NAMES family', names.every((n) => loaded.has(n)), `${names.filter((n) => loaded.has(n)).length} of ${names.length}`);
   check('_layout no longer waits on useFonts', !/useFonts\(/.test(read('app/_layout.tsx')));
   for (const style of FS.FONT_STYLES) {
     const map = FS.fontFamilies[style];

@@ -1,6 +1,9 @@
 package com.maglev.engine.platform.filesystem
 
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -51,7 +54,47 @@ object FileSystem {
         return if (intermediates) dir.mkdirs() else dir.mkdir()
     }
 
-    fun readText(path: String): String = File(path).readText(Charsets.UTF_8)
+    private fun isContent(path: String): Boolean = path.startsWith("content://")
+
+    /** Bytes of a file or a content address; -1 when the provider does not say. */
+    fun size(context: Context, path: String): Long {
+        if (!isContent(path)) return File(path).length()
+        val uri = Uri.parse(path)
+        val fromFd = try {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        } catch (t: Throwable) {
+            -1L
+        }
+        if (fromFd >= 0) return fromFd
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+            } ?: -1L
+        } catch (t: Throwable) {
+            -1L
+        }
+    }
+
+    fun readText(context: Context, path: String): String {
+        if (!isContent(path)) return File(path).readText(Charsets.UTF_8)
+        val stream = context.contentResolver.openInputStream(Uri.parse(path))
+            ?: throw IOException("Couldn't read the file")
+        return stream.use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    /**
+     * Writes [text] as a new document named [name] in the folder [treeUri] (a SAF tree the user
+     * picked). Returns the new document's address.
+     */
+    fun writeTextToTree(context: Context, treeUri: String, name: String, mime: String, text: String): String {
+        val tree = Uri.parse(treeUri)
+        val doc = DocumentsContract.createDocument(context.contentResolver, tree, mime, name)
+            ?: throw IOException("Couldn't make $name in that folder")
+        val stream = context.contentResolver.openOutputStream(doc)
+            ?: throw IOException("Couldn't write $name")
+        stream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        return doc.toString()
+    }
 
     fun writeText(path: String, text: String) {
         val file = File(path)

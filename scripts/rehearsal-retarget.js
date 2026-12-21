@@ -39,7 +39,9 @@ const REAL_APP_ID = 'com.maglev';
 const SUFFIX = '.rehearsal';
 const REHEARSAL_APP_ID = REAL_APP_ID + SUFFIX;
 const MARKER = '.rehearsal.json';
-const PLUGIN = 'plugins/withRehearsal.js';
+const APP_GRADLE = 'android/app/build.gradle';
+const APP_STRINGS = 'android/app/src/main/res/values/strings.xml';
+const REHEARSAL_BLOCK = 'maglev-rehearsal-build';
 
 const UPDATE_DIR = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/update';
 const F = {
@@ -53,7 +55,6 @@ const F = {
   manifestJs: 'scripts/update-manifest.js',
   ciYml: '.github/workflows/ci.yml',
   releaseYml: '.github/workflows/release-apk.yml',
-  appJson: 'app.json',
 };
 
 function fail(message) {
@@ -86,10 +87,11 @@ const exists = (root, f) => fs.existsSync(path.join(root, f));
 function realValueProblems(root) {
   const p = [];
   if (exists(root, MARKER)) p.push(`${MARKER} exists: this tree was retargeted at a rehearsal fork`);
-  if (exists(root, PLUGIN)) p.push(`${PLUGIN} exists: this tree builds com.maglev.rehearsal`);
-  const app = JSON.parse(read(root, F.appJson)).expo;
-  if (app.android.package !== REAL_APP_ID) p.push(`app.json package is ${app.android.package}`);
-  if ((app.plugins || []).some((x) => (Array.isArray(x) ? x[0] : x) === `./${PLUGIN}`)) p.push(`app.json loads ${PLUGIN}`);
+  const gradle = exists(root, APP_GRADLE) ? read(root, APP_GRADLE) : '';
+  if (!new RegExp(`applicationId\\s+['"]${REAL_APP_ID}['"]`).test(gradle)) p.push(`${APP_GRADLE} does not set applicationId ${REAL_APP_ID}`);
+  if (gradle.includes(REHEARSAL_BLOCK) || gradle.includes(`applicationIdSuffix "${SUFFIX}"`)) p.push(`${APP_GRADLE} builds com.maglev${SUFFIX}`);
+  const strings = exists(root, APP_STRINGS) ? read(root, APP_STRINGS) : '';
+  if (!/<string name="app_name">Maglev<\/string>/.test(strings)) p.push(`${APP_STRINGS} does not name the app Maglev`);
   if (exists(root, F.updatePicker) && !new RegExp(`const val REPO_ID = ${REAL_REPO_ID}L\\b`).test(read(root, F.updatePicker))) {
     p.push(`UpdatePicker.REPO_ID is not ${REAL_REPO_ID}`);
   }
@@ -166,25 +168,6 @@ function plan(root, edits) {
   return { files, log };
 }
 
-const PLUGIN_SOURCE = `// Rehearsal builds only (scripts/rehearsal-retarget.js): installs as com.maglev.rehearsal, "Maglev Rehearsal", next
-// to the real app. The Kotlin namespace stays com.maglev; everything that names the package at run time reads
-// context.packageName or \${applicationId}.
-const MARKER = 'maglev-rehearsal-build';
-
-function withRehearsal(config) {
-  const { withAppBuildGradle } = require('expo/config-plugins');
-  if (!String(config.name || '').endsWith(' Rehearsal')) config.name = \`\${config.name || 'Maglev'} Rehearsal\`;
-  return withAppBuildGradle(config, (c) => {
-    if (!c.modResults.contents.includes(MARKER)) {
-      c.modResults.contents += \`\\n// \${MARKER}\\nandroid {\\n    defaultConfig {\\n        applicationIdSuffix "${SUFFIX}"\\n    }\\n}\\n\`;
-    }
-    return c;
-  });
-}
-
-module.exports = withRehearsal;
-`;
-
 function retarget(opts) {
   const root = path.resolve(typeof opts.root === 'string' ? opts.root : '.');
   const repo = String(opts.repo || '');
@@ -256,12 +239,19 @@ function retarget(opts) {
 
   const { files, log } = plan(root, edits.filter((e) => !e.skip));
 
-  const app = JSON.parse(read(root, F.appJson));
-  app.expo.plugins = [...(app.expo.plugins || []), `./${PLUGIN}`];
-  files.set(F.appJson, `${JSON.stringify(app, null, 2)}\n`);
-  log.push(`edit   ${F.appJson}: load ./${PLUGIN}`);
-  files.set(PLUGIN, PLUGIN_SOURCE);
-  log.push(`write  ${PLUGIN}`);
+  // The rehearsal app is a separate install: its own application id suffix and launcher label, set
+  // directly in the Gradle build and the app strings (no config plugin runs any more).
+  const gradleText = read(root, APP_GRADLE);
+  if (!gradleText.includes(REHEARSAL_BLOCK)) {
+    files.set(APP_GRADLE, gradleText + `\n// ${REHEARSAL_BLOCK}\nandroid {\n    defaultConfig {\n        applicationIdSuffix "${SUFFIX}"\n    }\n}\n`);
+    log.push(`edit   ${APP_GRADLE}: applicationIdSuffix ${SUFFIX}`);
+  }
+  const stringsText = read(root, APP_STRINGS);
+  const renamed = stringsText.replace(/(<string name="app_name">)Maglev(<\/string>)/, '$1Maglev Rehearsal$2');
+  if (renamed !== stringsText) {
+    files.set(APP_STRINGS, renamed);
+    log.push(`edit   ${APP_STRINGS}: app_name Maglev Rehearsal`);
+  }
   const marker = { repo, repoId: Number(repoId), appId: REHEARSAL_APP_ID, certSha256: cert, updateKeys: keys };
   files.set(MARKER, `${JSON.stringify(marker, null, 2)}\n`);
   log.push(`write  ${MARKER}`);

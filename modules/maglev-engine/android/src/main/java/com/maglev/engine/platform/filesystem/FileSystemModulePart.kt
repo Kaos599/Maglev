@@ -30,9 +30,25 @@ internal class FileSystemPart(private val context: () -> Context?) {
 
     fun fileSystemReadText(path: String, promise: JsPromise) {
         try {
-            promise.resolve(FileSystem.readText(path))
+            val c = context() ?: throw IllegalStateException("No activity")
+            promise.resolve(FileSystem.readText(c, path))
         } catch (t: Throwable) {
             promise.reject("IO", t.message ?: "Couldn't read the file", t)
+        }
+    }
+
+    // Synchronous like file.exists: the bookmarks import reads it while deciding what to do next.
+    fun fileSystemSize(path: String): Double {
+        val c = context() ?: return -1.0
+        return FileSystem.size(c, path).toDouble()
+    }
+
+    fun fileSystemWriteTextToTree(treeUri: String, name: String, mime: String, text: String, promise: JsPromise) {
+        try {
+            val c = context() ?: throw IllegalStateException("No activity")
+            promise.resolve(FileSystem.writeTextToTree(c, treeUri, name, mime, text))
+        } catch (t: Throwable) {
+            promise.reject("IO", t.message ?: "Couldn't write the file", t)
         }
     }
 

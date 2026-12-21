@@ -86,7 +86,7 @@ async function main() {
   check('every generated resource is used by some icon, none is left over', orphans.length === 0, orphans.join(','));
   const strays = allFiles.filter((f) => !f.includes('ic_launcher_alt_'));
   check('no stray generated resources', strays.length === 0, strays.join(','));
-  check('generated resources never clash with Expo ic_launcher', !fs.readdirSync(path.join(root, res, 'drawable')).some((f) => /^ic_launcher(_|\.)/.test(f) && !f.startsWith('ic_launcher_alt_')));
+  check('generated resources never clash with the default ic_launcher', !fs.readdirSync(path.join(root, res, 'drawable')).some((f) => /^ic_launcher(_|\.)/.test(f) && !f.startsWith('ic_launcher_alt_')));
 
   // ---- previews.ts
   const pv = await import('../assets/app-icons/previews.ts');
@@ -98,61 +98,30 @@ async function main() {
   check('previews share shapes instead of repeating them', dupShapes.size < layerCount / 2, `${dupShapes.size} shapes for ${layerCount} layers`);
   check('previews are cropped like a launcher (middle 72 of 108)', pv.APP_ICON_PREVIEW_VIEWBOX === '18 18 72 72');
 
-  // ---- plugin
-  const plugin = require('../plugins/withAppIcons.js');
-  check('plugin lists the same ids in order', same(plugin.ICON_IDS, OWNER_IDS));
-  check('plugin default is teal', plugin.DEFAULT_ICON === 'teal');
-  check('app.json registers the plugin', JSON.parse(read('app.json')).expo.plugins.includes('./plugins/withAppIcons.js'));
-
-  const filter = (action, cats, data) => ({
-    action: [{ $: { 'android:name': action } }],
-    category: cats.map((c) => ({ $: { 'android:name': c } })),
-    ...(data ? { data: [{ $: data }] } : {}),
-  });
-  const fixture = () => ({
-    manifest: {
-      application: [
-        {
-          $: { 'android:name': '.MainApplication' },
-          activity: [
-            {
-              $: { 'android:name': '.MainActivity', 'android:exported': 'true' },
-              'intent-filter': [
-                filter('android.intent.action.MAIN', ['android.intent.category.LAUNCHER']),
-                filter('android.intent.action.VIEW', ['android.intent.category.DEFAULT', 'android.intent.category.BROWSABLE'], { 'android:scheme': 'magnet' }),
-                filter('android.intent.action.SEND', ['android.intent.category.DEFAULT'], { 'android:mimeType': 'text/plain' }),
-                filter('android.intent.action.SEND_MULTIPLE', ['android.intent.category.DEFAULT'], { 'android:mimeType': 'application/x-bittorrent' }),
-              ],
-            },
-            { $: { 'android:name': '.OtherActivity' } },
-          ],
-        },
-      ],
-    },
-  });
-  const out = plugin.applyManifest(fixture());
-  const app = out.manifest.application[0];
-  const main = app.activity.find((a) => a.$['android:name'] === '.MainActivity');
-  const actions = main['intent-filter'].map((f) => f.action[0].$['android:name']);
-  check('MainActivity loses MAIN/LAUNCHER', !main['intent-filter'].some((f) => f.category.some((c) => c.$['android:name'] === 'android.intent.category.LAUNCHER')));
-  check('MainActivity keeps the VIEW and share filters', same(actions, ['android.intent.action.VIEW', 'android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE']));
-  check('other activities are untouched', app.activity.some((a) => a.$['android:name'] === '.OtherActivity'));
-  const aliases = app['activity-alias'];
+  // ---- committed manifest aliases
+  const appManifest = read('android/app/src/main/AndroidManifest.xml');
+  const manifest = read('modules/maglev-engine/android/src/main/AndroidManifest.xml');
+  const aliases = [...manifest.matchAll(/<activity-alias\b([^>]*)>([\s\S]*?)<\/activity-alias>/g)]
+    .map(([, open, body]) => ({
+      $: Object.fromEntries([...open.matchAll(/android:(\w+)="([^"]*)"/g)].map((a) => [`android:${a[1]}`, a[2]])),
+      actions: [...body.matchAll(/<action\s+android:name="([^"]+)"/g)].map((m) => m[1]),
+      cats: [...body.matchAll(/<category\s+android:name="([^"]+)"/g)].map((m) => m[1]),
+      filters: (body.match(/<intent-filter\b/g) || []).length,
+    }))
+    .filter((a) => a.$['android:name'].startsWith('com.maglev.MaglevIcon_'));
   check('one alias per icon', aliases.length === 20, String(aliases.length));
   check('aliases follow the id order', same(aliases.map((a) => a.$['android:name']), OWNER_IDS.map((id) => `com.maglev.MaglevIcon_${rid(id)}`)));
-  check('every alias targets MainActivity and is exported', aliases.every((a) => a.$['android:targetActivity'] === '.MainActivity' && a.$['android:exported'] === 'true'));
-  check('every alias carries MAIN and LAUNCHER', aliases.every((a) => a['intent-filter'].length === 1 && a['intent-filter'][0].action[0].$['android:name'] === 'android.intent.action.MAIN' && a['intent-filter'][0].category[0].$['android:name'] === 'android.intent.category.LAUNCHER'));
+  check('every alias targets MainActivity and is exported', aliases.every((a) => a.$['android:targetActivity'] === 'com.maglev.MainActivity' && a.$['android:exported'] === 'true'));
+  check('every alias carries MAIN and LAUNCHER', aliases.every((a) => a.filters === 1 && a.actions.join() === 'android.intent.action.MAIN' && a.cats.join() === 'android.intent.category.LAUNCHER'));
   check('every alias has its own icon and round icon', aliases.every((a, i) => a.$['android:icon'] === `@mipmap/ic_launcher_alt_${rid(OWNER_IDS[i])}` && a.$['android:roundIcon'] === a.$['android:icon']));
   const enabled = aliases.filter((a) => a.$['android:enabled'] === 'true').map((a) => a.$['android:name']);
   check('exactly one alias is enabled, and it is teal', same(enabled, ['com.maglev.MaglevIcon_teal']), enabled.join(','));
-  check('the manifest transform is idempotent', same(plugin.applyManifest(JSON.parse(JSON.stringify(out))), out));
-  let threw = false;
-  try { plugin.applyManifest({ manifest: { application: [{ activity: [] }] } }); } catch (e) { threw = /MainActivity/.test(e.message); }
-  check('the transform throws when MainActivity is missing', threw);
+  const mainBlock = /<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?<\/activity>/.exec(appManifest);
+  check('MainActivity carries no launcher filter of its own', !!mainBlock && !/LAUNCHER/.test(mainBlock[0]));
   for (const id of OWNER_IDS) {
     const r = `ic_launcher_alt_${rid(id)}`;
     const refs = aliases.find((a) => a.$['android:name'].endsWith(`_${rid(id)}`)).$['android:icon'];
-    check(`${id}: the alias icon resolves to a generated mipmap`, refs === `@mipmap/${r}` && have(`mipmap-anydpi-v26/${r}.xml`) && have(`mipmap-anydpi/${r}.xml`));
+    check(`${id}: the alias icon resolves to a committed mipmap`, refs === `@mipmap/${r}` && have(`mipmap-anydpi-v26/${r}.xml`) && have(`mipmap-anydpi/${r}.xml`) && fs.existsSync(path.join(root, 'android/app/src/main/res', `mipmap-anydpi-v26/${r}.xml`)) && fs.existsSync(path.join(root, 'android/app/src/main/res', `mipmap-anydpi/${r}.xml`)));
   }
 
   // ---- Kotlin

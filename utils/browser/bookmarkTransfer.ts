@@ -8,7 +8,7 @@
  * Save: `Directory.pickDirectoryAsync()`, `createFile`, `write` (the same as backup).
  */
 import * as DocumentPicker from '../../modules/maglev-engine/src/platform/docpicker.ts';
-import { Directory, File } from 'expo-file-system';
+import { Directory, File } from '../../modules/maglev-engine/src/platform/filesystem.ts';
 import { maglevEngine } from 'maglev-engine';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
 import { BOOKMARK_UNDO_MS, type ShowNotice } from '../../components/browser/bookmarkActions';

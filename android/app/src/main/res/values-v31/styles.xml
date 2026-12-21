@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ system splash, the same mark and Void as the launch theme. -->
+    <style name="Theme.Maglev.Splash" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@drawable/maglev_splash</item>
+        <item name="android:statusBarColor">@color/maglev_window_background</item>
+        <item name="android:navigationBarColor">@color/maglev_window_background</item>
+        <item name="android:windowSplashScreenBackground">@color/maglev_window_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splashscreen_logo</item>
+    </style>
+</resources>

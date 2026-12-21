@@ -26,6 +26,9 @@ function repoUrl(p) {
 }
 
 const rows = [];
+// The version is what the build installs (the lockfile), not what a possibly stale local node_modules has.
+const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+const lockedVersion = (name) => lock.packages[`node_modules/${name}`] && lock.packages[`node_modules/${name}`].version;
 const names = [...Object.keys(pkg.dependencies), 'pixelarticons'].filter((n) => n !== 'maglev-engine');
 for (const name of names) {
   const f = path.join(root, 'node_modules', name, 'package.json');
@@ -33,7 +36,7 @@ for (const name of names) {
   const p = JSON.parse(fs.readFileSync(f, 'utf8'));
   const license = typeof p.license === 'string' ? p.license : p.license && p.license.type;
   if (!license) throw new Error(`${name} has no license field`);
-  rows.push({ name, version: p.version, license, url: repoUrl(p) });
+  rows.push({ name, version: lockedVersion(name) || p.version, license, url: repoUrl(p) });
 }
 
 const toml = fs.readFileSync(path.join(root, 'native/maglev-core/vendor/librqbit/Cargo.toml'), 'utf8');
@@ -82,11 +85,23 @@ rows.push({
   url: 'https://github.com/Kaos599/Maglev/tree/main/assets/licenses',
 });
 
+// The font faces ship as Android resources (android/app/src/main/res/font) now that the
+// @expo-google-fonts packages are gone. Each one is under the SIL Open Font License; the
+// upstream project is where it came from.
+for (const [name, url] of [
+  ['Inter', 'https://github.com/rsms/inter'],
+  ['Silkscreen', 'https://github.com/googlefonts/silkscreen'],
+  ['Space Mono', 'https://github.com/googlefonts/spacemono'],
+]) {
+  rows.push({ name, version: 'bundled', license: 'OFL-1.1', url });
+}
+
 // Android libraries the engine module compiles in: read from its build.gradle so a new dependency cannot be forgotten.
 // Gradle files carry no licence field, so each group maps to what it publishes; a group with no entry stops the script.
 const GRADLE_LICENSES = [
   [/^androidx\./, 'Apache-2.0', 'https://developer.android.com/jetpack/androidx'],
   [/^org\.jetbrains\./, 'Apache-2.0', 'https://github.com/JetBrains/kotlin'],
+  [/^com\.squareup\.okhttp3$/, 'Apache-2.0', 'https://square.github.io/okhttp/'],
   [/^io\.github\.junkfood02\.youtubedl-android$/, 'GPL-3.0', 'https://github.com/JunkFood02/youtubedl-android'],
 ];
 const gradle = fs.readFileSync(path.join(root, 'modules/maglev-engine/android/build.gradle'), 'utf8');

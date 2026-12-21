@@ -1,9 +1,9 @@
 /**
- * The expo-sqlite database calls the app uses, in the same shape, so a call site only changes its
- * import. On Android the work is SQLite in Kotlin (`platform/sqlite/Sqlite.kt`), declared to JS in
- * `platform/sqlite/SqliteModulePart.kt`; the same database files are opened, so nothing stored is
- * lost. Where the native module is missing (web, Node tests) it uses expo-sqlite, which is what the
- * app used before the port.
+ * The database calls the app uses. On Android the work is SQLite in Kotlin
+ * (`platform/sqlite/Sqlite.kt`), declared to JS in `platform/sqlite/SqliteModulePart.kt`; the same
+ * database files are opened, so nothing stored is lost. In plain Node (the test scripts) an
+ * in-memory node:sqlite database stands in; anywhere else without the native module, opening
+ * one is an error.
  *
  * A database handle is an integer: no SQLite object ever crosses the bridge.
  */
@@ -28,7 +28,7 @@ let bridge: Bridge | null | undefined;
  *
  * It is loaded lazily rather than imported at the top because bridge.ts imports react-native,
  * which is not importable under plain Node. Metro's bundle has `require`; a Node ESM test does not,
- * so there the load is skipped and expo-sqlite is used, as the app did before the port.
+ * so there the load is skipped and opening a database fails with a plain error.
  */
 function loadBridge(): Bridge | null {
   if (bridge === undefined) {
@@ -45,13 +45,6 @@ function nativeCall<T>(method: string, ...args: unknown[]): Promise<T> | null {
   const loaded = loadBridge();
   return loaded ? loaded.callNative<T>(method, ...args) : null;
 }
-
-type ExpoDatabase = {
-  execAsync(sql: string): Promise<void>;
-  runAsync(sql: string, params?: unknown[]): Promise<{ changes: number; lastInsertRowId?: number }>;
-  getAllAsync<T>(sql: string, params?: unknown[]): Promise<T[]>;
-  closeAsync?(): Promise<void>;
-};
 
 /**
  * One exclusive transaction over this adapter's own connection.
@@ -101,26 +94,45 @@ function nativeAdapter(id: number): SQLiteAdapter {
   return adapter;
 }
 
-function expoAdapter(db: ExpoDatabase): SQLiteAdapter {
+type NodeDatabase = {
+  exec(sql: string): void;
+  prepare(sql: string): { run(...params: unknown[]): { changes: number | bigint }; all(...params: unknown[]): unknown[] };
+  close(): void;
+};
+
+/**
+ * Plain Node (the test scripts): node:sqlite, the engine the tests already use. Every open is a
+ * fresh in-memory database, because a test must never write a database file next to the source.
+ */
+async function nodeAdapter(): Promise<SQLiteAdapter | null> {
+  if (typeof process === 'undefined' || !process.versions?.node) return null;
+  // A variable specifier keeps the Node-only module out of the Metro bundle and the type check.
+  const spec = 'node:sqlite';
+  let mod: { DatabaseSync: new (file: string) => NodeDatabase };
+  try {
+    mod = await import(spec);
+  } catch {
+    return null;
+  }
+  const db = new mod.DatabaseSync(':memory:');
   const adapter: SQLiteAdapter = {
-    execAsync: (sql) => db.execAsync(sql),
+    execAsync: async (sql) => db.exec(sql),
     runAsync: async (sql, params = []) => {
-      const result = await db.runAsync(sql, params);
-      return { changes: Number(result.changes), lastInsertRowId: Number(result.lastInsertRowId ?? 0) };
+      const r = db.prepare(sql).run(...params);
+      return { changes: Number(r.changes), lastInsertRowId: 0 };
     },
-    getAllAsync: <T,>(sql: string, params: SqlValue[] = []) => db.getAllAsync<T>(sql, params),
+    getAllAsync: async <T,>(sql: string, params: SqlValue[] = []) => db.prepare(sql).all(...params) as T[],
     withExclusiveTransactionAsync: (fn) => exclusive(adapter, fn),
-    closeAsync: async () => {
-      await db.closeAsync?.();
-    },
+    closeAsync: async () => db.close(),
   };
   return adapter;
 }
 
-/** Opens (creating it when missing) the database file `name`, the same file expo-sqlite used. */
+/** Opens (creating it when missing) the database file `name` through the native module. */
 export async function openDatabaseAsync(name: string): Promise<SQLiteAdapter> {
   const id = await nativeCall<number>('sqliteOpen', name);
   if (id != null && id >= 0) return nativeAdapter(id);
-  const expo = await import('expo-sqlite');
-  return expoAdapter((await expo.openDatabaseAsync(name)) as ExpoDatabase);
+  const node = await nodeAdapter();
+  if (node) return node;
+  throw new Error('The database is only available in the app.');
 }

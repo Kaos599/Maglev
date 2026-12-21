@@ -112,9 +112,9 @@ const latestLinks = anchors.filter((a) => /href="[^"]*\/releases\/latest"/.test(
 check('index.html: no link to releases/latest outside the FAQ prose', latestLinks.length === 0);
 const dlButtons = anchors.filter((a) => /data-dl=/.test(a));
 check('index.html: at least 4 smart Download buttons', dlButtons.length >= 4);
-const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.json'), 'utf8')).expo.version;
+const version = require('./lib/android-version').readVersion(ROOT).version;
 const baked = `https://github.com/Kaos599/Maglev/releases/download/v${version}/Maglev-v${version}-universal.apk`;
-check('index.html: every smart button bakes the universal APK of the app.json version', dlButtons.length > 0 && dlButtons.every((a) => a.includes(`href="${baked}"`)));
+check('index.html: every smart button bakes the universal APK of the Gradle version', dlButtons.length > 0 && dlButtons.every((a) => a.includes(`href="${baked}"`)));
 check('index.html: no button text says arm64 any more', !dlButtons.some((a) => /arm64/.test(a)));
 check('index.html: "All releases on GitHub" link exists', /<a[^>]*href="https:\/\/github\.com\/Kaos599\/Maglev\/releases"[^>]*>[^<]*All releases on GitHub/.test(html));
 check('index.html: static fallback lists the baked version\'s four APKs', ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'universal'].every((k) => html.includes(`/download/v${version}/Maglev-v${version}-${k}.apk"`)));

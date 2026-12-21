@@ -19,23 +19,26 @@ const wipeCalls = [];
 globalThis.__kv = kv;
 globalThis.__wipeCalls = wipeCalls;
 globalThis.__openDb = null; // set per test: () => node:sqlite DatabaseSync
+// The database adapter is replaced per test, so a test can share one database or make opening fail.
+const sqliteStub = `export async function openDatabaseAsync(name) {
+  const d = globalThis.__openDb(name);
+  const adapter = {
+    execAsync: async (sql) => { d.exec(sql); },
+    runAsync: async (sql, params = []) => { const r = d.prepare(sql).run(...params); return { changes: Number(r.changes), lastInsertRowId: 0 }; },
+    getAllAsync: async (sql, params = []) => d.prepare(sql).all(...params),
+    withExclusiveTransactionAsync: async (fn) => fn(adapter),
+    closeAsync: async () => {},
+  };
+  return adapter;
+}`;
 const stubs = {
-  'expo-sqlite/kv-store': `export default { getItemSync: (k) => globalThis.__kv.has(k) ? globalThis.__kv.get(k) : null, setItemSync: (k, v) => { globalThis.__kv.set(k, v); } };`,
-  'expo-sqlite': `export async function openDatabaseAsync(name) {
-    const d = globalThis.__openDb();
-    return {
-      name,
-      execAsync: async (sql) => { d.exec(sql); },
-      runAsync: async (sql, params = []) => { const r = d.prepare(sql).run(...params); return { changes: Number(r.changes) }; },
-      getAllAsync: async (sql, params = []) => d.prepare(sql).all(...params),
-    };
-  }`,
   'maglev-engine': `export const setHistoryWipeOnClose = async (v) => { globalThis.__wipeCalls.push(v); };`,
   react: `export const useSyncExternalStore = () => 0;`,
 };
 require('node:module').registerHooks({
   resolve(spec, ctx, next) {
     if (stubs[spec]) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' };
+    if (/platform\/sqlite\.ts$/.test(spec)) return { url: 'data:text/javascript,' + encodeURIComponent(sqliteStub), shortCircuit: true, format: 'module' };
     try {
       return next(spec, ctx);
     } catch (e) {

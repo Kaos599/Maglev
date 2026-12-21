@@ -75,7 +75,7 @@ export function isNewerFind(info: Pick<UpdateInfo, 'versionCode' | 'tag'>, insta
 }
 
 export interface Installed {
-  /** app.json version, "0.21" or "1.0.1". */
+  /** The Gradle versionName, "0.21" or "1.0.1". */
   version: string;
   /** The installed versionCode (base * 10 + ABI digit). */
   versionCode: number;
@@ -106,7 +106,7 @@ export function parseTag(tag: unknown): ParsedVersion | null {
 }
 
 /**
- * app.json versions are `<major>.<minor>` or `<major>.<minor>.<patch>`. A dev or pull request build adds `-dev.<run>`
+ * Versions are `<major>.<minor>` or `<major>.<minor>.<patch>`. A dev or pull request build adds `-dev.<run>`
  * or `-pr.<run>` (plugins/withAbiSplits.js); `build` is then true, and the build counts as older than its own release.
  */
 export function parseVersion(version: unknown): ParsedVersion | null {

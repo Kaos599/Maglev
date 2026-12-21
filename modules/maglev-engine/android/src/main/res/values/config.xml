@@ -2,4 +2,8 @@
 <!-- Build facts the JS used to read from app.json through expo-constants. -->
 <resources>
     <string name="maglev_homepage" translatable="false">https://harshdayal.dev/maglev</string>
+    <string name="maglev_privacy_url" translatable="false">https://harshdayal.dev/maglev/privacy</string>
+    <!-- A build that can hand an APK to the installer sets this true; a Play build, which must drop the
+         updater and its REQUEST_INSTALL_PACKAGES permission, sets it false. -->
+    <bool name="maglev_can_install_apks">true</bool>
 </resources>

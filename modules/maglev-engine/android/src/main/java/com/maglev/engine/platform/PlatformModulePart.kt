@@ -88,6 +88,8 @@ internal class PlatformPart(
         // Only the PR build defines this (android/app/src/pr): it installs next to the real app.
         val listenPort = res.getIdentifier("maglev_default_listen_port", "integer", c.packageName)
         if (listenPort != 0) extra["defaultListenPort"] = res.getInteger(listenPort)
+        val canInstall = res.getIdentifier("maglev_can_install_apks", "bool", c.packageName)
+        if (canInstall != 0) extra["canInstallApks"] = res.getBoolean(canInstall)
         return mapOf("version" to version, "extra" to extra)
     }
 

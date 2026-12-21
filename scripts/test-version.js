@@ -117,5 +117,12 @@ if (newest && base === newest.versionCode) {
 } else if (newest && base < newest.versionCode) {
   console.warn(`warning: base ${base} is behind the newest update manifest (${newest.tag || 'a release'}, ${newest.versionCode})`);
 }
+// The version lives in android/app/build.gradle; the release scripts read and rewrite those two lines.
+const fixture = `android {\n    defaultConfig {\n        versionCode 10700\n        versionName "1.7"\n    }\n}\n`;
+assert.deepStrictEqual(gradleVersion.parseGradle(fixture), { version: '1.7', versionCode: 10700 });
+const bumped = gradleVersion.rewriteGradle(fixture, '1.7.1', versionCode('1.7.1'));
+assert.deepStrictEqual(gradleVersion.parseGradle(bumped), { version: '1.7.1', versionCode: 10701 });
+assert.strictEqual(gradleVersion.rewriteGradle(bumped, '1.7.1', 10701), bumped, 'rewriting the same version changes nothing');
+assert.throws(() => gradleVersion.parseGradle('android { }'), /versionName/);
 
 console.log('test-version: all assertions passed');

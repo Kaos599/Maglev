@@ -7,12 +7,6 @@
 -keep class com.maglev.engine.MaglevEngineModule { *; }
 -keep class com.maglev.engine.service.MaglevTorrentService { *; }
 -keep class com.maglev.engine.storage.MaglevFileProvider { *; }
-# SplashWatchdog calls SplashScreenManager.hide() by name: expo-splash-screen is a prebuilt library this module can't
-# compile against.
--keep class expo.modules.splashscreen.SplashScreenManager {
-    public static ** INSTANCE;
-    public void hide();
-}
 # Rust calls open(String) and delete(String) on this by name during a take-over.
 -keep class com.maglev.engine.storage.Takeover$Io { *; }
 

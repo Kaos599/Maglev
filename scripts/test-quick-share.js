@@ -121,32 +121,33 @@ async function main() {
   const missing = strings.filter((s) => !text.includes(s));
   check('every plain copy string is mirrored in Kotlin', strings.length > 8 && missing.length === 0, missing.join(' | '));
 
-  // --- plugin output ---
-  console.log('plugin manifest');
-  const plugin = require('../plugins/withShareIntents.js');
-  check('plugin exports applyQuickShareManifest', typeof plugin.applyQuickShareManifest === 'function');
+  // --- committed manifest ---
+  console.log('quick share manifest');
   const ACT = 'com.maglev.engine.share.QuickShareActivity';
-  const fromAppJson = JSON.parse(read('app.json')).expo.android.intentFilters;
-  const asXml = (f) => ({
-    action: [{ $: { 'android:name': `android.intent.action.${f.action}` } }],
-    category: f.category.map((c) => ({ $: { 'android:name': `android.intent.category.${c}` } })),
-    data: f.data.map((d) => ({ $: Object.fromEntries(Object.entries(d).map(([k, v]) => [`android:${k}`, v])) })),
-  });
-  const mainFilters = [
-    ...fromAppJson.map(asXml),
-    { action: [{ $: { 'android:name': 'android.intent.action.VIEW' } }], category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }], data: [{ $: { 'android:scheme': 'maglev' } }] },
-  ];
-  const manifest = () => ({
-    manifest: {
-      application: [{ activity: [{ $: { 'android:name': '.MainActivity' }, 'intent-filter': JSON.parse(JSON.stringify(mainFilters)) }] }],
-    },
-  });
-  const run = (mf) => plugin.applyQuickShareManifest(mf);
-  const out = run(manifest());
-  const acts = out.manifest.application[0].activity;
-  const quick = acts.find((a) => a.$['android:name'] === ACT);
-  const main = acts.find((a) => a.$['android:name'] === '.MainActivity');
-  check('activity declared', !!quick);
+  const intentFiltersIn = (body) =>
+    [...body.matchAll(/<intent-filter\b[^>]*>([\s\S]*?)<\/intent-filter>/g)].map(([, f]) => ({
+      action: [...f.matchAll(/<action\s+android:name="([^"]+)"/g)].map((m) => ({ $: { 'android:name': m[1] } })),
+      category: [...f.matchAll(/<category\s+android:name="([^"]+)"/g)].map((m) => ({ $: { 'android:name': m[1] } })),
+      data: [...f.matchAll(/<data\b([^>]*?)\/?>/g)].map((m) => {
+        const $ = {};
+        for (const a of m[1].matchAll(/android:(\w+)="([^"]*)"/g)) $[`android:${a[1]}`] = a[2];
+        return { $ };
+      }),
+    }));
+  // The element named `name`, with its attributes and its intent filters.
+  const node = (xml, tag, name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = new RegExp(`<${tag}\\b[^>]*android:name="${escaped}"[^>]*>([\\s\\S]*?)<\\/${tag}>`).exec(xml);
+    if (!m) return null;
+    const open = m[0].slice(0, m[0].indexOf('>'));
+    const $ = Object.fromEntries([...open.matchAll(/android:(\w+)="([^"]*)"/g)].map((a) => [`android:${a[1]}`, a[2]]));
+    return { $, 'intent-filter': intentFiltersIn(m[1]) };
+  };
+  const moduleManifest = read('modules/maglev-engine/android/src/main/AndroidManifest.xml');
+  const appManifest = read('android/app/src/main/AndroidManifest.xml');
+  const quick = node(moduleManifest, 'activity', ACT);
+  const main = node(appManifest, 'activity', '.MainActivity');
+  check('activity declared once', (moduleManifest.match(new RegExp(`<activity\\b[^>]*android:name="${ACT.replace(/\./g, '\\.')}"`, 'g')) || []).length === 1 && !!quick);
   check('activity is exported, off the recents list, own affinity', quick && quick.$['android:exported'] === 'true' && quick.$['android:excludeFromRecents'] === 'true' && quick.$['android:taskAffinity'] === '');
   check('activity uses the translucent theme', quick && quick.$['android:theme'] === '@style/MaglevQuickShare');
   const flat = (a) => (a['intent-filter'] || []).map((f) => ({
@@ -229,31 +230,26 @@ async function main() {
   const mf = flat(main);
   check('MainActivity lost SEND, SEND_MULTIPLE, magnet and torrent filters', mf.every((f) => !f.actions.some((a) => /^SEND/.test(a)) && !f.data.some((d) => d['android:scheme'] === 'magnet' || /torrent/.test(d['android:mimeType'] || '') || /torrent/.test(d['android:pathPattern'] || ''))));
   check('MainActivity keeps its own scheme filter', mf.some((f) => f.data.some((d) => d['android:scheme'] === 'maglev')));
-  const twice = run(out);
-  check('plugin is idempotent', twice.manifest.application[0].activity.filter((a) => a.$['android:name'] === ACT).length === 1 && flat(twice.manifest.application[0].activity.find((a) => a.$['android:name'] === ACT)).length === qf.length);
-  assert.throws(() => run({ manifest: { application: [{ activity: [] }] } }), /MainActivity/);
+  check('the app manifest does not declare the card again', !/QuickShareActivity/.test(appManifest));
 
   // Open with Maglev for web links: one alias that Android counts as a browser (VIEW + BROWSABLE + http and https, no host,
   // path or type) and that can be switched off on its own. Any extra rule on it would stop Android listing Maglev.
-  const aliases = out.manifest.application[0]['activity-alias'] || [];
-  const alias = aliases.find((a) => a.$['android:name'] === 'com.maglev.OpenWebLink');
-  check('browser alias: declared once, exported, enabled in the manifest, aimed at the card', !!alias && aliases.filter((a) => a.$['android:name'] === 'com.maglev.OpenWebLink').length === 1 && alias.$['android:exported'] === 'true' && alias.$['android:enabled'] === 'true' && alias.$['android:targetActivity'] === ACT);
+  const alias = node(moduleManifest, 'activity-alias', 'com.maglev.OpenWebLink');
+  check('browser alias: declared once, exported, enabled in the manifest, aimed at the card', !!alias && (moduleManifest.match(/android:name="com\.maglev\.OpenWebLink"/g) || []).length === 1 && alias.$['android:exported'] === 'true' && alias.$['android:enabled'] === 'true' && alias.$['android:targetActivity'] === ACT);
   const af = alias ? flat(alias) : [];
   check('browser alias: exactly one filter, VIEW with DEFAULT and BROWSABLE', af.length === 1 && af[0].actions.join() === 'VIEW' && [...af[0].cats].sort().join() === 'BROWSABLE,DEFAULT');
   check('browser alias: http and https only, no host, path or type', af.length === 1 && af[0].data.length === 2 && af[0].data.every((d) => Object.keys(d).length === 1 && (d['android:scheme'] === 'http' || d['android:scheme'] === 'https')) && af[0].data.some((d) => d['android:scheme'] === 'http') && af[0].data.some((d) => d['android:scheme'] === 'https'));
   check('browser alias: the card keeps its own filters', flat(quick).length === qf.length && !(alias && quick['intent-filter'].includes(alias['intent-filter'][0])));
-  check('browser alias: replaces only its own, keeps the app icon aliases', (() => {
-    const mf = manifest();
-    mf.manifest.application[0]['activity-alias'] = [{ $: { 'android:name': 'com.maglev.MaglevIcon_lime' } }];
-    const both = run(run(mf)).manifest.application[0]['activity-alias'].map((a) => a.$['android:name']);
-    return both.length === 2 && both.includes('com.maglev.MaglevIcon_lime') && both.includes('com.maglev.OpenWebLink');
+  check('browser alias sits beside the app icon aliases', (() => {
+    const names = [...moduleManifest.matchAll(/<activity-alias\b[^>]*android:name="([^"]+)"/g)].map((m) => m[1]);
+    return names.length === 21 && names.includes('com.maglev.MaglevIcon_lime') && names.includes('com.maglev.OpenWebLink');
   })());
   check('browser alias: a plain link tap is a browser link, a typed or host-bound filter would not be', af.length === 1 && matches({ ...af[0], actions: af[0].actions }, { url: 'https://example.com/news/article', type: null, cats: ['BROWSABLE', 'DEFAULT'] }));
   {
     const qa = read(ENGINE_KT + 'share/QuickShareActivity.kt');
     const ol = read(ENGINE_KT + 'share/OpenLinks.kt');
     const mod = read(ENGINE_KT + 'share/MaglevQuickShareModule.kt');
-    check('alias routing: the alias name is the same in the plugin and Kotlin', plugin.OPEN_WEB_LINK === 'com.maglev.OpenWebLink' && qa.includes('"com.maglev.OpenWebLink"') && ol.includes('"com.maglev.OpenWebLink"'));
+    check('alias routing: the alias name is the same in the manifest and Kotlin', moduleManifest.includes('android:name="com.maglev.OpenWebLink"') && qa.includes('"com.maglev.OpenWebLink"') && ol.includes('"com.maglev.OpenWebLink"'));
     check('alias routing: an alias link counts as from a browser (never trusted, never added unasked)', /val fromBrowser = viaAlias \|\|/.test(qa));
     check('alias routing: an alias link is judged by its path, not by text in it', /ShareClassify\.classifyWebLink\(aliasLink/.test(qa) && /fun classifyWebLink/.test(read(ENGINE_KT + 'share/ShareClassify.kt')));
     check('alias routing: a page goes straight to the browser, with no card and no request', /aliasLink != null && cls\.kind == ShareKind\.WEB_PAGE && !aliasShare\) \{\s*launchApp\("maglev:\/\/browser\?url=" \+ Uri\.encode\(aliasLink\)\)/.test(qa));
