@@ -62,10 +62,18 @@ internal class BrowserSettingsStore(private val kv: BrowserKv) {
     fun reload() {
         _data.value =
             BrowserSettingsData(
-                prefs = browserPrefsOf(kv.read(BROWSER_PREFS_KEY)),
-                bookmarks = parseBookmarksJson(kv.read(BOOKMARKS_KEY)),
+                prefs = browserPrefsOf(read(BROWSER_PREFS_KEY)),
+                bookmarks = parseBookmarksJson(read(BOOKMARKS_KEY)),
             )
     }
+
+    /** kv read as the hooks do it: a store that fails reads as missing, never as a crash. */
+    private fun read(key: String): String? =
+        try {
+            kv.read(key)
+        } catch (_: Exception) {
+            null
+        }
 
     /**
      * Appends the file's links to the saved list, one write and one refresh, however many.

@@ -47,8 +47,8 @@ private val NAMED: Map<String, String> =
         put("bull", "\u2022")
         put("trade", "\u2122")
         put("euro", "\u20ac")
-        LATIN1_SYMBOLS.forEachIndexed { i, n -> put(n, (0xA0 + i).toChar().toString()) }
-        LATIN1_LETTERS.forEachIndexed { i, n -> put(n, (0xC0 + i).toChar().toString()) }
+        LATIN1_SYMBOLS.forEachIndexed { i, n -> put(n, Char(0xA0 + i).toString()) }
+        LATIN1_LETTERS.forEachIndexed { i, n -> put(n, Char(0xC0 + i).toString()) }
         // The two names that are not their Latin-1 character in a row.
         put("nbsp", " ")
         put("shy", "")

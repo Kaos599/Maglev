@@ -88,6 +88,20 @@ class BrowserSettingsStoreTest {
     }
 
     @Test
+    fun `an unreadable store reads as missing, not a crash`() {
+        val s =
+            BrowserSettingsStore(
+                object : BrowserKv {
+                    override fun read(key: String): String? = throw IllegalStateException("broken")
+
+                    override fun write(key: String, value: String) {}
+                },
+            ).also { it.reload() }
+        assertEquals(BrowserPrefsData(), s.data.value.prefs)
+        assertEquals(0, s.data.value.bookmarks.size)
+    }
+
+    @Test
     fun `the exported html is the saved list`() {
         val s = store(MemoryKv())
         s.importBookmarks(listOf(FileLink("https://a.com/", "A & B", null)), now = 1)

@@ -78,8 +78,21 @@ internal fun BrowserSettingsScreen(navigation: ComposeNavigation, store: Browser
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingImport = uri }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> pendingExport = uri }
-    val startImport: () -> Unit = { importLauncher.launch(IMPORT_TYPES) }
-    val startExport: () -> Unit = { exportLauncher.launch(null) }
+    val startImport: () -> Unit = {
+        try {
+            importLauncher.launch(IMPORT_TYPES)
+        } catch (_: Exception) {
+            // No picker app answered: the RN transfer shows the same unreadable-file line.
+            notice = BrowserNotice(BrowserSettingsCopy.unreadableFile, error = true)
+        }
+    }
+    val startExport: () -> Unit = {
+        try {
+            exportLauncher.launch(null)
+        } catch (_: Exception) {
+            notice = BrowserNotice(BrowserSettingsCopy.pickerFailed, error = true)
+        }
+    }
 
     // A new notice replaces the old one and restarts its time.
     LaunchedEffect(notice) {
@@ -90,9 +103,15 @@ internal fun BrowserSettingsScreen(navigation: ComposeNavigation, store: Browser
 
     LaunchedEffect(pendingImport) {
         val uri = pendingImport ?: return@LaunchedEffect
-        pendingImport = null
         notice = BrowserNotice(BrowserSettingsCopy.importing, autoDismissMs = null)
-        when (val result = withContext(Dispatchers.IO) { importBookmarkFile(context, store, uri) }) {
+        val result =
+            try {
+                withContext(Dispatchers.IO) { importBookmarkFile(context, store, uri) }
+            } catch (_: Exception) {
+                // Anything the file did not: the importing line never stays forever.
+                BookmarkImport.Failed(BrowserSettingsCopy.unreadableFile)
+            }
+        when (result) {
             is BookmarkImport.Failed ->
                 notice = BrowserNotice(result.message, actionLabel = BrowserSettingsCopy.pickAnother, action = startImport, error = true)
             is BookmarkImport.Done -> {
@@ -117,31 +136,44 @@ internal fun BrowserSettingsScreen(navigation: ComposeNavigation, store: Browser
                     )
             }
         }
+        // Cleared last: changing the key before the work would cancel this effect at its first suspension.
+        pendingImport = null
     }
 
     LaunchedEffect(pendingExport) {
         val tree = pendingExport ?: return@LaunchedEffect
-        pendingExport = null
         val count = store.data.value.bookmarks.size
-        val failure = withContext(Dispatchers.IO) { exportBookmarks(context, tree, store.bookmarksHtml()) }
+        val failure =
+            try {
+                withContext(Dispatchers.IO) { exportBookmarks(context, tree, store.bookmarksHtml()) }
+            } catch (_: Exception) {
+                BrowserSettingsCopy.folderFailed
+            }
         notice =
             if (failure == null) {
                 BrowserNotice(BrowserSettingsCopy.savedMessage(count))
             } else {
                 BrowserNotice(failure, actionLabel = BrowserSettingsCopy.pickFolder, action = startExport, error = true)
             }
+        pendingExport = null
     }
 
-    SettingsPage(title = BrowserSettingsCopy.title, onBack = { navigation.back() }) {
-        notice?.let { n ->
-            Banner(
-                title = n.message,
-                tone = if (n.error) BannerTone.Danger else BannerTone.Neutral,
-                actionLabel = n.actionLabel,
-                onAction = n.action,
-                onDismiss = { notice = null },
-            )
-        }
+    SettingsPage(
+        title = BrowserSettingsCopy.title,
+        onBack = { navigation.back() },
+        notice = {
+            notice?.let { n ->
+                Banner(
+                    title = n.message,
+                    tone = if (n.error) BannerTone.Danger else BannerTone.Neutral,
+                    actionLabel = n.actionLabel,
+                    onAction = n.action,
+                    // The RN notice host shows its close only when there is no action to take instead.
+                    onDismiss = if (n.actionLabel == null) ({ notice = null }) else null,
+                )
+            }
+        },
+    ) {
         for (section in browserSections(data.prefs, hasBookmarks = data.bookmarks.isNotEmpty())) {
             Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
                 FocusAnchor(sectionKey(section.title)) { SectionHeader(section.title) }

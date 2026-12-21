@@ -34,12 +34,14 @@ import com.maglev.engine.ui.theme.MaglevTypeSize
  * instant-apply content. Port of `SettingsPage` in components/settings/SettingsParts.tsx.
  *
  * The `focus` search param (scroll to a row and highlight it) is handled here once, through
- * [SettingsFocusProvider]: a screen anchors its rows with [FocusAnchor].
+ * [SettingsFocusProvider]: a screen anchors its rows with [FocusAnchor]. An optional [notice]
+ * sits under the header, outside the scroll, so a result from a row stays readable.
  */
 @Composable
 internal fun SettingsPage(
     title: String,
     onBack: () -> Unit,
+    notice: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaglevTheme.colors
@@ -61,6 +63,11 @@ internal fun SettingsPage(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        // A page notice stays under the header, outside the scroll: a result from a row must be readable
+        // wherever the page was scrolled to.
+        notice?.let {
+            Column(Modifier.fillMaxWidth().padding(horizontal = MaglevSpacing.lg)) { it() }
         }
         Column(
             Modifier

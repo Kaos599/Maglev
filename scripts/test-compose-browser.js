@@ -102,7 +102,7 @@ function calls(src, name) {
   const rnPrefs = read('utils/prefs/browser.ts');
   const rnBookmarks = read('utils/browser/bookmarks.ts');
   const rnTransfer = read('utils/browser/bookmarkTransfer.ts');
-  const { browserSettingsCopy, hubSummaries } = await import(pathToFileURL(path.join(ROOT, 'constants/browserSettingsCopy.ts')).href);
+  const { browserSettingsCopy, hubSummaries, searchEngineNames } = await import(pathToFileURL(path.join(ROOT, 'constants/browserSettingsCopy.ts')).href);
   const { bookmarkCopy } = await import(pathToFileURL(path.join(ROOT, 'constants/bookmarkCopy.ts')).href);
   const { historyCopy } = await import(pathToFileURL(path.join(ROOT, 'constants/copy.ts')).href);
 
@@ -181,6 +181,8 @@ function calls(src, name) {
   const notInRn = Object.entries(ktConsts).filter(([, v]) => v && !rnCopyAll.includes(v));
   check(`every Kotlin string is an RN string (${Object.keys(ktConsts).length} constants)`, notInRn.length === 0, notInRn.map(([k]) => k).join(', '));
   check('the title is the RN hub title', rnScreen.includes('title={browserSettingsCopy.hubTitle}') && ktConsts.title === browserSettingsCopy.hubTitle);
+  const ktEngineNames = Object.fromEntries([...ktSearchEngines.matchAll(/"(\w+)" to "([^"]+)"/g)].map((m) => [m[1], m[2]]));
+  check('the engine names are the RN ones', JSON.stringify(ktEngineNames) === JSON.stringify(searchEngineNames), `RN ${JSON.stringify(searchEngineNames)} KT ${JSON.stringify(ktEngineNames)}`);
   for (const key of ['general', 'startPage', 'privacy', 'blocking', 'extras']) {
     check(`the ${key} row title is the RN section title`, ktConsts[`section${key[0].toUpperCase()}${key.slice(1)}`] === browserSettingsCopy.sections[key]);
   }
@@ -252,18 +254,18 @@ function calls(src, name) {
   console.log('Keys: the same payloads, no second schema');
   check('the prefs key is the RN key', rnPrefs.includes("'maglev.browser.prefs.v1'") && ktHubValues.includes('"maglev.browser.prefs.v1"'));
   check('the bookmarks key is the RN key', rnBookmarks.includes("'maglev.browser.bookmarks.v1'") && ktBookmarks.includes('"maglev.browser.bookmarks.v1"'));
-  check('the store reads the prefs and the bookmarks through those constants', /browserPrefsOf\(kv\.read\(BROWSER_PREFS_KEY\)\)/.test(ktStore) && /parseBookmarksJson\(kv\.read\(BOOKMARKS_KEY\)\)/.test(ktStore));
+  check('the store reads the prefs and the bookmarks through those constants', /browserPrefsOf\(read\(BROWSER_PREFS_KEY\)\)/.test(ktStore) && /parseBookmarksJson\(read\(BOOKMARKS_KEY\)\)/.test(ktStore) && /kv\.read\(key\)[\s\S]{0,120}catch/.test(ktStore));
   check('the stored bookmark fields are the RN ones', /linkedMapOf\("id" to it\.id, "url" to it\.url, "title" to it\.title, "host" to it\.host, "addedAt" to it\.addedAt\)/.test(ktBookmarks));
   check('the screen has no key of its own', !/maglev\.browser/.test(ktAll));
 
   // --- accessibility ---------------------------------------------------------------
   console.log('Accessibility: roles, labels and states');
-  check('the page is the shared SettingsPage with the Browser title', /SettingsPage\(title = BrowserSettingsCopy\.title/.test(ktScreen) && /semantics \{ heading\(\) \}/.test(read(`${SETTINGS}/SettingsPage.kt`)));
+  check('the page is the shared SettingsPage with the Browser title', /SettingsPage\([\s\S]{0,120}title = BrowserSettingsCopy\.title/.test(ktScreen) && /semantics \{ heading\(\) \}/.test(read(`${SETTINGS}/SettingsPage.kt`)));
   check('every row is a pressable ListRow', /ListRow\(/.test(ktScreen) && /onPress = \{/.test(ktScreen) && /internal fun ListRow/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/ListRow.kt')));
   check('the rows keep a 44 dp target', /heightIn\(min = 56\.dp\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/ListRow.kt')));
   check('rows and sections are focus anchors', /FocusAnchor\(rowKey\(row\.title\)\)/.test(ktScreen) && /FocusAnchor\(sectionKey\(section\.title\)\)/.test(ktScreen));
   check('the export row is disabled until a bookmark is saved', /enabled = hasBookmarks/.test(ktLogic) && /disabled = !row\.enabled/.test(ktScreen));
-  check('the notice is a live region with a 44 dp action', /Banner\(/.test(ktScreen) && /liveRegion = live/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/Banner.kt')) && /heightIn\(min = buttonMinHeight\(size\)\.dp\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/Button.kt')) && /val min: Dp = 44\.dp/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/theme/MaglevTheme.kt')));
+  check('the notice is a live region with a 44 dp action', /notice = \{/.test(ktScreen) && /Banner\(/.test(ktScreen) && /liveRegion = live/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/Banner.kt')) && /heightIn\(min = buttonMinHeight\(size\)\.dp\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/Button.kt')) && /val min: Dp = 44\.dp/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/theme/MaglevTheme.kt')));
 
   // --- one source, one store, one writer -----------------------------------------------
   console.log('One source of truth');
