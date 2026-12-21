@@ -81,6 +81,9 @@ internal data class NavigationState(
     /** The back button: null at the root, where the host hands the press to Android. */
     fun back(): NavigationState? = if (stack.size <= 1) null else copy(stack = stack.dropLast(1))
 
+    /** Dismiss every screen above the stack root, as expo-router's router.dismissAll() does. */
+    fun dismissAll(): NavigationState? = if (stack.size <= 1) null else copy(stack = stack.take(1))
+
     /**
      * Pops back to [destination] when it is already in the stack (the nearest one to the top),
      * otherwise replaces only the current screen with it, as expo-router's dismissTo does.
@@ -149,9 +152,12 @@ internal data class NavigationState(
         return captured
     }
 
-    /** One path segment, decoded like decodeURIComponent: '+' stays literal, a bad escape stays as written. */
+    /**
+     * One path segment, decoded like decodeURIComponent: '+' stays literal, and a malformed
+     * escape or a bad UTF-8 sequence stays as written, as the JS decoder throws and keeps it.
+     */
     private fun decodeSegment(value: String): String = try {
-        java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
+        RouteMatcher.percentDecode(value)
     } catch (_: IllegalArgumentException) {
         value
     }

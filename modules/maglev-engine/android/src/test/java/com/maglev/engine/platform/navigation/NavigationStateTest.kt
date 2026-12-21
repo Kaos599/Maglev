@@ -53,6 +53,17 @@ class NavigationStateTest {
     }
 
     @Test
+    fun dismissAllPopsToTheStackRoot() {
+        val three = start.push(rules, "/settings")!!.push(rules, "/settings/about")!!
+        assertEquals(listOf("/"), three.dismissAll()!!.stack.map { it.destination })
+    }
+
+    @Test
+    fun dismissAllAtRootIsNull() {
+        assertNull(start.dismissAll())
+    }
+
+    @Test
     fun replaceKeepsTheDepth() {
         val two = start.push(rules, "/settings")!!
         val replaced = two.replace(rules, "/")!!
@@ -245,6 +256,11 @@ class NavigationStateTest {
     @Test
     fun aMalformedEscapeStaysAsWritten() {
         assertEquals("a%2", start.localParams(NavEntry("/download/[id]", mapOf("id" to "a%2")))["id"])
+    }
+
+    @Test
+    fun aMalformedUtf8SequenceStaysAsWritten() {
+        assertEquals("a%FFb", start.localParams(NavEntry("/download/[id]", mapOf("id" to "a%FFb")))["id"])
     }
 
     @Test

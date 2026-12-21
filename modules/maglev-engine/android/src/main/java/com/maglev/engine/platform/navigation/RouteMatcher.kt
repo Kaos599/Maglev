@@ -90,8 +90,11 @@ internal object RouteMatcher {
         }
     }
 
-    /** decodeURIComponent: every %XX run is one strict UTF-8 sequence; a bad escape throws. */
-    private fun percentDecode(value: String): String {
+    /**
+     * decodeURIComponent: every %XX run is one strict UTF-8 sequence; a bad escape throws.
+     * Shared with NavigationState's path-segment decoding so both keep malformed input as written.
+     */
+    internal fun percentDecode(value: String): String {
         val out = StringBuilder(value.length)
         var i = 0
         while (i < value.length) {
