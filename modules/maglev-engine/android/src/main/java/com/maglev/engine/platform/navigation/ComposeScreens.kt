@@ -21,7 +21,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.EngineHost
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.screens.freespace.FreeSpaceHost
+import com.maglev.engine.ui.screens.freespace.FreeSpaceScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -30,6 +33,8 @@ import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
 import com.maglev.engine.ui.theme.MaglevTypeSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The Compose screens registered in this build, by destination id. A destination that is not here
@@ -61,8 +66,24 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
             },
+            // Free up space (US18): the finished list from the one transfers store, the engine calls through the host.
+            "/free-space" to ComposeScreen { _, navigation ->
+                FreeSpaceScreen(navigation, ComposeData.transfers, EngineFreeSpaceHost)
+            },
         ),
     )
+
+/** The engine calls Free up space makes, on the IO dispatcher like the module's own methods. */
+private object EngineFreeSpaceHost : FreeSpaceHost {
+    override suspend fun readFreeSpace(): Map<String, Any?>? =
+        withContext(Dispatchers.IO) { EngineHost.freeSpace() }
+
+    override suspend fun deleteTorrent(id: String, deleteFiles: Boolean): Boolean =
+        withContext(Dispatchers.IO) { EngineHost.deleteTorrent(id, deleteFiles)["ok"] == true }
+
+    override suspend fun removeDownload(id: String, deleteFiles: Boolean): Boolean =
+        withContext(Dispatchers.IO) { EngineHost.removeDownload(id, deleteFiles)["ok"] == true }
+}
 
 /** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */
 @Composable

@@ -56,7 +56,7 @@ internal fun PressableScale(
     val press: () -> Unit = {
         onPress()
         // Settings › Vibration turns every buzz off; the theme provides the flag.
-        if (haptic != null && hapticsEnabled) haptics.performHapticFeedback(haptic.type())
+        if (haptic != null && hapticsEnabled) haptics.performHapticFeedback(haptic.composeType())
     }
     Box(
         modifier =
@@ -101,7 +101,7 @@ internal fun PressableScale(
  * two public types, so a choice ticks and every other verb is a long press; richer types
  * (Confirm, Reject, Toggle) arrive with 1.8.
  */
-private fun MaglevHaptic.type(): HapticFeedbackType =
+internal fun MaglevHaptic.composeType(): HapticFeedbackType =
     when (this) {
         MaglevHaptic.Select -> HapticFeedbackType.TextHandleMove
         MaglevHaptic.Tap,
