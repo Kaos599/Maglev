@@ -327,6 +327,44 @@ console.log('The pure contract is a JUnit test');
   }
   const deepTest = read(`${NAV_TEST}/DeepLinkTest.kt`);
   check('the deep-link test covers a dynamic capture, a query, a scheme and an unknown path', /dynamic segment/.test(deepTest) && /query/.test(deepTest) && /non-router scheme/.test(deepTest) && /unknown path/.test(deepTest));
+
+  // The JVM runner executes exactly these classes without Gradle (scripts/test-compose-navigation-jvm.js).
+  const runner = read('scripts/test-compose-navigation-jvm.js');
+  check('a runner executes the pure suite without Gradle', /org\.junit\.runner\.JUnitCore/.test(runner) && /ComposeNavigator\.kt/.test(runner));
+  check('the runner is wired into npm test', /node scripts\/test-compose-navigation-jvm\.js/.test(read('package.json')));
+  check('the runner has a row in run-checks', /^test-compose-navigation-jvm\|ui\|/m.test(read('scripts/run-checks.js')));
+}
+
+console.log('The rendered layer has a device harness');
+{
+  const ANDROID_TEST = 'modules/maglev-engine/android/src/androidTest/java/com/maglev/engine';
+  const hostTest = read(`${ANDROID_TEST}/platform/navigation/ComposeHostTest.kt`);
+  const navHostTest = read(`${ANDROID_TEST}/ui/navigation/ComposeNavHostTest.kt`);
+  check('ComposeHostTest exists and launches a ComponentActivity', /createAndroidComposeRule<ComponentActivity>/.test(hostTest));
+  check('the host test reads the ComposeView visibility', /visibility\(\)/.test(hostTest) && /View\.(VISIBLE|GONE)/.test(hostTest));
+  check('the host test proves one view survives every move', /oneComposeViewSurvivesEveryMove/.test(hostTest) && /assertSame/.test(hostTest));
+  check('ComposeNavHostTest exists and composes the host', /createComposeRule/.test(navHostTest) && /ComposeNavHost\(/.test(navHostTest));
+  for (const [what, pattern] of [
+    ['tab bar selection', /assertIsSelected/],
+    ['the tab bar only on a tab root', /theTabBarHidesOffATabRoot/],
+    ['screen keying', /theTopEntryOwnsTheScreen/],
+    ['retained entries', /eachEntryKeepsItsOwnParams/],
+    ['route params and focus', /routeParamsAndFocusReachTheScreen/],
+    ['focus after back', /backReturnsToTheScreenAndItTakesFocus/],
+  ]) {
+    check(`the UI suite covers ${what}`, pattern.test(navHostTest));
+  }
+  for (const [file, src] of [['ComposeHostTest.kt', hostTest], ['ComposeNavHostTest.kt', navHostTest]]) {
+    check(`${file}: balanced brackets`, balanced(src));
+  }
+  check('the UI tests use foundation only (the engine ships no material3)', !/androidx\.compose\.material/.test(hostTest + navHostTest));
+  const gradle = read('modules/maglev-engine/android/build.gradle');
+  check('Gradle declares the Compose test artifacts', /androidTestImplementation "androidx\.compose\.ui:ui-test-junit4:1\.7\.6"/.test(gradle) && /debugImplementation "androidx\.compose\.ui:ui-test-manifest:1\.7\.6"/.test(gradle));
+
+  const testing = read('handbook/designs/ui-testing.md');
+  check('the emulator contract names the device matrix', /API 34/.test(testing) && /API 36/.test(testing));
+  check('the emulator contract names the commands', /connectedDebugAndroidTest/.test(testing) && /testDebugUnitTest/.test(testing) && /test-compose-navigation-jvm/.test(testing));
+  check('the emulator contract says what is unverified', /unverified|not run|cannot run/i.test(testing));
 }
 
 console.log(failed === 0 ? '\ncompose navigation: all checks passed' : `\ncompose navigation: ${failed} check(s) failed`);
