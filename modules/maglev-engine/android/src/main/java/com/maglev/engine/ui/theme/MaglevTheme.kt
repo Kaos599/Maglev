@@ -138,6 +138,12 @@ private val LocalMaglevColors =
     staticCompositionLocalOf { buildMaglevColors(DEFAULT_MODE, DEFAULT_ACCENT, false) }
 private val LocalMaglevType = staticCompositionLocalOf { maglevType(MaglevFontStyle.CLEAN) }
 
+/**
+ * Whether a control may buzz. Settings › Vibration is the one preference behind it, and the
+ * theme provides it so the kit never reads the settings itself.
+ */
+internal val LocalHapticsEnabled = staticCompositionLocalOf { true }
+
 /** The theme's values inside a composition: `MaglevTheme.colors`, `MaglevTheme.type`. */
 internal object MaglevTheme {
     val colors: MaglevColors
@@ -157,6 +163,7 @@ internal fun MaglevTheme(
     accent: MaglevAccent = DEFAULT_ACCENT,
     fontStyle: MaglevFontStyle = MaglevFontStyle.CLEAN,
     pureBlack: Boolean = false,
+    hapticsEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val colors = remember(mode, accent, pureBlack) { buildMaglevColors(mode, accent, pureBlack) }
@@ -164,6 +171,7 @@ internal fun MaglevTheme(
     CompositionLocalProvider(
         LocalMaglevColors provides colors,
         LocalMaglevType provides type,
+        LocalHapticsEnabled provides hapticsEnabled,
         content = content,
     )
 }

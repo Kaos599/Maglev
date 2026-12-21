@@ -14,11 +14,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.downloads.DownloadsScreen
+import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -38,6 +44,32 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
             // Settings › Tips, the pilot screen (US54).
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
+            },
+            // The Settings hub (US06). Every row opens its page; a search result carries the focus id.
+            "/settings" to ComposeScreen { _, navigation ->
+                val hub = ComposeData.hub
+                if (hub != null) {
+                    val assistant by ComposeData.assistantOn.collectAsState()
+                    SettingsHubScreen(navigation, hub, ComposeData.engineStatus, assistantOn = assistant)
+                }
+            },
+            // Settings › Appearance (US39). The stores are the host's one each; a screen never opens its own.
+            "/settings/interface" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                val nameLines = ComposeData.nameLines
+                val tabPrefs = ComposeData.tabPrefs
+                if (settings != null && nameLines != null && tabPrefs != null) {
+                    InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                }
+            },
+            // Settings › Downloads (US37). The payload comes from SettingsStore, the two auxiliary
+            // prefs from the host's DownloadsPrefsStore.
+            "/settings/downloads" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                val downloadsPrefs = ComposeData.downloadsPrefs
+                if (settings != null && downloadsPrefs != null) {
+                    DownloadsScreen(navigation, settings, downloadsPrefs)
+                }
             },
         ),
     )

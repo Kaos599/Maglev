@@ -171,6 +171,18 @@ const COMPONENTS = [
     rn: 'EmptyBlockAction', tsFile: 'components/ui/EmptyBlock.tsx', tsInterface: 'EmptyBlockAction', ktFile: 'EmptyBlock.kt', ktName: 'EmptyBlockAction',
     missing: {}, extra: {},
   },
+  {
+    rn: 'Sheet', tsFile: 'components/ui/Sheet.tsx', tsInterface: 'SheetProps', ktFile: 'Sheet.kt', ktName: 'Sheet',
+    missing: {
+      subtitleBreakAnywhere: 'a long subtitle wraps by Compose text rules',
+      stableHeight: 'the dialog measures its content each time it opens',
+      hideTitle: 'the title is always drawn',
+      children: 'the content lambda',
+      returnFocusRef: 'the dialog returns focus to its opener',
+      scroll: 'the content always scrolls',
+    },
+    extra: { modifier: 'Compose convention', actions: 'a footer slot the RN sheet leaves to its children', content: 'the children' },
+  },
 ];
 // SegmentTrailing has no TS interface of its own: it is the inline `trailing` object of
 // SegmentOption, so it is covered by SegmentOption's prop check.
@@ -329,6 +341,13 @@ console.log('Accessibility contract');
   check('focus ring is 2 dp at a 2 dp gap', /FOCUS_RING_WIDTH_DP: Int = 2/.test(focus) && /FOCUS_RING_OFFSET_DP: Int = 2/.test(focus));
   const pixel = read(path.join(KIT, 'PixelIcon.kt'));
   check('PixelIcon: hard edges, like the RN crispEdges renderer', /isAntiAlias = false/.test(pixel) && /nativeCanvas\.drawPath/.test(pixel));
+  const pressable = read(path.join(KIT, 'Pressable.kt'));
+  check('PressableScale: its haptic is gated by the theme flag', /haptic != null && hapticsEnabled/.test(pressable) && /LocalHapticsEnabled\.current/.test(pressable));
+  check('Toggle: its haptic is gated by the theme flag', /!silent && hapticsEnabled/.test(toggle) && /LocalHapticsEnabled\.current/.test(toggle));
+  const sheet = read(path.join(KIT, 'Sheet.kt'));
+  check('Sheet: the backdrop is a labelled Close button', /contentDescription = "Close"/.test(sheet) && /role = Role\.Button/.test(sheet));
+  check('Sheet: the title is a heading', /semantics \{ heading\(\) \}/.test(sheet));
+  check('Sheet: the surface eats taps without a semantics node', /detectTapGestures\(onTap = \{\}\)/.test(sheet) && !/onClick = \{\}/.test(sheet));
 }
 
 console.log('Icons');

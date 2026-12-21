@@ -20,6 +20,8 @@ import com.maglev.engine.platform.navigation.ComposeNavigator
 import com.maglev.engine.platform.navigation.ComposeScreenRegistry
 import com.maglev.engine.platform.navigation.RouteContext
 import com.maglev.engine.platform.navigation.TabPrefs
+import com.maglev.engine.ui.data.TabId
+import com.maglev.engine.ui.data.TabPrefs as SavedTabPrefs
 import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
@@ -33,16 +35,19 @@ import com.maglev.engine.ui.theme.MaglevTheme
  * composition with new params, a replace renews it, and a second instance of the same
  * destination starts with fresh `remember` state instead of inheriting the first one's. Each
  * mounted screen keeps the slot it mounted for, so its route is its own entry even while the
- * top moves on. [tabPrefs] is the saved tab bar (order, hidden tabs, titles); empty is registry
- * order.
+ * top moves on.
+ *
+ * [savedTabPrefs] is the one saved store (order, hidden tabs); without it the registry order is
+ * drawn, as before. [assistantEnabled] is the gate on the Assistant tab.
  */
 @Composable
 internal fun ComposeNavHost(
     navigator: ComposeNavigator,
     screens: ComposeScreenRegistry,
     navigation: ComposeNavigation,
-    tabPrefs: TabPrefs = TabPrefs(),
     modifier: Modifier = Modifier,
+    savedTabPrefs: SavedTabPrefs? = null,
+    assistantEnabled: Boolean = false,
 ) {
     var state by remember(navigator) { mutableStateOf(navigator.state) }
     DisposableEffect(navigator) {
@@ -51,7 +56,8 @@ internal fun ComposeNavHost(
     }
     val route = RouteContext.of(state)
     val screen = screens.forDestination(route.destination)
-    val tabs = navigator.tabs(prefs = tabPrefs)
+    val tabPrefs = savedTabPrefs?.toPlatformPrefs() ?: TabPrefs()
+    val tabs = navigator.tabs(prefs = tabPrefs, assistantEnabled = assistantEnabled)
     val currentTab = route.destination
     // The bar draws on any tab root, including one the prefs hide (opened on purpose): no tab is selected then.
     val onTabRoot = currentTab == route.tab
@@ -90,6 +96,15 @@ internal fun ComposeNavHost(
         }
     }
 }
+
+/** The bar's view of the saved prefs: registry ids in the saved order and the hidden set. */
+private fun SavedTabPrefs.toPlatformPrefs(): TabPrefs = TabPrefs(
+    order = order.map { it.registryId() },
+    hidden = hidden.map { it.registryId() }.toSet(),
+)
+
+/** The registry id of a tab: "/" is Transfers, the rest are their wire name under a slash. */
+private fun TabId.registryId(): String = if (this == TabId.INDEX) "/" else "/$wire"
 
 /** The React Native facade's fallback when a destination has no screen: say which one. */
 @Composable

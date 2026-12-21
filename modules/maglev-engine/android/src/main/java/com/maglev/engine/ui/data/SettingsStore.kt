@@ -61,6 +61,9 @@ internal class SettingsStore(
     private val _appearance = MutableStateFlow(UiAppearance())
     val appearance: StateFlow<UiAppearance> = _appearance.asStateFlow()
 
+    private val _downloads = MutableStateFlow(UiDownloads())
+    val downloads: StateFlow<UiDownloads> = _downloads.asStateFlow()
+
     /** Re-reads the saved payload. Never throws: unreadable storage keeps the last value. */
     fun reload() {
         synchronized(lock) {
@@ -69,7 +72,9 @@ internal class SettingsStore(
             } catch (e: Exception) {
                 return
             }
-            _appearance.value = appearanceOf(settingsBody(raw), systemLight())
+            val body = settingsBody(raw)
+            _appearance.value = appearanceOf(body, systemLight())
+            _downloads.value = downloadsOf(body)
         }
     }
 
@@ -77,7 +82,7 @@ internal class SettingsStore(
     fun onSystemThemeChanged() {
         synchronized(lock) {
             val current = _appearance.value
-            _appearance.value = current.copy(mode = resolvedMode(current.savedMode, systemLight()))
+            _appearance.value = current.copy(mode = resolvedMode(current.modeChoice, systemLight()))
         }
     }
 
@@ -108,6 +113,18 @@ internal class SettingsStore(
             }
             _appearance.value = next
         }
+    }
+
+    /**
+     * Changes the downloads settings (power, storage and retry) and saves them into the same
+     * payload. A no-op change writes nothing. The other settings stay as they are.
+     */
+    fun updateDownloads(transform: (UiDownloads) -> UiDownloads) {
+        val current = _downloads.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(downloadsJson(kv.read(), next))
+        _downloads.value = next
     }
 
     companion object {

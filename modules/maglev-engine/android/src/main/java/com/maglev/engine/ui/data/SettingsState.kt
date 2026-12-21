@@ -14,14 +14,28 @@ import com.maglev.engine.util.Json
  * the resolved value would turn a phone-driven light theme into a fixed one.
  */
 internal data class UiAppearance(
+    /** The mode the theme draws with: `system` already followed the phone. */
     val mode: String = DEFAULT_MODE,
     val accent: String = DEFAULT_ACCENT,
     val fontStyle: String = DEFAULT_FONT_STYLE,
+    /** The Download page look: COMPACT or VERBOSE. */
+    val telemetryDensity: String = DEFAULT_TELEMETRY_DENSITY,
+    val showSpeedTotals: Boolean = DEFAULT_SHOW_SPEED_TOTALS,
+    val swipeActions: Boolean = DEFAULT_SWIPE_ACTIONS,
+    val showFileIcons: Boolean = DEFAULT_SHOW_FILE_ICONS,
     /** Short buzzes on taps, adds and finishes (constants/haptics.ts). The one preference haptics read. */
-    val vibration: Boolean = true,
+    val vibration: Boolean = DEFAULT_VIBRATION,
+    /**
+     * The legacy pair: before `mode` existed the app saved `theme: 'PURE_OLED'` for a true-black
+     * page. Kept only while no `mode` is saved, exactly like ThemeContext.
+     */
+    val pureBlack: Boolean = false,
     /** The mode picker's choice behind [mode]: `oled`, `dim`, `light` or `system`. */
-    val savedMode: String = DEFAULT_MODE,
-)
+    val modeChoice: String = DEFAULT_MODE,
+) {
+    /** [modeChoice] under its older name: the choice on disk, never the resolved [mode]. */
+    val savedMode: String get() = modeChoice
+}
 
 /** The kv key the React Native settings store writes (MaglevSettingsStore.ts `storageKey`). */
 internal const val SETTINGS_KEY = "maglev_settings"
@@ -32,6 +46,12 @@ internal const val SETTINGS_SCHEMA_VERSION = 5
 internal const val DEFAULT_MODE = "oled"
 internal const val DEFAULT_ACCENT = "lime"
 internal const val DEFAULT_FONT_STYLE = "clean"
+internal const val DEFAULT_LEGACY_THEME = "TACTICAL_DARK"
+internal const val DEFAULT_TELEMETRY_DENSITY = "COMPACT"
+internal const val DEFAULT_SHOW_SPEED_TOTALS = false
+internal const val DEFAULT_SWIPE_ACTIONS = true
+internal const val DEFAULT_SHOW_FILE_ICONS = true
+internal const val DEFAULT_VIBRATION = true
 
 /** Every mode constants/theme.ts has a palette for. `system` is a choice, not a palette. */
 internal val APPEARANCE_MODES: Set<String> = setOf("oled", "dim", "light")
@@ -39,11 +59,24 @@ internal val APPEARANCE_MODES: Set<String> = setOf("oled", "dim", "light")
 /** Every mode the picker offers: the three palettes and following the phone. */
 internal val APPEARANCE_MODE_CHOICES: List<String> = listOf("oled", "dim", "light", "system")
 
+/** [APPEARANCE_MODE_CHOICES] as a set, for checking a saved value. */
+internal val MODE_CHOICES: Set<String> = APPEARANCE_MODES + "system"
+
+/** Every value of the Download page look setting. */
+internal val TELEMETRY_DENSITIES: Set<String> = setOf("COMPACT", "VERBOSE")
+
 /** Every accent the app knows, in the schema's order; anything else saved falls back to lime. */
 internal val ACCENT_NAMES: List<String> = listOf("lime", "cyan", "pink", "orange", "violet", "blue", "amber", "mint")
 
 /** Every font style constants/fontStyles.ts knows. */
 internal val FONT_STYLES: Set<String> = setOf("clean", "retro", "mono")
+
+/**
+ * Whether the phone is in light mode, from a Configuration uiMode. The values are Android's
+ * `UI_MODE_NIGHT_MASK` (0x30) and `UI_MODE_NIGHT_NO` (0x10); they are written here so this file
+ * stays plain Kotlin, and the test pins them.
+ */
+internal fun isSystemLight(uiMode: Int): Boolean = (uiMode and 0x30) == 0x10
 
 /**
  * The mode a saved choice draws: `system` follows the phone ([systemLight]), a palette is
@@ -59,32 +92,38 @@ internal fun resolvedMode(savedMode: String, systemLight: Boolean): String =
 
 /**
  * The appearance a saved settings body asks for:
- * - `mode`: the saved choice, resolved with [systemLight] (an unknown value is oled);
+ * - `mode`: the saved choice, resolved with [systemLight] (an unknown value is oled); the
+ *   chosen value is kept in [UiAppearance.savedMode] so Settings › Mode can show it selected;
  * - `accent`: an unknown accent is lime;
  * - `fontStyle`: an unknown style is clean;
- * - `vibration`: only a saved `false` turns it off, like migrateSettings.
+ * - `telemetryDensity`: an unknown density is Compact;
+ * - the five switches: the schema's defaults (MaglevSettings.types.ts);
+ * - `pureBlack`: only the legacy pair (no mode, `theme: 'PURE_OLED'`).
  *
- * There is no legacy `theme: 'PURE_OLED'` rule: the React Native store runs migrateSettings
- * before ThemeContext, and that fills a missing `mode` with the default, so ThemeContext's
- * `!rawMode && legacyTheme === 'PURE_OLED'` can never be true. Reading the raw body here would
- * make Compose honour a rule React Native no longer reaches.
+ * The React Native store runs migrateSettings before ThemeContext, so in practice a payload
+ * already has a `mode`; reading the legacy pair here keeps the same fallback rule as
+ * ThemeContext for a payload migrateSettings has not seen.
  */
 internal fun appearanceOf(settings: Map<String, Any?>, systemLight: Boolean = false): UiAppearance {
     val appearance = settings["appearance"] as? Map<*, *> ?: emptyMap<Any, Any>()
     val rawMode = appearance["mode"] as? String
-    val savedMode = rawMode?.takeIf { it == "system" || it in APPEARANCE_MODES } ?: DEFAULT_MODE
+    val savedMode = rawMode?.takeIf { it in MODE_CHOICES } ?: DEFAULT_MODE
     return UiAppearance(
         mode = resolvedMode(savedMode, systemLight),
         accent = (appearance["accent"] as? String)?.takeIf { it in ACCENT_NAMES } ?: DEFAULT_ACCENT,
         fontStyle = (appearance["fontStyle"] as? String)?.takeIf { it in FONT_STYLES } ?: DEFAULT_FONT_STYLE,
+        telemetryDensity = (appearance["telemetryDensity"] as? String)?.takeIf { it in TELEMETRY_DENSITIES } ?: DEFAULT_TELEMETRY_DENSITY,
+        showSpeedTotals = appearance["showSpeedTotals"] as? Boolean ?: DEFAULT_SHOW_SPEED_TOTALS,
+        swipeActions = appearance["swipeActions"] as? Boolean ?: DEFAULT_SWIPE_ACTIONS,
+        showFileIcons = appearance["showFileIcons"] as? Boolean ?: DEFAULT_SHOW_FILE_ICONS,
         vibration = appearance["vibration"] != false,
-        savedMode = savedMode,
+        modeChoice = savedMode,
     )
 }
 
 /** The appearance after picking [choice] in the mode picker. */
 internal fun UiAppearance.withMode(choice: String, systemLight: Boolean): UiAppearance =
-    copy(mode = resolvedMode(choice, systemLight), savedMode = choice)
+    copy(mode = resolvedMode(choice, systemLight), modeChoice = choice, pureBlack = false)
 
 /**
  * The settings body of a stored payload. The store saves `{version, settings}`; an older payload
@@ -108,29 +147,45 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
  * (a first write, a test) every appearance field is written. `mode` is [UiAppearance.savedMode],
  * so a `system` choice survives a write.
  *
- * The legacy `theme` field is left as saved: migrateSettings ignores it once `mode` exists.
+ * The legacy `theme` field is left as saved: migrateSettings ignores it once `mode` exists. The
+ * one exception is a payload still on the legacy true-black pair, which keeps its shape.
  *
  * Both settings stores cache the payload in memory while the React Native screens still run, so
  * every write reads the payload fresh first and merges onto it (SettingsStore.updateAppearance,
  * MaglevSettingsStore.updateSettings). One writer per field is still the rule for two processes
  * writing at the same instant.
  */
-internal fun settingsJson(raw: String?, appearance: UiAppearance, previous: UiAppearance? = null): String {
+internal fun settingsJson(raw: String?, appearance: UiAppearance, previous: UiAppearance? = null): String =
+    editSettingsJson(raw) { body ->
+        val appearanceMap = LinkedHashMap<String, Any?>()
+        val saved = body["appearance"] as? Map<*, *>
+        if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
+        fun changed(read: (UiAppearance) -> Any?): Boolean = previous == null || read(appearance) != read(previous)
+        if (changed { it.modeChoice }) {
+            // The saved choice, not the resolved mode: picking an accent while on System must not turn it into OLED.
+            appearanceMap["mode"] = appearance.modeChoice
+        }
+        if (changed { it.accent }) appearanceMap["accent"] = appearance.accent
+        if (changed { it.fontStyle }) appearanceMap["fontStyle"] = appearance.fontStyle
+        if (changed { it.telemetryDensity }) appearanceMap["telemetryDensity"] = appearance.telemetryDensity
+        if (changed { it.showSpeedTotals }) appearanceMap["showSpeedTotals"] = appearance.showSpeedTotals
+        if (changed { it.swipeActions }) appearanceMap["swipeActions"] = appearance.swipeActions
+        if (changed { it.showFileIcons }) appearanceMap["showFileIcons"] = appearance.showFileIcons
+        if (changed { it.vibration }) appearanceMap["vibration"] = appearance.vibration
+        body["appearance"] = appearanceMap
+    }
+
+/**
+ * The one write rule every settings section shares: read the stored payload, edit its body in
+ * place, and write it back with the same envelope (or as the legacy body) it had. Never drops a
+ * field the edit does not name, and never invents a schema version.
+ */
+internal fun editSettingsJson(raw: String?, edit: (MutableMap<String, Any?>) -> Unit): String {
     val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
     val envelope = parsed["settings"] is Map<*, *>
     @Suppress("UNCHECKED_CAST")
     val body = LinkedHashMap(((if (envelope) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
-
-    val appearanceMap = LinkedHashMap<String, Any?>()
-    val saved = body["appearance"] as? Map<*, *>
-    if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
-    fun changed(read: (UiAppearance) -> Any?): Boolean = previous == null || read(appearance) != read(previous)
-    if (changed { it.savedMode }) appearanceMap["mode"] = appearance.savedMode
-    if (changed { it.accent }) appearanceMap["accent"] = appearance.accent
-    if (changed { it.fontStyle }) appearanceMap["fontStyle"] = appearance.fontStyle
-    if (changed { it.vibration }) appearanceMap["vibration"] = appearance.vibration
-    body["appearance"] = appearanceMap
-
+    edit(body)
     val out = LinkedHashMap<String, Any?>()
     if (envelope) {
         out.putAll(parsed)

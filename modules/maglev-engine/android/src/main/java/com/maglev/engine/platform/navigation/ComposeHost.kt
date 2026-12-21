@@ -3,14 +3,13 @@ package com.maglev.engine.platform.navigation
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.maglev.engine.ui.data.ComposeData
-import com.maglev.engine.ui.kit.LocalMaglevHapticsEnabled
 import com.maglev.engine.ui.navigation.ComposeNavHost
 import com.maglev.engine.ui.theme.MaglevAccent
 import com.maglev.engine.ui.theme.MaglevFontStyle
@@ -45,7 +44,8 @@ internal data class ComposeThemeOptions(
     val accent: MaglevAccent = MaglevAccent.LIME,
     val fontStyle: MaglevFontStyle = MaglevFontStyle.CLEAN,
     val pureBlack: Boolean = false,
-    val haptics: Boolean = true,
+    /** Settings › Vibration: whether controls may buzz. */
+    val hapticsEnabled: Boolean = true,
 )
 
 /**
@@ -91,10 +91,11 @@ internal class ComposeHost(
                 accent = theme.accent,
                 fontStyle = theme.fontStyle,
                 pureBlack = theme.pureBlack,
+                hapticsEnabled = theme.hapticsEnabled,
             ) {
-                CompositionLocalProvider(LocalMaglevHapticsEnabled provides theme.haptics) {
-                    ComposeNavHost(navigator, screens, navigator, tabPrefs)
-                }
+                val tabPrefs by ComposeData.tabPrefsFlow.collectAsState()
+                val assistant by ComposeData.assistantOn.collectAsState()
+                ComposeNavHost(navigator, screens, navigator, savedTabPrefs = tabPrefs, assistantEnabled = assistant)
             }
         }
     }
@@ -134,7 +135,7 @@ internal class ComposeHost(
     }
 
     /** Applies the theme; call it whenever the saved settings change. */
-    fun render(theme: ComposeThemeOptions = ComposeThemeOptions(haptics = ComposeData.hapticsEnabled)) {
+    fun render(theme: ComposeThemeOptions = ComposeThemeOptions(hapticsEnabled = ComposeData.hapticsEnabled)) {
         this.theme = theme
     }
 

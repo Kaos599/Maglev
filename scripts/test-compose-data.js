@@ -149,6 +149,9 @@ function balanced(src) {
   const settingsStore = read(`${DATA}/SettingsStore.kt`);
   const engineStatus = read(`${DATA}/EngineStatus.kt`);
   const composeData = read(`${DATA}/ComposeData.kt`);
+  const nameLines = read(`${DATA}/NameLinesState.kt`);
+  const tabPrefs = read(`${DATA}/TabPrefsState.kt`);
+  const downloads = read(`${DATA}/DownloadsState.kt`);
   const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   const tsSettingsStore = read('modules/maglev-engine/src/MaglevSettingsStore.ts');
@@ -169,6 +172,15 @@ function balanced(src) {
     kotlinConst(appearance, 'DEFAULT_ACCENT') === theme.DEFAULT_ACCENT && saved.accent === theme.DEFAULT_ACCENT);
   check(`DEFAULT_FONT_STYLE = ${fonts.DEFAULT_FONT_STYLE} (the saved default is ${saved.fontStyle})`,
     kotlinConst(appearance, 'DEFAULT_FONT_STYLE') === fonts.DEFAULT_FONT_STYLE && saved.fontStyle === fonts.DEFAULT_FONT_STYLE);
+  check(`DEFAULT_LEGACY_THEME = ${saved.theme}`, kotlinConst(appearance, 'DEFAULT_LEGACY_THEME') === saved.theme);
+  check(`DEFAULT_TELEMETRY_DENSITY = ${saved.telemetryDensity}`,
+    kotlinConst(appearance, 'DEFAULT_TELEMETRY_DENSITY') === saved.telemetryDensity);
+  check('the display switches default to the schema',
+    /const val DEFAULT_SHOW_SPEED_TOTALS = false/.test(appearance) && saved.showSpeedTotals === false &&
+    /const val DEFAULT_SWIPE_ACTIONS = true/.test(appearance) && saved.swipeActions === true &&
+    /const val DEFAULT_SHOW_FILE_ICONS = true/.test(appearance) && saved.showFileIcons === true &&
+    /const val DEFAULT_VIBRATION = true/.test(appearance) && saved.vibration === true);
+  check('MODE_CHOICES adds system to the palettes', /val MODE_CHOICES: Set<String> = APPEARANCE_MODES \+ "system"/.test(appearance));
   const modes = kotlinConst(appearance, 'APPEARANCE_MODES');
   check(`APPEARANCE_MODES has the ${Object.keys(theme.palettes).length} palettes`,
     modes.length === Object.keys(theme.palettes).length && Object.keys(theme.palettes).every((m) => modes.includes(m)));
@@ -199,12 +211,12 @@ function balanced(src) {
   const toggle = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/Toggle.kt');
   const composeHost = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeHost.kt');
   check('the Compose kit gates haptics on the Vibration setting',
-    /LocalMaglevHapticsEnabled = staticCompositionLocalOf \{ true \}/.test(pressable) &&
-    /if \(haptic != null && hapticsOn\)/.test(pressable) &&
-    /if \(!silent && hapticsOn\)/.test(toggle));
-  check('the Compose host provides the gate from the saved setting',
-    /LocalMaglevHapticsEnabled provides theme\.haptics/.test(composeHost) && /haptics = ComposeData\.hapticsEnabled/.test(composeHost) &&
-    /val hapticsEnabled: Boolean\s+get\(\) = settingsHolder\?\.appearance\?\.value\?\.vibration \?: true/.test(composeData));
+    /LocalHapticsEnabled\.current/.test(pressable) &&
+    /if \(haptic != null && hapticsEnabled\)/.test(pressable) &&
+    /if \(!silent && hapticsEnabled\)/.test(toggle));
+  check('the Compose host passes the saved setting to the theme',
+    /hapticsEnabled = theme\.hapticsEnabled/.test(composeHost) && /hapticsEnabled = ComposeData\.hapticsEnabled/.test(composeHost) &&
+    /val hapticsEnabled: Boolean\s+get\(\) = attached\?\.settings\?\.appearance\?\.value\?\.vibration \?: true/.test(composeData));
 
   // The legacy pure-black branch of ThemeContext is dead: the store migrates first, and
   // mergeWithDefaults fills `mode`, so `!rawMode` is never true. Prove it by running
@@ -215,11 +227,69 @@ function balanced(src) {
     migratedLegacy.appearance.mode === settingsTypes.DEFAULT_SETTINGS.appearance.mode && /!rawMode && legacyTheme === 'PURE_OLED'/.test(themeContext));
   check('appearance reads no legacy theme', !/legacyTheme|PURE_OLED/.test(strip(appearance)));
   check('a write saves the mode choice, never the resolved mode',
-    /appearanceMap\["mode"\] = appearance\.savedMode/.test(appearance) && !/appearanceMap\["mode"\] = appearance\.mode/.test(appearance));
+    /appearanceMap\["mode"\] = appearance\.modeChoice/.test(appearance) && !/appearanceMap\["mode"\] = appearance\.mode/.test(appearance));
   check('migrateSettings keeps a saved vibration off and turns a missing one on',
     settingsModule.migrateSettings({ appearance: { vibration: false } }).appearance.vibration === false &&
     settingsModule.migrateSettings({ appearance: {} }).appearance.vibration === true);
 
+  // A control shows the saved choice; the theme gets the resolved one. Writing the resolved mode
+  // would silently turn System into OLED on the next unrelated change. The check above proves it.
+
+  // --- the two auxiliary preferences -----------------------------------------------------------
+  console.log('Auxiliary preferences: the same kv keys, the same defaults');
+  const tsTransfersPrefs = read('utils/prefs/transfers.ts');
+  check('name lines default to 2',
+    /const val DEFAULT_NAME_LINES = 2/.test(nameLines) && /DEFAULT_NAME_LINES: NameLines = 2/.test(tsTransfersPrefs));
+  check('name lines use the React Native keys',
+    /TRANSFER_NAME_LINES_KEY = "maglev\.transfers\.nameLines\.v1"/.test(nameLines) &&
+    /FILE_NAME_LINES_KEY = "maglev\.files\.nameLines\.v1"/.test(nameLines) &&
+    tsTransfersPrefs.includes("maglev.transfers.nameLines.v1") && tsTransfersPrefs.includes("maglev.files.nameLines.v1"));
+  check('name lines only accept 0 to 3',
+    /if \(n == 0\.0 \|\| n == 1\.0 \|\| n == 2\.0 \|\| n == 3\.0\) n\.toInt\(\) else DEFAULT_NAME_LINES/.test(nameLines) &&
+    /n === 0 \|\| n === 1 \|\| n === 2 \|\| n === 3 \? n : DEFAULT_NAME_LINES/.test(tsTransfersPrefs));
+
+  const tabPrefsTs = await import(pathToFileURL(path.join(ROOT, 'components/tabs/tabPrefs.ts')).href);
+  const tsTabStore = read('components/tabs/tabPrefsStore.ts');
+  check('tab prefs use the React Native keys',
+    /PREFS_KEY = "maglev\.tabs\.prefs\.v1"/.test(tabPrefs) && /MIGRATED_KEY = "maglev\.tabs\.browserShown\.v1"/.test(tabPrefs) &&
+    tsTabStore.includes("maglev.tabs.prefs.v1") && tsTabStore.includes("maglev.tabs.browserShown.v1"));
+  check('the tab ids and their order are the RN ones',
+    /DEFAULT_ORDER: List<TabId> =\s*listOf\(TabId\.INDEX, TabId\.SEARCH, TabId\.BROWSE, TabId\.SETTINGS, TabId\.ASSISTANT, TabId\.FEEDS\)/.test(tabPrefs) &&
+    tabPrefsTs.defaultTabPrefs().order.join() === 'index,search,browse,settings,assistant,feeds');
+  check('Feeds is off on a new install and the locked tabs match',
+    /HIDDEN_BY_DEFAULT: List<TabId> = listOf\(TabId\.FEEDS\)/.test(tabPrefs) &&
+    tabPrefsTs.defaultTabPrefs().hidden.join() === 'feeds' &&
+    /LOCKED_TABS: Set<TabId> = setOf\(TabId\.INDEX, TabId\.SETTINGS\)/.test(tabPrefs) &&
+    tabPrefsTs.LOCKED_TABS.join() === 'index,settings');
+
+  // --- the downloads screen's preferences ------------------------------------------------------
+  console.log('Downloads preferences: the same kv keys, the same defaults');
+  const tsLinkPrefs = read('utils/prefs/linkDownloads.ts');
+  const tsClipboard = read('utils/prefs/clipboard.ts');
+  const schema = settingsTypes.DEFAULT_SETTINGS;
+  check('the downloads switches default to the schema',
+    /const val DEFAULT_ADD_WITHOUT_ASKING = false/.test(downloads) && schema.storage.addWithoutAsking === false &&
+    /const val DEFAULT_AUTO_EXIT_ON_COMPLETE = false/.test(downloads) && schema.power.autoExitOnComplete === false &&
+    /const val DEFAULT_RESUME_AFTER_RESTART = true/.test(downloads) && schema.power.resumeAfterRestart === true);
+  check('the retry defaults match the schema and the store normalization',
+    /const val DEFAULT_AUTO_RETRY = "after"/.test(downloads) && schema.bandwidth.autoRetry === 'after' &&
+    /const val DEFAULT_AUTO_RETRY_DELAY_MIN = 5/.test(downloads) && schema.bandwidth.autoRetryDelayMin === 5 &&
+    /const val DEFAULT_AUTO_RETRY_ALWAYS = false/.test(downloads) && schema.bandwidth.autoRetryAlways === false &&
+    /const val AUTO_RETRY_MAX_MIN = 1440/.test(downloads) && settingsTypes.AUTO_RETRY_MAX_MIN === 1440);
+  check('the retry stops are Off and AUTO_RETRY_DELAYS',
+    /AUTO_RETRY_STOPS: List<Int> = listOf\(0, 1, 5, 15, 30, 60\)/.test(downloads) &&
+    JSON.stringify([0, ...settingsTypes.AUTO_RETRY_DELAYS]) === '[0,1,5,15,30,60]');
+  const parts = [...downloads.matchAll(/PART_CHOICES: List<Int> = listOf\(([^)]*)\)/g)][0];
+  check('the parts choices are PART_CHOICES, in order',
+    parts != null && parts[1].replace(/\s/g, '') === '1,2,4,8,16,32' && tsLinkPrefs.includes('PART_CHOICES = [1, 2, 4, 8, 16, 32]'));
+  check('the stream chunk choices are STREAM_CHUNK_CHOICES, in order',
+    /STREAM_CHUNK_CHOICES: List<Int> = listOf\(3, 6, 9, 12\)/.test(downloads) && tsLinkPrefs.includes('STREAM_CHUNK_CHOICES = [3, 6, 9, 12]'));
+  check('the link prefs use the React Native key',
+    /LINK_DOWNLOADS_KEY\b/.test(downloads) && tsLinkPrefs.includes('maglev.linkDownloads.prefs.v1'));
+  check('the copied-link prompt uses the React Native key',
+    /CLIPBOARD_CATCH_KEY = "maglev\.clipboard\.catch\.v1"/.test(downloads) && tsClipboard.includes("maglev.clipboard.catch.v1"));
+  check('the prompt is on unless saved as "0"',
+    /raw != "0"/.test(downloads) && /kvGet\(CATCH_KEY\) !== '0'/.test(tsClipboard));
 
   // --- transfers ------------------------------------------------------------------------------
   console.log('Transfers: every engine field is mapped or documented');
@@ -334,10 +404,10 @@ function balanced(src) {
   for (const [file, name] of [['TransfersStore', transfers], ['SettingsStore', settingsStore], ['EngineStatusStore', engineStatus]]) {
     check(`${file}: a MutableStateFlow behind a read-only StateFlow`, /MutableStateFlow/.test(name) && /StateFlow/.test(name) && /asStateFlow\(\)/.test(name));
   }
-  const dataSources = [transfers, appearance, settingsStore, engineStatus, composeData];
+  const dataSources = [transfers, appearance, settingsStore, engineStatus, composeData, nameLines, tabPrefs, downloads];
   check('no data file imports Compose', !dataSources.some((s) => /import androidx\.compose/.test(s)));
   check('no hex or rgba outside the theme', !dataSources.some((s) => /#[0-9a-fA-F]{3,8}\b|\brgba?\(/.test(strip(s))));
-  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['ComposeData.kt', composeData]]) {
+  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['ComposeData.kt', composeData], ['NameLinesState.kt', nameLines], ['TabPrefsState.kt', tabPrefs], ['DownloadsState.kt', downloads]]) {
     check(`${name}: balanced brackets`, balanced(src));
   }
 
@@ -346,11 +416,12 @@ function balanced(src) {
   check('the module fans the engine events out to ComposeData', /reactApplicationContext\.emitJsEvent\(name, body\)[\s\S]{0,200}ComposeData\.onEngineEvent\(name, body\)/.test(host));
   check('the event is the one the bridge listens to', /"onTelemetry" -> transfers\.onTelemetry\(body\)/.test(composeData) && /sub\('onTelemetry'/.test(bridge));
   check('settings attach at start and reload on foreground', /context\?\.let \{ ComposeData\.attach\(it\) \}/.test(host) && /ComposeData\.onForeground\(\)/.test(host));
+  check('the phone scheme reaches the saved mode', /fun reload\(systemLight: Boolean = false\)/.test(settingsStore) && /reload\(systemLight\(\)\)/.test(composeData) && /isSystemLight\(it\.resources\.configuration\.uiMode\)/.test(composeData));
   check('init and restart report the engine status', (host.match(/ComposeData\.onInitResult\(it\)/g) || []).length === 2);
 
   // --- tests ----------------------------------------------------------------------------------
   console.log('The pure contract is a JUnit test');
-  for (const file of ['TransfersStateTest.kt', 'SettingsStateTest.kt', 'EngineStatusTest.kt']) {
+  for (const file of ['TransfersStateTest.kt', 'SettingsStateTest.kt', 'EngineStatusTest.kt', 'NameLinesStateTest.kt', 'TabPrefsStateTest.kt', 'DownloadsStateTest.kt']) {
     check(`${file} exists`, fs.existsSync(path.join(ROOT, DATA_TEST, file)));
   }
   const transferTest = read(`${DATA_TEST}/TransfersStateTest.kt`);

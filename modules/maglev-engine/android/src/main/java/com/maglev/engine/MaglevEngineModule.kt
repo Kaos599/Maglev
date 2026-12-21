@@ -1097,8 +1097,15 @@ fun getPermissionStatus(promiseRaw: Promise) {
     val promise = JsPromise(promiseRaw)
     val c = context
     promise.resolve(
-        if (c == null) Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-        else PermissionHelper.status(c).also { legacyAccessMayHaveChanged(c, it) },
+        if (c == null) {
+            Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        } else {
+            PermissionHelper.status(c).also {
+                legacyAccessMayHaveChanged(c, it)
+                // The Compose screens read the same answer, not a second permission call.
+                ComposeData.onPermissionStatus(it)
+            }
+        },
     )
 }
 

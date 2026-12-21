@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.ui.theme.LocalHapticsEnabled
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevTheme
 
@@ -51,7 +52,7 @@ internal fun Toggle(
 ) {
     val colors = MaglevTheme.colors
     val haptics = LocalHapticFeedback.current
-    val hapticsOn = LocalMaglevHapticsEnabled.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     val reduce = rememberReduceMotion()
     val interaction = remember { MutableInteractionSource() }
     // The ring follows the 26 dp track, but the track is not the focus target: the 44 dp box is.
@@ -77,7 +78,7 @@ internal fun Toggle(
                     enabled = !disabled,
                     role = Role.Switch,
                 ) {
-                    if (!silent && hapticsOn) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (!silent && hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onValueChange(!value)
                 }
                 .semantics { contentDescription = accessibilityLabel },

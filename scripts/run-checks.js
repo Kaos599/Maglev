@@ -236,6 +236,10 @@ test-sort-classifier|engine,downloads|File-type classifier and sortPreview contr
 test-compose-kit|ui|The Compose kit keeps the RN primitives' props, tokens and accessibility contract.
 test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stack, routes, back, links and tabs.
 test-compose-navigation-jvm|ui|The pure Kotlin navigation suite (state, matcher, deep links, tabs, navigator) runs green under JUnit.
+test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
+test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
+test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, slider stops, downloads retry, payload reads) compiles against android.jar and passes under JUnit.
+test-compose-downloads|ui|The Compose Settings › Downloads screen keeps the RN copy, keys, order and accessibility contract.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };

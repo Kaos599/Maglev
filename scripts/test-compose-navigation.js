@@ -358,7 +358,7 @@ console.log('Compose host: route context, back, tabs');
     'the host listener has a detach path',
     /private var stopObserving: \(\(\) -> Unit\)\? = null/.test(host) && /fun detach\(\)[\s\S]*stopObserving\?\.invoke\(\)[\s\S]*container\.removeView\(view\)/.test(host),
   );
-  check('the tab bar gets the saved prefs', /navigator\.tabs\(prefs = tabPrefs\)/.test(navHost) && /titles = tabPrefs\.titles/.test(navHost));
+  check('the tab bar gets the saved prefs', /navigator\.tabs\(prefs = tabPrefs, assistantEnabled = assistantEnabled\)/.test(navHost) && /titles = tabPrefs\.titles/.test(navHost));
   check('the tab bar follows saved order and hidden tabs', /fun visibleTabs\(/.test(tabsKt) && /prefs\.hidden/.test(tabsKt) && /prefs\.order/.test(tabsKt));
   check('a saved tab title wins', /titles\[id\]\?\.let \{ return it \}/.test(tabsKt) && /tabLabel\(tab\.id, titles\)/.test(tabBar));
   check('the locked tabs are always there', /LOCKED_TABS/.test(tabsKt) && /LOCKED_TABS\.fold/.test(tabsKt));
