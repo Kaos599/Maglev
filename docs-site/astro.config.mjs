@@ -68,22 +68,54 @@ const cleanExtensionlessUrls = {
         return lang !== 'en' && !(translated.get(lang) || new Set()).has(slug);
       };
 
+      const englishFor = (url) => {
+        const { slug } = splitUrl(url);
+        return slug ? `${DOCS_URL}/${slug}` : DOCS_URL;
+      };
+      const langOfRel = (rel) => {
+        const first = rel.split('/')[0];
+        return LOCALES[first] ? first : 'en';
+      };
+      // A translated page links to the translated copy of a docs page when one exists, and to English otherwise.
+      const rewriteLocaleLinks = (html, lang) => {
+        const set = translated.get(lang);
+        if (!set || !set.size) return html;
+        return html.replace(/href="\/maglev\/docs(\/[^"#?]*)?([^"]*)"/g, (m, p, rest) => {
+          if (!p) return m;
+          const slug = p.replace(/^\//, '').replace(/\/$/, '');
+          if (!slug || LOCALES[slug.split('/')[0]]) return m;
+          return set.has(slug) ? `href="/maglev/docs/${lang}/${slug}${rest}"` : m;
+        });
+      };
+
       const htmlFiles = await walkFiles(distDir, (n) => n.endsWith('.html'));
       await Promise.all(
         htmlFiles.map(async (file) => {
           const html = await readFile(file, 'utf8');
-          const cleaned = html
+          const rel = path.relative(distDir, file).replace(/\\/g, '/');
+          const selfUrl = `${DOCS_URL}${rel === 'index.html' ? '' : `/${rel.replace(/\.html$/, '')}`}`;
+          const fallback = isFallback(selfUrl);
+          let out = html
             .replace(/https:\/\/harshdayal\.dev\/maglev\/docs\/index\.html/g, 'https://harshdayal.dev/maglev/docs')
             .replace(/(https:\/\/harshdayal\.dev\/maglev\/docs\/[^"'#?\s>]*?)\.html(?=[#?"'\s>])/g, '$1')
             .replace(/\/maglev\/docs\/index\.html(?=[#?"'\s>])/g, '/maglev/docs')
             .replace(/(\/maglev\/docs\/[^"'#?\s>]*?)\.html(?=[#?"'\s>])/g, '$1');
-          const rel = path.relative(distDir, file).replace(/\\/g, '/');
-          const selfUrl = `${DOCS_URL}${rel === 'index.html' ? '' : `/${rel.replace(/\.html$/, '')}`}`;
-          const filtered = cleaned.replace(/^[ \t]*<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">[ \t]*\r?\n?/gm, (line, hl, href) => {
+          // The HTML is one long line, so this deliberately is not anchored.
+          out = out.replace(/[ \t]*<link rel="alternate" hreflang="([^"]+)" href="([^"]+)"\s*\/?>[ \t]*\r?\n?/g, (line, hl, href) => {
+            if (fallback) return '';
             if (hl === 'x-default' || href.replace(/\/$/, '') === selfUrl.replace(/\/$/, '')) return line;
             return isFallback(href) ? '' : line;
           });
-          if (filtered !== html) await writeFile(file, filtered);
+          if (fallback) {
+            // English fallback under a locale URL: noindex, canonical to the English page, no Markdown alternate.
+            out = out
+              .replace(/<link rel="canonical" href="[^"]+"\s*\/?>/, `<link rel="canonical" href="${englishFor(selfUrl)}">`)
+              .replace(/[ \t]*<link rel="alternate" type="text\/markdown"[^>]*>[ \t]*\r?\n?/g, '');
+          }
+          if (/(^|\/)404\.html$/.test(rel)) out = out.replace(/[ \t]*<link rel="canonical"[^>]*>[ \t]*\r?\n?/g, '');
+          const lang = langOfRel(rel);
+          if (lang !== 'en') out = rewriteLocaleLinks(out, lang);
+          if (out !== html) await writeFile(file, out);
         }),
       );
 
@@ -94,6 +126,8 @@ const cleanExtensionlessUrls = {
           .replace(/<loc>([^<]*?)\/index\.html<\/loc>/g, '<loc>$1</loc>')
           .replace(/<loc>([^<]*?)\.html<\/loc>/g, '<loc>$1</loc>')
           .replace(/<loc>([^<]*?)\/<\/loc>/g, '<loc>$1</loc>')
+          .replace(/[ \t]*<xhtml:link[^>]*href="([^"]+)"[^>]*\/>\r?\n?/g, (line, href) => (isFallback(href) ? '' : line))
+          .replace(/href="https:\/\/harshdayal\.dev\/maglev\/docs\/"/g, 'href="https://harshdayal.dev/maglev/docs"')
           .replace(/[ \t]*<url>\s*<loc>([^<]+)<\/loc>[\s\S]*?<\/url>\r?\n?/g, (block, loc) => (isFallback(loc) ? '' : block));
         await writeFile(sitemapFile, cleanedXml);
       } catch {

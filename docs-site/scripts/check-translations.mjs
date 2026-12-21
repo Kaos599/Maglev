@@ -41,7 +41,8 @@ for (const file of walk(DOCS_OUT)) {
   const trTitle = (tr.match(/^title:\s*(.+)$/m) || [])[1];
   if (enTitle && !trTitle) fail(rel, 'frontmatter lost title');
   const a = links(en);
-  const b = links(tr);
+  // A translated page may link to its own locale copy of a page instead of the English one.
+  const b = links(tr).map((x) => x.replace(new RegExp(`/maglev/docs/${rel.split('/')[0]}/`), '/maglev/docs/'));
   if (a.join('\n') !== b.join('\n')) {
     const missing = a.filter((x) => !b.includes(x));
     const extra = b.filter((x) => !a.includes(x));
