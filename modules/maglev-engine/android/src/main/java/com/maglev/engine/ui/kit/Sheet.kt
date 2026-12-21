@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -81,6 +82,11 @@ internal fun Sheet(
                     .semantics {
                         contentDescription = "Close"
                         role = Role.Button
+                        // The gesture is the touch action; this is the one TalkBack activates.
+                        onClick {
+                            onClose()
+                            true
+                        }
                     },
             )
             Column(
