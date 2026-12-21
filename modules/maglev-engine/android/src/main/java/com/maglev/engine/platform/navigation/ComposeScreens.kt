@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.screens.browser.history.BrowserHistoryScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -59,6 +60,15 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 val tabPrefs = ComposeData.tabPrefs
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                }
+            },
+            // Browser History (US11). The rows are the one history database; the tab prefs
+            // decide whether a page opens on the Browse tab or the browser route.
+            "/browser-history" to ComposeScreen { _, navigation ->
+                val history = ComposeData.history
+                if (history != null) {
+                    val assistant by ComposeData.assistantOn.collectAsState()
+                    BrowserHistoryScreen(navigation, history, ComposeData.tabPrefs, assistantEnabled = assistant)
                 }
             },
         ),

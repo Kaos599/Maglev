@@ -36,6 +36,8 @@ internal object ComposeData {
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)
+        // The one history store: the same maglev-history.db and browser prefs the RN screen reads.
+        val history: HistoryStore = HistoryStore.open(context)
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -53,6 +55,10 @@ internal object ComposeData {
     /** The Settings hub's payload reads. */
     val hub: SettingsHubStore?
         get() = attached?.hub
+
+    /** Browser History's rows and writes, over the one history database. */
+    val history: HistoryStore?
+        get() = attached?.history
 
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
