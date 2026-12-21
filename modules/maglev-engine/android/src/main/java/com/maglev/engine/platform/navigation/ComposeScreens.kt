@@ -16,12 +16,18 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.maglev.engine.EngineHost
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.screens.feeds.FeedsEngine
+import com.maglev.engine.ui.screens.feeds.FeedsScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -59,6 +65,25 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 val tabPrefs = ComposeData.tabPrefs
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                }
+            },
+            // The Feeds tab (US03): the one FeedsStore, the Transfers list for the added marks, the Wi-Fi-only setting.
+            "/feeds" to ComposeScreen { _, navigation ->
+                val feeds = ComposeData.feeds
+                if (feeds != null) {
+                    val transfers by ComposeData.transfers.state.collectAsState()
+                    val inList = remember(transfers.torrents) { transfers.torrents.map { it.id.lowercase() }.toSet() }
+                    FeedsScreen(
+                        navigation,
+                        feeds,
+                        FeedsEngine(
+                            add = { source -> withContext(Dispatchers.IO) { EngineHost.addTorrent(source, emptyMap()) } },
+                            restart = { withContext(Dispatchers.IO) { EngineHost.restartEngine() } },
+                            metered = { withContext(Dispatchers.IO) { EngineHost.networkState()["metered"] == true } },
+                        ),
+                        inList = inList,
+                        wifiOnly = { ComposeData.hub?.data?.value?.wifiOnly == true },
+                    )
                 }
             },
         ),
