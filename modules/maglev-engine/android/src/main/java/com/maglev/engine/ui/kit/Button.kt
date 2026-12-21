@@ -156,7 +156,9 @@ internal fun Button(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(MaglevSpacing.xs),
             ) {
-                Box(Modifier.height(20.dp), contentAlignment = Alignment.Center) { iconContent() }
+                if (loading || icon != null) {
+                    Box(Modifier.height(20.dp), contentAlignment = Alignment.Center) { iconContent() }
+                }
                 labelText()
             }
         } else {

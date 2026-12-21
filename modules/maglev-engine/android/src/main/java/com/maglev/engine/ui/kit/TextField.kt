@@ -88,7 +88,7 @@ internal fun TextField(
     val type = MaglevTheme.type
     var focused by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
-    val invalid = error != null
+    val invalid = !error.isNullOrEmpty()
     val showClear = clearable && enabled && value.isNotEmpty()
     val fontSize = if (size == FieldSize.Lg) MaglevTypeSize.lg else MaglevTypeSize.base
     // RN's line height is 1.4 of the font size, in points for the text and dp for the box.

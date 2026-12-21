@@ -16,10 +16,13 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -50,6 +53,8 @@ internal fun Toggle(
     val haptics = LocalHapticFeedback.current
     val reduce = rememberReduceMotion()
     val interaction = remember { MutableInteractionSource() }
+    // The ring follows the 26 dp track, but the track is not the focus target: the 44 dp box is.
+    var focused by remember { mutableStateOf(false) }
     val knob by animateFloatAsState(
         targetValue = if (value) 1f else 0f,
         animationSpec = tween(KitMotion.fast),
@@ -61,8 +66,8 @@ internal fun Toggle(
         modifier =
             modifier
                 .size(MIN_TOUCH_DP.dp)
-                .focusRing(shape = shape, enabled = !disabled)
                 .alpha(if (disabled) 0.4f else 1f)
+                .onFocusChanged { focused = it.isFocused }
                 .testTagIf(testID)
                 .toggleable(
                     value = value,
@@ -81,6 +86,7 @@ internal fun Toggle(
             Modifier
                 .width(ToggleGeometry.width.dp)
                 .height(ToggleGeometry.height.dp)
+                .focusRing(shape = shape, enabled = !disabled, focused = focused)
                 .background(
                     if (value) colors.accent else colors.surfaceRaised,
                     RoundedCornerShape(MaglevRadius.sm),

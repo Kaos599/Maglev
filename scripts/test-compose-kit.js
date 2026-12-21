@@ -223,6 +223,7 @@ console.log('TextField');
   check('TextField: 44 dp minimum (48 for lg)', /MaglevTouch\.min\.dp/.test(ktSrc) && /MaglevTouch\.min\.dp \+ MaglevSpacing\.xs/.test(ktSrc));
   // The input is one line tall inside the box; a tap on the box's padding must still focus it.
   check('TextField: a tap anywhere in the box focuses the field', /detectTapGestures\(onTap = \{ focusRequester\.requestFocus\(\) \}\)/.test(ktSrc));
+  check('TextField: an empty error is not invalid', /val invalid = !error\.isNullOrEmpty\(\)/.test(ktSrc));
 }
 
 console.log('Tokens');
@@ -288,11 +289,18 @@ console.log('Accessibility contract');
   check('Toggle: switch role and toggleable state', /toggleable\(/.test(toggle) && /role = Role\.Switch/.test(toggle));
   check('Toggle: accessibilityLabel is required (no default)', !kotlinHasDefault(toggle, 'Toggle', 'accessibilityLabel'));
   check('Toggle: 44 dp target', /size\(MIN_TOUCH_DP\.dp\)/.test(toggle));
+  // The ring belongs to the 26 dp track (RN draws it on the track Pressable), not the 44 dp box.
+  const track = toggle.slice(toggle.indexOf('.width(ToggleGeometry.width.dp)'));
+  check(
+    'Toggle: the focus ring hugs the track, not the 44 dp box',
+    /onFocusChanged \{ focused = it\.isFocused \}/.test(toggle) && /focusRing\(/.test(track.slice(0, track.indexOf('.background('))),
+  );
   const button = read(path.join(KIT, 'Button.kt'));
   check('IconButton: accessibilityLabel is required (no default)', !kotlinHasDefault(button, 'IconButton', 'accessibilityLabel'));
   check('IconButton: 44 dp box', /size\(MaglevTouch\.min, MaglevTouch\.min\)/.test(button));
   check('Button: loading is announced and disables the press', /stateDescription = "Loading"/.test(button) && /enabled = !inactive/.test(button));
   check('Button: disabled dims to 0.4', /alpha\(if \(disabled\) 0\.4f/.test(button));
+  check('Button: the stacked icon box only exists with an icon or loading', /if \(loading \|\| icon != null\) \{\s*Box\(Modifier\.height\(20\.dp\)/.test(button));
   const list = read(path.join(KIT, 'ListRow.kt'));
   check('ListRow: selected rows are radios', /role == RowRole\.Radio.*Role\.RadioButton/s.test(list) && /selected = if \(role == RowRole\.Radio\) selected else null/.test(list));
   check('ListRow: a row with an accessory is not merged', /if \(accessory == null\)/.test(list) && /mergeDescendants = true/.test(list));
@@ -307,6 +315,9 @@ console.log('Accessibility contract');
   check('Chip: disabled dims the content to 0.4', /alpha\(if \(disabled\) 0\.4f else 1f\)/.test(chipContent));
   const seg = read(path.join(KIT, 'SegmentedControl.kt'));
   check('SegmentedControl: a selectable group with radio segments', /selectableGroup\(\)/.test(seg) && /role = Role\.RadioButton/.test(seg));
+  check('SegmentedControl: the wrap report is keyed by font scale too', /val labelsKey = "\$fontScale\|" \+ options\.joinToString/.test(seg));
+  const section = read(path.join(KIT, 'SectionHeader.kt'));
+  check('SectionHeader: the action keeps a 44 dp target', /widthIn\(min = MaglevTouch\.min\)/.test(section));
   // The trailing chevron is its own button, so it needs the name SegmentTrailing carries.
   const trailingButton = seg.slice(seg.indexOf('trailing.onPress'));
   check('SegmentedControl: the trailing chevron is named by its accessibilityLabel', /contentDescription = trailing\.accessibilityLabel/.test(trailingButton));

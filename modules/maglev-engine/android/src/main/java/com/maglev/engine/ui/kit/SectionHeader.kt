@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
+import com.maglev.engine.ui.theme.MaglevTouch
 import com.maglev.engine.ui.theme.MaglevTypeSize
 
 /**
@@ -58,7 +60,11 @@ internal fun SectionHeader(
         }
         Spacer(Modifier.weight(1f))
         if (actionLabel != null && onAction != null) {
-            PressableScale(onPress = onAction, shape = RoundedCornerShape(MaglevRadius.sm)) {
+            PressableScale(
+                onPress = onAction,
+                shape = RoundedCornerShape(MaglevRadius.sm),
+                modifier = Modifier.widthIn(min = MaglevTouch.min),
+            ) {
                 Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                     KitText(actionLabel, type.bodyStrong, colors.accentText, fontSize = MaglevTypeSize.sm)
                 }
