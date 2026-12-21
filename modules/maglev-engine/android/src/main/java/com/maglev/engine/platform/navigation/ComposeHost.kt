@@ -8,6 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import com.maglev.engine.ui.theme.MaglevAccent
+import com.maglev.engine.ui.theme.MaglevFontStyle
+import com.maglev.engine.ui.theme.MaglevMode
+import com.maglev.engine.ui.theme.MaglevTheme
 
 /** What a Compose screen may ask of the navigation host it sits in. */
 internal interface ComposeNavigation {
@@ -28,6 +32,14 @@ internal fun interface ComposeScreen {
 internal class ComposeScreenRegistry(private val screens: Map<String, ComposeScreen>) {
     fun forDestination(id: String): ComposeScreen? = screens[id]
 }
+
+/** The theme the Compose layer draws with. The settings bridge (U0.3) fills it from the saved settings. */
+internal data class ComposeThemeOptions(
+    val mode: MaglevMode = MaglevMode.OLED,
+    val accent: MaglevAccent = MaglevAccent.LIME,
+    val fontStyle: MaglevFontStyle = MaglevFontStyle.CLEAN,
+    val pureBlack: Boolean = false,
+)
 
 /**
  * The Compose layer inside the Kotlin navigation host.
@@ -50,6 +62,7 @@ internal class ComposeHost(
     private val screens: ComposeScreenRegistry,
 ) {
     private var state by mutableStateOf(NavigationState())
+    private var theme by mutableStateOf(ComposeThemeOptions())
     private var onBack: () -> Unit = {}
     private var onOpen: (route: String, focus: String?) -> Unit = { _, _ -> }
 
@@ -62,8 +75,15 @@ internal class ComposeHost(
     private val view = ComposeView(activity).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent {
-            val screen = screens.forDestination(state.top.destination)
-            if (screen != null) screen.Content(state.top.params, navigation)
+            MaglevTheme(
+                mode = theme.mode,
+                accent = theme.accent,
+                fontStyle = theme.fontStyle,
+                pureBlack = theme.pureBlack,
+            ) {
+                val screen = screens.forDestination(state.top.destination)
+                if (screen != null) screen.Content(state.top.params, navigation)
+            }
         }
     }
 
@@ -86,8 +106,10 @@ internal class ComposeHost(
         state: NavigationState,
         onBack: () -> Unit,
         onOpen: (route: String, focus: String?) -> Unit,
+        theme: ComposeThemeOptions = ComposeThemeOptions(),
     ) {
         this.state = state
+        this.theme = theme
         this.onBack = onBack
         this.onOpen = onOpen
         view.visibility = if (screens.forDestination(state.top.destination) != null) ViewGroup.VISIBLE else ViewGroup.GONE

@@ -2,21 +2,27 @@ package com.maglev.engine.platform.navigation
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.maglev.engine.ui.theme.MaglevRadius
+import com.maglev.engine.ui.theme.MaglevSpacing
+import com.maglev.engine.ui.theme.MaglevTheme
+import com.maglev.engine.ui.theme.MaglevTypeSize
 
 /**
  * The Compose screens registered in this build, by destination id. A destination that is not here
@@ -30,24 +36,55 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
         ),
     )
 
-// Placeholder look until the theme bridge (U0.2) lands in the next commit: no screen keeps these literals.
+/** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */
 @Composable
 private fun ComposeSpikeScreen(params: Map<String, String>, navigation: ComposeNavigation) {
-    Column(Modifier.fillMaxSize().background(Color(0xFF05070A)).padding(16.dp)) {
-        BasicText("Compose host is live", style = TextStyle(color = Color(0xFFF3F4F6), fontSize = 22.sp))
+    val colors = MaglevTheme.colors
+    val type = MaglevTheme.type
+    Column(
+        Modifier.fillMaxSize().background(colors.bg).padding(MaglevSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
+    ) {
         BasicText(
-            text = if (params.isEmpty()) "No route params" else params.entries.joinToString { "${it.key}=${it.value}" },
-            style = TextStyle(color = Color(0xFF9CA3AF), fontSize = 13.sp),
+            "Compose host is live",
+            style = type.heading.merge(TextStyle(color = colors.text, fontSize = MaglevTypeSize.xxl)),
         )
+        BasicText(
+            if (params.isEmpty()) "No route params" else params.entries.joinToString { "${it.key}=${it.value}" },
+            style = type.mono.merge(TextStyle(color = colors.textMuted, fontSize = MaglevTypeSize.md)),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.xs)) {
+            listOf(
+                colors.bg, colors.surface, colors.border, colors.borderStrong, colors.accent,
+                colors.accentText, colors.download, colors.danger, colors.success,
+            ).forEach { swatch ->
+                Box(
+                    Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(MaglevRadius.sm))
+                        .background(swatch)
+                        .border(1.dp, colors.border, RoundedCornerShape(MaglevRadius.sm)),
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.xs)) {
+            listOf(MaglevSpacing.xs, MaglevSpacing.sm, MaglevSpacing.md, MaglevSpacing.lg).forEach { gap ->
+                Box(Modifier.size(gap, 8.dp).background(colors.accent))
+            }
+        }
         Box(
             Modifier
-                .padding(top = 16.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF0D1117))
+                .padding(top = MaglevSpacing.lg)
+                .clip(RoundedCornerShape(MaglevRadius.md))
+                .background(colors.surface)
+                .border(1.dp, colors.border, RoundedCornerShape(MaglevRadius.md))
                 .clickable(role = Role.Button) { navigation.back() }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.md),
         ) {
-            BasicText("Back", style = TextStyle(color = Color(0xFFCCFF00), fontSize = 14.sp))
+            BasicText(
+                "Back",
+                style = type.bodyStrong.merge(TextStyle(color = colors.accentText, fontSize = MaglevTypeSize.base)),
+            )
         }
     }
 }
