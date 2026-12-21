@@ -88,8 +88,10 @@ class HubValuesTest {
     }
 
     @Test
-    fun `a watch list counts the entries with an id`() {
-        assertEquals(2, hubWatchPrefs(HubData(), """[{"id":"a","query":"x"},{"id":"b"},{"query":"y"}]""").watchCount)
+    fun `a watch list counts the entries normalize keeps`() {
+        assertEquals(1, hubWatchPrefs(HubData(), """[{"id":"a","query":"x"},{"id":"b"},{"query":"y"}]""").watchCount)
+        val many = (1..30).joinToString(",", "[", "]") { """{"id":"$it","query":"q$it"}""" }
+        assertEquals(20, hubWatchPrefs(HubData(), many).watchCount)
         assertEquals(0, hubWatchPrefs(HubData(), "not json").watchCount)
     }
 
@@ -101,6 +103,7 @@ class HubValuesTest {
         assertEquals(false, hubStatsPrefs(HubData(), """{"keepStats":false}""").keepStats)
         assertEquals(8, hubLinkPrefs(HubData(), null).downloadParts)
         assertEquals(4, hubLinkPrefs(HubData(), """{"downloadParts":4}""").downloadParts)
+        assertEquals(8, hubLinkPrefs(HubData(), """{"downloadParts":7}""").downloadParts)
         assertEquals(8, hubLinkPrefs(HubData(), """{"downloadParts":0}""").downloadParts)
     }
 

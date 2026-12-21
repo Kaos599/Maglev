@@ -351,7 +351,7 @@ private fun MoreBelowPill(modifier: Modifier = Modifier, onPress: () -> Unit) {
     }
 }
 
-/** A small pause before the fade and the dialog open: the row is in a scrolling list a tap away from stopping everything. */
+/** Asks first, because the row sits in a scrolling list a tap away from stopping every download. */
 @Composable
 private fun StopMaglevDialog(onClose: () -> Unit, stopEngine: suspend () -> Unit) {
     val colors = MaglevTheme.colors

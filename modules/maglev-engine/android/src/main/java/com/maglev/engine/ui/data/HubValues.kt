@@ -159,7 +159,7 @@ internal fun hubFeedPrefs(data: HubData, raw: String?): HubData {
     return data.copy(
         feedEnabled = o.bool("enabled") == true,
         feedInterval = if (interval == 15 || interval == 60) interval else 30,
-        feedRules = (o["rules"] as? List<*>)?.count { it is Map<*, *> } ?: 0,
+        feedRules = (o["rules"] as? List<*>).orEmpty().count { it is Map<*, *> && it["id"] is String },
     )
 }
 
@@ -178,11 +178,18 @@ internal fun hubSchedulePrefs(data: HubData, raw: String?): HubData {
     return data.copy(scheduleEnabled = o.bool("enabled") == true, scheduleRules = rules)
 }
 
-/** utils/watch/storeCore.ts: the saved array's length, counting only entries normalize keeps (a map with an id). */
+/** utils/watch/storeCore.ts: the saved array's length, counting only entries normalize keeps (an id and a query), up to 20. */
 internal fun hubWatchPrefs(data: HubData, raw: String?): HubData {
     if (raw.isNullOrBlank()) return data
-    return data.copy(watchCount = Json.parseArray(raw).count { it is Map<*, *> && it["id"] is String })
+    val count =
+        Json.parseArray(raw).count {
+            it is Map<*, *> && (it["id"] as? String)?.isNotEmpty() == true && (it["query"] as? String)?.trim()?.isNotEmpty() == true
+        }
+    return data.copy(watchCount = count.coerceAtMost(MAX_WATCHES))
 }
+
+/** utils/watch/logic.ts MAX_WATCHES. */
+internal const val MAX_WATCHES = 20
 
 /** utils/prefs/update.ts: `updateAutoCheck !== false` in normalize(). */
 internal fun hubUpdatePrefs(data: HubData, raw: String?): HubData {
@@ -196,12 +203,15 @@ internal fun hubStatsPrefs(data: HubData, raw: String?): HubData {
     return data.copy(keepStats = o.bool("keepStats") ?: true)
 }
 
-/** utils/prefs/linkDownloads.ts: only one of the offered counts, else the default 8. */
+/** utils/prefs/linkDownloads.ts: only one of the offered counts (1, 2, 4, 8, 16, 32), else the default 8. */
 internal fun hubLinkPrefs(data: HubData, raw: String?): HubData {
     val o = prefsObject(raw) ?: return data
     val parts = o.int("downloadParts")
-    return data.copy(downloadParts = if (parts != null && parts > 0) parts else 8)
+    return data.copy(downloadParts = if (parts != null && parts in PART_CHOICES) parts else 8)
 }
+
+/** utils/prefs/linkDownloads.ts PART_CHOICES. */
+internal val PART_CHOICES = setOf(1, 2, 4, 8, 16, 32)
 
 /** utils/prefs/moreHint.ts: the flag is the exact string "1". */
 internal fun hubMoreHint(data: HubData, raw: String?): HubData = data.copy(moreHintSeen = raw == "1")

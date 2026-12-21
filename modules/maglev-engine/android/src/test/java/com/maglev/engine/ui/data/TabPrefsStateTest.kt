@@ -85,6 +85,16 @@ class TabPrefsStateTest {
     }
 
     @Test
+    fun `the host's tab list follows the saved order and visibility`() {
+        val all = listOf("transfers", "search", "feeds", "settings", "assistant", "browse")
+        fun idOf(item: String): TabId? = if (item == "transfers") TabId.INDEX else TabId.fromWire(item)
+        val prefs = TabPrefs(listOf(TabId.SETTINGS, TabId.FEEDS, TabId.SEARCH, TabId.ASSISTANT, TabId.INDEX), listOf(TabId.FEEDS))
+        // Feeds is hidden; the locked tabs that are missing from the order are put back at the end.
+        assertEquals(listOf("settings", "search", "transfers"), orderedTabs(all, ::idOf, prefs, assistantEnabled = false))
+        assertEquals(listOf("settings", "search", "assistant", "transfers"), orderedTabs(all, ::idOf, prefs, assistantEnabled = true))
+    }
+
+    @Test
     fun `the store reads, migrates and writes the one payload`() {
         val kv = mutableMapOf<String, String>(TabPrefsStore.PREFS_KEY to """{"order":["index","settings"],"hidden":["browse"]}""")
         val store = TabPrefsStore({ kv[it] }, { key, value -> kv[key] = value })
