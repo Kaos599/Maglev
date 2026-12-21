@@ -17,6 +17,7 @@
  * scripts/test-compose-debrid-ui-compile.js.
  */
 'use strict';
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
@@ -121,6 +122,15 @@ function kotlinBody(src, name) {
   return end < 0 ? rest : rest.slice(0, end);
 }
 
+/** The body of one `internal object Name { ... }`, up to its closing brace at column 0. */
+function kotlinObject(src, name) {
+  const start = src.indexOf(`internal object ${name} {`);
+  if (start < 0) return '';
+  const rest = src.slice(start);
+  const end = rest.indexOf('\n}');
+  return end < 0 ? rest : rest.slice(0, end + 2);
+}
+
 /** The branch text of one `"CODE" ->` case in the Kotlin error table. */
 function kotlinBranch(src, code) {
   const start = src.indexOf(`"${code}" ->`);
@@ -136,7 +146,15 @@ function serviceMap(src, name) {
 }
 
 (async () => {
-  const rn = await import(pathToFileURL(path.join(ROOT, 'utils/debridCopy.ts')).href);
+  // Node 23+ strips TypeScript types by itself; on an older 22 the same run needs the flag.
+  let rn;
+  try {
+    rn = await import(pathToFileURL(path.join(ROOT, 'utils/debridCopy.ts')).href);
+  } catch (error) {
+    if (process.env.MAGLEV_DEBRID_TS_RETRY === '1') throw error;
+    const retry = spawnSync(process.execPath, ['--experimental-strip-types', __filename], { stdio: 'inherit', env: { ...process.env, MAGLEV_DEBRID_TS_RETRY: '1' } });
+    process.exit(retry.status ?? 1);
+  }
 
   const ktCopy = read(`${SCREEN}/DebridCopy.kt`);
   const ktModel = read(`${SCREEN}/DebridModel.kt`);
@@ -240,6 +258,17 @@ function serviceMap(src, name) {
   // The archive line's noun is a Kotlin if/else inside a template: check its pieces and both nouns.
   const archiveBody = kotlinBody(ktCopy, 'archives');
   check('DebridDetailCopy.archives', /Saved as they came:/.test(archiveBody) && /"file"/.test(archiveBody) && /"files"/.test(archiveBody) && rn.debridDetailCopy.archives(2, '.rar') === 'Saved as they came: 2 .rar files.');
+  // The Remove sheet is DeleteSheet.tsx's words. Its noFiles branch is not part of this page (a job always has a row).
+  const norm = (s) => s.replace(/\$\{[^}]*\}/g, '@').replace(/\$[A-Za-z_][\w.]*/g, '@');
+  const rnDelete = read('components/transfers/DeleteSheet.tsx');
+  const deleteFn = rnDelete.slice(rnDelete.indexOf('export function DeleteSheet'), rnDelete.indexOf('const styles'));
+  const tsWords = [
+    ...deleteFn.matchAll(/`([^`]*)`/g),
+    ...deleteFn.matchAll(/(?:label|title|subtitle)="([^"]+)"/g),
+  ].map((m) => norm(m[1])).filter((w) => /[a-z]/i.test(w) && !w.includes('Nothing was downloaded'));
+  const ktRemove = norm(kotlinStrings(kotlinObject(ktCopy, 'DebridRemoveCopy')).join('\n'));
+  const missingWords = tsWords.filter((w) => !ktRemove.includes(w));
+  check(`the remove sheet keeps DeleteSheet's ${tsWords.length} strings`, missingWords.length === 0, missingWords.join(' | '));
   // LongName's toggle words.
   const longNameCopy = read('constants/copy.ts');
   check('DebridLongNameCopy.more/less', longNameCopy.includes("more: 'Show more'") && longNameCopy.includes("less: 'Show less'") && /const val more = "Show more"/.test(ktCopy) && /const val less = "Show less"/.test(ktCopy));
@@ -289,7 +318,7 @@ function serviceMap(src, name) {
     ['the archive line', 'archiveLine != null'],
     ['the still-on-service banner', 'job.stillOnService'],
     ['the action buttons', 'buttons.forEachIndexed'],
-    ['the done pair', 'Open folder'],
+    ['the done pair', 'debridActionLabel(DebridActionKind.OpenFolder'],
     ['the files header', 'SectionHeader(DebridDetailCopy.filesHeading)'],
     ['the choose hint', 'DebridDetailCopy.chooseHint'],
     ['the files bar', 'DebridFilesBar('],
@@ -334,7 +363,7 @@ function serviceMap(src, name) {
   check('the progress card is one label and the bar is decorative under it', /clearAndSetSemantics \{ contentDescription = accessibilityLabel \}/.test(ktScreen) && /decorative = accessibilityLabel\.isNotEmpty\(\)/.test(ktScreen));
   check('the banner keeps the kit live region', /liveRegion = live/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/Banner.kt')));
   check('every target is at least 44 dp', /size\(MaglevTouch\.min\)/.test(ktList) && /MaglevTouch\.min/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/Button.kt')));
-  check('the sheets have titles', /Sheet\(visible = moreOpen[^)]*title =/.test(ktScreen) && /title = "Remove \$noun\?"/.test(ktScreen) && /title = DebridFolderCopy\.sortTitle/.test(ktList));
+  check('the sheets have titles', /Sheet\(visible = moreOpen[^)]*title =/.test(ktScreen) && /title = DebridRemoveCopy\.title\(count\)/.test(ktScreen) && /title = DebridFolderCopy\.sortTitle/.test(ktList));
 
   // --- theme only, kit only -------------------------------------------------------------------
   console.log('Theme: no hex, no second design system');

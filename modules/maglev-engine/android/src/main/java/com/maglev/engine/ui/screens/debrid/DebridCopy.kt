@@ -318,6 +318,34 @@ internal fun debridFailText(
     service: String,
 ): String = if (code != null && isDebridCode(code)) debridErrorCopy(code, service).title else DebridDetailCopy.actionFailed
 
+/** The words of the bar over the progress card (the RN screen's `barLabel`). */
+internal const val DEBRID_BAR_LABEL = "Transfer progress"
+
+/** The Remove sheet's words, from components/transfers/DeleteSheet.tsx (the branches this page uses). */
+internal object DebridRemoveCopy {
+    fun noun(count: Int): String = if (count == 1) "1 transfer" else "$count transfers"
+
+    fun title(count: Int): String = "Remove ${noun(count)}?"
+
+    fun body(note: String?): String =
+        if (note != null) {
+            "Downloaded files can stay on your device or be deleted too. $note"
+        } else {
+            "Downloaded files can stay on your device or be deleted too."
+        }
+
+    const val deleteFiles = "Delete files"
+    const val keepFiles = "Keep files"
+    const val cancel = "Cancel"
+
+    fun deleteTitle(count: Int): String = "Delete ${noun(count)} and files?"
+
+    fun deleteBody(size: String?): String =
+        if (size != null) "This permanently deletes $size from your device." else "This permanently deletes the downloaded files."
+
+    fun deleteSize(size: String?): String = if (size != null) "Delete $size" else "Delete files"
+}
+
 /** The long name's toggle (constants/copy.ts `longNameCopy`). */
 internal object DebridLongNameCopy {
     const val more = "Show more"
@@ -334,6 +362,9 @@ internal object DebridFolderCopy {
     ): String = "$k of $n files"
 
     const val skipped = "Skipped"
+
+    /** A file the service gave no size for: the row says so instead of a made-up 0 B. */
+    const val sizeUnknown = "Size unknown"
     const val upTitle = ".."
     const val backToAll = "Back to all files"
 

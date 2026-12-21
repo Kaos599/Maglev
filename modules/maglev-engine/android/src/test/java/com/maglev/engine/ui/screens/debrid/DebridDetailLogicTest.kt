@@ -249,4 +249,11 @@ class DebridDetailLogicTest {
     fun `the remove sheet's size is what the children hold on disk`() {
         assertEquals(30L, sizedBytes(listOf(download(downloaded = 10), download(id = "d2", downloaded = 20))))
     }
+
+    @Test
+    fun `remove drops every child of an over job, else the finished ones`() {
+        val kids = listOf(download(id = "a", state = "finished"), download(id = "b", state = "downloading"), download(id = "c", state = "paused"))
+        assertEquals(listOf("a", "b", "c"), removeDownloadIds(kids, over = true))
+        assertEquals(listOf("a"), removeDownloadIds(kids, over = false))
+    }
 }

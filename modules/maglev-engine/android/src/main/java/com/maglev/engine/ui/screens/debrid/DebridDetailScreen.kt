@@ -185,7 +185,7 @@ private fun DebridDetailBody(
     val errorCopy = debridErrorBanner(job, freePlan)
     val status = debridStatus(row, formatEta(if (job.phase == "downloading") debridTotals(job, row.children).eta else -1))
     val bar = debridBar(row)
-    val pct = debridPercent(debridProgress(row).toFloat())
+    val pct = debridPercent(debridProgress(row))
     val percent = progressText(pct, bar.indeterminate, job.phase, stopped)
     val allActions = debridActions(row)
     val done = doneOne(row)
@@ -297,7 +297,7 @@ private fun DebridDetailBody(
                         progress = bar.progress,
                         indeterminate = bar.indeterminate,
                         tone = bar.tone,
-                        barLabel = "Transfer progress",
+                        barLabel = DEBRID_BAR_LABEL,
                         accessibilityLabel = progressAccessibilityLabel(status.lead, bar.indeterminate, pct),
                     )
 
@@ -354,7 +354,7 @@ private fun DebridDetailBody(
                             if (done) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
                                     Button(
-                                        label = "Share",
+                                        label = debridActionLabel(DebridActionKind.Share, job.service),
                                         onPress = { run(DebridActionKind.Share) },
                                         icon = "share",
                                         variant = ButtonVariant.Secondary,
@@ -363,7 +363,7 @@ private fun DebridDetailBody(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Button(
-                                        label = "Open folder",
+                                        label = debridActionLabel(DebridActionKind.OpenFolder, job.service),
                                         onPress = { run(DebridActionKind.OpenFolder) },
                                         icon = "folder",
                                         variant = ButtonVariant.Secondary,
@@ -448,6 +448,7 @@ private fun DebridDetailBody(
                                 picked = if (next) picked + index else picked - index
                             },
                             arrivalIndex = if (fresh) i else null,
+                            sizeKnown = job.files.getOrNull(fileRow.file.index)?.size != null,
                         )
                     }
                 }
@@ -536,7 +537,7 @@ private fun DebridDetailBody(
             onConfirm = { deleteFiles ->
                 removeOpen = false
                 scope.launch {
-                    val res = host.removeJob(job.id, job.phase, row.children.map { it.id }, deleteFiles)
+                    val res = host.removeJob(job.id, job.phase, removeDownloadIds(row.children, job.phase == "done"), deleteFiles)
                     if (res.ok) goBack() else notify(debridFailText(res.code, job.service))
                 }
             },
@@ -617,8 +618,8 @@ private fun DebridProgressCard(
                 PercentText(percent)
             }
         } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f, fill = false)) { ProgressBadge(badge, tint) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { ProgressBadge(badge, tint) }
                 PercentText(percent)
             }
         }
@@ -650,7 +651,8 @@ private fun ProgressBadge(
             .border(1.dp, tint, RoundedCornerShape(MaglevRadius.sm))
             .padding(horizontal = MaglevSpacing.sm, vertical = 2.dp),
     ) {
-        KitText(label, type.bodyStrong, tint, fontSize = MaglevTypeSize.sm, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The badge wraps like the RN one (maxWidth 100%, no line limit); the percent keeps its space.
+        KitText(label, type.bodyStrong, tint, fontSize = MaglevTypeSize.sm)
     }
 }
 
@@ -681,7 +683,8 @@ private fun DebridLongName(
             MaglevTypeSize.xl,
             maxLines = if (open) Int.MAX_VALUE else 3,
             overflow = TextOverflow.Ellipsis,
-            onTextLayout = { if (it.lineCount > 3) overflows = true },
+            // Compose reports the ellipsis itself, so no hidden measuring copy is needed.
+            onTextLayout = { if (it.hasVisualOverflow) overflows = true },
         )
         if (overflows) {
             Button(
@@ -709,36 +712,35 @@ private fun DebridRemoveSheet(
 ) {
     var confirming by remember { mutableStateOf(false) }
     LaunchedEffect(visible) { if (!visible) confirming = false }
-    val noun = if (count == 1) "1 transfer" else "$count transfers"
     val size = if (bytes > 0) formatBytes(bytes) else null
     if (confirming) {
-        Sheet(visible = visible, onClose = onClose, title = "Delete $noun and files?") {
+        Sheet(visible = visible, onClose = onClose, title = DebridRemoveCopy.deleteTitle(count)) {
             KitText(
-                if (size != null) "This permanently deletes $size from your device." else "This permanently deletes the downloaded files.",
+                DebridRemoveCopy.deleteBody(size),
                 MaglevTheme.type.body,
                 MaglevTheme.colors.textMuted,
                 Modifier.padding(bottom = MaglevSpacing.md),
                 MaglevTypeSize.md,
             )
             Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-                Button(if (size != null) "Delete $size" else "Delete files", onPress = { onConfirm(true) }, variant = ButtonVariant.Danger, icon = "trash", fullWidth = true)
-                Button("Cancel", onPress = onClose, variant = ButtonVariant.Ghost, fullWidth = true)
+                Button(DebridRemoveCopy.deleteSize(size), onPress = { onConfirm(true) }, variant = ButtonVariant.Danger, icon = "trash", fullWidth = true)
+                Button(DebridRemoveCopy.cancel, onPress = onClose, variant = ButtonVariant.Ghost, fullWidth = true)
             }
         }
         return
     }
-    Sheet(visible = visible, onClose = onClose, title = "Remove $noun?") {
+    Sheet(visible = visible, onClose = onClose, title = DebridRemoveCopy.title(count)) {
         KitText(
-            if (note != null) "Downloaded files can stay on your device or be deleted too. $note" else "Downloaded files can stay on your device or be deleted too.",
+            DebridRemoveCopy.body(note),
             MaglevTheme.type.body,
             MaglevTheme.colors.textMuted,
             Modifier.padding(bottom = MaglevSpacing.md),
             MaglevTypeSize.md,
         )
         Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-            Button("Delete files", onPress = { confirming = true }, variant = ButtonVariant.Danger, icon = "trash", fullWidth = true)
-            Button("Keep files", onPress = { onConfirm(false) }, variant = ButtonVariant.Secondary, fullWidth = true)
-            Button("Cancel", onPress = onClose, variant = ButtonVariant.Ghost, fullWidth = true)
+            Button(DebridRemoveCopy.deleteFiles, onPress = { confirming = true }, variant = ButtonVariant.Danger, icon = "trash", fullWidth = true)
+            Button(DebridRemoveCopy.keepFiles, onPress = { onConfirm(false) }, variant = ButtonVariant.Secondary, fullWidth = true)
+            Button(DebridRemoveCopy.cancel, onPress = onClose, variant = ButtonVariant.Ghost, fullWidth = true)
         }
     }
 }

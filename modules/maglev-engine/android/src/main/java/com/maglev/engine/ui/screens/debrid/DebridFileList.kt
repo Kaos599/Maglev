@@ -28,7 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
@@ -234,10 +236,12 @@ internal fun DebridAddFileRow(
     checked: Boolean,
     onToggle: (Int, Boolean) -> Unit,
     arrivalIndex: Int? = null,
+    sizeKnown: Boolean = true,
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
-    val size = formatBytes(file.length)
+    // The service may not know a file's size: the row says so rather than show a made-up 0 B.
+    val size = if (sizeKnown) formatBytes(file.length) else DebridFolderCopy.sizeUnknown
     val shape = RoundedCornerShape(MaglevRadius.md)
     DebridArrival(arrivalIndex) {
         Row(
@@ -351,7 +355,8 @@ internal fun DebridFilesBar(
         }
         if (matchLine != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                KitText(matchLine, type.mono, colors.textMuted, Modifier.weight(1f), MaglevTypeSize.sm, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // RN's accessibilityLiveRegion="polite": the count changes as the query is typed.
+                KitText(matchLine, type.mono, colors.textMuted, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, MaglevTypeSize.sm, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Button(DebridFolderCopy.clear, onPress = onClearFilter, variant = com.maglev.engine.ui.kit.ButtonVariant.Ghost, accessibilityLabel = DebridFolderCopy.clearLabel)
             }
         }

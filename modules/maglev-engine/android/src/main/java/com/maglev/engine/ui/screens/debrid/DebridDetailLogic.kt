@@ -108,7 +108,9 @@ internal fun progressText(
 }
 
 /** Whole percent of a 0..1 amount, the way the screen rounds it. */
-internal fun debridPercent(progress: Float): Int = Math.round(progress * 100)
+internal fun debridPercent(progress: Double): Int = Math.round(progress * 100).toInt()
+
+internal fun debridPercent(progress: Float): Int = debridPercent(progress.toDouble())
 
 /** The bar's spoken label: the lead and the percent, or "in progress" when the amount is unknown. */
 internal fun progressAccessibilityLabel(
@@ -147,7 +149,7 @@ internal fun fileLine(
     return DebridFileLine(
         title = file.path,
         subtitle = listOfNotNull(lead, size).joinToString(" · "),
-        value = "${debridPercent(downloadProgress(child).toFloat())}%",
+        value = "${debridPercent(downloadProgress(child))}%",
         openId = child.id,
     )
 }
@@ -288,6 +290,15 @@ internal fun filesBarMatchLine(
 
 /** Bytes of the job's finished-or-part downloads on disk (the Remove sheet's size). */
 internal fun sizedBytes(children: List<DownloadRow>): Long = children.sumOf { it.downloaded }
+
+/**
+ * The link downloads Remove drops: every one of a job that is over (it leaves the list), else the
+ * finished ones (unfinished files are the cancel's). The host only performs the removals.
+ */
+internal fun removeDownloadIds(
+    children: List<DownloadRow>,
+    over: Boolean,
+): List<String> = children.filter { over || it.state == "finished" }.map { it.id }
 
 /** Whether the service's account is on its Free plan: only then is the size cap named. */
 internal fun freePlan(
