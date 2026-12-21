@@ -2,6 +2,7 @@
  * The navigation host's state, mirroring specs/expo-port/Navigation.tla and the Kotlin
  * NavigationState. Pure: no React, no native call, so it is tested under node.
  */
+import { matchRoute, routeFor } from './nav.ts';
 
 export type NavMode = 'main' | 'onboarding' | 'unavailable';
 
@@ -74,6 +75,10 @@ export function dismissAll(state: NavigationState): NavigationState | null {
   return { ...state, stack: state.stack.slice(0, 1) };
 }
 
+/**
+ * Pops back to [destination] when it is already in the stack (the nearest one to the top),
+ * otherwise replaces only the current screen with it, as expo-router's dismissTo does.
+ */
 export function dismissTo(
   state: NavigationState,
   rules: NavRules,
@@ -81,7 +86,9 @@ export function dismissTo(
   params: Record<string, string> = {},
 ): NavigationState | null {
   if (!allows(rules, state.mode, destination)) return null;
-  return { ...state, stack: [{ destination, params }] };
+  const index = state.stack.map((entry) => entry.destination).lastIndexOf(destination);
+  if (index >= 0) return { ...state, stack: state.stack.slice(0, index + 1) };
+  return { ...state, stack: [...state.stack.slice(0, -1), { destination, params }] };
 }
 
 export function switchTab(state: NavigationState, tab: string): NavigationState {
@@ -96,21 +103,46 @@ export function setMode(state: NavigationState, mode: NavMode): NavigationState 
 /** The href of the top screen, with [name] slots filled. This is what usePathname returns. */
 export function pathname(state: NavigationState): string {
   const entry = top(state);
-  // expo-router's pathname is always rooted, whatever form the destination was stored in.
+  // expo-router's pathname is always rooted, whatever form the destination was stored in,
+  // and never carries the search or hash.
   let path = entry.destination.startsWith('/') ? entry.destination : `/${entry.destination}`;
+  path = path.split('#')[0].split('?')[0];
   for (const [key, value] of Object.entries(entry.params)) path = path.replace(`[${key}]`, value);
   return path;
 }
 
-/** The pathname split on '/', as expo-router's useSegments returned it. */
+/**
+ * The pathname split the way expo-router's useSegments returns it: the file-route pattern with
+ * its group directories, not the values. '/torrent/abc' -> ['torrent', '[id]'],
+ * '/settings' -> ['(tabs)', 'settings'], and the tab index -> ['(tabs)'].
+ */
 export function segments(state: NavigationState): string[] {
-  const path = pathname(state).replace(/^\/+|\/+$/g, '');
-  return path ? path.split('/') : [];
+  const path = pathname(state);
+  const destination = matchRoute(path)?.destination ?? routeFor(top(state).destination);
+  if (!destination) return path.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+  const parts = destination.file.replace(/^app\//, '').replace(/\.(tsx|ts|jsx|js)$/, '').split('/');
+  if (parts[parts.length - 1] === 'index') parts.pop();
+  return parts;
 }
 
-/** The top screen's params: dynamic route values and query values together, as useLocalSearchParams returns them. */
+/** The path's [name] values, ignoring a slot the destination left as its own placeholder. */
+function capturedParams(path: string): Record<string, string> {
+  const match = matchRoute(path);
+  if (!match) return {};
+  const captured: Record<string, string> = {};
+  for (const [name, value] of Object.entries(match.params)) {
+    if (value !== `[${name}]` && value !== `[...${name}]`) captured[name] = value;
+  }
+  return captured;
+}
+
+/**
+ * The top screen's params: dynamic route values and query values together, as
+ * useLocalSearchParams returns them. Stored params win: pathname already resolved the
+ * [name] slots with them, and they are the explicit ones (query or setParams).
+ */
 export function localParams(state: NavigationState): Record<string, string> {
-  return { ...top(state).params };
+  return { ...capturedParams(pathname(state)), ...top(state).params };
 }
 
 /** Sets params on the top screen without moving the stack. An undefined value clears the key. */

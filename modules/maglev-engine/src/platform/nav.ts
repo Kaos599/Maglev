@@ -26,18 +26,60 @@ export function routeFor(id: string): RouteDestination | undefined {
  */
 export type Href = string | { pathname: string; params?: Record<string, string | number | undefined> };
 
-/** Splits an Href into the destination id and its params, filling [name] slots from params. */
-export function resolveHref(href: Href): { id: string; params: Record<string, string> } {
-  if (typeof href === 'string') return { id: href, params: {} };
+/** Decodes one query part the way URLSearchParams does: '+' is a space, a bad escape stays as written. */
+function decodeQuery(value: string): string {
+  const spaced = value.replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(spaced);
+  } catch {
+    return spaced;
+  }
+}
+
+/** A string href's pathname and decoded query params: '/a?x=1%202' -> { pathname: '/a', params: { x: '1 2' } }. */
+function splitHref(href: string): { pathname: string; params: Record<string, string> } {
+  const withoutFragment = href.split('#')[0];
+  const queryAt = withoutFragment.indexOf('?');
+  if (queryAt === -1) return { pathname: withoutFragment, params: {} };
+  const params: Record<string, string> = {};
+  for (const pair of withoutFragment.slice(queryAt + 1).split('&')) {
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const key = decodeQuery(eq === -1 ? pair : pair.slice(0, eq));
+    // The first value wins, as URLSearchParams.get does.
+    if (!(key in params)) params[key] = decodeQuery(eq === -1 ? '' : pair.slice(eq + 1));
+  }
+  return { pathname: withoutFragment.slice(0, queryAt), params };
+}
+
+/** An object Href's pathname with its [name] slots filled, and its params as strings. */
+function objectHref(href: { pathname: string; params?: Record<string, string | number | undefined> }): {
+  pathname: string;
+  params: Record<string, string>;
+} {
   const params: Record<string, string> = {};
   for (const [key, value] of Object.entries(href.params ?? {})) {
     if (value !== undefined) params[key] = String(value);
   }
-  let id = href.pathname;
+  let pathname = href.pathname;
   for (const [key, value] of Object.entries(params)) {
-    id = id.replace(`[${key}]`, value).replace(`[...${key}]`, value);
+    pathname = pathname.replace(`[${key}]`, value).replace(`[...${key}]`, value);
   }
-  return { id, params };
+  return { pathname, params };
+}
+
+/**
+ * Splits an Href into the destination id and its params. A string is a path plus its query,
+ * decoded; an object fills [name] slots from its params. The path is then matched, so
+ * '/download/dl_abc' becomes the '/download/[id]' destination with { id: 'dl_abc' }.
+ */
+export function resolveHref(href: Href): { id: string; params: Record<string, string> } {
+  const { pathname, params } = typeof href === 'string' ? splitHref(href) : objectHref(href);
+  const match = matchRoute(pathname);
+  if (!match) return { id: pathname, params };
+  // The path's own values win over the query, as expo-router's parseQueryParams skips a
+  // name the route already captured.
+  return { id: match.destination.id, params: { ...params, ...match.params } };
 }
 
 /**

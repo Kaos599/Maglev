@@ -14,9 +14,11 @@ function check(name, cond, detail = '') {
 
 (async () => {
   const nav = await import(path.join(__dirname, '..', 'modules/maglev-engine/src/platform/navigationState.ts'));
+  const { resolveHref } = await import(path.join(__dirname, '..', 'modules/maglev-engine/src/platform/nav.ts'));
   const rules = { mainOnly: new Set(['transfers', 'settings']), onboardingOnly: new Set(['onboarding']) };
   const start = nav.initNavigation();
   const dests = (s) => s.stack.map((e) => e.destination);
+  const stackOf = (...destinations) => ({ ...start, stack: destinations.map((destination) => ({ destination, params: {} })) });
 
   check('starts with one screen', start.stack.length === 1 && nav.top(start).destination === 'transfers');
   check('push opens on top', dests(nav.push(start, rules, 'settings')).join() === 'transfers,settings');
@@ -29,7 +31,15 @@ function check(name, cond, detail = '') {
   check('back removes only the top', dests(nav.back(two)).join() === 'transfers');
   check('replace keeps the depth', dests(nav.replace(two, rules, 'transfers')).join() === 'transfers,transfers');
   const three = nav.push(two, rules, 'transfers');
-  check('dismissTo drops everything above', dests(nav.dismissTo(three, rules, 'settings')).join() === 'settings');
+  check('dismissTo pops back to an existing screen', dests(nav.dismissTo(three, rules, 'settings')).join() === 'transfers,settings');
+  check(
+    'dismissTo keeps the stack up to the target',
+    dests(nav.dismissTo(stackOf('/', '/settings', '/settings/about'), rules, '/settings')).join() === '/,/settings',
+  );
+  check(
+    'dismissTo replaces only the top when the target is absent',
+    dests(nav.dismissTo(stackOf('/', '/x'), rules, '/y')).join() === '/,/y',
+  );
   check('switchTab leaves the stack', nav.switchTab(start, 'search').tab === 'search' && dests(nav.switchTab(start, 'search')).join() === 'transfers');
   check('setMode resets to that root', nav.top(nav.setMode(start, 'onboarding')).destination === 'onboarding' && nav.top(nav.setMode(start, 'unavailable')).destination === 'engine-error');
   check(
@@ -38,9 +48,30 @@ function check(name, cond, detail = '') {
   );
   const withParam = nav.push(start, rules, 'torrent/[id]', { id: 'abc' });
   check('pathname fills dynamic params', nav.pathname(withParam) === '/torrent/abc');
-  check('segments splits the pathname', nav.segments(withParam).join() === 'torrent,abc');
+  check('segments are the file route pattern, not the values', nav.segments(withParam).join() === 'torrent,[id]');
+  check('segments keep the tab group', nav.segments(nav.push(start, rules, '/settings')).join() === '(tabs),settings');
+  check('a tab index is its group alone', nav.segments(stackOf('/')).join() === '(tabs)');
+  check('a nested screen has no group', nav.segments(stackOf('/settings/about')).join() === 'settings,about');
   check('local params are the top entry params', nav.localParams(withParam).id === 'abc');
   check('setParams changes the top only', nav.localParams(nav.setParams(withParam, { x: '1' })).x === '1');
+
+  const addHref = resolveHref('/add-torrent?source=x%20y&from=share');
+  check(
+    'a string href keeps its query as decoded params',
+    addHref.id === '/add-torrent' && addHref.params.source === 'x y' && addHref.params.from === 'share',
+  );
+  check('pathname drops the search', nav.pathname(nav.push(start, rules, addHref.id, addHref.params)) === '/add-torrent');
+  const downloadHref = resolveHref('/download/dl_abc');
+  check(
+    'a path resolves to its route pattern',
+    downloadHref.id === '/download/[id]' && downloadHref.params.id === 'dl_abc',
+  );
+  const mounted = nav.push(start, rules, downloadHref.id, downloadHref.params);
+  check('a pushed path mounts its route', nav.destinationId(mounted) === '/download/[id]');
+  check('local params keep the captured path value', nav.localParams(mounted).id === 'dl_abc');
+  check('local params capture a raw dynamic path', nav.localParams(nav.push(start, rules, '/download/dl_abc')).id === 'dl_abc');
+  check('path and query params merge', resolveHref('/download/dl_abc?tab=files').params.tab === 'files');
+  check('the path wins over a same-named query', resolveHref('/download/dl_abc?id=zzz').params.id === 'dl_abc');
   check('screenFor loads the top destination', nav.screenFor(withParam, { 'torrent/[id]': () => 'Screen' }) === 'Screen');
   check('screenFor is undefined when unmapped', nav.screenFor(withParam, {}) === undefined);
   const tabs = nav.tabDestinations([
