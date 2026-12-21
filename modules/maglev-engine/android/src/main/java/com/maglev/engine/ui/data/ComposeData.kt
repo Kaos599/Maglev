@@ -36,6 +36,12 @@ internal object ComposeData {
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)
+        // The Feeds tab reads and writes the same three keys as the React Native screen (utils/feeds.ts).
+        val feeds: FeedsStore = FeedsStore(
+            read = { key -> com.maglev.engine.platform.kv.KvStore.get(context, key) },
+            write = { key, value -> com.maglev.engine.platform.kv.KvStore.set(context, key, value) },
+            fetch = { url -> FeedFetcher.fetch(url) },
+        ).also { it.reload() }
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -53,6 +59,10 @@ internal object ComposeData {
     /** The Settings hub's payload reads. */
     val hub: SettingsHubStore?
         get() = attached?.hub
+
+    /** The Feeds tab's followed feeds, seen ids and load states. */
+    val feeds: FeedsStore?
+        get() = attached?.feeds
 
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
