@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { DOCS_OUT, DOCS_SITE_ROOT, writeOrCheck } from './lib.mjs';
+import { DOCS_OUT, DOCS_SITE_ROOT, isLocalePath, writeOrCheck } from './lib.mjs';
 import { BASE_URL, parseDoc, walk } from './markdown.mjs';
 
 const CHECK = process.argv.includes('--check');
@@ -8,7 +8,9 @@ const CHECK = process.argv.includes('--check');
 const withoutShots = (body) => body.replace(/^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*(?:\n|$)/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 
 // The 404 page is not documentation, so it stays out of both files.
+// Translations have their own Markdown copies but are left out of the English llms index.
 const docs = walk(DOCS_OUT)
+  .filter((file) => !isLocalePath(path.relative(DOCS_OUT, file)))
   .map(parseDoc)
   .filter((d) => d.slug !== '404')
   .map((d) => ({ ...d, body: withoutShots(d.body) }));

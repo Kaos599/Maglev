@@ -13,6 +13,7 @@ npm ci              # install pinned dependencies
 npm run gen         # regenerate settings, errors, supported sites, changelog, tips, and install partial
 npm run gen:check   # fail if any generated file is stale or missing notes
 npm run lint:voice  # check hand-written pages for banned phrases and style rules
+npm run check:translations  # translated docs keep the English links, code and imports
 npm run build       # runs gen:check, lint:voice, then astro build (with link validation + Pagefind search)
 npm run preview     # serve dist/ locally to test search and links
 ```
@@ -28,3 +29,11 @@ Do not edit generated pages directly (they start with a comment stating the gene
 The guides index is generated from the guide files' frontmatter. Screenshots live in `public/screens/` and are listed in `screens.yaml`.
 
 Run `npm run gen` after editing a notes file or when the app changes settings, error codes, supported hosts, tips, or release notes.
+
+## Translations
+
+English is the root locale at `/maglev/docs`. A translated page lives under `src/content/docs/<lang>/` with the same path as the English page, and the languages are listed in `LOCALES` in `astro.config.mjs` (mirrored by `LOCALE_CODES` in `scripts/lib.mjs`).
+
+- A page with no translation yet is still served under its locale URL as English fallback content. It is marked `noindex`, gets no hreflang alternates and stays out of the sitemap; only real translations are indexable.
+- A translated file is one folder deeper, so relative imports need one more `../` (for example `../../../../data/install-facts.json` in `start/install.mdx`).
+- `llms.txt` and `llms-full.txt` stay English-only, but every translated page also gets a Markdown copy in `public/`.
