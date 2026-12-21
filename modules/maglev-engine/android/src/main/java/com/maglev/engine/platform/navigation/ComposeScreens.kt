@@ -31,6 +31,7 @@ import com.maglev.engine.storage.GalleryHide
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.ui.data.BoostIntroStore
 import com.maglev.engine.ui.data.ComposeData
+<<<<<<< HEAD
 import com.maglev.engine.ui.data.NameLinesStore
 import com.maglev.engine.ui.data.SpeedEngineStore
 import com.maglev.engine.ui.data.StorageActions
@@ -40,6 +41,7 @@ import com.maglev.engine.ui.data.UiDownloadFolder
 import com.maglev.engine.ui.data.UiStorageStatus
 import com.maglev.engine.ui.data.storageStatusOf
 import com.maglev.engine.ui.screens.download.DownloadScreen
+import com.maglev.engine.ui.screens.engineerror.EngineErrorScreen
 import com.maglev.engine.ui.screens.feeds.FeedsEngine
 import com.maglev.engine.ui.screens.feeds.FeedsScreen
 import com.maglev.engine.ui.screens.onboarding.OnboardingScreen
@@ -114,6 +116,9 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
                 val settings = ComposeData.settings
                 if (settings != null) OnboardingScreen(settings, ComposeData.engineStatus)
             },
+            // The engine-error shell (US17): the downloader failed to start. It reads the one
+            // status store the host fills, and restarts through EngineHost.
+            "/engine-error" to ComposeScreen { _, _ -> EngineErrorScreen(ComposeData.engineStatus) },
             // The Settings hub (US06). Every row opens its page; a search result carries the focus id.
             "/settings" to ComposeScreen { _, navigation ->
                 val hub = ComposeData.hub

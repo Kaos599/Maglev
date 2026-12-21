@@ -3,7 +3,6 @@ package com.maglev.engine.storage
 import android.content.Context
 import android.net.Uri
 import com.maglev.engine.EngineHost
-import java.io.File
 
 /**
  * What both folder pickers do with a chosen tree: the React Native module's onActivityResult and
@@ -17,26 +16,15 @@ internal object FolderPick {
      * answer: `ok`, `uri`, `displayName`, `mode`, `path` and `permissionPersisted`.
      */
     suspend fun apply(context: Context, tree: Uri, saveAsDefault: Boolean): Map<String, Any?> {
-        val persisted = SafStorageManager.takePersistablePermission(context, tree)
-        val path = SafStorageManager.treeToPosixPath(tree)
-        val direct = path != null && StorageManager.probeWritable(File(path))
-        val mode = if (direct) "direct" else "staging"
-        val name = SafStorageManager.displayName(context, tree)
-        if (saveAsDefault) {
-            StorageManager.saveCustomFolder(context, tree.toString(), if (direct) path else null, mode, name)
-            // The folder changed: re-check the .nomedia the gallery setting owns.
-            GalleryHide.apply(context)
-        }
-        val answer: Map<String, Any?> =
-            linkedMapOf(
-                "ok" to true,
-                "uri" to tree.toString(),
-                "displayName" to name,
-                "mode" to mode,
-                "path" to (if (direct) path else null),
-                "permissionPersisted" to persisted,
-            )
+        val picked = savePickedDownloadFolder(context, tree, saveAsDefault)
         if (saveAsDefault) EngineHost.emitStorageStatus(probeTypes = true)
-        return answer
+        return linkedMapOf(
+            "ok" to true,
+            "uri" to picked.uri,
+            "displayName" to picked.displayName,
+            "mode" to picked.mode,
+            "path" to picked.path,
+            "permissionPersisted" to picked.permissionPersisted,
+        )
     }
 }

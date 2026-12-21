@@ -24,7 +24,12 @@ internal fun interface ComposeScreen {
 
 /** Every Compose screen this build knows, by destination id (the ids in [DESTINATIONS]). */
 internal class ComposeScreenRegistry(private val screens: Map<String, ComposeScreen>) {
-    fun forDestination(id: String): ComposeScreen? = screens[id]
+    /**
+     * The screen for one destination, or null when the React Native screen keeps it. A root is
+     * stored in the stack without its slash ([NavigationState.ERROR_ROOT] is "engine-error")
+     * while the registry names it "/engine-error", so the rooted form is the fallback.
+     */
+    fun forDestination(id: String): ComposeScreen? = screens[id] ?: screens["/$id"]
 
     /**
      * Whether the Compose layer owns [destination]: a ported screen draws it, and a destination
