@@ -1,9 +1,11 @@
 package com.maglev.engine.platform
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -71,7 +73,7 @@ internal class PlatformPart(
         }
     }
 
-    // expo-constants: the version from the package manager, the extras from string resources.
+    // expo-constants: the version and install permission from the package manager, the extras from string resources.
     fun appConfig(): Map<String, Any?> {
         val c = context() ?: return emptyMap<String, Any?>()
         val version = try {
@@ -81,6 +83,17 @@ internal class PlatformPart(
         }
         val extra = linkedMapOf<String, Any?>()
         val res = c.resources
+        // The updater's REQUEST_INSTALL_PACKAGES is what lets a downloaded APK reach the installer.
+        // A build without it (a Play build must drop the updater) shows Open, not Install. The
+        // package name is read, not assumed: the PR build installs as com.maglev.pr.
+        val requested = try {
+            c.packageManager.getPackageInfo(c.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
+        } catch (t: Throwable) {
+            null
+        }
+        if (requested != null) {
+            extra["canInstallApks"] = requested.contains(Manifest.permission.REQUEST_INSTALL_PACKAGES)
+        }
         val homepage = res.getIdentifier("maglev_homepage", "string", c.packageName)
         if (homepage != 0) extra["homepage"] = res.getString(homepage)
         val privacy = res.getIdentifier("maglev_privacy_url", "string", c.packageName)
