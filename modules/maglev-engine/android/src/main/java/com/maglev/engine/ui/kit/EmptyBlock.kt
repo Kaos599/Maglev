@@ -64,9 +64,6 @@ internal fun EmptyBlock(
     LaunchedEffect(Unit) {
         if (reduce) enter.snapTo(1f) else enter.animateTo(1f, tween(KitMotion.base, easing = FastOutSlowInEasing))
     }
-    // Two overlapping phases of the one run: the tile first, the copy a beat later.
-    val tilePhase = phase(enter.value, 0f, 0.8f)
-    val copyPhase = phase(enter.value, 0.2f, 1f)
     Column(
         modifier =
             modifier
@@ -77,6 +74,9 @@ internal fun EmptyBlock(
         Box(
             Modifier
                 .graphicsLayer {
+                    // Two overlapping phases of the one run, read here so a frame redraws only:
+                    // the tile first, the copy a beat later.
+                    val tilePhase = phase(enter.value, 0f, 0.8f)
                     alpha = tilePhase
                     translationY = RISE * (1f - tilePhase)
                 }
@@ -90,6 +90,7 @@ internal fun EmptyBlock(
         Column(
             Modifier
                 .graphicsLayer {
+                    val copyPhase = phase(enter.value, 0.2f, 1f)
                     alpha = copyPhase
                     translationY = RISE * (1f - copyPhase)
                 },

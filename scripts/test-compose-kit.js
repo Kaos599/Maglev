@@ -267,6 +267,19 @@ console.log('Tokens');
     check(`${name}: builds on PressableScale (press, disabled, focus ring)`, new RegExp(`internal fun (?:<[^>]+> )?${name}\\(`).test(src) && /PressableScale\(/.test(src));
   }
   check('Toggle: draws its own focus ring', /focusRing\(/.test(sources['Toggle.kt']));
+  // Animated values are read in the draw layer: a press frame must redraw, not recompose.
+  const pressable = sources['Pressable.kt'];
+  check(
+    'Pressable: the press amount is read in the layer',
+    /pressAmount\(pressed: Boolean, enabled: Boolean\): State<Float>/.test(sources['Motion.kt']) &&
+      /graphicsLayer \{[\s\S]*?amount\.value/.test(pressable) &&
+      !/val amount by pressAmount/.test(pressable),
+  );
+  const empty = sources['EmptyBlock.kt'];
+  check(
+    'EmptyBlock: the entrance phases are read in the layer',
+    /graphicsLayer \{[\s\S]*?val tilePhase = phase\(enter\.value/.test(empty) && /graphicsLayer \{[\s\S]*?val copyPhase = phase\(enter\.value/.test(empty),
+  );
 }
 
 console.log('Accessibility contract');
