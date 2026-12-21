@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -181,8 +180,7 @@ internal fun ListRow(
             modifier
                 .fillMaxWidth()
                 .testTagIf(testID)
-                .semantics { accessibilityHint?.let { hint = it } }
-                .semantics { contentDescription = label },
+                .semantics { contentDescription = accessibilityHint?.let { "$label. $it" } ?: label },
     ) { pressed ->
         Row(
             Modifier
