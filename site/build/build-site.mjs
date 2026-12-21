@@ -78,6 +78,13 @@ function pageLocale(code) {
   const file = path.join(HERE, 'i18n', 'pages', `${code}.json`);
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
 }
+
+/** On a translated page, a link to a guide that exists in that language stays in it. */
+function localizeGuideLinks(html, code) {
+  if (!pageLocale(code)) return html;
+  return html.replace(/href="\/maglev\/([a-z0-9-]+)(#[^"]*)?"/g, (m, slug, hash = '') =>
+    (G.guides.some((g) => g.slug === slug) ? `href="/maglev/${code}/${slug}${hash}"` : m));
+}
 /** Locale string from a strings map, with {{PLACEHOLDER}} values filled in. */
 const t = (strings, key, vars) => fillVars(lookup(strings, key), { FINGERPRINT, ...vars });
 const en = (key, vars) => t(EN, key, vars);
@@ -156,10 +163,10 @@ const MARK_ALT = 'Maglev logo, a pixel maglev train';
 const OG_ALT = 'The Maglev pixel train logo next to the words: Download almost any link. One small app.';
 const ldBlock = (o) => `<script type="application/ld+json">\n${JSON.stringify(o, null, 2).replace(/</g, '\\u003c')}\n</script>`;
 // Same @id as the Person on harshdayal.dev, so the two graphs join.
-const PERSON = { '@type': 'Person', '@id': 'https://harshdayal.dev/#person', name: MAKER.name, url: MAKER.url, sameAs: [MAKER.url, MAKER.github] };
+const PERSON = { '@type': 'Person', '@id': 'https://harshdayal.dev/#person', name: MAKER.name, url: MAKER.url, sameAs: [MAKER.github] };
 const PERSON_REF = { '@id': PERSON['@id'] };
 /** Nodes other pages reference by @id. A page that references one also defines it, so no graph has a dangling id. */
-const SITE_NODE = { '@type': 'WebSite', '@id': `${SITE_URL}#website`, url: SITE_URL, name: 'Maglev', inLanguage: 'en', publisher: PERSON_REF };
+const SITE_NODE = { '@type': 'WebSite', '@id': `${SITE_URL}#website`, url: SITE_URL, name: 'Maglev', publisher: PERSON_REF };
 const APP_NODE = {
   '@type': ['SoftwareApplication', 'MobileApplication'],
   '@id': `${SITE_URL}#app`,
@@ -296,7 +303,7 @@ const ogTags = ({ title, desc, url, ogLocale = 'en_US' }) => `<meta property="og
 <meta name="twitter:image" content="${abs('assets/og.png')}">
 <meta name="twitter:image:alt" content="${esc(OG_ALT)}">`;
 
-const header = (base, home, { compare = true, current = '', lang = 'en', strings = EN } = {}) => {
+const header = (base, home, { compare = true, current = '', lang = 'en', strings = EN, langHref = (l) => `${BASE_PATH}/${l.code}` } = {}) => {
   const links = [
     [t(strings, 'chrome.nav.features'), `${home}#features`],
     [t(strings, 'chrome.nav.docs'), `${base}docs`, current === 'docs'],
@@ -310,31 +317,31 @@ const header = (base, home, { compare = true, current = '', lang = 'en', strings
   const a = ([label, href, cur]) => `<a href="${href}"${cur ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
   const langLabel = lang.toUpperCase();
   const langLinks = [
-    `<a href="${HOME}" hreflang="en"${lang === 'en' ? ' aria-current="page"' : ''}>English</a>`,
-    ...I18N.languages.map((l) => `<a href="${BASE_PATH}/${l.code}" hreflang="${l.hreflang}"${lang === l.code ? ' aria-current="page"' : ''}>${esc(l.label)}</a>`),
+    `<a href="${HOME}" hreflang="en" lang="en"${lang === 'en' ? ' aria-current="page"' : ''}>English</a>`,
+    ...I18N.languages.map((l) => `<a href="${langHref(l)}" hreflang="${l.hreflang}" lang="${l.hreflang}"${lang === l.code ? ' aria-current="page"' : ''}>${esc(l.label)}</a>`),
   ];
   return `<a class="skip" href="#main">${esc(t(strings, 'chrome.skip'))}</a>
 <a class="maker-link strip dither" href="${MAKER.url}" rel="author"><span class="wrap strip-in"><span class="plate">${icon('external')}<span>${esc(t(strings, 'chrome.moreByHarsh'))}</span><span class="strip-url">harshdayal.dev</span></span></span></a>
 <header class="top">
   <div class="wrap top-in">
     <a class="brand" href="${home}"><img src="${base}assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
-    <nav class="links" aria-label="Main">
+    <nav class="links" aria-label="${esc(t(strings, 'chrome.nav.main'))}">
       ${links.map(a).join('\n      ')}
     </nav>
     <details class="menu">
       <summary aria-label="${esc(t(strings, 'chrome.menu'))}">${icon('more')}<span>${esc(t(strings, 'chrome.menu'))}</span></summary>
-      <nav aria-label="Main">
+      <nav aria-label="${esc(t(strings, 'chrome.menu'))}">
         ${menuLinks.map(a).join('\n        ')}
       </nav>
     </details>
     <details class="lang-menu">
-      <summary aria-label="${esc(t(strings, 'chrome.language'))}">${esc(langLabel)}${icon('chevron-down', 'px')}</summary>
+      <summary aria-label="${esc(langLabel)}: ${esc(t(strings, 'chrome.language'))}">${esc(langLabel)}${icon('chevron-down', 'px')}</summary>
       <nav aria-label="${esc(t(strings, 'chrome.language'))}">
         ${langLinks.join('\n        ')}
       </nav>
     </details>
     <a class="gh" href="${REPO}" rel="noopener" aria-label="GitHub">${icon('github')}<span>${esc(t(strings, 'chrome.github'))}</span></a>
-    <a class="btn primary dl" href="${BAKED_APK}" data-dl="link" rel="noopener">${icon('download')}<span>${esc(t(strings, 'chrome.download'))}</span></a>
+    <a class="btn primary dl" href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${esc(t(strings, 'home.download.title', { VERSION }))}">${icon('download')}<span>${esc(t(strings, 'chrome.download'))}</span></a>
   </div>
 </header>`;
 };
@@ -354,7 +361,7 @@ const footer = (home, { compare = true, strings = EN } = {}) => `<footer class="
       <li><a href="${BRAND}">${esc(t(strings, 'chrome.footer.brand'))}</a></li>
       <li><a href="${LICENSE_URL}" rel="noopener">${esc(t(strings, 'chrome.footer.license'))}</a></li>
     </ul>
-    <p class="fine">${esc(t(strings, 'chrome.footer.languages'))}: <a href="${HOME}" hreflang="en">English</a>${I18N.languages.map((l) => ` · <a href="${BASE_PATH}/${l.code}" hreflang="${l.hreflang}">${esc(l.label)}</a>`).join('')}</p>
+    <p class="fine">${esc(t(strings, 'chrome.footer.languages'))}: <a href="${HOME}" hreflang="en" lang="en">English</a>${I18N.languages.map((l) => ` · <a href="${BASE_PATH}/${l.code}" hreflang="${l.hreflang}" lang="${l.hreflang}">${esc(l.label)}</a>`).join('')}</p>
     <p class="fine">${esc(t(strings, 'chrome.footer.fine', { VERSION, DATE: UPDATED_HUMAN })).replace('Pixelarticons', `<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>`)}</p>
   </div>
 </footer>`;
@@ -537,7 +544,7 @@ function landingMain({ strings, content, cmp, home, lang = 'en-GB' }) {
       </ul>
     </div>
     <div class="hero-art" aria-hidden="true">
-      <img class="mark" src="${A}assets/mark.svg" width="428" height="176" alt="${esc(s('home.markAlt'))}">
+      <img class="mark" src="${A}assets/mark.svg" width="428" height="176" alt="">
       <div class="rails"><i></i><i></i><i></i></div>
     </div>
   </div>
@@ -550,7 +557,7 @@ function landingMain({ strings, content, cmp, home, lang = 'en-GB' }) {
     <div class="ft-list">
 ${content.features.map((f, i) => featureRow(f, i, content.screenAlt)).join('\n')}
     </div>
-    <p class="switch-links">${esc(s('home.features.guides'))} ${G.guides.map((g) => `<a href="${BASE_PATH}/${esc(g.slug)}">${esc(g.h1)}</a>`).join(' · ')}</p>
+    <p class="switch-links">${esc(s('home.features.guides'))} ${G.guides.map((g) => `<a href="${BASE_PATH}/${esc(g.slug)}" lang="en">${esc(g.h1)}</a>`).join(' · ')}</p>
   </div>
 </section>
 
@@ -961,7 +968,7 @@ ${ldBlock(howTo)}
 ${ldBlock(faqLd(faq))}
 </head>
 <body>
-${header(A, HOME)}
+${header(A, HOME, { langHref: (l) => (pageLocale(l.code) ? `${BASE_PATH}/${l.code}/${g.slug}` : `${BASE_PATH}/${l.code}`) })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
 <main id="main">
@@ -1436,7 +1443,7 @@ function localizedPage(meta, cmp) {
   const ld = {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'WebSite', '@id': `${SITE_URL}#website`, url: SITE_URL, name: 'Maglev', inLanguage: 'en', publisher: PERSON_REF },
+      { '@type': 'WebSite', '@id': `${SITE_URL}#website`, url: SITE_URL, name: 'Maglev', publisher: PERSON_REF },
       {
         '@type': 'WebPage',
         '@id': `${url}#webpage`,
@@ -1618,10 +1625,10 @@ const files = {
 if (cmp) files['compare/index.html'] = comparePage(cmp);
 if (cmp) for (const alt of cmp.alternatives || []) files[`${alt.slug}/index.html`] = alternativePage(cmp, alt);
 for (const g of G.guides) files[`${g.slug}/index.html`] = guidePage(g);
-for (const loc of LANGS) files[`${loc.code}/index.html`] = localizedPage(loc, cmp);
+for (const loc of LANGS) files[`${loc.code}/index.html`] = localizeGuideLinks(localizedPage(loc, cmp), loc.code);
 for (const loc of LANGS) {
   const pl = pageLocale(loc.code);
-  if (pl) for (const g of G.guides) files[`${loc.code}/${g.slug}/index.html`] = localizedGuidePage(loc, pl, g, cmp);
+  if (pl) for (const g of G.guides) files[`${loc.code}/${g.slug}/index.html`] = localizeGuideLinks(localizedGuidePage(loc, pl, g, cmp), loc.code);
 }
 files['brand/index.html'] = brandPage(cmp);
 if (C.sponsor) files['sponsor/index.html'] = sponsorPage(C.sponsor, cmp);

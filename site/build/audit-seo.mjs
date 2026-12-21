@@ -49,15 +49,19 @@ function parse(file, root, base) {
   const html = fs.readFileSync(file, 'utf8');
   const name = path.relative(root, file).split(path.sep).join('/');
   const url = pageUrl(file, root, base);
-  if (/404\.html$/.test(name)) return null;
   const htmlTag = (html.match(/<html([^>]*)>/) || [])[1] || '';
   const lang = (htmlTag.match(/\blang="([^"]+)"/) || [])[1] || '';
   const dir = (htmlTag.match(/\bdir="([^"]+)"/) || [])[1] || 'ltr';
   const title = decode((html.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || '');
   const desc = decode((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || '');
   const canon = [...html.matchAll(/<link rel="canonical" href="([^"]+)"/g)].map((m) => m[1]);
+  if (/404\.html$/.test(name)) {
+    if (canon.length) fail(name, '404 page has a canonical');
+    return null;
+  }
   const alts = [...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)"/g)].map((m) => [m[1], m[2]]);
   const h1 = (html.match(/<h1[\s>]/g) || []).length;
+  const noindex = /<meta name="robots" content="[^"]*noindex/i.test(html);
   const lds = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
 
   if (!lang) fail(name, 'missing <html lang>');
@@ -91,7 +95,7 @@ function parse(file, root, base) {
     visit(data);
   }
   for (const r of new Set(refs)) if (!defined.has(r) && r.startsWith(base)) fail(name, `dangling JSON-LD @id ${r}`);
-  return { name, url, lang, dir, alts };
+  return { name, url, lang, dir, alts, canon, noindex };
 }
 
 function formatExpectedDir(lang) {
@@ -115,11 +119,15 @@ if (fs.existsSync(DOCS)) {
 
 // hreflang reciprocity: every alternate of a page must list that page back, with x-default on the default.
 const byUrl = new Map(pages.map((p) => [p.url, p]));
-for (const p of pages.filter((x) => x.alts.length)) {
+for (const p of pages) {
+  if (p.noindex && p.canon.includes(p.url)) fail(p.name, 'noindex page canonicals to itself');
+  if (!p.alts.length) continue;
+  if (p.noindex) fail(p.name, `noindex page still has ${p.alts.length} hreflang alternates`);
   const set = new Set(p.alts.map(([l, h]) => `${l} ${h.replace(/\/$/, '')}`));
   for (const [l, h] of p.alts) {
     const target = byUrl.get(h.replace(/\/$/, ''));
     if (!target) { fail(p.name, `hreflang ${l} points to missing page ${h}`); continue; }
+    if (target.noindex) { fail(p.name, `hreflang ${l} points to noindex page ${h}`); continue; }
     const back = new Set(target.alts.map(([tl, th]) => `${tl} ${th.replace(/\/$/, '')}`));
     for (const entry of set) if (!back.has(entry)) fail(p.name, `hreflang ${l} (${h}) does not link back to ${entry}`);
   }

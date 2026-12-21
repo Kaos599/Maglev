@@ -74,5 +74,5 @@ The four intent guide pages (`youtube-downloader-android`, `instagram-reels-down
 
 - Change words in `content.json`, then rebuild. Don't edit `index.html`, `compare/index.html`, `404.html`, `llms.txt`, `sitemap.xml`, `brand.json` or `brand/index.html` by hand.
 - Every claim must be backed by the README or `docs/NATIVE_CONTRACT.md`. Cells about other apps come only from their own pages (`compare.json` lists the sources). Anything a page doesn't list counts as No.
-- `index.html` and `compare/index.html` use relative paths, so the same files work at `kaos599.github.io/Maglev/` and at `SITE_URL`. `404.html` is served at any depth, so it uses absolute `SITE_URL` paths.
+- `index.html` and `compare/index.html` use root-absolute paths under `/maglev`, so the same files work at `kaos599.github.io/Maglev/` and at `SITE_URL`. `404.html` is served at any depth, so it uses absolute `SITE_URL` paths.
 - Run `verify.mjs` before committing. CI runs its static checks on every deploy.

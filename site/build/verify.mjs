@@ -133,6 +133,14 @@ function checkLocale(l) {
     if ((l.dir === 'rtl') !== /<html[^>]*\bdir="rtl"/.test(gh)) fail(`${guideName}: wrong dir`);
     checkAlternates(l, guideName, gh, gcanon, g.slug);
     if (!pl[`guide.${g.slug}.h1`]) fail(`${l.code}.json: no guide.${g.slug}.h1`);
+    // The HowTo markup describes the steps that are actually on the page.
+    const blocks = [...gh.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => {
+      try { return JSON.parse(m[1]); } catch { return {}; }
+    });
+    const howTo = blocks.find((o) => o['@type'] === 'HowTo');
+    const visibleSteps = (gh.match(/<li class="card">/g) || []).length;
+    if (!howTo) fail(`${guideName}: no HowTo JSON-LD`);
+    else if (howTo.step.length !== visibleSteps) fail(`${guideName}: ${howTo.step.length} HowTo steps, ${visibleSteps} on the page`);
   }
 }
 

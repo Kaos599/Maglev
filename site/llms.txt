@@ -257,7 +257,7 @@ You don't have to choose. The Download button picks the right file for your phon
 
 ### What permissions does Maglev need, and why?
 
-Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. Storage permission is asked only on Android 9 and older. Maglev can also ask to skip battery optimization and resume downloads after a restart.
+Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. Storage permission is asked only on Android 10 and older. Maglev can also ask to skip battery optimization and resume downloads after a restart.
 
 ### Do I need root or a VPN to use Maglev?
 
