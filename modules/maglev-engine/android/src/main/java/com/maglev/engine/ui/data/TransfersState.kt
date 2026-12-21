@@ -270,7 +270,6 @@ internal fun debridRow(raw: Map<String, Any?>): DebridRow = DebridRow(
 // number is 0, a missing text is "", a missing list is empty. Never a guess.
 // ---------------------------------------------------------------------------
 
-@Suppress("UNCHECKED_CAST")
 private fun rows(raw: Any?): List<Map<String, Any?>> =
     (raw as? List<*>)?.filterIsInstance<Map<String, Any?>>() ?: emptyList()
 
