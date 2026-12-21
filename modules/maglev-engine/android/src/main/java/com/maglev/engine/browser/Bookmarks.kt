@@ -52,7 +52,7 @@ internal fun normalizeBookmarkUrl(url: String): String {
 }
 
 /** A blank title falls back to the host, so a row is never empty. Port of cleanTitle. */
-private fun cleanBookmarkTitle(title: String, fallback: String): String =
+internal fun cleanBookmarkTitle(title: String, fallback: String): String =
     title.replace(spaceRun, " ").trim().take(BOOKMARK_TITLE_MAX).ifEmpty { fallback }
 
 /**
