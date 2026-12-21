@@ -5,12 +5,18 @@ pluginManagement {
       commandLine("node", "--print", "require.resolve('@react-native/gradle-plugin/package.json', { paths: [require.resolve('react-native/package.json')] })")
     }.standardOutput.asText.get().trim()
   ).getParentFile().absolutePath
+  gradle.ext.reactNativeGradlePlugin = reactNativeGradlePlugin
   includeBuild(reactNativeGradlePlugin)
 }
 
 plugins {
   id("com.facebook.react.settings")
 }
+
+// The React Native Gradle plugin supplies the AGP, Kotlin and React Native plugin versions that
+// build.gradle's classpath leaves out. It must also be included at the top level: only that
+// include takes part in dependency substitution for the root buildscript classpath.
+includeBuild(gradle.ext.reactNativeGradlePlugin)
 
 extensions.configure(com.facebook.react.ReactSettingsExtension) { ex ->
   ex.autolinkLibrariesFromCommand()
