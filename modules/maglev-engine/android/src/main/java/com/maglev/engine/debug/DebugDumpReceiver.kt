@@ -7,7 +7,7 @@ import android.util.Log
 
 /**
  * `adb shell am broadcast -a com.maglev.pr.DEBUG_DUMP -n com.maglev.pr/com.maglev.engine.debug.DebugDumpReceiver`
- * writes the state to files/debug/state.json. Declared only in pull request builds (plugins/withPrBuild.js), with
+ * writes the state to files/debug/state.json. Declared only in pull request builds (prDebugManifestXml in android/app/build.gradle), with
  * android:permission=DUMP so only the shell can send it; [PrDebugHooks.enabled] is checked again as a second lock.
  */
 class DebugDumpReceiver : BroadcastReceiver() {

@@ -9,5 +9,5 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/Playlis
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt
-plugins/withShareIntents.js
+modules/maglev-engine/android/src/main/AndroidManifest.xml
 utils/browser/mediaHit.ts

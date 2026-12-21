@@ -10,7 +10,7 @@ import android.util.Log
 /**
  * The switch behind Settings › Browser › Open links from other apps.
  *
- * plugins/withShareIntents.js declares an `<activity-alias>` ([ALIAS]) that makes Maglev a browser in Android's eyes,
+ * The engine manifest declares an `<activity-alias>` ([ALIAS]) that makes Maglev a browser in Android's eyes,
  * enabled in the manifest. Turning the switch off disables that alias with [PackageManager.setComponentEnabledSetting]
  * and `DONT_KILL_APP`; turning it on goes back to the manifest value. The alias has no launcher entry, so there is
  * nothing to flash and the change is made at once. Android keeps the state, so nothing here needs a lock.

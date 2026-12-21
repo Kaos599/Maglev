@@ -56,7 +56,7 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     if (/^magnet:/i.test(raw)) return addRoute(raw);
     if (/^content:\/\//i.test(raw) || /^file:\/\//i.test(raw)) return addRoute(raw);
     if (/^https?:\/\//i.test(raw) && isTorrentLocation(raw)) return addRoute(raw);
-    // A shared web link (the share rewrite in plugins/withShareIntents.js hands it over as the intent data).
+    // A shared web link (MaglevShareIntent.rewrite in MainActivity hands it over as the intent data).
     // MainActivity has no http(s) filter: a plain link someone opens with Maglev arrives through the share card and the
     // one-shot store, never as this intent's data, so this only ever comes from a share.
     // Only this branch adds `from=share`, which lets the screen check the link at once. A maglev:// link

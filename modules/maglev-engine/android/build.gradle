@@ -37,7 +37,7 @@ android {
         }
     }
 
-    // Same settings as plugins/withNewApiLint.js gives the app, only with -PmaglevNewApiLint (the CI lint step): a call
+    // Same settings as the app's lint block (android/app/newapi-lint.xml), only with -PmaglevNewApiLint (the CI lint step): a call
     // newer than minSdk 24 with no SDK_INT guard fails CI (:maglev-engine:lintRelease), and nothing else is checked.
     // Behind the property because checkOnly would also narrow lintVitalRelease inside assembleRelease.
     if (project.hasProperty('maglevNewApiLint')) {
@@ -84,7 +84,7 @@ dependencies {
     implementation "androidx.work:work-runtime-ktx:2.12.0"
 
     // Video sites (prototype): yt-dlp for Android. Library module only (no ffmpeg, no aria2c). It needs
-    // extractNativeLibs=true, which expo.useLegacyPackaging=true (plugins/withSizeReduction.js) already gives.
+    // extractNativeLibs=true, which maglev.useLegacyPackaging=true (android/gradle.properties) already gives.
     // https://github.com/yausername/youtubedl-android#installation
     implementation "io.github.junkfood02.youtubedl-android:library:0.18.1"
 

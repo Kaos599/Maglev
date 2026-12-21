@@ -19,7 +19,7 @@ import org.json.JSONObject
 
 /**
  * Debugging hooks for pull request builds, so a phone agent can read the app's state over adb without screenshots.
- * They exist only when plugins/withPrBuild.js wrote the marker below into the manifest, and the dump receiver is
+ * They exist only when android/app/build.gradle writes the marker below into the manifest, and the dump receiver is
  * declared in that manifest alone, so the released app has neither the marker nor the receiver and every call here
  * does nothing.
  *

@@ -53,7 +53,7 @@ function loadKv(): SyncKv {
 
 /**
  * This build's default incoming port: `extra.defaultListenPort` from the app config, which only the pull request build
- * sets (plugins/withPrBuild.js), else 6881. 6881 too where the platform constants can't load (Node test runners).
+ * sets (android/app/src/pr/res/values/strings.xml), else 6881. 6881 too where the platform constants can't load (Node test runners).
  */
 function loadBuildListenPort(): number {
   try {

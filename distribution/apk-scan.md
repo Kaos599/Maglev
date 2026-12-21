@@ -48,7 +48,8 @@ Everything below happens on the phone. There is no Maglev server, no account and
 
 ### Cleartext traffic
 
-`plugins/withCleartextLan.js` sets a network security config with `cleartextTrafficPermitted="true"` for every host
+`android/app/src/main/res/xml/maglev_network_security_config.xml` sets a network security config with
+`cleartextTrafficPermitted="true"` for every host
 (system trust anchors only). The reason in the file: the assistant's Ollama option is reached at
 `http://192.168.x.x:11434`, and Android's config cannot match IP ranges. App code then allows plain http only for
 private hosts (`utils/prefs/assistant.ts`). The Rust engine uses its own sockets and ignores the Android policy.

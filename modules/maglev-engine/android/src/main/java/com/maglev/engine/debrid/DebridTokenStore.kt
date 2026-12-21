@@ -31,7 +31,7 @@ enum class DebridService(val wire: String, val label: String) {
  * Where the API keys live.
  *
  * Each key is encrypted with an AES-GCM key that never leaves the Android Keystore (alias [ALIAS]); the ciphertext sits in
- * the private SharedPreferences file [PREFS], which `plugins/withBackupRules.js` keeps out of Android backup. A restore onto
+ * the private SharedPreferences file [PREFS], which `android/app/src/main/res/xml/maglev_backup_rules.xml` keeps out of Android backup. A restore onto
  * another phone brings no Keystore key, so a ciphertext that can't be opened for good is marked bad and the service asks
  * the user to sign in again. A key is never deleted behind the user's back, and reading it never changes the store.
  *

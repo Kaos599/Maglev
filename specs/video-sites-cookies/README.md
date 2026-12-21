@@ -643,7 +643,7 @@ What Maglev does:
 |---|---|
 | Cookies are never logged | `SignInRedact.scrub` before `classify`; no `Log.*` of yt-dlp text on a read with your account; no bridge function returns a cookie |
 | Never in debug logs, crash reports or the share sheet | Same; only copy keyed by a code reaches the user, Copy details included ([Copy only from codes](#copy-only-from-codes)); Kotlin logs codes, never `t.message`; `signInSites` reports names and counts only, and DebugLog's settings dump lists the number of sites, not their names |
-| Never in backups | `signin/` is in `noBackupFilesDir`; `app_webview/` (the Default jar and the private profiles) is excluded in `plugins/withBackupRules.js` (both the `full-backup-content` and `data-extraction-rules` lists, domain `root`); the read cache of reads with your account is in `signin/reads/`, not `files/video-reads/`; Maglev's own settings backup doesn't include the list |
+| Never in backups | `signin/` is in `noBackupFilesDir`; `app_webview/` (the Default jar and the private profiles) is excluded in `android/app/src/main/res/xml/maglev_backup_rules.xml` and `maglev_data_extraction_rules.xml` (both the `full-backup-content` and `data-extraction-rules` lists, domain `root`); the read cache of reads with your account is in `signin/reads/`, not `files/video-reads/`; Maglev's own settings backup doesn't include the list |
 | Temp file 0600, app-private, deleted after the read | `SignInFiles.write`, `release` |
 | Leftovers and written-back files swept | `SignInFiles.sweep` lists `run/` (model rules `SweepFindsEveryFile`, `LiveFileKept`) |
 | Imported file in `noBackupFilesDir`, encrypted | `SignInStore` (decision 6) |
@@ -784,7 +784,7 @@ Each has one owner and its own files; no file is in two of them. **A, B and C la
 | `browser/BrowserData.kt` | the cleanup's callback calls `PrivateMarker.clear`; every cookie clear calls `SignInStore.dropAllHere` |
 | `MaglevEngineModule.kt` | `signInFunctions()` (with `signInBeginTab`, `signInRecordTab`, `signInTakeTicket`), `videoQueueRetryWithAccount`, `videoQueueStopAccount`, `browserPrivateIsolation`, the new parameters; `clearCookies` goes through `SignInCookies.expire` so it drops `here` |
 | `EngineHost.kt` | the `CookieManager` warm-up on the main thread, `PrivateProfiles.sweep`, `SignInFiles.sweep`, `SignInGrants.sweep`, the fallback cleanup when the marker is set |
-| `plugins/withBackupRules.js` | exclude `app_webview/` |
+| `android/app/src/main/res/xml/{maglev_backup_rules,maglev_data_extraction_rules}.xml` | exclude `app_webview/` |
 
 **B. TS bridge, flows and screens** (`feature/video-sites-sign-in-ui`)
 

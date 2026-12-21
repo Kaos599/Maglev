@@ -14,7 +14,7 @@ const RELEASES_URL = 'https://api.github.com/repos/Kaos599/Maglev/releases?per_p
 const ISSUES_URL = 'https://github.com/Kaos599/Maglev/issues/new';
 const CHECK_TIMEOUT_MS = 15_000;
 const NOTES_MAX_CHARS = 4000;
-/** versionCode % 10 per plugins/withAbiSplits.js. */
+/** versionCode % 10 per abiCodes in android/app/build.gradle. */
 const ABI_BY_DIGIT: Readonly<Record<number, Abi>> = { 4: 'arm64-v8a', 1: 'armeabi-v7a', 3: 'x86_64', 0: 'universal' };
 
 export type Abi = 'arm64-v8a' | 'armeabi-v7a' | 'x86_64' | 'universal';
@@ -107,7 +107,7 @@ export function parseTag(tag: unknown): ParsedVersion | null {
 
 /**
  * Versions are `<major>.<minor>` or `<major>.<minor>.<patch>`. A dev or pull request build adds `-dev.<run>`
- * or `-pr.<run>` (plugins/withAbiSplits.js); `build` is then true, and the build counts as older than its own release.
+ * or `-pr.<run>` (android/app/build.gradle); `build` is then true, and the build counts as older than its own release.
  */
 export function parseVersion(version: unknown): ParsedVersion | null {
   if (typeof version !== 'string') return null;

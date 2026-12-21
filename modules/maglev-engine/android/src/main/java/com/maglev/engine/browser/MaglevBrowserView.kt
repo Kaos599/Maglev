@@ -2861,7 +2861,7 @@ class MaglevBrowserView(context: Context) : FrameLayout(context) {
 
         private const val PRIVACY_TAG = "MaglevBrowserView"
 
-        /** The pull request build's app id (plugins/withPrBuild.js). The released app is com.maglev and never matches. */
+        /** The pull request build's app id (applicationIdSuffix in android/app/build.gradle). The released app is com.maglev and never matches. */
         private const val PR_PACKAGE = "com.maglev.pr"
         /** Set once a view of a pull request build is made: only then are blocked requests logged ([logBlocked]). */
         @Volatile private var prBuild = false
