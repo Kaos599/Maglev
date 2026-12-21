@@ -2,7 +2,7 @@
  * The navigation host's state, mirroring specs/expo-port/Navigation.tla and the Kotlin
  * NavigationState. Pure: no React, no native call, so it is tested under node.
  */
-import { matchRoute, routeFor } from './nav.ts';
+import { matchRoute, resolveHref, routeFor } from './nav.ts';
 
 export type NavMode = 'main' | 'onboarding' | 'unavailable';
 
@@ -36,6 +36,27 @@ export function rootFor(mode: NavMode): string {
 
 export function initNavigation(): NavigationState {
   return { mode: 'main', stack: [{ destination: MAIN_ROOT, params: {} }], tab: MAIN_ROOT };
+}
+
+/**
+ * The navigation state a launch path starts from. A tab is the whole root screen (the tabs
+ * layout holds it); any other screen is pushed over [anchor] so Back lands on the tab shell.
+ * The path is parsed like any href, so a path value wins over a same-named query value.
+ */
+export function stateForLink(path: string, anchor: string, tabIds: ReadonlySet<string>): NavigationState {
+  const match = matchRoute(path);
+  if (match && tabIds.has(match.destination.id)) {
+    const { params } = resolveHref(path);
+    return { mode: 'main', stack: [{ destination: match.destination.id, params }], tab: match.destination.id };
+  }
+  const tab = tabIds.has(anchor) ? anchor : MAIN_ROOT;
+  if (!match) return { mode: 'main', stack: [{ destination: anchor, params: {} }], tab };
+  const { id, params } = resolveHref(path);
+  return {
+    mode: 'main',
+    stack: [{ destination: anchor, params: {} }, { destination: id, params }],
+    tab,
+  };
 }
 
 /** The model's Allowed: the guard is a filter on navigation, not only a description. */
@@ -148,24 +169,34 @@ export function segments(state: NavigationState): string[] {
   return entrySegments(top(state));
 }
 
+/** One path segment, decoded like a query value; a malformed escape stays as written. */
+function decodeSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 /** The path's [name] values, ignoring a slot the destination left as its own placeholder. */
 function capturedParams(path: string): Record<string, string> {
   const match = matchRoute(path);
   if (!match) return {};
   const captured: Record<string, string> = {};
   for (const [name, value] of Object.entries(match.params)) {
-    if (value !== `[${name}]` && value !== `[...${name}]`) captured[name] = value;
+    if (value !== `[${name}]` && value !== `[...${name}]`) captured[name] = decodeSegment(value);
   }
   return captured;
 }
 
 /**
  * One screen's params: dynamic route values and query values together, as expo-router's
- * useLocalSearchParams returns them for that route. Stored params win: the pathname already
- * resolved the [name] slots with them, and they are the explicit ones (query or setParams).
+ * useLocalSearchParams returns them for that route. Stored params and path values are merged,
+ * the path winning: a stored param for a [name] slot is the raw path segment, so it must not
+ * shadow the decoded one, while a query value the path does not name is kept as stored.
  */
 export function entryParams(entry: NavEntry): Record<string, string> {
-  return { ...capturedParams(entryPathname(entry)), ...entry.params };
+  return { ...entry.params, ...capturedParams(entryPathname(entry)) };
 }
 
 /** The top screen's params. This is what useLocalSearchParams returns outside a screen. */

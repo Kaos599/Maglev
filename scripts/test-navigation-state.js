@@ -100,6 +100,36 @@ function check(name, cond, detail = '') {
   check('local params capture a raw dynamic path', nav.localParams(nav.push(start, rules, '/download/dl_abc')).id === 'dl_abc');
   check('path and query params merge', resolveHref('/download/dl_abc?tab=files').params.tab === 'files');
   check('the path wins over a same-named query', resolveHref('/download/dl_abc?id=zzz').params.id === 'dl_abc');
+  check(
+    'a path segment is decoded in local params',
+    nav.entryParams({ destination: '/download/[id]', params: { id: 'a%20b' } }).id === 'a b',
+  );
+  check(
+    'a value the path does not name is not decoded twice',
+    nav.entryParams({ destination: '/download/[id]', params: { id: 'dl_1', q: '100%' } }).q === '100%',
+  );
+  check(
+    'a malformed escape stays as written',
+    nav.entryParams({ destination: '/download/[id]', params: { id: 'a%2' } }).id === 'a%2',
+  );
+
+  // A launch path seeds the state: a tab is the root screen, any other route sits over the anchor.
+  const launchTabs = new Set(['/', '/search', '/settings']);
+  const launchTab = nav.stateForLink('/search?q=expo', '/', launchTabs);
+  check(
+    'a launch into a tab is one root screen with its query',
+    launchTab.stack.length === 1 && nav.top(launchTab).destination === '/search' && launchTab.tab === '/search' && launchTab.stack[0].params.q === 'expo',
+  );
+  const launchScreen = nav.stateForLink('/download/dl_abc?id=zzz&tab=files', '/', launchTabs);
+  check(
+    'a launch into a screen sits over the anchor',
+    launchScreen.stack.length === 2 && launchScreen.stack[0].destination === '/' && nav.top(launchScreen).destination === '/download/[id]',
+  );
+  check(
+    'a launch path value wins over a same-named query',
+    nav.top(launchScreen).params.id === 'dl_abc' && nav.top(launchScreen).params.tab === 'files',
+  );
+  check('an unknown launch path keeps the anchor', nav.stateForLink('/no-such-route', '/', launchTabs).stack.length === 1);
   check('screenFor loads the top destination', nav.screenFor(withParam, { '/torrent/[id]': () => 'Screen' }) === 'Screen');
   check('screenFor is undefined when unmapped', nav.screenFor(withParam, {}) === undefined);
   const tabList = nav.tabDestinations([
