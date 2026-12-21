@@ -238,6 +238,9 @@ test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stac
 test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
 test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
 test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, payload reads) compiles against android.jar and passes under JUnit.
+test-compose-assistant|ui|The Compose Assistant tab keeps the RN copy, sections, states, item kinds, accessibility and one chat source.
+test-compose-assistant-jvm|ui|The pure Assistant suite (view logic, glossary scan, prefs) compiles against android.jar and passes under JUnit.
+test-compose-assistant-compile|ui|The Assistant Compose screen compiles with the Compose compiler plugin against the cached Compose 1.7.6 artifacts.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
