@@ -207,11 +207,8 @@ internal fun hubStatsPrefs(data: HubData, raw: String?): HubData {
 internal fun hubLinkPrefs(data: HubData, raw: String?): HubData {
     val o = prefsObject(raw) ?: return data
     val parts = o.int("downloadParts")
-    return data.copy(downloadParts = if (parts != null && parts in PART_CHOICES) parts else 8)
+    return data.copy(downloadParts = normalizeDownloadParts(parts))
 }
-
-/** utils/prefs/linkDownloads.ts PART_CHOICES. */
-internal val PART_CHOICES = setOf(1, 2, 4, 8, 16, 32)
 
 /** utils/prefs/moreHint.ts: the flag is the exact string "1". */
 internal fun hubMoreHint(data: HubData, raw: String?): HubData = data.copy(moreHintSeen = raw == "1")

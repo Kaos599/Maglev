@@ -151,6 +151,7 @@ function balanced(src) {
   const composeData = read(`${DATA}/ComposeData.kt`);
   const nameLines = read(`${DATA}/NameLinesState.kt`);
   const tabPrefs = read(`${DATA}/TabPrefsState.kt`);
+  const downloads = read(`${DATA}/DownloadsState.kt`);
   const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   const tsSettingsStore = read('modules/maglev-engine/src/MaglevSettingsStore.ts');
@@ -233,6 +234,35 @@ function balanced(src) {
     /LOCKED_TABS: Set<TabId> = setOf\(TabId\.INDEX, TabId\.SETTINGS\)/.test(tabPrefs) &&
     tabPrefsTs.LOCKED_TABS.join() === 'index,settings');
 
+  // --- the downloads screen's preferences ------------------------------------------------------
+  console.log('Downloads preferences: the same kv keys, the same defaults');
+  const tsLinkPrefs = read('utils/prefs/linkDownloads.ts');
+  const tsClipboard = read('utils/prefs/clipboard.ts');
+  const schema = settingsTypes.DEFAULT_SETTINGS;
+  check('the downloads switches default to the schema',
+    /const val DEFAULT_ADD_WITHOUT_ASKING = false/.test(downloads) && schema.storage.addWithoutAsking === false &&
+    /const val DEFAULT_AUTO_EXIT_ON_COMPLETE = false/.test(downloads) && schema.power.autoExitOnComplete === false &&
+    /const val DEFAULT_RESUME_AFTER_RESTART = true/.test(downloads) && schema.power.resumeAfterRestart === true);
+  check('the retry defaults match the schema and the store normalization',
+    /const val DEFAULT_AUTO_RETRY = "after"/.test(downloads) && schema.bandwidth.autoRetry === 'after' &&
+    /const val DEFAULT_AUTO_RETRY_DELAY_MIN = 5/.test(downloads) && schema.bandwidth.autoRetryDelayMin === 5 &&
+    /const val DEFAULT_AUTO_RETRY_ALWAYS = false/.test(downloads) && schema.bandwidth.autoRetryAlways === false &&
+    /const val AUTO_RETRY_MAX_MIN = 1440/.test(downloads) && settingsTypes.AUTO_RETRY_MAX_MIN === 1440);
+  check('the retry stops are Off and AUTO_RETRY_DELAYS',
+    /AUTO_RETRY_STOPS: List<Int> = listOf\(0, 1, 5, 15, 30, 60\)/.test(downloads) &&
+    JSON.stringify([0, ...settingsTypes.AUTO_RETRY_DELAYS]) === '[0,1,5,15,30,60]');
+  const parts = [...downloads.matchAll(/PART_CHOICES: List<Int> = listOf\(([^)]*)\)/g)][0];
+  check('the parts choices are PART_CHOICES, in order',
+    parts != null && parts[1].replace(/\s/g, '') === '1,2,4,8,16,32' && tsLinkPrefs.includes('PART_CHOICES = [1, 2, 4, 8, 16, 32]'));
+  check('the stream chunk choices are STREAM_CHUNK_CHOICES, in order',
+    /STREAM_CHUNK_CHOICES: List<Int> = listOf\(3, 6, 9, 12\)/.test(downloads) && tsLinkPrefs.includes('STREAM_CHUNK_CHOICES = [3, 6, 9, 12]'));
+  check('the link prefs use the React Native key',
+    /LINK_DOWNLOADS_KEY\b/.test(downloads) && tsLinkPrefs.includes('maglev.linkDownloads.prefs.v1'));
+  check('the copied-link prompt uses the React Native key',
+    /CLIPBOARD_CATCH_KEY = "maglev\.clipboard\.catch\.v1"/.test(downloads) && tsClipboard.includes("maglev.clipboard.catch.v1"));
+  check('the prompt is on unless saved as "0"',
+    /raw != "0"/.test(downloads) && /kvGet\(CATCH_KEY\) !== '0'/.test(tsClipboard));
+
   // --- transfers ------------------------------------------------------------------------------
   console.log('Transfers: every engine field is mapped or documented');
   const telemetryTs = tsProps(tsInterface(engineTypes, 'TorrentTelemetry'));
@@ -305,10 +335,10 @@ function balanced(src) {
   for (const [file, name] of [['TransfersStore', transfers], ['SettingsStore', settingsStore], ['EngineStatusStore', engineStatus]]) {
     check(`${file}: a MutableStateFlow behind a read-only StateFlow`, /MutableStateFlow/.test(name) && /StateFlow/.test(name) && /asStateFlow\(\)/.test(name));
   }
-  const dataSources = [transfers, appearance, settingsStore, engineStatus, composeData, nameLines, tabPrefs];
+  const dataSources = [transfers, appearance, settingsStore, engineStatus, composeData, nameLines, tabPrefs, downloads];
   check('no data file imports Compose', !dataSources.some((s) => /import androidx\.compose/.test(s)));
   check('no hex or rgba outside the theme', !dataSources.some((s) => /#[0-9a-fA-F]{3,8}\b|\brgba?\(/.test(strip(s))));
-  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['ComposeData.kt', composeData], ['NameLinesState.kt', nameLines], ['TabPrefsState.kt', tabPrefs]]) {
+  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['ComposeData.kt', composeData], ['NameLinesState.kt', nameLines], ['TabPrefsState.kt', tabPrefs], ['DownloadsState.kt', downloads]]) {
     check(`${name}: balanced brackets`, balanced(src));
   }
 
@@ -322,7 +352,7 @@ function balanced(src) {
 
   // --- tests ----------------------------------------------------------------------------------
   console.log('The pure contract is a JUnit test');
-  for (const file of ['TransfersStateTest.kt', 'SettingsStateTest.kt', 'EngineStatusTest.kt', 'NameLinesStateTest.kt', 'TabPrefsStateTest.kt']) {
+  for (const file of ['TransfersStateTest.kt', 'SettingsStateTest.kt', 'EngineStatusTest.kt', 'NameLinesStateTest.kt', 'TabPrefsStateTest.kt', 'DownloadsStateTest.kt']) {
     check(`${file} exists`, fs.existsSync(path.join(ROOT, DATA_TEST, file)));
   }
   const transferTest = read(`${DATA_TEST}/TransfersStateTest.kt`);

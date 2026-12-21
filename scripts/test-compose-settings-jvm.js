@@ -33,6 +33,8 @@ const PURE = [
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/HubValues.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/EngineFacts.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsState.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsStore.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/DownloadsState.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/TabPrefsState.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/kv/KvStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridTokenStore.kt',
@@ -154,6 +156,8 @@ const TEST_FILES = [
   `${SCREEN_TEST}/SettingsHubLogicTest.kt`,
   `${SCREEN_TEST}/SliderLogicTest.kt`,
   `${DATA_TEST}/HubValuesTest.kt`,
+  `${DATA_TEST}/SettingsStateTest.kt`,
+  `${DATA_TEST}/DownloadsStateTest.kt`,
   `${DATA_TEST}/TabPrefsStateTest.kt`,
 ];
 const testFiles = TEST_FILES.filter((f) => fs.existsSync(path.join(ROOT, f)) && /@Test\b/.test(read(f)));
@@ -164,7 +168,7 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers search, focus, the hub rows, the slider stops and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'HubValuesTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check('the suite covers search, focus, the hub rows, the slider stops and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'HubValuesTest', 'SettingsStateTest', 'DownloadsStateTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-settings-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];

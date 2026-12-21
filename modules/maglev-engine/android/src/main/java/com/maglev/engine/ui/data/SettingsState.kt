@@ -122,33 +122,41 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
  * a change here can be overwritten by the next change there. One writer per field is the rule
  * until the JavaScript store is retired.
  */
-internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
+internal fun settingsJson(raw: String?, appearance: UiAppearance): String =
+    editSettingsJson(raw) { body ->
+        val appearanceMap = LinkedHashMap<String, Any?>()
+        val saved = body["appearance"] as? Map<*, *>
+        if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
+        // The saved choice, not the resolved mode: picking an accent while on System must not turn it into OLED.
+        if (appearance.pureBlack && appearance.modeChoice == DEFAULT_MODE) {
+            // The legacy pair keeps its meaning: no mode, the true-black theme.
+            appearanceMap.remove("mode")
+            appearanceMap["theme"] = "PURE_OLED"
+        } else {
+            appearanceMap["mode"] = appearance.modeChoice
+            if (appearanceMap["theme"] == "PURE_OLED") appearanceMap["theme"] = DEFAULT_LEGACY_THEME
+        }
+        appearanceMap["accent"] = appearance.accent
+        appearanceMap["fontStyle"] = appearance.fontStyle
+        appearanceMap["telemetryDensity"] = appearance.telemetryDensity
+        appearanceMap["showSpeedTotals"] = appearance.showSpeedTotals
+        appearanceMap["swipeActions"] = appearance.swipeActions
+        appearanceMap["showFileIcons"] = appearance.showFileIcons
+        appearanceMap["vibration"] = appearance.vibration
+        body["appearance"] = appearanceMap
+    }
+
+/**
+ * The one write rule every settings section shares: read the stored payload, edit its body in
+ * place, and write it back with the same envelope (or as the legacy body) it had. Never drops a
+ * field the edit does not name, and never invents a schema version.
+ */
+internal fun editSettingsJson(raw: String?, edit: (MutableMap<String, Any?>) -> Unit): String {
     val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
     val envelope = parsed["settings"] is Map<*, *>
     @Suppress("UNCHECKED_CAST")
     val body = LinkedHashMap(((if (envelope) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
-
-    val appearanceMap = LinkedHashMap<String, Any?>()
-    val saved = body["appearance"] as? Map<*, *>
-    if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
-    // The saved choice, not the resolved mode: picking an accent while on System must not turn it into OLED.
-    if (appearance.pureBlack && appearance.modeChoice == DEFAULT_MODE) {
-        // The legacy pair keeps its meaning: no mode, the true-black theme.
-        appearanceMap.remove("mode")
-        appearanceMap["theme"] = "PURE_OLED"
-    } else {
-        appearanceMap["mode"] = appearance.modeChoice
-        if (appearanceMap["theme"] == "PURE_OLED") appearanceMap["theme"] = DEFAULT_LEGACY_THEME
-    }
-    appearanceMap["accent"] = appearance.accent
-    appearanceMap["fontStyle"] = appearance.fontStyle
-    appearanceMap["telemetryDensity"] = appearance.telemetryDensity
-    appearanceMap["showSpeedTotals"] = appearance.showSpeedTotals
-    appearanceMap["swipeActions"] = appearance.swipeActions
-    appearanceMap["showFileIcons"] = appearance.showFileIcons
-    appearanceMap["vibration"] = appearance.vibration
-    body["appearance"] = appearanceMap
-
+    edit(body)
     val out = LinkedHashMap<String, Any?>()
     if (envelope) {
         out.putAll(parsed)
