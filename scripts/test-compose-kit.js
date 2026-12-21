@@ -171,6 +171,18 @@ const COMPONENTS = [
     rn: 'EmptyBlockAction', tsFile: 'components/ui/EmptyBlock.tsx', tsInterface: 'EmptyBlockAction', ktFile: 'EmptyBlock.kt', ktName: 'EmptyBlockAction',
     missing: {}, extra: {},
   },
+  {
+    rn: 'Sheet', tsFile: 'components/ui/Sheet.tsx', tsInterface: 'SheetProps', ktFile: 'Sheet.kt', ktName: 'Sheet',
+    missing: {
+      subtitleBreakAnywhere: 'a long subtitle wraps by Compose text rules',
+      stableHeight: 'the dialog measures its content each time it opens',
+      hideTitle: 'the title is always drawn',
+      children: 'the content lambda',
+      returnFocusRef: 'the dialog returns focus to its opener',
+      scroll: 'the content always scrolls',
+    },
+    extra: { modifier: 'Compose convention', actions: 'a footer slot the RN sheet leaves to its children', content: 'the children' },
+  },
 ];
 // SegmentTrailing has no TS interface of its own: it is the inline `trailing` object of
 // SegmentOption, so it is covered by SegmentOption's prop check.
