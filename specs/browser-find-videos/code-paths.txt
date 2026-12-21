@@ -1,0 +1,12 @@
+app/browser.tsx
+app/add-download.tsx
+app/+native-intent.tsx
+modules/maglev-engine/src/downloadLink.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt
+utils/browser/earlyRead.ts
+components/browser/foundFilter.ts
+components/browser/downloadHeaders.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FoundClassifier.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt
+modules/maglev-engine/src/MaglevBrowser.tsx

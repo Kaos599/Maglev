@@ -3,6 +3,12 @@
 app/add-download.tsx
 app/browser.tsx
 app/download-options.tsx
+components/browser/foundFilter.ts
+modules/maglev-engine/src/MaglevBrowser.tsx
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FoundClassifier.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FrameScan.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt
@@ -11,3 +17,4 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSi
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt
 plugins/withShareIntents.js
 utils/browser/mediaHit.ts
+utils/browser/earlyRead.ts

@@ -48,6 +48,8 @@ export type BrowserClearOptions = { cookies: boolean; cache: boolean };
 export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local' | 'notFound' | 'redirectNotFound';
 
 export type BrowserPageEvent = {
+  /** Changes even on a same-address reload. Older native views omit it. */
+  documentId?: string;
   url: string;
   title: string;
   /** True while a video is fullscreen too, so Back leaves fullscreen first. */
@@ -82,7 +84,7 @@ export type BrowserBlockedPageEvent = { url: string; reason: 'list' | 'couldntSt
 export type BrowserLoadErrorKind = 'notFound' | 'redirectNotFound' | 'offline' | 'timeout' | 'refused' | 'other';
 export type BrowserLoadErrorEvent = { url: string; kind: BrowserLoadErrorKind };
 
-export type BrowserFoundEvent = { items: FoundItem[] };
+export type BrowserFoundEvent = { documentId?: string; items: FoundItem[]; removedIds?: string[] };
 /** `page` is the count for this page load; `total` is the count since the browser opened. */
 export type BrowserBlockedCountEvent = { page: number; total: number; view: string };
 /** `tapped`: the user typed or tapped to get this file. A download the page starts on its own has `tapped: false` and only joins the Files list. */

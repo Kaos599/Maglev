@@ -3,8 +3,11 @@ package com.maglev.engine.browser
 import android.webkit.JavascriptInterface
 import org.json.JSONObject
 
-/** One thing the injected page script found. [type] is `video`, `audio`, `image`, `meta-image`, `meta-video` or `link`. */
-data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int)
+/**
+ * One thing the injected page script found. [type] is `video`, `audio`, `image`, `meta-image`, `meta-video` or `link`.
+ * [name] is the row's own name when the page gave one (an embed's title), else null.
+ */
+data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0)
 
 /** What one report from the page holds. */
 data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null)
@@ -23,35 +26,77 @@ object PageScan {
     private val types = setOf("video", "audio", "image", "meta-image", "meta-video", "link")
 
     /**
-     * Installs the scan: finds media, large images, og tags and file links; reports on DOM changes at most once a
-     * second; wraps `navigator.requestMediaKeySystemAccess` to report DRM once. Placeholder `%NONCE%` is replaced per
-     * page load. Running it again with the same nonce only triggers a rescan. Injected into the main frame only
-     * (`evaluateJavascript` runs there).
+     * Installs the scan: finds media, large images, og tags and file links; reads what the page says about its own
+     * video (structured data, player meta tags, lazy media attributes, media addresses in inline scripts, known
+     * video embeds); reports on DOM changes at most once a second; wraps
+     * `navigator.requestMediaKeySystemAccess` to report DRM once. Placeholder `%NONCE%` is replaced per page load.
+     * Running it again with the same nonce only triggers a rescan. Injected into the main frame only
+     * (`evaluateJavascript` runs there); [FrameScan] runs the same sources in every other frame.
      */
-    private val SCAN_JS = """
+    private fun mainScript(nonce: String): String = """
 (function(){
-  var B = window.MaglevScan, N = "%NONCE%";
+  var B = window.MaglevScan, N = "$nonce", address = document.URL;
   if (!B) return;
   if (window.__maglevN === N) { if (window.__maglevScanNow) window.__maglevScanNow(false); return; }
   window.__maglevN = N;
-  var sent = {}, count = 0, MAX = 500, timer = 0, last = 0, emeSent = false, blobSeen = false, blobSent = false;
-  var FILE = /\.(pdf|epub|mobi|djvu|docx?|xlsx?|pptx?|od[tsp]|txt|rtf|csv|md|zip|rar|7z|tar|gz|bz2|xz|iso|apk|exe|msi|dmg|bat|cmd|scr|torrent|srt|vtt|ass|mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd)([?#]|${'$'})/i;
-  function post(o){ try { o.n = N; B.report(JSON.stringify(o)); } catch (e) {} }
-  function abs(u){ try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
+  var emeSent = false;
+  function eme(){ if (emeSent) return; emeSent = true; post({ items: [], eme: true }); }
   // The UA this page was served to, reported once per page load. Frames of the page share it.
   setTimeout(function(){ try { post({ items: [], ua: navigator.userAgent }); } catch (e) {} }, 0);
-  function eme(){ if (emeSent) return; emeSent = true; post({ items: [], eme: true }); }
-  function push(list, u, t, w, h){
+${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });")}
+  try {
+    var nav = navigator, orig = nav.requestMediaKeySystemAccess;
+    if (orig && !orig.__mg) {
+      var w = function(){ eme(); return orig.apply(this, arguments); };
+      w.__mg = 1;
+      nav.requestMediaKeySystemAccess = w;
+    }
+  } catch (e) {}
+  try { document.addEventListener('encrypted', eme, true); } catch (e) {}
+  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; count = 0; budget = 200000; scriptsSeen = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
+  scan();
+})();
+"""
+
+    /**
+     * The scan both scripts run: every source, the per-script cap and the DOM-change triggers. [post] sends one
+     * report; [scanExtra] runs inside the media loop (the main frame's DRM note); [after] is what a finished scan
+     * does with its list. Shared so the main-frame scan and the every-frame scan can't drift apart.
+     */
+    internal fun sources(max: Int, scanExtra: String, after: String, frame: Boolean = false, post: String = "function post(o){ try { o.n = N; o.documentUrl = address; B.report(JSON.stringify(o)); } catch (e) {} }"): String {
+        // A frame too small to show a player is a tracker: it reports nothing while it is that small (a resize is a
+        // rescan), where the main frame always has a real window.
+        return """
+  var sent = {}, known = {}, revisit = false, count = 0, MAX = $max, timer = 0, last = 0, blobSeen = false, blobSent = false;
+  // Script text rarely changes: one WeakMap keeps a rescan from regexing the same bundles every second.
+  var live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
+  var scriptsSeen = new WeakMap(), budget = 200000;
+  var FILE = /\.(pdf|epub|mobi|djvu|docx?|xlsx?|pptx?|od[tsp]|txt|rtf|csv|md|zip|rar|7z|tar|gz|bz2|xz|iso|apk|exe|msi|dmg|bat|cmd|scr|torrent|srt|vtt|ass|mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd)([?#]|${'$'})/i;
+  $post
+  function abs(u){ try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
+  function mediaKey(t, u){ return (t === 'meta-video' ? 'video' : t) + ' ' + u; }
+  function push(list, u, t, w, h, nm, embed){
     if (!u || typeof u !== 'string') return;
     if (/^blob:/i.test(u)) { if (t === 'video' || t === 'audio') blobSeen = true; return; }
     if (/^data:/i.test(u)) return;
+    // A frame declares media only: its images and file links are the page's own scan's to read.
+    if ($frame && t !== 'video' && t !== 'audio' && t !== 'meta-video') return;
     u = abs(u);
-    if (!/^https?:/i.test(u)) return;
-    var k = t + ' ' + u;
-    if (sent[k]) return;
-    sent[k] = 1;
-    if (++count > MAX) return;
-    list.push({ u: u, t: t, w: w | 0, h: h | 0 });
+    if (u.length > 2048 || !/^https?:/i.test(u)) return;
+    var k = mediaKey(t, u);
+    // Cache only admitted keys. Reuse them while the same script still declares them.
+    if ($frame && collecting && (known[k] || count < MAX)) collecting[k] = true;
+    if (sent[k]) { if ($frame) live[k] = sent[k]; return; }
+    // Frame retries may repeat a known item but never create a second allowance.
+    if (!$frame || !known[k]) {
+      if (count >= MAX) return;
+      if ($frame) known[k] = count + 1;
+      count++;
+    }
+    sent[k] = $frame ? (live[k] = known[k]) : 1;
+    // Stay below both native report limits, even with long addresses and player titles.
+    if (list.length >= 50) post({ items: list.splice(0) });
+    list.push({ u: u, slot: known[k], embed: embed, t: t, w: w | 0, h: h | 0, nm: typeof nm === 'string' ? nm.slice(0, 120) : '' });
   }
   function best(s){
     var out = '', bw = 0;
@@ -62,59 +107,154 @@ object PageScan {
     });
     return out;
   }
+  function asText(v){ return typeof v === 'string' ? v : (v && typeof v.url === 'string' ? v.url : ''); }
+  // A VideoObject in JSON-LD, wherever it sits in the graph: contentUrl is the file, embedUrl the player.
+  function structured(o, list, depth){
+    if (!o || typeof o !== 'object' || depth > 8) return;
+    if (Object.prototype.toString.call(o) === '[object Array]') { for (var i = 0; i < o.length; i++) structured(o[i], list, depth + 1); return; }
+    var t = o['@type'];
+    if (t === 'VideoObject' || (Object.prototype.toString.call(t) === '[object Array]' && t.indexOf('VideoObject') >= 0)) {
+      push(list, asText(o.contentUrl), 'video');
+      var e = embedPage(asText(o.embedUrl));
+      if (e) push(list, e, 'video', 0, 0, o.name, abs(asText(o.embedUrl)));
+    }
+    for (var k in o) if (k !== '@context') structured(o[k], list, depth + 1);
+  }
+  // A known video embed's player address as the video's own page, so the row reads it like any video link.
+  function embedPage(u){
+    if (!u) return '';
+    u = abs(u);
+    if (u.length > 2048) return '';
+    var m;
+    // videoseries and live_stream are 11 characters too, but they are lists and channels, not one video.
+    if ((m = /^https?:\/\/(?:www\.|m\.)?youtube(?:-nocookie)?\.com\/embed\/([A-Za-z0-9_-]{11})(?:[/?#]|${'$'})/i.exec(u)) && m[1] !== 'videoseries' && m[1] !== 'live_stream') return 'https://www.youtube.com/watch?v=' + m[1];
+    if ((m = /^https?:\/\/player\.vimeo\.com\/video\/([0-9]+)(?:[/?#]|${'$'})/i.exec(u))) return 'https://vimeo.com/' + m[1];
+    return '';
+  }
+  function hiddenVideo(el){
+    var player = el.tagName === 'SOURCE' ? el.parentElement : el;
+    return player && player.tagName === 'VIDEO' && (player.hidden || player.getAttribute('data-maglev-hid') !== null ||
+      player.offsetWidth < 2 || player.offsetHeight < 2);
+  }
+  // Only the last batch reconciles the frame. A removal without new URLs needs a report too.
+  function finishFrame(list){
+    var removed = Object.keys(sent).some(function(k){ return !live[k]; });
+    sent = live;
+    if (forceReport || removed || list.length) post({ items: list, live: Object.keys(live).map(function(k){ return live[k]; }) });
+    forceReport = false;
+  }
   function scan(){
     last = Date.now(); timer = 0;
-    var list = [], i, j, els, m, t, ss;
+    if ($frame) {
+      if (!owner) return;
+      live = {};
+      if (window.innerWidth < 2 || window.innerHeight < 2) { finishFrame([]); return; }
+    }
+    var list = [], i, j, els, m, t, ss, txt, hit, re, guard;
     els = document.querySelectorAll('video,audio');
     for (i = 0; i < els.length; i++) {
       m = els[i]; t = m.tagName.toLowerCase();
+$scanExtra
+      if (hiddenVideo(m)) continue;
       push(list, m.currentSrc, t); push(list, m.getAttribute('src'), t);
       ss = m.querySelectorAll('source');
       for (j = 0; j < ss.length; j++) push(list, ss[j].getAttribute('src'), t);
-      if (m.mediaKeys) eme();
     }
-    els = document.images;
-    for (i = 0; i < els.length && i < 1000; i++) {
-      m = els[i];
-      if (m.naturalWidth >= 200 && m.naturalHeight >= 200) push(list, best(m.srcset) || m.currentSrc || m.src, 'image', m.naturalWidth, m.naturalHeight);
-    }
-    els = document.querySelectorAll('meta[property="og:image"],meta[property="og:image:url"],meta[property="og:image:secure_url"]');
-    for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-image');
     els = document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"]');
     for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-video');
-    els = document.querySelectorAll('a[href]');
-    for (i = 0; i < els.length && i < 3000; i++) {
-      var href = els[i].getAttribute('href');
-      if (href && FILE.test(href)) push(list, href, 'link');
+    els = document.querySelectorAll('meta[name="twitter:player:stream"]');
+    for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-video');
+    // Lazy players keep the real address in a data attribute until they start.
+    els = document.querySelectorAll('video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]');
+    for (i = 0; i < els.length && i < 100; i++) {
+      if (hiddenVideo(els[i])) continue;
+      t = els[i].tagName.toLowerCase();
+      push(list, els[i].getAttribute('data-src'), t === 'audio' ? 'audio' : 'video');
+      push(list, els[i].getAttribute('data-video-src'), 'video');
     }
-    var blob = blobSeen && !blobSent;
-    if (blob) blobSent = true;
-    if (list.length || blob) post({ items: list, blob: blob });
+    // Structured data and inline scripts share one text budget per document.
+    els = document.querySelectorAll('script');
+    for (i = 0; i < els.length && ($frame || budget > 0 || revisit); i++) {
+      if (els[i].getAttribute('src')) continue;
+      txt = els[i].textContent || '';
+      if (!txt) continue;
+      var ld = (els[i].getAttribute('type') || '').trim().toLowerCase() === 'application/ld+json';
+      // Revisit a matching script even when its first pass used the last of the budget.
+      var prior = scriptsSeen.get(els[i]);
+      if (!ld) txt = txt.slice(0, Math.min(20000, Math.max(budget, prior ? prior.length : 0)));
+      if (prior === txt) {
+        if (!revisit) {
+          if (!$frame) continue;
+          var keys = Object.keys(scriptKeys.get(els[i]) || {});
+          if (keys.every(function(k){ return sent[k]; })) {
+            keys.forEach(function(k){ live[k] = sent[k]; });
+            continue;
+          }
+        }
+      } else {
+        if (!budget || (ld && txt.length > budget)) continue;
+        if (!ld) txt = txt.slice(0, budget);
+        scriptsSeen.set(els[i], txt);
+        budget -= txt.length;
+      }
+      if ($frame) collecting = {};
+      if (ld) {
+        try { structured(JSON.parse(txt), list, 0); } catch (e) {}
+      } else {
+        // A quoted address is an address; a bare "video.mp4" in code is not.
+        re = /["']([^"'\s<>]{1,2048}?\.(?:m3u8|mpd|mp4)(?:[?#][^"'\s<>]*)?)["']/gi;
+        guard = 0;
+        while ((hit = re.exec(txt)) && guard++ < 20) if (hit[1].indexOf('/') >= 0) push(list, hit[1].replace(/\\\//g, '/'), 'video');
+      }
+      if ($frame) { scriptKeys.set(els[i], collecting); collecting = null; }
+    }
+    revisit = false;
+    els = document.querySelectorAll('iframe[src],embed[src]');
+    for (i = 0; i < els.length && i < 50; i++) {
+      if (els[i].getAttribute('data-maglev-hid') !== null || els[i].offsetWidth < 2 || els[i].offsetHeight < 2) continue;
+      m = embedPage(els[i].getAttribute('src'));
+      if (m) push(list, m, 'video', 0, 0, els[i].getAttribute('title'), abs(els[i].getAttribute('src')));
+    }
+    // Discover declared videos before a gallery or a long file list can exhaust the allowance.
+    if (!$frame) {
+      els = document.images;
+      for (i = 0; i < els.length && i < 1000; i++) {
+        m = els[i];
+        if (m.naturalWidth >= 200 && m.naturalHeight >= 200) push(list, best(m.srcset) || m.currentSrc || m.src, 'image', m.naturalWidth, m.naturalHeight);
+      }
+      els = document.querySelectorAll('meta[property="og:image"],meta[property="og:image:url"],meta[property="og:image:secure_url"]');
+      for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-image');
+      els = document.querySelectorAll('a[href]');
+      for (i = 0; i < els.length && i < 3000; i++) {
+        var href = els[i].getAttribute('href');
+        if (href && FILE.test(href)) push(list, href, 'link');
+      }
+    }
+    if ($frame) finishFrame(list);
+    else {
+$after
+    }
   }
   function schedule(){
     if (timer) return;
     timer = setTimeout(scan, Math.max(0, 1000 - (Date.now() - last)));
   }
-  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; count = 0; } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
+  function watch(){
+    try {
+      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'hidden', 'data-maglev-hid', 'class', 'style'] });
+    } catch (e) {}
+  }
   try {
-    var nav = navigator, orig = nav.requestMediaKeySystemAccess;
-    if (orig && !orig.__mg) {
-      var w = function(){ eme(); return orig.apply(this, arguments); };
-      w.__mg = 1;
-      nav.requestMediaKeySystemAccess = w;
-    }
-  } catch (e) {}
-  try {
-    document.addEventListener('encrypted', eme, true);
     document.addEventListener('loadedmetadata', schedule, true);
     window.addEventListener('load', schedule);
-    if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset'] });
+    window.addEventListener('resize', schedule);
+    // At document start the root may not exist yet: watch from the moment it does.
+    if (document.documentElement) watch();
+    else document.addEventListener('DOMContentLoaded', function(){ watch(); schedule(); });
   } catch (e) {}
-  scan();
-})();
 """
-
-    fun scanScript(nonce: String): String = SCAN_JS.replace("%NONCE%", nonce)
+    }
+    fun scanScript(nonce: String): String = mainScript(nonce)
 
     /** Runs the scan again and resends everything (new items only reach JS; the tracker dedupes). */
     const val RESCAN_JS = "if (window.__maglevScanNow) window.__maglevScanNow(true);"
@@ -122,29 +262,41 @@ object PageScan {
     private fun clamp(n: Int): Int = if (n < 0) 0 else if (n > 100_000) 100_000 else n
 
     /** Validates one report. Null when it is too big, not JSON, has a wrong nonce or holds nothing usable. */
-    fun parse(json: String?, nonce: String): ScanReport? {
+    fun parse(json: String?, nonce: String, expectedUrl: String?): ScanReport? {
         if (json == null || json.length > MAX_REPORT_CHARS || nonce.isEmpty()) return null
         val o = try { JSONObject(json) } catch (_: Exception) { return null }
         if (o.optString("n", "") != nonce) return null
-        val out = ArrayList<ScanEntry>()
-        val arr = o.optJSONArray("items")
-        if (arr != null) {
-            var i = 0
-            while (i < arr.length() && out.size < MAX_ENTRIES) {
-                val e = arr.optJSONObject(i++) ?: continue
-                val url = e.optString("u", "")
-                val type = e.optString("t", "")
-                if (url.isEmpty() || url.length > MAX_URL_CHARS || type !in types) continue
-                if (FoundClassifier.normalize(url) == null) continue
-                out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0))))
-            }
-        }
+        val address = o.opt("documentUrl") as? String ?: return null
+        if (expectedUrl.isNullOrEmpty() || address.substringBefore('#') != expectedUrl.substringBefore('#')) return null
         val ua = o.optString("ua", "").trim().takeIf { it.isNotEmpty() && it.length <= MAX_UA_CHARS }
-        return ScanReport(out, o.optBoolean("eme", false), o.optBoolean("blob", false), ua)
+        return ScanReport(entriesOf(o), o.optBoolean("eme", false), o.optBoolean("blob", false), ua)
     }
 
-    /** Turns a scan entry into an item, or null when it doesn't qualify. */
-    fun toItem(e: ScanEntry, pageUrl: String, pageTitle: String): FoundItem? {
+    /** The items of one report object, each field checked and capped. Shared by the main-frame and frame reports. */
+    internal fun entriesOf(o: JSONObject): List<ScanEntry> {
+        val out = ArrayList<ScanEntry>()
+        val arr = o.optJSONArray("items") ?: return out
+        var i = 0
+        while (i < arr.length() && out.size < MAX_ENTRIES) {
+            val e = arr.optJSONObject(i++) ?: continue
+            val url = e.optString("u", "")
+            val type = e.optString("t", "")
+            if (url.isEmpty() || url.length > MAX_URL_CHARS || type !in types) continue
+            if (FoundClassifier.normalize(url) == null) continue
+            // The row's own name (an embed's title), cleaned like every other text the tray shows.
+            val name = (e.opt("nm") as? String)?.trim()?.replace(Regex("\\s+"), " ")?.take(120)?.takeIf { it.isNotEmpty() }
+            val embed = e.opt("embed") as? String
+            if (embed != null && (embed.length > MAX_URL_CHARS || FoundClassifier.normalize(embed) == null)) continue
+            out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0)), name, embed, e.optInt("slot", 0)))
+        }
+        return out
+    }
+
+    /**
+     * Turns a scan entry into an item, or null when it doesn't qualify. [referer] is the origin of the frame that
+     * declared it: a player inside another site's frame fetches its file with that frame as Referer, not the top page.
+     */
+    fun toItem(e: ScanEntry, pageUrl: String, pageTitle: String, referer: String? = null): FoundItem? {
         val c = when (e.type) {
             "video", "meta-video" -> FoundClassifier.classifyPage(e.url, "video")
             "audio" -> FoundClassifier.classifyPage(e.url, "audio")
@@ -155,6 +307,7 @@ object PageScan {
         return FoundClassifier.item(
             e.url, c, "page", pageUrl, pageTitle,
             width = e.width.takeIf { it > 0 }, height = e.height.takeIf { it > 0 },
+            referer = referer, name = e.name,
         )
     }
 }
@@ -213,12 +366,14 @@ object StreamSniff {
     var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
     var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt)$/i;
     function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
-    function report(u, t){
+    var owner = '', observer = null, detached = false, first = true;
+    function report(u, t, generation){
+      if (!generation || generation !== owner) return;
       if (!TYPES[t] || n >= $MAX_PER_FRAME) return;
       n++;
-      send({ t: 'm', u: u, m: t });
+      send({ t: 'm', u: u, m: t, n: generation });
     }
-    var queue = [], inFlight = 0;
+    var queue = [], inFlight = 0, active = new Set();
     function probe(u){
       if (probes >= $MAX_PROBES || typeof fetch !== 'function') return;
       probes++;
@@ -229,12 +384,15 @@ object StreamSniff {
       while (inFlight < $PROBE_CONCURRENCY && queue.length) run(queue.shift());
     }
     function run(u){
+      var generation = owner;
       inFlight++;
+      active.add(finish);
       var c = typeof AbortController === 'function' ? new AbortController() : null, done = false, timer;
       // Frees the slot once, whichever of answer, failure or timeout comes first.
       function finish(){
         if (done) return;
         done = true;
+        active.delete(finish);
         clearTimeout(timer);
         if (c) c.abort();
         inFlight--;
@@ -246,11 +404,12 @@ object StreamSniff {
           var t = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
           var live = !done;
           finish();
-          if (live) report(u, t);
+          if (live) report(u, t, generation);
         }).catch(finish);
       } catch (e) { finish(); }
     }
-    function check(list){
+    function check(list, generation){
+      if (owner !== generation) return;
       for (var i = 0; i < list.length; i++) {
         var e = list[i], u = e.name;
         if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || seen[u]) continue;
@@ -258,20 +417,50 @@ object StreamSniff {
           var t = String(e.contentType || '').split(';')[0].trim().toLowerCase();
           if (!TYPES[t]) continue;
           seen[u] = 1;
-          report(u, t);
+          report(u, t, generation);
         } else if ((e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
         }
       }
     }
-    if (typeof PerformanceObserver === 'function') {
-      new PerformanceObserver(function(l){ check(l.getEntries()); }).observe({ type: 'resource', buffered: true });
+    function release(){
+      owner = '';
+      queue = [];
+      active.forEach(function(finish){ finish(); });
+      if (observer && observer.disconnect) observer.disconnect();
+      observer = null;
+      seen = {};
+      blobSent = false;
     }
+    h.onmessage = function(event){
+      var generation = event.data;
+      if (detached || typeof generation !== 'string' || !generation || generation === owner) return;
+      release();
+      owner = generation;
+      // Resource timing spans SPA routes. Replay the buffer only on the initial binding.
+      if (typeof PerformanceObserver === 'function') {
+        observer = new PerformanceObserver(function(l){ check(l.getEntries(), generation); });
+        observer.observe({ type: 'resource', buffered: first });
+      }
+      first = false;
+    };
+    window.addEventListener('pagehide', function(event){
+      if (!event.isTrusted || detached) return;
+      detached = true;
+      release();
+      send({ gone: true });
+    }, true);
+    window.addEventListener('pageshow', function(event){
+      if (!event.isTrusted || !event.persisted || !detached) return;
+      detached = false;
+      send({ ready: true });
+    }, true);
+    send({ ready: true });
     function media(ev){
       var v = ev.target;
-      if (blobSent || !v || v.tagName !== 'VIDEO') return;
-      if (/^blob:/i.test(String(v.currentSrc || v.src || ''))) { blobSent = true; send({ t: 'b' }); }
+      if (!owner || blobSent || !v || v.tagName !== 'VIDEO') return;
+      if (/^blob:/i.test(String(v.currentSrc || v.src || ''))) { blobSent = true; send({ t: 'b', n: owner }); }
     }
     document.addEventListener('loadedmetadata', media, true);
     document.addEventListener('play', media, true);
@@ -280,9 +469,10 @@ object StreamSniff {
 """
 
     /** Validates one message. Null when it is too big, not JSON or holds nothing usable. */
-    fun parse(data: String?): SniffMessage? {
+    fun parse(data: String?, documentId: String): SniffMessage? {
         if (data == null || data.length > MAX_MESSAGE_CHARS) return null
         val o = try { JSONObject(data) } catch (_: Exception) { return null }
+        if (documentId.isEmpty() || o.opt("n") != documentId) return null
         return when (o.optString("t")) {
             "b" -> SniffMessage(null, null, true)
             "m" -> {

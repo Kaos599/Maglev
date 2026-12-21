@@ -37,6 +37,7 @@ import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
+import { takeVideoPick } from '../utils/browser/earlyRead';
 import { videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser,
@@ -419,7 +420,7 @@ export default function AddDownloadScreen() {
   }, [submit]);
 
   // The `url` or `source` param (a share, a maglev:// link, or another screen) fills the field.
-  // Only a share (`from=share`, set by app/+native-intent.tsx and stripped from every outside link)
+  // A public Files tap has a one-use ticket. Otherwise only a share (`from=share`, set by app/+native-intent.tsx and stripped from every outside link)
   // or the Add torrent hand-off (`from=add-torrent`) checks the link at once. Anything else waits for a tap, so a web page or app cannot make the
   // phone fetch a link by opening maglev://add-download.
   const lastIncoming = useRef<string | null>(null);
@@ -439,6 +440,11 @@ export default function AddDownloadScreen() {
     // Add torrent hands a plain web link over with `from=add-torrent` (also stripped from outside links):
     // the user already tapped Get info there, so run it once here instead of asking again.
     const handoff = params.from === 'add-torrent' && isDownloadLink(clean);
+    if (takeVideoPick(params.from, params.url) && params.url === clean && !privateOpen && !params.source) {
+      setText(clean);
+      void submit(clean, false, false, 'off');
+      return;
+    }
     if (shared || handoff) {
       setText(clean);
       void submit(clean);
@@ -456,7 +462,7 @@ export default function AddDownloadScreen() {
         if (trusted && lastIncoming.current === incoming) void submit(clean);
       });
     }
-  }, [params.url, params.source, params.from, submit, router, resetState]);
+  }, [params.url, params.source, params.from, privateOpen, submit, router, resetState]);
 
   // Free space refreshes when the preview opens.
   const displayedOptions = useMemo(

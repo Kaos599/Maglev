@@ -94,7 +94,7 @@ async function main() {
     const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
     const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
     check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
-      /new PerformanceObserver\(/.test(sniffJs) && /buffered: true/.test(sniffJs) && /contentType/.test(sniffJs)
+      /new PerformanceObserver\(/.test(sniffJs) && /buffered: first/.test(sniffJs) && /contentType/.test(sniffJs)
         && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
     check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
     {
@@ -104,7 +104,8 @@ async function main() {
         const sent = [];
         let observer = null, started = 0, live = 0, peak = 0;
         const timers = [];
-        class Observer { constructor(cb) { observer = cb; } observe() {} }
+        const buffering = [];
+        class Observer { constructor(cb) { observer = cb; } observe(opts) { buffering.push(opts.buffered); } disconnect() {} }
         function Timing() {}
         const fetchFake = (u, init) => new Promise((resolve, reject) => {
           started++; live++; peak = Math.max(peak, live);
@@ -114,14 +115,22 @@ async function main() {
           resolve({ headers: { get: () => typeFor(u) } });
         });
         class Abort { constructor() { const l = []; this.signal = { addEventListener: (_, f) => l.push(f) }; this.abort = () => l.splice(0).forEach((f) => f()); } }
-        const win = { [objName]: { postMessage: (m) => sent.push(JSON.parse(m)) } };
-        const doc = { addEventListener() {} };
+        const channel = { postMessage: (m) => sent.push(JSON.parse(m)) };
+        const events = {};
+        const win = { [objName]: channel, addEventListener(k, fn) { events[k] = fn; } };
+        const doc = { addEventListener(k, fn) { events[k] = fn; } };
         const fakeTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
         const body = sniffJs.replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
           .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
         new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
           win, doc, Observer, Timing, fetchFake, Abort, fakeTimeout, () => {});
-        return { win, sent, timers, started: () => started, peak: () => peak, feed: (names) => observer(({ getEntries: () => names.map((name) => ({ name, initiatorType: 'fetch' })) })) };
+        const bind = data => channel.onmessage?.({ data });
+        const ready = sent[0]?.ready;
+        if (ready) { sent.shift(); bind('A'); }
+        const feed = (names) => observer(({ getEntries: () => names.map(name => ({ name, initiatorType: 'fetch' })) }));
+        return { win, sent, timers, bind, ready, buffering,
+          blob: () => events.play({ target: { tagName: 'VIDEO', src: 'blob:local' } }), fire: key => events[key]?.({ isTrusted: true, persisted: true }),
+          capture: () => observer, started: () => started, peak: () => peak, feed };
       };
       const one = await run((u) => (u.endsWith('.txt') ? 'application/vnd.apple.mpegurl; charset=utf-8' : 'text/plain'), false);
       one.feed(['https://cdnx.test/s/deeznuts.txt', 'https://cdnx.test/s/other.bin']);
@@ -137,6 +146,38 @@ async function main() {
         await new Promise((r) => setTimeout(r, 0));
         check('the page-world script still reports after the global is removed', page.sent.length === 1 && page.sent[0].u === 'https://cdnx.test/s/deeznuts.txt');
       }
+      for (const world of ['maglevSniff', '_mgq7Zk3x9']) {
+        const player = await run(() => 'application/dash+xml', false, world);
+        const oldObserver = player.capture();
+        const same = 'https://cdn.test/shared';
+        player.feed([same, 'https://cdn.test/old']);
+        player.bind('B');
+        check(world + ' only the initial observer consumes buffered resource timing',
+          player.buffering.join() === 'true,false');
+        oldObserver({ getEntries: () => [{ name: 'https://cdn.test/stale', initiatorType: 'fetch' }] });
+        await sleep(0);
+        check(world + ' late probe and observer cannot publish across history', player.ready && player.sent.length === 0);
+        player.feed([same]);
+        await sleep(0);
+        check(world + ' renewed request for same playlist reports once under B',
+          player.sent.length === 1 && player.sent[0].n === 'B' && player.sent[0].u === same);
+        player.blob();
+        check(world + ' blob notes carry the binding', player.sent.at(-1)?.t === 'b' && player.sent.at(-1).n === 'B');
+        player.feed(['https://cdn.test/hide']);
+        player.fire('pagehide');
+        await sleep(0);
+        check(world + ' departing page drops outstanding probes', player.sent.at(-1)?.gone === true && !player.sent.some(m => m.u?.endsWith('/hide')));
+        player.fire('pageshow');
+        player.bind('A2');
+        player.feed([same]);
+        await sleep(0);
+        check(world + ' cached document can bind again', player.sent.at(-1)?.n === 'A2');
+      }
+      const queued = await run(() => '', true);
+      queued.feed(Array.from({ length: 8 }, (_, i) => 'https://cdn.test/pending/' + i));
+      queued.bind('B');
+      queued.feed(['https://cdn.test/current']);
+      check('a new binding frees slots without launching queued old probes', queued.started() === 4 && queued.peak() === 3);
       const slow = await run(() => '', true);
       slow.feed(Array.from({ length: 10 }, (_, i) => 'https://cdnx.test/s/' + i));
       check('at most 3 probes are in flight at once', slow.started() === 3 && slow.peak() === 3);
@@ -153,6 +194,371 @@ async function main() {
   }
 
   {
+    // The every-frame scan: the real script text, assembled the way Kotlin assembles it, run against a fake page.
+    const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+    const frameKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FrameScan.kt');
+    const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
+    const sourcesTpl = /internal fun sources\(max: Int[\s\S]*?return """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+    const wrapper = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(frameKt)?.[1] ?? '';
+    // Kotlin writes a JS `$` as ${'$'} inside its raw strings.
+    const unescape = (s) => s.split("${'$'}").join('$');
+    const assemble = (objName) => {
+      const sources = unescape(sourcesTpl)
+        .replace(/\$max/g, '100')
+        .replace('$post', /post = "(function post.*)"/.exec(wrapper)[1])
+        .replace('$scanExtra', '')
+        .replace('$after', '')
+        .replace(/\$frame/g, 'true');
+      // A function as the replacement: the sources hold JS `$` regex ends, which a replacement string would read.
+      return unescape(wrapper).replace(/^\$\{PageScan\.sources\(.*\)\}$/m, () => sources).replace(/\$obj/g, objName);
+    };
+    const el = (tag, attrs = {}, text = '') => ({
+      tagName: tag.toUpperCase(), textContent: text, currentSrc: attrs.currentSrc ?? '',
+      naturalWidth: attrs.naturalWidth ?? 0, naturalHeight: attrs.naturalHeight ?? 0, srcset: attrs.srcset ?? '', src: attrs.src ?? '',
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      querySelectorAll: () => [],
+    });
+    const run = (objName = 'maglevFrameScan', { mainFrame = false, width = 800, height = 600, page = 'https://blog.test/post', selectors = {}, images = [] } = {}) => {
+      const sent = [];
+      const events = {}, pending = [];
+      const win = { innerWidth: width, innerHeight: height, addEventListener(k, cb) { events[k] = cb; } };
+      win[objName] = { postMessage: (m) => sent.push(JSON.parse(m)) };
+      win.top = mainFrame ? win : {};
+      const doc = { baseURI: page, documentElement: null, images, addEventListener() {}, querySelectorAll: (s) => selectors[s] ?? [] };
+      new Function('window', 'document', 'MutationObserver', 'setTimeout', assemble(objName))(
+        win, doc, class { observe() {} }, fn => pending.push(fn));
+      const bind = nonce => win[objName].onmessage?.({ data: nonce });
+      if (sent[0]?.ready) { sent.shift(); bind('docA'); }
+      return { win, sent, bind, fire: (event, detail) => events[event]?.(detail), rescan: () => { events.resize(); pending.splice(0).forEach(fn => fn()); } };
+    };
+    const items = (r) => r.sent.flatMap((m) => m.items);
+    const video = (attrs) => el('video', attrs);
+
+    {
+      // A load can start while evaluateJavascript still sees the outgoing DOM.
+      const mainScan = (page, selectors, nonce) => {
+        const template = /private fun mainScript\(nonce: String\): String = """([\s\S]*?)"""/.exec(scanKt)[1];
+        const [, extra, after] = /scanExtra = "(.*)", after = "(.*)"\)}/.exec(template);
+        const sources = unescape(sourcesTpl).replace(/\$max/g, '500').replace(/\$frame/g, 'false')
+          .replace('$post', /post: String = "(function post.*)"/.exec(scanKt)[1])
+          .replace('$scanExtra', extra).replace('$after', after.replaceAll('\\n', '\n'));
+        const script = template.replace('$nonce', nonce).replace(/^\$\{sources\(.*\)\}$/m, () => sources);
+        const reports = [];
+        const win = { MaglevScan: { report: m => reports.push(JSON.parse(m)) }, addEventListener() {} };
+        const doc = { URL: page, baseURI: page, images: [], addEventListener() {}, querySelectorAll: s => selectors[s] ?? [] };
+        new Function('window', 'document', 'setTimeout', script)(win, doc, () => {});
+        return reports.flatMap(r => r.items.map(item => ({ ...item, documentUrl: r.documentUrl })));
+      };
+      const root = 'http://127.0.0.1:8765/', history = root + 'history/';
+      const outgoing = { 'video,audio': [video({ src: 'media.pho' })] };
+      const links = { 'a[href]': Array.from({ length: 100 }, (_, i) => el('a', { href: 'history-' + i + '.txt' })) };
+      const oldLinks = { 'a[href]': links['a[href]'].slice(0, 25) };
+      const stale = mainScan(root, oldLinks, 'next');
+      check('all 25 outgoing documents identify their actual DOM even under a new token',
+        stale.length === 25 && stale.every(e => e.documentUrl === root));
+      const start = viewKt.split('override fun onPageStarted(')[1].split('override fun onPageCommitVisible(')[0];
+      const atStart = start.includes('injectScripts(view)') ? mainScan(root, outgoing, 'next') : [];
+      const atCommit = mainScan(history, links, 'next');
+      check('previous document really reports the disguised video', mainScan(root, outgoing, 'old')[0]?.u === root + 'media.pho');
+      check('history gets exactly its 100 documents without the outgoing video',
+        atStart.length === 0 && atCommit.length === 100 && atCommit.every(e => e.u.startsWith(history)));
+      const lateItem = mk('pho', { pageUrl: root, url: root + 'media.pho', source: 'page' });
+      check('late previous-page rows cannot refill the history tray', f.mergeFound([], [lateItem], [], history).length === 0);
+      check('a current fragment and a direct playlist arriving before navigation survive',
+        f.mergeFound([], [mk('doc', { pageUrl: history + '#part' }), mk('pl', { pageUrl: root + 'a.m3u8', url: root + 'a.m3u8', stream: 'hls' })], [], history).length === 2);
+      const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
+      const old = mk('shared', { referer: 'https://left.test/', source: 'page' });
+      const replacement = { ...old, referer: 'https://replacement.test/' };
+      for (const flushed of [false, true]) {
+        const rows = f.mergeFound(flushed ? [old] : [], flushed ? [replacement] : [old, replacement]);
+        const headers = await buildDownloadHeaders(rows[0], async () => null, { stream: true });
+        check('surviving Referer and Origin ' + (flushed ? 'after flush' : 'before flush'),
+          rows.length === 1 && headers.Referer === replacement.referer && headers.Origin === 'https://replacement.test');
+      }
+      check('explicit null clears the frame origin, omitted fields preserve it',
+        f.mergeFound([old], [{ ...old, referer: null }])[0].referer === null &&
+        f.mergeFound([old], [mk('shared')])[0].referer === old.referer);
+    }
+    const main = run('maglevFrameScan', { mainFrame: true, selectors: { 'video,audio': [video({ src: 'https://cdn.test/a.mp4' })] } });
+    check('the frame scan stays out of the main frame', main.sent.length === 0);
+    const swapping = [video({ src: '/a.mp4' })];
+    const late = run('maglevFrameScan', { selectors: { 'video,audio': swapping } });
+    const visible = nonce => {
+      const rows = new Map();
+      for (const msg of late.sent.filter(m => m.n === nonce)) {
+        msg.items.forEach(i => rows.set(i.slot ?? i.u, new URL(i.u).pathname));
+        if (msg.live) for (const key of rows.keys()) if (!msg.live.includes(key)) rows.delete(key);
+      }
+      return [...rows.values()].join();
+    };
+    for (const [route, path] of [['B', '/b.mp4'], ['A2', '/a.mp4']]) {
+      late.bind(route);
+      swapping[0] = video({ src: path });
+      late.rescan();
+      check('rebind before DOM replacement keeps only the live video on ' + route, visible(route) === path);
+    }
+    swapping.length = 0;
+    late.rescan();
+    check('an empty frame withdraws the last declaration', visible('A2') === '');
+    const pixel = Object.assign(video({ src: '/pixel.mp4' }), { offsetWidth: 1, offsetHeight: 1 });
+    const masked = video({ src: '/masked.mp4', 'data-maglev-hid': '1' });
+    const lazySource = Object.assign(el('source', { 'data-src': '/masked.mp4' }), { parentElement: masked });
+    const hidden = run('maglevFrameScan', { selectors: {
+      'video,audio': [masked, pixel],
+      'video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]': [lazySource],
+    } });
+    check('tiny and hidden video players including lazy children stay out', items(hidden).length === 0);
+    pixel.offsetWidth = pixel.offsetHeight = 200;
+    hidden.rescan();
+    check('a revealed player becomes discoverable', items(hidden).length === 1 && items(hidden)[0].u.endsWith('/pixel.mp4'));
+    check('the tray processes withdrawal even without additions',
+      f.mergeFound([mk('a'), mk('b')], [], ['a']).map(i => i.id).join() === 'b');
+    check('the view forwards frame ownership and removal ids to the tray',
+      viewKt.includes('tracker.add(item, frame, e.slot)') && viewKt.includes('tracker.reconcile(frame, it)') &&
+      viewKt.includes('"removedIds" to removed') && read('app/browser.tsx').includes('mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId)'));
+    const changes = [video({ src: '/a.mp4' })];
+    const returning = run('maglevFrameScan', { selectors: { 'video,audio': changes } });
+    changes.length = 0;
+    returning.bind('B');
+    changes.push(video({ src: '/b.mp4' }));
+    returning.rescan();
+    changes.length = 0;
+    returning.bind('A2');
+    changes.push(video({ src: '/a.mp4' }));
+    returning.rescan();
+    returning.rescan();
+    check('A -> B -> A restores a returning player exactly once per route',
+      items(returning).map(x => new URL(x.u).pathname).join() === '/a.mp4,/b.mp4,/a.mp4');
+    returning.bind('A3');
+    returning.bind('A3');
+    check('a player still in the DOM repopulates a cleared tracker once',
+      returning.sent.filter(x => x.n === 'A3').length === 1);
+    const media = [video({ src: '/first.mp4' })];
+    const live = run('maglevFrameScan', { selectors: { 'video,audio': media } });
+    const delayed = live.sent[0];
+    media.length = 0;
+    live.bind('spaB');
+    media.push(video({ src: '/second.mp4' }));
+    live.rescan();
+    check('a pending frame report retains its old document identity after a history change',
+      delayed?.n === 'docA' && live.sent.length === 2 && live.sent[1].n === 'spaB' &&
+      live.sent[1].items.length === 1 && live.sent[1].items[0].u.endsWith('/second.mp4'));
+    const withdrawn = [video({ src: '/withdrawn.mp4' })];
+    const resetRace = run('maglevFrameScan', { selectors: { 'video,audio': withdrawn } });
+    const held = resetRace.sent.shift();
+    withdrawn.length = 0;
+    resetRace.bind('rescan:docA');
+    resetRace.rescan();
+    check('a manual reset corrects a held report even with no live media',
+      held.n === 'docA' && held.items[0].u.endsWith('/withdrawn.mp4') && resetRace.sent.length === 1 &&
+      resetRace.sent[0].n === held.n && resetRace.sent[0].items.length === 0 && resetRace.sent[0].live?.length === 0);
+    resetRace.win.innerWidth = 1;
+    resetRace.bind('rescan:docA');
+    check('a manual reset of a tiny frame also reconciles once',
+      resetRace.sent.length === 2 && resetRace.sent[1].live?.length === 0);
+    const frameWith = src => run('maglevFrameScan', { selectors: { 'video,audio': [video({ src })] } });
+    const departing = frameWith('/departing.mp4');
+    departing.fire('pagehide', { isTrusted: false });
+    check('synthetic lifecycle events cannot disconnect a live player', departing.sent.length === 1);
+    departing.fire('pagehide', { isTrusted: true });
+    departing.bind('rescan:docA');
+    departing.bind('B');
+    departing.rescan();
+    check('removing the whole iframe releases its channel once and silences pending scans',
+      departing.sent.length === 2 && departing.sent[1].gone === true);
+    const replacement = frameWith('/replacement.mp4');
+    check('a replacement document has its own declaration even under the same page nonce',
+      departing.sent[1]?.gone && replacement.sent[0].n === departing.sent[0].n &&
+      items(replacement).length === 1 && items(replacement)[0].u.endsWith('/replacement.mp4'));
+    const cachedFrame = frameWith('/cached.mp4');
+    cachedFrame.fire('pagehide', { isTrusted: true, persisted: true });
+    cachedFrame.fire('pageshow', { isTrusted: true, persisted: true });
+    cachedFrame.bind('docA');
+    check('a restored document requests a new binding and can report the same video',
+      cachedFrame.sent.length === 4 && cachedFrame.sent[1].gone && cachedFrame.sent[2].ready &&
+      cachedFrame.sent[3].items[0].u.endsWith('/cached.mp4'));
+    check('the native listener rejects unregistered replies and flushes withdrawals',
+      viewKt.includes('frameScanners.detach(reply)') && viewKt.includes('reply in frameScanners') &&
+      viewKt.includes('if (frameScanners.detach(reply)) scheduleFlush()'));
+    const lone = [video({ src: '/only.mp4' })];
+    const only = run('maglevFrameScan', { selectors: { 'video,audio': lone } });
+    only.bind('rescan:docA');
+    only.rescan();
+    check('Scan again restores one frame-only video without a resize duplicate',
+      only.sent.length === 2 && only.sent[1].n === 'docA' && only.sent[1].items[0].u.endsWith('/only.mp4'));
+    check('resetFound asks committed subframes to scan again',
+      viewKt.split('fun resetFound(')[1].split('promise.resolve')[0].includes('bindFrameScanners(rescan = true)'));
+    lone.length = 0;
+    only.bind('spaB');
+    check('a pending manual replay cannot carry removed media across history', only.sent.length === 2);
+    const moving = [video({ src: '/old.mp4' })];
+    const race = run('maglevFrameScan', { selectors: { 'video,audio': moving } });
+    moving.push(video({ src: '/new.mp4' }), video({ src: '/gone.mp4' }));
+    race.rescan();
+    moving.pop();
+    moving.shift();
+    race.bind('spaB');
+    race.bind('spaB');
+    race.rescan();
+    check('history change retries only still-present media once',
+      race.sent.length === 3 && race.sent[1].n === 'docA' && race.sent[2].n === 'spaB' &&
+      race.sent[2].items.length === 1 && race.sent[2].items[0].u.endsWith('/new.mp4'));
+    race.bind('rescan:docA');
+    race.bind('spaC');
+    check('an expired reset cannot consume a later retry',
+      race.sent.length === 4 && race.sent[3].n === 'spaC' && race.sent[3].items[0].u.endsWith('/new.mp4'));
+    const inline = el('script', {}, 'var src = "https://cdn.test/first.mp4"');
+    const player = run('maglevFrameScan', { selectors: { script: [inline] } });
+    inline.textContent = inline.textContent.replace('first', 'later');
+    player.rescan();
+    player.bind('spaB');
+    player.bind('rescan:docA');
+    check('script-only updates survive rebind and ignore an expired reset',
+      player.sent.length === 3 && player.sent[2].n === 'spaB' && player.sent[2].items[0].u.endsWith('/later.mp4'));
+    check('native delivery compares the captured frame nonce before adding to the current page',
+      viewKt.includes('FrameScan.parse(data, nonce)') && !frameKt.includes('pending[') &&
+      /o\.optString\("n"\) != nonce\) return null[\s\S]*PageScan.entriesOf/.test(frameKt));
+    const tiny = run('maglevFrameScan', { width: 1, selectors: { 'video,audio': [video({ src: 'https://cdn.test/a.mp4' })] } });
+    check('the frame scan skips a frame too small to show a player', tiny.sent.length === 0);
+
+    tiny.win.innerWidth = 640;
+    tiny.rescan(); tiny.rescan();
+    check('a resized frame can declare its video exactly once', items(tiny).length === 1);
+    tiny.win.innerWidth = 1;
+    tiny.rescan();
+    check('shrinking a frame withdraws its former declarations', tiny.sent.at(-1).live?.length === 0);
+    const cached = [el('script', {}, 'var src = "https://cdn.test/keep.mp4"')];
+    const cachedPlayer = run('maglevFrameScan', { selectors: { script: cached } });
+    cachedPlayer.rescan();
+    check('unchanged scripts keep their live slot without duplicates', cachedPlayer.sent.length === 1);
+    cached.length = 0;
+    cachedPlayer.rescan();
+    check('removing an inline script withdraws its last slot', cachedPlayer.sent.at(-1).live?.length === 0);
+    const changed = el('script', {}, 'var src = "https://cdn.test/one.mp4"');
+    const updated = run('maglevFrameScan', { selectors: { script: [changed] } });
+    changed.textContent = changed.textContent.replace('one', 'two');
+    updated.rescan();
+    check('same-length script edits are visible', items(updated).length === 2);
+    const budget = run('maglevFrameScan', { selectors: { script: [
+      ...Array.from({ length: 10 }, () => el('script', {}, 'x'.repeat(20000))),
+      el('script', {}, 'var src = "https://cdn.test/late.mp4"'),
+    ] } });
+    budget.rescan();
+    check('a mutation does not refill the document script budget', items(budget).length === 0);
+    budget.bind('rescan:docA');
+    check('manual frame scan cannot refill the document script budget', items(budget).length === 0);
+    const lazy = video({ 'data-src': 'https://cdn.test/lazy.mp4' });
+    const rich = run('maglevFrameScan', {
+      selectors: {
+        'video,audio': [lazy],
+        'video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]': [lazy],
+        'meta[name="twitter:player:stream"]': [el('meta', { content: 'https://cdn.test/twitter.mp4' })],
+        'script': [
+          el('script', { type: 'application/ld+json' }, JSON.stringify({ '@context': 'https://schema.org', '@graph': [{ '@type': ['VideoObject'], contentUrl: 'https://cdn.test/ld.mp4', embedUrl: 'https://www.youtube.com/embed/aaaaaaaaaaa', name: 'LD video' }] })),
+          el('script', {}, String.raw`["/a.mp4","https:\/\/cdn.test\/v.mpd","sample.mp4"]`),
+          el('script', {}, 'var player = { src: "https://cdn.test/from-script.m3u8?token=1" };'),
+          el('script', { src: 'https://cdn.test/app.js' }, 'var x = "https://cdn.test/not-read.mp4";'),
+        ],
+        'iframe[src],embed[src]': [
+          el('iframe', { src: 'https://www.youtube.com/embed/bbbbbbbbbbb', title: 'A video' }),
+          el('iframe', { src: 'https://player.vimeo.com/video/123456' }),
+          el('iframe', { src: 'https://www.youtube.com/embed/videoseries?list=PL123456' }),
+          { ...el('iframe', { src: 'https://player.vimeo.com/video/991' }), offsetWidth: 1 },
+          el('iframe', { src: 'https://player.vimeo.com/video/992', 'data-maglev-hid': '1' }),
+          el('iframe', { src: 'https://ads.test/banner.html' }),
+        ],
+      },
+    });
+    const got = items(rich);
+    const has = (u, over = {}) => got.some((i) => i.u === u && Object.entries(over).every(([k, v]) => i[k] === v));
+    check('a frame lists lazy media, player meta and script addresses',
+      has('https://cdn.test/lazy.mp4') && has('https://cdn.test/twitter.mp4') && has('https://cdn.test/from-script.m3u8?token=1'));
+    check('short and slash-escaped paths work without accepting bare filenames',
+      has('https://blog.test/a.mp4') && has('https://cdn.test/v.mpd') && !has('https://blog.test/sample.mp4'));
+    check('hidden and tiny players contribute no watch links', !has('https://vimeo.com/991') && !has('https://vimeo.com/992'));
+    check('JSON-LD VideoObject gives its file and its player page',
+      has('https://cdn.test/ld.mp4') && has('https://www.youtube.com/watch?v=aaaaaaaaaaa', { nm: 'LD video' }));
+    check('a YouTube or Vimeo embed becomes the video\'s own page, named by its title',
+      has('https://www.youtube.com/watch?v=bbbbbbbbbbb', { nm: 'A video' }) && has('https://vimeo.com/123456'));
+    check('a script with a src is not read as the page\'s own words', !got.some((i) => i.u.includes('not-read')));
+    check('an ad frame\'s iframe adds nothing', !got.some((i) => i.u.includes('ads.test')));
+    check('a playlist embed is not one video', !got.some((i) => i.u.includes('videoseries')));
+
+    const many = run('maglevFrameScan', { selectors: { 'video,audio': Array.from({ length: 150 }, (_, i) => video({ src: `https://cdn.test/v${i}.mp4` })) } });
+    check('one frame reports at most its cap', items(many).length === 100);
+    check('only the final batch reconciles all slots',
+      many.sent.length === 2 && many.sent[0].live === undefined && many.sent[1].live?.length === 100);
+    many.bind('spaB');
+    const retry = many.sent.filter(m => m.n === 'spaB').flatMap(m => m.items);
+    check('a new tracker gets both live batches at the frame limit',
+      retry.length === 100 && retry[0].u.endsWith('/v0.mp4') && retry[50].u.endsWith('/v50.mp4') && retry[99].u.endsWith('/v99.mp4'));
+    many.bind('rescan:spaB');
+    check('a frame reset restores known media without extending the lifetime allowance',
+      items(many).length === 300 && new Set(items(many).map(i => i.u)).size === 100);
+    const twice = run('maglevFrameScan', { selectors: { 'video,audio': [video({ src: 'https://cdn.test/same.mp4' }), video({ src: 'https://cdn.test/same.mp4' })] } });
+    check('the same address from one frame is sent once', items(twice).length === 1);
+    const quiet = run('maglevFrameScan', {
+      images: [el('img', { src: 'https://cdn.test/big.png', naturalWidth: 300, naturalHeight: 300 })],
+      selectors: { 'a[href]': [el('a', { href: 'https://cdn.test/file.mp4' })] },
+    });
+    check('a frame declares media only, never its images or file links', items(quiet).length === 0);
+
+    const plain = run('maglevFrameScan', { selectors: { 'video,audio': [video({ src: '/movie.mp4', preload: 'none' })] } });
+    check('basic discovery needs no playback or quality lookup', items(plain)[0]?.u === 'https://blog.test/movie.mp4');
+    const duplicate = run('maglevFrameScan', { selectors: {
+      'video,audio': [video({ src: '/movie.mp4' })],
+      'meta[name="twitter:player:stream"]': [el('meta', { content: '/movie.mp4' })],
+    } });
+    check('meta and media reports share the same frame allowance', items(duplicate).length === 1);
+    const large = run('maglevFrameScan', { selectors: { script: [el('script', { type: 'application/ld+json' },
+      JSON.stringify({ '@type': 'VideoObject', description: 'x'.repeat(21000), contentUrl: '/ld.mp4' }))] } });
+    check('JSON-LD within the document budget stays parseable', items(large)[0]?.u === 'https://blog.test/ld.mp4');
+    const invalid = run('maglevFrameScan', { selectors: { 'video,audio': [video({ src: '/'+ 'x'.repeat(2050) }), video({ src: '/ok.mp4' })] } });
+    check('oversize URLs never consume the frame cap', items(invalid).length === 1 && items(invalid)[0].u.endsWith('/ok.mp4'));
+    {
+      // The main-frame wrapper around the same sources: it still reports through the nonce bridge.
+      const mainTpl = /private fun mainScript\(nonce: String\): String = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+      const mainSources = unescape(sourcesTpl)
+        .replace(/\$max/g, '500')
+        .replace('$post', 'function post(o){ try { o.n = N; B.report(JSON.stringify(o)); } catch (e) {} }')
+        .replace('$scanExtra', '      if (m.mediaKeys) eme();')
+        .replace('$after', '    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });')
+        .replace(/\$frame/g, 'false');
+      const mainJs = unescape(mainTpl).replace(/\$nonce/g, 'n1').replace(/^\$\{sources\(max = 500.*\)\}$/m, () => mainSources);
+      const reports = [];
+      const win = { MaglevScan: { report: (m) => reports.push(JSON.parse(m)) }, addEventListener() {} };
+      const doc = {
+        baseURI: 'https://site.test/a', documentElement: null, images: [], addEventListener() {},
+        querySelectorAll: (s) => (s === 'video,audio' ? [video({ src: 'https://cdn.test/main.mp4' })] : []),
+      };
+      new Function('window', 'document', 'MutationObserver', 'setTimeout', mainJs)(win, doc, class { observe() {} }, () => 0);
+      check('the main-frame scan reports through its nonce bridge', reports.length === 1 && reports[0].n === 'n1' && reports[0].items[0].u === 'https://cdn.test/main.mp4');
+      const only = el('script', { type: 'application/ld+json' }, '{"@type":"VideoObject","contentUrl":"/declared.mp4"}');
+      doc.querySelectorAll = s => s === 'script' ? [only] : [];
+      win.__maglevScanNow(false);
+      check('a JSON-LD only page lists the video without a media element', reports.at(-1).items[0].u === 'https://site.test/declared.mp4');
+      reports.length = 0;
+      doc.images = Array.from({ length: 500 }, (_, i) => el('img', { src: '/pic'+i+'.jpg', naturalWidth: 500, naturalHeight: 500 }));
+      win.__maglevScanNow(true);
+      check('a large gallery cannot crowd out a declared video on rescan', items({ sent: reports }).some(i => i.u.endsWith('/declared.mp4')));
+      check('reports stay within the native limits', reports.every(r => r.items.length <= 300 && JSON.stringify(r).length <= 256 * 1024));
+
+    }
+
+    check('the frame scan is registered in every frame: isolated world only',
+      /installFrameScan\(w\)/.test(viewKt)
+        && /addJavaScriptOnEvent\(w, FrameScan\.SCRIPT, WebViewCompat\.INJECTION_EVENT_DOCUMENT_START, rules, world\)/.test(viewKt)
+        && /addWebMessageListener\(w, FrameScan\.WORLD_OBJECT, rules, world\)/.test(viewKt)
+        && !/FrameScan\.PAGE_OBJECT/.test(viewKt)
+        && !/FrameScan\.PAGE_SCRIPT/.test(viewKt));
+    check('frame reports reject private and blocked origins and blocked embeds',
+      /privateMode/.test(viewKt.split('private fun onFrameScanMessage')[1]?.split('private fun onSniffMessage')[0] ?? '') &&
+      /FilterStore.check\(referer, curUrl, "subdocument"/.test(viewKt) && /e.embedUrl/.test(viewKt));
+    check('a frame\'s items carry that frame\'s origin as Referer',
+      /val referer = origin\?\.toString\(\)/.test(viewKt) && /PageScan\.toItem\(e, curUrl, curTitle, referer\)/.test(viewKt));
+  }
+
+  {
     const tray = read('components/browser/FoundTray.tsx');
     const br = read('app/browser.tsx');
     check('tray has a Clear action wired to the screen', /onClear/.test(tray) && /onClear=\{/.test(br));
@@ -164,6 +570,14 @@ async function main() {
   console.log('navigation resets the list');
   const onA = [mk('a'), mk('b')];
   const onB = [mk('c', { pageUrl: 'https://site.test/b' })];
+  const reloaded = mk('same', { referer: 'https://old.test/', userAgents: ['old'] });
+  check('a genuine same-address reload clears old rows and headers',
+    f.pruneToPage([reloaded], reloaded.pageUrl, 'A', 'B').length === 0);
+  check('progress at the same address retains current rows', f.pruneToPage([reloaded], reloaded.pageUrl, 'B', 'B')[0] === reloaded);
+  const current = mk('same', { referer: 'https://new.test/' });
+  check('delayed additions and withdrawals cannot touch the replacement document',
+    f.mergeFound([current], [reloaded], ['same'], current.pageUrl, 'B', 'A')[0] === current);
+  check('the new document can discover the same id', f.mergeFound([], [current], [], current.pageUrl, 'B', 'B')[0] === current);
   check('a new document drops the old page’s files', f.pruneToPage([...onA, ...onB], 'https://site.test/b').map((i) => i.id).join() === 'c');
   check('same document keeps everything', f.pruneToPage(onA, 'https://site.test/a').length === 2);
   check('a hash change is the same document', f.pruneToPage(onA, 'https://site.test/a#part2').length === 2);
@@ -171,7 +585,11 @@ async function main() {
   check('about:blank clears nothing mid-load', f.pruneToPage(onA, 'about:blank').length === 2 && f.pruneToPage(onA, '').length === 2);
   {
     const br = read('app/browser.tsx');
-    check('the screen prunes on page change', /pruneToPage\(/.test(br));
+    check('the tray cannot keep a selection or header test panel across visits',
+      br.includes('<FoundTray key={page?.documentId ?? activeId}'));
+    check('the screen prunes on page change and same-address replacement',
+      br.includes('const previousId = d.page?.documentId') && br.includes('if (replaced || e.url !== d.lastUrl)') &&
+      br.includes('pruneToPage(d.found, e.url, previousId, e.documentId)'));
     check('Clear survives a #fragment change', f.isNewDocument('https://site.test/a', 'https://site.test/a#t=5') === false);
     check('Clear survives the blank gap during a load', f.isNewDocument('https://site.test/a', 'about:blank') === false && f.isNewDocument('https://site.test/a', '') === false);
     check('another path or query is a new document', f.isNewDocument('https://site.test/a', 'https://site.test/b') && f.isNewDocument('https://site.test/a', 'https://site.test/a?ep=2'));

@@ -40,6 +40,34 @@ check('a pending scan from an earlier navigation is cancelled', /mainHandler\.re
 const sd = block(view, /fun sameDocument\(/);
 check('comparison covers scheme, host, path and query', /scheme/.test(sd) && /host/.test(sd) && /path/.test(sd) && /query/.test(sd));
 check('comparison ignores the fragment', !/fragment/i.test(sd.replace(/\/\/.*$/gm, '')));
+const started = block(view, /override fun onPageStarted\(/);
+const committed = block(view, /override fun onPageCommitVisible\(/);
+const finished = block(view, /override fun onPageFinished\(/);
+check('only the committed document or finished fallback receives the new page scan',
+  !/scanScript|injectScripts\(view\)/.test(started) && /injectScripts\(view\)/.test(committed) &&
+  /injectScripts\(view\)/.test(finished) && /pageCommitted \|\| loadedOnce/.test(view));
+check('a stale callback cannot inject into a different document or loopback port',
+  /view === webView/.test(view) && /sameDocument\(view.url, docUrl\)/.test(view) && /x.port == y.port/.test(sd) &&
+  /canScan\(view\)/.test(block(view, /private fun injectScripts\(/)) && /canScan\(webView\)/.test(block(view, /fun scan\(/)));
+check('manual rescan keeps page UA while a new document resets it',
+  /tracker\.clear\(keepPageAgents = true\)/.test(block(view, /fun resetFound\(/)) &&
+  /tracker\.clear\(\)/.test(block(view, /private fun resetPageState\(/)));
+check('the bridge rechecks the generation at publication after parsing',
+  /val page = nonce[\s\S]*PageScan.parse[\s\S]*synchronized\(tracker\)[\s\S]*page != nonce[\s\S]*tracker.add/.test(block(view, /private fun onScanReport\(/)));
+check('a request delayed by filtering cannot enter the next tracker or supply its headers',
+  /val pageNonce = nonce[\s\S]*blockedAnswer[\s\S]*synchronized\(tracker\)[\s\S]*pageNonce == nonce[\s\S]*noteNetwork/.test(block(view, /override fun shouldInterceptRequest\(/)) &&
+  /synchronized\(tracker\)[\s\S]*newNonce\(\)[\s\S]*recentHeaders.clear\(\)/.test(block(view, /private fun resetPageState\(/)));
+check('both sniff listeners require the current reply channel and document',
+  (view.match(/onSniffMessage\(sender, m.data, origin, main, reply\)/g) ?? []).length === 2 &&
+  /sender !== webView/.test(block(view, /private fun onSniffMessage\(/)) &&
+  /reply !in sniffers/.test(view) && /StreamSniff.parse\(data, documentId\)/.test(view) &&
+  started.includes('sniffers.clear()') && committed.includes('bindSniffers()') && dh.includes('bindSniffers()'));
+check('one identity accompanies page and tray deliveries including same-address loads',
+  (view.match(/"documentId" to documentId/g) ?? []).length === 2 &&
+  /documentId = java.util.UUID.randomUUID/.test(block(view, /private fun newNonce\(/)) &&
+  (wrapper.match(/documentId\?: string/g) ?? []).length === 2);
+check('main scan rejects an outgoing DOM before updating page headers',
+  /PageScan.parse\(json, page, docUrl\) \?: return[\s\S]*tracker.setPageUserAgents/.test(view));
 check('the document url is tracked from onPageStarted', /docUrl\s*=/.test(block(view, /override fun onPageStarted\(/)));
 check('destroy cancels the scheduled scan', /mainHandler\.removeCallbacksAndMessages\(null\)/.test(block(view, /fun destroyBrowser\(/)));
 
@@ -47,7 +75,7 @@ console.log('a failed load (view)');
 {
   const err = view.slice(view.indexOf('// The page that failed has no files.'), view.indexOf('// The bar must end on an error'));
   check('a failed load forgets what the last page found and refuses its late reports', /tracker\.clear\(\)/.test(err) && /sniffed\.clear\(\)/.test(err) && /removeCallbacks\(scanRunnable\)/.test(err) && /newNonce\(\)/.test(err) && /loadFailed = true/.test(err));
-  check('nothing is added while the error page shows: scan reports, sniffed streams, the last page\'s requests', /PageScan\.parse\(json, nonce\) \?: return\s+\/\/[^\n]*\n\s+if \(loadFailed\) return/.test(view) && /stream found by type[^\n]*\n\s+if \(loadFailed\) return/.test(view) && /if \(loadFailed && !mainFrame\) return/.test(view));
+  check('nothing is added while the error page shows: scan reports, sniffed streams, the last page\'s requests', /PageScan\.parse\(json, page, docUrl\) \?: return\s+\/\/[^\n]*\n\s+if \(loadFailed\) return/.test(view) && /stream found by type[^\n]*\n\s+if \(loadFailed\) return/.test(view) && /if \(loadFailed && !mainFrame\) return/.test(view));
   check('the flag is read from bridge threads, so it is volatile', /@Volatile private var loadFailed/.test(view));
 }
 
@@ -55,7 +83,7 @@ console.log('resetFound (view)');
 const rf = block(view, /fun resetFound\(/);
 check('view has resetFound', rf.length > 0);
 check('rejects a destroyed view with VIEW_GONE', /VIEW_GONE/.test(view) && /destroyed/.test(rf));
-check('empties the tracker', /tracker\.clear\(\)/.test(rf));
+check('empties the tracker', /tracker\.clear\(keepPageAgents = true\)/.test(rf));
 check('runs the page scan', /scan\(\)|scanNow\(\)/.test(rf));
 check('a loading page is scanned after the load ends', /scanAfterLoad/.test(rf) && /scanAfterLoad/.test(block(view, /override fun onPageFinished\(/)));
 

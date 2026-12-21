@@ -58,6 +58,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
@@ -284,6 +285,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // From the start of a navigation until the new page's title arrives, the WebView may still report the old page's title.
     @Volatile private var titleStale = false
     @Volatile private var nonce: String = ""
+    // Sniffers can run in the page world. Never give them the scanner bridge nonce.
+    private var documentId = java.util.UUID.randomUUID().toString()
+    private val sniffers = mutableSetOf<JavaScriptReplyProxy>()
+    // A reply proxy addresses only the isolated script in the frame that requested it.
+    // Bound the number retained for late commits and same-document history changes.
+    private val frameScanners = FrameScan.Channels<JavaScriptReplyProxy>(tracker)
     @Volatile private var hlsSeen = false
     @Volatile private var lastFlush = 0L
     private var progress = 0
@@ -1222,8 +1229,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         return s == "http" || s == "https"
     }
 
+    /** Never give a pending navigation's nonce to the previous document. */
+    private fun canScan(view: WebView): Boolean =
+        !destroyed && !pageForgotten && !loadFailed && view === webView && view.url != null &&
+            (pageCommitted || loadedOnce) && sameDocument(view.url, docUrl)
+
     fun scan() {
-        if (destroyed || webView.url == null) return
+        if (destroyed || !canScan(webView)) return
         webView.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }), null)
         if (mediaHitJs.isNotEmpty()) webView.evaluateJavascript(mediaHitJs, null)
         webView.evaluateJavascript(PageScan.RESCAN_JS, null)
@@ -1238,12 +1250,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
         }
-        tracker.clear()
+        tracker.clear(keepPageAgents = true)
         val again = synchronized(sniffed) { ArrayList(sniffed) }
         if (again.isNotEmpty()) {
             for (item in again) tracker.add(item)
             scheduleFlush()
         }
+        if (pageCommitted) bindFrameScanners(rescan = true)
         if (loading) scanAfterLoad = true else scan()
         promise.resolve(null)
     }
@@ -1254,7 +1267,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val x = Uri.parse(a)
         val y = Uri.parse(b)
         return x.scheme.equals(y.scheme, ignoreCase = true) &&
-            x.host.equals(y.host, ignoreCase = true) &&
+            x.host.equals(y.host, ignoreCase = true) && x.port == y.port &&
             x.path.orEmpty() == y.path.orEmpty() &&
             x.query.orEmpty() == y.query.orEmpty()
     }
@@ -1451,6 +1464,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Element hiding: the start script and its bridge, before the first load so every frame gets them.
         cosmetic.install(w)
         installStreamSniff(w)
+        installFrameScan(w)
         applyGpcScript(w)
         installFileHook(w)
         w.webViewClient = browserClient()
@@ -1483,6 +1497,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     private fun tearDown(w: WebView) {
+        frameScanners.clear()
+        sniffers.clear()
         try {
             w.stopLoading()
             w.removeJavascriptInterface(PageScan.BRIDGE_NAME)
@@ -1574,6 +1590,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         onPage(
             mapOf(
+                "documentId" to documentId,
                 "url" to url,
                 "title" to liveTitle,
                 "canGoBack" to (customView != null || canStepBack()),
@@ -1603,7 +1620,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         lastFlush = SystemClock.uptimeMillis()
         if (destroyed) return
         val items = tracker.drain()
-        if (items.isNotEmpty()) onFound(mapOf("items" to items.map { it.toMap() }))
+        val removed = tracker.drainRemoved()
+        if (items.isNotEmpty() || removed.isNotEmpty()) {
+            onFound(mapOf("items" to items.map { it.toMap() }, "removedIds" to removed, "documentId" to documentId))
+        }
         val p = blockedPage.get()
         val t = blockedTotal.get()
         if (p != lastSentPage || t != lastSentTotal) {
@@ -1630,6 +1650,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // region Page state
 
     private fun newNonce(): String {
+        documentId = java.util.UUID.randomUUID().toString()
         val n = java.util.UUID.randomUUID().toString().replace("-", "")
         nonce = n
         return n
@@ -1662,7 +1683,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // A private tally is cleared, never logged.
         if (tallyPrivate) clearBlockedTally() else logBlockedHosts()
         tallyPrivate = privateMode
-        tracker.clear()
+        synchronized(tracker) {
+            newNonce()
+            tracker.clear()
+            recentHeaders.clear()
+        }
         sniffGate.clear()
         synchronized(sniffed) { sniffed.clear() }
         sniffBlobNoted = false
@@ -1671,7 +1696,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         blockedHosts.clear()
         tallyHost = pageHost
         hlsSeen = false
-        newNonce()
         lastSentPage = 0
         onBlockedCount(mapOf("page" to 0, "total" to blockedTotal.get(), "view" to viewId))
         lastSentTotal = blockedTotal.get()
@@ -1707,8 +1731,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun injectScripts(view: WebView) {
         // Main frame only: evaluateJavascript does not reach sub-frames.
-        val n = nonce.ifEmpty { newNonce() }
-        view.evaluateJavascript(PageScan.scanScript(n), null)
+        if (canScan(view)) view.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }), null)
+        injectPageTools(view)
+    }
+
+    private fun injectPageTools(view: WebView) {
         view.evaluateJavascript(fileJobs.script(), null)
         if (mediaHitJs.isNotEmpty()) view.evaluateJavascript(mediaHitJs, null)
         // A WebView without document-start scripts gets the same script late (main frame only), once per document.
@@ -1740,8 +1767,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         var listener = false
         try {
             val rules = setOf("*")
-            WebViewCompat.addWebMessageListener(w, StreamSniff.PAGE_OBJECT, rules) { _, m, origin, main, _ ->
-                onSniffMessage(m.data, origin, main)
+            WebViewCompat.addWebMessageListener(w, StreamSniff.PAGE_OBJECT, rules) { sender, m, origin, main, reply ->
+                onSniffMessage(sender, m.data, origin, main, reply)
             }
             listener = true
             WebViewCompat.addDocumentStartJavaScript(w, StreamSniff.PAGE_SCRIPT, rules)
@@ -1756,8 +1783,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         try {
             val rules = setOf("*")
             val world = WebViewCompat.getExecutionWorld(w, CosmeticScripts.WORLD_NAME)
-            WebViewCompat.addWebMessageListener(w, StreamSniff.WORLD_OBJECT, rules, world) { _, m, origin, main, _ ->
-                onSniffMessage(m.data, origin, main)
+            WebViewCompat.addWebMessageListener(w, StreamSniff.WORLD_OBJECT, rules, world) { sender, m, origin, main, reply ->
+                onSniffMessage(sender, m.data, origin, main, reply)
             }
             listener = true
             WebViewCompat.addJavaScriptOnEvent(w, StreamSniff.SCRIPT, WebViewCompat.INJECTION_EVENT_DOCUMENT_START, rules, world)
@@ -1767,10 +1794,84 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
+    private fun bindFrameScanners(rescan: Boolean = false) {
+        if (destroyed || loadFailed || privateMode || pageForgotten || nonce.isEmpty()) return
+        val message = if (rescan) "rescan:$nonce" else nonce
+        for (frame in frameScanners) runCatching { frame.postMessage(message) }
+    }
+
+    /** Older WebViews keep the main scan. Never expose the new bridge to page scripts. */
+    private fun installFrameScan(w: WebView) {
+        if (privateMode || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) return
+        var listener = false
+        try {
+            val rules = setOf("*")
+            val world = WebViewCompat.getExecutionWorld(w, CosmeticScripts.WORLD_NAME)
+            WebViewCompat.addWebMessageListener(w, FrameScan.WORLD_OBJECT, rules, world) { sender, m, origin, main, reply ->
+                if (sender !== webView || destroyed || main || privateMode || pageForgotten || loadFailed) return@addWebMessageListener
+                if (m.data == """{"ready":true}""") {
+                    if (frameScanners.add(reply) && pageCommitted && nonce.isNotEmpty()) {
+                        runCatching { reply.postMessage(nonce) }
+                    }
+                } else if (m.data == """{"gone":true}""") {
+                    if (frameScanners.detach(reply)) scheduleFlush()
+                } else if (reply in frameScanners && pageCommitted && sameDocument(sender.url, curUrl)) {
+                    onFrameScanMessage(m.data, origin, main, reply)
+                }
+            }
+            listener = true
+            WebViewCompat.addJavaScriptOnEvent(w, FrameScan.SCRIPT, WebViewCompat.INJECTION_EVENT_DOCUMENT_START, rules, world)
+        } catch (t: Throwable) {
+            Log.w("MaglevBrowserView", "frame scan not registered: ${t.message}")
+            if (listener) try { WebViewCompat.removeWebMessageListener(w, FrameScan.WORLD_OBJECT) } catch (_: Throwable) {}
+        }
+    }
+
+    /** Check the original frame address before offering its canonical watch link. */
+    private fun blockedEmbed(e: ScanEntry): Boolean {
+        val url = e.embedUrl ?: return false
+        return blockingOn(pageHost) && FilterStore.check(url, curUrl, "subdocument", "GET") == 1
+    }
+
+    /** Media a frame's document declared ([FrameScan]), found before it plays. Main thread. */
+    private fun onFrameScanMessage(data: String?, origin: Uri?, isMainFrame: Boolean, frame: JavaScriptReplyProxy) {
+        if (destroyed || pageForgotten || privateMode || loadFailed || isMainFrame) return
+        val report = FrameScan.parse(data, nonce) ?: return
+        // The frame's origin, never its full address: the page's referrer policy is unknown here.
+        val referer = origin?.toString()?.trimEnd('/')?.takeIf { FoundClassifier.normalize(it) != null }?.plus("/") ?: return
+        if (blockingOn(pageHost) && FilterStore.check(referer, curUrl, "subdocument", "GET") == 1) return
+        var added = false
+        for (e in report.entries) {
+            if (blockedEmbed(e)) continue
+            val item = PageScan.toItem(e, curUrl, curTitle, referer) ?: continue
+            if (tracker.add(item, frame, e.slot)) added = true
+        }
+        val removed = report.live?.let { tracker.reconcile(frame, it) } ?: false
+        if (added || removed) scheduleFlush()
+    }
+
+    /** A history change keeps the frame channels but expires every earlier probe. */
+    private fun bindSniffers() {
+        if (!canScan(webView)) return
+        for (reply in sniffers) runCatching { reply.postMessage(documentId) }
+    }
+
     /** A playlist a frame fetched, found by its response type, or a player frame's blob: video. Main thread. */
-    private fun onSniffMessage(data: String?, origin: Uri?, isMainFrame: Boolean) {
-        if (destroyed) return
-        val m = StreamSniff.parse(data) ?: return
+    private fun onSniffMessage(sender: WebView, data: String?, origin: Uri?, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
+        if (destroyed || sender !== webView || pageForgotten || loadFailed) return
+        if (data == """{"gone":true}""") {
+            sniffers.remove(reply)
+            return
+        }
+        if (data == """{"ready":true}""") {
+            if (sniffers.size < 128 && sniffers.add(reply) && canScan(sender)) {
+                runCatching { reply.postMessage(documentId) }
+            }
+            return
+        }
+        if (reply !in sniffers || !canScan(sender)) return
+        val m = StreamSniff.parse(data, documentId) ?: return
         if (m.blob) {
             // The main frame's own blob: video is the page scan's to report.
             if (!isMainFrame && !sniffBlobNoted) {
@@ -1802,18 +1903,23 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun onScanReport(json: String) {
         // Runs on a WebView bridge thread. The report is untrusted: parse() checks nonce, size and fields.
-        val report = PageScan.parse(json, nonce) ?: return
+        val page = nonce
+        val report = PageScan.parse(json, page, docUrl) ?: return
         // A failed load shows Maglev's error page: nothing the last page still reports belongs to it.
         if (loadFailed) return
-        var added = false
-        if (report.userAgent != null && tracker.setPageUserAgents(report.userAgent, currentUserAgent)) added = true
-        for (e in report.entries) {
-            val item = PageScan.toItem(e, curUrl, curTitle) ?: continue
-            if (tracker.add(item)) added = true
+        // Do the expensive classification off the tracker lock. A navigation during it invalidates the batch.
+        val url = curUrl
+        val title = curTitle
+        val items = report.entries.mapNotNull { if (blockedEmbed(it)) null else PageScan.toItem(it, url, title) }
+        synchronized(tracker) {
+            if (page != nonce || loadFailed || destroyed) return
+            var added = false
+            if (report.userAgent != null && tracker.setPageUserAgents(report.userAgent, currentUserAgent)) added = true
+            for (item in items) if (tracker.add(item)) added = true
+            if (added) scheduleFlush()
         }
-        if (added) scheduleFlush()
-        if (report.eme) mainHandler.post { if (!destroyed) onPageNote(mapOf("note" to "drm")) }
-        if (report.blob) mainHandler.post { if (!destroyed) onPageNote(mapOf("note" to "blob")) }
+        if (report.eme) mainHandler.post { if (!destroyed && page == nonce) onPageNote(mapOf("note" to "drm")) }
+        if (report.blob) mainHandler.post { if (!destroyed && page == nonce) onPageNote(mapOf("note" to "blob")) }
     }
 
     private fun onDownload(url: String?, userAgent: String?, disposition: String?, mime: String?, length: Long) {
@@ -2277,6 +2383,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 noteNetwork(url, request.requestHeaders, mainFrame = true)
                 return null
             }
+            val pageNonce = nonce
             val page = pageHost
             val source = docUrl ?: page?.let { "https://$it/" } ?: url
             val frame = frameSource(request.requestHeaders, page)
@@ -2288,7 +2395,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 scheduleFlush()
                 return blocked
             }
-            noteNetwork(url, request.requestHeaders)
+            synchronized(tracker) {
+                if (pageNonce == nonce) noteNetwork(url, request.requestHeaders)
+            }
             return null
         }
 
@@ -2509,6 +2618,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!redirectInFlight) loadFailed = false
             if (url == null || HttpsFirst.historyKey(url) != failedTryKey) failedTryKey = null
             pageCommitted = false
+            frameScanners.clear()
+            sniffers.clear()
             // Start the lookups for this site's remembered names now, so the first request finds them answered.
             CnameUncloak.prefetch(pageHost)
             // "Reload without blocking" lasts one visit: another site ends it.
@@ -2534,7 +2645,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = true
             progress = 0
             emitPage()
-            injectScripts(view)
+            // evaluateJavascript can still run in the outgoing DOM. Keep the fresh scan nonce until commit.
+            injectPageTools(view)
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
@@ -2548,6 +2660,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             endTryIfCommitted(url)
             injectScripts(view)
             emitPage()
+            if (pageCommitted) bindFrameScanners()
+            bindSniffers()
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -2564,6 +2678,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 if (!active && pausePending) pauseNow()
             }
             injectScripts(view)
+            bindSniffers()
             traceFileHook(view)
             if (scanAfterLoad) {
                 scanAfterLoad = false
@@ -2582,9 +2697,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // PushState/replaceState to another document URL never fires onPageStarted. Treat it as a new
             // document. A fragment-only change, a reload, or a URL we have already seen does nothing here.
             val prev = docUrl
-            // While a load is in flight this is a server redirect or the load committing, not an SPA navigation:
+            // Before commit this is a server redirect. A committed page can change history before load finishes:
             // remember the final URL but keep what the load has found so far.
-            if (loading && url != null) {
+            if (loading && !pageCommitted && url != null) {
                 docUrl = url
                 emitPage()
                 return
@@ -2594,6 +2709,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 mainHandler.removeCallbacks(scanRunnable)
                 resetPageState()
                 emitPage()
+                if (pageCommitted) bindFrameScanners()
+                bindSniffers()
                 mainHandler.postDelayed(scanRunnable, 600L)
                 return
             }

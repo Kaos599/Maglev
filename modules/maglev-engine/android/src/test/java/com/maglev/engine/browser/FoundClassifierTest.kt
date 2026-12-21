@@ -201,6 +201,81 @@ class FoundClassifierTest {
 
     private fun it(i: Int) = FoundClassifier.item("https://e.com/v$i.mp4", Classified("video", "mp4", null, false), "network", "https://e.com/", "P")!!
 
+    @Test fun remainingFrameSuppliesOriginAcrossFlushes() {
+        for (flush in listOf(false, true)) {
+            val tracker = FoundTracker()
+            val first = it(1).copy(source = "page", referer = "https://first.test/")
+            val second = first.copy(referer = "https://replacement.test/")
+            tracker.add(first, "a", 1)
+            tracker.add(second, "b", 1)
+            if (flush) assertEquals(first, tracker.drain().single())
+            assertTrue(tracker.reconcile("a", emptySet()))
+            assertEquals(second, tracker.drain().single())
+            assertEquals(second, tracker.snapshot().single())
+            assertTrue(tracker.drainRemoved().isEmpty())
+            assertFalse(tracker.reconcile("a", emptySet()))
+        }
+    }
+
+    @Test fun durableEvidenceDoesNotInheritFrameOrigin() {
+        for (ref in listOf(null, "https://request.test/watch")) {
+            val tracker = FoundTracker()
+            val durable = it(1).copy(referer = ref)
+            val frame = durable.copy(source = "page", referer = "https://left.test/")
+            tracker.add(frame, "a", 1)
+            tracker.drain()
+            tracker.add(durable)
+            tracker.add(frame, "b", 1)
+            tracker.reconcile("a", emptySet())
+            assertEquals(ref, tracker.drain().single().referer)
+            assertEquals(ref, tracker.snapshot().single().referer)
+        }
+    }
+
+    @Test fun frameRetractionKeepsOtherOwners() {
+        val t = FoundTracker()
+        t.add(it(1), "left", 1)
+        t.add(it(1), "right", 1)
+        t.add(it(2), "left", 2)
+        t.add(it(2))
+        t.add(it(3), "left", 3)
+        t.add(it(4))
+        t.add(it(4), "left", 4)
+        assertTrue(t.reconcile("left", emptySet()))
+        assertEquals(listOf(it(3).id), t.drainRemoved())
+        assertEquals(listOf(it(1), it(2), it(4)), t.drain())
+        assertFalse(t.reconcile("right", setOf(1)))
+        assertTrue(t.reconcile("right", emptySet()))
+        assertEquals(listOf(it(1).id), t.drainRemoved())
+        assertEquals(listOf(it(2), it(4)), t.snapshot())
+    }
+
+    @Test fun removingAnIframeRejectsLateRepliesWithoutClearingItsReplacement() {
+        val tracker = FoundTracker()
+        val frames = FrameScan.Channels<String>(tracker)
+        assertTrue(frames.add("old"))
+        tracker.add(it(1), "old", 1)
+        tracker.add(it(2), "old", 2)
+        assertTrue(frames.add("replacement"))
+        tracker.add(it(2), "replacement", 1)
+        tracker.add(it(3), "replacement", 2)
+        assertTrue(frames.detach("old"))
+        assertFalse("old" in frames)
+        assertFalse(frames.detach("old"))
+        assertTrue("replacement" in frames)
+        assertEquals(listOf(it(1).id), tracker.drainRemoved())
+        assertEquals(listOf(it(2), it(3)), tracker.drain())
+        assertTrue(frames.detach("replacement"))
+        assertTrue(tracker.snapshot().isEmpty())
+    }
+
+    @Test fun frameRemovalRequiresCurrentNonce() {
+        val empty = """{"n":"B","items":[],"live":[]}"""
+        assertNull(FrameScan.parse(empty, "A"))
+        assertEquals(emptySet<Int>(), FrameScan.parse(empty, "B")!!.live)
+        assertNull(FrameScan.parse(empty.replace("[]}", "[101]}"), "B"))
+    }
+
     @Test fun trackerDedupesById() {
         val t = FoundTracker()
         assertTrue(t.add(it(1)))
@@ -226,6 +301,18 @@ class FoundClassifierTest {
         assertEquals(500, names.size)
         assertEquals("v11.mp4", names.first())
         assertEquals("v510.mp4", names.last())
+    }
+
+    @Test fun navigationForgetsThePreviousPageUserAgents() {
+        val tracker = FoundTracker()
+        tracker.setPageUserAgents("old DOM", "old setting")
+        tracker.add(it(1))
+        tracker.clear(keepPageAgents = true)
+        tracker.add(it(1))
+        assertEquals(listOf("old DOM", "old setting"), tracker.drain().single().userAgents)
+        tracker.clear()
+        tracker.add(it(2))
+        assertEquals(it(2), tracker.drain().single())
     }
 
     @Test fun trackerClearForgetsEverything() {
@@ -324,18 +411,37 @@ class FoundClassifierTest {
         assertNotNull(h.get("https://a.test/3"))
     }
 
+    @Test fun sniffRequiresTheCurrentVisitEvenWhenTheUrlReturns() {
+        val playlist = """{"n":"A","t":"m","u":"https://cdn.test/x","m":"application/dash+xml"}"""
+        assertNull(StreamSniff.parse("""{"t":"b"}""", "B"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"b"}""", "B"))
+        assertNull(StreamSniff.parse(playlist, "B"))
+        assertNull(StreamSniff.parse(playlist, "A2"))
+        assertNotNull(StreamSniff.parse(playlist, "A"))
+    }
+
+    @Test fun outgoingDocumentsCannotAcquireTheNewPageTitle() {
+        val root = "http://127.0.0.1:8765/"
+        val links = (1..25).joinToString(",") { """{"u":"${root}old$it.txt","t":"link"}""" }
+        val batch = """{"n":"next","documentUrl":"$root","ua":"old","items":[$links]}"""
+        assertNull(PageScan.parse("""{"n":"next","ua":"previous","items":[]}""", "next", root))
+        assertNull(PageScan.parse(batch, "next", root + "history/"))
+        assertNull(PageScan.parse(batch, "reload", root))
+        assertEquals(25, PageScan.parse(batch, "next", root + "#here")!!.entries.size)
+    }
+
     @Test fun sniffMessagesAreValidated() {
-        val m = StreamSniff.parse("""{"t":"m","u":"https://s-91.test/s/deeznuts.txt","m":"application/vnd.apple.mpegurl"}""")!!
+        val m = StreamSniff.parse("""{"n":"A","t":"m","u":"https://s-91.test/s/deeznuts.txt","m":"application/vnd.apple.mpegurl"}""", "A")!!
         assertEquals("https://s-91.test/s/deeznuts.txt", m.url)
         assertEquals("application/vnd.apple.mpegurl", m.mime)
         assertFalse(m.blob)
-        assertTrue(StreamSniff.parse("""{"t":"b"}""")!!.blob)
-        assertNull(StreamSniff.parse("""{"t":"m","u":"https://a.test/x.js","m":"text/javascript"}"""))
-        assertNull(StreamSniff.parse("""{"t":"m","u":"javascript:1","m":"application/vnd.apple.mpegurl"}"""))
-        assertNull(StreamSniff.parse("""{"t":"m","m":"application/vnd.apple.mpegurl"}"""))
-        assertNull(StreamSniff.parse("""{"t":"x"}"""))
-        assertNull(StreamSniff.parse("not json"))
-        assertNull(StreamSniff.parse("x".repeat(StreamSniff.MAX_MESSAGE_CHARS + 1)))
+        assertTrue(StreamSniff.parse("""{"n":"A","t":"b"}""", "A")!!.blob)
+        assertNull(StreamSniff.parse("""{"n":"A","t":"m","u":"https://a.test/x.js","m":"text/javascript"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"m","u":"javascript:1","m":"application/vnd.apple.mpegurl"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"m","m":"application/vnd.apple.mpegurl"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"x"}""", "A"))
+        assertNull(StreamSniff.parse("not json", "A"))
+        assertNull(StreamSniff.parse("x".repeat(StreamSniff.MAX_MESSAGE_CHARS + 1), "A"))
     }
 
     @Test fun sniffRefererIsWhatTheRequestSentOrTheFrameOrigin() {

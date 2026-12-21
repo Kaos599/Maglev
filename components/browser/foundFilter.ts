@@ -36,15 +36,29 @@ export function mergeUserAgents(incoming: readonly string[] | undefined, previou
 }
 
 /** Adds new items to the list (newest last), merging header fields on known ids, keeping the newest MAX_FOUND. */
-export function mergeFound(existing: readonly FoundItem[], incoming: readonly FoundItem[]): FoundItem[] {
+export function mergeFound(
+  previous: readonly FoundItem[],
+  incoming: readonly FoundItem[],
+  removedIds?: readonly string[],
+  pageUrl?: string,
+  currentId?: string,
+  incomingId?: string,
+): FoundItem[] {
+  // A delayed batch can withdraw an id that the replacement has already rediscovered.
+  if (currentId && incomingId !== currentId) return [...previous];
+  const removed = removedIds?.length ? new Set(removedIds) : null;
+  const existing = removed ? previous.filter(item => !removed.has(item.id)) : previous;
   const indexById = new Map<string, number>();
   existing.forEach((i, idx) => indexById.set(i.id, idx));
   const next = [...existing];
   for (const item of incoming) {
+    // The main request can precede onPage. A delayed subresource or scan cannot refill a departed page.
+    const direct = item.source === 'network' && documentOf(item.url) === documentOf(item.pageUrl);
+    if (pageUrl && !direct && isNewDocument(item.pageUrl, pageUrl)) continue;
     const idx = indexById.get(item.id);
     if (idx !== undefined) {
       const prev = next[idx];
-      const referer = prev.referer ?? item.referer;
+      const referer = item.referer === undefined ? prev.referer : item.referer;
       const noReferer = prev.noReferer || item.noReferer;
       const userAgents = mergeUserAgents(item.userAgents, prev.userAgents);
       const userAgent = userAgents[0] ?? prev.userAgent ?? item.userAgent;
@@ -332,9 +346,10 @@ export function streamHostLabel(item: Pick<FoundItem, 'stream' | 'url' | 'height
 
 /**
  * Keeps only the files found on the document now showing. A new address (a different path or query) is a new
- * document, a #fragment is not. An empty address or about:blank (the gap during a load) changes nothing.
+ * document. A changed generation also clears a same-address reload. Within one generation, fragments and blank gaps keep the list.
  */
-export function pruneToPage(items: readonly FoundItem[], pageUrl: string): FoundItem[] {
+export function pruneToPage(items: readonly FoundItem[], pageUrl: string, previousId?: string, nextId?: string): FoundItem[] {
+  if (previousId && nextId && previousId !== nextId) return [];
   if (!pageUrl || pageUrl.startsWith('about:')) return items as FoundItem[];
   const now = documentOf(pageUrl);
   const kept = items.filter((i) => documentOf(i.pageUrl) === now);

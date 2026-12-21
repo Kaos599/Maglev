@@ -240,10 +240,11 @@ object FoundClassifier {
         referer: String? = null,
         userAgent: String? = null,
         noReferer: Boolean = false,
+        name: String? = null,
     ): FoundItem? {
         val n = normalize(url) ?: return null
         return FoundItem(
-            id = idOf(n), url = n, kind = c.kind, mime = mime, ext = c.ext, name = nameOf(n),
+            id = idOf(n), url = n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
             size = size, width = width, height = height, source = source, stream = c.stream,
             pageUrl = pageUrl, pageTitle = pageTitle,
             referer = httpHeaderUrl(referer),
@@ -272,6 +273,9 @@ object FoundClassifier {
 class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     private val items = LinkedHashMap<String, FoundItem>()
     private val pending = ArrayList<FoundItem>()
+    // An id has owners here only while frames are its sole evidence. A network or main page hit is durable.
+    private val frameOwners = mutableMapOf<String, MutableMap<Pair<Any, Int>, String?>>()
+    private val removed = mutableSetOf<String>()
     // UAs seen on each item's own requests, in arrival order. The item's candidate list is built from these.
     private val requestUas = HashMap<String, List<String>>()
     private var frameUa: String? = null
@@ -305,13 +309,23 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
      * an earlier page scan) and the new hit brings them, merges them into the stored entry and queues it for flush.
      */
     @Synchronized
-    fun add(item: FoundItem): Boolean {
+    fun add(item: FoundItem, frame: Any? = null, slot: Int = 0): Boolean {
         val prev = items[item.id]
+        val owners = frameOwners[item.id]
+        if (frame == null) frameOwners.remove(item.id)
+        else if (prev == null || owners != null) {
+            frameOwners.getOrPut(item.id) { linkedMapOf() }[frame to slot] = item.referer
+        }
         if (prev != null) {
             // A response that proved this address is a playlist (an earlier hit took it for a file by its address)
             // turns the entry into a stream, so it lands under Video and opens the stream sheet.
             val promote = item.stream != null && prev.stream == null
-            val nextReferer = prev.referer ?: item.referer
+            // A real request or the main document supersedes provisional frame evidence, even without a Referer.
+            val nextReferer = when {
+                frame != null -> if (owners == null) prev.referer else owners.values.first()
+                owners != null -> item.referer
+                else -> prev.referer ?: item.referer
+            }
             val seen = requestUas[item.id].orEmpty()
             requestUas[item.id] = (seen + item.userAgents).distinct().take(FoundClassifier.MAX_USER_AGENTS)
             val list = candidates(item.id)
@@ -333,11 +347,47 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
         while (items.size > cap) {
             val oldest = items.keys.iterator().next()
             items.remove(oldest)
+            frameOwners.remove(oldest)
             requestUas.remove(oldest)
             pending.removeAll { it.id == oldest }
         }
         return true
     }
+
+    /** Withdraw a row only after the last frame and slot that declared it have gone. */
+    @Synchronized
+    fun reconcile(frame: Any, live: Set<Int>): Boolean {
+        val gone = mutableSetOf<String>()
+        var updated = false
+        val owners = frameOwners.iterator()
+        while (owners.hasNext()) {
+            val (id, slots) = owners.next()
+            if (!slots.keys.removeAll { (owner, slot) -> owner == frame && slot !in live }) continue
+            if (slots.isEmpty()) {
+                owners.remove()
+                items.remove(id)
+                requestUas.remove(id)
+                gone.add(id)
+            } else {
+                val current = items.getValue(id)
+                val referer = slots.values.first()
+                if (current.referer == referer) continue
+                val replacement = current.copy(referer = referer)
+                items[id] = replacement
+                pending.removeAll { it.id == id }
+                pending.add(replacement)
+                updated = true
+            }
+        }
+        if (gone.isEmpty()) return updated
+        pending.removeAll { it.id in gone }
+        removed.addAll(gone)
+        return true
+    }
+
+    /** Apply removals before additions, including when an id returned before the flush. */
+    @Synchronized
+    fun drainRemoved(): List<String> = removed.toList().also { removed.clear() }
 
     /** The items added since the last call, oldest first. */
     @Synchronized
@@ -356,8 +406,14 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     fun snapshot(): List<FoundItem> = items.values.toList()
 
     @Synchronized
-    fun clear() {
+    fun clear(keepPageAgents: Boolean = false) {
+        if (!keepPageAgents) {
+            frameUa = null
+            settingsUa = null
+        }
         items.clear()
+        frameOwners.clear()
+        removed.clear()
         pending.clear()
         requestUas.clear()
     }
