@@ -2,10 +2,11 @@
 /**
  * Runs the pure Kotlin settings suite with JUnit, without Gradle and without a device.
  *
- * Compiles the settings index/search, the hub's pure row model and their JUnit files with a
- * Kotlin compiler (from the Gradle cache when kotlinc is not installed), against android.jar
- * from the local SDK, and runs each test class through JUnit. The same classes run in CI as part
- * of `:maglev-engine:testDebugUnitTest`; this is the same evidence, sooner.
+ * Compiles the settings index/search, the hub's pure row model, the saved schedule and its
+ * store, and their JUnit files with a Kotlin compiler (from the Gradle cache when kotlinc is
+ * not installed), against android.jar from the local SDK, and runs each test class through
+ * JUnit. The same classes run in CI as part of `:maglev-engine:testDebugUnitTest`; this is the
+ * same evidence, sooner.
  *
  * Skips (exit 0) when no compiler, JUnit or android.jar exists: CI still runs the suite.
  */
@@ -30,6 +31,8 @@ const PURE = [
   `${SCREEN}/hub/SettingsHubCopy.kt`,
   `${SCREEN}/hub/SettingsHubLogic.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/HubValues.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/ScheduleState.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/ScheduleStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/EngineFacts.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsState.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/TabPrefsState.kt',
@@ -152,6 +155,8 @@ const TEST_FILES = [
   `${SCREEN_TEST}/SettingsSearchTest.kt`,
   `${SCREEN_TEST}/SettingsHubLogicTest.kt`,
   `${DATA_TEST}/HubValuesTest.kt`,
+  `${DATA_TEST}/ScheduleStateTest.kt`,
+  `${DATA_TEST}/ScheduleStoreTest.kt`,
   `${DATA_TEST}/TabPrefsStateTest.kt`,
 ];
 const testFiles = TEST_FILES.filter((f) => fs.existsSync(path.join(ROOT, f)) && /@Test\b/.test(read(f)));
@@ -162,7 +167,10 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers search, focus, the hub rows and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'HubValuesTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check(
+  'the suite covers search, focus, the hub rows, the payload reads and the schedule',
+  ['SettingsSearchTest', 'SettingsHubLogicTest', 'HubValuesTest', 'TabPrefsStateTest', 'ScheduleStateTest', 'ScheduleStoreTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))),
+);
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-settings-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];

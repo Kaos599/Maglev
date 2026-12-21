@@ -67,9 +67,6 @@ internal const val SEARCH_PREFS_KEY = "maglev.search.prefs.v2"
 /** utils/prefs/feedAutomation.ts KEY. */
 internal const val FEEDS_AUTOMATION_KEY = "maglev.feeds.automation.v1"
 
-/** utils/prefs/schedule.ts KEY. */
-internal const val SCHEDULE_KEY = "maglev.schedule.v1"
-
 /** utils/watch/storeCore.ts WATCH_KEY: a JSON array of watched titles. */
 internal const val WATCHES_KEY = "maglev.watch.v1"
 
@@ -163,19 +160,14 @@ internal fun hubFeedPrefs(data: HubData, raw: String?): HubData {
     )
 }
 
-/** utils/prefs/schedule.ts: normalize() keeps only rules with an id, a start, an end and a valid action. */
+/** utils/prefs/schedule.ts: the same normalize() the Scheduling screen reads, reduced to what the hub's summary names. */
 internal fun hubSchedulePrefs(data: HubData, raw: String?): HubData {
-    val o = prefsObject(raw) ?: return data
-    val time = Regex("^([01]\\d|2[0-3]):([0-5]\\d)$")
-    val rules =
-        (o["rules"] as? List<*>).orEmpty().mapNotNull { item ->
-            val rule = item as? Map<*, *> ?: return@mapNotNull null
-            val start = rule["start"] as? String ?: return@mapNotNull null
-            val end = rule["end"] as? String ?: return@mapNotNull null
-            if (rule["id"] !is String || !time.matches(start) || !time.matches(end)) return@mapNotNull null
-            ScheduleRuleValue(if (rule["action"] == "limit") "limit" else "pause", start, end)
-        }
-    return data.copy(scheduleEnabled = o.bool("enabled") == true, scheduleRules = rules)
+    val payload = prefsObject(raw) ?: return data
+    val config = scheduleOf(payload)
+    return data.copy(
+        scheduleEnabled = config.enabled,
+        scheduleRules = config.rules.map { ScheduleRuleValue(it.action, it.start, it.end) },
+    )
 }
 
 /** utils/watch/storeCore.ts: the saved array's length, counting only entries normalize keeps (an id and a query), up to 20. */

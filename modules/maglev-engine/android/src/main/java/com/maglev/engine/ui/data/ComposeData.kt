@@ -12,8 +12,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * Compose layer only reads the flows.
  *
  * The settings-adjacent stores live here once, not on each screen: the settings payload, the tab
- * prefs (the tab bar and Settings › Appearance read the same one), the Assistant gate and the
- * Settings hub's prefs. A screen that opened its own copy would be a second source of truth.
+ * prefs (the tab bar and Settings › Appearance read the same one), the Assistant gate, the
+ * Settings hub's prefs and the download schedule (the hub row and the Scheduling screen read the
+ * same one). A screen that opened its own copy would be a second source of truth.
  *
  * The engine events arrive here from the same emitter that sends them to JavaScript, so the two
  * UIs see one answer, not two reads. The settings come from the one payload both stores share.
@@ -36,6 +37,12 @@ internal object ComposeData {
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)
+
+        /**
+         * The one schedule store. A write refreshes the hub's summary from the same key, so the
+         * Scheduling screen and the Settings row can never show different schedules.
+         */
+        val schedule: ScheduleStore = ScheduleStore.open(context) { hub.reload() }
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -53,6 +60,10 @@ internal object ComposeData {
     /** The Settings hub's payload reads. */
     val hub: SettingsHubStore?
         get() = attached?.hub
+
+    /** The one schedule store: the Scheduling screen writes it, the hub reads its summary. */
+    val schedule: ScheduleStore?
+        get() = attached?.schedule
 
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
@@ -81,6 +92,7 @@ internal object ComposeData {
     fun onForeground() {
         val now = attached ?: return
         now.settings.reload(systemLight())
+        now.schedule.reload()
         now.hub.reload()
         appContext?.let {
             assistant.value = assistantEnabled(it)
