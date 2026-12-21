@@ -52,6 +52,8 @@ Push(d) ==
 
 Replace(d) ==
   /\ d \in Allowed
+  \* Always a new entry, even when d is already on top; the model keeps
+  \* only destinations, so that case leaves the stack unchanged.
   /\ stack' = SubSeq(stack, 1, Len(stack) - 1) \o <<d>>
   /\ UNCHANGED <<mode, tab>>
 
