@@ -22,6 +22,29 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
   assert(pt[0].includes('android:mimeType="text/plain"'), 'text/plain');
   assert.strictEqual(filters.filter((f) => /android:label=/.test(f.split('>')[0])).length, 1, 'only the PROCESS_TEXT filter is labelled');
 
+  // The share payload is in the intent extras, so MainActivity rewrites it before React reads it:
+  // before setTheme in onCreate (the theme switch must not lose it) and in onNewIntent.
+  const mainActivity = read('android/app/src/main/java/com/maglev/MainActivity.kt');
+  const functionBody = (src, signature) => {
+    const at = src.indexOf(signature);
+    if (at < 0) return null;
+    const open = src.indexOf('{', at + signature.length);
+    if (open < 0) return null;
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}' && --depth === 0) return src.slice(open + 1, i);
+    }
+    return null;
+  };
+  const onCreate = functionBody(mainActivity, 'override fun onCreate(');
+  const onNewIntent = functionBody(mainActivity, 'override fun onNewIntent(');
+  assert(onCreate, 'MainActivity.onCreate found');
+  assert(onNewIntent, 'MainActivity.onNewIntent found');
+  const rewriteAt = onCreate.indexOf('MaglevShareIntent.rewrite(intent)');
+  assert(rewriteAt >= 0 && rewriteAt < onCreate.indexOf('setTheme('), 'the share rewrite runs before setTheme in onCreate');
+  assert(onNewIntent.includes('MaglevShareIntent.rewrite(intent)'), 'onNewIntent rewrites the share too');
+
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
   // #162: text extras go through text(key), which reads getCharSequenceExtra (styled selections keep their text).
   assert(/Intent\.ACTION_PROCESS_TEXT\s*->\s*return listOf\(text\(Intent\.EXTRA_PROCESS_TEXT\)\)/.test(kt) && /fun text\(key: String\) = try \{ i\.getCharSequenceExtra\(key\)/.test(kt), 'reads EXTRA_PROCESS_TEXT');
