@@ -404,7 +404,7 @@ const stackViews = (tree) => {
   const children = tree.props.children;
   return (Array.isArray(children) ? children : [children]).filter(Boolean);
 };
-const scopeOf = (view) => view.props.children.props.children;
+const scopeOf = (view) => view.props.children;
 const stateOf = (...entries) => stateAt(entries);
 
 // Same route, two entries: two instances with their own slots, in stack order.
@@ -412,11 +412,15 @@ let views = stackViews(renderStack(stateOf(['/download/[id]', { id: 'a' }], ['/d
 check(
   'two entries of one route are two retained screens',
   views.length === 2 &&
-    views[0].props.children.props.mode === 'hidden' &&
-    views[1].props.children.props.mode === 'visible' &&
+    views[0].props.style.display === 'none' &&
+    views[1].props.style.flex === 1 &&
     scopeOf(views[0]).props.slot.entry.params.id === 'a' &&
     scopeOf(views[1]).props.slot.entry.params.id === 'b',
   views.length,
+);
+check(
+  'a retained stack screen is hidden but not frozen',
+  views.every((view) => view.props.children.type !== 'Activity'),
 );
 const firstKey = views[0].key;
 const secondKey = views[1].key;

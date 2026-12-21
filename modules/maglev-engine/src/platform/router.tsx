@@ -7,9 +7,10 @@
  * renders inside the root stack, exactly in file order.
  *
  * Screens are kept, not thrown away on every move: the screens below the top one stay mounted
- * (hidden) and a visited tab stays mounted when another tab is open. React's Activity keeps a
- * hidden screen's state while stopping its effects, which is what the expo-router navigators
- * did, so a typed query, a scroll position or a running turn survives.
+ * (hidden) and a visited tab stays mounted when another tab is open, so a typed query, a scroll
+ * position or a running turn survives. They are not frozen: expo-router 58 has no freezeOnBlur
+ * by default, and the Assistant's turn must keep streaming while another screen is open. A tab
+ * that opts in with `activityEnabled` is the one place Activity stops a hidden screen.
  */
 import { Activity, Children, createContext, isValidElement, useContext, useEffect, useMemo, useRef } from 'react';
 import type { ComponentType, ReactNode } from 'react';
@@ -184,16 +185,14 @@ export function Stack({ children, screenOptions: _screenOptions }: { children?: 
         const active = screen.key === activeKey;
         const node = <ChainNode chain={screen.chain} index={screen.index} />;
         return (
-          // The View is what hides on every renderer: Activity's own hiding is applied when its
-          // children are placed, not on every update. Activity keeps the state and stops effects.
+          // Hidden, not frozen: the View hides it and the screen keeps running, as the
+          // expo-router navigator did without freezeOnBlur.
           <View key={screen.key} style={active ? styles.fill : styles.hidden}>
-            <Activity mode={active ? 'visible' : 'hidden'}>
-              {screen.layout ? (
-                <LayoutFocusScope focused={active}>{node}</LayoutFocusScope>
-              ) : (
-                <ScreenSlotScope slot={screen.slot}>{node}</ScreenSlotScope>
-              )}
-            </Activity>
+            {screen.layout ? (
+              <LayoutFocusScope focused={active}>{node}</LayoutFocusScope>
+            ) : (
+              <ScreenSlotScope slot={screen.slot}>{node}</ScreenSlotScope>
+            )}
           </View>
         );
       })}
