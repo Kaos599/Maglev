@@ -123,10 +123,10 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
  * until the JavaScript store is retired.
  */
 internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
-    val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
-    val envelope = parsed["settings"] is Map<*, *>
-    @Suppress("UNCHECKED_CAST")
-    val body = LinkedHashMap(((if (envelope) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
+    val payload = settingsPayload(raw)
+    val parsed = payload.parsed
+    val envelope = payload.envelope
+    val body = payload.body
 
     val appearanceMap = LinkedHashMap<String, Any?>()
     val saved = body["appearance"] as? Map<*, *>
@@ -148,13 +148,51 @@ internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
     appearanceMap["showFileIcons"] = appearance.showFileIcons
     appearanceMap["vibration"] = appearance.vibration
     body["appearance"] = appearanceMap
+    return settingsPayloadJson(SettingsPayload(envelope, parsed, body))
+}
 
+/**
+ * One stored payload, split the way a write needs it: whether it is wrapped in
+ * `{version, settings}`, the object as parsed, and its settings body (a legacy payload is the
+ * body itself).
+ */
+internal data class SettingsPayload(
+    val envelope: Boolean,
+    val parsed: Map<String, Any?>,
+    val body: LinkedHashMap<String, Any?>,
+)
+
+/** Parses a stored payload. Unreadable or empty JSON is an empty body, as [settingsBody] reads it. */
+internal fun settingsPayload(raw: String?): SettingsPayload {
+    val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
+    val envelope = parsed["settings"] is Map<*, *>
+    @Suppress("UNCHECKED_CAST")
+    val body = LinkedHashMap(((if (envelope) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
+    return SettingsPayload(envelope, parsed, body)
+}
+
+/** The payload back as JSON, keeping its original shape (envelope or legacy body). */
+internal fun settingsPayloadJson(payload: SettingsPayload): String {
     val out = LinkedHashMap<String, Any?>()
-    if (envelope) {
-        out.putAll(parsed)
-        out["settings"] = body
+    if (payload.envelope) {
+        out.putAll(payload.parsed)
+        out["settings"] = payload.body
     } else {
-        out.putAll(body)
+        out.putAll(payload.body)
     }
     return Json.toJson(out)
+}
+
+/**
+ * The stored payload with one section changed by [update]: the section's saved map (or an empty
+ * one) is handed over, changed, and written back into the same body. Every other section, every
+ * unknown field and the schema version stay as they were.
+ */
+internal fun settingsSectionJson(raw: String?, section: String, update: (LinkedHashMap<String, Any?>) -> Unit): String {
+    val payload = settingsPayload(raw)
+    val map = LinkedHashMap<String, Any?>()
+    (payload.body[section] as? Map<*, *>)?.forEach { (key, value) -> map[key.toString()] = value }
+    update(map)
+    payload.body[section] = map
+    return settingsPayloadJson(payload)
 }

@@ -39,13 +39,26 @@ internal class SettingsStore(private val kv: SettingsKv) {
     private val _appearance = MutableStateFlow(UiAppearance())
     val appearance: StateFlow<UiAppearance> = _appearance.asStateFlow()
 
+    private val _bandwidth = MutableStateFlow(UiBandwidth())
+    val bandwidth: StateFlow<UiBandwidth> = _bandwidth.asStateFlow()
+
+    private val _network = MutableStateFlow(UiNetwork())
+    val network: StateFlow<UiNetwork> = _network.asStateFlow()
+
+    private val _boost = MutableStateFlow(UiBoost())
+    val boost: StateFlow<UiBoost> = _boost.asStateFlow()
+
     /**
      * Re-reads the saved payload. Never throws: an unreadable payload keeps every default.
      * [systemLight] is the phone's current scheme, so a saved `system` mode resolves the way
      * ThemeContext resolves it (the caller has the context; this store has no window).
      */
     fun reload(systemLight: Boolean = false) {
-        _appearance.value = appearanceOf(settingsBody(kv.read()), systemLight)
+        val body = settingsBody(kv.read())
+        _appearance.value = appearanceOf(body, systemLight)
+        _bandwidth.value = bandwidthOf(body)
+        _network.value = networkOf(body)
+        _boost.value = boostOf(body)
     }
 
     /**
@@ -58,6 +71,48 @@ internal class SettingsStore(private val kv: SettingsKv) {
         if (next == current) return
         kv.write(settingsJson(kv.read(), next))
         _appearance.value = next
+    }
+
+    /** Changes the bandwidth settings the Speed screen shows and saves them in the one payload. */
+    fun updateBandwidth(transform: (UiBandwidth) -> UiBandwidth) {
+        val current = _bandwidth.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(bandwidthJson(kv.read(), next))
+        _bandwidth.value = next
+    }
+
+    /** Changes the network rules Boost reads; the rest of the network section is kept. */
+    fun updateNetwork(transform: (UiNetwork) -> UiNetwork) {
+        val current = _network.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(networkJson(kv.read(), next, _boost.value))
+        _network.value = next
+    }
+
+    /** Changes the Boost card's settings; the rest of the network section is kept. */
+    fun updateBoost(transform: (UiBoost) -> UiBoost) {
+        val current = _boost.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(networkJson(kv.read(), _network.value, next))
+        _boost.value = next
+    }
+
+    /**
+     * The same write as SettingsContext.tsx `setSpeedPreset`: a named preset saves no custom
+     * bytes (the engine reads SPEED_PRESET_MAP), Custom saves the typed value.
+     */
+    fun setSpeedPreset(direction: SpeedDirection, preset: String, customBps: Int = 0) {
+        updateBandwidth {
+            when (direction) {
+                SpeedDirection.DOWNLOAD ->
+                    it.copy(downloadPreset = preset, downloadLimitBytesPerSec = if (preset == "CUSTOM") customBps else 0)
+                SpeedDirection.UPLOAD ->
+                    it.copy(uploadPreset = preset, uploadLimitBytesPerSec = if (preset == "CUSTOM") customBps else 0)
+            }
+        }
     }
 
     companion object {
