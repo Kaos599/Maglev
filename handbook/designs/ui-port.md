@@ -79,6 +79,17 @@ The second real screen: `ui/screens/settings/appearance/` ports `app/settings/in
 
 **Unverified.** No Compose artifacts and no emulator here: the composables are source-checked (brackets balanced, imports and APIs read by hand), never compiled or rendered. US39's Gradle verify step (`./gradlew :app:assembleDebug`) was not run.
 
+## Settings · Licenses (US40)
+
+`ui/screens/settings/licenses/` ports `app/settings/licenses.tsx`: the intro card with the licence text link, then every dependency under "Built with". The rows come from `LicensesData.kt`, generated from `constants/licenses.generated.ts` by `scripts/gen-compose-licenses.js`; nothing is retyped, and the generator's `--check` fails when the Kotlin file is stale.
+
+- **Copy and structure.** `LicensesCopy.kt` carries the six strings of `aboutExtrasCopy.licences` and the licence URL (`${REPO_URL}/blob/main/LICENSE`). `LicensesLogic.kt` groups the generated rows into the page's two cards and decides what each row opens: a row with a URL is a button that says "Opens the project page"; a row without one is plain text with no hint. The React Native page has no search, so the port adds none, and the rows keep the generated order.
+- **Accessibility.** The read row and every linked row go through the kit's `ListRow` (one button each, its hint included, a 56 dp minimum height); the section header is a heading, and the intro is plain text.
+
+**Verification.** `scripts/test-compose-licenses.js` compares the generated Kotlin rows with the TS data field by field (name, version, licence, URL), runs the staleness check, and checks the copy, the card order, the accessibility contract and that no licence name is retyped by hand. `LicensesLogicTest` runs the grouping and link decisions (5 JUnit tests with the cached Kotlin compiler against `android.jar`).
+
+**Unverified.** No Compose artifacts and no emulator here: `LicensesScreen.kt` is source-checked, never compiled or rendered. US40's Gradle verify step (`./gradlew :app:assembleDebug`) was not run.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
