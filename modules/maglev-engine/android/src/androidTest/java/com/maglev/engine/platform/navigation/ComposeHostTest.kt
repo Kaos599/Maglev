@@ -64,7 +64,8 @@ class ComposeHostTest {
         assertEquals(View.VISIBLE, visibility())
         assertTrue(host.isShowingCompose)
 
-        navigate { navigator.push(Href.Path("/not-compose")) }
+        // A registered destination with no Compose screen: the React Native host under it shows.
+        navigate { navigator.push(Href.Path("/onboarding")) }
         assertEquals(View.GONE, visibility())
         assertTrue(!host.isShowingCompose)
 

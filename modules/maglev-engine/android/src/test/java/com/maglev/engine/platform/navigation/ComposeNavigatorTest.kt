@@ -1,11 +1,11 @@
 package com.maglev.engine.platform.navigation
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The Compose navigation layer against the rules of the React Native facade (navigationState.ts). */
+/** The Compose navigation layer against the rules of the React Native facade (navigationState.ts, navigation.tsx). */
 class ComposeNavigatorTest {
     private val rules = NavRules(
         mainOnly = setOf("transfers", "settings", "/settings/tips"),
@@ -19,13 +19,14 @@ class ComposeNavigatorTest {
         val nav = navigator()
         assertEquals("transfers", nav.state.top.destination)
         assertEquals("transfers", nav.state.tab)
+        assertEquals("/", nav.state.destinationId)
     }
 
     @Test
     fun `push and back are the model's`() {
         val nav = navigator()
         assertTrue(nav.push(Href.Path("settings")))
-        assertEquals(listOf("transfers", "settings"), nav.state.stack.map { it.destination })
+        assertEquals(listOf("transfers", "/settings"), nav.state.stack.map { it.destination })
         assertTrue(nav.back())
         assertEquals(listOf("transfers"), nav.state.stack.map { it.destination })
     }
@@ -59,8 +60,8 @@ class ComposeNavigatorTest {
         assertTrue(nav.back())
         assertEquals("/settings/tips", nav.state.top.destination)
         assertEquals(mapOf("topic" to "one"), nav.state.top.params)
-        assertEquals("/settings/tips", nav.state.pathname)
-        assertEquals(listOf("settings", "tips"), nav.state.segments)
+        assertEquals("/settings/tips", nav.state.pathname())
+        assertEquals(listOf("settings", "tips"), nav.state.segments())
     }
 
     @Test
@@ -82,12 +83,20 @@ class ComposeNavigatorTest {
     }
 
     @Test
-    fun `dismissTo drops everything above`() {
+    fun `dismissTo pops back to the target and keeps the stack above it`() {
         val nav = navigator()
         nav.push(Href.Path("settings"))
         nav.push(Href.Path("/settings/tips"))
         assertTrue(nav.dismissTo(Href.Path("settings")))
-        assertEquals(listOf("settings"), nav.state.stack.map { it.destination })
+        assertEquals(listOf("transfers", "/settings"), nav.state.stack.map { it.destination })
+    }
+
+    @Test
+    fun `dismissTo replaces only the top when the target is absent`() {
+        val nav = navigator()
+        nav.push(Href.Path("settings"))
+        assertTrue(nav.dismissTo(Href.Path("/search")))
+        assertEquals(listOf("transfers", "/search"), nav.state.stack.map { it.destination })
     }
 
     @Test
@@ -106,7 +115,7 @@ class ComposeNavigatorTest {
         nav.push(Href.Named("/settings/tips", mapOf("topic" to "downloads")))
         assertEquals("/settings/tips", nav.state.top.destination)
         assertEquals(mapOf("topic" to "downloads"), nav.state.top.params)
-        assertEquals("/settings/tips", nav.state.pathname)
+        assertEquals("/settings/tips", nav.state.pathname())
     }
 
     @Test
@@ -125,8 +134,8 @@ class ComposeNavigatorTest {
         nav.push(Href.Named("/torrent/[id]", mapOf("id" to "abc")))
         // The stack keeps the pattern; only the pathname a screen reads is concrete.
         assertEquals("/torrent/[id]", nav.state.top.destination)
-        assertEquals("/torrent/abc", nav.state.pathname)
-        assertEquals(listOf("torrent", "abc"), nav.state.segments)
+        assertEquals("/torrent/abc", nav.state.pathname())
+        assertEquals(listOf("torrent", "[id]"), nav.state.segments())
     }
 
     @Test
@@ -135,7 +144,7 @@ class ComposeNavigatorTest {
         nav.push(Href.Path("settings"))
         assertTrue(nav.switchTab("/search"))
         assertEquals("/search", nav.state.tab)
-        assertEquals(listOf("transfers", "settings"), nav.state.stack.map { it.destination })
+        assertEquals(listOf("transfers", "/settings"), nav.state.stack.map { it.destination })
     }
 
     @Test
@@ -143,7 +152,7 @@ class ComposeNavigatorTest {
         val nav = navigator()
         nav.push(Href.Path("settings"))
         assertTrue(nav.openTab("/search"))
-        assertEquals(listOf("/search"), nav.state.stack.map { it.destination })
+        assertEquals(listOf("transfers", "/search"), nav.state.stack.map { it.destination })
         assertEquals("/search", nav.state.tab)
     }
 
@@ -204,6 +213,14 @@ class ComposeNavigatorTest {
     }
 
     @Test
+    fun `a push to a non-tab leaves the tab alone`() {
+        val nav = navigator()
+        nav.openTab("/search")
+        nav.push(Href.Path("/settings/tips"))
+        assertEquals("/search", nav.state.tab)
+    }
+
+    @Test
     fun `back is never claimed when the anchor is blocked`() {
         val nav = navigator(NavMode.ONBOARDING)
         // The main root is main-only, so a Back press on the onboarding root must go to Android.
@@ -221,6 +238,41 @@ class ComposeNavigatorTest {
         nav.openTab("/search")
         assertEquals("/search", nav.state.top.destination)
         assertEquals("compose", nav.state.top.params["q"])
+    }
+
+    @Test
+    fun `navigate replaces the screen on top`() {
+        val nav = navigator()
+        nav.push(Href.Path("settings"))
+        val before = nav.state.top.key
+        assertTrue(nav.navigate(Href.Path("settings")))
+        assertEquals(listOf("transfers", "/settings"), nav.state.stack.map { it.destination })
+        assertNotEquals(before, nav.state.top.key)
+    }
+
+    @Test
+    fun `navigate to a tab switches instead of stacking its root`() {
+        val nav = navigator()
+        nav.push(Href.Path("settings"))
+        assertTrue(nav.navigate(Href.Path("/search")))
+        assertEquals(listOf("transfers", "/search"), nav.state.stack.map { it.destination })
+        assertEquals("/search", nav.state.tab)
+    }
+
+    @Test
+    fun `navigate to a screen already deeper unwinds to it`() {
+        val nav = navigator()
+        nav.push(Href.Path("settings"))
+        nav.push(Href.Path("/settings/tips"))
+        assertTrue(nav.navigate(Href.Path("settings")))
+        assertEquals(listOf("transfers", "/settings"), nav.state.stack.map { it.destination })
+    }
+
+    @Test
+    fun `navigate elsewhere pushes`() {
+        val nav = navigator()
+        assertTrue(nav.navigate(Href.Path("/settings/about")))
+        assertEquals(listOf("transfers", "/settings/about"), nav.state.stack.map { it.destination })
     }
 
     @Test
@@ -256,18 +308,26 @@ class ComposeNavigatorTest {
         nav.push(Href.Path("settings"))
         val result = nav.openDeepLink("/search?q=x")
         assertEquals(DeepLinkResult.Opened("/search", mapOf("q" to "x")), result)
-        assertEquals(listOf("/search"), nav.state.stack.map { it.destination })
+        assertEquals(listOf("transfers", "/search"), nav.state.stack.map { it.destination })
         assertEquals("/search", nav.state.tab)
         assertEquals("x", nav.state.top.params["q"])
     }
 
     @Test
-    fun `an initial link to a tab selects it`() {
+    fun `an initial link to a tab is the whole root screen`() {
         val nav = navigator()
         nav.openTab("/search")
         nav.openDeepLink("/settings", initial = true)
         assertEquals(listOf("/settings"), nav.state.stack.map { it.destination })
         assertEquals("/settings", nav.state.tab)
+    }
+
+    @Test
+    fun `an initial link to the root is one entry`() {
+        val nav = navigator()
+        nav.openDeepLink("/", initial = true)
+        assertEquals(listOf("transfers"), nav.state.stack.map { it.destination })
+        assertEquals("transfers", nav.state.tab)
     }
 
     @Test
@@ -303,7 +363,7 @@ class ComposeNavigatorTest {
         nav.back()
         stop()
         nav.push(Href.Path("settings"))
-        assertEquals(listOf("settings", "transfers"), seen)
+        assertEquals(listOf("/settings", "transfers"), seen)
     }
 
     @Test
