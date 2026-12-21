@@ -80,12 +80,15 @@ internal fun TextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    /** A caller's requester to focus the input itself (a sheet that focuses its field when it opens). */
+    focusRequester: FocusRequester? = null,
     testID: String? = null,
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
     var focused by remember { mutableStateOf(false) }
-    val focusRequester = remember { FocusRequester() }
+    val ownFocusRequester = remember { FocusRequester() }
+    val fieldFocus = focusRequester ?: ownFocusRequester
     val invalid = error != null
     val showClear = clearable && enabled && value.isNotEmpty()
     val fontSize = if (size == FieldSize.Lg) MaglevTypeSize.lg else MaglevTypeSize.base
@@ -124,7 +127,7 @@ internal fun TextField(
             onValueChange = onValueChange,
             modifier =
                 fieldModifier
-                    .focusRequester(focusRequester)
+                    .focusRequester(fieldFocus)
                     .onFocusChanged { focused = it.isFocused }
                     .semantics {
                         labelText?.let { contentDescription = it }
@@ -212,7 +215,7 @@ internal fun TextField(
                         size = 16.dp,
                         onPress = {
                             onValueChange("")
-                            focusRequester.requestFocus()
+                            fieldFocus.requestFocus()
                         },
                         testID = testID?.let { "$it-clear" },
                     )
