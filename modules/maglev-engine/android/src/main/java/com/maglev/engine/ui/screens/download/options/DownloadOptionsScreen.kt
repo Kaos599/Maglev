@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -58,9 +56,7 @@ import com.maglev.engine.ui.kit.EmptyBlockAction
 import com.maglev.engine.ui.kit.IconButton
 import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.ListRow
-import com.maglev.engine.ui.kit.MaglevHaptic
 import com.maglev.engine.ui.kit.PixelIcon
-import com.maglev.engine.ui.kit.PressableScale
 import com.maglev.engine.ui.kit.ProgressBar
 import com.maglev.engine.ui.kit.SegmentOption
 import com.maglev.engine.ui.kit.SegmentedControl
@@ -501,7 +497,7 @@ private fun ChoicesFooter(ui: DownloadOptionsUi, view: DownloadOptionsView, stor
             size = ButtonSize.Lg,
             fullWidth = true,
             loading = busy && !ui.queuedAdd,
-            disabled = view.blocked || (busy && ui.queuedAdd),
+            disabled = view.blocked || view.picked == null || (busy && ui.queuedAdd),
         )
         Button(
             DownloadQueueCopy.addToQueue,
@@ -510,7 +506,7 @@ private fun ChoicesFooter(ui: DownloadOptionsUi, view: DownloadOptionsView, stor
             size = ButtonSize.Lg,
             fullWidth = true,
             loading = busy && ui.queuedAdd,
-            disabled = (busy && !ui.queuedAdd) || view.nameProblem != null || view.needsLanguage || view.blocked,
+            disabled = (busy && !ui.queuedAdd) || view.picked == null || view.nameProblem != null || view.needsLanguage || view.blocked,
         )
     }
 }
