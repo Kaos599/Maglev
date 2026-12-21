@@ -46,7 +46,9 @@ const ltr = (s) => /[A-Za-z]/.test(String(s).replace(/https?:\/\/\S+/g, '').repl
 
 function checkBidi(code, key, value) {
   const isolated = (s) => /\u2066[^\u2069]*\u2069/u.test(s) || /<bdi>[\s\S]*?<\/bdi>/u.test(s);
-  for (const m of String(value).matchAll(/\(([^)]*)\)/g)) {
+  // Link targets are syntax, not visible text: (compare/) must stay exactly as it is.
+  const visible = String(value).replace(/\]\([^)]*\)/g, ']');
+  for (const m of visible.matchAll(/\(([^)]*)\)/g)) {
     if (ltr(m[1]) && !isolated(m[1])) warn(code, `RTL mixed parenthesis not isolated in ${key}: ${m[0].slice(0, 60)}`);
   }
   // A URL, version, APK name or acronym touching RTL text can drag its punctuation to the wrong side.
@@ -62,7 +64,7 @@ function checkBidi(code, key, value) {
 }
 
 // Common Persian words that contain a suffix shape but are not suffixed forms.
-const FA_OK = new Set(['میان', 'میانه', 'میز', 'میزان', 'میزبان', 'میکرو', 'میلیون', 'میلیارد', 'میلی', 'میوه', 'میهن', 'میراث', 'میدان', 'تنها', 'رها', 'بها', 'انتها', 'انتهای', 'گیاه', 'نگاه', 'آگاه', 'کوتاه']);
+const FA_OK = new Set(['میان', 'میانه', 'میز', 'میزان', 'میزبان', 'میزبانی', 'میکرو', 'میلیون', 'میلیارد', 'میلی', 'میوه', 'میهن', 'میراث', 'میدان', 'تنها', 'رها', 'بها', 'انتها', 'انتهای', 'گیاه', 'نگاه', 'آگاه', 'کوتاه']);
 function checkZwnj(code, key, value) {
   if (code !== 'fa') return;
   const s = String(value);

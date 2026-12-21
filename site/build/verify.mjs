@@ -103,6 +103,29 @@ function guideList() {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).guides : [];
 }
 
+/** The language menu and localized landing pages (i18n.json). */
+function i18nList() {
+  const file = path.join(HERE, 'i18n.json');
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).languages : [];
+}
+
+/** A localized page: right lang/dir, its own slashless canonical, and the full reciprocal hreflang set. */
+function checkLocale(l) {
+  const name = `${l.code}/index.html`;
+  const html = fs.readFileSync(path.join(SITE, name), 'utf8');
+  const lang = (html.match(/<html lang="([^"]+)"/) || [])[1];
+  if (lang !== l.hreflang) fail(`${name}: html lang ${lang} does not match hreflang ${l.hreflang}`);
+  const rtl = /<html[^>]*\bdir="rtl"/.test(html);
+  if ((l.dir === 'rtl') !== rtl) fail(`${name}: dir should ${l.dir === 'rtl' ? '' : 'not '}be rtl`);
+  const canon = (html.match(/<link rel="canonical" href="([^"]+)"/) || [])[1];
+  if (canon !== `https://harshdayal.dev/maglev/${l.code}`) fail(`${name}: canonical is ${canon}`);
+  const alts = new Map([...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g)].map((m) => [m[1], m[2]]));
+  if (alts.get('en') !== 'https://harshdayal.dev/maglev') fail(`${name}: no hreflang="en" for the English page`);
+  if (alts.get('x-default') !== 'https://harshdayal.dev/maglev') fail(`${name}: no x-default for the English page`);
+  for (const other of i18nList()) if (alts.get(other.hreflang) !== `https://harshdayal.dev/maglev/${other.code}`) fail(`${name}: no hreflang="${other.hreflang}"`);
+  if (alts.get(l.hreflang) !== canon) fail(`${name}: its own hreflang does not point at its canonical`);
+}
+
 /** Title at most 60 characters, description at most 155, a direct answer of 40 to 60 words, HowTo and FAQ JSON-LD, no absolute claims. */
 function checkGuide(g) {
   const name = `${g.slug}/index.html`;
@@ -170,7 +193,7 @@ function checkSponsor() {
 }
 
 function staticChecks() {
-  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
+  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
   if (!pages.includes('sponsor/index.html')) fail('sponsor/index.html missing (content.json needs a sponsor section)');
@@ -184,6 +207,7 @@ function staticChecks() {
     console.log(`static: ${name}: ${f.blocks} JSON-LD blocks, ${f.faq} FAQ items, ${n} links and sources`);
   }
   for (const g of guideList()) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }
+  for (const l of i18nList()) { if (pages.includes(`${l.code}/index.html`)) checkLocale(l); else fail(`${l.code}/index.html missing`); }
   checkLinks('404.html', fs.readFileSync(path.join(SITE, '404.html'), 'utf8'));
   // One h1 each, and every <img> has alt, width and height.
   for (const name of [...pages, '404.html']) {
@@ -206,6 +230,7 @@ function staticChecks() {
   checkBrand();
   for (const s of altSlugs()) if (pages.includes(`${s}/index.html`) && !sm.includes(`/maglev/${s}</loc>`)) fail(`sitemap.xml lacks /maglev/${s}`);
   for (const g of guideList()) if (!sm.includes(`/maglev/${g.slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${g.slug}`);
+  for (const l of i18nList()) if (!sm.includes(`/maglev/${l.code}</loc>`)) fail(`sitemap.xml lacks /maglev/${l.code}`);
   if (/<loc>[^<]*\/<\/loc>/.test(sm)) fail('sitemap.xml has a URL with a trailing slash');
 }
 
@@ -252,7 +277,7 @@ async function browserChecks(outDir) {
   const srv = await serve();
   const base = `http://localhost:${srv.address().port}${BASE_PATH}`;
 
-  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ['404', `${base}/no/such/page`]];
+  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ...i18nList().map((l) => [`lang-${l.code}`, `${base}/${l.code}`]), ['404', `${base}/no/such/page`]];
   for (const [name, url] of targets) {
     for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       const ctx = await browser.newContext({ viewport: vp });

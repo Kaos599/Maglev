@@ -88,7 +88,8 @@
   function versionOf(tag) { return String(tag || '').replace(/^v/i, ''); }
 
   // The visible label never changes; the version and size live in the title and aria-label, which start with the visible words so voice control can say them.
-  function buttonLabel() { return 'Download latest'; }
+  // Localized pages ship their own label, so keep it instead of replacing it with English.
+  function buttonLabel(a) { return (a && a.querySelector('[data-dl-label]') && a.querySelector('[data-dl-label]').textContent.trim()) || 'Download latest'; }
 
   function buttonTitle(release, asset) {
     var size = formatSize(asset && asset.size);
@@ -318,9 +319,9 @@
       a.href = asset.browser_download_url;
       if (a.getAttribute('data-dl') === 'main') {
         var label = a.querySelector('[data-dl-label]');
-        if (label) label.textContent = buttonLabel();
+        if (label) label.textContent = buttonLabel(a);
         a.title = buttonTitle(release, asset);
-        a.setAttribute('aria-label', 'Download latest, ' + a.title.replace(/^Download /, ''));
+        a.setAttribute('aria-label', buttonLabel(a) + ', ' + a.title.replace(/^Download /, ''));
       }
     });
   }
