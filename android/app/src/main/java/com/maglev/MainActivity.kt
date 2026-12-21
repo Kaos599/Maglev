@@ -17,8 +17,12 @@ class MainActivity : ReactActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     MaglevShareIntent.rewrite(intent)
-    // The activity theme is the splash theme, so the window keeps the launch background until React
-    // draws its first frame. Passing null lets Android restore the view tree on its own.
+    // The activity starts in Theme.Maglev.Splash (the manifest), which draws the splash mark as the
+    // window background. Switch to AppTheme before the window is built, or that drawable stays the
+    // window background for the activity's whole life. The launch splash is the system's starting
+    // window, drawn from the manifest theme before this runs, so it still shows.
+    setTheme(R.style.AppTheme)
+    // Passing null lets Android restore the view tree on its own.
     super.onCreate(null)
   }
 

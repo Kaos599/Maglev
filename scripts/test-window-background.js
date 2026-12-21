@@ -56,6 +56,9 @@ function check(name, cond, extra) {
   check('Android 12+ system splash icon is the mark', item(v31, 'Theme.Maglev.Splash', 'android:windowSplashScreenAnimatedIcon') === '@drawable/splashscreen_logo');
   check('Android 12+ keeps the drawable window background', item(v31, 'Theme.Maglev.Splash', 'android:windowBackground') === '@drawable/maglev_splash');
 
+  const activity = fs.readFileSync(path.join(root, 'android/app/src/main/java/com/maglev/MainActivity.kt'), 'utf8');
+  check('MainActivity leaves the splash theme for AppTheme before the window is built', /setTheme\(R\.style\.AppTheme\)[\s\S]{0,400}?super\.onCreate\(null\)/.test(activity));
+
   console.log(failed ? `\n${failed} check(s) failed` : '\nwindow background checks passed');
   process.exit(failed ? 1 : 0);
 })().catch((e) => {
