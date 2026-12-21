@@ -37,7 +37,7 @@ import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
-import { videoSitesCopy } from '../constants/selfUpdateCopy';
+import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser,
   isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
@@ -63,6 +63,22 @@ function splitName(name: string): { base: string; ext: string } {
 
 /** How long a guess on a page that isn't a known video site may take before it gives up and ends as a page link does. */
 const PAGE_READ_MS = 20_000;
+
+/** Stop waiting on this screen without interrupting a native install or its rollback. */
+async function readerWait<T>(work: () => Promise<T>, ms: number): Promise<T | null> {
+  if (ms <= 0) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<null>(resolve => {
+      timer = setTimeout(() => resolve(null), ms);
+    });
+    return await Promise.race([work(), deadline]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** The read failures that prove a video is on an unlisted page, so they show their own message instead of "no video here". */
 const PAGE_READ_KEEPS: ReadonlySet<string> = new Set(['SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING', 'SITE_BLOCKS_READER']);
@@ -408,13 +424,14 @@ export default function AddDownloadScreen() {
   const updateReaderAndRetry = useCallback(async () => {
     const mine = ++token.current;
     setPhase('reading');
-    const res = await maglevEngine.videoSitesUpdate();
+    const res = await readerWait(() => maglevEngine.videoSitesUpdate(), 240_000);
     if (mine !== token.current) return;
-    if (res.ok && res.status !== 'failed') {
+    if (res?.ok && res.status !== 'failed') {
       void submit(urlRef.current);
       return;
     }
-    setErrorView({ body: videoSitesCopy.add.updateFailed, primary: 'retry' });
+    const startHelp = res?.ok ? readerStartHelp(res.failure) : null;
+    setErrorView({ body: startHelp ?? videoSitesCopy.add.updateFailed, primary: 'retry' });
     setPhase('error');
   }, [submit]);
 

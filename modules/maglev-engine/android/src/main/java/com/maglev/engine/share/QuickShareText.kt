@@ -197,6 +197,7 @@ object QuickShareText {
         "SITE_UPCOMING" -> "This video hasn't started yet"
         "NETWORK" -> "You're offline"
         "VIDEO_SITES_OUTDATED" -> "Video support needs an update"
+        "SITE_READER_FAILED" -> "Video reader couldn't start"
         "SITE_JS_ENGINE_FAILED" -> "Can't read YouTube on this phone"
         "SITE_BLOCKS_READER" -> "This site is blocking Maglev"
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available"
@@ -241,7 +242,8 @@ object QuickShareText {
         "READ_TIMEOUT" -> "The site didn't answer in time. Try again."
         "NETWORK" -> "Connect to the internet, then try again."
         "VIDEO_SITES_OUTDATED" -> "Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now."
-        "SITE_JS_ENGINE_FAILED" -> "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it."
+        "SITE_READER_FAILED" -> "The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again."
+        "SITE_JS_ENGINE_FAILED" -> "The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is."
         "SITE_BLOCKS_READER" -> "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead."
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available in this build."
         "PLAYLIST_EMPTY" -> "It's empty, or every video in it is private or removed."
@@ -272,7 +274,7 @@ object VideoErrorSteps {
         "SITE_PROTECTED", "SITE_UPCOMING", "SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
         "STREAM_LIVE", "SITE_JS_ENGINE_FAILED", "SITE_BLOCKS_READER" -> ErrorStep.CLOSE to ErrorStep.BROWSER
         "VIDEO_SITES_OUTDATED" -> ErrorStep.UPDATE to ErrorStep.CLOSE
-        "NETWORK" -> ErrorStep.RETRY to ErrorStep.CLOSE
+        "NETWORK", "SITE_READER_FAILED" -> ErrorStep.RETRY to ErrorStep.CLOSE
         else -> ErrorStep.RETRY to ErrorStep.BROWSER
     }
 

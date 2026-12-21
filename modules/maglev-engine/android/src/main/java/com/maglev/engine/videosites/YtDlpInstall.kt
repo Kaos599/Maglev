@@ -11,7 +11,9 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import org.json.JSONObject
@@ -104,6 +106,8 @@ object YtDlpInstall {
         }
     }
 
+    private var recovered = false
+
     /**
      * Start-up repair, before the library's init. A `yt-dlp.prev` means Android closed Maglev after a swap and before
      * the new copy's test run finished: the untested copy goes and the previous one comes back. A half download goes.
@@ -116,9 +120,11 @@ object YtDlpInstall {
             if (prev.isFile) {
                 try {
                     Os.rename(prev.path, file(context).path)
+                    recovered = true
                     Log.i(TAG, "start-up: put the previous yt-dlp back (the new one never finished its test run)")
                 } catch (t: Throwable) {
                     Log.w(TAG, "start-up: couldn't put the previous yt-dlp back: ${t.javaClass.simpleName}")
+                    throw t
                 }
             }
             downloadFile(context).delete()
@@ -129,7 +135,7 @@ object YtDlpInstall {
     }
 
     /** [STOPPED]: the run ended for a reason that isn't the release's (cancelled from outside, process couldn't start); the old copy is back. */
-    enum class Outcome { INSTALLED, ROLLED_BACK, STOPPED, BUSY, FAILED }
+    enum class Outcome { INSTALLED, ROLLED_BACK, UNAVAILABLE, STOPPED, BUSY, FAILED }
 
     /**
      * What [install] did. [reason] is a short plain account of why a test run failed (exit code, the last stderr lines,
@@ -138,12 +144,45 @@ object YtDlpInstall {
      */
     class InstallResult(val outcome: Outcome, val reason: String? = null, val timedOut: Boolean = false)
 
-    private class TestRun(val ok: Boolean, val reason: String? = null, val timedOut: Boolean = false, val blameless: Boolean = false)
+    internal class TestRun(
+        val ok: Boolean, val reason: String? = null, val timedOut: Boolean = false,
+        val blameless: Boolean = false, val cancelled: Boolean = false,
+    )
+
+    /** The same interpreter and plugin setup as an ordinary read, including after an app move. */
+    internal fun probeInstalled(context: Context): TestRun = reading {
+        testRun(context, VideoSites.installedVersion(context))
+    }
+
+    /** Called only from serialized initialization, once Python is ready and before reads enter. */
+    internal fun verifyRecovery(context: Context): TestRun? {
+        if (!recovered) return null
+        val probe = probeInstalled(context)
+        recovered = false
+        return probe
+    }
+
+    /** Cancellation must not spawn another process. Only blame a release if the previous copy runs. */
+    internal fun afterRestore(test: TestRun, probe: () -> TestRun): InstallResult {
+        if (test.cancelled) return InstallResult(Outcome.STOPPED, test.reason)
+        val old = probe()
+        return when {
+            old.cancelled -> InstallResult(Outcome.STOPPED, old.reason)
+            !old.ok -> InstallResult(Outcome.UNAVAILABLE, old.reason, old.timedOut)
+            test.blameless -> InstallResult(Outcome.STOPPED, test.reason)
+            else -> InstallResult(Outcome.ROLLED_BACK, test.reason, test.timedOut)
+        }
+    }
+
+    /** A matching prefix alone can be a different release. */
+    internal fun versionMatches(first: String, expected: String?): Boolean =
+        if (expected != null) first.isNotBlank() && first == expected
+        else Regex("""[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(?:[.][0-9]+)*""").matches(first)
 
     /**
      * Puts the checked download ([downloadFile]) in place of the copy in use and runs it once. While this runs no read
      * can start, and it starts only when no read runs. The run passes: `yt-dlp.prev` is deleted. It fails: `yt-dlp.prev`
-     * is renamed back, so the copy that worked is the one at the path again. [expectedVersion] is the version read from
+     * is renamed back, then the restored copy is tested before releasing the lock. [expectedVersion] is the version read from
      * inside the download; the run must print it.
      */
     fun install(context: Context, expectedVersion: String?): InstallResult {
@@ -154,7 +193,7 @@ object YtDlpInstall {
             val next = downloadFile(context)
             val prev = prevFile(context)
             val prevTmp = File(dir(context), YoutubeDL.ytdlpBin + PREV + ".tmp")
-            if (!next.isFile) return InstallResult(Outcome.FAILED)
+            if (!next.isFile || prev.isFile) return InstallResult(Outcome.FAILED)
             // Keep the copy in use. Written under a temp name and renamed, so a yt-dlp.prev that exists is whole.
             try {
                 if (current.isFile) {
@@ -166,8 +205,8 @@ object YtDlpInstall {
                 Log.w(TAG, "couldn't swap in the new yt-dlp: ${t.javaClass.simpleName}")
                 prevTmp.delete()
                 next.delete()
-                if (prev.isFile && !current.isFile) runCatching { Os.rename(prev.path, current.path) }
-                prev.delete()
+                // An unsuccessful rename leaves the original in place. Never discard the only backup.
+                if (current.isFile) prev.delete()
                 return InstallResult(Outcome.FAILED)
             }
             val test = testRun(context, expectedVersion)
@@ -178,9 +217,12 @@ object YtDlpInstall {
                 return InstallResult(Outcome.INSTALLED)
             }
             return try {
-                if (prev.isFile) Os.rename(prev.path, current.path) else current.delete()
-                Log.w(TAG, "the new yt-dlp failed its test run; the previous one is back")
-                if (test.blameless) InstallResult(Outcome.STOPPED, test.reason) else InstallResult(Outcome.ROLLED_BACK, test.reason, test.timedOut)
+                if (!prev.isFile) {
+                    current.delete()
+                    return InstallResult(Outcome.UNAVAILABLE, test.reason, test.timedOut)
+                }
+                Os.rename(prev.path, current.path)
+                afterRestore(test) { testRun(context, VideoSites.installedVersion(context)) }
             } catch (t: Throwable) {
                 Log.w(TAG, "couldn't put the previous yt-dlp back: ${t.javaClass.simpleName}")
                 InstallResult(Outcome.FAILED)
@@ -192,7 +234,7 @@ object YtDlpInstall {
 
     /**
      * `yt-dlp --version` through the library, the same way a read runs it (same Python, same options). A run that takes
-     * longer than [TEST_RUN_MS] is stopped with the library's `destroyProcessById`, which makes `execute` throw.
+     * longer than [TEST_RUN_MS] gets repeated stop requests through the library until `execute` returns.
      * The library throws a [YoutubeDLException] holding stderr when the exit code isn't 0, so that message is the reason.
      * A failure is logged with its reason (redacted), because "didn't run" alone can't be fixed from a bug report.
      */
@@ -200,10 +242,11 @@ object YtDlpInstall {
         val id = "maglev-ytdlp-test-${System.nanoTime()}"
         val timedOut = AtomicBoolean(false)
         val started = System.nanoTime()
-        val stop = killer.schedule(Runnable {
+        val stop = killer.scheduleWithFixedDelay(Runnable {
             timedOut.set(true)
-            YoutubeDL.destroyProcessById(id)
-        }, TEST_RUN_MS, TimeUnit.MILLISECONDS)
+            // A slow launch can register its process after the first attempt to stop it.
+            runCatching { YoutubeDL.destroyProcessById(id) }
+        }, TEST_RUN_MS, 250L, TimeUnit.MILLISECONDS)
         fun took() = "${(System.nanoTime() - started) / 1_000_000_000L} s"
         val result = try {
             val request = YoutubeDLRequest(emptyList<String>()).addOption("--version")
@@ -215,7 +258,7 @@ object YtDlpInstall {
             val first = out.out.trim().lineSequence().firstOrNull()?.trim().orEmpty()
             when {
                 first.isEmpty() -> TestRun(false, reasonOf("printed nothing after ${took()}", out.err))
-                expectedVersion != null && !first.startsWith(expectedVersion) ->
+                !versionMatches(first, expectedVersion) ->
                     TestRun(false, reasonOf("printed \"${first.take(40)}\", expected $expectedVersion, after ${took()}", out.err))
                 else -> TestRun(true)
             }
@@ -224,15 +267,30 @@ object YtDlpInstall {
                 timedOut.get() -> TestRun(false, "didn't finish in ${TEST_RUN_MS / 1000} s", timedOut = true)
                 // Not the release's fault, so it must not mark it bad: a cancel that wasn't ours (the library closing,
                 // a shutdown), or the process failing to start or running out of memory.
-                t is YoutubeDL.CanceledException -> TestRun(false, "the run was stopped after ${took()}", blameless = true)
-                t is YoutubeDLException -> TestRun(false, reasonOf("failed after ${took()}", t.message))
-                else -> TestRun(false, reasonOf("${t.javaClass.simpleName} after ${took()}", t.message), blameless = true)
+                t is YoutubeDL.CanceledException || t is InterruptedException -> TestRun(false, "the run was stopped after ${took()}", cancelled = true)
+                else -> probeFailure(t, took())
             }
         } finally {
             stop.cancel(false)
         }
-        if (!result.ok) Log.w(TAG, "yt-dlp test run failed: ${result.reason}")
-        return result
+        val verdict = if (timedOut.get()) TestRun(false, "did not finish in ${TEST_RUN_MS / 1000} s", timedOut = true) else result
+        if (!verdict.ok) {
+            // A diagnostic must never get in the way of restoring the previous file.
+            val location = runCatching {
+                val app = context.applicationInfo
+                val external = app.flags and android.content.pm.ApplicationInfo.FLAG_EXTERNAL_STORAGE != 0
+                val executable = app.nativeLibraryDir?.let { File(it, "libpython.so").canExecute() }
+                "externalInstall=$external pythonExecutable=$executable"
+            }.getOrDefault("location unknown")
+            Log.w(TAG, "yt-dlp test run failed: $location ${verdict.reason}")
+        }
+        return verdict
+    }
+
+    /** Classify probe errors after the timeout and cancellation checks. */
+    internal fun probeFailure(t: Throwable, elapsed: String): TestRun = when {
+        t is YoutubeDLException -> TestRun(false, reasonOf("failed after $elapsed", t.message), blameless = readerLaunchFailed(t))
+        else -> TestRun(false, reasonOf("${t.javaClass.simpleName} after $elapsed", t.message), blameless = true)
     }
 
     /** "[head]: last lines of [detail]", redacted like the rest of the debug log and capped so it fits a status line. */
@@ -324,5 +382,29 @@ object YtDlpInstall {
     fun runsCheckedDownload(context: Context): Boolean {
         val installed = readStatus(context).optString("installedSha", "")
         return installed.isNotEmpty() && installed == runningSha256(context)
+    }
+}
+
+/** Concurrent manual callers share one worker. A caller deadline must never interrupt the file swap. */
+internal class CheckWait<T> {
+    private var pending: FutureTask<T>? = null
+
+    fun await(timeoutMs: Long, work: () -> T): T? {
+        val task = synchronized(this) {
+            pending?.takeUnless { it.isDone } ?: FutureTask<T> { work() }.also {
+                Thread(it, "maglev-reader-check").apply { isDaemon = true }.start()
+                pending = it
+            }
+        }
+        return try {
+            task.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            null
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        } catch (_: java.util.concurrent.ExecutionException) {
+            null
+        }
     }
 }

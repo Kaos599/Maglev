@@ -295,7 +295,7 @@ export type VideoSiteErrorCode =
   | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS' | 'SITE_SNAPCHAT_DOWN' | 'SITE_SNAPCHAT_STORY'
   | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
   | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE' | 'NETWORK'
-  | 'SITE_JS_ENGINE_FAILED' | 'SITE_BLOCKS_READER';
+  | 'SITE_READER_FAILED' | 'SITE_JS_ENGINE_FAILED' | 'SITE_BLOCKS_READER';
 
 /** The codes that mean "your account": the error block, the card and the notification take their rules from this list. */
 export const SIGN_IN_ERROR_CODES: readonly VideoSiteErrorCode[] = [
@@ -352,8 +352,9 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SIGN_IN_FILE_UNREADABLE: "Maglev can't open the cookies file you imported any more.",
   SIGN_IN_UNAVAILABLE: "Maglev couldn't use your account just now. Try again.",
   NETWORK: 'Connect to the internet, then try again.',
+  SITE_READER_FAILED: "The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again.",
   /** YouTube needs the JavaScript engine the app ships, and it doesn't run on this phone: a newer reader can't help. */
-  SITE_JS_ENGINE_FAILED: "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it.",
+  SITE_JS_ENGINE_FAILED: "The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is.",
   /** The site sent a check page that keeps programs out. Reading again gets the same page, so there is no Try again. */
   SITE_BLOCKS_READER: "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead.",
 };
@@ -407,6 +408,7 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
     case 'VIDEO_SITES_OUTDATED':
       return { primary: 'update', secondary: 'close' };
     case 'NETWORK':
+    case 'SITE_READER_FAILED':
       return { primary: 'retry', secondary: 'close' };
     default:
       return { primary: 'retry', secondary: 'browser' };
