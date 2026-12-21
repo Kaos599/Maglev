@@ -214,25 +214,32 @@ function decodeSegment(value: string): string {
   }
 }
 
-/** The path's [name] values, ignoring a slot the destination left as its own placeholder. */
+/** The path's [name] values as written, ignoring a slot the destination left as its own placeholder. */
 function capturedParams(path: string): Record<string, string> {
   const match = matchRoute(path);
   if (!match) return {};
   const captured: Record<string, string> = {};
   for (const [name, value] of Object.entries(match.params)) {
-    if (value !== `[${name}]` && value !== `[...${name}]`) captured[name] = decodeSegment(value);
+    if (value !== `[${name}]` && value !== `[...${name}]`) captured[name] = value;
   }
   return captured;
 }
 
 /**
  * One screen's params: dynamic route values and query values together, as expo-router's
- * useLocalSearchParams returns them for that route. Stored params and path values are merged,
- * the path winning: a stored param for a [name] slot is the raw path segment, so it must not
- * shadow the decoded one, while a query value the path does not name is kept as stored.
+ * useLocalSearchParams returns them for that route. The entry's stored params win, as
+ * expo-router's route.params do: resolveHref already let the path win over a same-named query
+ * when the entry was made, and setParams writes here. A path value only fills a name the entry
+ * does not store, and a stored value that is still the raw path segment becomes the decoded
+ * one, because expo-router decodes a path segment before storing it. A query or setParams
+ * value is already decoded and is kept exactly as stored.
  */
 export function entryParams(entry: NavEntry): Record<string, string> {
-  return { ...entry.params, ...capturedParams(entryPathname(entry)) };
+  const params: Record<string, string> = { ...entry.params };
+  for (const [name, value] of Object.entries(capturedParams(entryPathname(entry)))) {
+    if (!(name in params) || params[name] === value) params[name] = decodeSegment(value);
+  }
+  return params;
 }
 
 /** The top screen's params. This is what useLocalSearchParams returns outside a screen. */

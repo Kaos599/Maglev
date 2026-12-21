@@ -149,12 +149,29 @@ internal data class NavigationState(
         return captured
     }
 
+    /** One path segment, decoded like decodeURIComponent: '+' stays literal, a bad escape stays as written. */
+    private fun decodeSegment(value: String): String = try {
+        java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
+    } catch (_: IllegalArgumentException) {
+        value
+    }
+
     /**
      * One screen's params: dynamic route values and query values together, as
-     * useLocalSearchParams returns them for that route. Stored params win: the pathname
-     * already resolved the [name] slots with them, and they are the explicit ones.
+     * useLocalSearchParams returns them for that route. The entry's stored params win, as
+     * expo-router's route.params do: RouteMatcher already let the path win over a same-named
+     * query when the entry was made, and setParams writes here. A path value only fills a name
+     * the entry does not store, and a stored value that is still the raw path segment becomes
+     * the decoded one, because expo-router decodes a path segment before storing it. A query
+     * or setParams value is already decoded and is kept exactly as stored.
      */
-    fun localParams(entry: NavEntry = top): Map<String, String> = capturedParams(pathname(entry)) + entry.params
+    fun localParams(entry: NavEntry = top): Map<String, String> {
+        val params = entry.params.toMutableMap()
+        for ((name, value) in capturedParams(pathname(entry))) {
+            if (params[name] == null || params[name] == value) params[name] = decodeSegment(value)
+        }
+        return params
+    }
 
     /**
      * Sets params on the top screen without moving the stack or changing the screen's
