@@ -3,21 +3,40 @@ package com.maglev.engine.platform.navigation
 /** Which guard the app is in: a working app, the first run, or no engine. */
 internal enum class NavMode { MAIN, ONBOARDING, UNAVAILABLE }
 
-/** One screen on the back stack. */
-internal data class NavEntry(val destination: String, val params: Map<String, String> = emptyMap())
+/**
+ * One screen on the back stack.
+ *
+ * [destination] is the registry's route id: a pattern such as `/torrent/[id]`, never the
+ * concrete path, because the screen registry is keyed by the pattern. [params] is everything
+ * the screen can read (captured path values, query values and later setParams), while
+ * [pathParams] is only what the path itself captured: those, and only those, fill the
+ * `[name]` slots of [NavigationState.pathname], so a query value or a setParams call never
+ * rewrites the path.
+ */
+internal data class NavEntry(
+    val destination: String,
+    val params: Map<String, String> = emptyMap(),
+    val pathParams: Map<String, String> = params,
+)
 
 /**
  * Which screens a mode may show. The sets come from the host's route policy; this is the
  * filter the model calls Allowed, so a blocked screen is never pushed.
+ *
+ * A set may be written with either name of a route (the model's `transfers` or the registry's
+ * `/`), because the policy is generated from the registry while the stack stores model ids.
  */
 internal data class NavRules(
     val mainOnly: Set<String>,
     val onboardingOnly: Set<String>,
 ) {
     fun allows(mode: NavMode, destination: String): Boolean = when (mode) {
-        NavMode.MAIN -> destination !in onboardingOnly
-        NavMode.ONBOARDING, NavMode.UNAVAILABLE -> destination !in mainOnly
+        NavMode.MAIN -> !onboardingOnly.names(destination)
+        NavMode.ONBOARDING, NavMode.UNAVAILABLE -> !mainOnly.names(destination)
     }
+
+    private fun Set<String>.names(destination: String): Boolean =
+        any { canonicalId(it) == canonicalId(destination) }
 }
 
 /**
@@ -28,20 +47,21 @@ internal data class NavRules(
 internal data class NavigationState(
     val mode: NavMode = NavMode.MAIN,
     val stack: List<NavEntry> = listOf(NavEntry(MAIN_ROOT)),
-    val tab: String = "transfers",
+    val tab: String = MAIN_ROOT,
 ) {
     val top: NavEntry get() = stack.last()
 
-    /** The destination id of the screen on top. */
-    val destinationId: String get() = top.destination
+    /** The registry id of the screen on top: the main root reads as the registry's "/". */
+    val destinationId: String get() = canonicalId(top.destination)
 
-    /** The href of the top screen, with [name] slots filled. This is what usePathname returned. */
+    /** The href of the top screen, with [name] slots filled from the path's own values. This is what usePathname returned. */
     val pathname: String
         get() {
             val entry = top
-            // expo-router's pathname is always rooted, whatever form the destination was stored in.
-            var path = if (entry.destination.startsWith("/")) entry.destination else "/${entry.destination}"
-            for ((key, value) in entry.params) path = path.replace("[$key]", value)
+            var path = canonicalId(entry.destination)
+            for ((key, value) in entry.pathParams) {
+                path = path.replace("[$key]", value).replace("[...$key]", value)
+            }
             return path
         }
 
@@ -55,12 +75,23 @@ internal data class NavigationState(
     /** The top screen's params: dynamic route values and query values together, as useLocalSearchParams returns them. */
     val localParams: Map<String, String> get() = LinkedHashMap(top.params)
 
-    fun push(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? =
-        if (!rules.allows(mode, destination)) null else copy(stack = stack + NavEntry(destination, params))
-
-    fun replace(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? =
+    fun push(
+        rules: NavRules,
+        destination: String,
+        params: Map<String, String> = emptyMap(),
+        pathParams: Map<String, String> = params,
+    ): NavigationState? =
         if (!rules.allows(mode, destination)) null
-        else copy(stack = stack.dropLast(1) + NavEntry(destination, params))
+        else copy(stack = stack + NavEntry(destination, params, pathParams))
+
+    fun replace(
+        rules: NavRules,
+        destination: String,
+        params: Map<String, String> = emptyMap(),
+        pathParams: Map<String, String> = params,
+    ): NavigationState? =
+        if (!rules.allows(mode, destination)) null
+        else copy(stack = stack.dropLast(1) + NavEntry(destination, params, pathParams))
 
     /** The back button: null at the root, where the host hands the press to Android. */
     fun back(): NavigationState? = if (stack.size <= 1) null else copy(stack = stack.dropLast(1))
@@ -70,7 +101,8 @@ internal data class NavigationState(
 
     /**
      * Sets params on the top screen without moving the stack. A null value clears the key, as
-     * expo-router's setParams({ key: undefined }) did.
+     * expo-router's setParams({ key: undefined }) did. [pathParams] is not touched: a later
+     * setParams cannot rewrite the path the screen was opened with.
      */
     fun setParams(params: Map<String, String?>): NavigationState {
         val entry = top
@@ -81,8 +113,14 @@ internal data class NavigationState(
         return copy(stack = stack.dropLast(1) + entry.copy(params = merged))
     }
 
-    fun dismissTo(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? =
-        if (!rules.allows(mode, destination)) null else copy(stack = listOf(NavEntry(destination, params)))
+    fun dismissTo(
+        rules: NavRules,
+        destination: String,
+        params: Map<String, String> = emptyMap(),
+        pathParams: Map<String, String> = params,
+    ): NavigationState? =
+        if (!rules.allows(mode, destination)) null
+        else copy(stack = listOf(NavEntry(destination, params, pathParams)))
 
     fun switchTab(tab: String): NavigationState = copy(tab = tab)
 
