@@ -31,13 +31,17 @@ private class PersistedSettingsKv(context: Context) : SettingsKv {
  * copy of the schema: [appearanceOf] is the same fallback rule as ThemeContext) and writes a change
  * back into that same payload.
  *
- * The Kotlin host owns [appearance]; a screen only collects it and calls [updateAppearance] with
- * what a person picked. [reload] is what sees a change made by the React Native screens still
- * running: the module reloads on every return to the foreground.
+ * The Kotlin host owns [appearance] and the onboarding slice ([onboarding]); a screen only
+ * collects them and calls [updateAppearance] or [updateOnboarding] with what a person picked.
+ * [reload] is what sees a change made by the React Native screens still running: the module
+ * reloads on every return to the foreground.
  */
 internal class SettingsStore(private val kv: SettingsKv) {
     private val _appearance = MutableStateFlow(UiAppearance())
     val appearance: StateFlow<UiAppearance> = _appearance.asStateFlow()
+
+    private val _onboarding = MutableStateFlow(OnboardingSettings())
+    val onboarding: StateFlow<OnboardingSettings> = _onboarding.asStateFlow()
 
     /**
      * Re-reads the saved payload. Never throws: an unreadable payload keeps every default.
@@ -45,7 +49,9 @@ internal class SettingsStore(private val kv: SettingsKv) {
      * ThemeContext resolves it (the caller has the context; this store has no window).
      */
     fun reload(systemLight: Boolean = false) {
-        _appearance.value = appearanceOf(settingsBody(kv.read()), systemLight)
+        val body = settingsBody(kv.read())
+        _appearance.value = appearanceOf(body, systemLight)
+        _onboarding.value = onboardingOf(body)
     }
 
     /**
@@ -58,6 +64,25 @@ internal class SettingsStore(private val kv: SettingsKv) {
         if (next == current) return
         kv.write(settingsJson(kv.read(), next))
         _appearance.value = next
+    }
+
+    /**
+     * Changes an onboarding field and saves it. Like [updateAppearance] it keeps every other
+     * setting and the schema version, and writes only the fields that actually changed.
+     */
+    fun updateOnboarding(transform: (OnboardingSettings) -> OnboardingSettings) {
+        val current = _onboarding.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(
+            onboardingJson(
+                kv.read(),
+                onboarded = next.onboarded.takeIf { it != current.onboarded },
+                wifiOnly = next.wifiOnly.takeIf { it != current.wifiOnly },
+                folder = next.folder.takeIf { it != current.folder },
+            ),
+        )
+        _onboarding.value = next
     }
 
     companion object {
