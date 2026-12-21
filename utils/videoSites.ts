@@ -1,5 +1,6 @@
 // Video sites. Pure helpers: which links are video pages, and the quality list built from the format list the
 // native side reads from the page. Plain node can import this file.
+import { sha256Hex } from './search/sha256.ts';
 import { sizeLabel } from '../constants/format.ts';
 import { videoSitesCopy } from '../constants/copy.ts';
 import type { AudioCodec, AudioSource } from './audioLadder.ts';
@@ -271,6 +272,7 @@ export interface VideoSiteInfo {
 
 /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
 export interface VideoSitePostVideo {
+  mediaId?: string;
   position: number;
   thumbnail: string | null;
   durationSec: number | null;
@@ -281,6 +283,7 @@ export interface VideoSitePostVideo {
  * place in the post (`position`, 1-based, counting the videos too). `preview` is a small size for a list row.
  */
 export interface VideoSitePhoto {
+  mediaId?: string;
   url: string;
   width: number | null;
   height: number | null;
@@ -1341,7 +1344,7 @@ export function videoItemsOf(r: Record<string, unknown>): VideoSitePostVideo[] {
     seen.add(position);
     const thumb = typeof v.thumbnail === 'string' && /^https:\/\//i.test(v.thumbnail.trim()) ? v.thumbnail.trim() : null;
     const d = typeof v.duration === 'number' && v.duration > 0 ? v.duration : null;
-    out.push({ position, thumbnail: thumb, durationSec: d });
+    out.push({ position, thumbnail: thumb, durationSec: d, mediaId: v.unavailable !== true && typeof v.media_id === 'string' ? v.media_id.trim() : undefined });
   }
   return out.sort((a, b) => a.position - b.position);
 }
@@ -1354,6 +1357,13 @@ export function photoExtOf(url: string): string {
   if (!m) return 'jpg';
   const ext = m[1].toLowerCase();
   return ext === 'jpeg' ? 'jpg' : ext;
+}
+
+/** Match VideoSiteInfo.Photo.identity. Unknown hosts may identify the image in the query. */
+export function photoIdentity(photo: VideoSitePhoto): string {
+  if (photo.mediaId) return sha256Hex('media:' + photo.mediaId);
+  const path = photo.url.split(/[?#]/, 1)[0];
+  return sha256Hex(/^https:\/\/(?:[\w-]+\.)*cdninstagram\.com\/.+\.(?:jpe?g|webp|png|avif)$/i.test(path) ? path : photo.url);
 }
 
 /**
@@ -1386,13 +1396,19 @@ export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
       const top = best.w * best.h;
       if (area > top || (area === top && area > 0 && photoExtOf(c.url) === 'jpg' && photoExtOf(best.url) !== 'jpg')) best = c;
     }
-    const wide = list.filter((c) => c.w >= 150).sort((a, b) => a.w - b.w)[0];
-    out.push({ url: best.url, width: best.w || null, height: best.h || null, ext: photoExtOf(best.url), position, preview: wide?.url ?? best.url });
+    const smaller = list.filter((c) => c.w > 0 && c.w < best.w && c.url !== best.url).sort((a, b) => a.w - b.w);
+    const wide = smaller.find((c) => c.w >= 150) ?? smaller[smaller.length - 1];
+    // PhotoReader.x supplies only the original. Never rewrite a signed URL on a different host.
+    const preview = wide?.url ?? best.url.replace(/^(https:\/\/pbs\.twimg\.com\/media\/[\w-]+\?format=[a-zA-Z0-9]+&name=)orig$/, '$1small');
+    out.push({ mediaId: typeof img.media_id === 'string' ? img.media_id.trim() : undefined, url: best.url, width: best.w || null, height: best.h || null, ext: photoExtOf(best.url), position, preview });
   }
   return out.sort((a, b) => a.position - b.position);
 }
 
-const IMG_INDEX = /([?&])img_index=([^&#]*)&?/;
+/** Decode only the key. Leave unrelated query fields byte-for-byte intact. */
+function isImageIndex(field: string): boolean {
+  try { return decodeURIComponent(field.split('=')[0]) === 'img_index'; } catch { return false; }
+}
 /** X's own link to one item of a post: `/status/<id>/photo/N` (or `/video/N`). As `VideoHosts.X_ITEM`. */
 const X_ITEM = /(\/status(?:es)?\/\d+)\/(?:photo|video)\/(\d+)\/?(?=$|[?#])/;
 
@@ -1408,10 +1424,14 @@ function isXLink(url: string): boolean {
  */
 export function photoPosition(url: string | null | undefined): number | null {
   const u = url ?? '';
-  const m = (isXLink(u) ? X_ITEM.exec(u.split('#')[0].split('?')[0]) : null) ?? IMG_INDEX.exec(u.split('#')[0]);
-  if (!m) return null;
-  const n = Number(m[2]);
-  return Number.isInteger(n) && n >= 1 && n <= 99 ? n : null;
+  const body = u.split('#')[0];
+  const q = body.indexOf('?');
+  const path = isXLink(u) ? X_ITEM.exec(body.split('?')[0])?.[2] : undefined;
+  const field = q < 0 ? undefined : body.slice(q + 1).split('&').find(isImageIndex);
+  const value = path ?? field?.slice(field.indexOf('=') + 1);
+  if (!value || !/^\d+$/.test(value)) return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 500 ? n : null;
 }
 
 /** The post link without its `img_index`. As `VideoHosts.postLink`. */
@@ -1419,7 +1439,9 @@ export function postLink(url: string): string {
   const hash = url.indexOf('#');
   const body = hash >= 0 ? url.slice(0, hash) : url;
   const tail = hash >= 0 ? url.slice(hash) : '';
-  const cut0 = body.replace(IMG_INDEX, (whole, sep: string) => (whole.endsWith('&') ? sep : ''));
+  const q = body.indexOf('?');
+  const query = q < 0 ? '' : body.slice(q + 1).split('&').filter((part) => !isImageIndex(part)).join('&');
+  const cut0 = q < 0 ? body : body.slice(0, q) + (query ? '?' + query : '');
   const cut = isXLink(url) ? cut0.replace(X_ITEM, (_w, status: string) => status) : cut0;
   return cut.replace(/[?&]$/, '') + tail;
 }

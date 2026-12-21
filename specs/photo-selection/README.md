@@ -1,0 +1,138 @@
+# Pick pictures from a post
+
+The share card and Download options start with every identifiable item selected. A video without a media ID keeps its preview and a disabled checkbox explaining why it cannot be saved. Opening a preview leaves the ticks alone. Download queues the selected items in post order. Each entry must still resolve to its original media before the queue adds it.
+
+Run `node scripts/check-models.js specs/photo-selection --jobs 1`.
+
+## States
+
+```mermaid
+stateDiagram-v2
+  [*] --> Picking
+  Picking --> Picking: Toggle, select all, clear all or change mode
+  Picking --> Preview: Open picture
+  Preview --> Picking: Close
+  Picking --> Queued: Download selected items
+  Picking --> Checking: Download needs fresh links
+  Checking --> Picking: Selection changed
+  Checking --> Queued: Unchanged post and picks
+  Queued --> Added: Identity matches
+  Queued --> Failed: Missing or different item
+```
+
+## Rules
+
+| Config | Expected result |
+|---|---|
+| PhotoSelection | PreviewPreservesSelection and ExactQueue hold in 348 states. Two photos surround a video with or without an ID. Photo mode hides the video and preserves its tick. |
+| TapToggles | PreviewPreservesSelection breaks in one step if opening a picture also toggles it. |
+| QueuesAll | ExactQueue breaks in two steps if Download forgets an unticked item. |
+| UnknownVideo | ExactQueue breaks in one step when Save includes a video without an ID. |
+| QueuesTwice | ExactQueue breaks in one step if the queue repeats its first entry. |
+| Refresh | Reconfirm, OriginalPicks and Settles hold in 29 states. The model checks two picks in a three-item post across two new reads. |
+| NewItems | Reconfirm breaks after two steps when automatic submission ignores changed media. |
+| PositionOnly, RepeatedIndex, Fallback, Duplicate | OriginalPicks breaks after four steps for each design. They respectively trust positions, resolve an old index, substitute a remaining video or repeat an object. |
+| Identity | SameSelection, OwnAdd, SameTransfer and Settles hold in 348 states. Quiet and transfer reads can reorder, remove or repeat originals. |
+| QuietSlots, SignedUrl | SameSelection breaks after two steps for positional exclusions or a changed signature treated as a replacement. |
+| Unmarked | OwnAdd breaks after three steps when recovery adopts another same-page add. |
+| TransferSlot | SameTransfer breaks after four steps when refresh follows a slot. |
+
+The eligible set maps to selectable in postItemTiles and PostTile. Both pickers use it for counts, individual ticks and bulk changes. Both postEntries functions exclude unavailable videos while preserving original positions. PostSelectionTest and test-video-sites.js cover missing and blank IDs.
+
+## Actions and the code they stand for
+
+| Action | Code |
+|---|---|
+| Edit | `app/download-options.tsx` PostTile and bulkOff in `utils/downloadOptions.ts`. Native PostPicker uses PostSelection.set. QuickVideoFlow.postTiles and the screen's itemTiles restrict the visible mode. |
+| Open, Close | The screen's preview state and Sheet. QuickShareCard.renderVideo mounts PostPicker, whose picture opens a dialog on the same bitmap. |
+| Save (PhotoSelection) | QuickVideoFlow.downloadItems takes PostSelection.picked before the worker starts. Native postEntries and the screen's postEntries use the original positions. A background job without a chooser keeps the default of all items. |
+| Tap | Download options records postPickKey in download before waiting for a fresh read. |
+| Read | startRead replaces the answer. PlaylistQueue.runVideo also reads the page before adding each entry. Keys include kind, position and a digest of the photo identity or video id. |
+| Review | The startTick effect compares the keys and asks for another tap if they differ. |
+| Resolve, Save (Refresh) | VideoHosts.photoLink and utils/videoSites.ts remove all existing indices. VideoSites.requestedVideoMissing guards trim. PlaylistQueue.runVideo checks VideoSiteInfo.matchesPostEntry before addPhoto or video selection. A missing identity fails that entry. |
+| Quiet, Rebind | startRead uses reconcilePostOff with the latest exclusions. Only unique originals stay checked. A lone replacement needs an explicit tick. |
+| Recover | PlaylistQueue.addPhoto writes BatchRules.mark to origin. BatchRules.recoveredAdd requires that exact mark for selections. |
+| Transfer | readAgain calls pickSamePhoto with the stored origin. It offers a unique matching original at its new page position or fails the read. |
+
+PostSelectionTest exercises the six-item selection, adjacent indices, changed or missing media, public gallery order and mixed boards. scripts/test-video-sites.js checks the matching TypeScript helpers, refresh and queue wiring. VideoSitesTest covers the trimmed video ids and missing positions.
+
+## What the models leave out
+
+Selection is per open form. An initial single photo on its own has no checkbox. The refresh model covers the waiting tap separately and abstracts a changed mode as changed keys. The chooser models an ordered queue. Refresh models two slots on a representative read, checked independently. An unchanged URL serving different bytes is indistinguishable. Photo identity uses provider ids where supplied, otherwise the original URL. For Instagram CDN image files the path identifies the original across query renewals. Other URL changes without an id require review. Legacy downloads without a selection mark use the saved place. Backup imports have no picker snapshot and keep their existing restore path. The [queue model](../video-sites-quick/) covers reads, jobs, retries and recovery after submission.
+
+## Source and device checks
+
+The picker counts the items in the read. Instagram carousel entries and Pinterest pin sizes come through VideoSites.imagesOf. The Pinterest collection reader supplies pins in board order. A read with more than 500 entries exceeds the queue limit and is rejected. The bound applies to returned metadata, not the work the extractor does upstream. Reddit needs an explicit gallery record for the linked post in public page JSON, with ordered media ids and full source sizes. Missing items, unsupported media or more than 20 photos reject that gallery. Comment pages with a video keep the video path. These are fixture results. Public site availability and final bytes require separate verification. X supplies original photo URLs and can supply video thumbnails. When a photo preview falls back to the original, the picker keeps the tick and omits that image request.
+
+Use a six-item local fixture with distinct thumbnails and originals. At 200% text with TalkBack, reach the sixth checkbox on both surfaces, open and close a picture, clear all, then tick 2 and 5. Check the count, disabled empty Download, and only the two numbered originals in Transfers. On a long fixture verify that unseen pictures stay unfetched. On a mixed post verify the play mark and that switching to Photo and back retains the video tick.
+
+### Video refresh and X thumbnails
+
+MarkedVideo.Check maps to readAgain and matchesMarkedVideo. A marked queue video
+requires the freshly read extractor id to match before any quality lookup or
+offer. SameVideo covers one original and an equal-quality replacement or missing
+id, both before and after progress. Settles assumes the read returns. SameQuality
+rejects relying on saved bytes to guard a zero-progress refresh. This model ends
+at the offer and assumes ids are unique within each provider.
+The saved page, replacement page and extractor must agree in samePostProvider.
+
+The X preview is a pure URL choice in photosOf on both platforms. It uses the
+small rendition only for the original URL shape produced by PhotoReader.x.
+The original remains the identity and download source. test-video-sites.js and
+PostSelectionTest check preview and original separately.
+
+MarkedVideo also bounds two providers sharing an id. SameId rejects offering
+a video from the other provider. Identity.Transfer includes zero and partial
+progress. MovedPage models the engine refusing a changed page key with bytes
+held. In useVideoSiteRefresh.readAgain the marked photo supplies the fresh
+file URL while the partial download keeps its page key (driver.another_video).
+test-video-sites exercises both decisions through the refresh callback.
+
+Refresh also replaces the unticked middle item or appends a fourth. PicksOnly
+violates Reconfirm even when both chosen originals still occupy their slots.
+The warning in startRead cancels any deferred submission. postPickKey includes
+unticked identities, order and ticks. test-video-sites checks both transitions.
+
+PreviewWindow models four tiles, three visible slots (eight in PostPreviews)
+and two in-flight loads per share flow. Scroll is PostPicker.loadVisible or
+detach (empty). Start and Finish are the preview pump and its UI callback.
+VisibleOnly requires eviction and ignoring late results. Bounded counts slow
+requests even after a scroll. Settles assumes scrolling stops and each loader
+answers, including failure. KeepBitmaps, LatePreview and LoadAll reject the
+three shortcuts. PostPreviewsTest exercises the full 500-item bound.
+
+BackgroundPost bounds a background share with two photos and two videos.
+Either video can lack an id. HandOff maps to VideoJobs.addPhotos and the
+first PlaylistQueue.start write. Exact requires only identifiable entries
+and a separate, durable count of skipped videos. Resume and Reload keep
+that count. Finish models every submitted entry succeeding, including
+duplicates. Visible maps to VideoNotices.queueEnded and queueAllAdded in
+useVideoWork. The Transfers row and queue details must explain omissions
+even if notifications are off. Cancel before completion has no success
+notice. Settles assumes the job runs and an unpaused queue answers.
+This abstracts disk failures, actual Android notice delivery and the
+existing parent job cancellation and duplicate recovery protocol.
+SilentPost, ForgetPost, HidePost and UnsafePost respectively drop the
+count, lose it on reload, hide the warning, or queue an unverified video.
+BackgroundPostTest and test-video-sites exercise the handoff and summary.
+
+PostAdmission bounds All to two identified videos around a photo. Choose
+maps to VideoJobs.add, QuickVideoFlow and modeChoices. FirstFormats loses
+the later video when the first has no picture. ReadFirst maps to runVideo
+and VideoSiteInfo.pick. AudioInstead saves sound for a requested picture.
+Claim models the later playable video's admission before the engine add.
+SlotDuplicate trusts a page position or live job. SameMedia requires a
+live picture with the same video mark on the same post, even after a move.
+An unmarked job or download cannot establish that match. Recovery still
+requires the exact queue and entry mark. Cancellation may interrupt any
+step. Settles assumes reads return and excludes the engine's separate URL
+check. BackgroundPostTest and test-video-sites cover these decisions.
+
+RawPost starts with two duration-bearing videos around one photo. Each
+video independently has or lacks formats and an id. Trim maps to
+VideoSites.trim and the two videoItemsOf readers. DropVideo loses a slot.
+TrustId enables a missing format. HandOff maps to postEntries and
+backgroundPostSpec. CountIdOnly misses unavailable videos with ids.
+BackgroundPostTest starts from raw entries and test-video-sites checks
+the disabled tiles. The model assumes a returned post and synchronous
+parsing. BackgroundPost covers cancellation and restart after parsing.

@@ -143,14 +143,16 @@ object VideoNotices {
             cancel(c, id)
             return
         }
+        val result = QueueText.result(state, counts, q.optBoolean("batch"), VideoHosts.isMusic(c, q.optString("pageUrl")))
         val nid = resultId(id, allAdded)
         val b = NotificationCompat.Builder(c, if (allAdded) CH_COMPLETED else CH_NEEDS_YOU)
             .setSmallIcon(if (allAdded) R.drawable.ic_tile_maglev else android.R.drawable.stat_sys_warning)
-            .setContentTitle(QueueText.result(state, counts, q.optBoolean("batch"), VideoHosts.isMusic(c, q.optString("pageUrl"))))
+            .setContentTitle(result)
             .setAutoCancel(true)
             .setCategory(if (allAdded) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ERROR)
             .setContentIntent(open(c, queueRoute(id), nid))
             .addAction(0, "Show details", open(c, queueRoute(id), nid + 1))
+        if (counts.omittedVideos > 0) b.setStyle(NotificationCompat.BigTextStyle().bigText(result))
         // A confirmation is not work: it goes by itself, quietly, and a later batch's takes its place.
         if (allAdded) b.setSilent(true).setTimeoutAfter(ADDED_TIMEOUT_MS)
         post(c, nid, b.build())
@@ -213,7 +215,7 @@ object VideoNotices {
 /** The queue's words, kept apart from Android so a JVM test can read them. */
 object QueueText {
     /** [added]: what the queue added; [already]: entries that were in Maglev before (not added, not missing either). */
-    data class Counts(val total: Int, val added: Int, val notAdded: Int, val already: Int = 0)
+    data class Counts(val total: Int, val added: Int, val notAdded: Int, val already: Int = 0, val omittedVideos: Int = 0)
 
     fun progress(at: Int, total: Int) = "Adding $at of $total…"
 
@@ -227,7 +229,7 @@ object QueueText {
                 "duplicate" -> already++
             }
         }
-        return Counts(arr.length(), added, arr.length() - added - already, already)
+        return Counts(arr.length(), added, arr.length() - added - already, already, q.optInt("omittedVideos", 0))
     }
 
     /**
@@ -236,6 +238,15 @@ object QueueText {
      */
     fun result(state: String, n: Counts, batch: Boolean = false, songs: Boolean = false): String {
         val alreadyLine = if (!batch && n.already > 0) " ${n.already} already in Maglev." else ""
+        if (n.omittedVideos > 0) {
+            val reason = when (state) {
+                "full" -> "Storage full. "
+                "stopped" -> "Stopped. "
+                else -> ""
+            }
+            val skipped = if (n.omittedVideos == 1) "1 video was unavailable" else "${n.omittedVideos} videos were unavailable"
+            return "${reason}$skipped. Added ${n.added} of ${n.total + n.omittedVideos}.$alreadyLine"
+        }
         return when {
             state == "full" -> "Storage full. Added ${n.added} of ${n.total}.$alreadyLine"
             state == "stopped" -> "Stopped. Added ${n.added} of ${n.total}.$alreadyLine"
@@ -267,5 +278,5 @@ object QueueText {
      * ended. A failed entry, a timeout or a stopped site also leaves [Counts.notAdded] above zero.
      */
     fun allAdded(state: String, n: Counts): Boolean =
-        n.total > 0 && n.notAdded == 0 && state != "full" && state != "stopped"
+        n.total > 0 && n.omittedVideos == 0 && n.notAdded == 0 && state != "full" && state != "stopped"
 }

@@ -1314,10 +1314,18 @@ export const photoCopy = {
   one: (width: number | null, height: number | null) => (width && height ? `Photo · ${width} × ${height}` : 'Photo'),
   youllGetOne: (width: number | null, height: number | null) => (width && height ? `You'll get the photo · ${width} × ${height}` : "You'll get the photo"),
   youllGetSome: (n: number) => (n === 1 ? "You'll get 1 photo" : `You'll get ${n} photos`),
-  cardAll: (n: number) => `You'll get all ${n} photos`,
   oneByOne: 'Full size, saved one after another.',
   picked: (k: number, n: number) => `${k} of ${n} picked`,
-  pickAll: 'Pick all',
+  /** A preview tile's name: its place among the post's photos (or videos) and how many there are. */
+  tileName: (kind: 'photo' | 'video', place: number, count: number) => `${kind === 'photo' ? 'Photo' : 'Video'} ${place} of ${count}`,
+  /** A tile's state, said after its name - "Photo 3 of 6, ticked". */
+  ticked: 'ticked',
+  notTicked: 'not ticked',
+  pickAll: 'Select all',
+  enlarge: (name: string) => `Enlarge ${name}`,
+  noPreview: 'No preview',
+  unknownVideo: "This video is unavailable.",
+  changed: 'The selection changed. Check your picks and tap Download again.',
   clearAll: 'Clear all',
   pickOne: 'Pick at least one photo.',
   /** The file names of a carousel: the name you type, then each photo's place in the post. */
@@ -2033,6 +2041,7 @@ export const customSizeCopy = {
 
 /** Playlists: the Choose videos screen, its result list and the lines on Transfers. */
 export const PLAYLIST_COPY = {
+  omittedVideos: (n: number) => `Maglev skipped ${n === 1 ? '1 unavailable video' : n + ' unavailable videos'}.`,
   title: 'Choose videos',
   reading: 'Reading the playlist…',
   readFailedTitle: "Couldn't read this playlist",

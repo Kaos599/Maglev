@@ -124,14 +124,18 @@ object QuickShareText {
     const val VIDEO = "Video"
     const val AUDIO = "Audio"
     const val PHOTO = "Photo"
-    /** On Photo: one photo with its size when the read gave one, or every photo of a carousel. As `photoCopy` in constants/copy.ts. */
+    /** On Photo: a single photo with its size, or a count for the selected items. As `photoCopy` in constants/copy.ts. */
     fun youllGetPhoto(width: Int?, height: Int?) = if (width != null && height != null) "You'll get the photo · $width × $height" else "You'll get the photo"
-    fun youllGetAllPhotos(n: Int) = "You'll get all $n photos"
+    const val SELECT_ALL = "Select all"
+    const val CLEAR_ALL = "Clear all"
+    const val NO_PREVIEW = "No preview"
+    const val UNKNOWN_VIDEO = "This video is unavailable."
+    fun picked(n: Int, total: Int) = "$n of $total picked"
+    fun enlarge(name: String) = "Enlarge $name"
+    fun tileName(photo: Boolean, index: Int, total: Int) = "${if (photo) PHOTO else VIDEO} $index of $total"
     const val PHOTOS_ONE_BY_ONE = "Full size, saved one after another."
     /** All, for a post of photos and videos: every item, photos as photos and videos as video. As `photoCopy` in constants/copy.ts. */
     const val ALL = "All"
-    fun youllGetEverything(photos: Int, videos: Int) =
-        "You'll get " + (if (photos == 1) "1 photo" else "$photos photos") + " and " + (if (videos == 1) "1 video" else "$videos videos")
     fun allOneByOne(quality: String) =
         if (quality == "best") "Photos full size, videos at their best, saved one after another." else "Photos full size, videos up to $quality, saved one after another."
 

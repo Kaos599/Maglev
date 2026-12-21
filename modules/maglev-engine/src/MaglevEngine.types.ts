@@ -2082,6 +2082,8 @@ export interface VideoQueueEntry {
 }
 
 export interface VideoQueue {
+  /** Unavailable videos skipped before a background post entered the queue. */
+  omittedVideos?: number;
   id: string;
   title: string;
   pageUrl: string;

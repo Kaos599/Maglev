@@ -358,7 +358,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const PLb = await import('../utils/videoPlaylist.ts');
     const blockedQueue = [{ result: 'failed', code: 'SITE_BLOCKS_READER' }, { result: 'failed', code: 'SITE_FAILED' }, { result: 'timeout' }];
     check('a song or video the site blocked is never offered Try again in a list, one by one or all failed', PLb.retryableEntries(blockedQueue, 'done').length === 2 && PLb.retryableEntries(blockedQueue, 'stopped').length === 2 && /!blocksRetry\(item\.code\)/.test(choose));
-    check('a list whose songs the site blocked still says they couldn\'t be downloaded', PLb.notAddedCount(blockedQueue) === 3 && /C\.summary\.done\(added, q\.total, notAddedCount\(q\.entries\)(, already)?\)/.test(read('components/transfers/WorkRows.tsx')) && /C\.summary\.done\(added, queue\.total, notAddedCount\(queue\.entries\)(, already)?\)/.test(choose));
+    check('a list whose songs the site blocked still says they couldn\'t be downloaded', PLb.notAddedCount(blockedQueue) === 3 && /const requested = q\.total \+ \(q\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(q\.entries\)(, already)?\)/.test(read('components/transfers/WorkRows.tsx')) && /const requested = queue\.total \+ \(queue\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(queue\.entries\)(, already)?\)/.test(choose));
     // The bulk "Try again N failed" goes through Kotlin's retry, and the Transfers row counts what it offers: both skip a blocked read.
     const pqSrc = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     const rowsSrc = read('components/transfers/WorkRows.tsx');
@@ -475,7 +475,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         { position: 2, candidates: [ig('s150.jpg', 150, 150), ig('p640.webp', 640, 800), ig('p1080.webp', 1080, 1350), ig('p1080.jpg', 1080, 1350)] },
         { position: 3, candidates: [ig('n1.jpg'), ig('n2.heic')] },
       ],
-      video_items: [{ position: 1, thumbnail: 'https://scontent.cdninstagram.com/v/v1.jpg', duration: 9 }],
+      video_items: [{ position: 1, media_id: 'clip', thumbnail: 'https://scontent.cdninstagram.com/v/v1.jpg', duration: 9 }],
     };
     const info = V.buildVideoSiteInfo(carousel);
     check('photos: one per place, in order', info.photos.map((p) => p.position).join() === '2,3', info.photos);
@@ -484,6 +484,23 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('photos: a row preview is the smallest size at least 150 wide', info.photos[0].preview.includes('s150.jpg'));
     check('photos: a video with no images has none', V.buildVideoSiteInfo(fixture('youtube')).photos.length === 0);
     const DO = await import('../utils/downloadOptions.ts');
+    for (const formats of [[], [{url:'https://example.test/one.m4a', ext:'m4a', protocol:'https', vcodec:'none', acodec:'aac'}]]) {
+      const first = V.buildVideoSiteInfo({...carousel, formats, images:[carousel.images[0]],
+        video_items:[{position:1, media_id:'one'}, {position:3, media_id:'three'}]});
+      const modes = DO.modeChoices(first.options, first.photos.length, first.videoItems.length);
+      const all = DO.activeModeOf('video', modes, false) === 'all';
+      const tiles = DO.postItemTiles(first.photos, all ? first.videoItems : []);
+      check('mixed post: All keeps later video when first has ' + (formats.length ? 'only audio' : 'no playable formats'),
+        !modes.hasVideo && all && DO.modeOptions(modes).includes('all') &&
+        DO.postEntries(tiles, 'https://www.instagram.com/p/example/', 'Trip', all).map(e => e.kind).join() === 'video,photo,video');
+    }
+    const unavailable = V.videoItemsOf({video_items:[
+      {position:1, media_id:'one', duration:9, unavailable:true}, {position:3, media_id:'three'}]});
+    const availableTiles = DO.postItemTiles([info.photos[0]], unavailable);
+    check('mixed post: unavailable video with id stays disabled and the original positions survive Select all',
+      !availableTiles[0].selectable && !availableTiles[0].checked &&
+      DO.postEntries(availableTiles.map(t => ({...t, checked:true})), 'https://example.test/p/', 'Trip', true)
+        .map(e => e.title).join() === 'Trip 2,Trip 3');
     const mixed = DO.modeChoices(info.options, info.photos.length, info.videoItems.length);
     check('photo switch: a carousel of photos and a video offers All, Video, Audio and Photo', DO.modeOptions(mixed).join() === 'all,video,audio,photo', DO.modeOptions(mixed));
     check('photo switch: it opens on All whatever Save as says, and keeps what you then tap', DO.activeModeOf('video', mixed, false) === 'all' && DO.activeModeOf('audio', mixed, false) === 'all' && DO.activeModeOf('video', mixed, true) === 'video' && DO.activeModeOf('audio', mixed, true) === 'audio' && DO.activeModeOf('photo', mixed, true) === 'photo' && DO.activeModeOf('all', mixed, true) === 'all');
@@ -502,6 +519,48 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const scC = DO.modeChoices(sc.options, sc.photos.length, sc.videoItems.length);
     check('photo switch: a sound only is Audio alone', DO.modeOptions(scC).join() === 'audio' && DO.activeModeOf('video', scC, false) === 'audio' && DO.activeModeOf('photo', scC) === 'audio', DO.modeOptions(scC));
     check('all: the videos use the Video quality setting the queue knows, else best', DO.allQueueQuality('1080') === '1080p' && DO.allQueueQuality('720') === '720p' && DO.allQueueQuality('2160') === 'best' && DO.allQueueQuality('ask') === 'best');
+    // The preview grid: every item in its place, named among its kind, with its detail and its tick in the label.
+    const grid = DO.postItemTiles(info.photos, info.videoItems);
+    check('grid: one tile per item, in the post order (the video at 1, the photos at 2 and 3)', grid.map((t) => `${t.kind}${t.position}`).join() === 'video1,photo2,photo3', grid.map((t) => `${t.kind}${t.position}`));
+    check('grid: a tile names its place among its kind and says its size or length', grid.map((t) => t.name).join() === 'Video 1 of 1,Photo 1 of 2,Photo 2 of 2' && grid.map((t) => t.detail).join() === 'Video · 0:09,1080 × 1350,Full size', grid.map((t) => `${t.name}:${t.detail}`));
+    check('grid: every tile starts ticked, and its label says so', grid.every((t) => t.checked) && grid.map((t) => t.label).join() === 'Video 1 of 1, ticked,Photo 1 of 2, ticked,Photo 2 of 2, ticked', grid.map((t) => t.label));
+    check('grid: a tile shows a photo preview or a video thumbnail', grid[0].preview === info.videoItems[0].thumbnail && grid[1].preview === info.photos[0].preview);
+    check('grid: no original for a missing thumbnail or a fragment-only change', grid[2].preview === null &&
+      DO.postItemTiles([{ ...info.photos[0], preview: info.photos[0].url + '#preview' }])[0].preview === null);
+    check('grid: a broken thumbnail cannot open an empty preview', read('app/download-options.tsx').includes('tile.preview === failed'));
+    check('grid: separate preview button and checkbox, Select all', CP.photoCopy.pickAll === 'Select all' && read('app/download-options.tsx').includes('onPreview={() => setPreview(item)}'));
+    const six = V.buildVideoSiteInfo({ title: 'Garden', formats: [], images: Array.from({ length: 6 }, (_, i) => ({
+      position: i + 1, candidates: [ig(`small${i}.jpg`, 160, 160), ig(`full${i}.jpg`, 1600, 1600)],
+    })) });
+    const two = DO.postItemTiles(six.photos, [], [1, 3, 4, 6]);
+    check('grid: six previews, six full-size originals', two.length === 6 && two.every((t, i) => t.preview.includes(`small${i}.jpg`) && six.photos[i].url.includes(`full${i}.jpg`)));
+    const entries = DO.postEntries(two, 'https://www.instagram.com/p/example/', 'Garden', false);
+    check('grid: saving two of six keeps their original positions and post name', entries.every(e => /^photo-[25]@[a-f0-9]{64}$/.test(e.id)) && entries.map(e => [e.id.split('@')[0], e.title, V.photoPosition(e.url)].join('/')).join() === 'photo-2/Garden 2/2,photo-5/Garden 5/5');
+    check('grid: bulk selection leaves hidden videos alone', DO.bulkOff([1, 3], grid.slice(1), false).join() === '1' && DO.bulkOff([1, 3], grid.slice(1), true).join() === '1,2,3');
+    const unticked = DO.postItemTiles(info.photos, info.videoItems, [2]);
+    check('grid: an unticked place is off, its label says not ticked, and the rest stay on', unticked.map((t) => `${t.checked}:${t.label}`).join() === 'true:Video 1 of 1, ticked,false:Photo 1 of 2, not ticked,true:Photo 2 of 2, ticked' && unticked.filter((t) => t.checked).length === 2, unticked.map((t) => t.label));
+    check('grid: photos alone, a silent video, a video with no thumbnail', DO.postItemTiles(info.photos).map((t) => t.name).join() === 'Photo 1 of 2,Photo 2 of 2' && DO.postItemTiles([], [{ position: 1, mediaId: 'clip', thumbnail: null, durationSec: null }])[0].detail === 'Video' && DO.postItemTiles([], [{ position: 1, mediaId: 'clip', thumbnail: null, durationSec: null }])[0].preview === null);
+    check('grid: a length reads as a clock, and the picked count is the tiles\' own', DO.clockText(9) === '0:09' && DO.clockText(125) === '2:05' && DO.clockText(3725) === '1:02:05' && CP.photoCopy.picked(3, 6) === '3 of 6 picked' && CP.photoCopy.tileName('photo', 3, 6) === 'Photo 3 of 6' && CP.photoCopy.tileName('video', 2, 4) === 'Video 2 of 4');
+    for (const mediaId of [undefined, '', '  ']) {
+      const videos = [{ ...info.videoItems[0], mediaId }, { position: 4, mediaId: 'valid', thumbnail: null }];
+      const mixed = DO.postItemTiles(info.photos, videos);
+      const cleared = DO.bulkOff([], mixed, true);
+      const again = DO.postItemTiles(info.photos, videos, DO.bulkOff(cleared, mixed, false));
+      check('grid: missing video identity stays visible and unavailable after Select all',
+        !mixed[0].checked && !mixed[0].selectable && mixed[0].preview === videos[0].thumbnail &&
+        mixed[0].detail === CP.photoCopy.unknownVideo && mixed[0].label.includes(CP.photoCopy.unknownVideo) &&
+        !DO.postItemTiles(info.photos, videos, cleared).some(t => t.checked) &&
+        again.filter(t => t.checked).map(t => t.position).join() === '2,3,4');
+      check('grid: even stale ticks cannot queue an unidentified video',
+        DO.postEntries(mixed.map(t => ({ ...t, checked: true })), 'https://www.instagram.com/p/example/', 'Garden', true)
+          .map(e => e.id.split('@')[0]).join() === 'photo-2,photo-3,video-4');
+    }
+    const gridSrc = read('app/download-options.tsx');
+    check('grid: Download options draws it as a lazy FlatList, two columns or one with large text, with a live count',
+      /postItemTiles\(photos, activeMode === 'all' \? videoItems : \[\], itemOff\)/.test(gridSrc) &&
+      /<FlatList[\s\S]{0,400}numColumns=\{columns\}/.test(gridSrc) && /const columns = narrow \? 1 : 2/.test(gridSrc) && /windowSize=/.test(gridSrc) &&
+      /accessibilityLiveRegion="polite">\{photoCopy\.picked\(itemCount, available\)\}/.test(gridSrc) &&
+      /accessibilityRole="checkbox"[\s\S]{0,200}accessibilityLabel=\{tile\.label\}/.test(gridSrc));
     const only = V.buildVideoSiteInfo({ title: 'Post', extractor_key: 'Instagram', formats: [], images: [{ position: 1, candidates: [ig('x.jpg', 1080, 1080)] }] });
     const onlyC = DO.modeChoices(only.options, only.photos.length);
     check('photo switch: a post of photos only is Photo with no switch, whatever the setting', DO.activeModeOf('video', onlyC) === 'photo' && DO.activeModeOf('audio', onlyC) === 'photo' && DO.activeModeOf('all', onlyC, false) === 'photo' && DO.modeOptions(onlyC).join() === 'photo');
@@ -536,33 +595,206 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('kotlin photo reader: no keys, no cookies kept, public addresses only', !/api_key|client_id|Authorization/.test(pr) && /cdn\.syndication\.twimg\.com\/tweet-result/.test(pr) && /public\.api\.bsky\.app\/xrpc/.test(pr) && /com\.atproto\.sync\.getBlob/.test(pr));
     }
     const RF = await import('../utils/videoSiteRefresh.ts');
+    check('grid: the two entries resolve to their original files, never the small pictures',
+      entries.map(e => RF.pickSamePhoto(six, e.url)?.url).join() === [six.photos[1].url, six.photos[4].url].join());
+    check('grid: image requests wait until a tile is in view', gridSrc.includes('onViewableItemsChanged=') && gridSrc.includes('visibleItems.has(item.position)'));
+    const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+    check('card: actions and mode choices allow tall text', read(`${KT}share/QuickShareCard.kt`).includes('stackActions') && read(`${KT}share/QuickShareCard.kt`).includes('stackModes'));
+    const board = 'https://www.pinterest.com/alice/garden/';
+    check('board: the last queue slot round trips', V.photoPosition(V.photoLink(board, 500)) === 500 && V.photoPosition(V.photoLink(board,501)) === null);
+    const clip = (id) => DO.postItemTiles([], V.videoItemsOf({ video_items: [{ position: 3, media_id: id }] }));
+    check('mixed posts: the same video identity reaches both queues', DO.postEntries(clip('clip'), board, 'Garden', true)[0].id === 'video-3@67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6d' &&
+      DO.postPickKey('all', clip('clip')) !== DO.postPickKey('all', clip('other')));
+    const xOriginal = 'https://pbs.twimg.com/media/Original?format=png&name=orig';
+    const xPair = V.photosOf({ images: [1, 2].map(position => ({ position, candidates: [{
+      url: xOriginal.replace('Original', 'Photo' + position), width: 1600, height: 900,
+    }] })) });
+    check('X grid: both previews enlarge without downloading either original', xPair.length === 2 &&
+      DO.postItemTiles(xPair).every((tile, i) => tile.preview === 'https://pbs.twimg.com/media/Photo' + (i + 1) + '?format=png&name=small' &&
+        xPair[i].url === xOriginal.replace('Original', 'Photo' + (i + 1))));
+    const foreign = V.photosOf({ images: [{ position: 1, candidates: [{ url: xOriginal.replace('pbs.twimg.com', 'example.test') }] }] });
+    check('X grid: no rendition guessing for other hosts', DO.postItemTiles(foreign)[0].preview === null);
+    const smallOnly = V.photosOf({ images: [{ position: 1, candidates: [ig('tiny.jpg',128,128), ig('original.jpg',1600,1600)] }] });
+    check('grid: prefer a smaller preview over the original even below 150px', smallOnly[0].preview.includes('tiny.jpg'));
+    const indexed = 'https://www.instagram.com/p/example/?img_index=1&img_index=3&x=a%2Bb&img_index=4&%69mg_index=3#old';
+    check('grid: replace every adjacent or separated index', DO.postEntries(two, indexed, 'Garden', false).every((e,i) =>
+      e.url === 'https://www.instagram.com/p/example/?x=a%2Bb&img_index=' + [2,5][i]));
+    check('gallery and board links, excluding discovery pages', V.isVideoLink('https://reddit.com/gallery/abc123') &&
+      V.isVideoLink('https://www.pinterest.com/alice/garden/') && !V.isVideoLink('https://www.pinterest.com/search/pins/'));
+    const nested = 'https://www.instagram.com/p/example/?next=a?img_index=3';
+    check('grid: a query value cannot override the chosen index', V.photoPosition(V.photoLink(nested, 5)) === 5);
+    const shifted = six.photos.map((p,i) => ({ ...six.photos[(i+1)%6], position:p.position }));
+    const renewed = six.photos.map(p => ({ ...p, url:p.url.replace('oe=1','oe=2&oh=new') }));
+    const refreshPicks = photos => DO.reconcilePostOff(two, DO.postItemTiles(photos), [1,3,4,6]);
+    check('quiet refresh before tap moves exclusions with the originals', refreshPicks(shifted).join() === '2,3,5,6' &&
+      gridSrc.includes('reconcilePostOff(previous, next, off)'));
+    check('quiet refresh drops ambiguous picks and excludes a lone replacement',
+      refreshPicks([shifted[0], {...shifted[0],position:2}]).join() === '1,2' && refreshPicks([six.photos[2]]).join() === '3');
+    check('renewed full-size signatures preserve picks', renewed[0].url !== six.photos[0].url &&
+      DO.postPickKey('photo', DO.postItemTiles(renewed,[],[1,3,4,6])) === DO.postPickKey('photo', two));
+    const marked = (photos,e) => RF.pickSamePhoto({photos},e.url,'queue-x:'+e.id);
+    check('transfer refresh follows two and five through reorder', entries.every((e,i) => marked(shifted,e)?.url === six.photos[[1,4][i]].url));
+    check('transfer refuses missing and ambiguous originals', !marked(shifted.slice(1),entries[0]) && !marked([...shifted,shifted[0]],entries[0]));
+    check('transfer follows renewed full-size URLs', entries.every((e,i) => marked(renewed,e)?.url === renewed[[1,4][i]].url));
+    const provider = V.photosOf({images:[{position:1,media_id:'Pinterest:42',candidates:[ig('one.jpg',300,300)]}]})[0];
+    check('provider id survives path changes but different ids never match', provider.mediaId === 'Pinterest:42' &&
+      V.photoIdentity(provider) === V.photoIdentity({...provider,url:'https://i.pinimg.com/two.jpg'}) &&
+      V.photoIdentity(provider) !== V.photoIdentity({...provider,mediaId:'Pinterest:43'}));
+    const queueCode = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+    check('direct and queued photos carry their identity', gridSrc.includes('origin: postId(itemTiles[0])') &&
+      /addDownload\(photo.url,.*"origin" to BatchRules.mark\(qid, eid\)/.test(queueCode));
+    check('interrupted post adds require their own exact mark', queueCode.includes('BatchRules.recoveredAdd(list, qid, eid, batch)'));
+    const request = DO.postPickKey('photo', two);
+    const replacement = {...six.photos[0], mediaId:'new-original'};
+    for (const photos of [[replacement, ...six.photos.slice(1)], [...six.photos, {...replacement, position:7}]]) {
+      const refreshed = DO.postItemTiles(photos, [], refreshPicks(photos));
+      check('refresh: unchanged picks still need confirmation when the post changes ' + photos.length,
+        DO.postEntries(refreshed,indexed,'Garden',false).map(e => e.id).join() === entries.map(e => e.id).join() &&
+        request !== DO.postPickKey('photo', refreshed));
+    }
+    check('refresh: the warning cancels pending submission even for a change outside Photo mode',
+      /if \(postChanged\) \{\s*startAfterReadRef.current = false;\s*setStartAfterRead\(false\);[\s\S]{0,180}setAddError\(photoCopy.changed\)/.test(gridSrc) &&
+      gridSrc.includes('if (startNow && !postChanged)'));
+    for (const shift of [1, 0]) {
+      const changed = DO.postItemTiles(six.photos.map((p,i) => ({ ...six.photos[shift ? (i+1)%6 : 1], position:p.position })), [], [1,3,4,6]);
+      check('grid: reordered or duplicated originals invalidate picks ' + shift, request !== DO.postPickKey('photo', changed) &&
+        entries[1].id !== DO.postEntries(changed, indexed, 'Garden', false)[1].id);
+    }
+    check('refresh: a new position, changed kind or mode requires review, a renewed URL does not',
+      request !== DO.postPickKey('photo', [...two, { ...two[1], position: 7 }]) &&
+      request !== DO.postPickKey('photo', two.map(t => t.position === 2 ? { ...t, kind: 'video' } : t)) &&
+      request !== DO.postPickKey('video', two) &&
+      request === DO.postPickKey('photo', two.map(t => ({ ...t, preview: null }))) &&
+      gridSrc.includes('requestedPost.current !== postPickKey(activeMode, itemTiles)'));
     check('photo refresh: matched by place, never by size (places 2 and 3 share nothing but are told apart)', RF.pickSamePhoto(info, `${post}?img_index=3`)?.position === 3 && RF.pickSamePhoto(info, `${post}?img_index=2`)?.position === 2 && RF.pickSamePhoto(info, `${post}?img_index=9`) === null && RF.pickSamePhoto(only, post)?.position === 1);
     check('photo refresh: a photo name is told from a video or a sound', RF.isPhotoName('Post 2.jpg') && RF.isPhotoName('a.HEIC') && !RF.isPhotoName('a 1080p.mp4') && !RF.isPhotoName('a.m4a'));
     const hook = read('components/transfers/useVideoSiteRefresh.ts');
-    check('photo refresh: a photo is read from its post link, so a mixed post with videos does not refuse its place', /isPhotoName\(d\.name\) && !d\.stream \? postLink\(pageUrl\) : pageUrl[\s\S]{0,120}videoSitesResolve\(readUrl/.test(hook));
-    check('photo refresh: the hook gives a photo download the photo at its place', /isPhotoName\(d\.name\)[\s\S]{0,200}pickSamePhoto\(info, pageUrl\)/.test(hook));
+    check('photo refresh: a photo is read from its post link, so a mixed post with videos does not refuse its place', /hasPhotoOrigin\(d\.origin\) \|\| isPhotoName\(d\.name\)\) && !d\.stream;[\s\S]{0,60}photoDownload \? postLink\(pageUrl\) : pageUrl[\s\S]{0,120}videoSitesResolve\(readUrl/.test(hook));
+    const videoMark = 'queue:' + DO.postId(clip('clip')[0]);
+    check('marked video: reject a different or unidentified video even at the same quality with zero bytes',
+      RF.matchesMarkedVideo(videoMark, 'clip') && !RF.matchesMarkedVideo(videoMark, 'other') &&
+      !RF.matchesMarkedVideo(videoMark, '') && !RF.matchesMarkedVideo('q:video-3@bad', 'clip') &&
+      RF.matchesMarkedVideo('legacy', 'other') && RF.matchesMarkedVideo(undefined, 'other'));
+    check('marked video: check before any refresh offer', /if \(!matchesMarkedVideo\(d.origin, info.id\)\) return READ_FAILED;[\s\S]*?if \(photoDownload\)/.test(hook));
+    check('photo refresh: the hook passes the stored origin', /if \(photoDownload\) \{\s+const photo = pickSamePhoto\(info, pageUrl, d\.origin\)/.test(hook));
+    // Exercise the real transfer entry point with a local read and a recording engine.
+    const ts = require('typescript');
+    const work = {};
+    const playlist = await import('../utils/videoPlaylist.ts');
+    const workJs = ts.transpileModule(read('components/transfers/useVideoWork.ts'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+    require('node:vm').runInNewContext(workJs, {exports:work, require:id => id === '../../utils/videoPlaylist' ? playlist : {}});
+    const complete = {id:'post', state:'done', total:2, entries:[{result:'added'}, {result:'duplicate'}]};
+    const partial = {...complete, omittedVideos:1};
+    check('background post: a successful subset retains a warning row, an ordinary success clears',
+      work.queueAllAdded(complete) && !work.queueAllAdded(partial) && work.endedWithProblems(partial));
+    check('background post: a restart without a notification cannot dismiss the omission',
+      work.staleQueueIds([partial], new Set(['post']), 10).length === 0);
+    check('background post: the job records omissions with its queue and sends them to both surfaces',
+      read(`${KT}videosites/VideoJobs.kt`).includes('backgroundPostSpec(') &&
+      read(`${KT}videosites/PlaylistQueue.kt`).includes('q.put("omittedVideos"') &&
+      read(`${KT}videosites/PlaylistQueue.kt`).includes('out["omittedVideos"]') &&
+      read('components/transfers/WorkRows.tsx').includes('C.omittedVideos(q.omittedVideos)') &&
+      read('app/choose-videos.tsx').includes('C.omittedVideos(queue.omittedVideos)'));
+    const transfer = {};
+    let pictures = shifted;
+    let videoReply;
+    const reads = [];
+    const offers = [];
+    const deps = {
+      '../../utils/videoSites': V, '../../utils/videoSiteRefresh': RF,
+      '../../utils/playbackSupport': {loadPlaybackSupport: async () => undefined},
+      'maglev-engine': {maglevEngine: {videoSitesResolve: async link => {
+        reads.push(link);
+        if (videoReply) return {ok:true,json:JSON.stringify(videoReply)};
+        const images = pictures.map(p => ({position:p.position, candidates:[p]}));
+        return {ok:true,json:JSON.stringify({title:'Garden',images,formats:[]})};
+      }}},
+    };
+    const js = ts.transpileModule(hook, {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+    require('node:vm').runInNewContext(js, {exports:transfer, require: id => deps[id] ?? {}});
+    const tryRefresh = e => transfer.refreshVideoSiteDownload(
+      {id:e.id,origin:'q:'+e.id,pageUrl:e.url,name:'Renamed'},
+      async (id,link,opts) => { offers.push([link,V.photoPosition(opts.pageUrl)]); return {ok:true}; });
+    for (const e of entries) await tryRefresh(e);
+    check('transfer engine gets originals 2 and 5 at their new places, even after rename',
+      JSON.stringify(offers) === JSON.stringify([[six.photos[1].url,1],[six.photos[4].url,4]]) &&
+      reads.every(link => link === V.postLink(entries[0].url)));
+    pictures = [];
+    check('no offer after all photos disappear', (await tryRefresh(entries[0])).code === 'READ_FAILED' && offers.length === 2);
+    for (const [item, original, moved] of [
+      [entries[0], six.photos[1], shifted],
+      [DO.postEntries(DO.postItemTiles(xPair, []).slice(1), xp, 'Post', false)[0], xPair[1], [{...xPair[1], position:1}]],
+    ]) {
+      pictures = moved;
+      const result = await transfer.refreshVideoSiteDownload(
+        {id:item.id,origin:'q:'+item.id,pageUrl:item.url,downloaded:128,name:'Renamed'},
+        async (_,url,opts) => ({ok:url === original.url && opts.pageUrl === item.url, code:'FILE_CHANGED'}));
+      check('partial photo keeps the engine page key through reorder ' + item.url, result.ok);
+    }
+    for (const downloaded of [0,128]) {
+      for (const [site,page,allowed,saved = xp+'/video/3'] of [
+        ['Twitter',undefined,true], ['Pinterest',board,false], ['Pinterest',undefined,false], ['',undefined,false],
+        ['Twitter',board,false], ['Pinterest',undefined,true,board], ['PinterestCollection',undefined,true,board],
+        ['Instagram',undefined,true,post], ['InstagramStory',undefined,true,'https://www.instagram.com/stories/alice/123/'],
+      ]) {
+        videoReply = {extractor_key:site,id:'clip',title:'Post',formats:[{format_id:'v',url:'https://cdn.example/video.mp4',
+          ext:'mp4',height:720,vcodec:'avc1',acodec:'mp4a',protocol:'https'}]};
+        let count = 0;
+        const result = await transfer.refreshVideoSiteDownload(
+          {id:'v',origin:videoMark,pageUrl:saved,downloaded,name:'Post 720p.mp4'},
+          async () => { count++; return {ok:true}; }, false, page);
+        check('video provider and id must agree ' + [downloaded,site,page], result.ok === allowed && count === Number(allowed));
+      }
+    }
+    check('direct photo and malformed marks', RF.pickSamePhoto({photos:shifted},entries[0].url,entries[0].id)?.position === 1 &&
+      RF.pickSamePhoto(six,entries[0].url,'q:photo-2@bad') === null);
+    check('all queue recovery paths check selection marks', queueCode.includes('BatchRules.recoveredAdd(downloads,'));
     // Kotlin: the read, the trim, the queue and the card.
-    const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
     const vs = read(`${KT}videosites/VideoSites.kt`);
     check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /keepsPhotos\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && keepsPhotos\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
-    check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
+    check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /out\.put\("playlist_count", videos\.length\(\)\)/.test(vs));
     check('kotlin: a video with a length is never a photo, even when its formats did not come', /fun imagesOf[\s\S]{0,900}optDouble\("duration", 0\.0\) > 0\) return/.test(vs));
-    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,300}trim\(raw, position[,)]/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null[,)]/.test(vs));
+    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(keepsPhotos\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,300}trim\(raw, position[,)]/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null[,)]/.test(vs));
     const pq = read(`${KT}videosites/PlaylistQueue.kt`);
+    check('kotlin queue: a backup restore uses its saved page and has no picker snapshot', read('utils/backup/import.ts').includes('restore-$') &&
+      pq.includes('isPhoto(q, e) && eid.startsWith("photo-")'));
+    check('kotlin queue: compare the resolved item before adding a photo or video', /!batch && \(isPhoto\(q, e\)[\s\S]{0,500}matchesPostEntry\(eid, position, photo, identity\)[\s\S]{0,250}VIDEO_UNAVAILABLE[\s\S]{0,150}return[\s\S]{0,100}addPhoto\(c/.test(pq));
     check('kotlin queue: photo entries read the post without the place, then add the photo at the entry\'s place as a plain file', pq.includes('"photo")') && /isPhoto\(q, e\)\) VideoHosts\.postLink\(url\)/.test(pq) && /fun isPhoto\(q: JSONObject, e: JSONObject\): Boolean = q\.optString\("quality"\) == "photo" \|\| e\.optString\("kind"\) == "photo"/.test(pq) && /\(e\["kind"\] as\? String\)\?\.takeIf \{ it == "photo" \|\| it == "video" \}\?\.let \{ entry\.put\("kind", it\) \}/.test(pq) && /fun addPhoto[\s\S]{0,600}photoPosition\(url\) \?: 1[\s\S]{0,300}it\.position == position/.test(pq) && /internal val addLock: Any get\(\) = VideoWork\.lock/.test(pq) && /synchronized\(addLock\)[\s\S]{0,200}"running"\) return[\s\S]{0,200}EngineHost\.addDownload\(photo\.url/.test(pq));
     check('kotlin queue: a restored queue is saved paused, its adds read the flag under the lock, and Start all clears it then resumes the added downloads', /spec\["paused"\] == true\) q\.put\("paused", true\)/.test(pq) && /private fun holdOf\(q: JSONObject\)[^\n]*optBoolean\("paused", false\)/.test(pq) && /holdOf\(fresh\)/.test(pq) && /fun startAll[\s\S]{0,500}q\.remove\("paused"\)[\s\S]{0,900}EngineHost\.resumeDownload\(d\)/.test(pq) && /videoQueueStartAll[\s\S]{0,200}PlaylistQueue\.startAll/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
     const flow = read(`${KT}share/QuickVideoFlow.kt`);
+    check('background and card: mixed positions are independent of first video formats',
+      flow.includes('private fun isMixed(): Boolean = video?.info?.mixed == true') && !flow.includes('mixed == true && hasVideo()') &&
+      read(`${KT}videosites/VideoJobs.kt`).includes('withVideos = info.mixed,'));
+    check('post admission: a page or an unmarked job cannot prove a video duplicate',
+      pq.includes('if (!batch && e.optString("kind") == "video") PostVideoAdmission(url, eid)') &&
+      pq.includes('postVideo.checkedAdd(res, Json.list(claimSnap["downloads"]))') && /answer = checked\s*checked/.test(pq));
     check('kotlin card: the switch is only what the post has (All with photos and videos, Photo only with photos)', /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) && /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow));
-    check('kotlin card: photos only open on Photo, photos and videos on All, a sound only on Audio', /!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)\s*isMixed\(\) -> setKind\(Kind\.ALL\)/.test(flow) && /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
-    check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(withVideos\) e \+ \("kind" to \(if \(isPhoto\) "photo" else "video"\)\)/.test(flow) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
+    check('kotlin card: photos only open on Photo, photos and videos on All, a sound only on Audio', /isMixed\(\) -> setKind\(Kind\.ALL\)\s*!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)/.test(flow) && /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
+    check('kotlin card: user picks reach the queue, empty picks cannot start it', flow.includes('val picked = selection.picked(postTiles(v.info, withVideos))') &&
+      flow.includes('if (picked.isEmpty()) return') && flow.includes('itemsSpec(v.info, link, withVideos, quality, picked)') && flow.includes('postEntries(picked, count, base, withVideos)'));
+    const picker = read(`${KT}share/PostPicker.kt`);
+    check('both pickers disable unidentified videos and count only available choices',
+      gridSrc.includes('disabled={disabled || !tile.selectable}') && gridSrc.includes('itemCount === available') &&
+      gridSrc.includes("itemTiles.filter(t => t.kind === 'video' && t.checked)") &&
+      picker.includes('isEnabled = post.enabled && tile.selectable') && picker.includes('n == available') &&
+      read(`${KT}share/QuickShareText.kt`).includes(CP.photoCopy.unknownVideo));
+    check('native previews: evict drawables and click closures, release every slot on detach',
+      picker.includes('image.setImageDrawable(null)') && picker.includes('frame.setOnClickListener(null)') &&
+      picker.includes('post.previews.show(emptyList())') && picker.includes('getLocalVisibleRect'));
+    check('native previews: one loader across card redraws and rejected URLs finish the request',
+      flow.includes('private val postPreviews = PostPreviews<Bitmap>') && flow.includes('return done(null)'));
+    check('kotlin card: only visible tiles load and tapping the bitmap enlarges it', read(`${KT}share/QuickShareCard.kt`).includes('PostPicker(') &&
+      read(`${KT}share/PostPicker.kt`).includes('getLocalVisibleRect') && read(`${KT}share/PostPicker.kt`).includes('setImageBitmap(bitmap)'));
+    check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(withVideos\) e \+ \("kind" to \(if \(isPhoto\) "photo" else "video"\)\)/.test(read(`${KT}share/PostSelection.kt`)) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     const qt = read(`${KT}share/QuickShareText.kt`);
     const C = (await import('../constants/copy.ts')).photoCopy;
     check('kotlin card: the All words are the app\'s', qt.includes(`ALL = "${C.allLabel}"`) && qt.includes(`"${C.allOneByOne('best')}"`) && qt.includes(`"${C.allOneByOne('720p').replace('720p', '$quality')}"`) && C.youllGetItems(3, 2) === "You'll get 3 photos and 2 videos" && C.youllGetItems(1, 1) === "You'll get 1 photo and 1 video" && C.youllGetItems(0, 2) === "You'll get 2 videos");
-    check('kotlin card: the photo words are the app\'s', qt.includes(`PHOTO = "${C.label}"`) && qt.includes(`"${C.youllGetOne(1080, 1350).replace('1080 × 1350', '$width × $height')}"`) && qt.includes(`"${C.cardAll(5).replace('5', '$n')}"`) && qt.includes(`"${C.oneByOne}"`));
+    check('kotlin card: the photo words are the app\'s', qt.includes(`PHOTO = "${C.label}"`) && qt.includes(`"${C.youllGetOne(1080, 1350).replace('1080 × 1350', '$width × $height')}"`) && qt.includes(`"${C.picked(3, 6).replace('3', '$n').replace('6', '$total')}"`) && [C.pickAll, C.clearAll, C.noPreview].every(label => qt.includes(`"${label}"`)) && qt.includes(`"${C.oneByOne}"`));
     check('kotlin info: both builders pick photos the same way', read(`${KT}videosites/VideoSiteInfo.kt`).includes('fun photosOf') && read(`${KT}videosites/VideoSiteInfo.kt`).includes('photosOf(r),'));
     const opts = read('app/download-options.tsx');
     check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: all \? allQueueQuality\(videoPrefs\.streamQuality\) : 'photo'/.test(opts));
-    check('options: All lists every photo and video to pick, and marks each photo in the queue', /\.\.\.\(all \? \{ kind: it\.photo \? \('photo' as const\) : \('video' as const\) \} : \{\}\)/.test(opts) && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length\)/.test(opts));
+    check('options: All lists every photo and video to pick, and marks each photo in the queue', DO.postEntries(grid, 'https://www.instagram.com/p/example/', 'Garden', true).map(e => e.kind).join() === 'video,photo,photo' && opts.includes('entries: postEntries(itemTiles, url, base, all)') && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length\)/.test(opts));
     check('queue grant: a read that used your account sends its site and the yes with the All and Photo queues, from the screen and from the card', /\.\.\.\(accountSite && accountOn \? \{ usedSite: accountSite, useAccount: true \} : \{\}\)/.test(opts) && /spec \+ mapOf\("usedSite" to askSite, "useAccount" to true\)/.test(flow) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     check('queue names: an All video is saved under the entry title, a playlist video under the site title', /e\.optString\("kind"\) == "video"\) e\.optString\("title"\)\.ifEmpty \{ null \} else null/.test(pq) && /addOptions\(info, row, url, folder, (?:batch|tag), named = named(?:, noSite = hidden)?\)/.test(pq) && /cleanTitle\(named \?: info\.title\)/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
     check('queue retry: each entry keeps its kind from the engine to the retry request, so a retried photo stays a photo', /"kind" to \(if \(e\.has\("kind"\)\) e\.optString\("kind"\) else null\)/.test(pq) && /kind\?: 'photo' \| 'video' \| null/.test(read('modules/maglev-engine/src/MaglevEngine.types.ts')) && /url: e\.url, \.\.\.\(e\.kind === 'photo' \|\| e\.kind === 'video' \? \{ kind: e\.kind \} : \{\}\)/.test(read('app/choose-videos.tsx')));
@@ -617,7 +849,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('jiosaavn: a song is Audio only, from the 320 kbps file', song.options.length > 0 && song.options.every((o) => o.audioOnly) && song.audioSources.some((x) => x.kbps === 320 && x.codec === 'aac'), song.options.map((o) => o.id));
     const ktHosts = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
     check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(c, url)') && ktHosts.includes('fun isSongList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
-    check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /soundOnly[\s\S]{0,120}if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
+    check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /val soundOnly = postVideo == null && info != null && info\.options\.isNotEmpty\(\) && info\.options\.none \{ !it\.audioOnly \}\s*val quality = if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
     // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a broken reader says so.
     check('snapchat: Spotlight, short links, stories and profiles are on the list; the home page is not', ['https://www.snapchat.com/spotlight/W7_abc', 'https://www.snapchat.com/@someone/spotlight/W7_abc', 'https://snapchat.com/t/AbCd1234', 'https://story.snapchat.com/p/x', 'https://www.snapchat.com/add/someone', 'https://www.snapchat.com/@someone'].every((u) => V.isVideoLink(u) && V.videoSiteName(u) === 'Snapchat') && !V.isVideoLink('https://www.snapchat.com/'));
     check('snapchat: both codes end on Close with their own words', ['SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY'].every((c) => V.videoSiteErrorAction(c).primary === 'close' && V.videoSiteErrorAction(c).secondary === null) && M.SITE_SNAPCHAT_DOWN === "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later." && M.SITE_SNAPCHAT_STORY === "Snapchat stories and profiles can't be saved.");
@@ -992,7 +1224,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // Adding the same playlist again once made "(1)" copies: the look-up in Transfers before `adding` ran for a batch only.
     const runVideoSrc = fnBody(queueSrc, 'private fun runVideo(');
     check('queue: a playlist video already in Maglev (same page, however spelled, same kind, not failed) or on its way in a Quick card job is "Already in Maglev", never added again',
-      /val marked = claim\(\s*c,\s*qid,\s*eid,[^\n]*\n[^\n]*\n\s*there = \{ snap -> copyInMaglev\(Json\.list\(snap\["downloads"\]\), link, wantsSound\) \|\| VideoJobs\.liveJobFor\(c, link, wantsSound\) \}/.test(runVideoSrc) &&
+      /val marked = claim\(\s*c,\s*qid,\s*eid,[^\n]*\n[^\n]*\n\s*there = \{ snap ->\s*val downloads = Json\.list\(snap\["downloads"\]\)\s*if \(postVideo != null\) postVideo\.hasCopy\(downloads\)\s*else copyInMaglev\(downloads, link, wantsSound\) \|\| VideoJobs\.liveJobFor\(c, link, wantsSound\)\s*\}/.test(runVideoSrc) &&
       // A failed (or removed) download is not "in Maglev": adding the playlist again gets that video back.
       /private val NOT_IN_MAGLEV = setOf\("error", "gone"\)/.test(queueSrc) && /d\["state"\] !in NOT_IN_MAGLEV && VideoJobs\.isSound\(d\) == sound && link\.matches/.test(queueSrc) &&
       // A restart at `adding` finds the playlist's own add by its mark, and an older entry only by the same kind.
@@ -1022,8 +1254,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       PLc.addedCount(again) === 0 && PLc.alreadyCount(again) === 11 &&
       Sc.done(PLc.addedCount(again), 11, 0, PLc.alreadyCount(again)) === 'Added 0 of 11. 11 already in Maglev.' &&
       Sc.done(2, 5, 1, 2) === "Added 2 of 5. 2 already in Maglev. 1 couldn't be downloaded." && Sc.done(3, 3, 0) === 'Added 3 of 3.' &&
-      /C\.summary\.done\(added, queue\.total, notAddedCount\(queue\.entries\), already\)/.test(chooseSrc) &&
-      /C\.summary\.done\(added, q\.total, notAddedCount\(q\.entries\), already\)/.test(read('components/transfers/WorkRows.tsx')) &&
+      /const requested = queue\.total \+ \(queue\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(queue\.entries\), already\)/.test(chooseSrc) &&
+      /const requested = q\.total \+ \(q\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(q\.entries\), already\)/.test(read('components/transfers/WorkRows.tsx')) &&
       /addedCount\(q\.entries\) \+ alreadyCount\(q\.entries\) === q\.total/.test(read('components/transfers/useVideoWork.ts')) &&
       /val alreadyLine = if \(!batch && n\.already > 0\) " \$\{n\.already\} already in Maglev\."/.test(read(`${ktDir}videosites/VideoNotices.kt`)));
   }

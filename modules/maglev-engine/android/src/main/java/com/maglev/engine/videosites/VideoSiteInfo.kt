@@ -77,7 +77,27 @@ object VideoSiteInfo {
     data class Chapter(val startMs: Long, val title: String)
 
     /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
-    data class PostVideo(val position: Int, val thumbnail: String?, val durationSec: Double?)
+    data class PostVideo(val position: Int, val thumbnail: String?, val durationSec: Double?, val mediaId: String? = null)
+
+    /** As postId in downloadOptions.ts. Keep signed image links out of durable queue ids. */
+    fun postId(position: Int, photo: Boolean, identity: String?): String {
+        val kind = if (photo) "photo" else "video"
+        val digest = if (identity.isNullOrBlank()) "" else {
+            val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+            val hex = "0123456789abcdef"
+            buildString {
+                for (b in bytes) {
+                    append(hex[(b.toInt() and 255) ushr 4])
+                    append(hex[b.toInt() and 15])
+                }
+            }
+        }
+        return "$kind-$position@$digest"
+    }
+
+    /** A position alone, including one from an older queue, cannot identify the item that was ticked. */
+    fun matchesPostEntry(id: String, position: Int, photo: Boolean, identity: String?): Boolean =
+        !identity.isNullOrBlank() && id == postId(position, photo, identity)
 
     /** The videos of a post with photos, from the trimmed read's `video_items`, in their order. As `videoItemsOf` in utils/videoSites.ts. */
     fun videoItemsOf(r: JSONObject): List<PostVideo> {
@@ -90,7 +110,8 @@ object VideoSiteInfo {
             if (position < 1 || !seen.add(position)) continue
             val thumb = if (v.isNull("thumbnail")) null else v.optString("thumbnail", "").trim().takeIf { it.startsWith("https://", ignoreCase = true) }
             val d = v.optDouble("duration", 0.0).takeIf { it > 0 && !it.isNaN() }
-            out += PostVideo(position, thumb, d)
+            val selectableId = if (v.optBoolean("unavailable") || v.isNull("media_id")) null else v.optString("media_id").trim()
+            out += PostVideo(position, thumb, d, selectableId)
         }
         return out.sortedBy { it.position }
     }
@@ -99,7 +120,17 @@ object VideoSiteInfo {
      * One photo of a post: the largest picture the read gave ([url], its size when known, the extension from the link) and
      * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row.
      */
-    data class Photo(val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String)
+    data class Photo(val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String, val mediaId: String? = null) {
+        /** Mirror photoIdentity in videoSites.ts before postId hashes it. */
+        val identity: String get() {
+            if (!mediaId.isNullOrBlank()) return "media:$mediaId"
+            val path = url.substringBefore('?').substringBefore('#')
+            return if (instagramImage.matches(path)) path else url
+        }
+    }
+
+    private val xOriginal = Regex("""https://pbs\.twimg\.com/media/[\w-]+\?format=[a-zA-Z0-9]+&name=orig""")
+    private val instagramImage = Regex("""https://(?:[\w-]+\.)*cdninstagram\.com/.+\.(?:jpe?g|webp|png|avif)""", RegexOption.IGNORE_CASE)
 
     private class PhotoSize(val url: String, val w: Int, val h: Int)
 
@@ -143,8 +174,10 @@ object VideoSiteInfo {
                 val top = best.w.toLong() * best.h
                 if (area > top || (area == top && area > 0 && photoExtOf(c.url) == "jpg" && photoExtOf(best.url) != "jpg")) best = c
             }
-            val preview = list.filter { it.w >= 150 }.minByOrNull { it.w }?.url ?: best.url
-            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview)
+            val smaller = list.filter { it.w in 1 until best.w && it.url != best.url }.sortedBy { it.w }
+            val preview = smaller.firstOrNull { it.w >= 150 }?.url ?: smaller.lastOrNull()?.url
+                ?: if (xOriginal.matches(best.url)) best.url.removeSuffix("orig") + "small" else best.url
+            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, (img.opt("media_id") as? String)?.trim())
         }
         return out.sortedBy { it.position }
     }

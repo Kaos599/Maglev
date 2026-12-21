@@ -624,6 +624,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   // A batch's Try again would start a playlist queue, so only a playlist queue offers it.
   const retryable = isBatch ? 0 : retryableEntries(queue.entries, queue.state).length;
   const batchFailed = (queue.counts?.failed ?? 0) + (queue.counts?.timeout ?? 0);
+  const requested = queue.total + (queue.omittedVideos ?? 0);
   const headline = isBatch
     ? queue.state === 'undone'
       ? BC.summaryUndone
@@ -635,10 +636,10 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     : running
       ? C.adding(Math.min(queue.done + 1, queue.total), queue.total)
       : queue.state === 'full'
-        ? C.summary.full(added, queue.total, already)
+        ? C.summary.full(added, requested, already)
         : queue.state === 'stopped'
-          ? C.summary.stopped(added, queue.total, already)
-          : C.summary.done(added, queue.total, notAddedCount(queue.entries), already);
+          ? C.summary.stopped(added, requested, already)
+          : C.summary.done(added, requested, notAddedCount(queue.entries), already);
 
   return (
     <Screen title={isBatch ? BC.detailsTitle : queue.title || C.title} onBack={onClose}>
@@ -648,6 +649,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.count} accessibilityLiveRegion="polite">{headline}</Text>
+            {queue.omittedVideos ? <Text style={styles.meta}>{C.omittedVideos(queue.omittedVideos)}</Text> : null}
             {stoppedLine ? <Text style={styles.meta}>{stoppedLine}</Text> : null}
             {needAccount > 0 && !running ? <Text style={styles.meta}>{signInCopy.queueNeedAccount(needAccount)}</Text> : null}
             {refused ? <Text style={styles.error}>{signInCopy.queueRetryFailed}</Text> : null}

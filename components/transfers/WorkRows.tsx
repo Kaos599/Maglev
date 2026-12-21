@@ -71,7 +71,7 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
           working: false,
           paused: true,
           name: q.title || (q.batch ? workRowCopy.links : C.title),
-          line: workRowCopy.paused,
+          line: q.omittedVideos ? workRowCopy.paused + '\n' + C.omittedVideos(q.omittedVideos) : workRowCopy.paused,
           tone: 'muted',
           progress: null,
           indeterminate: false,
@@ -96,13 +96,15 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         Object.keys(q.stoppedSites ?? {}).forEach((site) => extra.push(BC.siteStopped(site)));
       } else {
         const added = addedCount(q.entries);
+        const requested = q.total + (q.omittedVideos ?? 0);
         const already = alreadyCount(q.entries);
         line =
           q.state === 'full'
-            ? C.summary.full(added, q.total, already)
+            ? C.summary.full(added, requested, already)
             : q.state === 'stopped'
-              ? C.summary.stopped(added, q.total, already)
-              : C.summary.done(added, q.total, notAddedCount(q.entries), already);
+              ? C.summary.stopped(added, requested, already)
+              : C.summary.done(added, requested, notAddedCount(q.entries), already);
+        if (q.omittedVideos) extra.push(C.omittedVideos(q.omittedVideos));
         const need = needAccountCount(q);
         if (need > 0) extra.push(signInCopy.queueNeedAccount(need));
         const stopped = listStoppedLine(q);

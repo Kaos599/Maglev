@@ -10,8 +10,8 @@ import java.net.URLEncoder
 /**
  * Reads the photos of a post on a site where yt-dlp finds no video: X, Bluesky, Tumblr and Flickr. Each site has its own rule for full-size photos, from the site's own public data and never with an account,
  * a key or cookies; the page's preview picture (`og:image`) is used only where the site offers nothing better, and only
- * after yt-dlp said the post has no video, so a video's cover is never taken for a photo. Reddit (its public JSON
- * now needs an account), Imgur (its data needs a client id), Threads (a login wall) and Facebook and VK (sign-in) are
+ * after yt-dlp said the post has no video, so a video's cover is never taken for a photo. Reddit uses only gallery metadata embedded in the public post page.
+ * Imgur (its data needs a client id), Threads (a login wall) and Facebook and VK (sign-in) are
  * left out on purpose.
  *
  * The answer has the shape the read's `trim` gives (`title`, `extractor_key`, empty `formats`, `images` by place,
@@ -27,12 +27,13 @@ object PhotoReader {
     private const val UA = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
     /** The sites this reads, by the name `videoHosts.json` gives them. */
-    private val SITES = setOf("X", "Bluesky", "Tumblr", "Flickr")
+    private val SITES = setOf("X", "Bluesky", "Tumblr", "Flickr", "Reddit")
 
     /** The site name for [url] when this reads it, else null. */
     fun siteOf(url: String): String? {
         val h = VideoHosts.hostOf(url) ?: return null
         val name = when {
+            (h == "reddit.com" || h.endsWith(".reddit.com")) && redditPost(url) != null -> "Reddit"
             h == "x.com" || h.endsWith(".x.com") || h == "twitter.com" || h.endsWith(".twitter.com") -> "X"
             h == "bsky.app" || h.endsWith(".bsky.app") -> "Bluesky"
             h == "tumblr.com" || h.endsWith(".tumblr.com") -> "Tumblr"
@@ -86,6 +87,7 @@ object PhotoReader {
         current.set(stop)
         stop.begin()
         when (siteOf(url)) {
+            "Reddit" -> get("https://www.reddit.com" + VideoHosts.pathOf(url), redditOnly = true)?.let { redditGallery(url, it) }
             "X" -> x(url)
             "Bluesky" -> bluesky(url)
             "Tumblr" -> tumblr(url)
@@ -101,7 +103,7 @@ object PhotoReader {
     // region answer
 
     /** One item of a post: a photo with its sizes, or a video with its picture and length. */
-    internal class Item(val photo: List<Size>?, val videoThumb: String? = null, val videoSec: Double? = null)
+    internal class Item(val photo: List<Size>?, val videoThumb: String? = null, val videoSec: Double? = null, val mediaId: String? = null)
 
     internal class Size(val url: String, val w: Int, val h: Int)
 
@@ -122,9 +124,10 @@ object PhotoReader {
                     if (s.h > 0) c.put("height", s.h)
                     cands.put(c)
                 }
-                images.put(JSONObject().put("position", position).put("candidates", cands))
+                images.put(JSONObject().put("position", position).put("candidates", cands).put("media_id", item.mediaId))
             } else {
                 val v = JSONObject().put("position", position)
+                item.mediaId?.let { v.put("media_id", it) }
                 item.videoThumb?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let { v.put("thumbnail", it) }
                 item.videoSec?.takeIf { it > 0 }?.let { v.put("duration", it) }
                 videos.put(v)
@@ -189,7 +192,7 @@ object PhotoReader {
         }
     }
 
-    private fun get(url: String, ua: String = UA): String? {
+    private fun get(url: String, ua: String = UA, redditOnly: Boolean = false): String? {
         var next = url
         // Redirects are followed by hand so every hop is judged like the first: a site's own redirect (a Tumblr blog
         // on its own domain) may lead anywhere public, never to the local network or this phone, and only over https.
@@ -198,6 +201,7 @@ object PhotoReader {
             val stop = current.get()
             if (stop?.over() == true) return null
             val u = publicHttps(next) ?: return null
+            if (redditOnly && u.host !in setOf("www.reddit.com", "reddit.com")) return null
             val conn = u.openConnection() as HttpURLConnection
             stop?.track(conn)
             try {
@@ -252,6 +256,50 @@ object PhotoReader {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     // endregion
+
+    private fun redditPost(url: String): String? =
+        Regex("^/(?:gallery|r/[^/]+/comments)/([A-Za-z0-9]+)(?:/|$)").find(VideoHosts.pathOf(url))?.groupValues?.get(1)
+
+    /** Read only explicit gallery records in the page. Never infer a gallery from covers or related posts. */
+    internal fun redditGallery(page: String, html: String): JSONObject? {
+        val id = redditPost(page) ?: return null
+        val scripts = Regex("""<script\b[^>]*\btype=["']application/json["'][^>]*>""", RegexOption.IGNORE_CASE)
+        for (script in scripts.findAll(html)) {
+            val start = script.range.last + 1
+            val end = html.indexOf("</script>", start, ignoreCase = true)
+            if (end < 0) break
+            val root = try { JSONObject(html.substring(start, end)) } catch (_: Exception) { continue }
+            val post = root.optJSONObject("data")?.optJSONArray("children")?.optJSONObject(0)?.optJSONObject("data") ?: root
+            if (post.optString("id") != id || post.optBoolean("over_18") || post.optBoolean("quarantine")) continue
+            val order = post.optJSONObject("gallery_data")?.optJSONArray("items") ?: continue
+            val media = post.optJSONObject("media_metadata") ?: continue
+            if (order.length() !in 1..MAX_PHOTOS) return null
+            val seen = HashSet<String>()
+            val items = ArrayList<Item>()
+            for (i in 0 until order.length()) {
+                val key = order.optJSONObject(i)?.optString("media_id") ?: return null
+                if (key.isBlank() || !seen.add(key)) return null
+                val image = media.optJSONObject(key) ?: return null
+                if (image.optString("e") != "Image" || image.optString("status", "valid") != "valid") return null
+                val original = redditSize(image.optJSONObject("s")) ?: return null
+                val sizes = ArrayList<Size>()
+                val previews = image.optJSONArray("p")
+                if (previews != null) for (j in 0 until previews.length()) {
+                    val size = redditSize(previews.optJSONObject(j)) ?: continue
+                    if (size.w < original.w && size.h < original.h) sizes += size
+                }
+                items += Item(sizes + original, mediaId = "Reddit:$key")
+            }
+            return answer("Reddit", post.optString("title", ""), page, items)
+        }
+        return null
+    }
+
+    private fun redditSize(data: JSONObject?): Size? {
+        val link = data?.optString("u")?.replace("&amp;", "&") ?: return null
+        if (!Regex("""https://(?:i|preview)\.redd\.it/[^\\\s]+""").matches(link)) return null
+        return Size(link, data.optInt("x"), data.optInt("y")).takeIf { it.w > 0 && it.h > 0 }
+    }
 
     // region X
 
@@ -318,7 +366,7 @@ object PhotoReader {
                     val base = link.substringBeforeLast('.')
                     items += Item(listOf(Size("$base?format=$ext&name=orig", info?.optInt("width", 0) ?: 0, info?.optInt("height", 0) ?: 0)))
                 }
-                else -> items += Item(null, link, m.optJSONObject("video_info")?.optDouble("duration_millis", 0.0)?.let { it / 1000.0 })
+                else -> items += Item(null, link, m.optJSONObject("video_info")?.optDouble("duration_millis", 0.0)?.let { it / 1000.0 }, m.optString("id_str", "").ifEmpty { m.optString("media_key", "").substringAfterLast('_') })
             }
         }
         val user = t.optJSONObject("user")?.optString("screen_name", "") ?: ""

@@ -1,0 +1,203 @@
+package com.maglev.engine.share
+
+import com.maglev.engine.videosites.BatchRules
+import com.maglev.engine.videosites.PhotoReader
+import com.maglev.engine.videosites.VideoSites
+import com.maglev.engine.videosites.VideoHosts
+import com.maglev.engine.videosites.VideoSiteInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class PostSelectionTest {
+    private val six = (1..6).map { PostTile(it, true, "https://example.test/small$it") }
+
+    @Test fun twoOfSixKeepTheirPositionsEvenIfTheCardChanges() {
+        val selection = PostSelection()
+        selection.set(six, false)
+        assertTrue(selection.picked(six).isEmpty())
+        selection.set(listOf(six[4], six[1]), true)
+        val picked = selection.picked(six)
+        selection.set(six, true)
+        assertEquals(6, selection.picked(six).size)
+        assertEquals(listOf(2, 5), picked.map { it.position })
+        val entries = postEntries(picked, six.size, "Garden", false) { p, count -> "post/$p/$count" }
+        assertEquals(listOf("Garden 2", "Garden 5"), entries.map { it["title"] })
+        assertEquals(listOf("post/2/6", "post/5/6"), entries.map { it["url"] })
+        assertTrue(entries.none { it.containsKey("kind") })
+    }
+
+    @Test fun photoOnlyBulkChangesPreserveHiddenVideo() {
+        val selection = PostSelection()
+        val mixed = six.toMutableList()
+        mixed[2] = PostTile(3, false, null, "clip")
+        selection.set(mixed, false)
+        selection.set(mixed.filter { it.photo }, true)
+        assertEquals(listOf(1, 2, 4, 5, 6), selection.picked(mixed).map { it.position })
+        selection.set(listOf(mixed[2]), true)
+        val entries = postEntries(selection.picked(mixed), 6, "Trip", true) { p, _ -> "post/$p" }
+        assertEquals("video", entries[2]["kind"])
+        assertEquals("photo", entries[3]["kind"])
+        val id = entries[2].getValue("id")
+        assertEquals("video-3@67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6d", id)
+        assertTrue(VideoSiteInfo.matchesPostEntry(id, 3, false, "clip"))
+        assertFalse(VideoSiteInfo.matchesPostEntry(id, 3, false, "replacement"))
+        assertFalse(VideoSiteInfo.matchesPostEntry(id, 3, false, null))
+    }
+
+    @Test fun missingVideoIdentityCannotBeSelectedOrQueued() {
+        for (id in listOf(null, "", "  ")) {
+            val video = PostTile(2, false, "https://example.test/thumb", id)
+            val mixed = listOf(six.first(), video, PostTile(3, false, null, "clip"))
+            val selection = PostSelection()
+            assertFalse(selection.checked(video))
+            assertTrue(selection.picked(listOf(video)).isEmpty())
+            selection.set(mixed, false)
+            selection.set(listOf(video), true)
+            assertTrue(selection.picked(mixed).isEmpty())
+            selection.set(mixed, true)
+            assertEquals(listOf(1, 3), selection.picked(mixed).map { it.position })
+            val entries = postEntries(mixed, 3, "Trip", true) { p, count -> "post/$p/$count" }
+            assertEquals(listOf("post/1/3", "post/3/3"), entries.map { it["url"] })
+        }
+    }
+
+    @Test fun onlyOwnMarkCanRecoverAnInterruptedSelection() {
+        val id = VideoSiteInfo.postId(2, true, "original")
+        val other = mapOf("origin" to BatchRules.mark("another", id))
+        val legacy = mapOf("id" to "same-page")
+        val ours = mapOf("origin" to BatchRules.mark("q", id))
+        val list = listOf(legacy, other)
+        assertNull(BatchRules.recoveredAdd(list, "q", id, false) { legacy })
+        assertEquals(ours, BatchRules.recoveredAdd(list + listOf(ours), "q", id, false) { legacy })
+        assertEquals(legacy, BatchRules.recoveredAdd(list, "q", "old", false) { legacy })
+        assertNull(BatchRules.recoveredAdd(list, "q", "old", true) { legacy })
+    }
+
+    @Test fun renewedOriginalAndProviderIdentity() {
+        val url = "https://scontent.cdninstagram.com/v/full1.jpg"
+        val p = VideoSiteInfo.Photo("$url?oe=1", null, null, "jpg", 2, "")
+        assertEquals(url, p.identity)
+        assertEquals(p.identity, p.copy(url = "$url?oe=2&oh=new").identity)
+        assertNotEquals(p.identity, p.copy(url = "https://scontent.cdninstagram.com/v/full2.jpg?oe=1").identity)
+        val item = JSONObject().put("id","42").put("thumbnails", JSONArray().put(JSONObject().put("url",url)))
+        val raw = JSONObject().put("extractor_key","Pinterest")
+        val photos = VideoSiteInfo.photosOf(raw.put("images",VideoSites.imagesOf(raw, JSONArray().put(item))))
+        assertEquals("media:Pinterest:42", photos.single().identity)
+    }
+
+    @Test fun sixImageReadResolvesOnlyTwoOriginalsAndNames() {
+        val images = JSONArray()
+        for (p in 1..6) {
+            fun size(w: Int) = JSONObject().put("url", "https://example.test/$p-$w.jpg").put("width", w).put("height", w)
+            images.put(JSONObject().put("position", p).put("candidates", JSONArray().put(size(160)).put(size(1600))))
+        }
+        val photos = VideoSiteInfo.photosOf(JSONObject().put("images", images))
+        val tiles = photos.map { PostTile(it.position, true, photoPreview(it.url, it.preview), it.identity) }
+        assertEquals(6, tiles.size)
+        assertTrue(tiles.all { it.preview!!.endsWith("-160.jpg") })
+        val selection = PostSelection()
+        selection.set(tiles.filter { it.position !in listOf(2, 5) }, false)
+        val entries = postEntries(selection.picked(tiles), tiles.size, "Garden", false) { p, _ ->
+            VideoHosts.photoLink("https://www.instagram.com/p/example/", p)
+        }
+        val files = entries.map { e ->
+            val page = e.getValue("url")
+            val original = photos.single { it.position == VideoHosts.photoPosition(page) }
+            val id = e.getValue("id")
+            assertTrue(VideoSiteInfo.matchesPostEntry(id, original.position, true, original.url))
+            assertFalse(VideoSiteInfo.matchesPostEntry(id, original.position, true, photos[original.position].url))
+            assertFalse(VideoSiteInfo.matchesPostEntry(id, original.position, false, original.url))
+            assertFalse(VideoSiteInfo.matchesPostEntry("photo-" + original.position, original.position, true, original.url))
+            val name = VideoSiteInfo.withExt(e.getValue("title"), original.ext)
+            original.url to VideoSiteInfo.photoAddOptions(original, page, name, null)["name"]
+        }
+        assertEquals(listOf("https://example.test/2-1600.jpg" to "Garden 2.jpg", "https://example.test/5-1600.jpg" to "Garden 5.jpg"), files)
+    }
+
+    @Test fun shortenedCarouselCannotSubstituteAnotherVideo() {
+        val raw = JSONObject("""{"entries":[{"formats":[{}]}]}""")
+        assertTrue(VideoSites.requestedVideoMissing(raw, 2))
+    }
+
+    @Test fun publicGalleryUsesPostOrderAndOnlyExplicitOriginals() {
+        val page = "https://www.reddit.com/gallery/abc123"
+        val post = JSONObject().put("id", "abc123").put("title", "Garden")
+        val metadata = JSONObject()
+        val items = JSONArray()
+        for (i in 6 downTo 1) {
+            items.put(JSONObject().put("media_id", "p$i"))
+            metadata.put("p$i", JSONObject("""{"e":"Image","s":{"u":"https://preview.redd.it/$i.jpg?x=a&amp;y=b","x":1600,"y":1600},"p":[{"u":"https://preview.redd.it/$i-small.jpg","x":128,"y":128}]}"""))
+        }
+        post.put("gallery_data", JSONObject().put("items", items)).put("media_metadata", metadata)
+        fun read() = PhotoReader.redditGallery(page, """<script type="application/json">$post</script>""")
+        val result = read()!!
+        assertEquals("Garden", result.getString("title"))
+        val photos = VideoSiteInfo.photosOf(result)
+        assertEquals(6, photos.size)
+        assertEquals("media:Reddit:p5", photos[1].identity)
+        assertEquals(listOf(5,2).map { "https://preview.redd.it/$it.jpg?x=a&y=b" }, listOf(photos[1].url, photos[4].url))
+        assertEquals("https://preview.redd.it/5-small.jpg", photos[1].preview)
+        post.put("id", "unrelated")
+        assertNull(read())
+        post.put("id", "abc123")
+        metadata.getJSONObject("p2").getJSONObject("s").put("u", "https://example.test/cover.jpg")
+        assertNull(read())
+    }
+
+    @Test fun mixedBoardKeepsTheBoardTitleAndTheChosenVideo() {
+        val raw = JSONObject("""{"extractor_key":"PinterestCollection","title":"Garden","entries":[
+            {"id":"clip1","title":"Pin","formats":[{"url":"https://example.test/first.mp4"}]},
+            {"id":"pin2","thumbnails":[{"url":"https://i.pinimg.com/originals/2.jpg","width":900,"height":900}]},
+            {"id":"clip3","formats":[{"url":"https://example.test/third.mp4"}]}]}""")
+        val first = VideoSites.trim(raw)
+        assertEquals("Garden", first.getString("title"))
+        assertEquals(listOf(2), VideoSiteInfo.photosOf(first).map { it.position })
+        val video = VideoSiteInfo.videoItemsOf(first).last()
+        val id = VideoSiteInfo.postId(video.position, false, video.mediaId)
+        assertTrue(VideoSiteInfo.matchesPostEntry(id, 3, false, VideoSites.trim(raw, 3).getString("id")))
+        raw.getJSONArray("entries").getJSONObject(2).put("id", "other")
+        assertFalse(VideoSiteInfo.matchesPostEntry(id, 3, false, VideoSites.trim(raw, 3).getString("id")))
+        raw.getJSONArray("entries").remove(2)
+        assertTrue(VideoSites.requestedVideoMissing(raw, 3))
+    }
+
+    @Test fun boardBeyondTwenty() {
+        val pins = JSONArray()
+        repeat(500) { pins.put(JSONObject("""{"thumbnails":[{"url":"https://i.pinimg.com/originals/$it.jpg"}]}""")) }
+        val board = JSONObject().put("extractor_key", "PinterestCollection")
+        board.put("entries", pins)
+        assertFalse(VideoSites.boardTooLarge(board))
+        val images = VideoSites.imagesOf(board, pins)!!
+        pins.put(JSONObject())
+        assertTrue(VideoSites.boardTooLarge(board))
+        assertEquals(500, images.length())
+        assertEquals(500, images.getJSONObject(499).getInt("position"))
+        assertEquals(500, VideoHosts.photoPosition(VideoHosts.photoLink("https://www.pinterest.com/alice/garden/", 500)))
+        assertNull(VideoHosts.photoPosition("https://www.pinterest.com/alice/garden/?img_index=501"))
+    }
+
+    @Test fun adjacentIndicesAreReplaced() {
+        val page = "https://www.instagram.com/p/example/?img_index=1&img_index=3&x=a%2Bb&img_index=4&%69mg_index=3#old"
+        val nested = "https://www.instagram.com/p/example/?next=a?img_index=3"
+        assertEquals(5, VideoHosts.photoPosition(VideoHosts.photoLink(nested, 5)))
+        for (n in listOf(2, 5)) assertEquals("https://www.instagram.com/p/example/?x=a%2Bb&img_index=$n", VideoHosts.photoLink(page, n))
+    }
+
+    @Test fun xPreviewLeavesTheOriginalAndItsIdentityAlone() {
+        val original = "https://pbs.twimg.com/media/Photo?format=png&name=orig"
+        val answer = PhotoReader.answer("X", "Post", "https://x.com/a/status/12345",
+            listOf(PhotoReader.Item(listOf(PhotoReader.Size(original, 2048, 1024)))))!!
+        val photo = VideoSiteInfo.photosOf(answer).single()
+        assertEquals(original, photo.url)
+        assertEquals(original, photo.identity)
+        assertEquals("https://pbs.twimg.com/media/Photo?format=png&name=small", photoPreview(photo.url, photo.preview))
+    }
+
+    @Test fun originalIsNeverAThumbnail() {
+        assertNull(photoPreview("full", "full"))
+        assertNull(photoPreview("full#original", "full#preview"))
+        assertEquals("small", photoPreview("full", "small"))
+    }
+}

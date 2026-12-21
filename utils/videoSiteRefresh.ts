@@ -1,8 +1,9 @@
 // Video sites: retry a refused download with fresh links. Pure helpers; the hook
 // in components/transfers/useVideoSiteRefresh.ts does the work. Plain node can import this file.
+import { sha256Hex } from './search/sha256.ts';
 import type { DownloadSnapshot } from 'maglev-engine';
 import { audioOptionFor, audioSaveOf, type AudioCodec, type AudioFormatPref, type AudioSource } from './audioLadder.ts';
-import { isReadableSiteUrl, isVideoSiteUrl, photoAtPage, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto } from './videoSites.ts';
+import { isReadableSiteUrl, isVideoSiteUrl, photoAtPage, photoIdentity, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto } from './videoSites.ts';
 
 /** One automatic try per download per hour. */
 export const REFRESH_COOLDOWN_MS = 60 * 60 * 1000;
@@ -100,12 +101,29 @@ export function isPhotoName(name: string): boolean {
   return /\.(jpe?g|png|webp|heic|heif|avif)$/i.test((name ?? '').trim());
 }
 
-/**
- * The same photo in a fresh read: the one at the place its page link names (`img_index`, else the first). Never by
- * size: a carousel's photos often share one size, and a fresh read gives the same place the same photo.
- */
-export function pickSamePhoto(info: Pick<VideoSiteInfo, 'photos'>, pageUrl: string): VideoSitePhoto | null {
-  return photoAtPage(info, pageUrl);
+/** A queue mark survives a rename. Never refresh its video from a different item at the same slot. */
+export function hasVideoOrigin(origin?: string | null): boolean {
+  return /(?:^|:)video-\d+@/.test(origin ?? '');
+}
+
+export function matchesMarkedVideo(origin: string | null | undefined, id: string): boolean {
+  if (!hasVideoOrigin(origin)) return true;
+  const digest = origin?.match(/(?:^|:)video-\d+@([a-f0-9]{64})$/)?.[1];
+  return !!id.trim() && digest === sha256Hex(id.trim());
+}
+
+/** New direct and queue adds carry the selected image even after a rename. */
+export function hasPhotoOrigin(origin?: string | null): boolean {
+  return /(?:^|:)photo-\d+@/.test(origin ?? '');
+}
+
+/** Older imports only recorded a page. A marked add must resolve to exactly one original. */
+export function pickSamePhoto(info: Pick<VideoSiteInfo, 'photos'>, pageUrl: string, origin?: string | null): VideoSitePhoto | null {
+  if (!hasPhotoOrigin(origin)) return photoAtPage(info, pageUrl);
+  const id = origin?.match(/(?:^|:)photo-\d+@([a-f0-9]{64})$/)?.[1];
+  if (!id) return null;
+  const matches = info.photos.filter(p => photoIdentity(p) === id);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 /**

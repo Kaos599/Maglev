@@ -940,11 +940,20 @@ object VideoSites {
      * to the video read, so All is offered. The photo answer is cached like any read.
      */
     private fun photosOr(context: Context, read: Read, ytdlp: () -> Answer): Answer {
-        if (PhotoReader.siteOf(read.url) == null) return ytdlp()
+        val site = PhotoReader.siteOf(read.url) ?: return ytdlp()
+        // An explicit gallery is a public photo page. Do not request Reddit's account-only JSON.
+        if (site == "Reddit" && VideoHosts.pathOf(read.url).startsWith("/gallery/")) {
+            val photos = PhotoReader.read(read.url, read.photoStop)
+            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            val text = photos?.toString() ?: throw VideoSitesException(NO_VIDEO, "Couldn't read this gallery.")
+            store(context, read.url, text)
+            return Answer(text, SignInUse(false, "", null, false))
+        }
         val answer = try {
             ytdlp()
         } catch (e: VideoSitesException) {
             if (e.code !in PHOTO_FALLBACK || read.killing) throw e
+            if (site == "Reddit" && e.code !in setOf(NO_VIDEO, NOT_SUPPORTED, "SITE_NO_FORMAT")) throw e
             val photos = PhotoReader.read(VideoHosts.postLink(read.url), read.photoStop)
             // The lookup is its own request, which a Stop or the time limit can't break: check after it, even when it found nothing.
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
@@ -976,7 +985,10 @@ object VideoSites {
         context, read, acct,
         build = {
             it.addOption("--dump-single-json")
-            it.addOption("--no-playlist")
+            if (VideoHosts.isPinterest(read.url)) {
+                // One extra entry distinguishes a complete board from a truncated one.
+                it.addOption("--playlist-end", (MAX_IMAGES + 1).toString())
+            } else it.addOption("--no-playlist")
             // A photo post has no video: without this yt-dlp stops on "There is no video in this post" and its photos are lost.
             if (keepsPhotos(read.url)) it.addOption("--ignore-no-formats-error")
         },
@@ -994,8 +1006,11 @@ object VideoSites {
         }
         ReadTiming.mark(id, host, "json", parseBegan, "bytes=${resp.out.length}")
         val use = useOf(context, read.url, acct, resp)
+        if (VideoHosts.isPinterest(read.url) && boardTooLarge(raw)) {
+            throw VideoSitesException(FAILED, "This board has more than $MAX_IMAGES items. Open a smaller board or a pin.")
+        }
         // An Instagram link with `img_index` (a carousel item Maglev saved by its place) reads the video at that place.
-        val position = if (VideoHosts.isInstagram(read.url)) VideoHosts.photoPosition(read.url) else null
+        val position = if (keepsPhotos(read.url)) VideoHosts.photoPosition(read.url) else null
         // A queue entry asked for one video; if that one is gone on this read, saving the first video under its name is wrong.
         // Only a queue read is that strict: a link someone pasted with a place that holds a photo still opens the post's choices.
         if (read.queueId != null && requestedVideoMissing(raw, position)) throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
@@ -1401,12 +1416,14 @@ object VideoSites {
         "has_drm", "dynamic_range", "manifest_url",
     )
 
-    /** True when [position] names an entry without formats while the post has other videos, so [trim] would fall back to another one. */
+    /** Reject a vanished slot or a photo slot that would make [trim] substitute another video. */
     fun requestedVideoMissing(raw: JSONObject, position: Int?): Boolean {
-        if (position == null || raw.has("formats")) return false
-        val entries = raw.optJSONArray("entries") ?: return false
+        if (position == null) return false
+        if (raw.has("formats")) return position != 1
+        val entries = raw.optJSONArray("entries") ?: return true
         fun hasVideo(i: Int) = (entries.optJSONObject(i)?.optJSONArray("formats")?.length() ?: 0) > 0
-        if (position < 1 || position > entries.length() || hasVideo(position - 1)) return false
+        if (position !in 1..entries.length()) return true
+        if (hasVideo(position - 1)) return false
         return (0 until entries.length()).any { hasVideo(it) }
     }
 
@@ -1459,27 +1476,28 @@ object VideoSites {
             if (kept.length() > 0) out.put("chapters", kept)
         }
         val images = imagesOf(raw, if (picked != null) entries else null)
-        if (picked != null && entries != null) {
-            // With photos in the post, the count is of its videos: the photos are their own choice, not "the first".
-            var videos = 0
-            for (i in 0 until entries.length()) if ((entries.optJSONObject(i)?.optJSONArray("formats")?.length() ?: 0) > 0) videos++
-            out.put("playlist_count", if (images != null) videos else entries.length())
-        }
+        if (images == null && picked != null && entries != null) out.put("playlist_count", entries.length())
         if (images != null) {
             out.put("images", images)
+            if (raw.optString("extractor_key").startsWith("Pinterest") && !raw.isNull("title")) out.put("title", raw.getString("title"))
             // A post of photos and videos: where each video is, so "All" can save every item in its place.
             if (picked != null && entries != null) {
                 val videos = JSONArray()
                 for (i in 0 until entries.length()) {
                     val entry = entries.optJSONObject(i) ?: continue
-                    if ((entry.optJSONArray("formats")?.length() ?: 0) == 0) continue
+                    val hasFormats = (entry.optJSONArray("formats")?.length() ?: 0) > 0
+                    val d = entry.optDouble("duration", 0.0)
+                    // imagesOf rejects a video's cover even when the site omitted its formats.
+                    if (!hasFormats && !(d > 0)) continue
                     val v = JSONObject().put("position", i + 1)
+                    if (!hasFormats) v.put("unavailable", true)
+                    if (!entry.isNull("id")) v.put("media_id", entry.optString("id"))
                     val thumb = if (entry.isNull("thumbnail")) "" else entry.optString("thumbnail", "")
                     if (thumb.startsWith("https://", ignoreCase = true)) v.put("thumbnail", thumb)
-                    val d = entry.optDouble("duration", 0.0)
                     if (d > 0) v.put("duration", d)
                     videos.put(v)
                 }
+                out.put("playlist_count", videos.length())
                 if (videos.length() > 0) out.put("video_items", videos)
             }
             // A post of photos only: the post is the title, and it is one page, not a playlist to pick from.
@@ -1515,8 +1533,12 @@ object VideoSites {
         return out
     }
 
-    private const val MAX_IMAGES = 20
+    private const val MAX_IMAGES = 500
     private const val MAX_IMAGE_SIZES = 12
+
+    /** One queue must fit the entire board. Do not offer a partial Select all. */
+    internal fun boardTooLarge(raw: JSONObject): Boolean =
+        (raw.optJSONArray("entries")?.length() ?: 0) > MAX_IMAGES || raw.optInt("playlist_count", 0) > MAX_IMAGES
 
     /**
      * The photos of an Instagram post, each with its place in the post (1-based) and its picture links with their
@@ -1549,7 +1571,11 @@ object VideoSites {
             }
             if (sizes.isEmpty()) return
             // yt-dlp lists the best last: keep the end of a long list.
-            out.put(JSONObject().put("position", position).put("candidates", JSONArray(sizes.takeLast(MAX_IMAGE_SIZES))))
+            val image = JSONObject().put("position", position).put("candidates", JSONArray(sizes.takeLast(MAX_IMAGE_SIZES)))
+            val id = if (item.isNull("id")) "" else item.optString("id").trim()
+            val provider = if (key.startsWith("Pinterest", ignoreCase = true)) "Pinterest" else "Instagram"
+            if (id.isNotEmpty()) image.put("media_id", "$provider:$id")
+            out.put(image)
         }
         if (entries != null) {
             for (i in 0 until entries.length()) entries.optJSONObject(i)?.let { add(it, i + 1) }
