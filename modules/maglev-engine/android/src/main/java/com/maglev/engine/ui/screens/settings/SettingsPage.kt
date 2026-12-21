@@ -33,8 +33,8 @@ import com.maglev.engine.ui.theme.MaglevTypeSize
  * A settings sub-screen: a 56 dp header with Back and the title, then a scrolling body with
  * instant-apply content. Port of `SettingsPage` in components/settings/SettingsParts.tsx.
  *
- * The `focus` search param (scroll to a row and highlight it) is not ported yet: it needs the
- * settings index and anchors on the Compose side.
+ * The `focus` search param (scroll to a row and highlight it) is handled here once, through
+ * [SettingsFocusProvider]: a screen anchors its rows with [FocusAnchor].
  */
 @Composable
 internal fun SettingsPage(
@@ -44,6 +44,8 @@ internal fun SettingsPage(
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
+    val target = rememberFocusTarget()
+    val done = rememberFocusDone()
     Column(Modifier.fillMaxSize().background(colors.bg).safeDrawingPadding()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = MaglevSpacing.sm),
@@ -67,8 +69,11 @@ internal fun SettingsPage(
                 .padding(MaglevSpacing.lg)
                 .padding(bottom = MaglevSpacing.xxxl),
             verticalArrangement = Arrangement.spacedBy(MaglevSpacing.lg),
-            content = content,
-        )
+        ) {
+            SettingsFocusProvider(target = target, onDone = done) {
+                Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.lg), content = content)
+            }
+        }
     }
 }
 
