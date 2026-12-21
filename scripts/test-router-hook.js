@@ -223,7 +223,7 @@ check('the imperative router unbinds with the host', host.router.canGoBack() ===
 // another, so hooks must read the entry their screen was mounted for, not the global top.
 const stateAt = (entries, tab = '/') => ({
   mode: 'main',
-  stack: entries.map(([destination, params]) => ({ destination, params: params ?? {} })),
+  stack: entries.map(([destination, params, key]) => ({ destination, params: params ?? {}, ...(key === undefined ? {} : { key }) })),
   tab,
 });
 // Each screen reads the same live provider state, exactly like the retained tree does.
@@ -436,6 +436,15 @@ views = stackViews(renderStack(stateOf(['/download/[id]', { id: 'a' }])));
 check('back returns to the entry that was mounted', views.length === 1 && views[0].key === firstKey);
 views = stackViews(renderStack(stateOf(['/download/[id]', { id: 'a' }], ['/torrent/[id]', { id: 't' }])));
 check('replace drops the replaced entry and mounts the new one', views.length === 2 && views[1].key !== secondKey);
+
+// Identity is the entry key: setParams keeps it, so the screen stays; a replace renews it,
+// so the screen remounts even when the pathname is unchanged.
+views = stackViews(renderStack(stateOf(['/download/[id]', { id: 'a' }, 7])));
+const paramKey = views[0].key;
+views = stackViews(renderStack(stateOf(['/download/[id]', { id: 'b' }, 7])));
+check('a param change keeps the retained screen', views.length === 1 && views[0].key === paramKey, `${paramKey} / ${views[0]?.key}`);
+views = stackViews(renderStack(stateOf(['/download/[id]', { id: 'a' }, 8])));
+check('a replace remounts the screen even on the same pathname', views.length === 1 && views[0].key !== paramKey, `${paramKey} / ${views[0]?.key}`);
 
 // Stack order: a deeper screen keeps the tab shell below it, mounted from the first frame.
 views = stackViews(renderStack(stateOf(['/'], ['/download/[id]', { id: 'a' }])));

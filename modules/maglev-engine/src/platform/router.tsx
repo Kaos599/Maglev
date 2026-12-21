@@ -120,8 +120,9 @@ interface RetainedScreen {
 
 /**
  * The screens a Stack renders for [stack], bottom to top. Every stack entry is its own screen,
- * keyed by its slot and path, so /download/a then /download/b are two instances and going back
- * returns to the first one. A layout (the tab shell) is the exception: consecutive entries that
+ * keyed by its entry key, so /download/a then /download/b are two instances and going back
+ * returns to the first one, while setParams keeps the instance and a replace renews it. A
+ * layout (the tab shell) is the exception: consecutive entries that
  * render the same layout share one instance, at the newest entry's slot, because the shell holds
  * every tab. Deriving the list from the stack keeps it in stack order and drops what was popped
  * or replaced, with no list to mutate while rendering.
@@ -143,7 +144,10 @@ export function retainedScreens(stack: readonly NavEntry[], depth: number): Reta
     out.push({
       // A layout's key follows the run of entries it holds, not the newest entry, so switching
       // tabs keeps the shell mounted; two separate runs (a tab pushed over a screen) differ.
-      key: layout ? `layout:${depth}:${i}` : `screen:${i}:${entryPathname(entry)}`,
+      // A screen's key is its entry's identity: setParams keeps it (same screen, new params),
+      // a replace renews it (a new screen, even on the same pathname). An entry built by hand
+      // with no key falls back to its slot and pathname.
+      key: layout ? `layout:${depth}:${i}` : entry.key ? `screen:${entry.key}` : `screen:${i}:${entryPathname(entry)}`,
       slot: { index: i, destination: entry.destination, entry },
       chain,
       index: depth,
