@@ -1,5 +1,15 @@
+buildscript {
+    // The Compose compiler ships with Kotlin, and its version must match the compiler the root project uses.
+    // expo-modules-core resolves it the same way (node_modules/expo-modules-core/android/build.gradle).
+    def kotlinVersion = rootProject.ext.has("kotlinVersion") ? rootProject.ext.get("kotlinVersion") : "2.2.0"
+    dependencies {
+        classpath "org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:${kotlinVersion}"
+    }
+}
+
 apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 group = 'com.maglev.engine'
 version = '0.1.0'
@@ -11,6 +21,11 @@ def safeExtGet(prop, fallback) {
 android {
     namespace "com.maglev.engine"
     compileSdkVersion safeExtGet("compileSdkVersion", 37)
+
+    // Jetpack Compose draws the UI that is being ported screen by screen (handbook/designs/ui-port.md).
+    buildFeatures {
+        compose true
+    }
 
     testOptions {
         // Media3's muxer logs through android.util.Log; the unit test that writes a tiny mp4 needs it to do nothing.
@@ -67,6 +82,11 @@ dependencies {
     // The version comes from the RN Gradle plugin.
     implementation "com.facebook.react:react-android"
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.23"
+    // Compose host (U0.1) and theme bridge (U0.2). foundation 1.7.6 is the version expo-modules-core
+    // resolves, so the app has one Compose runtime rather than two.
+    implementation "androidx.compose.ui:ui:1.7.6"
+    implementation "androidx.compose.foundation:foundation:1.7.6"
+    implementation "androidx.activity:activity-compose:1.9.3"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
     implementation "androidx.core:core-ktx:1.17.0"
     // The connection test of pull request builds (debug/ConnectionTest.kt). React Native already ships this OkHttp
