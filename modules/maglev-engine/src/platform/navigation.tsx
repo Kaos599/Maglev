@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { BackHandler, Pressable, Text, View } from 'react-native';
 import * as nav from './navigationState.ts';
 import { resolveHref, ROUTE_DESTINATIONS, type Href } from './nav.ts';
 import { SCREEN_LOADERS } from './screenRegistry.generated.ts';
@@ -60,10 +60,50 @@ export function NavigationProvider({
   const value = useMemo(() => ({ state, rules, apply, current }), [state, rules, apply, current]);
   return (
     <NavigationContext.Provider value={value}>
+      <BackGuard />
       <RouterBinding />
       {children}
     </NavigationContext.Provider>
   );
+}
+
+/**
+ * The host's hardware-back consumer, rendered before the screens so it registers first.
+ * React Native calls BackHandler listeners last-registered-first, and a screen always
+ * mounts after the host, so every screen's handler (Settings pages, the browser, the
+ * Transfers selection, onboarding) is called before this one; a screen that returns true
+ * stops the press there, so the host never handles it twice.
+ *
+ * This is the fallback for a pushed screen with no handler of its own (Settings -> About):
+ * pop the stack, else go back to Transfers (Issue #77), else let Android leave the app.
+ */
+function BackGuard() {
+  const { rules, apply, current } = useNavigation();
+  // The listener is registered once, so it reads the latest rules by ref: re-registering
+  // would move it to the end of the line and put it ahead of the mounted screens.
+  const rulesRef = useRef(rules);
+  rulesRef.current = rules;
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const state = current();
+      if (state.stack.length > 1) {
+        apply((s) => nav.back(s));
+        return true;
+      }
+      if (state.mode === 'main' && nav.top(state).destination !== nav.MAIN_ROOT) {
+        // Issue #77: on any tab but Transfers, Back goes to Transfers instead of leaving
+        // the app. The stack root becomes Transfers too, so the tab and pathname agree.
+        const next = nav.dismissTo(nav.switchTab(state, nav.MAIN_ROOT), rulesRef.current, nav.MAIN_ROOT);
+        if (next) {
+          apply(next);
+          return true;
+        }
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [apply, current]);
+  return null;
 }
 
 function useNavigation(): NavigationContextValue {

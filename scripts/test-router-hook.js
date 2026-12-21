@@ -7,6 +7,8 @@
 // re-runs when the caller's callback identity changes, navigate updates/jumps instead of pushing, and two
 // calls in one handler both land. Retained screens (kept below the top, or a visited tab behind another)
 // keep their own route context and blur while hidden, and a tab press moves the state's tab with the stack.
+// Hardware Back is the host's fallback: after any screen handler (the host registers first, so it runs
+// last), it pops, returns to Transfers, then lets Android leave the app.
 // navigation.tsx needs JSX and hooks, so it is transpiled with TypeScript and run against a small hook
 // harness here; the pure decisions run for real.
 const fs = require('fs');
@@ -109,6 +111,25 @@ function reactHarness() {
   return { react, jsxRuntime };
 }
 
+// React Native's BackHandler: listeners are called last-registered-first, and the
+// first one that returns true stops the press. The host registers before the screens.
+const backListeners = [];
+const BackHandler = {
+  addEventListener(_event, handler) {
+    backListeners.push(handler);
+    return {
+      remove() {
+        const index = backListeners.indexOf(handler);
+        if (index >= 0) backListeners.splice(index, 1);
+      },
+    };
+  },
+  dispatchBack() {
+    for (let i = backListeners.length - 1; i >= 0; i--) if (backListeners[i]()) return true;
+    return false;
+  },
+};
+
 const realRequire = require;
 const { react, jsxRuntime } = reactHarness();
 const source = fs.readFileSync(navFile, 'utf8');
@@ -125,7 +146,7 @@ const loaded = { exports: {} };
 const requireFromHost = (id) => {
   if (id === 'react') return react;
   if (id === 'react/jsx-runtime') return jsxRuntime;
-  if (id === 'react-native') return { Pressable: 'Pressable', Text: 'Text', View: 'View' };
+  if (id === 'react-native') return { BackHandler, Pressable: 'Pressable', Text: 'Text', View: 'View' };
   if (id.startsWith('.')) return realRequire(path.resolve(path.dirname(navFile), id));
   return realRequire(id);
 };
@@ -217,6 +238,60 @@ const unbind = bindRun.fn();
 check('the imperative router is bound while the host is mounted', host.router.canGoBack() === true);
 unbind();
 check('the imperative router unbinds with the host', host.router.canGoBack() === false);
+
+// ---- hardware Back: the host's fallback -------------------------------------
+// The host renders its back guard before the screens (first child), and React Native
+// calls listeners last-registered-first: a screen that registers later wins, and its
+// true stops the press before the host sees it.
+const childrenNow = Array.isArray(tree.props.children) ? tree.props.children : [tree.props.children];
+const backGuard = childrenNow.find((child) => child && typeof child.type === 'function' && child.type.name === 'BackGuard');
+check('NavigationProvider renders the back guard first, before the screens', childrenNow.indexOf(backGuard) === 0);
+const backInstance = react.instance();
+backInstance.begin();
+context.provided = tree.props.value;
+backGuard.type();
+const backRun = react.effects.at(-1);
+const backCleanup = backRun.fn();
+check('the host registers one hardware back listener', backListeners.length === 1);
+
+// Popping the stack comes first.
+provider.apply({ mode: 'main', stack: [{ destination: '/', params: {} }, { destination: '/settings/about', params: {} }], tab: '/' });
+check(
+  'back pops a pushed screen',
+  BackHandler.dispatchBack() === true && provider.current().stack.length === 1 && nav.top(provider.current()).destination === '/',
+  JSON.stringify(provider.current()),
+);
+// At a tab root other than Transfers, Back returns to Transfers (Issue #77).
+provider.apply({ mode: 'main', stack: [{ destination: '/search', params: {} }], tab: '/search' });
+check(
+  'back on another tab goes to Transfers',
+  BackHandler.dispatchBack() === true && nav.top(provider.current()).destination === '/' && provider.current().tab === '/',
+  JSON.stringify(provider.current()),
+);
+// On the Transfers root, and on the onboarding root, the host declines and Android decides.
+provider.apply({ mode: 'main', stack: [{ destination: '/', params: {} }], tab: '/' });
+check('back on Transfers falls through to Android', BackHandler.dispatchBack() === false && provider.current().stack.length === 1);
+provider.apply({ mode: 'onboarding', stack: [{ destination: '/onboarding', params: {} }], tab: '/' });
+check('back on the onboarding root falls through to its screen and Android', BackHandler.dispatchBack() === false);
+
+// A screen's handler registered later runs first; when it returns true the host does not also pop.
+provider.apply({ mode: 'main', stack: [{ destination: '/', params: {} }, { destination: '/settings/about', params: {} }], tab: '/' });
+let screenRuns = 0;
+const screenSub = BackHandler.addEventListener('hardwareBackPress', () => {
+  screenRuns++;
+  return true;
+});
+check(
+  'a screen that registers later wins and the host does not also pop',
+  BackHandler.dispatchBack() === true && screenRuns === 1 && provider.current().stack.length === 2,
+  JSON.stringify(provider.current()),
+);
+screenSub.remove();
+const passSub = BackHandler.addEventListener('hardwareBackPress', () => false);
+check('the host handles the press when the screen passes', BackHandler.dispatchBack() === true && provider.current().stack.length === 1);
+passSub.remove();
+backCleanup();
+check('the host removes its listener on unmount', backListeners.length === 0);
 
 // ---- retained screens: own route context, real focus, tab state -------------
 // The host keeps a screen mounted below the top and a visited tab mounted behind
