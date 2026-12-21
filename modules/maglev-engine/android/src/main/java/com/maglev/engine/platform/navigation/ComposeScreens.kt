@@ -24,6 +24,7 @@ import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.data.NameLinesStore
 import com.maglev.engine.ui.data.TabPrefsStore
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.licenses.LicensesScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -53,6 +54,8 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
             },
+            // Settings › Licenses (US40): the generated rows, no store of its own.
+            "/settings/licenses" to ComposeScreen { _, navigation -> LicensesScreen(navigation) },
         ),
     )
 
