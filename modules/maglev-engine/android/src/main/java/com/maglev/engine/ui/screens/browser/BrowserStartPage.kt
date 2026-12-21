@@ -23,7 +23,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -93,7 +92,6 @@ internal fun StartPage(
                     sub = b.host,
                     glyph = siteInitial(b.host),
                     label = if (b.host.isNotEmpty()) "${b.title}, ${b.host}" else b.title,
-                    hint = BookmarkCopy.tileHint,
                     onPress = { onOpenBookmark(b) },
                 )
             }
@@ -145,8 +143,7 @@ private fun Tiles(label: String, count: Int, tile: @Composable (Int) -> Unit) {
 
 /**
  * A bookmark or frequent-site tile: a glyph square, a title and an optional host. One button:
- * its label is the title and host, its hint says a long press has more (the hint is spoken, not
- * drawn), and the inner text is hidden from the tree so it is read once.
+ * its label is the title and host, and the inner text is hidden from the tree so it is read once.
  */
 @Composable
 private fun Tile(
@@ -155,7 +152,6 @@ private fun Tile(
     label: String,
     onPress: () -> Unit,
     sub: String? = null,
-    hint: String? = null,
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
@@ -167,10 +163,7 @@ private fun Tile(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .semantics {
-                    contentDescription = label
-                    if (hint != null) this.hint = hint
-                },
+                .semantics { contentDescription = label },
     ) { pressed ->
         Row(
             Modifier
@@ -222,7 +215,8 @@ private fun RecentRow(row: StartRecent, onPress: () -> Unit) {
                 .heightIn(min = 56.dp)
                 .background(if (pressed) colors.surfaceRaised else colors.bg)
                 .drawBehind {
-                    drawLine(colors.border, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1f)
+                    val y = size.height - 1f
+                    drawLine(colors.border, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                 }
                 .padding(vertical = MaglevSpacing.sm)
                 .clearAndSetSemantics {},

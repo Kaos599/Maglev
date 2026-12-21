@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.maglev.engine.ui.data.BrowserTabsState
 import com.maglev.engine.ui.data.browserHost
-import com.maglev.engine.ui.data.tabTitle
 import com.maglev.engine.ui.kit.Button
 import com.maglev.engine.ui.kit.ButtonVariant
 import com.maglev.engine.ui.kit.IconButton
@@ -350,7 +349,7 @@ internal fun ClearSiteDialog(host: String, onClear: () -> Unit, onClose: () -> U
                     modifier = Modifier.weight(1f),
                 )
                 Button(
-                    "Cancel",
+                    BrowserTabsCopy.ThisPage.cancel,
                     onClose,
                     variant = ButtonVariant.Secondary,
                     fullWidth = true,

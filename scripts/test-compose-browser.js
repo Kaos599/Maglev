@@ -190,7 +190,7 @@ mustHave('noWebView (but solver)', block(rn.copy, 'export const noWebView = {', 
 mustList(
   'bookmarkCopy, the start page',
   rn.bookmarkCopy,
-  ['Bookmarks', 'Frequent sites', 'Recent', 'Recent pages', 'See all', 'No bookmarks yet', 'Open a page, then choose Bookmark from the page menu.', 'Bookmarked', 'Opens the page. Long press for more.'],
+  ['Bookmarks', 'Frequent sites', 'Recent', 'Recent pages', 'See all', 'No bookmarks yet', 'Open a page, then choose Bookmark from the page menu.', 'Bookmarked'],
 );
 mustHave('browser start-page empty state', block(rn.settingsCopy, 'allHidden: {', '},'));
 mustHave('empty.browser.crashed', block(rn.copy, 'crashed: {', '},'));
@@ -311,13 +311,11 @@ check(
     /liveRegion = LiveRegionMode.Polite/.test(kt.screen) && /findCountLabel\(query, result\)/.test(kt.screen),
 );
 check(
-  'a start-page tile is one button: the label is title and host, the hint is spoken',
+  'a start-page tile is one button labelled with its title and host',
   /accessibilityRole="button"/.test(rn.start) &&
     /accessibilityLabel=\{sub \? `\$\{title\}, \$\{sub\}` : title\}/.test(rn.start) &&
-    /accessibilityHint=\{hint\}/.test(rn.start) &&
     /role = Role.Button/.test(kt.start) &&
-    /contentDescription = label/.test(kt.start) &&
-    /this.hint = hint/.test(kt.start),
+    /contentDescription = label/.test(kt.start),
 );
 check(
   'a recent row speaks its title and address',

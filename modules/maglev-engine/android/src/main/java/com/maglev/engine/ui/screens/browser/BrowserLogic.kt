@@ -4,8 +4,10 @@ import com.maglev.engine.ui.data.BrowserBlockedPage
 import com.maglev.engine.ui.data.BrowserLoadError
 import com.maglev.engine.ui.data.BrowserPrefs
 import com.maglev.engine.ui.data.BrowserStartData
+import com.maglev.engine.ui.data.BrowserTab
 import com.maglev.engine.ui.data.BrowserTabData
 import com.maglev.engine.ui.data.FoundFile
+import com.maglev.engine.ui.data.isBlank
 import com.maglev.engine.ui.data.SearchEngineEntry
 import com.maglev.engine.ui.data.StartBookmark
 import com.maglev.engine.ui.data.StartFrequent
@@ -100,6 +102,12 @@ internal fun padlockLabel(hasUrl: Boolean, secure: Boolean, hasBlockedRedirect: 
 
 /** The page host the bar and site sheet act on: the page's, else the tab's. */
 internal fun pageHostOf(pageUrl: String, tabUrl: String): String = browserHost(pageUrl.ifEmpty { tabUrl })
+
+/** The tab's name in the switcher (TabSwitcher `titleOf`): its title, else the host, else New tab. */
+internal fun tabTitle(tab: BrowserTab): String =
+    tab.title.ifBlank {
+        if (isBlank(tab)) BrowserTabsCopy.Switcher.blankTitle else browserHost(tab.url).ifBlank { tab.url }
+    }
 
 /** The progress bar's fill, 0–1; a page with no progress is indeterminate. */
 internal fun progressFraction(progress: Int): Float = (progress.coerceIn(0, 100)) / 100f
@@ -218,6 +226,9 @@ internal fun browserMenuRows(input: BrowserMenuInput): List<BrowserMenuRow> =
         if (!input.inTab) add(BrowserMenuRow("closeBrowser", "close", PageMenuCopy.closeBrowser))
     }
 
+/** What a pop-up does here: the site's own choice, or the browser's policy when the site has none. */
+internal fun effectivePopupMode(siteMode: String, policy: String): String = if (siteMode == "ask") policy else siteMode
+
 /** "Blocking on · Pop-ups: Ask · 3 blocked here": the site row's live summary (browser.tsx). */
 internal fun siteSummary(input: BrowserMenuInput): String =
     listOfNotNull(
@@ -309,6 +320,25 @@ internal fun siteInitial(host: String): String {
 
 /** An address without its scheme and trailing slash, as a row shows it. */
 internal fun shownAddress(url: String): String = url.replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "").removeSuffix("/")
+
+/**
+ * The key a bookmark is known by (utils/browser/bookmarks.ts normalizeUrl): scheme and host in
+ * lower case, a bare "/" path dropped, the query kept, the fragment gone. '' for anything that
+ * is not an http(s) address with a host.
+ */
+internal fun normalizeBookmarkUrl(url: String): String {
+    val t = (url ?: "").trim()
+    val m = Regex("^(https?)://([^/?#]+)([^?#]*)(\\?[^#]*)?", RegexOption.IGNORE_CASE).find(t) ?: return ""
+    if (browserHost(t).isEmpty()) return ""
+    val path = if (m.groupValues[3] == "/") "" else m.groupValues[3]
+    return "${m.groupValues[1].lowercase()}://${m.groupValues[2].lowercase()}$path${m.groupValues[4]}"
+}
+
+/** Whether a bookmarked page is this one, by the same key the bookmark store uses. */
+internal fun isBookmarked(urls: List<String>, url: String): Boolean {
+    val key = normalizeBookmarkUrl(url)
+    return key.isNotEmpty() && urls.any { normalizeBookmarkUrl(it) == key }
+}
 
 // ---------------------------------------------------------------------------------------------
 // No WebView

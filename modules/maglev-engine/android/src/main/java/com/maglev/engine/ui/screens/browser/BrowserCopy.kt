@@ -17,6 +17,7 @@ internal object AddressCopy {
     const val clear = "Clear"
     const val placeholder = "Search or type an address"
     const val fieldLabel = "Address"
+    const val more = "More"
 
     /** The idle label is the address itself: TalkBack reads no value on a button. */
     fun idleLabel(address: String): String = if (address.isNotEmpty()) "Address, $address" else "Address, search or type an address"
@@ -35,6 +36,7 @@ internal object BrowserTabsCopy {
         const val title = "Tabs"
         const val newTab = "New tab"
         const val closeAll = "Close all tabs"
+        const val blankTitle = "New tab"
 
         fun closeTabLabel(title: String): String = "Close $title"
     }
@@ -43,6 +45,7 @@ internal object BrowserTabsCopy {
         const val clearSiteTitle = "Clear this site's data?"
         fun clearSiteBody(host: String): String = "You'll be signed out of $host."
         const val clearSiteAction = "Clear"
+        const val cancel = "Cancel"
     }
 }
 
@@ -65,7 +68,6 @@ internal object BookmarkCopy {
     const val seeAll = "See all"
     const val menuRow = "Bookmarks"
     const val savedIndicator = "Bookmarked"
-    const val tileHint = "Opens the page. Long press for more."
     val empty = EmptyCopy("No bookmarks yet", "Open a page, then choose Bookmark from the page menu.")
 
     /** Bookmarks switched off in Settings: say so, rather than asking for a bookmark the page will not show. */
@@ -75,9 +77,10 @@ internal object BookmarkCopy {
 /** One empty state: what is empty, and how to fill it. */
 internal data class EmptyCopy(val title: String, val body: String)
 
-/** empty (constants/copy.ts), the browser entry this screen shows. */
+/** empty (constants/copy.ts), the browser entry this screen shows, and its Reload. */
 internal object EmptyBrowserCopy {
     val crashed = EmptyCopy("This page stopped working", "Reload to try it again.")
+    const val reload = "Reload"
 }
 
 /** banners.browser (constants/copy.ts). */

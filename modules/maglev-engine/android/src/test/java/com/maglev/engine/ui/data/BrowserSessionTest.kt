@@ -74,13 +74,6 @@ class BrowserSessionTest {
     }
 
     @Test
-    fun `a title falls back to the host, then to New tab`() {
-        assertEquals("New tab", tabTitle(BrowserTab("a")))
-        assertEquals("example.com", tabTitle(BrowserTab("a", url = "https://example.com/x")))
-        assertEquals("Given", tabTitle(BrowserTab("a", url = "https://example.com/x", title = "Given")))
-    }
-
-    @Test
     fun `a swipe moves among the active tab's group, or the ungrouped tabs`() {
         val state =
             BrowserTabsState(

@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,32 +83,34 @@ internal fun LoadErrorPage(
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
     val copy = LoadErrorCopy.of(error.kind)
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .verticalScroll(rememberScrollState())
-            .padding(MaglevSpacing.xl),
-        verticalArrangement = Arrangement.spacedBy(MaglevSpacing.md),
-    ) {
-        Box(Modifier.weight(1f))
-        PixelIcon("warning", size = 48.dp, color = colors.warning)
-        KitText(copy.title, type.heading, colors.text, Modifier.semantics { heading() }, MaglevTypeSize.xl)
-        KitText(copy.body, type.body, colors.textMuted, fontSize = MaglevTypeSize.md)
-        Box(
+    // Centred in the viewport, and still scrollable when the copy is taller: the min height is the
+    // viewport the scroll measures inside, so no weight sits under an infinite constraint.
+    BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg)) {
+        Column(
             Modifier
                 .fillMaxWidth()
-                .background(colors.surface, RoundedCornerShape(MaglevRadius.md))
-                .border(1.dp, colors.border, RoundedCornerShape(MaglevRadius.md))
-                .padding(MaglevSpacing.md),
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .padding(MaglevSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(MaglevSpacing.md, Alignment.CenterVertically),
         ) {
-            KitText(error.url, type.mono, colors.text, fontSize = MaglevTypeSize.sm, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            PixelIcon("warning", size = 48.dp, color = colors.warning)
+            KitText(copy.title, type.heading, colors.text, Modifier.semantics { heading() }, MaglevTypeSize.xl)
+            KitText(copy.body, type.body, colors.textMuted, fontSize = MaglevTypeSize.md)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface, RoundedCornerShape(MaglevRadius.md))
+                    .border(1.dp, colors.border, RoundedCornerShape(MaglevRadius.md))
+                    .padding(MaglevSpacing.md),
+            ) {
+                KitText(error.url, type.mono, colors.text, fontSize = MaglevTypeSize.sm, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
+                Button(LoadErrorCopy.tryAgain, onTryAgain, icon = "retry", loading = busy, fullWidth = true)
+                Button(LoadErrorCopy.goBack, onGoBack, variant = ButtonVariant.Secondary, fullWidth = true)
+            }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-            Button(LoadErrorCopy.tryAgain, onTryAgain, icon = "retry", loading = busy, fullWidth = true)
-            Button(LoadErrorCopy.goBack, onGoBack, variant = ButtonVariant.Secondary, fullWidth = true)
-        }
-        Box(Modifier.weight(1f))
     }
 }
 
@@ -124,43 +128,43 @@ internal fun BlockedPage(
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .verticalScroll(rememberScrollState())
-            .padding(MaglevSpacing.xl),
-        verticalArrangement = Arrangement.spacedBy(MaglevSpacing.md),
-    ) {
-        Box(Modifier.weight(1f))
-        if (page.reason == "couldntStart") {
-            PixelIcon("warning", size = 48.dp, color = colors.warning)
-            KitText(BlockedPageCopy.couldntStartTitle, type.heading, colors.text, Modifier.semantics { heading() }, MaglevTypeSize.xl)
-            KitText(BlockedPageCopy.couldntStartBody, type.body, colors.textMuted, fontSize = MaglevTypeSize.md)
-            Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-                Button(BlockedPageCopy.tryAgain, onTryAgain, icon = "retry", fullWidth = true)
-                Button(BlockedPageCopy.goBack, onGoBack, variant = ButtonVariant.Secondary, fullWidth = true)
-            }
-        } else {
-            PixelIcon("shield", size = 48.dp, color = colors.accentText)
-            KitText(blockedPageTitle(page), type.heading, colors.text, Modifier.semantics { heading() }, MaglevTypeSize.xl)
-            KitText(blockedPageBody(page, listName), type.body, colors.textMuted, fontSize = MaglevTypeSize.md)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(colors.surface, RoundedCornerShape(MaglevRadius.md))
-                    .border(1.dp, colors.border, RoundedCornerShape(MaglevRadius.md))
-                    .padding(MaglevSpacing.md),
-            ) {
-                KitText(page.url, type.mono, colors.text, fontSize = MaglevTypeSize.sm)
-            }
-            KitText(BlockedPageCopy.openOnce, type.body, colors.textMuted, fontSize = MaglevTypeSize.md)
-            Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-                Button(BlockedPageCopy.goBack, onGoBack, icon = "back", fullWidth = true)
-                Button(BlockedPageCopy.openAnyway, onOpenAnyway, variant = ButtonVariant.Secondary, fullWidth = true)
+    BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .padding(MaglevSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(MaglevSpacing.md, Alignment.CenterVertically),
+        ) {
+            if (page.reason == "couldntStart") {
+                PixelIcon("warning", size = 48.dp, color = colors.warning)
+                KitText(BlockedPageCopy.couldntStartTitle, type.heading, colors.text, Modifier.semantics { heading() }, MaglevTypeSize.xl)
+                KitText(BlockedPageCopy.couldntStartBody, type.body, colors.textMuted, fontSize = MaglevTypeSize.md)
+                Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
+                    Button(BlockedPageCopy.tryAgain, onTryAgain, icon = "retry", fullWidth = true)
+                    Button(BlockedPageCopy.goBack, onGoBack, variant = ButtonVariant.Secondary, fullWidth = true)
+                }
+            } else {
+                PixelIcon("shield", size = 48.dp, color = colors.accentText)
+                KitText(blockedPageTitle(page), type.heading, colors.text, Modifier.semantics { heading() }, MaglevTypeSize.xl)
+                KitText(blockedPageBody(page, listName), type.body, colors.textMuted, fontSize = MaglevTypeSize.md)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(colors.surface, RoundedCornerShape(MaglevRadius.md))
+                        .border(1.dp, colors.border, RoundedCornerShape(MaglevRadius.md))
+                        .padding(MaglevSpacing.md),
+                ) {
+                    KitText(page.url, type.mono, colors.text, fontSize = MaglevTypeSize.sm)
+                }
+                KitText(BlockedPageCopy.openOnce, type.body, colors.textMuted, fontSize = MaglevTypeSize.md)
+                Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
+                    Button(BlockedPageCopy.goBack, onGoBack, icon = "back", fullWidth = true)
+                    Button(BlockedPageCopy.openAnyway, onOpenAnyway, variant = ButtonVariant.Secondary, fullWidth = true)
+                }
             }
         }
-        Box(Modifier.weight(1f))
     }
 }
 
@@ -178,7 +182,7 @@ internal fun CrashedPage(onReload: () -> Unit) {
             error = true,
             title = EmptyBrowserCopy.crashed.title,
             body = EmptyBrowserCopy.crashed.body,
-            primary = EmptyBlockAction("Reload", onReload),
+            primary = EmptyBlockAction(EmptyBrowserCopy.reload, onReload),
         )
     }
 }

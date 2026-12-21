@@ -167,7 +167,7 @@ internal fun BrowserScreen(
     val pageTitle = page.title.ifEmpty { tab?.title ?: "" }
     val pageHost = pageHostOf(page.url, tab?.url ?: "")
     val isWebPage = Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(pageUrl)
-    val savedHere = pageUrl.isNotEmpty() && start.bookmarks.any { it.url == pageUrl }
+    val savedHere = pageUrl.isNotEmpty() && isBookmarked(start.bookmarks.map { it.url }, pageUrl)
     val shownFound = visibleFound(data.found, data.dismissed)
     val foundCount = listedCount(shownFound, prefs.hideSmallFiles)
     val hintDue = foundHintDue(foundCount, data.hint, trayOpen = false, loading = page.loading)
@@ -177,6 +177,8 @@ internal fun BrowserScreen(
     val popupsAllowedHere = hostAllowed(pageHost, prefs.popupAllowHosts)
     val popupsBlockedAtSite = hostAllowed(pageHost, prefs.popupBlockHosts)
     val popupSiteMode = if (popupsBlockedAtSite) "block" else if (popupsAllowedHere) "allow" else "ask"
+    // What a pop-up actually does here: the site's choice, or the browser's when the site has none.
+    val effectivePopupMode = effectivePopupMode(popupSiteMode, prefs.popupPolicy)
     val loading = page.loading
 
     val leaveEditing: () -> Unit = {
@@ -194,13 +196,11 @@ internal fun BrowserScreen(
         editing = true
     }
 
-    BackHandler(enabled = editing || findOpen || menuOpen || siteOpen || clearOpen || switcherOpen) {
+    // Sheets and dialogs dismiss themselves (their Dialog's back), so only the bar states are here.
+    BackHandler(enabled = editing || findOpen || switcherOpen) {
         when {
             editing -> leaveEditing()
             findOpen -> findOpen = false
-            menuOpen -> menuOpen = false
-            siteOpen -> siteOpen = false
-            clearOpen -> clearOpen = false
             switcherOpen -> switcherOpen = false
         }
     }
@@ -384,7 +384,7 @@ internal fun BrowserScreen(
                 adBlock = prefs.adBlock,
                 adsAllowedHere = allowedHere,
                 visitExempt = page.visitExempt,
-                popupMode = popupSiteMode,
+                popupMode = effectivePopupMode,
                 blockedHere = data.blocked,
                 inTab = inTab,
             ),
@@ -555,11 +555,14 @@ private fun AddressBar(
             Box(
                 Modifier
                     .weight(1f)
+                    // The label is the target: 44 dp tall, the bar's own height.
+                    .height(MaglevTouch.min)
                     .clickable(role = Role.Button, onClick = onStartEditing)
                     .semantics {
                         contentDescription = AddressCopy.idleLabel(address)
                         hint = AddressCopy.idleHint
                     },
+                contentAlignment = Alignment.CenterStart,
             ) {
                 KitText(
                     address.ifEmpty { AddressCopy.placeholder },
@@ -595,7 +598,7 @@ private fun AddressBar(
             modifier =
                 Modifier
                     .size(MaglevTouch.min)
-                    .semantics { contentDescription = "More" },
+                    .semantics { contentDescription = AddressCopy.more },
         ) {
             PixelIcon("more", size = 20.dp, color = colors.text)
         }

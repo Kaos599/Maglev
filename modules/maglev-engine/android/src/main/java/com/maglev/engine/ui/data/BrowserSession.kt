@@ -34,12 +34,6 @@ internal fun activeTab(state: BrowserTabsState?): BrowserTab? = state?.tabs?.fir
 /** A tab with no address yet: it shows the start page. */
 internal fun isBlank(tab: BrowserTab?): Boolean = tab == null || tab.url.isBlank()
 
-/** The tab's name in the switcher and the swipe hint (TabSwitcher `titleOf`). */
-internal fun tabTitle(tab: BrowserTab): String =
-    tab.title.ifBlank {
-        if (isBlank(tab)) "New tab" else browserHost(tab.url).ifBlank { tab.url }
-    }
-
 /** The tabs a swipe moves among: the active tab's group, else the ungrouped tabs (swipeStrip). */
 internal fun swipeStrip(state: BrowserTabsState): List<BrowserTab> {
     val group = activeTab(state)?.group

@@ -4,6 +4,7 @@ import com.maglev.engine.ui.data.BrowserBlockedPage
 import com.maglev.engine.ui.data.BrowserLoadError
 import com.maglev.engine.ui.data.BrowserPrefs
 import com.maglev.engine.ui.data.BrowserStartData
+import com.maglev.engine.ui.data.BrowserTab
 import com.maglev.engine.ui.data.BrowserTabData
 import com.maglev.engine.ui.data.FoundFile
 import com.maglev.engine.ui.data.SearchEngineEntry
@@ -214,6 +215,14 @@ class BrowserLogicTest {
         assertEquals("Browser", browserMenuTitle(false))
     }
 
+    @Test
+    fun `a site with no pop-up choice follows the browser policy`() {
+        assertEquals("block", effectivePopupMode("ask", "block"))
+        assertEquals("allow", effectivePopupMode("ask", "allow"))
+        assertEquals("allow", effectivePopupMode("allow", "block"))
+        assertEquals("block", effectivePopupMode("block", "allow"))
+    }
+
     // --- find ---------------------------------------------------------------------------------
 
     @Test
@@ -273,6 +282,13 @@ class BrowserLogicTest {
     }
 
     @Test
+    fun `a tab title falls back to the host, then to New tab`() {
+        assertEquals("New tab", tabTitle(BrowserTab("a")))
+        assertEquals("example.com", tabTitle(BrowserTab("a", url = "https://example.com/x")))
+        assertEquals("Given", tabTitle(BrowserTab("a", url = "https://example.com/x", title = "Given")))
+    }
+
+    @Test
     fun `a tile glyph is the first letter or digit of the host`() {
         assertEquals("E", siteInitial("example.com"))
         assertEquals("E", siteInitial("www.example.com"))
@@ -284,6 +300,16 @@ class BrowserLogicTest {
     fun `an address is shown without its scheme or trailing slash`() {
         assertEquals("example.com/x", shownAddress("https://example.com/x/"))
         assertEquals("example.com", shownAddress("http://example.com/"))
+    }
+
+    @Test
+    fun `a bookmark matches by the store's own url key`() {
+        assertEquals("https://example.com/a/?b=1", normalizeBookmarkUrl("HTTPS://Example.com/a/?b=1#top"))
+        assertEquals("https://example.com", normalizeBookmarkUrl("https://example.com/"))
+        assertEquals("", normalizeBookmarkUrl("about:blank"))
+        assertTrue(isBookmarked(listOf("https://example.com/x"), "https://EXAMPLE.com/x#frag"))
+        assertFalse(isBookmarked(listOf("https://example.com/x"), "https://example.com/y"))
+        assertFalse(isBookmarked(listOf("https://example.com/x"), "about:blank"))
     }
 
     // --- no WebView ---------------------------------------------------------------------------

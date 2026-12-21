@@ -319,31 +319,43 @@ internal fun BackHandler(enabled: Boolean = true, onBack: () -> Unit) {
 }
 `,
   },
-  {
-    // The cached Compose artifact is a reduced 1.7.6 build without this property; the real
-    // 1.7.6 API is the extension property the kit imports.
-    file: 'SemanticsHint.kt',
-    text: `package androidx.compose.ui.semantics
+];
+
+// The cached Compose artifact here is a reduced 1.7.6 build without this property; the real
+// 1.7.6 API is the extension property the kit imports. Added only if the first compile says it
+// is missing, so a complete artifact is never shadowed by a stub.
+const HINT_STUB = {
+  file: 'SemanticsHint.kt',
+  text: `package androidx.compose.ui.semantics
 
 var SemanticsPropertyReceiver.hint: String
     get() = throw UnsupportedOperationException("source-only stub")
     set(_) {}
 `,
-  },
-];
+};
 for (const stub of stubs) fs.writeFileSync(path.join(stubOut, stub.file), stub.text);
 
 const composeJars = [...composeCp, ...moduleFiles('org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm'), ...moduleFiles('org.jetbrains.kotlin/kotlin-stdlib', COMPOSE_KOTLIN), androidJar];
 const composeClasspath = [...new Set(composeJars)].join(path.delimiter);
-const composeSources = [...COMPOSABLE.map((f) => path.join(ROOT, f)), ...stubs.map((s) => path.join(stubOut, s.file))];
+const baseSources = [...COMPOSABLE.map((f) => path.join(ROOT, f)), ...stubs.map((s) => path.join(stubOut, s.file))];
 const composeOut = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-browser-compose-'));
-const composeCompile = compile(composeKotlin, { classpath: composeClasspath, out: composeOut, plugins: composePlugin }, composeSources);
+let composeCompile = compile(composeKotlin, { classpath: composeClasspath, out: composeOut, plugins: composePlugin }, baseSources);
+let usedHintStub = false;
+if (composeCompile.status !== 0 && /unresolved reference 'hint'/.test(`${composeCompile.stdout || ''}${composeCompile.stderr || ''}`)) {
+  fs.writeFileSync(path.join(stubOut, HINT_STUB.file), HINT_STUB.text);
+  composeCompile = compile(composeKotlin, { classpath: composeClasspath, out: composeOut, plugins: composePlugin }, [...baseSources, path.join(stubOut, HINT_STUB.file)]);
+  usedHintStub = composeCompile.status === 0;
+}
 if (composeCompile.status !== 0) {
   failed++;
   console.error((composeCompile.stdout || '') + (composeCompile.stderr || ''));
   console.error('  FAIL the Browse composable and the kit compile against the cached Compose artifacts');
 } else {
-  check(`${COMPOSABLE.length} Composable sources compile against Compose 1.7.6 with the Compose compiler plugin`, true);
+  check(
+    `${COMPOSABLE.length} Composable sources compile against Compose 1.7.6 with the Compose compiler plugin` +
+      (usedHintStub ? ' (the artifact here lacks the hint property, stubbed at its API)' : ''),
+    true,
+  );
 }
 
 fs.rmSync(pureOut, { recursive: true, force: true });
