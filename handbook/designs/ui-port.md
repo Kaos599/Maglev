@@ -64,6 +64,12 @@ Top risks: the browser WebView bridge, the engine boundary (`EngineContext`), de
 - Do not copy these React Native gaps: silent badges/dots on IconButton, Dialog not restoring focus, the scrim as the first focus stop, TextField overloading its hint as the error, indeterminate progress with no label, `JargonText` double-stops, sliders exposing only text values.
 - Emulator matrix: 320 dp, font scale 2 (tab labels capped 1.15, brand 1.35), and TalkBack on sheet/dialog focus, tab badges, chip/segment selection, TextField errors, transfer progress and the browser address actions.
 
+## Spike result
+
+The pilot is ported on `spike/compose-ui`: a `ComposeHost` over `NavigationState` (`634682bb`), the full theme bridge with a parity check against `constants/theme.ts` (`15cb1087`, `7a39be84`), and the Settings → Tips screen with 79 tips and 8 topics matching the RN copy exactly (`490237d1`). Plain Kotlin pieces compile against `android.jar`; the Compose runtime, gestures, sheets and the Activity wiring are unverified (no Compose artifacts and no emulator here).
+
+Effort estimate for the remaining 60 screens: **65–120 engineer-days**, roughly 3–6 weeks wall clock with five agents, plus review and emulator verification, and 30–50% more without the shared kit first. The biggest schedule risk is verification, not code: nothing beyond compilation-by-inspection can be claimed until an emulator exists.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
