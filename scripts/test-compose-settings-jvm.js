@@ -29,9 +29,14 @@ const PURE = [
   `${SCREEN}/appearance/InterfaceCopy.kt`,
   `${SCREEN}/hub/SettingsHubCopy.kt`,
   `${SCREEN}/hub/SettingsHubLogic.kt`,
+  `${SCREEN}/network/NetworkCopy.kt`,
+  `${SCREEN}/network/NetworkLogic.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/HubValues.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/EngineFacts.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsState.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsStore.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/NetworkStatus.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/NetworkStatusStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/TabPrefsState.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/kv/KvStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridTokenStore.kt',
@@ -151,8 +156,11 @@ check(`Compose files are excluded (${impure.join(', ')})`, impure.length > 0);
 const TEST_FILES = [
   `${SCREEN_TEST}/SettingsSearchTest.kt`,
   `${SCREEN_TEST}/SettingsHubLogicTest.kt`,
+  `${SCREEN_TEST}/network/NetworkLogicTest.kt`,
   `${DATA_TEST}/HubValuesTest.kt`,
   `${DATA_TEST}/TabPrefsStateTest.kt`,
+  `${DATA_TEST}/NetworkSettingsTest.kt`,
+  `${DATA_TEST}/NetworkStatusTest.kt`,
 ];
 const testFiles = TEST_FILES.filter((f) => fs.existsSync(path.join(ROOT, f)) && /@Test\b/.test(read(f)));
 const classes = testFiles.map((f) => {
@@ -162,7 +170,7 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers search, focus, the hub rows and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'HubValuesTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check('the suite covers search, focus, the hub and network rows and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'NetworkLogicTest', 'HubValuesTest', 'TabPrefsStateTest', 'NetworkSettingsTest', 'NetworkStatusTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-settings-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];

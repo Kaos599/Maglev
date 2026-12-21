@@ -237,7 +237,8 @@ test-compose-kit|ui|The Compose kit keeps the RN primitives' props, tokens and a
 test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stack, routes, back, links and tabs.
 test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
 test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
-test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, payload reads) compiles against android.jar and passes under JUnit.
+test-compose-network|ui|The Compose Settings · Network screen keeps the RN copy, switch keys, restart banner states and accessibility contract.
+test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub and network rows, payload reads, downloader status) compiles against android.jar and passes under JUnit.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
