@@ -1,4 +1,4 @@
-import { callNative } from './bridge.ts';
+import { addNativeListener, callNative } from './bridge.ts';
 
 /**
  * The part of `expo/fetch` the app uses, in the same shape, so a call site only changes its
@@ -72,18 +72,10 @@ let listenerReady: Promise<boolean> | null = null;
 let sequence = 0;
 
 /**
- * Subscribes to the module's event once. `callNative` finds the native module's own
- * `addListener`, so this file needs nothing from `bridge.ts` beyond the shared lookup.
+ * Subscribes to the module's event once, through the emitter React Native puts the listener on.
  */
 function ensureListener(): Promise<boolean> {
-  if (!listenerReady) {
-    listenerReady = (async () => {
-      const subscribing = callNative<{ remove?: () => void }>('addListener', EVENT, dispatch);
-      if (!subscribing) return false;
-      const subscription = await subscribing.catch(() => null);
-      return subscription != null;
-    })();
-  }
+  if (!listenerReady) listenerReady = Promise.resolve(addNativeListener(EVENT, dispatch) != null);
   return listenerReady;
 }
 

@@ -521,8 +521,12 @@ fun resolveMetadata(source: String, timeoutMs: Double, promiseRaw: Promise) {
     val promise = JsPromise(promiseRaw)
     // Can block for the full timeout, so it must not hold up the serialized engine thread.
     EngineHost.ioScope.launch {
-        val r = EngineHost.resolveMetadata(source, timeoutMs.toLong())
-        promise.resolve(Json.camelize(r))
+        try {
+            val r = EngineHost.resolveMetadata(source, timeoutMs.toLong())
+            promise.resolve(Json.camelize(r))
+        } catch (t: Throwable) {
+            promise.reject("INTERNAL", t.message ?: "Engine call failed", t)
+        }
     }
 }
 
@@ -871,13 +875,25 @@ fun shareDebugLog(uri: String, promiseRaw: Promise) {
 @ReactMethod
 fun getPlaybackSupport(promiseRaw: Promise) {
     val promise = JsPromise(promiseRaw)
-    EngineHost.scope.launch { promise.resolve(CodecProbe.get(context)) }
+    EngineHost.scope.launch {
+        try {
+            promise.resolve(CodecProbe.get(context))
+        } catch (t: Throwable) {
+            promise.reject("INTERNAL", t.message ?: "Engine call failed", t)
+        }
+    }
 }
 
 @ReactMethod
 fun getPieceBitfield(id: String, promiseRaw: Promise) {
     val promise = JsPromise(promiseRaw)
-    EngineHost.scope.launch { promise.resolve(EngineHost.pieceBitfield(id)) }
+    EngineHost.scope.launch {
+        try {
+            promise.resolve(EngineHost.pieceBitfield(id))
+        } catch (t: Throwable) {
+            promise.reject("INTERNAL", t.message ?: "Engine call failed", t)
+        }
+    }
 }
 
 @ReactMethod
@@ -1751,7 +1767,13 @@ fun downloadUpdate(url: String, sha256: String, size: Double, requireVpn: Boolea
     if (c == null) {
         promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
     } else {
-        EngineHost.ioScope.launch { promise.resolve(Json.camelize(AppUpdater.download(c, url, sha256, size.toLong(), requireVpn))) }
+        EngineHost.ioScope.launch {
+            try {
+                promise.resolve(Json.camelize(AppUpdater.download(c, url, sha256, size.toLong(), requireVpn)))
+            } catch (t: Throwable) {
+                promise.reject("INTERNAL", t.message ?: "Engine call failed", t)
+            }
+        }
     }
 }
 
@@ -1776,7 +1798,13 @@ fun installUpdate(path: String, silent: Boolean, sha256: String, promiseRaw: Pro
     if (c == null) {
         promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
     } else {
-        EngineHost.ioScope.launch { promise.resolve(Json.camelize(AppUpdater.install(c, path, silent, sha256))) }
+        EngineHost.ioScope.launch {
+            try {
+                promise.resolve(Json.camelize(AppUpdater.install(c, path, silent, sha256)))
+            } catch (t: Throwable) {
+                promise.reject("INTERNAL", t.message ?: "Engine call failed", t)
+            }
+        }
     }
 }
 
@@ -1852,7 +1880,13 @@ fun checkUpdate(appVersion: String, promiseRaw: Promise) {
         promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
     } else {
         // The installed versionName, not the JS app version: a dev build adds -dev.<run>, which the unsigned list reader must see.
-        EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, versionName(c)).toMap() }) }
+        EngineHost.ioScope.launch {
+            try {
+                promise.resolve(with(UpdatePicker) { check(c, versionName(c)).toMap() })
+            } catch (t: Throwable) {
+                promise.reject("INTERNAL", t.message ?: "Engine call failed", t)
+            }
+        }
     }
 }
 
@@ -1891,7 +1925,13 @@ fun takeBackgroundUpdate(promiseRaw: Promise) {
     if (c == null) {
         promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
     } else {
-        EngineHost.ioScope.launch { promise.resolve(UpdateSchedule.takeFound(c)) }
+        EngineHost.ioScope.launch {
+            try {
+                promise.resolve(UpdateSchedule.takeFound(c))
+            } catch (t: Throwable) {
+                promise.reject("INTERNAL", t.message ?: "Engine call failed", t)
+            }
+        }
     }
 }
 
@@ -1902,7 +1942,13 @@ fun installStatus(consumeId: Double?, promiseRaw: Promise) {
     if (c == null) {
         promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
     } else {
-        EngineHost.ioScope.launch { promise.resolve(AppUpdater.installStatus(c, consumeId?.toLong())) }
+        EngineHost.ioScope.launch {
+            try {
+                promise.resolve(AppUpdater.installStatus(c, consumeId?.toLong()))
+            } catch (t: Throwable) {
+                promise.reject("INTERNAL", t.message ?: "Engine call failed", t)
+            }
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { findNodeHandle, NativeModules, Platform, requireNativeComponent } from 'react-native';
+import { findNodeHandle, NativeEventEmitter, NativeModules, Platform, requireNativeComponent } from 'react-native';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 
@@ -304,6 +304,9 @@ try {
   Native = null;
 }
 
+/** The module's events. React Native keeps addListener on an emitter, not on the module object. */
+const NativeEvents = Native ? new NativeEventEmitter(Native) : null;
+
 /** True when the native browser view can render (Android with the engine module). */
 const browserAvailable: boolean = Native != null;
 
@@ -363,7 +366,7 @@ function markNoWebView() {
 // The first WebView check runs a moment after start (`onWebViewChanged`); screens that mounted before it read an open
 // answer, so an unavailable result is pushed to them here.
 try {
-  Native?.addListener?.('onWebViewChanged', (p: { available?: boolean }) => {
+  NativeEvents?.addListener('onWebViewChanged', (p: { available?: boolean }) => {
     if (p?.available === false) markNoWebView();
   });
 } catch {
@@ -449,10 +452,10 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
   ref,
 ) {
   const nativeRef = React.useRef<React.ComponentRef<NonNullable<typeof NativeBrowser>> | null>(null);
-  /** Runs one command of the native view. A view that is gone resolves nothing, as the old ref calls did. */
+  /** Runs one command of the native view. Rejects with VIEW_GONE once the view is destroyed, like the Kotlin side. */
   const command = React.useCallback(<T,>(name: string, args: Record<string, unknown> | null = null): Promise<T> => {
     const tag = nativeRef.current ? findNodeHandle(nativeRef.current) : null;
-    if (tag == null) return Promise.resolve(undefined as T);
+    if (tag == null) return Promise.reject(Object.assign(new Error('The browser was closed.'), { code: 'VIEW_GONE' }));
     return Native.browserCommand(tag, name, args) as Promise<T>;
   }, []);
   const quietly = (name: string, args: Record<string, unknown> | null = null) => {
@@ -621,8 +624,8 @@ export const filtersUpdateNow = (background = false) => call<{ result: FilterUpd
 /** Every change of the filter engine's status. Returns the unsubscribe; a no-op without the native module. */
 export function addFilterStatusListener(listener: (s: FilterStatus) => void): () => void {
   try {
-    if (typeof Native?.addListener !== 'function') return () => {};
-    const sub = Native.addListener('onFilterStatus', (p: FilterStatus) => listener(p));
+    if (!NativeEvents) return () => {};
+    const sub = NativeEvents.addListener('onFilterStatus', (p: any) => listener(p as FilterStatus));
     return () => sub?.remove?.();
   } catch {
     return () => {};

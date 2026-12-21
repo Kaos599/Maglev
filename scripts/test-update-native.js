@@ -108,7 +108,7 @@ check('the status PendingIntent goes to UpdateInstallReceiver and is FLAG_MUTABL
 check('canRequestPackageInstalls() false returns needs_permission', /canRequestPackageInstalls\(\)/.test(install) && /"status" to "needs_permission"/.test(install));
 check('needs_permission is checked before the session is created', install.indexOf('canRequestPackageInstalls') < install.indexOf('createSession'));
 check('the permission button opens ACTION_MANAGE_UNKNOWN_APP_SOURCES for the package', /ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri\.parse\("package:\$\{context\.packageName\}"\)/.test(upd) && /fun openInstallPermissionSettings\(/.test(mod));
-check('install and download run off the main thread', /ioScope\.launch \{ promise\.resolve\(Json\.camelize\(AppUpdater\.install/.test(mod) && /ioScope\.launch \{ promise\.resolve\(Json\.camelize\(AppUpdater\.download/.test(mod));
+check('install and download run off the main thread and reject on a throw', /ioScope\.launch \{\s*try \{\s*promise\.resolve\(Json\.camelize\(AppUpdater\.install[\s\S]{0,400}?catch \(t: Throwable\) \{\s*promise\.reject\(/.test(mod) && /ioScope\.launch \{\s*try \{\s*promise\.resolve\(Json\.camelize\(AppUpdater\.download[\s\S]{0,400}?catch \(t: Throwable\) \{\s*promise\.reject\(/.test(mod));
 
 console.log('\n[receiver]');
 check('handles STATUS_PENDING_USER_ACTION, SUCCESS, and failures', ['STATUS_PENDING_USER_ACTION', 'STATUS_SUCCESS', 'STATUS_FAILURE_ABORTED', 'STATUS_FAILURE_STORAGE'].every((s) => rcv.includes(s)));
