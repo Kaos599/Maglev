@@ -256,6 +256,9 @@ const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
 // run one after another and grow with every feature, so they get a longer limit of their own.
 const CHECK_TIMEOUT_MS = 120 * 1000;
 const MODELS_TIMEOUT_MS = 15 * 60 * 1000;
+// A check that compiles Compose sources against the Gradle cache takes minutes, not seconds.
+const SLOW_TIMEOUT_MS = 10 * 60 * 1000;
+const SLOW_CHECKS = new Set(['test-compose-download-options-jvm']);
 
 function chain(script) {
   return (pkg.scripts[script] || '')
@@ -286,7 +289,7 @@ const orphans = fs
 const extras = [...new Set([...chain('test:update'), ...orphans])].filter((n) => !inTest.has(n));
 const all = [
   { name: 'tsc', cmd: [process.execPath, path.join(root, 'node_modules/typescript/bin/tsc'), '--noEmit'] },
-  ...[...inTest].map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`] })),
+  ...[...inTest].map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`], ...(SLOW_CHECKS.has(n) ? { timeoutMs: SLOW_TIMEOUT_MS } : {}) })),
   ...extras.map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`], extra: true })),
 ];
 const info = (n) => DESCRIPTIONS[n] || { areas: ['other'], desc: '(no description yet; add one to run-checks.js)' };
