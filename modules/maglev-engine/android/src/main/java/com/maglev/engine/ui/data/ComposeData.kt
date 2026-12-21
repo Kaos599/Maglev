@@ -36,6 +36,7 @@ internal object ComposeData {
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)
+        val backupPrefs: BackupPrefsStore = BackupPrefsStore.open(context)
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -53,6 +54,10 @@ internal object ComposeData {
     /** The Settings hub's payload reads. */
     val hub: SettingsHubStore?
         get() = attached?.hub
+
+    /** The Backup screen's two UI-only preferences (include stats, last backup time). */
+    val backupPrefs: BackupPrefsStore?
+        get() = attached?.backupPrefs
 
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
