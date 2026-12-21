@@ -206,6 +206,58 @@ class SettingsStateTest {
         assertEquals("cyan", appearanceOf(settingsBody(kv.value)).accent)
     }
 
+    @Test
+    fun `a toggle transforms the payload on disk, not the cached copy`() {
+        val kv = MemoryKv("""{"version":5,"settings":{"appearance":{"mode":"dim","accent":"lime","vibration":true}}}""")
+        val store = SettingsStore(kv)
+        store.reload()
+        assertTrue(store.appearance.value.vibration)
+        // Another writer flips it while this holder still has the old copy.
+        kv.value = """{"version":5,"settings":{"appearance":{"mode":"dim","accent":"cyan","vibration":false}}}"""
+        store.updateAppearance { it.copy(vibration = !it.vibration) }
+        // The toggle read false from disk and turned it on; a stale read would have turned it off.
+        assertTrue(appearanceOf(settingsBody(kv.value)).vibration)
+        assertEquals("cyan", appearanceOf(settingsBody(kv.value)).accent)
+    }
+
+    @Test
+    fun `picking system from a palette writes system, not the resolved mode`() {
+        val kv = MemoryKv("""{"version":5,"settings":{"appearance":{"mode":"dim"}}}""")
+        val store = SettingsStore(kv, systemLight = { true })
+        store.reload()
+        assertEquals("dim", store.appearance.value.savedMode)
+        store.updateAppearance { it.withMode("system", true) }
+        assertEquals("system", store.appearance.value.savedMode)
+        assertEquals("light", store.appearance.value.mode)
+        assertTrue(kv.value!!.contains("\"mode\":\"system\""))
+        assertFalse(kv.value!!.contains("\"mode\":\"light\""))
+    }
+
+    @Test
+    fun `two threads toggling never lose a change`() {
+        val kv = ConcurrentKv("""{"version":5,"settings":{"appearance":{"vibration":true}}}""")
+        val store = SettingsStore(kv)
+        store.reload()
+        val toggles = 25
+        val threads = (1..2).map {
+            Thread {
+                repeat(toggles) {
+                    store.updateAppearance {
+                        // A gap between read and write: without the store's lock both threads
+                        // read the same value and one toggle is lost.
+                        Thread.sleep(1)
+                        it.copy(vibration = !it.vibration)
+                    }
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join(30_000) }
+        // 50 toggles from true is true; a lost update flips the answer.
+        assertTrue(store.appearance.value.vibration)
+        assertTrue(appearanceOf(settingsBody(kv.value)).vibration)
+    }
+
     private class MemoryKv(var value: String?) : SettingsKv {
         var writes = 0
             private set
@@ -221,6 +273,20 @@ class SettingsStateTest {
             if (failWrite) throw IllegalStateException("disk full")
             this.value = value
             writes++
+        }
+    }
+
+    /** A kv two threads can use: the store's lock, not this class, has to order the writes. */
+    private class ConcurrentKv(private var stored: String?) : SettingsKv {
+        val value: String?
+            @Synchronized get() = stored
+
+        @Synchronized
+        override fun read(): String? = stored
+
+        @Synchronized
+        override fun write(value: String) {
+            stored = value
         }
     }
 }
