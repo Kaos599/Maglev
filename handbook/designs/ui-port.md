@@ -95,6 +95,20 @@ The Settings tab: `ui/screens/settings/hub/` ports `app/(tabs)/settings.tsx` wit
 
 **Unverified.** No Compose artifacts and no emulator here: `SettingsHubScreen`, the focus provider and the tab-bar collection are source-checked only, never compiled or rendered, and no Gradle build or instrumentation test ran. The JVM suite proves the pure rows, search and parsing, not the composables.
 
+## Settings · Backup (US22)
+
+`ui/screens/settings/backup/` ports `app/settings/backup.tsx` with the shared parts it reads (`SettingsPage`, `Card`, `Caption`, `Banner`, `Button`, `ListRow`, `Toggle`) and its own kv preference.
+
+- **Copy and structure.** `BackupCopy.kt` carries every string in `backupCopy` (including the two the RN screen never shows, `previewTitle` and `restoredQueueTitle`), the preview words from `utils/backup/format.ts` and the relative-time words from `utils/feeds.ts`. `BackupLogic.kt` is the pure model: `BackupFile` (a read of an already-parsed file: settings, prefs, counts, stats), `BackupPart` in `BACKUP_PARTS` order plus the screen's `stats` tick, `previewCounts`/`previewSentence`, `availableParts`, `hasStats`, `restoreParts`, the `RestoreSummary` of `RestoreResult` and its done lines, debrid names, the default type-folder names and `relativeTime`.
+- **Data.** `ui/data/BackupPrefsState.kt` owns the two UI-only keys over the same kv names: `maglev.backup.includeStats.v1` (`utils/backup/statsOption.ts`) and `maglev.backup.lastAt.v1` (`utils/backup/io.ts`). `ComposeData` opens one store; the screen reloads it after an export, which is what wrote the last-backup time.
+- **The host seam.** `BackupHost.kt` is what the screen needs from the device: `export`, `pick`, `restore`, `startAdded`, with `ExportOutcome` and `ReadOutcome` shaped like `SaveOutcome`/`ReadOutcome`. The backup stack is still TypeScript, so no Kotlin host implements it yet and the `/settings/backup` destination is not registered: the React Native screen still serves the route, and nothing simulates a backup.
+
+**Verification.** `scripts/test-compose-backup.js` compares the copy in both directions (every `backupCopy` string is in Kotlin, and `BackupCopy.kt` invents nothing), the seven part labels and their order, the pref keys the screen reads, the two saved-preference keys, the four screen states, the done lines' field order, the relative-time thresholds, the accessibility contract (three labelled switches, two disabled-while-busy action rows, dismissable notice, warning confirm, success done banner, five full-width buttons, no target of its own under 44 dp) and that the screen has no kv access, no JSON, no backup key and no hex. `scripts/test-compose-settings-jvm.js` compiles the pure files and runs `BackupLogicTest` and `BackupPrefsStateTest` (62 JUnit tests in all). `scripts/test-compose-backup-compile.js` compiles `BackupScreen` with the real theme and pure files against the cached Compose 1.7.6 AARs and Compose compiler plugin, with the kit, the settings shell and the navigation host stubbed at their signatures.
+
+**Known divergences.** The preview toggles are not disabled while a restore runs, as in RN (only the busy card's rows are). The five buttons are `fullWidth` because the RN column stretches them. The route is not registered until a Kotlin `BackupHost` exists; the prefs store is opened but no screen collects it yet.
+
+**Unverified.** No emulator: the screen is compiled but never rendered, and no interaction (folder picker, restore, Start all) runs. The host operations are unproven because their implementation is still TypeScript. While compiling this screen the kit turned out not to compile against Compose 1.7.6 (the project's own version): `androidx.compose.ui.semantics.hint` does not exist there, the mangled `role` setter is unresolved, and `MaglevTouch.min.dp`, `MaglevRadius.sm + 1` and a `Dp`/`Float` `maxOf` are type errors. The compile check stubs the kit at its signatures instead of changing it; the kit needs its own fix.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
