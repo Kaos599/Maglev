@@ -7,7 +7,8 @@ stack, the guard, and the tab shell.
 - `Push(d)` opens a screen on top.
 - `Replace(d)` swaps the top screen.
 - `Back` removes the top screen (never the root).
-- `DismissTo(d)` drops everything above a screen.
+- `DismissTo(d)` returns to the last screen `d` (the nearest occurrence to the top), dropping
+  everything above it; when `d` is not open, it replaces only the top screen.
 - `SwitchTab(t)` changes the visible tab.
 - `SetMode(m)` is the guard resolving (`main`, `onboarding`, `unavailable`), which resets the stack
   to that mode's root.
