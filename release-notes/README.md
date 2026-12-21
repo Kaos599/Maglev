@@ -1,6 +1,6 @@
 # Release notes
 
-One file per version, named after `app.json` `expo.version` (for example `0.14.md`, or `1.0.1.md` for a fix release). The release workflow turns it into the GitHub release text, between a fixed intro and the install steps.
+One file per version, named after the Gradle `versionName` in `android/app/build.gradle` (for example `0.14.md`, or `1.0.1.md` for a fix release). The release workflow turns it into the GitHub release text, between a fixed intro and the install steps.
 
 A fix release (`1.1.1`) reaches only apps from 1.1 on, because 1.0 and older can't read a tag with a patch number. Those apps read only GitHub's latest release, so a fix release is published without the latest mark and the last `<major>.<minor>` release stays the latest. Apps from 1.1 on read the 20 most recent releases and pick the highest one they can install, so they still get the fix.
 

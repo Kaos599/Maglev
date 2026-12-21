@@ -1,7 +1,7 @@
 # AGENTS.md: Operating Guide for AI Agents and Engineers
 
 > **Project:** Maglev, an Android app that downloads almost any link: video pages, files and torrents
-> **Stack:** React Native 0.88 + Expo SDK 58 (expo-router, Hermes, new arch) · Kotlin Expo Module · Rust (`librqbit` 9.x)
+> **Stack:** React Native 0.88 (Hermes, new architecture) · Kotlin native module · Rust (`librqbit` 9.x)
 > **Integration branch:** `dev` · **Releases:** `main` (tags)
 > **Rule 0:** Zero bloat, zero jargon, pure utility. **Rule 1:** Nothing is "done" until a contract proves it on real code.
 
@@ -28,7 +28,7 @@ Colours are reached through `useTheme()` and never written as hex outside `const
 ## 2. Repository map
 
 ```
-app/                     expo-router screens (tabs, add-torrent, torrent/[id], onboarding, settings/*)
+app/                     screen routes (tabs, add-torrent, torrent/[id], onboarding, settings/*)
 components/              UI components and PixelIcons
 constants/               design tokens, theme palettes, copy, haptics
 context/                 EngineContext, SettingsContext
@@ -37,7 +37,7 @@ modules/maglev-engine/
   src/                   TS bridge (MaglevNativeBridge), mock engine (dev/web only), settings store, toNativeConfig
   android/               Kotlin: NativeCore (JNI), MaglevEngineModule, foreground service, storage, share card
 native/maglev-core/      Rust: librqbit session, scheduler (pure), JNI exports, stream server
-plugins/                 Expo config plugins (ABI splits, share intents, signing)
+plugins/                 config transforms (ABI splits, share intents, signing)
 specs/                   TLA+ state machines, one folder per feature, checked by `npm run models`
 handbook/                how Maglev works and how to contribute (start at handbook/README.md)
 scripts/                 checks (`npm run check` explains each one), icon and licence generators
@@ -75,7 +75,7 @@ These rules exist because an early phase was once marked "complete" while the en
 3. **Checks are the definition of done.** `npm run test:contracts` exits 1 while any P0 check fails. Work is "done" only with a green CI run.
 4. **CI is the compiler.** Rust and Gradle need not be installed locally. CI rejects a `.so` under 3 MB, a `.so` without librqbit symbols, or a `.so` without 16 KB page alignment.
 5. **Native binaries are never committed.** `jniLibs/` is gitignored. CI builds the binaries on every push.
-6. **Settings must reach the code they control.** Every user-facing setting is persisted (expo-sqlite kv-store) and reaches the code it controls: Rust through `toNativeConfig` (proved by `nativeGetEffectiveConfig`), Kotlin through `toGovernance`, or the screen itself for UI-only settings such as the font style. A toggle that does nothing must not ship.
+6. **Settings must reach the code they control.** Every user-facing setting is persisted (the kv-store) and reaches the code it controls: Rust through `toNativeConfig` (proved by `nativeGetEffectiveConfig`), Kotlin through `toGovernance`, or the screen itself for UI-only settings such as the font style. A toggle that does nothing must not ship.
 7. **Settings must be searchable.** Every user-facing setting row gets an entry in `utils/settingsIndex.ts` (title = the visible label, with keywords people would type). `ListRow` and `ChipGroup` already wrap themselves in `FocusAnchor` by title, so a search result scrolls to and highlights the row. `scripts/test-settings-coverage.js` fails on a row with no entry and on an entry with no row.
 8. **Never close silently on what another app sends.** A share, link or file handed to Maglev ends on something the user can see: a card, an add, the app, or at worst the "No link" card with Copy details. Only a `maglev://` route Maglev can't read may close without a word. Every known hand-off shape is a row in `scripts/device/test-share-handoffs.sh`; run it before a release, and add a row for each new shape a report brings.
 9. **Errors are plain English and recoverable.** Each error code in [handbook/engine-boundary.md](handbook/engine-boundary.md) maps to a message and an action (Retry, Recheck, Pick folder again, Open settings).
@@ -111,7 +111,7 @@ Work containing any of the following is rejected:
 ## 7. Git workflow
 
 - Branch from `dev` as `feature/<area>-<task>` or `fix/<area>-<task>`. Open the pull request against `dev`. `main` holds releases, tagged.
-- **Versions are `<major>.<minor>` for a feature release and `<major>.<minor>.<patch>` for a fix release.** Bump with `npm run version:patch` (fixes only), `npm run version:minor` or `npm run version:major`. Release tags are `v<major>.<minor>` or `v<major>.<minor>.<patch>` and must match `app.json`; a fix release needs `release-notes/<x.y.z>.md`. The versionCode scheme: [handbook/maintaining.md](handbook/maintaining.md#versions).
+- **Versions are `<major>.<minor>` for a feature release and `<major>.<minor>.<patch>` for a fix release.** Bump with `npm run version:patch` (fixes only), `npm run version:minor` or `npm run version:major`. Release tags are `v<major>.<minor>` or `v<major>.<minor>.<patch>` and must match `android/app/build.gradle`; a fix release needs `release-notes/<x.y.z>.md`. The versionCode scheme: [handbook/maintaining.md](handbook/maintaining.md#versions).
 - **Release and updater rules live in one place: [handbook/maintaining.md](handbook/maintaining.md#updater-rules)** (design: [handbook/designs/updater-never-strand.md](handbook/designs/updater-never-strand.md)). Changing any of them needs a design first. The hard nevers:
   - Never strand an installed app. Every legacy-visible release (a plain tag, not a draft, not a prerelease) keeps minSdk at most 24, every APK at most 150 MB, and the four `Maglev-<tag>-<abi>.apk` files each with a GitHub `digest`. Every APK's versionCode stays above every earlier release's.
   - Never put the latest mark on anything but a plain `v<major>.<minor>` normal release. Pass `make_latest` explicitly on every publish, and never tick "Set as latest release" in the web UI for another tag.
@@ -129,7 +129,7 @@ If you split work across several AI agents:
 
 1. **Spec first.** Write the model (`specs/`), the boundary change ([handbook/engine-boundary.md](handbook/engine-boundary.md)) or the acceptance rules before any agent writes code.
 2. **One owner per file.** Give each agent one scope and an explicit list of files it owns. Two agents never edit the same file at once.
-3. **Ground unfamiliar APIs.** Check every library API against its real source or docs (librqbit, expo-modules-core, expo-router) and cite the URL.
+3. **Ground unfamiliar APIs.** Check every library API against its real source or docs (librqbit, React Native, the react-native-* packages) and cite the URL.
 4. **Review everything.** Read the whole diff, run the checks, and wait for CI before calling it done. A human who opens the PR has read every line.
 
 ---

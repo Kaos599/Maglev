@@ -71,7 +71,7 @@ TLC checks every state the model can reach. It doesn't check that your code matc
 - If the code needs a state the model lacks, go back to step 3 and add it there first.
 - When you change a feature, update its row in [feature-map.md](feature-map.md) and its model's README (rules, designs tried, action table).
 - If a Maestro flow in `.maestro/` covers what you changed, update it in the same PR. If you changed how a user flow works and no flow covers it, consider adding one.
-- If people who use the app will notice the change, add a `- ` line for it to the release notes for the next version, `release-notes/<version>.md`, under `## What's new`, `## What's changed` or `## What's fixed`. Write it for people who use the app. Ask on the PR if you don't know the next version. `npm test` checks that the file for the version in `app.json` exists and uses only those headings, in that order. It doesn't check that your change has a line, so the reviewer does.
+- If people who use the app will notice the change, add a `- ` line for it to the release notes for the next version, `release-notes/<version>.md`, under `## What's new`, `## What's changed` or `## What's fixed`. Write it for people who use the app. Ask on the PR if you don't know the next version. `npm test` checks that the file for the version in `android/app/build.gradle` exists and uses only those headings, in that order. It doesn't check that your change has a line, so the reviewer does.
 - Comments say why, in their own words. They never point at notes a contributor can't open.
 
 ## 6. Run every check
