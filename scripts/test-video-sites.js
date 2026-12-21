@@ -618,10 +618,23 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const ktHosts = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
     check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(c, url)') && ktHosts.includes('fun isSongList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
     check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /soundOnly[\s\S]{0,120}if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
-    // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a broken reader says so.
+    // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a missing clip never becomes a site outage.
     check('snapchat: Spotlight, short links, stories and profiles are on the list; the home page is not', ['https://www.snapchat.com/spotlight/W7_abc', 'https://www.snapchat.com/@someone/spotlight/W7_abc', 'https://snapchat.com/t/AbCd1234', 'https://story.snapchat.com/p/x', 'https://www.snapchat.com/add/someone', 'https://www.snapchat.com/@someone'].every((u) => V.isVideoLink(u) && V.videoSiteName(u) === 'Snapchat') && !V.isVideoLink('https://www.snapchat.com/'));
+    check('snapchat: only complete clip and share paths match',
+      ['HtTpS://Snapchat.COM/t/AbC/?x=1', 'https://www.snapchat.com/@user/spotlight/W7_a-b/'].every((u) => V.isVideoLink(u))
+      && ['t/id/more', 'spotlight/id/more', '@user/spotlight/id/more', 'spotlight/id.jpg', 't/id.jpg'].every((p) => !V.isVideoLink('https://snapchat.com/' + p)));
+    check('snapchat: only HTTP responses can report a removed clip', !kt.includes('snapchatFailure(404)'));
     check('snapchat: both codes end on Close with their own words', ['SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY'].every((c) => V.videoSiteErrorAction(c).primary === 'close' && V.videoSiteErrorAction(c).secondary === null) && M.SITE_SNAPCHAT_DOWN === "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later." && M.SITE_SNAPCHAT_STORY === "Snapchat stories and profiles can't be saved.");
-    check('snapchat: kotlin follows a short link, sorts stories out before the read and maps a broken reader', /if \(VideoHosts\.isSnapchat\(read\.url\)\) read\.target = snapchatTarget\(read\)/.test(kt) && kt.includes('read.error = if (VideoHosts.isSnapchat(read.url)) snapchatError(e) else e') && /YoutubeDLRequest\(read\.target \?: read\.url\)/.test(kt) && /instanceFollowRedirects = false[\s\S]{0,400}isLanHost|isLanHost[\s\S]{0,400}instanceFollowRedirects = false/.test(kt));
+    check('snapchat: public reads use the matching Spotlight page, with guarded redirects and cancellation',
+      kt.includes('SnapchatSpotlight.parse(') && kt.includes('VideoHosts.isSnapchatStory(')
+      && kt.includes('instanceFollowRedirects = false') && kt.includes('OwnNetwork.isOwn(')
+      && kt.includes('read.photoStop.track(') && !kt.includes('snapchatError(e)'));
+    const snapUrl = 'https://cf-st.sc-cdn.net/d/example.27.IRZXSOY';
+    const snap = V.buildVideoSiteInfo({ extractor_key: 'SnapchatSpotlight', duration: 14, formats: [
+      { format_id: 'spotlight', url: snapUrl, protocol: 'https', ext: 'mp4', width: 540, height: 960 },
+    ] });
+    check('snapchat: the extensionless MP4 is a single video download with its own sound',
+      snap.options[0]?.video.url === snapUrl && !snap.options[0].audio && !snap.options[0].audioOnly && snap.options[0].ext === 'mp4');
   }
   check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
   check('vk: one video page, also opened over a feed or wall by ?z=, not a feed, profile or video list; the browser and refresher only take one video there', ['https://vk.com/video-1_2', 'https://vk.com/clip-1_2', 'https://vk.com/video_ext.php?oid=-1&id=2', 'https://vk.com/feed?z=video-1_2%2Fpl_cat', 'https://vk.com/wall-1_2?z=clip-1_2', 'https://vkvideo.ru/video-1_2'].every((u) => V.isVideoLink(u)) && ['https://vk.com/feed', 'https://vk.com/id123', 'https://vk.com/videos-123', 'https://vk.com/video/@club', 'https://vk.com/feed?z=photo1_2'].every((u) => !V.isVideoLink(u) && !V.isReadableSiteUrl(u)) && V.isReadableSiteUrl('https://vk.com/video-1_2') && V.isReadableSiteUrl('https://www.youtube.com/@channel'));

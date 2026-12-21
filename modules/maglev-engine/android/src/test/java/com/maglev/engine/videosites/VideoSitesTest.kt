@@ -413,13 +413,27 @@ class VideoSitesTest {
         assertFalse(VideoHosts.isSnapchat("https://notsnapchat.com/spotlight/x"))
     }
 
-    @Test fun aBrokenSnapchatReaderSaysSoPlainly() {
-        for (code in listOf(VideoSites.FAILED, VideoSites.NOT_SUPPORTED, VideoSites.NO_VIDEO, VideoSites.OUTDATED)) {
-            assertEquals(code, VideoSites.SNAPCHAT_DOWN, VideoSites.snapchatError(VideoSites.VideoSitesException(code, "x")).code)
-        }
-        for (code in listOf(VideoSites.VIDEO_UNAVAILABLE, VideoSites.CANCELLED, VideoSites.READ_TIMEOUT, VideoSites.SNAPCHAT_STORY)) {
-            assertEquals(code, VideoSites.snapchatError(VideoSites.VideoSitesException(code, "x")).code)
-        }
+    @Test fun quickSharePicksThePublishedSpotlightFileAfterTrimming() {
+        val page = "https://www.snapchat.com/spotlight/W7_clip"
+        val file = "https://cf-st.sc-cdn.net/d/example.27.IRZXSOY?part=one"
+        val html = """<script type="application/ld+json">{"@type":"VideoObject","name":"Clip","url":"$page",
+            "contentUrl":"$file","encodingFormat":"video/mp4","width":540,"height":960}</script>"""
+        val trimmed = VideoSites.trim(SnapchatSpotlight.parse(page, html)!!)
+        assertNull(VideoSites.checkReadable(trimmed))
+        val option = VideoSiteInfo.pick(VideoSiteInfo.build(trimmed), "1080")!!
+        assertEquals(file, option.video.url)
+        assertEquals(540, option.height)
+        assertEquals("mp4", option.ext)
+        assertNull(option.audio)
+        assertFalse(option.audioOnly)
+    }
+
+    @Test fun snapchatErrorsDistinguishRemovedBlockedAndTemporaryFailures() {
+        assertEquals(VideoSites.FAILED, VideoSites.snapchatFailure(0).code)
+        for (status in listOf(404, 410)) assertEquals(VideoSites.VIDEO_UNAVAILABLE, VideoSites.snapchatFailure(status).code)
+        for (status in listOf(401, 403, 429)) assertEquals(VideoSites.BLOCKS_READER, VideoSites.snapchatFailure(status).code)
+        assertEquals(VideoSites.READ_TIMEOUT, VideoSites.snapchatFailure(408).code)
+        assertEquals(VideoSites.FAILED, VideoSites.snapchatFailure(503).code)
     }
 
     private fun thumbs(vararg w: Int) = org.json.JSONArray(w.map { JSONObject().put("url", "https://scontent.cdninstagram.com/v/p$it.jpg").put("width", it).put("height", it) })

@@ -26,7 +26,7 @@
     { "host": "on.soundcloud.com", "name": "SoundCloud", "path": "^/[\\w-]+/?$", "music": true },
     { "host": "bandcamp.com", "name": "Bandcamp", "path": "^/(?:track|album)/[^/]+", "music": true, "list": "^/album/[^/]+" },
     { "host": "audiomack.com", "name": "Audiomack", "path": "^/(?:(?:song|album)/[^/]+/[^/]+|(?!(?:song|album)/)[^/]+/(?:song|album)/[^/]+)", "music": true, "list": "^/(?:album/[^/]+/[^/]+|(?!(?:song|album)/)[^/]+/album/[^/]+)" },
-    { "host": "snapchat.com", "name": "Snapchat", "path": "^/(?:(?:@[^/]+/)?spotlight/[\\w-]+|t/[\\w-]+|add/[^/]+|@[^/]+)" },
+    { "host": "snapchat.com", "name": "Snapchat", "path": "^/(?:(?:@[^/]+/)?spotlight/[\\w-]+|t/[\\w-]+|add/[^/]+|@[^/]+)/?$" },
     { "host": "story.snapchat.com", "name": "Snapchat", "path": "^/[^/]+" },
     { "host": "pinterest.com", "name": "Pinterest", "path": "^/pin/\\d+" },
     { "host": "pin.it", "name": "Pinterest", "path": "^/\\w+/?$" },

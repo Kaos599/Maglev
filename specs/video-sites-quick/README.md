@@ -2,13 +2,15 @@
 
 You share a video link (YouTube, Facebook, Twitch clips and so on) and a card opens at once over the app you shared from: a big picture, the title, **Download** and **More options**. Download works before the video is read. The card closes, and Maglev reads and adds the video in the background. A playlist link always opens **Choose videos**, and the picked videos are added one by one by a queue that survives Android closing Maglev. **Add multiple links** uses the same queue for a list of links of any kind (video pages, file links, magnets), with Undo for a few seconds after Add.
 
-Every read is a yt-dlp process. The things that can go wrong are about those processes and about work that outlives the card: a read nobody waits for keeps running, a second share starts a second read, a slow site never gets read, a Download tap disappears when Android closes Maglev, a card left open adds from expired file links, a playlist is added without asking, a Stop doesn't stop, a full disk takes 24 paused downloads, a restart adds a video twice, a rate limit on one site stops links on another, or Undo removes a download you already had. The two models check each of these.
+A read belongs to its holders. Most reads use a yt-dlp process. Public Spotlight reads use the same holder and result lifecycle with an HTTP lookup. The things that can go wrong are about those reads and about work that outlives the card: a read nobody waits for keeps running, a second share starts a second read, a slow site never gets read, a Download tap disappears when Android closes Maglev, a card left open adds from expired file links, a playlist is added without asking, a Stop doesn't stop, a full disk takes 24 paused downloads, a restart adds a video twice, a rate limit on one site stops links on another, or Undo removes a download you already had. The two models check each of these.
 
 Check it:
 
 ```bash
 node scripts/check-models.js specs/video-sites-quick
 ```
+
+For a public Spotlight link, `VideoSites.snapchatPage` returns the matching clip or a read error. It does not create another holder or an account file. The last holder leaving sets `killing` and stops the connection. `SnapchatSpotlight.bounded` stops waiting even during DNS resolution. The model tracks ownership of the logical read, not when a system resolver returns. `SnapchatTest` checks cancellation and timeouts. `VideoSitesTest` checks that the resulting file survives format selection.
 
 ## States
 

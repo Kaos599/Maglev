@@ -2,6 +2,7 @@ package com.maglev.engine.videosites
 
 import android.content.Context
 import android.util.Log
+import com.maglev.engine.util.OwnNetwork
 import com.maglev.engine.videosites.signin.Cookie
 import com.maglev.engine.videosites.signin.Need
 import com.maglev.engine.videosites.signin.PrivateMarker
@@ -417,7 +418,7 @@ object VideoSites {
         @Volatile var error: VideoSitesException? = null
         @Volatile var finished = false
         @Volatile var killing = false
-        /** Breaks the photo lookup of this read (a Stop must not wait for it). */
+        /** Disconnects this read's photo or Spotlight lookup (a Stop must not wait for it). */
         val photoStop = PhotoReader.Stop()
         /** The page yt-dlp is given when it isn't [url]: where a Snapchat short link leads. Null reads [url]. */
         @Volatile var target: String? = null
@@ -472,11 +473,11 @@ object VideoSites {
     const val PLAYLIST_EMPTY = "PLAYLIST_EMPTY"
     const val READ_TIMEOUT = "READ_TIMEOUT"
     const val LAN_ADDRESS = "LAN_ADDRESS"
-    /** Snapchat's reader failed: Snapchat changes its pages often and the reader catches up on its own. */
+    /** Older queued failures still carry this code. New reads report the specific failure. */
     const val SNAPCHAT_DOWN = "SITE_SNAPCHAT_DOWN"
+    private const val SNAPCHAT_DOWN_MESSAGE = "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later."
     /** A Snapchat story, profile or Discover page: no reader saves these. */
     const val SNAPCHAT_STORY = "SITE_SNAPCHAT_STORY"
-    private const val SNAPCHAT_DOWN_MESSAGE = "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later."
     private const val SNAPCHAT_STORY_MESSAGE = "Snapchat stories and profiles can't be saved."
 
     /** A fresh holder id for a caller that doesn't bring one (`maglev-hold-<n>`). */
@@ -626,14 +627,23 @@ object VideoSites {
             val began = ReadTiming.now()
             ensureInit(context) // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
             ReadTiming.mark(id, host, "init", began)
-            if (VideoHosts.isSnapchat(read.url)) read.target = snapchatTarget(read)
+            if (VideoHosts.isSnapchat(read.url)) {
+                val page = snapchatPage(read)
+                if (page != null) {
+                    val text = trim(page).toString()
+                    if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+                    store(context, read.url, text)
+                    read.answer = Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false))
+                    return
+                }
+            }
             read.answer = withPolicy(
                 context, read,
                 plain = { photosOr(context, read) { videoOnce(context, read, null) } },
                 account = { site, need -> viaAccount(context, read, site, need) { acct -> photosOr(context, read) { videoOnce(context, read, acct) } } },
             )
         } catch (e: VideoSitesException) {
-            read.error = if (VideoHosts.isSnapchat(read.url)) snapchatError(e) else e
+            read.error = e
         } catch (t: Throwable) {
             read.error = VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         } finally {
@@ -645,60 +655,82 @@ object VideoSites {
         }
     }
 
-    /**
-     * The page yt-dlp reads for a Snapchat link: a short link (`/t/…`) is followed to where it leads first, and a
-     * Spotlight page in the `/@user/spotlight/<id>` form becomes the `/spotlight/<id>` form yt-dlp's reader knows. A
-     * story, a profile or anything else Snapchat ends on [SNAPCHAT_STORY] at once, without a read that can only fail.
-     */
-    private fun snapchatTarget(read: Read): String {
-        val landed = if (VideoHosts.isSnapchatShort(read.url)) followRedirects(read.url) ?: return read.url else read.url
-        if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-        VideoHosts.snapchatSpotlight(landed)?.let { return it }
-        // A short link that led off Snapchat, or nowhere Maglev could follow: yt-dlp follows it itself.
-        if (!VideoHosts.isSnapchat(landed) || VideoHosts.isSnapchatShort(landed)) return landed
-        throw VideoSitesException(SNAPCHAT_STORY, SNAPCHAT_STORY_MESSAGE)
+    /** A missing clip, a refused request and a transient failure have different recovery actions. */
+    internal fun snapchatFailure(status: Int): VideoSitesException = when (status) {
+        404, 410 -> VideoSitesException(VIDEO_UNAVAILABLE, "It may be private, removed or blocked where you are.")
+        401, 403, 429 -> VideoSitesException(BLOCKS_READER, BLOCKS_READER_MESSAGE)
+        408, 504 -> VideoSitesException(READ_TIMEOUT, "The site didn't answer in time. Try again.")
+        else -> VideoSitesException(FAILED, "Couldn't read this video. Try again.")
     }
 
-    /**
-     * A failed Snapchat read in plain words. yt-dlp's Snapchat reader breaks each time Snapchat changes its pages, which
-     * shows as a failed read, an unknown page or no video. Saying "try again" or "open the browser" would send people
-     * round in circles, so those say Snapchat isn't working and that a fixed reader arrives by itself. Every other code keeps
-     * its own meaning (removed, offline, timed out, stopped).
-     */
-    internal fun snapchatError(e: VideoSitesException): VideoSitesException = when (e.code) {
-        FAILED, NOT_SUPPORTED, NO_VIDEO, OUTDATED -> VideoSitesException(SNAPCHAT_DOWN, SNAPCHAT_DOWN_MESSAGE)
-        else -> e
+    /** Public Spotlight pages publish the file in JSON-LD. Explicit account reads still go through withPolicy. */
+    private fun snapchatPage(read: Read): JSONObject? {
+        fun checkStop() {
+            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            if (read.photoStop.over()) throw snapchatFailure(408)
+        }
+
+        read.photoStop.begin()
+        return try {
+            SnapchatSpotlight.bounded(::checkStop) { fetchSpotlight(read, ::checkStop) }
+        } catch (e: java.io.IOException) {
+            checkStop()
+            if (e is java.net.SocketTimeoutException) throw snapchatFailure(408)
+            if (e is java.net.UnknownHostException) throw VideoSitesException(NETWORK, "Check your connection and try again.")
+            throw snapchatFailure(0)
+        }
     }
 
-    private const val REDIRECT_HOPS = 5
-    private const val REDIRECT_TIMEOUT_MS = 8000
-
-    /**
-     * Where [url] leads after its redirects, at most [REDIRECT_HOPS] of them, https only and never to an address on the
-     * phone's own network (each hop is checked before it is opened). Null when it can't be followed; the caller then
-     * hands the original link to yt-dlp, which follows redirects itself.
-     */
-    private fun followRedirects(url: String): String? {
-        var at = url
-        repeat(REDIRECT_HOPS) {
-            val host = android.net.Uri.parse(at).host ?: return null
-            if (!at.startsWith("https://", ignoreCase = true) || com.maglev.engine.browser.LocalHost.isLanHost(host)) return null
-            val conn = try { java.net.URL(at).openConnection() as java.net.HttpURLConnection } catch (t: Throwable) { return null }
+    /** Follow short shares manually so every destination passes the same checks before opening. */
+    private fun fetchSpotlight(read: Read, checkStop: () -> Unit): JSONObject? {
+        var at = VideoHosts.snapchatSpotlight(read.url) ?: read.url
+        var expected: String? = null
+        repeat(5) { hop ->
+            checkStop()
+            if (VideoHosts.isSnapchatStory(at)) {
+                // A broken redirect is not evidence of a story or a removed clip.
+                val profile = VideoHosts.pathOf(at).matches(Regex("^/(?:add/|@)[^/]+/?$"))
+                if (hop == 0 || (expected == null && (profile || VideoHosts.hostOf(at) == "story.snapchat.com"))) {
+                    throw VideoSitesException(SNAPCHAT_STORY, SNAPCHAT_STORY_MESSAGE)
+                }
+                throw snapchatFailure(0)
+            }
+            if (!SnapchatSpotlight.allowed(at, expected)) throw snapchatFailure(0)
+            expected = VideoHosts.snapchatSpotlight(at)
+            if (expected != null && read.mode == SIGN_IN_ON) {
+                read.target = expected
+                return null
+            }
+            val url = java.net.URL(at)
+            if (OwnNetwork.isOwn(OwnNetwork.hostOf(url), resolve = true)) {
+                throw VideoSitesException(LAN_ADDRESS, "This link goes to a local address.")
+            }
+            checkStop()
+            val conn = url.openConnection() as java.net.HttpURLConnection
             try {
                 conn.instanceFollowRedirects = false
-                conn.connectTimeout = REDIRECT_TIMEOUT_MS
-                conn.readTimeout = REDIRECT_TIMEOUT_MS
-                val code = conn.responseCode
-                if (code !in 300..399) return at
-                val next = conn.getHeaderField("Location")?.trim()?.ifEmpty { null } ?: return at
-                at = java.net.URL(java.net.URL(at), next).toString()
-            } catch (t: Throwable) {
-                return null
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                read.photoStop.track(conn)
+                checkStop()
+                val status = conn.responseCode
+                if (status in setOf(301, 302, 303, 307, 308)) {
+                    val location = conn.getHeaderField("Location")?.trim()?.takeIf { it.isNotEmpty() } ?: throw snapchatFailure(0)
+                    at = java.net.URL(url, location).toString()
+                } else {
+                    if (status != 200) throw snapchatFailure(status)
+                    val page = expected ?: throw snapchatFailure(0)
+                    val html = conn.inputStream.use { SnapchatSpotlight.readHtml(it, checkStop) }
+                    checkStop()
+                    return SnapchatSpotlight.parse(page, html)
+                        ?: throw VideoSitesException(NO_VIDEO, "Couldn't find this video on the page.")
+                }
             } finally {
+                read.photoStop.untrack(conn)
                 conn.disconnect()
             }
         }
-        return at
+        throw snapchatFailure(0)
     }
 
     /**
