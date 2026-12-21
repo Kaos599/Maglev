@@ -187,9 +187,10 @@ function balanced(src) {
   );
 
   check('the screen takes the host SettingsStore and writes through updatePower', /settings: SettingsStore/.test(ktScreen) && /settings\.updatePower/.test(ktScreen) && !/updateAppearance/.test(ktScreen));
+  const powerJson = block(ktSettings, 'internal fun powerJson', '}');
   check(
-    'updatePower writes the one payload with appearance kept',
-    /kv\.write\(settingsJson\(kv\.read\(\), _appearance\.value, next\)\)/.test(ktStore),
+    'updatePower writes only the power object of the one payload',
+    /kv\.write\(powerJson\(kv\.read\(\), next\)\)/.test(ktStore) && /writePower\(body, power\)/.test(powerJson) && !/appearance/.test(powerJson),
   );
   check('the screen has no second settings source', !/KvStore|maglev_settings|SETTINGS_KEY|Json\./.test([ktScreen, ktCopy, ktLogic].join('\n')));
   check('the screen is registered at its route', /"\/settings\/power" to ComposeScreen/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt')));

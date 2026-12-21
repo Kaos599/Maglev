@@ -135,6 +135,30 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
     return (parsed["settings"] as? Map<String, Any?>) ?: parsed
 }
 
+/** The parsed payload and whether it has the `{version, settings}` envelope. */
+private fun parsePayload(raw: String?): Pair<Map<String, Any?>, Boolean> {
+    val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
+    return parsed to (parsed["settings"] is Map<*, *>)
+}
+
+/** The payload's settings body, mutable, keeping every field the caller does not change. */
+private fun bodyOf(parsed: Map<String, Any?>): LinkedHashMap<String, Any?> {
+    @Suppress("UNCHECKED_CAST")
+    return LinkedHashMap(((if (parsed["settings"] is Map<*, *>) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
+}
+
+/** [body] written back into the payload, keeping the envelope and its version when there was one. */
+private fun payloadJson(parsed: Map<String, Any?>, envelope: Boolean, body: Map<String, Any?>): String {
+    val out = LinkedHashMap<String, Any?>()
+    if (envelope) {
+        out.putAll(parsed)
+        out["settings"] = body
+    } else {
+        out.putAll(body)
+    }
+    return Json.toJson(out)
+}
+
 /**
  * The stored payload with [appearance] written into it, and [power] when given.
  *
@@ -148,10 +172,8 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
  * until the JavaScript store is retired.
  */
 internal fun settingsJson(raw: String?, appearance: UiAppearance, power: UiPower? = null): String {
-    val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
-    val envelope = parsed["settings"] is Map<*, *>
-    @Suppress("UNCHECKED_CAST")
-    val body = LinkedHashMap(((if (envelope) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
+    val (parsed, envelope) = parsePayload(raw)
+    val body = bodyOf(parsed)
 
     val appearanceMap = LinkedHashMap<String, Any?>()
     val saved = body["appearance"] as? Map<*, *>
@@ -174,21 +196,27 @@ internal fun settingsJson(raw: String?, appearance: UiAppearance, power: UiPower
     appearanceMap["vibration"] = appearance.vibration
     body["appearance"] = appearanceMap
 
-    if (power != null) {
-        val powerMap = LinkedHashMap<String, Any?>()
-        val savedPower = body["power"] as? Map<*, *>
-        if (savedPower != null) for ((key, value) in savedPower) powerMap[key.toString()] = value
-        powerMap["downloadOnlyWhileCharging"] = power.downloadOnlyWhileCharging
-        powerMap["batteryCutoffThreshold"] = power.batteryCutoffThreshold
-        body["power"] = powerMap
-    }
+    if (power != null) writePower(body, power)
+    return payloadJson(parsed, envelope, body)
+}
 
-    val out = LinkedHashMap<String, Any?>()
-    if (envelope) {
-        out.putAll(parsed)
-        out["settings"] = body
-    } else {
-        out.putAll(body)
-    }
-    return Json.toJson(out)
+/**
+ * The stored payload with only the power object written. A power change never rewrites the
+ * appearance (or any other field), so the cached appearance cannot go stale over it.
+ */
+internal fun powerJson(raw: String?, power: UiPower): String {
+    val (parsed, envelope) = parsePayload(raw)
+    val body = bodyOf(parsed)
+    writePower(body, power)
+    return payloadJson(parsed, envelope, body)
+}
+
+/** Writes [power] into a settings body, keeping the power fields this host does not know. */
+private fun writePower(body: MutableMap<String, Any?>, power: UiPower) {
+    val powerMap = LinkedHashMap<String, Any?>()
+    val savedPower = body["power"] as? Map<*, *>
+    if (savedPower != null) for ((key, value) in savedPower) powerMap[key.toString()] = value
+    powerMap["downloadOnlyWhileCharging"] = power.downloadOnlyWhileCharging
+    powerMap["batteryCutoffThreshold"] = power.batteryCutoffThreshold
+    body["power"] = powerMap
 }

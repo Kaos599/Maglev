@@ -168,21 +168,18 @@ class SettingsStateTest {
     @Test
     fun `a power write keeps appearance and every other field`() {
         val saved = """{"version":5,"settings":{"appearance":{"mode":"dim","accent":"pink"},"network":{"listeningPort":6881}}}"""
-        val written =
-            settingsJson(
-                saved,
-                appearanceOf(settingsBody(saved)),
-                UiPower(downloadOnlyWhileCharging = true, batteryCutoffThreshold = 0),
-            )
+        val written = powerJson(saved, UiPower(downloadOnlyWhileCharging = true, batteryCutoffThreshold = 0))
         val body = settingsBody(written)
         assertEquals("dim", appearanceOf(body).mode)
         assertEquals("pink", appearanceOf(body).accent)
         assertEquals(UiPower(downloadOnlyWhileCharging = true, batteryCutoffThreshold = 0), powerOf(body))
         assertTrue(written.contains("\"listeningPort\":6881"))
         // Power fields the screen does not know are kept.
-        val extra = settingsJson("""{"power":{"autoExitOnComplete":true,"batteryCutoffThreshold":20}}""", UiAppearance(), UiPower(batteryCutoffThreshold = 35))
+        val extra = powerJson("""{"power":{"autoExitOnComplete":true,"batteryCutoffThreshold":20}}""", UiPower(batteryCutoffThreshold = 35))
         assertTrue(extra.contains("\"autoExitOnComplete\":true"))
         assertEquals(35, powerOf(settingsBody(extra)).batteryCutoffThreshold)
+        // A legacy body keeps its shape: no envelope is invented.
+        assertTrue(!powerJson("""{"appearance":{"theme":"PURE_OLED"}}""", UiPower()).contains("\"settings\""))
     }
 
     @Test

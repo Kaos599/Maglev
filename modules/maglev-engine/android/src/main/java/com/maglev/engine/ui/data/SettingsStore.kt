@@ -68,14 +68,14 @@ internal class SettingsStore(private val kv: SettingsKv) {
 
     /**
      * Changes the power settings and saves them into the same payload. A no-op change writes
-     * nothing, and the appearance object is passed along unchanged so a read-modify-write never
-     * drops it.
+     * nothing, and only the power object is rewritten: the appearance and every other field
+     * stay exactly as they are on disk.
      */
     fun updatePower(transform: (UiPower) -> UiPower) {
         val current = _power.value
         val next = transform(current)
         if (next == current) return
-        kv.write(settingsJson(kv.read(), _appearance.value, next))
+        kv.write(powerJson(kv.read(), next))
         _power.value = next
     }
 
