@@ -213,7 +213,7 @@ if (compile.status === 0) {
 
 const AAR_JAVA = 'androidx.compose';
 
-/** Every Compose AAR in the Gradle cache, extracted to [dir], as classes.jar paths. */
+/** One classes.jar per Compose AAR, the newest version of each artifact, extracted to [dir]. */
 function extractComposeJars(dir) {
   const cache = path.join(process.env.GRADLE_USER_HOME || path.join(os.homedir(), '.gradle'), 'caches', 'modules-2', 'files-2.1');
   if (!fs.existsSync(cache)) return [];
@@ -223,19 +223,19 @@ function extractComposeJars(dir) {
     if (!group.startsWith(AAR_JAVA)) continue;
     for (const name of fs.readdirSync(path.join(cache, group))) {
       const base = path.join(cache, group, name);
-      for (const version of fs.readdirSync(base)) {
-        const files = [];
-        (function walk(p) {
-          for (const entry of fs.readdirSync(p, { withFileTypes: true })) {
-            const q = path.join(p, entry.name);
-            if (entry.isDirectory()) walk(q);
-            else if (entry.name.endsWith('.aar')) files.push(q);
-          }
-        })(path.join(base, version));
-        for (const aar of files) {
-          const target = fs.mkdtempSync(path.join(dir, 'aar-'));
-          if (spawnSync('jar', ['xf', aar, 'classes.jar'], { cwd: target }).status === 0) jars.push(path.join(target, 'classes.jar'));
+      // One version per artifact: mixing two versions would put two copies of a class on the classpath.
+      const version = fs.readdirSync(base).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).pop();
+      const files = [];
+      (function walk(p) {
+        for (const entry of fs.readdirSync(p, { withFileTypes: true })) {
+          const q = path.join(p, entry.name);
+          if (entry.isDirectory()) walk(q);
+          else if (entry.name.endsWith('.aar')) files.push(q);
         }
+      })(path.join(base, version));
+      for (const aar of files) {
+        const target = fs.mkdtempSync(path.join(dir, 'aar-'));
+        if (spawnSync('jar', ['xf', aar, 'classes.jar'], { cwd: target }).status === 0) jars.push(path.join(target, 'classes.jar'));
       }
     }
   }

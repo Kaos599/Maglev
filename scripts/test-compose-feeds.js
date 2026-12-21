@@ -185,6 +185,7 @@ const rnKeys = [...rnFeeds.matchAll(/const (FEEDS_KEY|SEEN_KEY|IDS_KEY) = '([^']
 check('the RN screen owns three kv keys', rnKeys.length === 3, rnKeys.join(', '));
 check('the Kotlin store reads the same three keys', rnKeys.every((k) => ktState.includes(`"${k}"`)));
 check('the seen list is capped at the RN cap', /SEEN_CAP = 300/.test(rnFeeds) && /FEEDS_SEEN_CAP = 300/.test(ktState));
+check('a revisit refreshes at the RN interval', /REFRESH_MIN_MS = 2 \* 60 \* 1000/.test(rnScreen) && /FEEDS_REFRESH_MIN_MS = 2 \* 60 \* 1000L/.test(ktState));
 check('the screen and its copy never touch storage', !/KvStore|maglev\.feeds/.test(strip(ktScreen + ktCopy + ktLogic + ktRow + ktSheets)));
 check('one FeedsStore in ComposeData', (ktComposeData.match(/FeedsStore\(/g) || []).length === 1 && /val feeds: FeedsStore\?/.test(ktComposeData));
 check('the registration reads that store, and opens none', /ComposeData\.feeds/.test(ktScreens) && !/FeedsStore\(/.test(ktScreens));
