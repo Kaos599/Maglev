@@ -48,6 +48,15 @@ Group complexity: Browser XL; Transfers tab, Add, Detail, Settings overall, Sear
 
 Top risks: the browser WebView bridge, the engine boundary (`EngineContext`), design-system drift (3 themes, 8 accents, 3 font styles), sheet/focus/back semantics, and list recycling/lifecycle.
 
+## Decisions from the Compose research
+
+- **Host:** a full Compose destination in the Kotlin navigation host, not a `ComposeView` nested in RN views (nested ones are only for temporary shared chrome). Only the top screen is mounted, so each destination can be wholly RN or wholly Compose.
+- **State:** Kotlin owns it. `NavigationState` stays immutable, the host exposes a `StateFlow`, Compose reads it with `collectAsStateWithLifecycle`, and JS reads the same state through the bridge. `NavigationProvider` must become a subscriber, never a second source of truth.
+- **Theme:** one `Colors.kt` holding every hex (mirroring "no hex outside constants/"), provided through `CompositionLocal`, mapped onto `MaterialTheme.colorScheme` (bg→background, surface→surface, accent→primary, danger→error, border→outlineVariant, download→tertiary, and so on). The font style is live, so read it from a `CompositionLocal`, never a constant. Do not adopt Material motion: 250 ms max, ease-out, reduce motion honored.
+- **Testing:** pure logic on the JVM; Compose UI tests need an emulator (API 34+ for the service, 36 for the Live Update). Matrix from DESIGN.md: three themes, two accents, three font styles, reduce motion, 320 dp, font scale 2.
+- **Pitfalls:** many `ComposeView`s inside RN lists (own composition each), per-frame bridge traffic for progress, and double layout/nested scrolling.
+- **Order:** tokens → primitives → settings leaves → tab roots → transfers/detail/browser → onboarding/engine-error, deleting each RN screen as its destination moves.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
