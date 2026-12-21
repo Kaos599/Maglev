@@ -259,7 +259,10 @@ function filesUnder(dir, suffix) {
   return out;
 }
 const composePlugin = moduleJars('org.jetbrains.kotlin/kotlin-compose-compiler-plugin-embeddable');
-const aars = filesUnder(CACHE, '.aar');
+// Only the Compose AARs (and the androidx jars Compose signatures name) go on the classpath:
+// every cached AAR would make the compile minutes longer for no extra type.
+const COMPOSE_GROUPS = ['androidx.compose.', 'androidx.activity', 'androidx.collection', 'androidx.annotation', 'androidx.lifecycle', 'androidx.savedstate'];
+const aars = filesUnder(CACHE, '.aar').filter((p) => COMPOSE_GROUPS.some((g) => p.includes(`/${g.replace(/\.$/, '')}/`) || p.includes(`/${g}`)));
 console.log('\nCompose sources: compiled against the cached Compose artifacts');
 if (!composePlugin.length || !aars.length) {
   console.log('  ⏭️  SKIP: no Compose compiler plugin or Compose AAR in the Gradle cache, so the Compose sources were not compiled');

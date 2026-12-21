@@ -289,7 +289,6 @@ private fun ChoicesBody(
     prefs: DownloadPrefs,
     scope: kotlinx.coroutines.CoroutineScope,
 ) {
-    val colors = MaglevTheme.colors
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(MaglevSpacing.lg),
@@ -313,7 +312,7 @@ private fun ChoicesBody(
                 maxLines = 4,
                 enabled = !ui.adding,
                 error = view.nameError,
-                trailing = { KitText(".${view.outExtShown}", MaglevTheme.type.mono, colors.textMuted, fontSize = MaglevTypeSize.lg) },
+                trailing = { KitText(".${view.outExtShown}", MaglevTheme.type.mono, MaglevTheme.colors.textMuted, fontSize = MaglevTypeSize.lg) },
                 accessibilityLabel = DownloadOptionsCopy.fileName,
             )
             SaveToCard(save, enabled = !ui.adding, onPick = store::pickSave)
@@ -869,7 +868,11 @@ private fun SaveToCard(save: DownloadSaveState, enabled: Boolean, onPick: (SaveC
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FlowChips(content: @Composable () -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm), verticalArrangement = Arrangement.spacedBy(MaglevSpacing.xs)) {
+    FlowRow(
+        Modifier.selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(MaglevSpacing.xs),
+    ) {
         content()
     }
 }

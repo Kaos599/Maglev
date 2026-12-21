@@ -60,9 +60,10 @@ internal class DownloadOptionsStore(
     fun open(params: DownloadLinkParams) {
         left = false
         _ui.value = DownloadOptionsState.initial(params, prefs, host.isMusicLink(params.url)).copy(post = host.isPostLink(params.url))
-        // The Save to card starts from the saved folder and type folders, one read each.
+        // The Save to card starts from the saved folder and type folders, one read each; a second
+        // link on the same store does not keep the first one's pick.
         _save.value =
-            _save.value.copy(
+            DownloadSaveState(
                 root = prefs.downloadFolder,
                 typeFolders = prefs.typeFolders,
                 sortEnabled = prefs.sortByType,
