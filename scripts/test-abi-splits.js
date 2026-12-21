@@ -11,6 +11,11 @@ const gradle = read('android/app/build.gradle');
 // ---- ABIs and APK splits
 assert(/def maglevAllAbis = \['armeabi-v7a', 'arm64-v8a', 'x86_64'\]/.test(gradle), 'the three shipped ABIs');
 assert(/maglevUnknownAbis = maglevAbis - maglevAllAbis/.test(gradle) && /throw new GradleException\("MAGLEV_ABIS has unknown ABI/.test(gradle), 'an unknown MAGLEV_ABIS must fail the build');
+const abisLine = gradle.split('\n').find((l) => l.startsWith('def maglevAbis = '));
+assert(abisLine, 'maglevAbis missing');
+assert(/\.collect \{ it\.trim\(\) \}/.test(abisLine), 'MAGLEV_ABIS entries are trimmed');
+assert(/\.findAll \{ it \}/.test(abisLine), 'empty MAGLEV_ABIS entries are dropped');
+assert(/if \(maglevAbis\.isEmpty\(\)\) maglevAbis = maglevAllAbis/.test(gradle), 'an empty MAGLEV_ABIS falls back to every ABI, so the universal APK is kept');
 assert(/splits \{\s*abi \{\s*reset\(\)/.test(gradle), 'splits block missing');
 assert(/enable !gradle\.startParameter\.taskNames\.any \{ it\.toLowerCase\(\)\.contains\("bundle"\) \}/.test(gradle), 'splits must be off for bundle tasks');
 // One ABI (com.maglev.pr builds): no universal APK, which would only repeat that ABI under digit 0.
@@ -28,9 +33,18 @@ assert(/def base = output\.versionCode\.getOrElse\(1\) - \(maglevBuildLabel \? 1
 assert(/output\.versionCode\.set\(base \* 10 \+ abiCodes\.get\(abiFilter\?\.identifier, 0\)\)/.test(gradle), 'versionCode must be base*10 + digit (0 without an ABI)');
 assert(!/abiFilter\s*!=\s*null/.test(gradle), 'versionCode must not be limited to ABI-filtered outputs');
 
+// ---- release signing: v2 and v3 on, v1 off (minSdk 24).
+const signing = gradle.slice(gradle.indexOf('signingConfigs {'), gradle.indexOf('buildTypes {'));
+assert(signing.includes('storeFile new File(maglevKeystorePath)'), 'the release config reads the keystore path');
+for (const [flag, value] of [['enableV1Signing', 'false'], ['enableV2Signing', 'true'], ['enableV3Signing', 'true']]) {
+  assert(new RegExp(`${flag} = ${value}`).test(signing), `${flag} = ${value}`);
+}
+
 // ---- MAGLEV_BUILD_LABEL: dev and pull request builds sit below the release and say so in the name.
 assert(gradle.includes('maglevBuildLabel ==~ /(dev|pr)\\.\\d+/'), 'the label must look like dev.123 or pr.45');
 assert(gradle.includes('versionNameSuffix "-${maglevBuildLabel}"'), 'a labelled build gets the versionName suffix');
+assert(/if \(maglevBuildLabel\) \{\s*versionNameSuffix "-\$\{maglevBuildLabel\}"\s*\}/.test(gradle), 'the suffix is guarded by the label');
+assert(gradle.includes('throw new GradleException("MAGLEV_BUILD_LABEL') && gradle.includes('must look like dev.123 or pr.45'), 'an invalid label fails the build');
 
 // ---- pull request build (com.maglev.pr): own id, own name and port, debug hooks only above level 0.
 assert(/if \(maglevAppVariant == 'pr'\) \{\s*applicationIdSuffix "\.pr"/.test(gradle), 'a pull request build gets its own application id');
@@ -46,6 +60,9 @@ assert((prManifest.match(/android\.permission\.DUMP/g) || []).length >= 2, 'both
 assert(/if \(maglevDebugLevel > 0\)/.test(gradle), 'level 0 generates no debug manifest');
 const prStrings = read('android/app/src/pr/res/values/strings.xml');
 assert(/<integer name="maglev_default_listen_port">6882<\/integer>/.test(prStrings), 'the pull request build listens on its own port');
+assert(gradle.includes("def prRes = file('src/pr/res')"), 'the pull request res/ dir is wired');
+assert(/\['debug', 'release'\]\.each \{ type ->\s*android\.sourceSets\.getByName\(type\)\.res\.srcDir prRes\s*\}/.test(gradle), 'both build types read src/pr/res');
+assert(/<string name="app_name">Maglev PR<\/string>/.test(prStrings), 'the pull request build is named Maglev PR');
 
 // ---- CI: the labels reach the build, a label change starts a run, and the finished manifest is checked.
 const ci = read('.github/workflows/ci.yml');
