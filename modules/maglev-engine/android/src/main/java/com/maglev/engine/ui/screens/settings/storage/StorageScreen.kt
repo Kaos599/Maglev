@@ -19,8 +19,6 @@ import com.maglev.engine.platform.navigation.ComposeNavigation
 import com.maglev.engine.platform.navigation.Href
 import com.maglev.engine.ui.data.SettingsStore
 import com.maglev.engine.ui.data.StorageActions
-import com.maglev.engine.ui.data.StorageErrorKind
-import com.maglev.engine.ui.data.StorageError
 import com.maglev.engine.ui.data.StorageStatusStore
 import com.maglev.engine.ui.kit.Banner
 import com.maglev.engine.ui.kit.BannerTone
@@ -83,7 +81,13 @@ internal fun StorageScreen(
         storage.sortByTypeEnabled,
         storage.sortFolders,
     ) {
-        actions.readStatus()?.let { statusStore.set(it) }
+        // The RN refresh swallows a failed read: the last status stays.
+        val fresh = try {
+            actions.readStatus()
+        } catch (_: Exception) {
+            null
+        }
+        fresh?.let { statusStore.set(it) }
     }
 
     val picker =

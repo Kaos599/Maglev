@@ -74,7 +74,10 @@ internal class SettingsStore(private val kv: SettingsKv) {
         val current = _storage.value
         val next = transform(current)
         if (next == current) return
-        kv.write(settingsJson(kv.read(), _appearance.value, next))
+        // The appearance comes from the payload as it is now, not from this store's copy: a write
+        // here must not put back a value another writer changed meanwhile.
+        val raw = kv.read()
+        kv.write(settingsJson(raw, appearanceOf(settingsBody(raw)), next))
         _storage.value = next
     }
 

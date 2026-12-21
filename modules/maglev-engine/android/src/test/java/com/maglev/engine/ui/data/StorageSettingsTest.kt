@@ -123,6 +123,18 @@ class StorageSettingsTest {
         assertEquals(1, kv.writes)
     }
 
+    @Test
+    fun `a storage write keeps an appearance another writer just changed`() {
+        val kv = MemoryKv("""{"appearance":{"accent":"lime"},"storage":{}}""")
+        val store = SettingsStore(kv)
+        store.reload()
+        // Another writer (the React Native store, a backup) changes the payload after this store read it.
+        kv.value = """{"appearance":{"accent":"pink"},"storage":{}}"""
+        store.updateStorage { it.copy(hideFromGallery = true) }
+        assertEquals("pink", appearanceOf(settingsBody(kv.value)).accent)
+        assertTrue(storageOf(settingsBody(kv.value)).hideFromGallery)
+    }
+
     private class MemoryKv(var value: String?) : SettingsKv {
         var writes = 0
             private set

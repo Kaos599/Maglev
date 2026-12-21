@@ -20,6 +20,8 @@ class SortFoldersTest {
         assertEquals("ab", cleanSortFolderName("a..b"))
         assertEquals("name", cleanSortFolderName("...name"))
         assertEquals("Two words", cleanSortFolderName("  Two   words  "))
+        // JavaScript whitespace, which Kotlin's trim() does not cover: a no-break space is a gap too.
+        assertEquals("Two words", cleanSortFolderName("\u00a0Two\u00a0\u00a0words\u00a0"))
         assertEquals("name", cleanSortFolderName("name. . "))
         assertEquals("", cleanSortFolderName("   "))
         assertEquals("", cleanSortFolderName("..."))

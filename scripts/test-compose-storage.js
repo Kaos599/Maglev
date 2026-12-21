@@ -206,6 +206,18 @@ check('the engine event feeds the status store', /"onStorageStatus" -> storageSt
 check('the host owns the picker and the engine calls', /StorageActions/.test(ktScreen) && /class ComposeStorageActions/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt')));
 check('the folder pick is one implementation', /FolderPick\.apply\(/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt')) && /FolderPick\.apply\(c, tree, saves\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
 
+// Every data import names something ui/data declares: without a compiler, a moved class would
+// otherwise only fail in the Gradle build.
+const dataDeclarations = new Set(
+  ['SortFolders.kt', 'StorageState.kt', 'SettingsState.kt', 'SettingsStore.kt', 'ComposeData.kt']
+    .flatMap((f) => [...read(`${DATA}/${f}`).matchAll(/^(?:internal\s+)?(?:data\s+|sealed\s+|enum\s+)?(?:class|interface|object|fun|val|const val)\s+(\w+)/gm)].map((m) => m[1])),
+);
+const dataImports = [...[ktScreen, ktRename].join('\n').matchAll(/import com\.maglev\.engine\.ui\.data\.(\w+)/g)].map((m) => m[1]);
+check(
+  `every ui.data import is declared there (${dataImports.length})${dataImports.filter((n) => !dataDeclarations.has(n)).length ? ' (missing: ' + dataImports.filter((n) => !dataDeclarations.has(n)).join(', ') + ')' : ''}`,
+  dataImports.every((n) => dataDeclarations.has(n)),
+);
+
 // --- order ------------------------------------------------------------------------------------
 console.log('Layout: the same sections in the same order');
 const order = [

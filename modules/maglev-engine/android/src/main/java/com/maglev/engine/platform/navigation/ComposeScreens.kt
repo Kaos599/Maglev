@@ -113,7 +113,14 @@ private class ComposeStorageActions(context: Context) : StorageActions {
     }
 
     override fun setSortByType(enabled: Boolean, folders: Map<String, String>) {
-        EngineHost.scope.launch { EngineHost.applySortByType(enabled, folders) }
+        // A failed apply leaves the payload and the saved config as they were; the next change retries.
+        EngineHost.scope.launch {
+            try {
+                EngineHost.applySortByType(enabled, folders)
+            } catch (_: Throwable) {
+                // Nothing to say on the screen: the toggle still shows the saved payload.
+            }
+        }
     }
 }
 

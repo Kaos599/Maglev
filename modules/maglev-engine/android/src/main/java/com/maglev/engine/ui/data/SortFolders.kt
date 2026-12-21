@@ -95,13 +95,21 @@ internal fun capOnClusters(text: String, maxChars: Int, maxBytes: Int): String {
 internal fun cleanSortFolderName(input: String): String {
     var name = input.replace(CONTROL_CHARS, "").replace(RESERVED_CHARS, "")
     while (name.contains("..")) name = name.replace("..", "")
-    name = name.replace(WHITESPACE_RUN, " ").trim().replace(LEADING_DOTS, "").trim()
+    name = name.replace(WHITESPACE_RUN, " ").trim { isJsWhitespace(it) }.replace(LEADING_DOTS, "").trim { isJsWhitespace(it) }
     return capOnClusters(name, 64, 200).replace(TRAILING_DOT_SPACE, "")
 }
 
 private val CONTROL_CHARS = Regex("[\\u0000-\\u001f\\u007f]")
 private val RESERVED_CHARS = Regex("[\\\\/:*?\"<>|]")
-private val WHITESPACE_RUN = Regex("\\s+")
+
+/** Exactly JavaScript's `\s`, which `trim()` in Kotlin does not match (a no-break space, say). */
+private fun isJsWhitespace(c: Char): Boolean =
+    c == '\u0009' || c == '\u000a' || c == '\u000b' || c == '\u000c' || c == '\u000d' ||
+        c == '\u0020' || c == '\u00a0' || c == '\u1680' || c in '\u2000'..'\u200a' ||
+        c == '\u2028' || c == '\u2029' || c == '\u202f' || c == '\u205f' || c == '\u3000' || c == '\ufeff'
+
+private val WHITESPACE_RUN =
+    Regex("[\\t\\n\\u000b\\u000c\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+")
 private val LEADING_DOTS = Regex("^\\.+")
 private val TRAILING_DOT_SPACE = Regex("[. ]+$")
 
