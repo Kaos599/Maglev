@@ -40,6 +40,16 @@ function localPath(uri: string): string {
   return path;
 }
 
+/**
+ * A path or a content:// address. Reading a file another app handed over (a picked bookmarks
+ * file, for example) goes through Android's content resolver, so those addresses are kept whole;
+ * writing still only happens in the app's own folders or a folder the user picked.
+ */
+function nativePath(uri: string): string {
+  if (/^content:\/\//i.test(uri)) return uri;
+  return localPath(uri);
+}
+
 function fileUri(path: string): string {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return path;
   return `file://${path.startsWith('/') ? '' : '/'}${path}`;
@@ -56,13 +66,28 @@ function baseName(uri: string): string {
  */
 export class File {
   readonly uri: string;
+  /** Set by Directory.createFile on a picked folder: the write goes through the folder's tree. */
+  private tree?: { dir: string; name: string; mime: string };
 
   constructor(...parts: Part[]) {
     this.uri = joinUri(parts);
   }
 
+  /** @internal Called by Directory.createFile, which knows the tree and the document name. */
+  madeIn(dir: string, name: string, mime: string): this {
+    this.tree = { dir, name, mime };
+    return this;
+  }
+
   get name(): string {
     return baseName(this.uri);
+  }
+
+  /** Bytes, from the file or the content provider; -1 when unknown. */
+  get size(): number {
+    if (!this.uri) return -1;
+    const size = callNativeSync<number>('fileSystemSize', nativePath(this.uri));
+    return typeof size === 'number' ? size : -1;
   }
 
   get extension(): string {
@@ -89,12 +114,17 @@ export class File {
   }
 
   text(): Promise<string> {
-    const pending = callNative<string>('fileSystemReadText', localPath(this.uri));
+    const pending = callNative<string>('fileSystemReadText', nativePath(this.uri));
     if (!pending) throw new Error(UNAVAILABLE);
     return pending;
   }
 
   write(content: string | Uint8Array | ArrayBuffer, _options?: FileWriteOptions): Promise<void> {
+    if (this.tree && typeof content === 'string') {
+      const pending = callNative<string>('fileSystemWriteTextToTree', this.tree.dir, this.tree.name, this.tree.mime, content);
+      if (!pending) throw new Error(UNAVAILABLE);
+      return pending.then(() => undefined);
+    }
     const path = localPath(this.uri);
     if (typeof content === 'string') {
       const pending = callNative<void>('fileSystemWriteText', path, content);
@@ -146,8 +176,10 @@ export class Directory {
     if (done !== true) throw new Error(`Couldn't make ${this.name}.`);
   }
 
-  createFile(name: string, _mimeType: string | null): File {
-    return new File(this, name);
+  createFile(name: string, mimeType: string | null): File {
+    const file = new File(this, name);
+    // A picked folder is a content:// tree: a new document there needs the provider, not a plain path.
+    return /^content:\/\//i.test(this.uri) ? file.madeIn(this.uri, name, mimeType ?? 'application/octet-stream') : file;
   }
 
   createDirectory(name: string): Directory {

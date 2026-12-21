@@ -185,10 +185,12 @@ contract('C-PERSIST-1', 'P0',
     const store = code('modules/maglev-engine/src/MaglevSettingsStore.ts');
     assert(store.length > 0, 'MaglevSettingsStore.ts exists');
     assert(!/\blocalStorage\b/.test(store), 'MaglevSettingsStore.ts does not use localStorage');
-    const p = pkg();
-    const deps = { ...(p.dependencies || {}), ...(p.devDependencies || {}) };
-    const ok = ['react-native-mmkv', '@react-native-async-storage/async-storage', 'expo-sqlite'].filter((d) => deps[d]);
-    assert(ok.length > 0, `package.json has a persistent storage dependency (found: ${ok.join(', ') || 'none'})`);
+    // The persistent storage is the engine's own Kotlin SQLite and kv-store, not an npm package.
+    const native = walk('modules/maglev-engine/android/src', ['.kt']).filter((f) => /platform\/(sqlite\/Sqlite|kv\/KvStore)\.kt$/.test(f));
+    assert(native.length === 2, `Kotlin SQLite and kv-store exist (found ${native.join(', ') || 'none'})`);
+    const nativeCode = native.map(code).join('\n');
+    assert(/SQLiteOpenHelper|SQLiteDatabase/.test(nativeCode), 'Kotlin storage is real SQLite');
+    assert(/openOrCreateDatabase|getWritableDatabase/.test(nativeCode), 'Kotlin storage opens a writable database');
   });
 
 contract('C-PERSIST-2', 'P0',

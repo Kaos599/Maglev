@@ -32,24 +32,7 @@ const ANY_FILE = '*';
 // To shrink it: port a file, delete it from `files`, and delete the row when nothing
 // is left. Anything not listed here fails the check, so a new Expo dependency cannot
 // slip in.
-const ALLOW = {
-  expo: {
-    files: ['scripts/rehearsal-retarget.js', 'scripts/test-window-background.js'],
-    why: 'build tooling only: the Expo config-plugin scripts',
-  },
-  'expo-constants': {
-    files: ['utils/installFlag.ts'],
-    why: 'reads expoConfig.extra.canInstallApks; platform/constants.ts replaces it',
-  },
-  'expo-file-system': {
-    files: ['utils/browser/bookmarkTransfer.ts'],
-    why: 'bookmark import; platform/filesystem.ts replaces it',
-  },
-  'expo-sqlite': {
-    files: ['modules/maglev-engine/src/platform/sqlite.ts'],
-    why: 'fallback where the native SQLite module is missing (web, Node tests)',
-  },
-};
+const ALLOW = {};
 
 function sourceFiles() {
   const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
