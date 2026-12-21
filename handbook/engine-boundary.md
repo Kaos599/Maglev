@@ -52,7 +52,7 @@ React Native reaches the Kotlin engine through a plain legacy `NativeModule` (`R
 - The surface is large: 257 module functions across the Kotlin modules (189 in `MaglevEngineModule.kt` alone), 11 engine events, and a browser view with 24 props, 18 events and 18 commands. Codegen needs a TypeScript spec that declares every method, plus a native component spec for the view, so each one is written twice and a mismatch fails the build. A legacy `@ReactMethod` / `@ReactProp` is the method itself.
 - The TypeScript side treats a missing module as "no native backend" and degrades: `callNative` in `platform/bridge.ts` returns null, and `MaglevNativeBridge.ts` falls back to the simulator only in `__DEV__` and on web, else reports `unavailable`. `TurboModuleRegistry.getEnforcing` throws when the module is absent; `NativeModules` is a plain object, so web, Node tests and an older APK keep degrading instead of crashing.
 - Events leave Kotlin from unrelated classes through static listeners (`EngineHost.emitter`, `FilterStore.listener`, `WebViewSupport.settledListener`, `MaglevQuickShareModule.notifyWaiting`). Legacy modules send them all through one `RCTDeviceEventEmitter`. A TurboModule event needs a generated emitter declared in the spec and handed to every sender.
-- `newArchEnabled` is `true` in `app.json`, and React Native 0.88 runs legacy native modules and view managers in the New Architecture through its interop layer. Codegen buys nothing this app needs.
+- `newArchEnabled` is `true` in `android/gradle.properties`, and React Native 0.88 runs legacy native modules and view managers in the New Architecture through its interop layer. Codegen buys nothing this app needs.
 
 **TypeScript lookup changes** (method names and payloads stay the same):
 

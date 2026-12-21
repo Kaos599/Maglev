@@ -31,13 +31,13 @@ It edits, and stops without writing anything if any expected line is missing:
 | `update/ReleaseSigner.kt` | pins only the rehearsal certificate |
 | `update/AppUpdater.kt`, `utils/update/index.ts` | the package check is `com.maglev.rehearsal` |
 | `scripts/update-manifest.js`, `ci.yml`, `release-apk.yml` (1.2 only) | their package checks follow |
-| `app.json`, new `plugins/withRehearsal.js` | `applicationIdSuffix ".rehearsal"`, label "Maglev Rehearsal" |
+| `android/app/build.gradle`, `android/app/src/main/res/values/strings.xml` | `applicationIdSuffix ".rehearsal"`, app name "Maglev Rehearsal" |
 | new `.rehearsal.json` | records what was changed |
 
 Fail-closed, both ways:
 
 - The script refuses `--repo Kaos599/Maglev`, its repository id `1441873455`, the real certificate, a checkout whose `origin` is `Kaos599/Maglev`, and any run inside GitHub Actions.
-- `release-apk.yml` runs `rehearsal-retarget.js --refuse-in-release` before anything else. In `Kaos599/Maglev` it fails when `.rehearsal.json` or `plugins/withRehearsal.js` exists, or when the repository id, the release URLs, the pinned certificate or the package check differ from the real values, whoever changed them. In any other repository it only reports, so the fork can release its rehearsal builds.
+- `release-apk.yml` runs `rehearsal-retarget.js --refuse-in-release` before anything else. In `Kaos599/Maglev` it fails when `.rehearsal.json` exists, or when the repository id, the release URLs, the pinned certificate or the package check differ from the real values, whoever changed them. In any other repository it only reports, so the fork can release its rehearsal builds.
 
 ## Setup (once)
 

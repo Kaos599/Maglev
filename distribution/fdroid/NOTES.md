@@ -18,8 +18,8 @@ Recipe: `distribution/fdroid/com.maglev.yml` (copy to `fdroiddata/metadata/com.m
    `native/maglev-core/rust-toolchain.toml` (`[toolchain] channel = "1.91.1"`, targets for the three Android triples) and
    change the recipe to read it, as cfait does: `export RUST_VERSION=$(sed -n 's/channel = "\(.*\)"/\1/p' rust-toolchain.toml)`.
    The recipe hardcodes `1.91.1` as a stand-in; set it to the version the release CI actually used.
-3. **Version code is generated, so the F-Droid bot cannot update it.** `plugins/withAbiSplits.js` makes
-   `versionCode = app.json versionCode * 10 + ABI digit` (arm64-v8a 4, armeabi-v7a 1, x86_64 3, universal 0). The recipe therefore
+3. **Version code is generated, so the F-Droid bot cannot update it.** `android/app/build.gradle` adds the ABI digit:
+   `versionCode = base * 10 + ABI digit` (arm64-v8a 4, armeabi-v7a 1, x86_64 3, universal 0). The recipe therefore
    has one `Builds` entry per ABI with `versionCode` 194 and 191. `checkupdates` finds the tag and version
    but cannot compute 194. Either add the new entries by hand per release (acceptable for a beta) or give the
    updater a plain file: commit `distribution/fdroid/versions.txt` and use `UpdateCheckData`. Do not drop the ABI digit
@@ -29,39 +29,36 @@ Recipe: `distribution/fdroid/com.maglev.yml` (copy to `fdroiddata/metadata/com.m
    declares it. If the assistant is off by default and needs a user key, say so in the store description so reviewers
    do not read it as tracking. The search tab queries third-party torrent index sites (1337x, nyaa.si, thepiratebay.org and
    others). Reviewers may ask about the app's description of content; it is not an anti-feature by itself.
-5. **Release signing must stay out of the recipe path.** `plugins/withReleaseSigning.js` is already safe: it does nothing
-   without `MAGLEV_KEYSTORE_PATH`. But Expo's template signs `release` with the debug key, so the recipe deletes every
-   `signingConfig ` line from `android/app/build.gradle` (same as the F-Droid React Native template). Keep the
-   plugin's block free of `signingConfig ` lines outside the `if (...)` guard or the recipe's `sed` will break it.
+5. **Release signing must stay out of the recipe path.** The signing block in `android/app/build.gradle` is already safe:
+   it does nothing without `MAGLEV_KEYSTORE_PATH`. But a release build without a keystore signs with the debug key, so
+   the recipe deletes every `signingConfig ` line from `android/app/build.gradle` (same as the F-Droid React Native
+   template). Keep the block free of `signingConfig ` lines outside the `if (...)` guard or the recipe's `sed` will break it.
 
 ### Likely scanner / policy findings (fix when the first `fdroid build` reports them)
 
 6. **Prebuilt binaries in `node_modules`.** The scanner rejects them. The recipe uses `scandelete: node_modules`, which
    deletes anything flagged, and `scanignore` for the files that must stay:
    `node_modules/react-native/sdks/hermesc/linux64-bin/hermesc` (Hermes compiler, MIT, prebuilt by Meta),
-   `ExpoModulesCorePlugin.gradle`, `autolinking_implementation.gradle`, and the `build.gradle` of reanimated, worklets,
+   the `build.gradle` of reanimated, worklets,
    screens, safe-area-context, gesture-handler, svg, webview. Unused `scanignore` paths are errors, so trim the
    list to what the scanner reports. Known upstream issue: Hermes is a binary; `react-native` Maven AARs (`react-android`,
    `hermes-android`) come from Maven Central, which F-Droid allows.
-7. **Expo prebuilt AARs.** Expo ships `local-maven-repo` AARs inside each module. The recipe applies the template's
-   `sed` that adds `"expo":{"autolinking":{"android":{"buildFromSource":[".*"]}}}` to `package.json` so they build from
-   source. Check that SDK 58 still honours this key (template: `templates/build-react-native.yml` in fdroiddata).
-8. **`expo prebuild` downloads a template from npm** (`expo-template-bare-minimum`, tag from the SDK). That network
-   fetch is what `android/` is generated from, so a republished template changes the APK. Options: commit `android/`
-   (violates AGENTS.md "prebuild regenerates"), or pin by installing the template package at an exact version
-   with `npx expo prebuild --template <tarball>` after `npm pack expo-template-bare-minimum@<ver>`.
+7. **Expo prebuilt AARs.** No longer applies: the app has no Expo modules. The recipe's expo autolinking `sed` can go.
+8. **The recipe still runs `expo prebuild`.** The app no longer has Expo, and `android/` is committed, so the prebuild
+   step (and its template download from npm) should go. For an older tag that still needs it, pin
+   `expo-template-bare-minimum` at an exact version instead of taking the tag's.
 9. **`npm ci --legacy-peer-deps`.** `--legacy-peer-deps` hides conflicting peer ranges. The recipe adds
    `--ignore-scripts` so no postinstall can download binaries. If a dependency needs its script, run it in
    `prebuild`. `package-lock.json` is committed, good.
-10. **Google components.** None found. `package.json` has no `expo-notifications`, `expo-location`, `expo-camera`,
-    `react-native-device-info`, firebase, or Play Services. `modules/maglev-engine/android/build.gradle` uses AndroidX
+10. **Google components.** None found. `package.json` has no `react-native-device-info`, firebase, or Play Services.
+    `modules/maglev-engine/android/build.gradle` uses AndroidX
     only (`work-runtime-ktx` is Apache-2.0 and from `google()` maven, which F-Droid accepts). If one is added later, use
-    the `firebase-stub` srclib and `sed` lines in the F-Droid template. `expo-web-browser` and `react-native-webview`
-    use the system WebView; no GMS.
-11. **Gradle repositories.** The Expo template adds `maven { url 'https://www.jitpack.io' }` to `android/build.gradle`.
+    the `firebase-stub` srclib and `sed` lines in the F-Droid template. `react-native-webview`
+    uses the system WebView; no GMS.
+11. **Gradle repositories.** `android/build.gradle` adds `maven { url 'https://www.jitpack.io' }`.
     F-Droid flags unrecognised repositories. `android/build.gradle` is in `scanignore`; if reviewers reject that,
     `sed -i '/jitpack/d' android/build.gradle` in `prebuild`.
-12. **Non-code assets.** Fonts come from `@expo-google-fonts/*` (OFL) and icons from `pixelarticons` (MIT,
+12. **Non-code assets.** Fonts are bundled in `android/app/src/main/assets/fonts` (OFL) and icons from `pixelarticons` (MIT,
     `assets/licenses/pixelarticons-LICENSE`). Fine. `native/maglev-core/vendor/librqbit/resources/test/*.bin` are test
     fixtures; add them to `scanignore` or `rm:` if the scanner flags them.
 
@@ -97,7 +94,7 @@ Short answer: not out of the box; feasible for arm64-v8a after items 1 and 2, wi
 - The release APK is currently assembled from CI-built `.so` files that the `reuse` job in `release-apk.yml` downloads from
   `ci.yml`. For F-Droid verification, the published APK must come from the same recipe inputs, so build the
   release APK from the tag with the pinned toolchain.
-- `expo prebuild` template drift (item 8), the committed `Cargo.lock` (item 1) and the Hermes bytecode (built from the JS bundle,
+- The committed `Cargo.lock` (item 1) and the Hermes bytecode (built from the JS bundle,
   deterministic given the same Node and `package-lock.json`) are the remaining variables.
 - Per-ABI split APKs are fine: the recipe builds with `MAGLEV_ABIS=<abi>` so each split only has one native set.
   The universal APK is built too but not published.
@@ -109,6 +106,5 @@ Short answer: not out of the box; feasible for arm64-v8a after items 1 and 2, wi
 - Build metadata reference: https://f-droid.org/docs/Build_Metadata_Reference/
 - React Native on F-Droid: https://f-droid.org/2020/10/14/adding-react-native-app-to-f-droid.html
 - React Native template (Expo `buildFromSource`, `scanignore`, `scandelete`): https://gitlab.com/fdroid/fdroiddata/-/blob/master/templates/build-react-native.yml
-- Expo app recipe (`npx expo prebuild`, hermesc `scanignore`): https://gitlab.com/fdroid/fdroiddata/-/blob/master/metadata/org.therapiefinder.yml
 - cargo-ndk with `rustup` srclib, pinned NDK: https://gitlab.com/fdroid/fdroiddata/-/blob/master/metadata/com.trougnouf.cfait.yml , https://gitlab.com/fdroid/fdroiddata/-/blob/master/metadata/rs.ruffle.yml , https://gitlab.com/fdroid/fdroiddata/-/blob/master/metadata/com.logseq.app.yml
 - Reproducible builds and `Binaries` / `AllowedAPKSigningKeys`: https://f-droid.org/docs/Reproducible_Builds/
