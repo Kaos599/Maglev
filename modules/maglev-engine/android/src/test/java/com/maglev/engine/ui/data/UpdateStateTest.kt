@@ -74,15 +74,23 @@ class UpdateStateTest {
                 "downloading" to UpdateState.Downloading(updateInfoFrom(i)!!, 10, 100),
                 "ready" to UpdateState.Ready(updateInfoFrom(i)!!, "/tmp/update.apk"),
                 "readyAsk" to UpdateState.ReadyAsk(updateInfoFrom(i)!!, "/tmp/update.apk"),
+                "installing" to UpdateState.Installing(updateInfoFrom(i)!!, "/tmp/update.apk", silent = true, retried = true),
+                "needsPermission" to UpdateState.NeedsPermission(updateInfoFrom(i)!!, "/tmp/update.apk", retried = true),
                 "needsUser" to UpdateState.NeedsUser(updateInfoFrom(i)!!, "/tmp/update.apk"),
                 "done" to UpdateState.Done(updateInfoFrom(i)!!),
+                "installFailed" to UpdateState.InstallFailed(updateInfoFrom(i)!!, "/tmp/update.apk", "INSTALL_FAILED", "different signer"),
                 "skipped" to UpdateState.Skipped("1.2"),
                 "managed" to UpdateState.Managed("play"),
                 "foreignBuild" to UpdateState.ForeignBuild,
                 "idle" to UpdateState.Idle,
             )
         for ((kind, want) in cases) {
-            val raw = mapOf("kind" to kind, "info" to i, "path" to "/tmp/update.apk", "bytes" to 10, "total" to 100, "version" to "1.2", "by" to "play")
+            val raw =
+                mapOf(
+                    "kind" to kind, "info" to i, "path" to "/tmp/update.apk", "bytes" to 10, "total" to 100,
+                    "version" to "1.2", "by" to "play", "silent" to true, "retried" to true,
+                    "code" to "INSTALL_FAILED", "reason" to "different signer",
+                )
             assertEquals(kind, want, updateStateOf(raw))
         }
     }
@@ -126,6 +134,8 @@ class UpdateStateTest {
     @Test
     fun `the managed check and the note parse`() {
         assertEquals(ManagedCheck.Checking, managedCheckOf(mapOf("status" to "checking")))
+        assertEquals(ManagedCheck.UpToDate, managedCheckOf(mapOf("status" to "upToDate")))
+        assertEquals(ManagedCheck.Failed, managedCheckOf(mapOf("status" to "failed")))
         assertEquals(ManagedCheck.Idle, managedCheckOf(null))
         assertEquals(ManagedCheck.Newer(updateInfoFrom(info())!!), managedCheckOf(mapOf("status" to "newer", "info" to info())))
         val note = checkNoteOf(mapOf("reason" to "unverified", "newerAndroid" to mapOf("version" to "2.0", "minSdk" to 36)))

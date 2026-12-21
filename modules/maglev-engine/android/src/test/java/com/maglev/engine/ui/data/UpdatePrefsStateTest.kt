@@ -57,13 +57,25 @@ class UpdatePrefsStateTest {
     fun `the list prefs read the saved times and the sources file's date`() {
         val raw =
             """{"listsAutoCheck":false,"lastListCheckAt":1000,"lastSourcesOkAt":2000,"appliedSerial":7,
-               "sourcesFile":{"serial":7,"generatedAt":"2026-11-14T14:50:00Z"}}"""
+               "sourcesFile":{"schema":1,"serial":7,"generatedAt":"2026-11-14T14:50:00Z"}}"""
         val p = listPrefsOf(raw)
         assertFalse(p.listsAutoCheck)
         assertEquals(1000L, p.lastListCheckAt)
         assertEquals(2000L, p.lastSourcesOkAt)
         assertEquals(7, p.appliedSerial)
         assertTrue((p.sourcesGeneratedAt ?: 0) > 0)
+    }
+
+    @Test
+    fun `a sources file that would not validate is no file`() {
+        // validateFile keeps only schema 1 with a positive serial, and appliedSerial is that serial.
+        val noSchema = listPrefsOf("""{"sourcesFile":{"serial":7,"generatedAt":"2026-11-14T14:50:00Z"},"appliedSerial":7}""")
+        assertFalse(noSchema.hasSourcesFile)
+        assertEquals(0, noSchema.appliedSerial)
+        val noSerial = listPrefsOf("""{"sourcesFile":{"schema":1,"serial":0}}""")
+        assertFalse(noSerial.hasSourcesFile)
+        // The stored appliedSerial is not trusted over the file.
+        assertEquals(0, listPrefsOf("""{"sourcesFile":{"schema":1,"serial":0},"appliedSerial":9}""").appliedSerial)
     }
 
     @Test
@@ -95,6 +107,8 @@ class UpdatePrefsStateTest {
         assertEquals(z, isoMillis("2026-11-14T14:50:00.000Z"))
         // No zone: Date.parse reads the time as local, so it parses but is not the Z instant.
         assertTrue((isoMillis("2026-11-14T14:50:00") ?: 0) > 0)
+        // An offset this parser does not read is refused, never half-read as local time.
+        assertNull(isoMillis("2026-11-14T14:50:00+02:00"))
         assertNull(isoMillis("yesterday"))
     }
 }

@@ -29,10 +29,12 @@ internal interface UpdateActions {
     fun dismissFailure()
     fun skip()
     fun checkLists(which: String)
-    fun openNetwork(focus: String?)
-    fun openPage(url: String)
     /** The mode or auto-check changed: re-schedule the daily background check. */
     fun syncSchedule()
+    /** "Update lists automatically" changed: schedule or cancel the daily list job. */
+    fun syncLists()
+    /** Back on the screen: a download that waited on Wi-Fi may start now (useFocusEffect in the RN). */
+    fun recheckWifiWait()
 }
 
 /**
@@ -106,8 +108,14 @@ internal class UpdatesStore(private val kv: UpdateKv) {
     /** This copy is signed with another key than the releases, so it can't update itself. */
     val foreign: StateFlow<Boolean> = _foreign.asStateFlow()
 
-    /** The host's update actions; null until the host wires them. */
-    var actions: UpdateActions? = null
+    private val _actions = MutableStateFlow<UpdateActions?>(null)
+
+    /** The host's update actions; null until the host wires them. A screen collects it, so a late set still shows. */
+    val actions: StateFlow<UpdateActions?> = _actions.asStateFlow()
+
+    fun setActions(actions: UpdateActions?) {
+        _actions.value = actions
+    }
 
     /** Re-reads the two saved payloads. Never throws: an unreadable payload is every default. */
     fun reload() {
@@ -166,6 +174,11 @@ internal class UpdatesStore(private val kv: UpdateKv) {
         _recheckResult.value = result
     }
 
+    /** A new recheck (or a closed card): the last answer no longer applies. */
+    fun clearRecheckResult() {
+        _recheckResult.value = RecheckResult.None
+    }
+
     fun publishInstallSource(managedBy: String?, foreign: Boolean) {
         _managedBy.value = managedBy
         _foreign.value = foreign
@@ -179,14 +192,14 @@ internal class UpdatesStore(private val kv: UpdateKv) {
         if (mode !in UPDATE_MODES || mode == _prefs.value.updateMode) return
         writePref(UPDATE_PREFS_KEY, "updateMode", mode)
         _prefs.value = _prefs.value.copy(updateMode = mode)
-        actions?.syncSchedule()
+        _actions.value?.syncSchedule()
     }
 
     fun setAutoCheck(on: Boolean) {
         if (on == _prefs.value.updateAutoCheck) return
         writePref(UPDATE_PREFS_KEY, "updateAutoCheck", on)
         _prefs.value = _prefs.value.copy(updateAutoCheck = on)
-        actions?.syncSchedule()
+        _actions.value?.syncSchedule()
     }
 
     fun setShowHighlights(on: Boolean) {
@@ -199,6 +212,7 @@ internal class UpdatesStore(private val kv: UpdateKv) {
         if (on == _listPrefs.value.listsAutoCheck) return
         writePref(LIST_PREFS_KEY, "listsAutoCheck", on)
         _listPrefs.value = _listPrefs.value.copy(listsAutoCheck = on)
+        _actions.value?.syncLists()
     }
 
     private fun writePref(key: String, field: String, value: Any?) {

@@ -1,6 +1,7 @@
 package com.maglev.engine.ui.data
 
 import org.json.JSONObject
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -82,13 +83,16 @@ internal fun updatePrefsOf(raw: String?): UpdatePrefs {
 internal fun listPrefsOf(raw: String?): ListPrefs {
     val o = payload(raw)
     val sourcesFile = o.optJSONObject("sourcesFile")
+    // validateFile keeps a file only with schema 1 and a positive serial, and appliedSerial is that serial.
+    val serial = sourcesFile?.optInt("serial", 0) ?: 0
+    val fileOk = sourcesFile != null && sourcesFile.optInt("schema", 0) == 1 && serial > 0
     return ListPrefs(
         listsAutoCheck = o.flagOn("listsAutoCheck"),
         lastListCheckAt = o.millis("lastListCheckAt"),
         lastSourcesOkAt = o.millis("lastSourcesOkAt"),
-        appliedSerial = o.optInt("appliedSerial", 0),
-        hasSourcesFile = sourcesFile != null,
-        sourcesGeneratedAt = sourcesFile?.optString("generatedAt")?.takeIf { it.isNotEmpty() }?.let { isoMillis(it) },
+        appliedSerial = if (fileOk) serial else 0,
+        hasSourcesFile = fileOk,
+        sourcesGeneratedAt = if (fileOk) sourcesFile?.optString("generatedAt")?.takeIf { it.isNotEmpty() }?.let { isoMillis(it) } else null,
     )
 }
 
@@ -114,8 +118,10 @@ internal fun isoMillis(text: String): Long? {
         try {
             // A zone in the text is UTC ('Z'); without one Date.parse reads the time as local.
             val format = SimpleDateFormat(pattern, Locale.US).apply { if (pattern.contains("'Z'")) timeZone = TimeZone.getTimeZone("UTC") }
-            val parsed = format.parse(text) ?: continue
-            return parsed.time
+            // The whole text must be the date: a prefix match would silently read an offset as local time.
+            val position = ParsePosition(0)
+            val parsed = format.parse(text, position) ?: continue
+            if (position.index == text.length) return parsed.time
         } catch (e: Exception) {
             // Try the next shape.
         }

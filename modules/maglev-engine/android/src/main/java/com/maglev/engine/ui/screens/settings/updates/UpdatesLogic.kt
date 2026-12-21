@@ -194,7 +194,7 @@ internal fun lines(vararg parts: String?): String =
 /** The first line under "Search sources and trackers": checked, updated, or built in. */
 internal fun sourcesLine(prefs: ListPrefs, now: Long = System.currentTimeMillis()): String {
     // Date.parse(generatedAt) || lastListCheckAt, and only when there is a sources file at all.
-    val stamp = if (prefs.hasSourcesFile) prefs.sourcesGeneratedAt ?: prefs.lastListCheckAt else null
+    val stamp = if (prefs.hasSourcesFile) prefs.sourcesGeneratedAt?.takeIf { it != 0L } ?: prefs.lastListCheckAt else null
     return when {
         prefs.lastSourcesOkAt != null -> UpdatesCopy.sourcesChecked(relativeTime(prefs.lastSourcesOkAt, now))
         prefs.appliedSerial > 0 && stamp != null -> UpdatesCopy.sourcesUpdated(relativeTime(stamp, now))

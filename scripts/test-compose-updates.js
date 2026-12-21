@@ -143,6 +143,7 @@ function tsProp(src, name) {
   const ktAll = [ktCopy, ktLogic, ktScreen, ktModel, ktPrefs, ktLists, ktStore].join('\n');
   const updateBlock = block(rnCopy, 'export const updateCopy = {', '} as const;');
   const listsBlock = block(rnCopy, 'export const listsCopy = {', '} as const;');
+  const highlightBlock = block(rnCopy, 'export const highlightCopy = {', '} as const;');
   const checkBlock = block(updateBlock, 'check: {', '  },');
   const cardBlock = block(updateBlock, 'card: {', '  },');
   const noticesBlock = block(updateBlock, 'notices: {', '  },');
@@ -152,10 +153,12 @@ function tsProp(src, name) {
 
   // --- copy: every const ----------------------------------------------------------------
   console.log('Copy: the same words, the same order');
-  const consts = [...ktCopy.matchAll(/const val (\w+) = "([^"]*)"/g)].map((m) => [m[1], m[2]]);
-  const strayConsts = consts.filter(([name, value]) => !rnSources.includes(value) && name !== 'releasesPageUrl');
+  const consts = [...ktCopy.matchAll(/const val (\w+) =\s*"([^"]*)"/g)].map((m) => [m[1], m[2]]);
+  // Exact, not a substring: every RN quoted string or template, with the screen's JSX text.
+  const rnExact = new Set([...quoted(strip(rnScreen)), ...quoted(strip(updateBlock)), ...quoted(strip(listsBlock)), ...quoted(strip(highlightBlock)), ...quoted(strip(rnParts))]);
+  const strayConsts = consts.filter(([name, value]) => !rnExact.has(value) && name !== 'releasesPageUrl');
   check(
-    `every UpdatesCopy const comes from the RN source (${consts.length})${strayConsts.length ? ' (stray: ' + strayConsts.map((c) => c[0]).join(', ') + ')' : ''}`,
+    `every UpdatesCopy const is exactly an RN string (${consts.length})${strayConsts.length ? ' (stray: ' + strayConsts.map((c) => c[0]).join(', ') + ')' : ''}`,
     strayConsts.length === 0,
   );
   check('the releases page is the RN one', ktCopy.includes('"https://github.com/Kaos599/Maglev/releases/latest"') && rnScreen.includes('RELEASES_PAGE_URL') && read('utils/update/index.ts').includes("RELEASES_PAGE_URL = 'https://github.com/Kaos599/Maglev/releases/latest'"));
@@ -226,9 +229,6 @@ function tsProp(src, name) {
     'Check for updates another way', 'Use this only if the usual check fails. Maglev will ask first.',
     'Check without the signature?', 'Check GitHub', 'Cancel',
     'Check automatically', 'Once a day, Maglev asks GitHub for the latest version.',
-    'Tell me', 'Get a notification when a new version is out.',
-    'Download on Wi-Fi, then ask', 'The file downloads on Wi-Fi. You choose when to install.',
-    'Install automatically', 'Downloads on Wi-Fi, then installs when nothing is transferring.',
     'Show new features after updates', 'A short card after a big update.',
     // The lists card.
     'Update lists automatically', 'Filter lists, search sources and trackers, once a day.',
@@ -251,11 +251,26 @@ function tsProp(src, name) {
     "The install didn't finish. Tap Install to try again.",
     'Android asks you to confirm the first update. After that, updates can install on their own.',
     'Open GitHub',
+    "Maglev normally offers only releases whose update information is signed. This check reads GitHub's release list instead. Maglev and Android still check that the file is ours and newer before it installs. It won't install on its own, and nothing it finds is remembered.",
+    "Found without the update signature. Maglev still checks the file before it installs, and you'll confirm the install.",
+    "This copy of Maglev was built by someone else, so it can't update itself. Install the version from GitHub once, and updates work from then on.",
+    "This is a debug build, so it doesn't update itself.",
+    'Wi-Fi only is on, so this waits for Wi-Fi. Connect to Wi-Fi, or change it in Settings → Network.',
+    'VPN only is on, so this waits for a VPN. Turn on your VPN, or change it in Settings → Network.',
   ];
   const missingRn = inventory.filter((s) => !rnSources.includes(s));
-  const missingKt = inventory.filter((s) => !ktAll.includes(s));
+  // The screen must USE each string, not just have it somewhere: a copy const is found by name
+  // and must be referenced from the screen or the logic (the copy file alone proves nothing).
+  const ktUi = [ktScreen, ktLogic, ktModel, ktStore, ktLists, ktPrefs].join('\n');
+  const namesByValue = new Map();
+  for (const [name, value] of consts) namesByValue.set(value, [...(namesByValue.get(value) || []), name]);
+  const missingKt = inventory.filter((str) => {
+    const names = namesByValue.get(str);
+    if (names) return !names.some((n) => new RegExp(`UpdatesCopy\\.${n}\\b`).test(ktUi));
+    return !ktUi.includes(str);
+  });
   check(
-    `every screen string is ported (${inventory.length})${missingRn.length ? ' (not in RN: ' + missingRn.join(' | ') + ')' : ''}${missingKt.length ? ' (not in Kotlin: ' + missingKt.join(' | ') + ')' : ''}`,
+    `every screen string is ported and used (${inventory.length})${missingRn.length ? ' (not in RN: ' + missingRn.join(' | ') + ')' : ''}${missingKt.length ? ' (not used in Kotlin: ' + missingKt.join(' | ') + ')' : ''}`,
     missingRn.length === 0 && missingKt.length === 0,
   );
 
@@ -358,6 +373,9 @@ function tsProp(src, name) {
   check('no hex or rgba in the screen', !/#[0-9a-fA-F]{3,8}\b|\brgba?\(/.test(screenNoComments));
   check('no raw Color literal', !/Color\(0x/.test(screenNoComments));
   check('the screen reads theme tokens only', /MaglevTheme\.colors/.test(ktScreen) && /MaglevTheme\.type/.test(ktScreen) && /MaglevSpacing\./.test(ktScreen));
+  const dataNoComments = strip([ktModel, ktPrefs, ktLists, ktStore].join('\n'));
+  check('no Compose import in the data layer', !/import androidx\.compose/.test(dataNoComments));
+  check('no hex or rgba in the data layer', !/#[0-9a-fA-F]{3,8}\b|\brgba?\(/.test(dataNoComments));
 
   // --- files and wiring ------------------------------------------------------------------
   console.log('Files and wiring');

@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -96,13 +98,6 @@ internal fun UpdatesScreen(navigation: ComposeNavigation, store: UpdatesStore) {
     val appVersion = remember(app) { installedVersion(app) }
     val phoneApi = Build.VERSION.SDK_INT
     val debugBuild = remember(app) { (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
-    // The "tap the notice" line is true only where the install notice shows and can be tapped:
-    // Android 10+ with notifications allowed.
-    val noticeTappable =
-        remember(app) {
-            Build.VERSION.SDK_INT >= 29 &&
-                (app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.areNotificationsEnabled() == true
-        }
 
     val update by store.state.collectAsState()
     val managedCheck by store.managedCheck.collectAsState()
@@ -121,7 +116,7 @@ internal fun UpdatesScreen(navigation: ComposeNavigation, store: UpdatesStore) {
     val managedBy by store.managedBy.collectAsState()
     val foreignBuild by store.foreign.collectAsState()
 
-    val actions = store.actions
+    val actions by store.actions.collectAsState()
     var cardOpen by rememberSaveable { mutableStateOf(false) }
     var unsignedAsk by rememberSaveable { mutableStateOf(false) }
 
@@ -272,6 +267,7 @@ internal fun UpdatesScreen(navigation: ComposeNavigation, store: UpdatesStore) {
             visible = cardOpen && cardInfo != null,
             onClose = {
                 if (droppedCode != null) actions?.dismissFailure()
+                store.clearRecheckResult()
                 cardOpen = false
             },
             title = cardInfo?.let { UpdatesCopy.cardTitle(it.version) } ?: "",
@@ -286,7 +282,6 @@ internal fun UpdatesScreen(navigation: ComposeNavigation, store: UpdatesStore) {
                     failure = failure,
                     rechecking = rechecking,
                     firstUpdate = firstUpdate,
-                    noticeTappable = noticeTappable,
                     recheckResult = recheckResult,
                     actions = actions,
                     onClose = { cardOpen = false },
@@ -460,7 +455,6 @@ private fun UpdateCard(
     failure: UpdateFailure?,
     rechecking: Boolean,
     firstUpdate: Boolean,
-    noticeTappable: Boolean,
     recheckResult: RecheckResult,
     actions: UpdateActions?,
     onClose: () -> Unit,
@@ -468,6 +462,14 @@ private fun UpdateCard(
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
+    val context = LocalContext.current
+    // The "tap the notice" line is true only where the install notice shows and can be tapped:
+    // Android 10+ with notifications allowed. Read on each mount, like the RN effect.
+    val noticeTappable =
+        remember(context) {
+            Build.VERSION.SDK_INT >= 29 &&
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.areNotificationsEnabled() == true
+        }
     val text = plainNotes(info.notes)
     val waiting = waitingOnRule(state, blockedBy, wifiOnly)
     val status = statusLine(state, blockedBy, wifiOnly, installStalled, failure)
@@ -496,7 +498,7 @@ private fun UpdateCard(
         if ((canInstall || state is UpdateState.Installing) && noticeTappable) Caption(UpdatesCopy.noticeRestartWarning)
         if (canInstall && firstUpdate) Caption(UpdatesCopy.firstUpdateHint)
         if (!info.signed) Caption(UpdatesCopy.cardUnsigned)
-        if (canRecheck && (recheckResult == RecheckResult.Same || recheckResult == RecheckResult.Failed)) {
+        if (canRecheck && !rechecking && (recheckResult == RecheckResult.Same || recheckResult == RecheckResult.Failed)) {
             Caption(if (recheckResult == RecheckResult.Same) UpdatesCopy.stillNewest else UpdatesCopy.checkAgainFailed)
         }
         Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
@@ -587,7 +589,7 @@ private fun UpdateCard(
 private fun UnsignedDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
-    val shape = RoundedCornerShape(MaglevRadius.lg)
+    val shape = RoundedCornerShape(MaglevRadius.xl)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
@@ -598,30 +600,41 @@ private fun UnsignedDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
                 .clip(shape)
                 .background(colors.surface)
                 .border(1.dp, colors.border, shape)
-                .padding(MaglevSpacing.lg),
+                .padding(MaglevSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(MaglevSpacing.md),
         ) {
             KitText(
                 UpdatesCopy.unsignedDialogTitle,
-                type.heading,
+                type.bodyStrong,
                 colors.text,
                 Modifier.semantics { heading() },
-                MaglevTypeSize.lg,
+                MaglevTypeSize.xl,
             )
             KitText(UpdatesCopy.unsignedDialogBody, type.body, colors.textMuted, fontSize = MaglevTypeSize.base)
-            // ButtonPair: Cancel on the left, the main action on the right, and a reader meets the main one first.
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-                Button(
-                    label = UpdatesCopy.unsignedCancel,
-                    variant = ButtonVariant.Secondary,
-                    onPress = onDismiss,
-                    modifier = Modifier.weight(1f).semantics { traversalIndex = 1f },
-                )
-                Button(
-                    label = UpdatesCopy.unsignedConfirm,
-                    onPress = onConfirm,
-                    modifier = Modifier.weight(1f).semantics { traversalIndex = 0f },
-                )
+            // ButtonPair: side by side (Cancel left, the main action right, read first) until a half
+            // is narrower than its label, then a full-width stack with the main action on top.
+            BoxWithConstraints {
+                val stack = maxWidth / 2 < 132.dp * LocalDensity.current.fontScale
+                if (stack) {
+                    Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
+                        Button(label = UpdatesCopy.unsignedConfirm, onPress = onConfirm, modifier = Modifier.fillMaxWidth())
+                        Button(label = UpdatesCopy.unsignedCancel, variant = ButtonVariant.Secondary, onPress = onDismiss, modifier = Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
+                        Button(
+                            label = UpdatesCopy.unsignedCancel,
+                            variant = ButtonVariant.Secondary,
+                            onPress = onDismiss,
+                            modifier = Modifier.weight(1f).semantics { traversalIndex = 1f },
+                        )
+                        Button(
+                            label = UpdatesCopy.unsignedConfirm,
+                            onPress = onConfirm,
+                            modifier = Modifier.weight(1f).semantics { traversalIndex = 0f },
+                        )
+                    }
+                }
             }
         }
     }
