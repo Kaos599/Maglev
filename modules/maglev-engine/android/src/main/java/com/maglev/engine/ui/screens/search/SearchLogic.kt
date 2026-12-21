@@ -38,9 +38,6 @@ internal const val MIN_ROW_PX = 80
 /** How long a dismissed fix line stays away (answered.ts). */
 internal const val FIX_HINT_QUIET_MS: Long = 24 * 60 * 60 * 1000
 
-/** "1 source" / "2 sources": the RN `plural` helper. */
-internal fun plural(n: Int, one: String, many: String): String = "$n ${if (n == 1) one else many}"
-
 // ---------------------------------------------------------------------------------------------
 // Bytes and ages (constants/format.ts, components/search/meta.ts, utils/search/age.ts)
 // ---------------------------------------------------------------------------------------------
