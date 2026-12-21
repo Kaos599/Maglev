@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -127,8 +126,10 @@ internal fun TextField(
                     .focusRequester(focusRequester)
                     .onFocusChanged { focused = it.isFocused }
                     .semantics {
-                        labelText?.let { contentDescription = it }
-                        accessibilityHint?.let { hint = it }
+                        // Compose 1.7 has no hint property; the hint is spoken with the label, as TalkBack reads both.
+                        (labelText ?: accessibilityHint)?.let {
+                            contentDescription = if (labelText != null && accessibilityHint != null) "$labelText. $accessibilityHint" else it
+                        }
                         errorText?.let { error(it) }
                     }
                     .testTagIf(testID),
@@ -165,12 +166,12 @@ internal fun TextField(
                 focused && enabled -> colors.accent
                 else -> colors.borderStrong
             }
-        val minHeight = if (size == FieldSize.Lg) MaglevTouch.min.dp + MaglevSpacing.xs else MaglevTouch.min.dp
+        val minHeight = if (size == FieldSize.Lg) MaglevTouch.min + MaglevSpacing.xs else MaglevTouch.min
         val boxHeight =
             if (multiline) {
                 Modifier.heightIn(
-                    min = maxOf(minHeight, lineHeightDp * minLines.toFloat() + MaglevSpacing.md * 2),
-                    max = lineHeightDp * maxLines.toFloat() + MaglevSpacing.md * 2,
+                    min = maxOf(minHeight, lineHeightDp * minLines.toFloat() + MaglevSpacing.md * 2f),
+                    max = lineHeightDp * maxLines.toFloat() + MaglevSpacing.md * 2f,
                 )
             } else {
                 Modifier.heightIn(min = minHeight)
