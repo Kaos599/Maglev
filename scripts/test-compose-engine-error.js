@@ -180,11 +180,11 @@ function documentedFolderCodes() {
   check('the block is centred', /center: \{ flex: 1, justifyContent: 'center' \}/.test(rnScreen) && /contentAlignment = Alignment\.Center/.test(ktScreen));
   check('the block is the warning error state', /icon="warning"[\s\S]{0,20}error/.test(rnScreen) && /icon = "warning"/.test(ktScreen) && /error = true/.test(ktScreen));
   check('the title and body come from the copy and the status', /title=\{empty\.engineError\.title\}/.test(rnScreen) && /title = EngineErrorCopy\.title/.test(ktScreen));
-  check('the primary button is the failure action', /primary=\{\{ label: failure\.label, onPress: primaryPress \}\}/.test(rnScreen) && /primary =\s*EmptyBlockAction\(view\.failure\.label\)/.test(ktScreen));
+  check('the primary button is the failure action', /primary=\{\{ label: failure\.label, onPress: primaryPress \}\}/.test(rnScreen) && /primary =\s*EmptyBlockAction\(\s*view\.failure\.label,/.test(ktScreen));
   check(
     'the secondary button is the RN one',
     /failure\.action === 'pickFolder'\s*\n?\s*\? \{ label: START_ENGINE_LABEL, onPress: \(\) => void retryEngine\(\) \}\s*\n?\s*: \{ label: 'Copy details', onPress: copyDetails \}/.test(rnScreen) &&
-      /secondary =\s*EmptyBlockAction\(view\.secondaryLabel\)/.test(ktScreen),
+      /secondary =\s*EmptyBlockAction\(\s*view\.secondaryLabel,/.test(ktScreen),
   );
 
   // --- behaviour ----------------------------------------------------------------------------

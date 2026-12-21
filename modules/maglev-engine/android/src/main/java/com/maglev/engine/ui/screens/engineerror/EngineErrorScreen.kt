@@ -80,18 +80,24 @@ internal fun EngineErrorScreen(
             body = view.message,
             error = true,
             primary =
-                EmptyBlockAction(view.failure.label) {
-                    if (view.failure.action == EngineFailureAction.PickFolder) folderPicker.launch(null) else retry()
-                },
+                EmptyBlockAction(
+                    view.failure.label,
+                    onPress = {
+                        if (view.failure.action == EngineFailureAction.PickFolder) folderPicker.launch(null) else retry()
+                    },
+                ),
             secondary =
-                EmptyBlockAction(view.secondaryLabel) {
-                    if (view.failure.action == EngineFailureAction.PickFolder) {
-                        retry()
-                    } else {
-                        // The clipboard can be missing; the screen has nothing else to offer then.
-                        runCatching { clipboard.setText(AnnotatedString(details)) }
-                    }
-                },
+                EmptyBlockAction(
+                    view.secondaryLabel,
+                    onPress = {
+                        if (view.failure.action == EngineFailureAction.PickFolder) {
+                            retry()
+                        } else {
+                            // The clipboard can be missing; the screen has nothing else to offer then.
+                            runCatching { clipboard.setText(AnnotatedString(details)) }
+                        }
+                    },
+                ),
         )
     }
 }

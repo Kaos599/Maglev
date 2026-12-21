@@ -106,7 +106,7 @@ The shell shown when the downloader fails to start: `ui/screens/engineerror/` po
 
 **Known divergences.** The RN screen draws `Screen` with every safe-area edge; the Compose one pads with `safeDrawingPadding`. The folder pick is Android's document-tree contract in the screen, where RN went through the module's promise (the module now shares the save). A clipboard that refuses is swallowed, as the RN screen does.
 
-**Unverified.** No Compose artifacts and no emulator here: `EngineErrorScreen` is source-checked only, never compiled or rendered, and `./gradlew :app:assembleDebug` was not run. The JUnit suite proves the pure table and text, not the composable.
+**Unverified.** No emulator here: `EngineErrorScreen` is never rendered, and `./gradlew :app:assembleDebug` was not run. It was compiled once by hand with the Compose artifacts in the Gradle cache (Compose 1.7.6 and its compiler plugin), against the real kit, theme and status files, with `EngineHost.restartEngine` and the folder save stubbed at their signatures; no checked-in check repeats that compile. The JUnit suite proves the pure table and text, not the composable.
 
 ## Known limits
 
