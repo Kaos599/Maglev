@@ -31,14 +31,15 @@ import com.maglev.engine.ui.theme.MaglevTypeSize
 /**
  * The tab bar, one tab per destination in [tabs]. The selected tab is the current route, each
  * tab is at least 44 dp, and the bar pads the system navigation inset so it is never under it.
- * Titles and order come from the saved tab prefs on the React Native side; here [tabs] is
- * whatever the host passes, in order.
+ * [tabs] is already in saved order with hidden tabs dropped (TabPrefs), and [titles] is the
+ * saved title overrides; a tab without one keeps the layout's title.
  */
 @Composable
 internal fun MaglevTabBar(
     tabs: List<Destination>,
     current: String,
     onSelect: (String) -> Unit,
+    titles: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     val colors = MaglevTheme.colors
@@ -65,7 +66,7 @@ internal fun MaglevTabBar(
                 ) {
                     PixelIcon(tabIcon(tab.id), size = 20.dp, color = if (selected) colors.accentText else colors.textMuted)
                     KitText(
-                        text = tabLabel(tab.id),
+                        text = tabLabel(tab.id, titles),
                         style = type.mono,
                         color = if (selected) colors.accentText else colors.textMuted,
                         fontSize = MaglevTypeSize.xs,

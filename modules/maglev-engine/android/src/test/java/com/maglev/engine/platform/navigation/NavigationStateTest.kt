@@ -87,9 +87,24 @@ class NavigationStateTest {
         val state = start.push(rules, "torrent/[id]", mapOf("id" to "abc"))!!
         assertEquals("/torrent/abc", state.pathname)
         assertEquals(listOf("torrent", "abc"), state.segments)
-        assertEquals("torrent/[id]", state.destinationId)
+        assertEquals("/torrent/[id]", state.destinationId)
         assertEquals(mapOf("id" to "abc"), state.localParams)
-        assertEquals("/transfers", start.pathname)
+        // The main root is the registry's "/" on every boundary, not the model's name.
+        assertEquals("/", start.pathname)
+        assertEquals("/", start.destinationId)
+        assertEquals(emptyList<String>(), start.segments)
+    }
+
+    @Test
+    fun aQueryValueDoesNotFillAPathSlot() {
+        val state = start.push(
+            rules,
+            "/torrent/[id]",
+            params = mapOf("id" to "xyz", "q" to "1"),
+            pathParams = mapOf("id" to "abc"),
+        )!!
+        assertEquals("/torrent/abc", state.pathname)
+        assertEquals("xyz", state.localParams["id"])
     }
 
     @Test
@@ -105,7 +120,18 @@ class NavigationStateTest {
         val changed = two.setParams(mapOf("id" to null, "q" to "1"))
         assertEquals(mapOf("q" to "1"), changed.top.params)
         assertEquals(emptyMap<String, String>(), changed.stack.first().params)
-        assertEquals("/torrent/[id]", changed.pathname)
+        // The path was captured when the screen opened; setParams cannot rewrite it.
+        assertEquals("/torrent/abc", changed.pathname)
+    }
+
+    @Test
+    fun theGuardUnderstandsBothNamesOfARoute() {
+        val registryRules = NavRules(mainOnly = setOf("/"), onboardingOnly = setOf("/onboarding"))
+        val onboarding = start.setMode(NavMode.ONBOARDING)
+        assertNull(onboarding.push(registryRules, "transfers"))
+        assertNull(onboarding.push(registryRules, "/"))
+        assertEquals("onboarding", onboarding.push(registryRules, "onboarding")!!.top.destination)
+        assertNull(start.push(registryRules, "/onboarding"))
     }
 
     @Test
@@ -151,9 +177,12 @@ class NavigationStateTest {
 
     @Test
     fun theMainRootAndTheRegistryRootAreOneTab() {
-        assertEquals("/", tabIdFor(NavigationState.MAIN_ROOT))
-        assertEquals("/", tabIdFor("/"))
-        assertEquals("/search", tabIdFor("/search"))
+        assertEquals("/", canonicalId(NavigationState.MAIN_ROOT))
+        assertEquals("/", canonicalId("/"))
+        assertEquals("/settings", canonicalId("settings"))
+        assertEquals(NavigationState.MAIN_ROOT, modelId("/"))
+        assertEquals("/search", canonicalId("/search"))
+        assertEquals("/search", modelId("/search"))
     }
 
     @Test
@@ -169,7 +198,7 @@ class NavigationStateTest {
     fun routeContextIsTheTopEntry() {
         val state = start.push(rules, "torrent/[id]", mapOf("id" to "abc"))!!.switchTab("search")
         val context = RouteContext.of(state)
-        assertEquals("torrent/[id]", context.destination)
+        assertEquals("/torrent/[id]", context.destination)
         assertEquals(mapOf("id" to "abc"), context.params)
         assertEquals("/torrent/abc", context.pathname)
         assertEquals(listOf("torrent", "abc"), context.segments)
@@ -177,15 +206,26 @@ class NavigationStateTest {
     }
 
     @Test
-    fun hrefResolutionFillsSlots() {
-        assertEquals(ResolvedHref("/settings/about", emptyMap()), resolveHref(Href.Path("/settings/about")))
+    fun hrefResolutionKeepsThePatternAndSplitsQuery() {
+        assertEquals(ResolvedHref("/settings/about", emptyMap(), emptyMap()), resolveHref(Href.Path("/settings/about")))
+        // A concrete path resolves to the pattern the screen registry is keyed by.
         assertEquals(
-            ResolvedHref("/torrent/abc", mapOf("id" to "abc")),
+            ResolvedHref("/torrent/[id]", mapOf("id" to "abc", "x" to "1"), mapOf("id" to "abc")),
+            resolveHref(Href.Path("/torrent/abc?x=1")),
+        )
+        // Href.Path's query is params, not part of the id.
+        assertEquals(
+            ResolvedHref("/search", mapOf("q" to "x"), emptyMap()),
+            resolveHref(Href.Path("/search?q=x")),
+        )
+        // The named pattern stays a pattern: its slots fill the pathname, not the id.
+        assertEquals(
+            ResolvedHref("/torrent/[id]", mapOf("id" to "abc"), mapOf("id" to "abc")),
             resolveHref(Href.Named("/torrent/[id]", mapOf("id" to "abc"))),
         )
         assertEquals(
-            ResolvedHref("/docs/a/b", mapOf("rest" to "a/b")),
-            resolveHref(Href.Named("/docs/[...rest]", mapOf("rest" to "a/b"))),
+            ResolvedHref("/docs/[rest]", mapOf("rest" to "a/b"), mapOf("rest" to "a/b")),
+            resolveHref(Href.Named("/docs/[rest]", mapOf("rest" to "a/b"))),
         )
     }
 }

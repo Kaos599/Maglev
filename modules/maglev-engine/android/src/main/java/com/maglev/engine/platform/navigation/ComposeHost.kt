@@ -23,6 +23,14 @@ internal fun interface ComposeScreen {
 /** Every Compose screen this build knows, by destination id (the ids in [DESTINATIONS]). */
 internal class ComposeScreenRegistry(private val screens: Map<String, ComposeScreen>) {
     fun forDestination(id: String): ComposeScreen? = screens[id]
+
+    /**
+     * Whether the Compose layer owns [destination]: a ported screen draws it, and a destination
+     * no route declares is reported by the missing-screen page instead of leaving a blank host.
+     * A known destination with no Compose screen stays on the React Native side under it.
+     */
+    fun owns(destination: String): Boolean =
+        forDestination(destination) != null || DESTINATIONS.none { it.id == destination }
 }
 
 /** The theme the Compose layer draws with. The settings bridge (U0.3) fills it from the saved settings. */
@@ -40,7 +48,8 @@ internal data class ComposeThemeOptions(
  * class only draws the top entry when a Compose screen owns its destination, and otherwise
  * hides itself so the view under it stays visible. One [ComposeView] lives for the activity's
  * lifetime and the state is read inside the composition, so moving between screens never tears
- * the composition down.
+ * the composition down. [attach] starts the state listener and [detach] stops it: the view
+ * outlives neither the host's listener nor the container it was added to.
  *
  * Wiring from the host activity:
  * ```
@@ -48,7 +57,10 @@ internal data class ComposeThemeOptions(
  * val compose = ComposeHost(this, container, maglevComposeScreens(this), navigator)
  * compose.attach()
  * compose.render(theme)
+ * compose.renderTabs(tabPrefs)
  * navigator.openDeepLink(intent?.dataString, initial = true)
+ * // before the activity goes away:
+ * compose.detach()
  * ```
  */
 internal class ComposeHost(
@@ -56,8 +68,13 @@ internal class ComposeHost(
     private val container: ViewGroup,
     private val screens: ComposeScreenRegistry,
     private val navigator: ComposeNavigator,
+    initialTabPrefs: TabPrefs = TabPrefs(),
 ) {
     private var theme by mutableStateOf(ComposeThemeOptions())
+    private var tabPrefs by mutableStateOf(initialTabPrefs)
+
+    /** The listener that keeps the view's visibility on the top screen; null while detached. */
+    private var stopObserving: (() -> Unit)? = null
 
     private val view = ComposeView(activity).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -68,23 +85,21 @@ internal class ComposeHost(
                 fontStyle = theme.fontStyle,
                 pureBlack = theme.pureBlack,
             ) {
-                ComposeNavHost(navigator, screens, navigator)
+                ComposeNavHost(navigator, screens, navigator, tabPrefs)
             }
         }
     }
 
-    init {
-        // The view only takes part while the top screen is Compose's; otherwise the RN screen under it shows.
-        navigator.observe { state -> view.visibility = visibility(state) }
-    }
-
-    /** True when the top screen is a Compose screen, so the host can route back and links here. */
-    val isShowingCompose: Boolean get() = screens.forDestination(navigator.state.top.destination) != null
+    /** True when the top screen is Compose's, so the host can route back and links here. */
+    val isShowingCompose: Boolean get() = screens.owns(navigator.state.destinationId)
 
     private fun visibility(state: NavigationState): Int =
-        if (screens.forDestination(state.top.destination) != null) ViewGroup.VISIBLE else ViewGroup.GONE
+        if (screens.owns(state.destinationId)) ViewGroup.VISIBLE else ViewGroup.GONE
 
-    /** Mounts the Compose layer over the host's container. */
+    /**
+     * Mounts the Compose layer over the host's container and listens to the navigator. Calling
+     * it twice does not add the view or the listener twice.
+     */
     fun attach() {
         if (view.parent == null) {
             container.addView(
@@ -92,11 +107,30 @@ internal class ComposeHost(
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
             )
         }
+        if (stopObserving == null) {
+            // The view only takes part while the top screen is Compose's; otherwise the RN screen under it shows.
+            stopObserving = navigator.observe { state -> view.visibility = visibility(state) }
+        }
         view.visibility = visibility(navigator.state)
+    }
+
+    /**
+     * Unmounts the layer and stops its listener. The navigator and its state outlive the view,
+     * so a detached host leaves nothing behind in the listener list.
+     */
+    fun detach() {
+        stopObserving?.invoke()
+        stopObserving = null
+        container.removeView(view)
     }
 
     /** Applies the theme; call it whenever the saved settings change. */
     fun render(theme: ComposeThemeOptions = ComposeThemeOptions()) {
         this.theme = theme
+    }
+
+    /** Applies the saved tab prefs (order, hidden tabs, titles); call it when they change. */
+    fun renderTabs(prefs: TabPrefs) {
+        tabPrefs = prefs
     }
 }

@@ -2,8 +2,15 @@ package com.maglev.engine.platform.navigation
 
 import java.net.URLDecoder
 
-/** A link from outside the app, resolved to the screen it names and every value it carries. */
-internal data class DeepLink(val destination: Destination, val params: Map<String, String>)
+/**
+ * A link from outside the app, resolved to the screen it names and every value it carries.
+ * [pathParams] is only what the path's [name] segments captured; [params] adds the query.
+ */
+internal data class DeepLink(
+    val destination: Destination,
+    val params: Map<String, String>,
+    val pathParams: Map<String, String>,
+)
 
 /**
  * Turns a link into the router path expo-router would see, then into a destination.
@@ -42,10 +49,11 @@ internal object DeepLinks {
     fun resolve(link: String): DeepLink? {
         val path = pathOf(link) ?: return null
         val match = RouteMatcher.match(path) ?: return null
-        val params = LinkedHashMap<String, String>()
-        for ((key, value) in match.params) params[key] = decodePath(value)
+        val captured = LinkedHashMap<String, String>()
+        for ((key, value) in match.params) captured[key] = decodePath(value)
+        val params = LinkedHashMap(captured)
         params.putAll(queryOf(path))
-        return DeepLink(match.destination, params)
+        return DeepLink(match.destination, params, captured)
     }
 
     /** The query values of [path], decoded; for a repeated key the last value wins. */
