@@ -160,7 +160,7 @@ private fun payloadJson(parsed: Map<String, Any?>, envelope: Boolean, body: Map<
 }
 
 /**
- * The stored payload with [appearance] written into it, and [power] when given.
+ * The stored payload with [appearance] written into it.
  *
  * It is a read-modify-write of the one payload the app already keeps: every other setting and
  * the schema version stay exactly as they were, so this host never drops a field it does not
@@ -171,7 +171,7 @@ private fun payloadJson(parsed: Map<String, Any?>, envelope: Boolean, body: Map<
  * a change here can be overwritten by the next change there. One writer per field is the rule
  * until the JavaScript store is retired.
  */
-internal fun settingsJson(raw: String?, appearance: UiAppearance, power: UiPower? = null): String {
+internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
     val (parsed, envelope) = parsePayload(raw)
     val body = bodyOf(parsed)
 
@@ -196,7 +196,6 @@ internal fun settingsJson(raw: String?, appearance: UiAppearance, power: UiPower
     appearanceMap["vibration"] = appearance.vibration
     body["appearance"] = appearanceMap
 
-    if (power != null) writePower(body, power)
     return payloadJson(parsed, envelope, body)
 }
 
