@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
+import com.maglev.engine.ui.screens.settings.notifications.NotificationsScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -59,6 +60,14 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 val tabPrefs = ComposeData.tabPrefs
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                }
+            },
+            // Settings › Notifications (US43). The Live Updates row reads the one permission answer.
+            "/settings/notifications" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                if (settings != null) {
+                    val permissions by ComposeData.engineStatus.permissions.collectAsState()
+                    NotificationsScreen(navigation, settings, permissions)
                 }
             },
         ),

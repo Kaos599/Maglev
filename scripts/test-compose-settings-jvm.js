@@ -29,6 +29,8 @@ const PURE = [
   `${SCREEN}/appearance/InterfaceCopy.kt`,
   `${SCREEN}/hub/SettingsHubCopy.kt`,
   `${SCREEN}/hub/SettingsHubLogic.kt`,
+  `${SCREEN}/notifications/NotificationsCopy.kt`,
+  `${SCREEN}/notifications/NotificationsLogic.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/HubValues.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/EngineFacts.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsState.kt',
@@ -152,6 +154,7 @@ check(`Compose files are excluded (${impure.join(', ')})`, impure.length > 0);
 const TEST_FILES = [
   `${SCREEN_TEST}/SettingsSearchTest.kt`,
   `${SCREEN_TEST}/SettingsHubLogicTest.kt`,
+  `${SCREEN_TEST}/notifications/NotificationsLogicTest.kt`,
   `${DATA_TEST}/HubValuesTest.kt`,
   `${DATA_TEST}/SettingsStateTest.kt`,
   `${DATA_TEST}/TabPrefsStateTest.kt`,
@@ -165,8 +168,8 @@ const classes = testFiles.map((f) => {
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
 check(
-  'the suite covers search, focus, the hub rows and the saved payload',
-  ['SettingsSearchTest', 'SettingsHubLogicTest', 'HubValuesTest', 'SettingsStateTest', 'TabPrefsStateTest'].every((c) =>
+  'the suite covers search, focus, the hub rows, the saved payload and the notifications decisions',
+  ['SettingsSearchTest', 'SettingsHubLogicTest', 'HubValuesTest', 'SettingsStateTest', 'TabPrefsStateTest', 'NotificationsLogicTest'].every((c) =>
     classes.some((fqn) => fqn?.endsWith(`.${c}`)),
   ),
 );
