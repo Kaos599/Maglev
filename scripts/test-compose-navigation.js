@@ -160,7 +160,8 @@ const PORT_ONLY = [
   { kt: 'fun openDeepLink', file: 'ComposeNavigator.kt', why: 'a link enters the one stack, with the anchor on launch' },
   { kt: 'fun tabs', file: 'ComposeNavigator.kt', why: 'the tab bar reads the registry' },
   { kt: 'fun open', file: 'ComposeNavigator.kt', why: "a tip's action: select a tab, or push with its focus" },
-  { kt: 'fun tabIdFor', file: 'Tabs.kt', why: 'the model root transfers and the registry root / are the same tab' },
+  { kt: 'fun canonicalId', file: 'Tabs.kt', why: 'the model root transfers and the registry root / are the same id at a boundary' },
+  { kt: 'fun modelId', file: 'Tabs.kt', why: 'a registry id goes back to the model name for the stack' },
 ];
 for (const row of PORT_ONLY) {
   check(`port-only ${row.kt} (${row.why})`, read(`${NAV}/${row.file}`).includes(row.kt));
@@ -233,9 +234,9 @@ console.log('Deep links: a link enters the one stack');
   check('any other scheme is not a router link', /else -> null/.test(deepKt) && /Regex\("\^\[A-Za-z\]\[A-Za-z0-9\+\.-\]\*:"\)/.test(deepKt));
   check('the destination comes from the registry matcher', /RouteMatcher\.match\(path\)/.test(deepKt));
   check('query values are params and are decoded', /queryOf\(path\)/.test(deepKt) && /URLDecoder\.decode/.test(deepKt));
-  check('a launch link applies the (tabs) anchor', /state\.setMode\(state\.mode\)\.push\(rules, id, resolved\.params\)/.test(navigatorKt));
-  check('a launch link to a tab selects it', /state\.dismissTo\(rules, id, resolved\.params\)\?\.switchTab\(id\)/.test(navigatorKt));
-  check('a warm link pushes', /state\.push\(rules, id, resolved\.params\)/.test(navigatorKt));
+  check('a launch link applies the (tabs) anchor', /state\.setMode\(state\.mode\)\.push\(rules, id, resolved\.params, resolved\.pathParams\)/.test(navigatorKt));
+  check('a launch link to a tab selects it', /state\.dismissTo\(rules, id, resolved\.params, resolved\.pathParams\)\?\.switchTab\(id\)/.test(navigatorKt));
+  check('a warm link pushes', /state\.push\(rules, id, resolved\.params, resolved\.pathParams\)/.test(navigatorKt));
   check('a blocked link leaves the state alone', /if \(!rules\.allows\(state\.mode, id\)\) return DeepLinkResult\.Blocked/.test(navigatorKt));
   check('the link result is a closed set', /sealed interface DeepLinkResult/.test(navigatorKt) && /data object Unmatched/.test(navigatorKt));
 }
@@ -246,10 +247,31 @@ console.log('One model: nothing keeps a second stack');
   check('ComposeNavigator holds a NavigationState, not its own list', /var state: NavigationState = initialState/.test(navigatorKt) && !/NavEntry\(/.test(navigatorKt));
   check('every navigator action goes through the state', /state\.(push|replace|back|dismissTo|dismissAll|setParams|switchTab|setMode)\(/.test(navigatorKt));
   check('the state is the only stack declaration', /val stack: List<NavEntry>/.test(stateKt) && !/mutableListOf<NavEntry>/.test(navigatorKt + routerKt));
-  check('back is the model back, then the tab anchor', /if \(apply\(state\.back\(\)\)\) return true[\s\S]*if \(tabIdFor\(state\.tab\) != tabIdFor\(anchorTab\)\) return openTab\(anchorTab\)/.test(navigatorKt));
+  check('back is the model back, then the anchor only when the guard allows it', /if \(applySynced\(state\.back\(\)\)\) return true[\s\S]*if \(canonicalId\(state\.top\.destination\) == canonicalId\(anchor\)\) return false[\s\S]*if \(!rules\.allows\(state\.mode, anchor\)\) return false[\s\S]*return openTab\(anchor\)/.test(navigatorKt));
   check('the anchor is the main root', /anchorTab: String = NavigationState\.MAIN_ROOT/.test(navigatorKt));
-  check('canHandleBack mirrors what handleBack does', /state\.stack\.size > 1 \|\| tabIdFor\(state\.tab\) != tabIdFor\(anchorTab\)/.test(navigatorKt));
-  check('the main root and the registry root are one tab', /if \(destination == NavigationState\.MAIN_ROOT\) "\/" else destination/.test(tabsKt));
+  check('canHandleBack mirrors what handleBack does', /if \(state\.stack\.size > 1\) return true[\s\S]*canonicalId\(state\.top\.destination\) != canonicalId\(anchor\) && rules\.allows\(state\.mode, anchor\)/.test(navigatorKt));
+  check('the model root and the registry root meet in one place', /fun canonicalId[\s\S]*MAIN_ROOT -> "\/"[\s\S]*fun modelId[\s\S]*if \(destination == "\/"\) NavigationState\.MAIN_ROOT/.test(tabsKt));
+  check('a push or replace to a tab selects it', /isTab\(top\) -> top[\s\S]*isTab\(root\) -> root/.test(navigatorKt));
+  check('a tab keeps its entry across a switch', /private val tabEntries = mutableMapOf<String, NavEntry>/.test(navigatorKt) && /tabEntries\[target\]/.test(navigatorKt));
+  check('every id boundary converts', /modelId\(resolved\.id\)/.test(navigatorKt) && /modelId\(tab\)/.test(navigatorKt) && /modelId\(anchorTab\)/.test(navigatorKt));
+}
+
+// --- ids and paths ----------------------------------------------------------------------------
+console.log('Ids and paths: one name per boundary');
+{
+  check('destinationId speaks registry ids', /val destinationId: String get\(\) = canonicalId\(top\.destination\)/.test(stateKt));
+  check('pathname speaks registry ids', /var path = canonicalId\(entry\.destination\)/.test(stateKt));
+  check(
+    'pathname fills slots from the path params only',
+    /for \(\(key, value\) in entry\.pathParams\)/.test(stateKt) && !/for \(\(key, value\) in entry\.params\)/.test(stateKt),
+  );
+  check('setParams cannot rewrite the path', /entry\.copy\(params = merged\)/.test(stateKt) && !/pathParams\s*=/.test(stateKt.slice(stateKt.indexOf('fun setParams'), stateKt.indexOf('fun dismissTo'))));
+  check('the guard compares both names of a route', /any \{ canonicalId\(it\) == canonicalId\(destination\) \}/.test(stateKt));
+  check('a resolved href keeps the registry pattern', /id = pattern/.test(hrefKt) && !/id = id\.replace/.test(hrefKt));
+  check('a resolved href carries the path params apart', /pathParams = match\.params/.test(hrefKt));
+  check('Href.Path splits its query into params', /DeepLinks\.queryOf\(raw\)/.test(hrefKt));
+  check('the TS resolveHref divergence is written down', /TypeScript facade[\s\S]*resolveHref/.test(hrefKt));
+  check('a deep link keeps the path params apart too', /DeepLink\(match\.destination, params, captured\)/.test(deepKt));
 }
 
 // --- the Compose host -------------------------------------------------------------------------
@@ -258,15 +280,29 @@ console.log('Compose host: route context, back, tabs');
   const navHost = read(`${NAV_UI}/ComposeNavHost.kt`);
   const tabBar = read(`${NAV_UI}/TabBar.kt`);
   const context = read(`${NAV_UI}/RouteContext.kt`);
-  check('back is consumed only when the navigator handles it', /BackHandler\(enabled = screen != null && navigator\.canHandleBack\(\)\)/.test(navHost));
+  const host = read(`${NAV}/ComposeHost.kt`);
+  check('back is consumed only when the navigator handles it', /BackHandler\(enabled = screens\.owns\(route\.destination\) && navigator\.canHandleBack\(\)\)/.test(navHost));
   check('the route and the router reach every screen', /LocalRouteContext provides route/.test(navHost) && /LocalRouter provides navigation/.test(navHost));
   check('a screen reads its own params from the route', /screen\.Content\(route\.params, navigation\)/.test(navHost));
   check('the route context is the top entry', /RouteContext\.of\(state\)/.test(navHost) && /destination = state\.destinationId/.test(read(`${NAV}/Router.kt`)));
+  check('the screen is keyed by its entry', /key\(state\.stack\.size, route\.destination, route\.params\)/.test(navHost));
   check('the locals have no silent default', /staticCompositionLocalOf<RouteContext> \{\s*error\(/.test(context) && /staticCompositionLocalOf<Router> \{\s*error\(/.test(context));
-  check('the tab bar shows only on a tab root', /onTabRoot = currentTab == tabIdFor\(route\.tab\) && tabs\.any/.test(navHost) && /if \(onTabRoot\)/.test(navHost));
-  check('the selected tab is the alias, not the raw root name', /val currentTab = tabIdFor\(route\.destination\)/.test(navHost));
+  check('the tab bar shows only on a tab root', /onTabRoot = currentTab == canonicalId\(route\.tab\)/.test(navHost) && /if \(onTabRoot\)/.test(navHost));
+  check('the selected tab is the registry id, not the raw root name', /val currentTab = route\.destination/.test(navHost));
   check('a tab press opens the tab', /onSelect = \{ navigator\.openTab\(it\) \}/.test(navHost));
   check('a missing screen names its destination', /This screen is missing:/.test(navHost));
+  check(
+    'the missing screen is reachable instead of dead',
+    /fun owns\(destination: String\): Boolean[\s\S]*forDestination\(destination\) != null \|\| DESTINATIONS\.none \{ it\.id == destination \}/.test(host),
+  );
+  check(
+    'the host listener has a detach path',
+    /private var stopObserving: \(\(\) -> Unit\)\? = null/.test(host) && /fun detach\(\)[\s\S]*stopObserving\?\.invoke\(\)[\s\S]*container\.removeView\(view\)/.test(host),
+  );
+  check('the tab bar gets the saved prefs', /navigator\.tabs\(prefs = tabPrefs\)/.test(navHost) && /titles = tabPrefs\.titles/.test(navHost));
+  check('the tab bar follows saved order and hidden tabs', /fun visibleTabs\(/.test(tabsKt) && /prefs\.hidden/.test(tabsKt) && /prefs\.order/.test(tabsKt));
+  check('a saved tab title wins', /titles\[id\]\?\.let \{ return it \}/.test(tabsKt) && /tabLabel\(tab\.id, titles\)/.test(tabBar));
+  check('the locked tabs are always there', /LOCKED_TABS/.test(tabsKt) && /LOCKED_TABS\.fold/.test(tabsKt));
   check('a tab is a selectable tab, not a button', /role = Role\.Tab/.test(tabBar) && /selectable\(/.test(tabBar));
   check('a tab is at least 44 dp', /heightIn\(min = MaglevTouch\.min\)/.test(tabBar));
   check('the tab bar pads the system bar', /navigationBarsPadding\(\)/.test(tabBar));
