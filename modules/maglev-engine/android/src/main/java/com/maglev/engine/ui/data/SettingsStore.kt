@@ -45,8 +45,10 @@ internal fun isSystemLightUiMode(uiMode: Int): Boolean =
  * One payload, two in-memory caches while the React Native screens still run (this one and
  * MaglevSettingsStore.ts). Every write here re-reads the payload from disk under [lock] and
  * merges onto it, and the React Native store re-reads before it merges too, so a field one wrote
- * is not overwritten with the other's stale copy. A single field still has one writer at a time:
- * a choice belongs to the Compose screen or to the React Native one, never both.
+ * is not overwritten with the other's stale copy. [lock] orders Compose writes only: it cannot
+ * exclude the JavaScript writer, so two writes that read the same payload and then both save can
+ * still lose one. A choice therefore belongs to the Compose screen or to the React Native one,
+ * never both.
  *
  * [reload] is what sees a change made by the React Native screens: the module reloads on every
  * return to the foreground, and [onSystemThemeChanged] re-resolves a `system` mode when the
