@@ -44,3 +44,16 @@ a structure the app never renders.
 An entry also carries an identity key: a push or a replace makes a new one, `setParams` keeps
 it. Like params, the model abstracts it away (its stack is a sequence of destinations), because
 identity never changes which screens the guard rules talk about.
+
+## The differential trace
+
+`navigation-traces.json` is one fixed action script (push, replace, back, dismissTo, dismissAll,
+setParams, switchTab, a tab press, syncTab and setMode, over string hrefs with query and path
+params, object hrefs, and refusals) run through the TypeScript machine, with the state after
+every step: the stack (destination, params in order, key), tab, mode, the next key, pathname,
+segments and local params. The Kotlin port replays the same file in `NavigationTraceTest.kt`, so
+the two machines cannot drift silently.
+
+- Regenerate: `node scripts/gen-navigation-traces.js --write`
+- `node scripts/test-navigation-state.js` fails with "regenerate" when the committed file is stale.
+- The Kotlin replay also asserts the model's rules (`NeverEmpty`, `ModeGuard`) after every step.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The navigation state, against the same rules as specs/expo-port/Navigation.tla and the Kotlin
 // NavigationState. Run: node scripts/test-navigation-state.js
+const fs = require('fs');
 const path = require('path');
 
 let failed = 0;
@@ -179,6 +180,19 @@ function check(name, cond, detail = '') {
   check('a dynamic name is kept', JSON.stringify(nav.hrefsForScreen('torrent/[id]', ROUTE_DESTINATIONS)) === JSON.stringify(['/torrent/[id]']));
   check('a nested name covers its subtree', nav.hrefsForScreen('settings', ROUTE_DESTINATIONS).includes('/settings/about'));
   check('an unknown name covers nothing', nav.hrefsForScreen('no-such-screen', ROUTE_DESTINATIONS).length === 0);
+
+  // The differential contract with the Kotlin port: the committed trace must be what the TS
+  // machine produces now (NavigationTraceTest.kt replays the same file), and it must keep the
+  // model's invariants.
+  const traces = require('./gen-navigation-traces.js');
+  const trace = await traces.buildTrace();
+  traces.assertInvariants(trace);
+  const committedTrace = fs.existsSync(traces.TRACE_FILE) ? fs.readFileSync(traces.TRACE_FILE, 'utf8') : '';
+  check(
+    'the navigation trace is current',
+    committedTrace === traces.renderTrace(trace),
+    'regenerate: node scripts/gen-navigation-traces.js --write',
+  );
 
   if (failed) {
     console.error(`\nnavigation state: ${failed} failed`);

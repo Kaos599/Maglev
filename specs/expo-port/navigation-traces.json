@@ -1,0 +1,2247 @@
+{
+  "about": {
+    "what": "A deterministic action script run through the TypeScript navigation state machine, with the state after every step. The Kotlin port must replay the same actions from the same initial state and match every field after every step.",
+    "regenerate": "node scripts/gen-navigation-traces.js --write",
+    "checkedBy": "node scripts/test-navigation-state.js (fails with \"regenerate\" when this file is stale)",
+    "replayedBy": "modules/maglev-engine/android/src/test/java/com/maglev/engine/platform/navigation/NavigationTraceTest.kt",
+    "fields": "mode and tab are strings; stack entries keep params as [key, value] pairs in insertion order and key is the entry identity; nextKey is the identity counter; pathname, segments and localParams are read off the top entry."
+  },
+  "rules": {
+    "mainOnly": [
+      "/",
+      "/settings"
+    ],
+    "onboardingOnly": [
+      "/onboarding"
+    ]
+  },
+  "tabIds": [
+    "/",
+    "/assistant",
+    "/browse",
+    "/feeds",
+    "/search",
+    "/settings"
+  ],
+  "initial": {
+    "mode": "main",
+    "tab": "/",
+    "nextKey": 2,
+    "stack": [
+      {
+        "destination": "/",
+        "params": [],
+        "key": 1
+      }
+    ],
+    "pathname": "/",
+    "segments": [
+      "(tabs)"
+    ],
+    "localParams": []
+  },
+  "steps": [
+    {
+      "action": {
+        "kind": "push",
+        "href": "/settings"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 3,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          }
+        ],
+        "pathname": "/settings",
+        "segments": [
+          "(tabs)",
+          "settings"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/settings/about"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 4,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 3
+          }
+        ],
+        "pathname": "/settings/about",
+        "segments": [
+          "settings",
+          "about"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/settings/about?tab=licenses"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 5,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 3
+          },
+          {
+            "destination": "/settings/about",
+            "params": [
+              [
+                "tab",
+                "licenses"
+              ]
+            ],
+            "key": 4
+          }
+        ],
+        "pathname": "/settings/about",
+        "segments": [
+          "settings",
+          "about"
+        ],
+        "localParams": [
+          [
+            "tab",
+            "licenses"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "back"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 5,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 3
+          }
+        ],
+        "pathname": "/settings/about",
+        "segments": [
+          "settings",
+          "about"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "replace",
+        "href": "/settings/about#top"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 6,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          }
+        ],
+        "pathname": "/settings/about",
+        "segments": [
+          "settings",
+          "about"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/download/dl_abc"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 7,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          }
+        ],
+        "pathname": "/download/dl_abc",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "dl_abc"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/download/dl_abc?tab=files&id=zzz"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 8,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "tab",
+                "files"
+              ],
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 7
+          }
+        ],
+        "pathname": "/download/dl_abc",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "tab",
+            "files"
+          ],
+          [
+            "id",
+            "dl_abc"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/torrent/a%20b?x=1"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 9,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "tab",
+                "files"
+              ],
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 7
+          },
+          {
+            "destination": "/torrent/[id]",
+            "params": [
+              [
+                "x",
+                "1"
+              ],
+              [
+                "id",
+                "a%20b"
+              ]
+            ],
+            "key": 8
+          }
+        ],
+        "pathname": "/torrent/a%20b",
+        "segments": [
+          "torrent",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "x",
+            "1"
+          ],
+          [
+            "id",
+            "a b"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/download/a%2"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 10,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "tab",
+                "files"
+              ],
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 7
+          },
+          {
+            "destination": "/torrent/[id]",
+            "params": [
+              [
+                "x",
+                "1"
+              ],
+              [
+                "id",
+                "a%20b"
+              ]
+            ],
+            "key": 8
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%2"
+              ]
+            ],
+            "key": 9
+          }
+        ],
+        "pathname": "/download/a%2",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "a%2"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/download/a%FFb"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 11,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "tab",
+                "files"
+              ],
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 7
+          },
+          {
+            "destination": "/torrent/[id]",
+            "params": [
+              [
+                "x",
+                "1"
+              ],
+              [
+                "id",
+                "a%20b"
+              ]
+            ],
+            "key": 8
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%2"
+              ]
+            ],
+            "key": 9
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%FFb"
+              ]
+            ],
+            "key": 10
+          }
+        ],
+        "pathname": "/download/a%FFb",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "a%FFb"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "setParams",
+        "params": [
+          [
+            "tab",
+            "network"
+          ],
+          [
+            "q",
+            "1"
+          ]
+        ]
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 11,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "tab",
+                "files"
+              ],
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 7
+          },
+          {
+            "destination": "/torrent/[id]",
+            "params": [
+              [
+                "x",
+                "1"
+              ],
+              [
+                "id",
+                "a%20b"
+              ]
+            ],
+            "key": 8
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%2"
+              ]
+            ],
+            "key": 9
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%FFb"
+              ],
+              [
+                "tab",
+                "network"
+              ],
+              [
+                "q",
+                "1"
+              ]
+            ],
+            "key": 10
+          }
+        ],
+        "pathname": "/download/a%FFb",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "a%FFb"
+          ],
+          [
+            "tab",
+            "network"
+          ],
+          [
+            "q",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "setParams",
+        "params": [
+          [
+            "tab",
+            null
+          ]
+        ]
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 11,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "tab",
+                "files"
+              ],
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 7
+          },
+          {
+            "destination": "/torrent/[id]",
+            "params": [
+              [
+                "x",
+                "1"
+              ],
+              [
+                "id",
+                "a%20b"
+              ]
+            ],
+            "key": 8
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%2"
+              ]
+            ],
+            "key": 9
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%FFb"
+              ],
+              [
+                "q",
+                "1"
+              ]
+            ],
+            "key": 10
+          }
+        ],
+        "pathname": "/download/a%FFb",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "a%FFb"
+          ],
+          [
+            "q",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/add-torrent?source=x%20y&from=share"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 12,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "tab",
+                "files"
+              ],
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 7
+          },
+          {
+            "destination": "/torrent/[id]",
+            "params": [
+              [
+                "x",
+                "1"
+              ],
+              [
+                "id",
+                "a%20b"
+              ]
+            ],
+            "key": 8
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%2"
+              ]
+            ],
+            "key": 9
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%FFb"
+              ],
+              [
+                "q",
+                "1"
+              ]
+            ],
+            "key": 10
+          },
+          {
+            "destination": "/add-torrent",
+            "params": [
+              [
+                "source",
+                "x y"
+              ],
+              [
+                "from",
+                "share"
+              ]
+            ],
+            "key": 11
+          }
+        ],
+        "pathname": "/add-torrent",
+        "segments": [
+          "add-torrent"
+        ],
+        "localParams": [
+          [
+            "source",
+            "x y"
+          ],
+          [
+            "from",
+            "share"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "replace",
+        "href": "/torrent/abc123"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 13,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "tab",
+                "files"
+              ],
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 7
+          },
+          {
+            "destination": "/torrent/[id]",
+            "params": [
+              [
+                "x",
+                "1"
+              ],
+              [
+                "id",
+                "a%20b"
+              ]
+            ],
+            "key": 8
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%2"
+              ]
+            ],
+            "key": 9
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%FFb"
+              ],
+              [
+                "q",
+                "1"
+              ]
+            ],
+            "key": 10
+          },
+          {
+            "destination": "/torrent/[id]",
+            "params": [
+              [
+                "id",
+                "abc123"
+              ]
+            ],
+            "key": 12
+          }
+        ],
+        "pathname": "/torrent/abc123",
+        "segments": [
+          "torrent",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "abc123"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "back"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 13,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 5
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 6
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "tab",
+                "files"
+              ],
+              [
+                "id",
+                "dl_abc"
+              ]
+            ],
+            "key": 7
+          },
+          {
+            "destination": "/torrent/[id]",
+            "params": [
+              [
+                "x",
+                "1"
+              ],
+              [
+                "id",
+                "a%20b"
+              ]
+            ],
+            "key": 8
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%2"
+              ]
+            ],
+            "key": 9
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a%FFb"
+              ],
+              [
+                "q",
+                "1"
+              ]
+            ],
+            "key": 10
+          }
+        ],
+        "pathname": "/download/a%FFb",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "a%FFb"
+          ],
+          [
+            "q",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "dismissTo",
+        "href": "/settings"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 13,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 2
+          }
+        ],
+        "pathname": "/settings",
+        "segments": [
+          "(tabs)",
+          "settings"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "dismissTo",
+        "href": "/search"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 14,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          }
+        ],
+        "pathname": "/search",
+        "segments": [
+          "(tabs)",
+          "search"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/onboarding"
+      },
+      "refused": true,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 14,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          }
+        ],
+        "pathname": "/search",
+        "segments": [
+          "(tabs)",
+          "search"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "destination": "/download/[id]",
+        "params": [
+          [
+            "id",
+            "a"
+          ]
+        ]
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 15,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a"
+              ]
+            ],
+            "key": 14
+          }
+        ],
+        "pathname": "/download/a",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "a"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "destination": "/download/[id]",
+        "params": [
+          [
+            "id",
+            "b"
+          ]
+        ]
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 16,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a"
+              ]
+            ],
+            "key": 14
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "b"
+              ]
+            ],
+            "key": 15
+          }
+        ],
+        "pathname": "/download/b",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "back"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 16,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a"
+              ]
+            ],
+            "key": 14
+          }
+        ],
+        "pathname": "/download/a",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "a"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "replace",
+        "destination": "/download/[id]",
+        "params": [
+          [
+            "id",
+            "a"
+          ]
+        ]
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/",
+        "nextKey": 17,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a"
+              ]
+            ],
+            "key": 16
+          }
+        ],
+        "pathname": "/download/a",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "a"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "switchTab",
+        "tab": "/search"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/search",
+        "nextKey": 17,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          },
+          {
+            "destination": "/download/[id]",
+            "params": [
+              [
+                "id",
+                "a"
+              ]
+            ],
+            "key": 16
+          }
+        ],
+        "pathname": "/download/a",
+        "segments": [
+          "download",
+          "[id]"
+        ],
+        "localParams": [
+          [
+            "id",
+            "a"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "pressTab",
+        "tab": "/settings"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/settings",
+        "nextKey": 18,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 17
+          }
+        ],
+        "pathname": "/settings",
+        "segments": [
+          "(tabs)",
+          "settings"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "syncTab"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/settings",
+        "nextKey": 18,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 17
+          }
+        ],
+        "pathname": "/settings",
+        "segments": [
+          "(tabs)",
+          "settings"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/browser?url=https%3A%2F%2Fexample.com%2Fa%20b"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/settings",
+        "nextKey": 19,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 17
+          },
+          {
+            "destination": "/browser",
+            "params": [
+              [
+                "url",
+                "https://example.com/a b"
+              ]
+            ],
+            "key": 18
+          }
+        ],
+        "pathname": "/browser",
+        "segments": [
+          "browser"
+        ],
+        "localParams": [
+          [
+            "url",
+            "https://example.com/a b"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "back"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/settings",
+        "nextKey": 19,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 13
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 17
+          }
+        ],
+        "pathname": "/settings",
+        "segments": [
+          "(tabs)",
+          "settings"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "dismissAll"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/settings",
+        "nextKey": 19,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          }
+        ],
+        "pathname": "/",
+        "segments": [
+          "(tabs)"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "dismissAll"
+      },
+      "refused": true,
+      "state": {
+        "mode": "main",
+        "tab": "/settings",
+        "nextKey": 19,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          }
+        ],
+        "pathname": "/",
+        "segments": [
+          "(tabs)"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "back"
+      },
+      "refused": true,
+      "state": {
+        "mode": "main",
+        "tab": "/settings",
+        "nextKey": 19,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 1
+          }
+        ],
+        "pathname": "/",
+        "segments": [
+          "(tabs)"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "setMode",
+        "mode": "onboarding"
+      },
+      "refused": false,
+      "state": {
+        "mode": "onboarding",
+        "tab": "/settings",
+        "nextKey": 20,
+        "stack": [
+          {
+            "destination": "/onboarding",
+            "params": [],
+            "key": 19
+          }
+        ],
+        "pathname": "/onboarding",
+        "segments": [
+          "onboarding"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/settings"
+      },
+      "refused": true,
+      "state": {
+        "mode": "onboarding",
+        "tab": "/settings",
+        "nextKey": 20,
+        "stack": [
+          {
+            "destination": "/onboarding",
+            "params": [],
+            "key": 19
+          }
+        ],
+        "pathname": "/onboarding",
+        "segments": [
+          "onboarding"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "dismissTo",
+        "href": "/settings"
+      },
+      "refused": true,
+      "state": {
+        "mode": "onboarding",
+        "tab": "/settings",
+        "nextKey": 20,
+        "stack": [
+          {
+            "destination": "/onboarding",
+            "params": [],
+            "key": 19
+          }
+        ],
+        "pathname": "/onboarding",
+        "segments": [
+          "onboarding"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "replace",
+        "href": "/settings"
+      },
+      "refused": true,
+      "state": {
+        "mode": "onboarding",
+        "tab": "/settings",
+        "nextKey": 20,
+        "stack": [
+          {
+            "destination": "/onboarding",
+            "params": [],
+            "key": 19
+          }
+        ],
+        "pathname": "/onboarding",
+        "segments": [
+          "onboarding"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/onboarding"
+      },
+      "refused": false,
+      "state": {
+        "mode": "onboarding",
+        "tab": "/settings",
+        "nextKey": 21,
+        "stack": [
+          {
+            "destination": "/onboarding",
+            "params": [],
+            "key": 19
+          },
+          {
+            "destination": "/onboarding",
+            "params": [],
+            "key": 20
+          }
+        ],
+        "pathname": "/onboarding",
+        "segments": [
+          "onboarding"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "pressTab",
+        "tab": "/search"
+      },
+      "refused": false,
+      "state": {
+        "mode": "onboarding",
+        "tab": "/search",
+        "nextKey": 22,
+        "stack": [
+          {
+            "destination": "/onboarding",
+            "params": [],
+            "key": 19
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 21
+          }
+        ],
+        "pathname": "/search",
+        "segments": [
+          "(tabs)",
+          "search"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "setMode",
+        "mode": "unavailable"
+      },
+      "refused": false,
+      "state": {
+        "mode": "unavailable",
+        "tab": "/search",
+        "nextKey": 23,
+        "stack": [
+          {
+            "destination": "/engine-error",
+            "params": [],
+            "key": 22
+          }
+        ],
+        "pathname": "/engine-error",
+        "segments": [
+          "engine-error"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/"
+      },
+      "refused": true,
+      "state": {
+        "mode": "unavailable",
+        "tab": "/search",
+        "nextKey": 23,
+        "stack": [
+          {
+            "destination": "/engine-error",
+            "params": [],
+            "key": 22
+          }
+        ],
+        "pathname": "/engine-error",
+        "segments": [
+          "engine-error"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/engine-error"
+      },
+      "refused": false,
+      "state": {
+        "mode": "unavailable",
+        "tab": "/search",
+        "nextKey": 24,
+        "stack": [
+          {
+            "destination": "/engine-error",
+            "params": [],
+            "key": 22
+          },
+          {
+            "destination": "/engine-error",
+            "params": [],
+            "key": 23
+          }
+        ],
+        "pathname": "/engine-error",
+        "segments": [
+          "engine-error"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "setMode",
+        "mode": "main"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/search",
+        "nextKey": 25,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 24
+          }
+        ],
+        "pathname": "/",
+        "segments": [
+          "(tabs)"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/settings"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/search",
+        "nextKey": 26,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 24
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 25
+          }
+        ],
+        "pathname": "/settings",
+        "segments": [
+          "(tabs)",
+          "settings"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/settings/about"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/search",
+        "nextKey": 27,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 24
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 25
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 26
+          }
+        ],
+        "pathname": "/settings/about",
+        "segments": [
+          "settings",
+          "about"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "push",
+        "href": "/search"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/search",
+        "nextKey": 28,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 24
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 25
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 26
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 27
+          }
+        ],
+        "pathname": "/search",
+        "segments": [
+          "(tabs)",
+          "search"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "syncTab"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/search",
+        "nextKey": 28,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 24
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 25
+          },
+          {
+            "destination": "/settings/about",
+            "params": [],
+            "key": 26
+          },
+          {
+            "destination": "/search",
+            "params": [],
+            "key": 27
+          }
+        ],
+        "pathname": "/search",
+        "segments": [
+          "(tabs)",
+          "search"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "dismissTo",
+        "href": "/settings"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/search",
+        "nextKey": 28,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 24
+          },
+          {
+            "destination": "/settings",
+            "params": [],
+            "key": 25
+          }
+        ],
+        "pathname": "/settings",
+        "segments": [
+          "(tabs)",
+          "settings"
+        ],
+        "localParams": []
+      }
+    },
+    {
+      "action": {
+        "kind": "setParams",
+        "params": [
+          [
+            "tab",
+            "network"
+          ]
+        ]
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/search",
+        "nextKey": 28,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 24
+          },
+          {
+            "destination": "/settings",
+            "params": [
+              [
+                "tab",
+                "network"
+              ]
+            ],
+            "key": 25
+          }
+        ],
+        "pathname": "/settings",
+        "segments": [
+          "(tabs)",
+          "settings"
+        ],
+        "localParams": [
+          [
+            "tab",
+            "network"
+          ]
+        ]
+      }
+    },
+    {
+      "action": {
+        "kind": "setMode",
+        "mode": "main"
+      },
+      "refused": false,
+      "state": {
+        "mode": "main",
+        "tab": "/search",
+        "nextKey": 29,
+        "stack": [
+          {
+            "destination": "/",
+            "params": [],
+            "key": 28
+          }
+        ],
+        "pathname": "/",
+        "segments": [
+          "(tabs)"
+        ],
+        "localParams": []
+      }
+    }
+  ]
+}
