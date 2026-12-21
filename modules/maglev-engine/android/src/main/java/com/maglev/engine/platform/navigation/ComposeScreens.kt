@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.ui.screens.settings.about.AboutScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -39,6 +40,8 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
             },
+            // Settings › About (US20). The update row waits for the update state (US55).
+            "/settings/about" to ComposeScreen { _, navigation -> AboutScreen(navigation, context) },
         ),
     )
 
