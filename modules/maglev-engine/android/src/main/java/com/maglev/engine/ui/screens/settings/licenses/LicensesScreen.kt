@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import com.maglev.engine.platform.navigation.ComposeNavigation
 import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.ListRow
@@ -38,17 +39,22 @@ internal fun LicensesScreen(navigation: ComposeNavigation) {
                     )
                 }
                 section.rows.forEach { item ->
-                    // Only a row with a URL is pressable; ListRow then makes it one button with the hint.
-                    val onPress: (() -> Unit)? = item.url?.let { url -> { uriHandler.openUri(url) } }
                     ListRow(
                         title = item.title,
                         icon = item.icon,
                         value = item.value,
-                        onPress = onPress,
+                        // Only a row with a URL is pressable; ListRow then makes it one button with the hint.
+                        onPress = openLink(uriHandler, item.url),
                         accessibilityHint = item.hint,
                     )
                 }
             }
         }
     }
+}
+
+/** The press for a row: opens its URL, or null when the row has none (a plain row). */
+private fun openLink(handler: UriHandler, url: String?): (() -> Unit)? {
+    if (url == null) return null
+    return { handler.openUri(url) }
 }

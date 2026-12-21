@@ -57,7 +57,7 @@ function unkotlin(lit) {
       continue;
     }
     const next = body[++i];
-    out += next === 'n' ? '\n' : next === 't' ? '\t' : next;
+    out += next === 'n' ? '\n' : next === 't' ? '\t' : next === 'r' ? '\r' : next;
   }
   return out;
 }
@@ -129,6 +129,8 @@ const mentions = (haystack, name) =>
   /^[\w.-]+$/.test(name) ? new RegExp(`\\b${escapeRe(name)}\\b`).test(haystack) : haystack.includes(name);
 const retyped = LICENSES.map((r) => r.name).filter((name) => mentions(handwritten, name));
 check(`no licence row is retyped by hand${retyped.length ? ` (${retyped.join(', ')})` : ''}`, retyped.length === 0);
+check('the screen reads the generated rows', /licenseSections\(LICENSE_ROWS\)/.test(ktScreen));
+check('only the generated file builds a LicenseRow', !/LicenseRow\(/.test(handwritten));
 try {
   const out = execFileSync(process.execPath, [path.join(__dirname, 'gen-compose-licenses.js'), '--check'], { encoding: 'utf8' });
   check('the generated file is current (--check)', /is current/.test(out));
@@ -178,7 +180,7 @@ check('the intro is drawn inside the first card, above its row', /SettingsCard \
 
 // --- accessibility ----------------------------------------------------------------------------
 console.log('Accessibility: the same roles, labels and hints');
-check('only a row with a URL is pressable', /val onPress: \(\(\) -> Unit\)\? = item\.url\?\.let/.test(ktScreen));
+check('only a row with a URL is pressable', /onPress = openLink\(uriHandler, item\.url\)/.test(ktScreen) && /if \(url == null\) return null/.test(ktScreen));
 check('a pressable row keeps its hint', /accessibilityHint = item\.hint/.test(ktScreen));
 check('the read row opens the licence text with its hint', /url = LicensesCopy\.licenseUrl/.test(ktLogic) && /hint = LicensesCopy\.readHint/.test(ktLogic));
 check('the read row keeps the RN file icon', /icon="file"/.test(rnScreen) && /icon = "file"/.test(ktLogic));
