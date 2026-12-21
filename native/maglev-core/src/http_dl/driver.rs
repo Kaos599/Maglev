@@ -93,6 +93,7 @@ const LAN_ADDRESS_COPY: &str = "This address points to a device on your network.
 
 /// HLS and DASH downloads: probe, transfer, join and refresh live in this child module.
 mod stream_run;
+mod page;
 /// Several connections for one link download.
 mod segments;
 
@@ -1647,7 +1648,137 @@ struct ProbeReply {
     content_type: Option<String>,
 }
 
+/// Keep a possible page out of the write buffer even across slow reads, timeouts and split tags.
+/// Only the prefix is copied. The remainder of the last network chunk is handed through unchanged.
+#[derive(Default)]
+struct BodyPrefix {
+    media: bool,
+    fresh: FreshFile,
+    held: Vec<u8>,
+    rest: Option<bytes::Bytes>,
+    checked: bool,
+    ended: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+enum FreshFile {
+    #[default]
+    Ordinary,
+    Binary,
+    ExplicitHtml,
+}
+
+enum BodyFailure {
+    Page,
+    Broken,
+}
+
+impl BodyPrefix {
+    /// Whole media tracks follow the same markup rules as individual stream segments.
+    fn media() -> Self {
+        Self { media: true, fresh: FreshFile::Binary, ..Self::default() }
+    }
+
+    /// Only byte zero establishes the file type. A redirect's suggested name alone
+    /// must not turn a binary download into an intentional HTML document.
+    fn file(rec: &DlRecord, offset: u64, resp: &reqwest::Response) -> Self {
+        if offset != 0 {
+            return Self::default();
+        }
+        let mime = resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("")
+            .split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        let ext = |name: &str| name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+        let html = |name: &str| matches!(ext(name).as_str(), "html" | "htm" | "xhtml");
+        let fresh = if mime.starts_with("text/") || mime == "application/xml" || mime.ends_with("+xml")
+            || matches!(ext(&rec.name).as_str(), "xml" | "svg" | "txt") {
+            FreshFile::Ordinary
+        } else if mime == "application/octet-stream" && html(&rec.name)
+            && (rec.requested_name.as_deref().is_some_and(html)
+                || super::content_disposition::filename_from_url(&rec.url).as_deref().is_some_and(html)) {
+            FreshFile::ExplicitHtml
+        } else {
+            FreshFile::Binary
+        };
+        Self { fresh, ..Self::default() }
+    }
+
+    /// Credit socket arrivals once, even when a timeout interrupts inspection before any bytes can be written.
+    async fn read(resp: &mut reqwest::Response, progress: &mut impl FnMut(u64)) -> Result<Option<bytes::Bytes>, BodyFailure> {
+        let chunk = resp.chunk().await.map_err(|_| BodyFailure::Broken)?;
+        if let Some(bytes) = chunk.as_ref().filter(|bytes| !bytes.is_empty()) {
+            progress(bytes.len() as u64);
+        }
+        Ok(chunk)
+    }
+
+    /// Inspect before any destructive restart. Keep accepted bytes in order for the normal body loop.
+    async fn inspect(&mut self, resp: &mut reqwest::Response, progress: &mut impl FnMut(u64)) -> Result<(), BodyFailure> {
+        if self.checked {
+            return Ok(());
+        }
+        if super::rules::is_page(resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok())) {
+            return Err(BodyFailure::Page);
+        }
+        while page::window(&self.held).len() < page::LIMIT {
+            let Some(chunk) = Self::read(resp, progress).await? else {
+                self.ended = true;
+                break;
+            };
+            if self.held.is_empty() && !page::candidate(&chunk) {
+                self.rest = Some(chunk);
+                break;
+            }
+            let take = chunk.len().min(2 * page::LIMIT - self.held.len());
+            self.held.extend_from_slice(&chunk[..take]);
+            if take < chunk.len() {
+                self.rest = Some(chunk.slice(take..));
+            }
+            if !page::candidate(page::window(&self.held)) {
+                break;
+            }
+        }
+        if page::classify(page::window(&self.held), self.media, self.fresh) {
+            return Err(BodyFailure::Page);
+        }
+        self.checked = true;
+        Ok(())
+    }
+
+    /// Markup can hide a redirect beyond the inspection limit. Before replacing a partial file,
+    /// require the buffered markup to agree with the bytes already saved, excluding preallocation.
+    fn matches_part(&self, mut file: &File, held: u64) -> io::Result<bool> {
+        use std::io::{Read, Seek};
+        if self.held.is_empty() || !page::candidate(page::window(&self.held)) {
+            return Ok(true);
+        }
+        if self.ended && (self.held.len() as u64) < held {
+            return Ok(false);
+        }
+        let len = held.min(self.held.len() as u64) as usize;
+        let mut saved = vec![0; len];
+        file.rewind()?;
+        file.read_exact(&mut saved)?;
+        Ok(saved == self.held[..len])
+    }
+
+    /// Drain the inspected prefix and any remainder before reading more from the socket.
+    async fn chunk(&mut self, resp: &mut reqwest::Response, mut progress: impl FnMut(u64)) -> Result<Option<bytes::Bytes>, BodyFailure> {
+        self.inspect(resp, &mut progress).await?;
+        if !self.held.is_empty() {
+            return Ok(Some(std::mem::take(&mut self.held).into()));
+        }
+        if let Some(rest) = self.rest.take() {
+            return Ok(Some(rest));
+        }
+        if self.ended {
+            return Ok(None);
+        }
+        Self::read(resp, &mut progress).await
+    }
+}
+
 enum Streamed {
+    Page,
     Done(u64),
     Broken(u64),
     /// Too slow or silent for too long (the stall rule).

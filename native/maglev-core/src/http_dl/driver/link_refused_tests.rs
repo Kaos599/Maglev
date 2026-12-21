@@ -126,7 +126,18 @@ async fn answer(mut sock: TcpStream, needs_origin: bool) -> std::io::Result<()> 
         sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return sock.shutdown().await;
     }
-    let body: Vec<u8> = (0..FILE_LEN).map(|i| (i % 251) as u8).collect();
+    let mut body: Vec<u8> = (0..FILE_LEN).map(|i| (i % 251) as u8).collect();
+    let redirect = text.starts_with("GET /redirect.bin ");
+    let portal = redirect || text.starts_with("GET /wifi.bin ");
+    if portal {
+        let page: &[u8] = if redirect {
+            REDIRECT
+        } else {
+            b"<!-- guest network --><p>Welcome</p><form action='/login'><input type=password></form>"
+        };
+        body[..page.len()].copy_from_slice(page);
+        body[page.len()..].fill(b' ');
+    }
     let head = if header("range").as_deref() == Some("bytes=0-0") {
         format!(
             "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
@@ -139,6 +150,10 @@ async fn answer(mut sock: TcpStream, needs_origin: bool) -> std::io::Result<()> 
     sock.write_all(head.as_bytes()).await?;
     if head.contains("206") {
         sock.write_all(&body[..1]).await?;
+    } else if portal {
+        sock.write_all(&body[..3]).await?;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        sock.write_all(&body[3..]).await?;
     } else {
         sock.write_all(&body).await?;
     }
@@ -183,6 +198,36 @@ async fn wait_state(d: &Arc<Downloads>, state: &str) -> Value {
 }
 
 const WITH_HEADERS: &str = r#"{"segments":1,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_in_direct_file_is_not_saved() {
+    direct_portal_case("wifi.bin").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_redirect_in_direct_file_is_not_saved() {
+    direct_portal_case("redirect.bin").await;
+}
+
+/// A split login response must leave neither a final file nor a partial file.
+async fn direct_portal_case(name: &str) {
+    let dir = tmpdir(name);
+    let port = serve().await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    d.add(&format!("http://127.0.0.1:{port}/{name}"), WITH_HEADERS).unwrap();
+    let start = Instant::now();
+    loop {
+        let snap = d.snapshots().first().cloned().unwrap_or(Value::Null);
+        assert_ne!(snap["state"], "finished", "saved a portal as {name}");
+        if snap["state"] == "error" {
+            assert_eq!(snap["error"]["code"], "NOT_A_FILE");
+            assert!(!dir.join(name).exists() && !part_path(&dir, name).exists());
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{snap}");
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_download_with_the_page_headers_finishes() {
@@ -279,7 +324,7 @@ async fn browser_cookies_alone_do_not_make_a_403_a_sign_in() {
 /// what a part asks for).
 struct Flaky {
     dead: std::sync::atomic::AtomicBool,
-    /// What a dead link answers: `PAGE_NONE` (404), `PAGE_HTML`, `PAGE_JSON` or `PAGE_FILE200`.
+    /// The reply mode after the first connection drops.
     page: std::sync::atomic::AtomicU8,
     /// A dead link still answers the probe (`bytes=0-0`) as the file, so only the requests for bytes meet the page.
     probe_alive: std::sync::atomic::AtomicBool,
@@ -297,6 +342,30 @@ const PAGE_JSON: u8 = 2;
 /// A server that ignores `Range` and sends file bytes as 200, chunked, with no length and no ETag: nothing proves it
 /// is the same file, and the same link answers the same way every time.
 const PAGE_FILE200: u8 = 3;
+/// A login form with a plausible binary range and matching validator.
+const PAGE_BINARY: u8 = 4;
+/// The server ignores Range and repeats the original size and ETag over a login form.
+const PAGE_IGNORED_RANGE: u8 = 5;
+const PAGE_REDIRECT: u8 = 6;
+const SLOW_XML: u8 = 7;
+const PAGE_REFRESH: u8 = 8;
+const PAGE_CHARSET_REDIRECT: u8 = 9;
+const PAGE_LATE_REDIRECT: u8 = 10;
+const PAGE_LATE_RANGE: u8 = 11;
+const HTML_DOCUMENT: u8 = 12;
+const XML_DOCUMENT: u8 = 13;
+const PADDED_PAGE: u8 = 14;
+const PADDED_RANGE: u8 = 15;
+const PADDED_BINARY: u8 = 16;
+const BLANK: u8 = 17;
+// The initial response must get past inspection and leave confirmed bytes to resume.
+const XML_CUT: usize = 9000;
+const REDIRECT: &[u8] = b"<script>window.location='/login'</script>";
+
+/// Valid XML whose opening bytes need more than one speed sample to inspect.
+fn xml_body() -> Vec<u8> {
+    format!("<document>{}</document>", "x".repeat(12_000)).into_bytes()
+}
 
 fn flaky_body(len: usize) -> Vec<u8> {
     (0..len).map(|i| (i % 251) as u8).collect()
@@ -323,8 +392,13 @@ async fn flaky_answer(mut sock: TcpStream, st: Arc<Flaky>) -> std::io::Result<()
     });
     let len = st.len;
     let probe = range.as_deref() == Some("bytes=0-0") && st.probe_alive.load(SeqCst);
-    if st.dead.load(SeqCst) && !probe {
-        let page = st.page.load(SeqCst);
+    let mode = st.page.load(SeqCst);
+    let retry = st.dead.load(SeqCst) && !probe;
+    let binary_reply = retry && matches!(mode,
+        PAGE_BINARY | PAGE_IGNORED_RANGE | PAGE_REDIRECT | PAGE_REFRESH | PAGE_CHARSET_REDIRECT | PAGE_LATE_REDIRECT | PAGE_LATE_RANGE | HTML_DOCUMENT | XML_DOCUMENT | SLOW_XML
+        | PADDED_PAGE | PADDED_RANGE | PADDED_BINARY | BLANK);
+    if retry && !binary_reply {
+        let page = mode;
         if page == PAGE_FILE200 {
             st.ranges.lock().unwrap().push(range.clone().unwrap_or_default());
             let body = flaky_body(len);
@@ -358,7 +432,7 @@ async fn flaky_answer(mut sock: TcpStream, st: Arc<Flaky>) -> std::io::Result<()
         sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return sock.shutdown().await;
     }
-    let body = flaky_body(len);
+    let body = if mode == SLOW_XML { xml_body() } else { flaky_body(len) };
     if range.as_deref() == Some("bytes=0-0") {
         let head = format!(
             "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{len}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
@@ -376,6 +450,8 @@ async fn flaky_answer(mut sock: TcpStream, st: Arc<Flaky>) -> std::io::Result<()
         Some((a, b))
     });
     let (start, end, whole) = match asked {
+        _ if binary_reply && matches!(mode, PAGE_LATE_RANGE | PADDED_RANGE) => (0, len - 1, false),
+        _ if binary_reply && mode != PAGE_BINARY => (0, len - 1, true),
         Some((0, None)) | None => (0, len - 1, true),
         Some((a, b)) => (a, b.unwrap_or(len - 1), false),
     };
@@ -389,12 +465,50 @@ async fn flaky_answer(mut sock: TcpStream, st: Arc<Flaky>) -> std::io::Result<()
     };
     sock.write_all(head.as_bytes()).await?;
     if whole && st.cut_armed.swap(false, SeqCst) {
-        sock.write_all(&body[..CUT]).await?;
+        let cut = if mode == SLOW_XML { XML_CUT } else { CUT };
+        sock.write_all(&body[..cut]).await?;
         sock.flush().await?;
         st.dead.store(true, SeqCst);
         return sock.shutdown().await;
     }
-    sock.write_all(&body[start..=end]).await?;
+    if mode == SLOW_XML {
+        // Only the ignored resume is slow. The following fresh GET can finish normally.
+        if asked.is_some() {
+            for chunk in body[..6144].chunks(2048) {
+                sock.write_all(chunk).await?;
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }
+            return sock.write_all(&body[6144..]).await;
+        }
+        sock.write_all(&body).await?;
+    } else if binary_reply {
+        let mut page = vec![b' '; end + 1 - start];
+        let login: &[u8] = match mode {
+            PAGE_REDIRECT => REDIRECT,
+            PAGE_CHARSET_REDIRECT => b"<meta charset=utf-8><script>window.location='/login'</script>",
+            HTML_DOCUMENT => b"<!doctype html><html><body>Saved report</body></html>",
+            XML_DOCUMENT => b"<?xml version='1.0'?><metadata><title>Saved report</title></metadata>",
+            PADDED_PAGE | PADDED_RANGE => {
+                page[page::LIMIT..].copy_from_slice(REDIRECT);
+                b""
+            }
+            PADDED_BINARY => {
+                page[page::LIMIT..][..3].copy_from_slice(&[0xff, 0, 42]);
+                b""
+            }
+            BLANK => b"",
+            PAGE_LATE_REDIRECT | PAGE_LATE_RANGE => {
+                page[page::LIMIT..][..REDIRECT.len()].copy_from_slice(REDIRECT);
+                b"<meta charset=utf-8>"
+            }
+            PAGE_REFRESH => br#"<meta http-equiv="refresh" content="0;url=/login">"#,
+            _ => b"<p>Guest</p><form><input type=password></form>",
+        };
+        page[..login.len()].copy_from_slice(login);
+        sock.write_all(&page).await?;
+    } else {
+        sock.write_all(&body[start..=end]).await?;
+    }
     sock.shutdown().await
 }
 
@@ -471,18 +585,35 @@ async fn a_download_that_is_not_a_secret_link_stays_failed_on_a_404() {
 async fn page_on_resume_case(tag: &str, page: u8, path: &str, fresh: &str) {
     use std::sync::atomic::Ordering::SeqCst;
     let dir = tmpdir(tag);
-    let (port, st) = serve_flaky().await;
+    let len = if page == PAGE_LATE_REDIRECT { page::LIMIT + REDIRECT.len() } else { FILE_LEN };
+    let (port, st) = serve_flaky_len(len).await;
     st.page.store(page, SeqCst);
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
     let url = format!("http://127.0.0.1:{port}{path}");
     let id = d.add(&url, r#"{"segments":1}"#).unwrap().id;
     // The connection drops after CUT bytes and the resume gets a page: never the whole file again, never deleted.
-    let snap = wait_state(&d, "needs_link").await;
+    let snap = if matches!(page, PAGE_IGNORED_RANGE | PAGE_REDIRECT | PAGE_REFRESH | PAGE_CHARSET_REDIRECT | PAGE_LATE_REDIRECT) {
+        let start = Instant::now();
+        loop {
+            let snap = d.snapshots().first().cloned().unwrap_or(Value::Null);
+            if matches!(snap["state"].as_str(), Some("needs_link" | "error" | "finished")) {
+                let part = std::fs::read(part_path(&dir, "a.bin")).unwrap_or_default();
+                assert!(part.starts_with(&flaky_body(CUT)), "ignored Range lost the first {CUT} bytes in {}", snap["state"]);
+                assert_eq!(Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().resume_offset(), CUT as u64);
+                assert_eq!(snap["state"], "needs_link");
+                break snap;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{snap}");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    } else {
+        wait_state(&d, "needs_link").await
+    };
     // An expired link, also for a link whose secret query would make a lost restart ask for a sign in.
     assert_eq!(snap["error"]["code"], "LINK_EXPIRED", "{tag}");
     let held = snap["downloaded"].as_u64().unwrap() as usize;
     assert!(held > 0 && held <= CUT, "{tag}: held {held}");
-    let want = flaky_body(FILE_LEN);
+    let want = flaky_body(len);
     let part = std::fs::read(part_path(&dir, "a.bin")).unwrap();
     assert_eq!(&part[..held], &want[..held], "{tag}");
     assert_eq!(st.ranges.lock().unwrap().last().cloned().unwrap(), format!("bytes={held}-"), "{tag}");
@@ -494,6 +625,107 @@ async fn page_on_resume_case(tag: &str, page: u8, path: &str, fresh: &str) {
     assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), want, "{tag}");
     assert_eq!(st.ranges.lock().unwrap().last().cloned().unwrap(), format!("bytes={held}-"), "{tag}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_ignored_range_preserves_the_resume_point() {
+    page_on_resume_case("ignored-portal", PAGE_IGNORED_RANGE, "/a.bin", "/a.bin?new=1").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_redirect_ignored_range_preserves_the_resume_point() {
+    page_on_resume_case("ignored-redirect", PAGE_REDIRECT, "/a.bin", "/a.bin?new=1").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_refresh_ignored_range_preserves_the_resume_point() {
+    page_on_resume_case("ignored-refresh", PAGE_REFRESH, "/a.bin", "/a.bin?new=1").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_charset_redirect_keeps_the_resume_point() {
+    page_on_resume_case("ignored-charset", PAGE_CHARSET_REDIRECT, "/a.bin", "/a.bin?new=1").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn portal_beyond_inspection_limit_cannot_replace_a_different_prefix() {
+    page_on_resume_case("ignored-late", PAGE_LATE_REDIRECT, "/a.bin", "/a.bin?new=1").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn portal_ordinary_prefix_credits_arrivals_once_before_the_first_write() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let dir = tmpdir("ordinary-xml");
+    let want = xml_body();
+    let (port, st) = serve_flaky_len(want.len()).await;
+    st.page.store(SLOW_XML, SeqCst);
+    st.cut_armed.store(false, SeqCst);
+    let url = format!("http://127.0.0.1:{port}/slow.xml");
+    let resp = reqwest::Client::new().get(&url).header("Range", "bytes=0-").send().await.unwrap();
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let rec = DlRecord {
+        id: "dl_1".into(),
+        url,
+        name: "slow.xml".into(),
+        folder: dir.to_string_lossy().into_owned(),
+        state: State::Downloading,
+        ..DlRecord::default()
+    };
+    {
+        let mut inner = d.inner.lock();
+        inner.live.insert("dl_1".into(), Live::default());
+        inner.records.insert("dl_1".into(), rec);
+    }
+    // Age the clock past silence. The XML arrives across a speed tick before inspection can finish.
+    let mut clock = StallClock::new(Instant::now() - Duration::from_secs(41));
+    let path = part_path(&dir, "slow.xml");
+    let file = File::create(&path).unwrap();
+    let result = d.stream_body_with_base("dl_1", resp, &file, 0, Some(want.len() as u64), &mut clock, 0, BodyPrefix::default()).await;
+    assert!(matches!(result, Streamed::Done(n) if n == want.len() as u64), "steady XML stalled");
+    assert_eq!(std::fs::read(path).unwrap(), want);
+    // One copy of 12 KiB over ~43 seconds is below 400 B/s. Counting the buffered 8 KiB again would pass.
+    assert!(clock.broken_is_stall(Instant::now(), 400));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_inspection_allows_a_slow_xml_restart() {
+    let dir = tmpdir("slow-xml");
+    let want = xml_body();
+    let (port, st) = serve_flaky_len(want.len()).await;
+    st.page.store(SLOW_XML, std::sync::atomic::Ordering::SeqCst);
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    d.add(&format!("http://127.0.0.1:{port}/slow.xml"), r#"{"segments":1}"#).unwrap();
+    tokio::time::timeout(Duration::from_secs(12), wait_state(&d, "finished")).await.unwrap();
+    assert_eq!(std::fs::read(dir.join("slow.xml")).unwrap(), want);
+    let resume = format!("bytes={XML_CUT}-");
+    assert_eq!(st.ranges.lock().unwrap().iter().filter(|r| **r == resume).count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_inspection_pause_keeps_the_original_xml_prefix() {
+    let dir = tmpdir("pause-xml");
+    let want = xml_body();
+    let (port, st) = serve_flaky_len(want.len()).await;
+    st.page.store(SLOW_XML, std::sync::atomic::Ordering::SeqCst);
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let id = d.add(&format!("http://127.0.0.1:{port}/slow.xml"), r#"{"segments":1}"#).unwrap().id;
+    let resume = format!("bytes={XML_CUT}-");
+    let start = Instant::now();
+    while !st.ranges.lock().unwrap().contains(&resume) {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    d.pause(&id).unwrap();
+    tokio::time::sleep(Duration::from_millis(2600)).await;
+    assert_eq!(d.snapshots()[0]["state"], "paused");
+    assert!(std::fs::read(part_path(&dir, "slow.xml")).unwrap().starts_with(&want[..XML_CUT]));
+    assert_eq!(Sidecar::load(&sidecar_path(&dir, "slow.xml")).unwrap().resume_offset(), XML_CUT as u64);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_in_a_matching_range_preserves_the_resume_point() {
+    page_on_resume_case("portal-range", PAGE_BINARY, "/a.bin", "/a.bin?new=1").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1052,4 +1284,76 @@ async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
     assert_eq!(snap["remux_to_mp4"], false);
     d.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Serve the misleading body on the very first GET, with an honest one-byte probe.
+async fn fresh_binary_case(name: &str, mode: u8, document: Option<&[u8]>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let dir = tmpdir(name);
+    let len = page::LIMIT + REDIRECT.len();
+    let (port, st) = serve_flaky_len(len).await;
+    st.probe_alive.store(true, SeqCst);
+    st.cut_armed.store(false, SeqCst);
+    st.dead.store(true, SeqCst);
+    st.page.store(mode, SeqCst);
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    d.add(&format!("http://127.0.0.1:{port}/{name}"), r#"{"segments":1}"#).unwrap();
+    let start = Instant::now();
+    loop {
+        let snap = d.snapshots().first().cloned().unwrap_or(Value::Null);
+        if matches!(snap["state"].as_str(), Some("finished" | "error")) {
+            if let Some(bytes) = document {
+                assert_eq!(snap["state"], "finished", "{snap}");
+                let mut expected = bytes.to_vec();
+                expected.resize(len, b' ');
+                assert_eq!(std::fs::read(dir.join(name)).unwrap(), expected);
+            } else {
+                assert_eq!(snap["state"], "error", "saved a late portal as {name}");
+                assert_eq!(snap["error"]["code"], "NOT_A_FILE");
+                assert!(!dir.join(name).exists() && !part_path(&dir, name).exists());
+            }
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{snap}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn portal_fresh_late_redirect_is_refused() {
+    fresh_binary_case("late.bin", PAGE_LATE_REDIRECT, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn portal_fresh_matching_206_is_refused() {
+    fresh_binary_case("range.bin", PAGE_LATE_RANGE, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn portal_fresh_explicit_html_keeps_its_bytes() {
+    fresh_binary_case("report.html", HTML_DOCUMENT, Some(b"<!doctype html><html><body>Saved report</body></html>")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn portal_fresh_xml_keeps_its_bytes() {
+    fresh_binary_case("report.xml", XML_DOCUMENT, Some(b"<?xml version='1.0'?><metadata><title>Saved report</title></metadata>")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn portal_fresh_after_whitespace() {
+    fresh_binary_case("padded.bin", PADDED_PAGE, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn portal_fresh_after_whitespace_range() {
+    fresh_binary_case("padded-range.bin", PADDED_RANGE, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn portal_fresh_after_whitespace_preserves_every_byte() {
+    let mut expected = vec![b' '; page::LIMIT];
+    expected.extend_from_slice(&[0xff, 0, 42]);
+    fresh_binary_case("binary.bin", PADDED_BINARY, Some(&expected)).await;
+    fresh_binary_case("blank.bin", BLANK, Some(b"")).await;
 }

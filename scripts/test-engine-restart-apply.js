@@ -71,22 +71,41 @@ const iWatch = start.indexOf('startGovernanceWatchers(c)');
 const iOff = start.indexOf('nativeSetNetworkOff(networkOff)');
 const iInit = start.indexOf('NativeCore.nativeInit(');
 const iEval = start.indexOf('evaluateGovernance(force = true)');
-const iRelease = start.indexOf('nativeSetTransfersAllowed(true, REASON_STARTUP)');
+const pass = body(host, /private fun evaluateGovernance\(force: Boolean\)/);
 const iPoll = start.indexOf('startPolling()');
 check('network watcher starts before the session is created', iWatch > 0 && iWatch < iInit);
 check('network-off is decided before nativeInit', iOff > 0 && iOff < iInit);
-check('first governance pass runs after init and before the start-up hold is released', iInit < iEval && iEval < iRelease);
-check('polling starts only after the hold is released', iRelease < iPoll);
+check('startup is armed only after pending Stop and before polling',
+  iInit < start.indexOf('startupHeldForStop = !runPendingStop(c)') &&
+  start.indexOf('startupHeldForStop = !runPendingStop(c)') < iEval && iEval < iPoll &&
+  start.indexOf('startupPending = false') < start.indexOf('initialized = true') &&
+  start.includes('startupPending = false'));
+check('only a successful governance pass can release startup, including retries',
+  pass.includes('if (force) startupPending = true') &&
+  pass.includes('val releaseStartup = startupPending && !startupHeldForStop') &&
+  pass.includes('val applied = rules.applyTo(') &&
+  pass.includes('startupTag = if (releaseStartup) REASON_STARTUP else null') &&
+  pass.includes('if (releaseStartup && applied) startupPending = false') &&
+  !host.includes('nativeSetTransfersAllowed(true, REASON_STARTUP)'));
 check('Rust holds every transfer with "startup" from engine creation until Kotlin releases it',
   /pub const STARTUP_HOLD: &str = "startup"/.test(engine) && /blocked\.push\(STARTUP_HOLD\.to_string\(\)\)/.test(engine) && /REASON_STARTUP = "startup"/.test(host));
 
 console.log('VPN rule');
 const vpn = body(host, /private fun vpnBlockedNow\(\)/);
+const networkRules = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/network/NetworkRules.kt');
 check('unknown network blocks the VPN rule (no watcher, no callback, no network)',
-  /!governance\.vpnOnly\) return false/.test(vpn) && /!\(n != null && n\.monitoring && n\.connected && n\.vpn\)/.test(vpn));
+  vpn.includes('return networkRules().vpnBlocked') && host.includes('net?.snapshot ?: NetworkLink()') &&
+  networkRules.includes('val known = n.monitoring && n.connected') &&
+  networkRules.includes('val vpnBlocked = vpnOnly && !(known && n.vpn)'));
 const gov = body(host, /private fun evaluateGovernance\(force: Boolean\)/);
-check('evaluateGovernance uses vpnBlockedNow, not the "link known" shortcut', /val vpnBlocked = vpnBlockedNow\(\)/.test(gov) && !/linkKnown && n\?\.vpn == false/.test(gov));
-check('Wi-Fi only and the other rules still treat an unknown network as not blocked', /val unvalidatedBlocked = linkKnown && n\?\.captivePortal == true/.test(gov));
+check('startup and evaluateGovernance share the VPN verdict',
+  gov.includes('val rules = networkRules(g, n)') && gov.includes('setBlock("vpn_required", rules.vpnBlocked, null)') &&
+  host.includes('NetworkRules(n, g.wifiOnly, g.vpnOnly, g.seedOnMobileData)'));
+check('Wi-Fi only and portal holds require a monitored network',
+  networkRules.includes('val portal = known && n.captivePortal') &&
+  networkRules.includes('val wifiHeld = wifiOnly && (metered || offline)') &&
+  networkRules.includes('val metered = known && !n.unmeteredLink') &&
+  networkRules.includes('val offline = n.monitoring && !n.connected'));
 check('the VPN verdict drives the network-off session', /reconcileNetworkOff\(networkOffWanted\(\)\)/.test(gov));
 const wanted = body(host, /private fun networkOffWanted\(\)/);
 check('no network at all keeps the current session (a Wi-Fi handoff does not cycle it)', /!n\.connected\) return networkOffApplied/.test(wanted));

@@ -322,7 +322,7 @@ impl Downloads {
         let mut clock = StallClock::new(Instant::now());
         // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
         let mut skip_recheck = false;
-        loop {
+        'request: loop {
             if self.state_of(&id) != Some(State::Downloading) {
                 return;
             }
@@ -367,7 +367,7 @@ impl Downloads {
             let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, held) else {
                 return;
             };
-            let resp = match send_following(&client, builder, &picker).await {
+            let mut resp = match send_following(&client, builder, &picker).await {
                 Ok(r) => r,
                 Err(e) => {
                     if let Some(r) = refusal(&e, &typed_host) {
@@ -451,11 +451,72 @@ impl Downloads {
             } else {
                 judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
             };
+            // A portal can repeat the file's size and ETag while ignoring Range. Check before
+            // Got200OnResume can truncate the part, or a bounded request can overwrite byte zero.
+            let mut prefix = self.update(&id, |r, _| BodyPrefix::file(r, held, &resp)).unwrap_or_default();
+            if held > 0 && status == 200 && matches!(reply, Reply::Event(Event::Got200OnResume) | Reply::Body { offset: 0, .. }) {
+                // Inspection may span several speed samples. Keep the same response and prefix.
+                // Only carry the sample forward if we consume this response instead of issuing a fresh GET.
+                let mut inspecting = clock;
+                loop {
+                    let mut credit = |n| inspecting.on_bytes(Instant::now(), n);
+                    let result = tokio::time::timeout(SPEED_QUIET, prefix.inspect(&mut resp, &mut credit)).await;
+                    if self.state_of(&id) != Some(State::Downloading) {
+                        return;
+                    }
+                    match result {
+                        Ok(Err(BodyFailure::Page)) => {
+                            self.wait_after_page(&id, false);
+                            return;
+                        }
+                        Ok(Ok(())) if !prefix.held.is_empty() || prefix.rest.is_some() => {
+                            if matches!(reply, Reply::Body { .. }) {
+                                clock = inspecting;
+                            }
+                            break;
+                        }
+                        Ok(_) => {
+                            // Empty or broken responses cannot justify discarding the old bytes.
+                            if !self.after_break(&id, &mut clock).await {
+                                return;
+                            }
+                            continue 'request;
+                        }
+                        Err(_) => {
+                            let limit = self.update(&id, |r, _| r.down_limit_bps).unwrap_or(0);
+                            if self.stall_step(&id, limit, &mut inspecting) {
+                                if !self.stall_retry(&id, Some(&mut clock)).await {
+                                    return;
+                                }
+                                continue 'request;
+                            }
+                        }
+                    }
+                }
+                match tokio::task::block_in_place(|| prefix.matches_part(&file, held)) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.wait_after_page(&id, false);
+                        return;
+                    }
+                    Err(e) => {
+                        let ev = io_event(&e, 0);
+                        if matches!(ev, Event::Transient { .. }) {
+                            if self.transient(&id, None).await {
+                                continue 'request;
+                            }
+                        } else {
+                            self.dispatch(&id, ev);
+                        }
+                        return;
+                    }
+                }
+                if self.state_of(&id) != Some(State::Downloading) {
+                    return;
+                }
+            }
             match reply {
                 Reply::Body { offset, total: learned } => {
-                    if offset == 0 {
-                        held = 0;
-                    }
                     self.update(&id, |rec, _| {
                         if learned.is_some() && rec.size != learned {
                             rec.size = learned;
@@ -485,7 +546,7 @@ impl Downloads {
                             }
                         }
                     }
-                    let streamed = self.stream_body(&id, resp, &file, offset, size, &mut clock).await;
+                    let streamed = self.stream_body_with_base(&id, resp, &file, offset, size, &mut clock, 0, prefix).await;
                     if let Streamed::Done(pos) | Streamed::Broken(pos) | Streamed::Stalled(pos) = &streamed {
                         if *pos > offset {
                             // Bytes moved on this address: a later refusal is it running out again, worth a read.
@@ -493,6 +554,20 @@ impl Downloads {
                         }
                     }
                     match streamed {
+                        Streamed::Page => {
+                            if offset > 0 {
+                                self.wait_after_page(&id, false);
+                            } else {
+                                self.dispatch_if(&id, None, None, |rec, _| {
+                                    if rec.state != State::Downloading {
+                                        return None;
+                                    }
+                                    delete_partial(rec);
+                                    Some(Event::NotAFile)
+                                });
+                            }
+                            return;
+                        }
                         Streamed::Stopped => return,
                         Streamed::Done(pos) => {
                             let complete = size.map(|s| pos >= s).unwrap_or(true);
@@ -795,18 +870,6 @@ impl Downloads {
 
     /// Writes the body at `offset`. Reports progress every 250 ms, flushes the sidecar every 2 s, honours the
     /// global and per-download limits. Errors are fed to the machine here.
-    async fn stream_body(
-        self: &Arc<Self>,
-        id: &str,
-        resp: reqwest::Response,
-        file: &File,
-        offset: u64,
-        total: Option<u64>,
-        clock: &mut StallClock,
-    ) -> Streamed {
-        self.stream_body_with_base(id, resp, file, offset, total, clock, 0).await
-    }
-
     pub(super) async fn stream_body_with_base(
         self: &Arc<Self>,
         id: &str,
@@ -816,6 +879,7 @@ impl Downloads {
         total: Option<u64>,
         clock: &mut StallClock,
         base_held: u64,
+        mut prefix: BodyPrefix,
     ) -> Streamed {
         // `wb.received()` is what came off the wire (speed, limits, overrun). `wb.written()` is what is on disk, and
         // it is the only position that is ever persisted or returned: the sidecar, `rec.held` and every `Streamed`
@@ -842,11 +906,9 @@ impl Downloads {
         // every 40 s hold a slot forever, so the clock is read here too. `clock` lives across reconnects.
         loop {
             // SPEED_QUIET, not STALL_TICK: a body that goes quiet must stop showing its last speed.
-            let chunk = match tokio::time::timeout(SPEED_QUIET, resp.chunk()).await {
-                Ok(Ok(Some(c))) => {
-                    clock.on_bytes(Instant::now(), c.len() as u64);
-                    c
-                }
+            let read = prefix.chunk(&mut resp, |n| clock.on_bytes(Instant::now(), n));
+            let chunk = match tokio::time::timeout(SPEED_QUIET, read).await {
+                Ok(Ok(Some(c))) => c,
                 Ok(Ok(None)) => {
                     // The end of the body: everything held is written before the caller verifies or renames.
                     return match wb.flush(&mut write) {
@@ -854,7 +916,8 @@ impl Downloads {
                         Err(e) => self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable),
                     };
                 }
-                Ok(Err(_)) => {
+                Ok(Err(BodyFailure::Page)) => return Streamed::Page,
+                Ok(Err(BodyFailure::Broken)) => {
                     // Broken: keep what already arrived if the disk takes it; a failure here only costs a re-download.
                     let _ = wb.flush(&mut write);
                     let pos = wb.written();
