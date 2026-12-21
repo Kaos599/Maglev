@@ -233,15 +233,15 @@ function balanced(src) {
     /accessibilityLabel="Charging only"/.test(rnScreen) && /accessibilityLabel = PowerCopy\.chargingOnly/.test(ktScreen),
   );
   check(
-    'the slider is adjustable: label, spoken value, range and step actions',
+    'the slider is adjustable: label, spoken value, range and one step per swipe',
     /accessibilityRole="adjustable"/.test(rnStep) &&
       /accessibilityValue=\{\{ min: 0, max: last, now: nearest, text: valueText\(nearest\) \}\}/.test(rnStep) &&
       /accessibilityActions=\{\[\{ name: 'increment' \}, \{ name: 'decrement' \}\]\}/.test(rnStep) &&
       /contentDescription = label/.test(ktSlider) &&
       /stateDescription = valueText\(nearest\)/.test(ktSlider) &&
-      /progressBarRangeInfo = ProgressBarRangeInfo\(nearest\.toFloat\(\), 0f\.\.last\.toFloat\(\)\)/.test(ktSlider) &&
-      /CustomAccessibilityAction\("Increment"\)/.test(ktSlider) &&
-      /CustomAccessibilityAction\("Decrement"\)/.test(ktSlider),
+      /progressBarRangeInfo = ProgressBarRangeInfo\(nearest\.toFloat\(\), 0f\.\.last\.toFloat\(\), last - 1\)/.test(ktSlider) &&
+      /setProgress \{ target ->/.test(ktSlider) &&
+      /if \(target >= nearest\) floor\(index\)\.toInt\(\) \+ 1 else ceil\(index\)\.toInt\(\) - 1/.test(ktSlider),
   );
   check(
     'the value is the button that opens the field, with its hint',
@@ -312,8 +312,7 @@ function balanced(src) {
   check(
     'StepSlider: a fractional index keeps the thumb between stops, a screen reader step may snap it',
     /if \(!stepping && index != Math\.rint\(index\) && clamped == nearest\) return/.test(ktSlider) &&
-      /moveNow\.value\(floor\(index\)\.toInt\(\) \+ 1, true\)/.test(ktSlider) &&
-      /moveNow\.value\(ceil\(index\)\.toInt\(\) - 1, true\)/.test(ktSlider),
+      /floor\(index\)\.toInt\(\) \+ 1 else ceil\(index\)\.toInt\(\) - 1/.test(ktSlider),
   );
 
   // --- files and wiring ---------------------------------------------------------------------

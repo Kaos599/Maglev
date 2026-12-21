@@ -25,12 +25,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -114,18 +113,16 @@ internal fun StepSlider(
                 .semantics {
                     contentDescription = label
                     stateDescription = valueText(nearest)
-                    progressBarRangeInfo = ProgressBarRangeInfo(nearest.toFloat(), 0f..last.toFloat())
-                    customActions =
-                        listOf(
-                            CustomAccessibilityAction("Increment") {
-                                moveNow.value(floor(index).toInt() + 1, true)
-                                true
-                            },
-                            CustomAccessibilityAction("Decrement") {
-                                moveNow.value(ceil(index).toInt() - 1, true)
-                                true
-                            },
-                        )
+                    // One step per swipe: 21 stops is 19 steps between the ends.
+                    progressBarRangeInfo = ProgressBarRangeInfo(nearest.toFloat(), 0f..last.toFloat(), last - 1)
+                    // TalkBack's increment and decrement, the RN accessibility actions: from a
+                    // fractional index, increment floors and decrement ceils, so both land on a
+                    // stop instead of snapping the saved value onto its nearest one.
+                    setProgress { target ->
+                        val next = if (target >= nearest) floor(index).toInt() + 1 else ceil(index).toInt() - 1
+                        moveNow.value(next, true)
+                        true
+                    }
                 }
                 .pointerInput(last, widthPx) {
                     detectTapGestures { offset -> moveNow.value(indexAtNow.value(offset.x), false) }

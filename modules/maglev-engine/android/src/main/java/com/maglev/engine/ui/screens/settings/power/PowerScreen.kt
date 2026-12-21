@@ -160,7 +160,8 @@ private fun CutoffTypingSheet(visible: Boolean, value: Int, onClose: () -> Unit,
 
     fun submit() {
         touched = true
-        val next = parsed ?: return
+        // Parsed here, not from the last composition: Done can arrive before a recomposition.
+        val next = parsePercent(text.trim()) ?: return
         onSubmit(next)
     }
 
@@ -177,7 +178,7 @@ private fun CutoffTypingSheet(visible: Boolean, value: Int, onClose: () -> Unit,
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
                 Button(
                     label = PowerCopy.save,
-                    onPress = ::submit,
+                    onPress = { submit() },
                     disabled = parsed == null,
                     fullWidth = true,
                     modifier = Modifier.weight(1f),
