@@ -1,11 +1,18 @@
 package com.maglev.engine.ui.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * The host-owned data a Compose screen collects: the transfers list, the engine status and the
  * saved settings. One instance per process; the Kotlin host (MaglevEngineModule) feeds it and the
  * Compose layer only reads the flows.
+ *
+ * The settings-adjacent stores live here once, not on each screen: the settings payload, the tab
+ * prefs (the tab bar and Settings › Appearance read the same one), the Assistant gate and the
+ * Settings hub's prefs. A screen that opened its own copy would be a second source of truth.
  *
  * The engine events arrive here from the same emitter that sends them to JavaScript, so the two
  * UIs see one answer, not two reads. The settings come from the one payload both stores share.
@@ -14,31 +21,61 @@ internal object ComposeData {
     val transfers: TransfersStore = TransfersStore()
     val engineStatus: EngineStatusStore = EngineStatusStore()
 
-    @Volatile
-    private var settingsHolder: SettingsStore? = null
+    private val assistant = MutableStateFlow(false)
 
-    /** The app context [attach] saw, for the phone's light/dark scheme on every reload. */
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    private var attached: Attached? = null
+
+    /** Everything that needs the app context, created once by [attach]. */
+    private class Attached(context: Context) {
+        val settings: SettingsStore = SettingsStore.open(context)
+        val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
+        val nameLines: NameLinesStore = NameLinesStore.open(context)
+        val hub: SettingsHubStore = SettingsHubStore.open(context)
+    }
+
     /** The settings holder, or null before [attach] ran (no host, no settings). */
     val settings: SettingsStore?
-        get() = settingsHolder
+        get() = attached?.settings
 
-    /** Opens the settings holder on the app context and reads the saved payload. Safe to call twice. */
+    /** The one tab-prefs store: the tab bar and every settings screen read it. */
+    val tabPrefs: TabPrefsStore?
+        get() = attached?.tabPrefs
+
+    /** The name-line prefs (Transfers and file lists). */
+    val nameLines: NameLinesStore?
+        get() = attached?.nameLines
+
+    /** The Settings hub's payload reads. */
+    val hub: SettingsHubStore?
+        get() = attached?.hub
+
+    /** Whether the Assistant exists, the gate on its tab and its settings row. */
+    val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
+
+    /** Opens the holders on the app context and reads the saved payload. Safe to call twice. */
     fun attach(context: Context) {
-        appContext = context.applicationContext
-        if (settingsHolder == null) {
+        val app = context.applicationContext
+        appContext = app
+        if (attached == null) {
             synchronized(this) {
-                if (settingsHolder == null) settingsHolder = SettingsStore.open(context)
+                if (attached == null) attached = Attached(app)
             }
         }
-        settingsHolder?.reload(systemLight())
+        // The Assistant gate can change while the app runs (its own screen writes the key).
+        assistant.value = assistantEnabled(app)
+        onForeground()
     }
 
     /** Back in the foreground: the React Native screens may have changed a setting meanwhile. */
     fun onForeground() {
-        settingsHolder?.reload(systemLight())
+        val now = attached ?: return
+        now.settings.reload(systemLight())
+        now.hub.reload()
+        appContext?.let { assistant.value = assistantEnabled(it) }
     }
 
     /** The phone's scheme now, or dark before [attach] (no context). */
@@ -48,11 +85,17 @@ internal object ComposeData {
     fun onEngineEvent(name: String, body: Map<String, Any?>) {
         when (name) {
             "onTelemetry" -> transfers.onTelemetry(body)
+            "onStorageStatus" -> engineStatus.onStorageStatus(body)
         }
     }
 
-    /** The answer of an engine start or restart, for the status a screen shows. */
+    /** The answer of an engine start or restart, for the status and the Settings facts a screen shows. */
     fun onInitResult(result: Map<String, Any?>?) {
         engineStatus.onInitResult(result)
+    }
+
+    /** The getPermissionStatus answer, the same one JavaScript gets. */
+    fun onPermissionStatus(result: Map<String, Any?>?) {
+        engineStatus.onPermissionStatus(result)
     }
 }

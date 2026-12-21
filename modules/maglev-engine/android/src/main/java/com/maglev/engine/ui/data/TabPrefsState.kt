@@ -144,6 +144,16 @@ internal fun visibleTabs(prefs: TabPrefs, assistantEnabled: Boolean): List<TabId
 }
 
 /**
+ * [all] in the saved tab order: the same list the tab bar draws. [tabOf] names the tab an item
+ * belongs to (null for something that is not a tab). Items whose tab is hidden, or the
+ * Assistant's while it is off, are left out; nothing else is added.
+ */
+internal fun <T> orderedTabs(all: List<T>, tabOf: (T) -> TabId?, prefs: TabPrefs, assistantEnabled: Boolean): List<T> {
+    val byId = all.mapNotNull { item -> tabOf(item)?.let { it to item } }.toMap()
+    return visibleTabs(prefs, assistantEnabled).mapNotNull { byId[it] }
+}
+
+/**
  * The saved tab prefs, through the same kv keys the React Native store writes. A read that
  * fails gives the defaults for this session; a write that fails keeps the new value in memory.
  */

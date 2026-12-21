@@ -38,6 +38,16 @@ object Json {
         }
     }
 
+    /** Parses a JSON array into Lists/Maps. An unreadable value is an empty list, never a throw. */
+    fun parseArray(text: String?): List<Any?> {
+        if (text.isNullOrBlank()) return emptyList()
+        return try {
+            fromJson(JSONArray(text)) as? List<Any?> ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     /** Keys repeat every poll, so each distinct key goes through the regex once. Guarded because several threads camelize. */
     private val camelCache = HashMap<String, String>()
 
