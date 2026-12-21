@@ -87,9 +87,9 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
 // --- release signing (env-driven, debug fallback) ---
 {
   const { applyReleaseSigning, MARKER } = require('../plugins/withReleaseSigning');
-  const fixture = 'apply plugin: "com.android.application"\n\nandroid {\n    signingConfigs {\n        debug {\n            storeFile file(\'debug.keystore\')\n        }\n    }\n    buildTypes {\n        release {\n            signingConfig signingConfigs.debug\n        }\n    }\n}\n';
+  const fixture = 'apply plugin: "com.android.application"\n\nandroid {\n    buildTypes {\n        release {\n            signingConfig signingConfigs.debug\n        }\n    }\n}\n';
   const out = applyReleaseSigning(fixture);
-  assert(out.startsWith(fixture), 'template kept untouched (debug signing stays the fallback)');
+  assert(out.startsWith(fixture), 'template kept untouched (the debug fallback stays)');
   for (const v of ['MAGLEV_KEYSTORE_PATH', 'MAGLEV_KEYSTORE_PASSWORD', 'MAGLEV_KEY_ALIAS', 'MAGLEV_KEY_PASSWORD']) {
     assert(out.includes(`System.getenv("${v}")`), `reads ${v}`);
   }
