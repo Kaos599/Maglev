@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +75,8 @@ internal fun TextField(
     onSurface: Boolean = false,
     multiline: Boolean = false,
     enabled: Boolean = true,
+    /** Takes focus on the first composition (RN's autoFocus). The address bar opens already editing. */
+    autoFocus: Boolean = false,
     placeholder: String? = null,
     accessibilityLabel: String? = null,
     accessibilityHint: String? = null,
@@ -86,6 +89,7 @@ internal fun TextField(
     val type = MaglevTheme.type
     var focused by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(autoFocus) { if (autoFocus) focusRequester.requestFocus() }
     val invalid = error != null
     val showClear = clearable && enabled && value.isNotEmpty()
     val fontSize = if (size == FieldSize.Lg) MaglevTypeSize.lg else MaglevTypeSize.base
@@ -165,7 +169,7 @@ internal fun TextField(
                 focused && enabled -> colors.accent
                 else -> colors.borderStrong
             }
-        val minHeight = if (size == FieldSize.Lg) MaglevTouch.min.dp + MaglevSpacing.xs else MaglevTouch.min.dp
+        val minHeight = if (size == FieldSize.Lg) MaglevTouch.min + MaglevSpacing.xs else MaglevTouch.min
         val boxHeight =
             if (multiline) {
                 Modifier.heightIn(
