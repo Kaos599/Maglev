@@ -1,0 +1,339 @@
+package com.maglev.engine.ui.data
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * The transfers list as a Compose screen collects it.
+ *
+ * The `onTelemetry` event already arrives camelCased (EngineHost camelizes the poll body), so this
+ * is a direct port of `snapshotToTelemetry` and `aggregateSnapshots` in
+ * modules/maglev-engine/src/snapshotMapping.ts, plus the download and debrid rows the same event
+ * carries. scripts/test-compose-data.js checks every field here against those TypeScript sources;
+ * when the two disagree, the TypeScript is the source and this is a bug.
+ *
+ * Nothing here is smoothed or optimistic: the React Native EngineContext layers smoothing
+ * (utils/rates.ts), pending taps (utils/optimistic.ts) and the saved-list cache on top. A ported
+ * screen adds those as its own state, so this stays the engine's answer, unchanged.
+ */
+
+/** One torrent's list row, the fields of `TorrentTelemetry` (MaglevEngine.types.ts). */
+internal data class TorrentRow(
+    val id: String,
+    val name: String,
+    val state: String,
+    val pausedBy: String?,
+    val finished: Boolean,
+    val downloadSpeedBytes: Long,
+    val uploadSpeedBytes: Long,
+    val progressPercent: Double,
+    val downloadedBytes: Long,
+    val uploadedBytes: Long,
+    val totalSizeBytes: Long,
+    val etaSeconds: Long,
+    val peersConnected: Int,
+    val peersMobile: Int,
+    val peersTotal: Int?,
+    val seedsConnected: Int?,
+    val ratio: Double,
+    val seedDurationSeconds: Long,
+    val notStarted: Boolean,
+    val allowedAnyway: Boolean,
+    val error: TransferError?,
+    val outputFolder: String,
+    val addedAt: Long,
+    val downLimitBps: Long,
+    val upLimitBps: Long,
+    val stopWhenDone: Boolean?,
+    val moveProgress: Double?,
+    val health: String?,
+    val includedBytes: Long,
+    val allSkipped: Boolean,
+    val mainFile: String?,
+    val readyFiles: ReadyFiles?,
+    val missingFiles: Int,
+    val takingOver: Boolean,
+    val heldBytes: Long,
+    val webSeeds: Int,
+    val resolvingSecs: Long?,
+    val activeSecs: Long,
+    val finishedAt: Long,
+    val sessionBytes: Long,
+    val bytesWifi: Long,
+    val bytesMobile: Long,
+    val boostMobileBytes: Long,
+    val stalledSecs: Long?,
+    val sortedInto: String?,
+    val sortFallback: Boolean,
+    val copyFailed: Boolean,
+    val stats: StatsTag?,
+)
+
+/** `SnapshotError`: the engine's own reason a row failed. */
+internal data class TransferError(val code: String, val message: String)
+
+/** `readyFiles`: files that were already there and read as right, out of the files the torrent downloads. */
+internal data class ReadyFiles(val ready: Int, val of: Int)
+
+/** `StatsTag`: where an add came from. */
+internal data class StatsTag(
+    val via: String?,
+    val format: String?,
+    val durationSec: Long?,
+    val batch: String?,
+    val site: String?,
+    val noSite: Boolean,
+)
+
+/** One link download's list row, the fields of `DownloadSnapshot` the transfers list reads. */
+internal data class DownloadRow(
+    val id: String,
+    val name: String,
+    val state: String,
+    val pausedBy: String?,
+    val urlDisplay: String,
+    val size: Long?,
+    val downloaded: Long,
+    val downBps: Long,
+    val etaSeconds: Long,
+    val resumable: Boolean,
+    val folder: String,
+    val addedAt: Long,
+    val errorCode: String?,
+    val errorMessage: String?,
+    val copyPending: Boolean,
+    val copyFailed: Boolean,
+    val fileMissing: Boolean,
+    val muxNeeded: Boolean,
+    val muxProgress: Int?,
+    val notStarted: Boolean,
+    val allowedAnyway: Boolean,
+    val debridJobId: String?,
+    val stalled: Boolean,
+    val notice: String?,
+)
+
+/** One debrid job's list row, the scalar fields of `DebridJob`. Its files belong to the detail screen. */
+internal data class DebridRow(
+    val id: String,
+    val service: String,
+    val name: String,
+    val phase: String,
+    val cloudProgress: Double?,
+    val noPeers: Boolean,
+    val totalSize: Long?,
+    val errorCode: String?,
+    val errorMessage: String?,
+    val retryAtMs: Long?,
+    val stillOnService: Boolean,
+    val addedByMaglev: Boolean?,
+    val addedAt: Long,
+)
+
+/** What one `onTelemetry` event says: the rows and the totals `aggregateSnapshots` computes. */
+internal data class TransfersState(
+    val torrents: List<TorrentRow> = emptyList(),
+    val downloads: List<DownloadRow> = emptyList(),
+    val debridJobs: List<DebridRow> = emptyList(),
+    val totalDownloadSpeedBytes: Long = 0,
+    val totalUploadSpeedBytes: Long = 0,
+    val activeDownloads: Int = 0,
+    val activeUploads: Int = 0,
+    val serviceBlocked: Boolean = false,
+)
+
+/**
+ * Maps one `onTelemetry` payload to the list state. The totals count torrents exactly as
+ * `aggregateSnapshots` does; the React Native header adds smoothed link-download speed on top,
+ * which is a screen concern (utils/downloadCopy.ts), not the engine's answer.
+ */
+internal fun transfersState(payload: Map<String, Any?>): TransfersState {
+    val torrents = rows(payload["torrents"]).map(::torrentRow)
+    return TransfersState(
+        torrents = torrents,
+        downloads = rows(payload["downloads"]).map(::downloadRow),
+        debridJobs = rows(payload["debridJobs"]).map(::debridRow),
+        totalDownloadSpeedBytes = torrents.sumOf { it.downloadSpeedBytes },
+        totalUploadSpeedBytes = torrents.sumOf { it.uploadSpeedBytes },
+        activeDownloads = torrents.count { it.state == "DOWNLOADING" },
+        activeUploads = torrents.count { it.state == "SEEDING" },
+        serviceBlocked = payload["serviceBlocked"] == true,
+    )
+}
+
+/** A `Snapshot` as a row, with the same fallbacks `snapshotToTelemetry` makes. */
+internal fun torrentRow(raw: Map<String, Any?>): TorrentRow {
+    val state = raw.text("state")
+    val downloaded = raw.long("progressBytes")
+    val total = raw.long("totalBytes")
+    val eta = raw.long("etaSecs")
+    return TorrentRow(
+        id = raw.text("id"),
+        name = raw.text("name"),
+        state = state,
+        pausedBy = raw.textOrNull("pausedBy"),
+        finished = raw.flag("finished"),
+        downloadSpeedBytes = raw.long("downBps"),
+        uploadSpeedBytes = raw.long("upBps"),
+        progressPercent = if (total > 0) minOf(100.0, downloaded.toDouble() / total * 100.0) else 0.0,
+        downloadedBytes = downloaded,
+        uploadedBytes = raw.long("uploadedBytes"),
+        totalSizeBytes = total,
+        etaSeconds = if (eta < 0) 0 else eta,
+        peersConnected = raw.int("peersLive"),
+        peersMobile = raw.int("peersMobile"),
+        peersTotal = raw.intOrNull("peersSeen"),
+        seedsConnected = raw.intOrNull("seedsLive"),
+        ratio = raw.double("ratio"),
+        seedDurationSeconds = raw.long("seedingSecs"),
+        notStarted = raw.flag("notStarted"),
+        allowedAnyway = raw.flag("allowedAnyway"),
+        error = errorOf(raw["error"]),
+        outputFolder = raw.text("outputFolder"),
+        addedAt = raw.long("addedAt"),
+        downLimitBps = raw.long("downLimitBps"),
+        upLimitBps = raw.long("upLimitBps"),
+        stopWhenDone = raw.booleanOrNull("stopWhenDone"),
+        moveProgress = if (state == "MOVING") raw.doubleOrNull("moveProgress") ?: 0.0 else null,
+        health = raw.textOrNull("health"),
+        includedBytes = raw.long("includedBytes"),
+        allSkipped = raw.flag("allSkipped"),
+        mainFile = raw.textOrNull("mainFile"),
+        readyFiles = readyFilesOf(raw["readyFiles"]),
+        missingFiles = raw.int("missingFiles"),
+        takingOver = raw.flag("takingOver"),
+        heldBytes = raw.longOrNull("heldBytes") ?: downloaded,
+        webSeeds = raw.int("webSeeds"),
+        resolvingSecs = raw.longOrNull("resolvingSecs"),
+        activeSecs = raw.long("activeSecs"),
+        finishedAt = raw.long("finishedAt"),
+        sessionBytes = raw.long("sessionBytes"),
+        bytesWifi = raw.long("bytesWifi"),
+        bytesMobile = raw.long("bytesMobile"),
+        boostMobileBytes = raw.long("boostMobileBytes"),
+        stalledSecs = raw.longOrNull("stalledSecs"),
+        sortedInto = raw.textOrNull("sortedInto"),
+        sortFallback = raw.flag("sortFallback"),
+        copyFailed = raw.flag("copyFailed"),
+        stats = statsOf(raw["stats"]),
+    )
+}
+
+/** A `DownloadSnapshot` as a row. Unknown numbers stay 0, an unknown size stays null. */
+internal fun downloadRow(raw: Map<String, Any?>): DownloadRow = DownloadRow(
+    id = raw.text("id"),
+    name = raw.text("name"),
+    state = raw.text("state"),
+    pausedBy = raw.textOrNull("pausedBy"),
+    urlDisplay = raw.text("urlDisplay"),
+    size = raw.longOrNull("size"),
+    downloaded = raw.long("downloaded"),
+    downBps = raw.long("downBps"),
+    etaSeconds = raw.long("eta"),
+    resumable = raw.flag("resumable"),
+    folder = raw.text("folder"),
+    addedAt = raw.long("addedAt"),
+    errorCode = (raw["error"] as? Map<*, *>)?.get("code") as? String,
+    errorMessage = (raw["error"] as? Map<*, *>)?.get("message") as? String,
+    copyPending = raw.flag("copyPending"),
+    copyFailed = raw.flag("copyFailed"),
+    fileMissing = raw.flag("fileMissing"),
+    muxNeeded = raw.flag("muxNeeded"),
+    muxProgress = raw.intOrNull("muxProgress"),
+    notStarted = raw.flag("notStarted"),
+    allowedAnyway = raw.flag("allowedAnyway"),
+    debridJobId = raw.textOrNull("debridJobId"),
+    stalled = raw.flag("stalled"),
+    notice = raw.textOrNull("notice"),
+)
+
+/** A `DebridJob` as a row. `addedByMaglev` stays null for an older engine that did not say. */
+internal fun debridRow(raw: Map<String, Any?>): DebridRow = DebridRow(
+    id = raw.text("id"),
+    service = raw.text("service"),
+    name = raw.text("name"),
+    phase = raw.text("phase"),
+    cloudProgress = raw.doubleOrNull("cloudProgress"),
+    noPeers = raw.flag("noPeers"),
+    totalSize = raw.longOrNull("totalSize"),
+    errorCode = (raw["error"] as? Map<*, *>)?.get("code") as? String,
+    errorMessage = (raw["error"] as? Map<*, *>)?.get("message") as? String,
+    retryAtMs = raw.longOrNull("retryAtMs"),
+    stillOnService = raw.flag("stillOnService"),
+    addedByMaglev = raw.booleanOrNull("addedByMaglev"),
+    addedAt = raw.long("addedAt"),
+)
+
+// ---------------------------------------------------------------------------
+// Tolerant reads: a payload from an older engine misses fields, and a missing
+// number is 0, a missing text is "", a missing list is empty. Never a guess.
+// ---------------------------------------------------------------------------
+
+@Suppress("UNCHECKED_CAST")
+private fun rows(raw: Any?): List<Map<String, Any?>> =
+    (raw as? List<*>)?.filterIsInstance<Map<String, Any?>>() ?: emptyList()
+
+private fun Map<String, Any?>.text(key: String): String = this[key] as? String ?: ""
+
+private fun Map<String, Any?>.textOrNull(key: String): String? = this[key] as? String
+
+private fun Map<String, Any?>.long(key: String): Long = (this[key] as? Number)?.toLong() ?: 0L
+
+private fun Map<String, Any?>.longOrNull(key: String): Long? = (this[key] as? Number)?.toLong()
+
+private fun Map<String, Any?>.int(key: String): Int = (this[key] as? Number)?.toInt() ?: 0
+
+private fun Map<String, Any?>.intOrNull(key: String): Int? = (this[key] as? Number)?.toInt()
+
+private fun Map<String, Any?>.double(key: String): Double = (this[key] as? Number)?.toDouble() ?: 0.0
+
+private fun Map<String, Any?>.doubleOrNull(key: String): Double? = (this[key] as? Number)?.toDouble()
+
+private fun Map<String, Any?>.booleanOrNull(key: String): Boolean? = this[key] as? Boolean
+
+private fun Map<String, Any?>.flag(key: String): Boolean = this[key] == true
+
+private fun errorOf(raw: Any?): TransferError? {
+    val map = raw as? Map<*, *> ?: return null
+    return TransferError(code = map["code"] as? String ?: "", message = map["message"] as? String ?: "")
+}
+
+private fun readyFilesOf(raw: Any?): ReadyFiles? {
+    val map = raw as? Map<*, *> ?: return null
+    return ReadyFiles(
+        ready = (map["ready"] as? Number)?.toInt() ?: 0,
+        of = (map["of"] as? Number)?.toInt() ?: 0,
+    )
+}
+
+private fun statsOf(raw: Any?): StatsTag? {
+    val map = raw as? Map<*, *> ?: return null
+    return StatsTag(
+        via = map["via"] as? String,
+        format = map["format"] as? String,
+        durationSec = (map["durationSec"] as? Number)?.toLong(),
+        batch = map["batch"] as? String,
+        site = map["site"] as? String,
+        noSite = map["noSite"] == true,
+    )
+}
+
+/**
+ * Holds the transfers list for the Compose layer: the host feeds it every `onTelemetry` event,
+ * a screen only collects [state]. It never invents a row; before the first event the list is
+ * empty, and a failed poll simply leaves the last answer in place.
+ */
+internal class TransfersStore {
+    private val _state = MutableStateFlow(TransfersState())
+    val state: StateFlow<TransfersState> = _state.asStateFlow()
+
+    fun onTelemetry(payload: Map<String, Any?>) {
+        _state.value = transfersState(payload)
+    }
+
+    /** Drops the list, for a shutdown or a test. */
+    fun clear() {
+        _state.value = TransfersState()
+    }
+}
