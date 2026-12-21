@@ -286,6 +286,8 @@ console.log('Accessibility contract');
   // RN dims the inner view, not the focus ring, so the alpha must sit in the content lambda.
   const listContent = list.slice(list.lastIndexOf(') { pressed ->'));
   check('ListRow: disabled dims the content to 0.4', /alpha\(if \(disabled\) 0\.4f else 1f\)/.test(listContent));
+  // The row sets the label itself; a visible value left in the tree would be read after it.
+  check('ListRow: the trailing value is hidden from the merged label', /weight\(0\.82f, fill = false\)\.a11yHidden\(\)/.test(list));
   const chip = read(path.join(KIT, 'Chip.kt'));
   check('Chip: radio, tab and button roles', /Role\.RadioButton/.test(chip) && /Role\.Tab/.test(chip) && /Role\.Button/.test(chip));
   const chipContent = chip.slice(chip.lastIndexOf(') { pressed ->'));

@@ -135,11 +135,13 @@ internal fun ListRow(
             else -> {
                 if (hasValue && !valueBelow) {
                     // A share of the row with the title: 0.82 / 1.82 is about 45%, RN's maxWidth.
+                    // The row's label already carries the value, so the text itself stays out of the
+                    // merged node: otherwise TalkBack reads it twice.
                     KitText(
                         value.orEmpty(),
                         type.body,
                         colors.textMuted,
-                        Modifier.weight(0.82f, fill = false),
+                        Modifier.weight(0.82f, fill = false).a11yHidden(),
                         MaglevTypeSize.md,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
