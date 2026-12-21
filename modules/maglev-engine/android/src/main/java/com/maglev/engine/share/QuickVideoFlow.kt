@@ -752,7 +752,12 @@ class QuickVideoFlow(
             )
             Phase.READING, Phase.SLOW -> {
                 val list = isPlaylistLink
-                val waiting = if (list) QuickShareText.READING_PLAYLIST else if (via == "page") QuickShareText.LOOKING_FOR_VIDEO else QuickShareText.READING_VIDEO
+                val waiting = when {
+                    list -> QuickShareText.READING_PLAYLIST
+                    VideoHosts.isMusic(app, url) -> QuickShareText.READING_SONG
+                    via == "page" -> QuickShareText.LOOKING_FOR_VIDEO
+                    else -> QuickShareText.READING_VIDEO
+                }
                 val known = if (list) sharedTitle else peeked?.title ?: sharedTitle
                 val title = known ?: waiting
                 val status = when {

@@ -691,7 +691,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     return (
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{raw ? C.readAgain : C.reading}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, !!raw)}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>

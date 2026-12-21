@@ -1,6 +1,6 @@
 import { sizeLabel } from '../constants/format.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
-import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites.ts';
+import { isMusicLink, languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites.ts';
 
 /**
  * What one download is: the picture and sound, the sound alone, a post's photos, or every item of a post with photos
@@ -163,8 +163,11 @@ export function splitSubtitles(all: readonly VideoSiteSubtitle[]): { own: VideoS
 /** `maglev://download-options?url=&holder=&since=` as the router path. The holder is the read the Quick card handed over, `since` when it began (epoch ms). */
 export const OPTIONS_COPY = {
   title: 'Download options',
-  reading: 'Reading the video…',
-  readAgain: 'Checking the video again…',
+  /** A video saved as audio is still a video. Only music links get song labels. */
+  readingFor(url: string, again: boolean): string {
+    if (isMusicLink(url)) return again ? 'Checking the song again…' : 'Reading the song…';
+    return again ? 'Checking the video again…' : 'Reading the video…';
+  },
   readThis: 'Read this video',
   readThisBody: 'Maglev reads the page to find the sizes you can pick.',
   /** The site's address is on the card, so the one tap reads a link you have seen. */

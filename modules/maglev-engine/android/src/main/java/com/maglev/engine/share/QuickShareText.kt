@@ -55,6 +55,7 @@ object QuickShareText {
 
     // The Quick card for a video link. Mirrors `quickShareCopy.video`.
     const val EXPERIMENTAL = "Experimental"
+    const val READING_SONG = "Reading the song…"
     const val READING_VIDEO = "Reading the video…"
     const val LOOKING_FOR_VIDEO = "Looking for a video on this page…"
     const val READING_PLAYLIST = "Reading the playlist…"
