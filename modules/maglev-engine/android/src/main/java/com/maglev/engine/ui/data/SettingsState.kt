@@ -28,6 +28,18 @@ internal data class UiAppearance(
     val vibration: Boolean = DEFAULT_VIBRATION,
 )
 
+/**
+ * Settings › Notifications: the Kotlin side of NotificationSettings in
+ * MaglevSettings.types.ts. Both fields ride in the one saved payload, exactly as on the
+ * React Native side.
+ */
+internal data class UiNotifications(
+    /** `summary`: one calm notification; `each`: one per download, up to 5. */
+    val downloads: String = DEFAULT_DOWNLOAD_NOTICES,
+    /** One summary only: downloads over 1 GB get their own notification. */
+    val bigOwn: Boolean = DEFAULT_BIG_OWN_NOTICE,
+)
+
 /** The kv key the React Native settings store writes (MaglevSettingsStore.ts `storageKey`). */
 internal const val SETTINGS_KEY = "maglev_settings"
 
@@ -43,6 +55,11 @@ internal const val DEFAULT_SHOW_SPEED_TOTALS = false
 internal const val DEFAULT_SWIPE_ACTIONS = true
 internal const val DEFAULT_SHOW_FILE_ICONS = true
 internal const val DEFAULT_VIBRATION = true
+internal const val DEFAULT_DOWNLOAD_NOTICES = "summary"
+internal const val DEFAULT_BIG_OWN_NOTICE = false
+
+/** Every value the downloads-in-notifications choice offers (NotificationSettings.downloads). */
+internal val DOWNLOAD_NOTICE_MODES: Set<String> = setOf("summary", "each")
 
 /** Every mode constants/theme.ts has a palette for. */
 internal val APPEARANCE_MODES: Set<String> = setOf("oled", "dim", "light")
@@ -99,6 +116,19 @@ internal fun appearanceOf(settings: Map<String, Any?>, systemLight: Boolean = fa
 }
 
 /**
+ * The notification settings a saved body asks for, with MaglevSettingsStore's normalization:
+ * only a saved `each` is one per download, anything else is the calm summary, and bigOwn is on
+ * only when it was saved as `true`.
+ */
+internal fun notificationsOf(settings: Map<String, Any?>): UiNotifications {
+    val notifications = settings["notifications"] as? Map<*, *> ?: emptyMap<Any, Any>()
+    return UiNotifications(
+        downloads = (notifications["downloads"] as? String)?.takeIf { it in DOWNLOAD_NOTICE_MODES } ?: DEFAULT_DOWNLOAD_NOTICES,
+        bigOwn = notifications["bigOwn"] as? Boolean ?: DEFAULT_BIG_OWN_NOTICE,
+    )
+}
+
+/**
  * The settings body of a stored payload. The store saves `{version, settings}`; an older payload
  * is the body itself. Unreadable or empty JSON is an empty body, which reads as every default.
  */
@@ -111,43 +141,56 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
 }
 
 /**
- * The stored payload with [appearance] written into it.
+ * The stored payload with the given section written into it: [appearance], [notifications], or
+ * both. A null section is left exactly as saved.
  *
  * It is a read-modify-write of the one payload the app already keeps: every other setting and
  * the schema version stay exactly as they were, so this host never drops a field it does not
- * know. A legacy body keeps its shape (no envelope, no version), and the React Native store
- * migrates it as it always did.
+ * know. Writing only the section that changed means a stale copy of the other one can never
+ * overwrite a newer saved value. A legacy body keeps its shape (no envelope, no version), and
+ * the React Native store migrates it as it always did.
  *
  * While the React Native settings screens still run, both stores cache the payload in memory;
  * a change here can be overwritten by the next change there. One writer per field is the rule
  * until the JavaScript store is retired.
  */
-internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
+internal fun settingsJson(raw: String?, appearance: UiAppearance? = null, notifications: UiNotifications? = null): String {
     val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
     val envelope = parsed["settings"] is Map<*, *>
     @Suppress("UNCHECKED_CAST")
     val body = LinkedHashMap(((if (envelope) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
 
-    val appearanceMap = LinkedHashMap<String, Any?>()
-    val saved = body["appearance"] as? Map<*, *>
-    if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
-    // The saved choice, not the resolved mode: picking an accent while on System must not turn it into OLED.
-    if (appearance.pureBlack && appearance.modeChoice == DEFAULT_MODE) {
-        // The legacy pair keeps its meaning: no mode, the true-black theme.
-        appearanceMap.remove("mode")
-        appearanceMap["theme"] = "PURE_OLED"
-    } else {
-        appearanceMap["mode"] = appearance.modeChoice
-        if (appearanceMap["theme"] == "PURE_OLED") appearanceMap["theme"] = DEFAULT_LEGACY_THEME
+    if (appearance != null) {
+        val appearanceMap = LinkedHashMap<String, Any?>()
+        val saved = body["appearance"] as? Map<*, *>
+        if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
+        // The saved choice, not the resolved mode: picking an accent while on System must not turn it into OLED.
+        if (appearance.pureBlack && appearance.modeChoice == DEFAULT_MODE) {
+            // The legacy pair keeps its meaning: no mode, the true-black theme.
+            appearanceMap.remove("mode")
+            appearanceMap["theme"] = "PURE_OLED"
+        } else {
+            appearanceMap["mode"] = appearance.modeChoice
+            if (appearanceMap["theme"] == "PURE_OLED") appearanceMap["theme"] = DEFAULT_LEGACY_THEME
+        }
+        appearanceMap["accent"] = appearance.accent
+        appearanceMap["fontStyle"] = appearance.fontStyle
+        appearanceMap["telemetryDensity"] = appearance.telemetryDensity
+        appearanceMap["showSpeedTotals"] = appearance.showSpeedTotals
+        appearanceMap["swipeActions"] = appearance.swipeActions
+        appearanceMap["showFileIcons"] = appearance.showFileIcons
+        appearanceMap["vibration"] = appearance.vibration
+        body["appearance"] = appearanceMap
     }
-    appearanceMap["accent"] = appearance.accent
-    appearanceMap["fontStyle"] = appearance.fontStyle
-    appearanceMap["telemetryDensity"] = appearance.telemetryDensity
-    appearanceMap["showSpeedTotals"] = appearance.showSpeedTotals
-    appearanceMap["swipeActions"] = appearance.swipeActions
-    appearanceMap["showFileIcons"] = appearance.showFileIcons
-    appearanceMap["vibration"] = appearance.vibration
-    body["appearance"] = appearanceMap
+
+    if (notifications != null) {
+        val notificationsMap = LinkedHashMap<String, Any?>()
+        val saved = body["notifications"] as? Map<*, *>
+        if (saved != null) for ((key, value) in saved) notificationsMap[key.toString()] = value
+        notificationsMap["downloads"] = notifications.downloads
+        notificationsMap["bigOwn"] = notifications.bigOwn
+        body["notifications"] = notificationsMap
+    }
 
     val out = LinkedHashMap<String, Any?>()
     if (envelope) {

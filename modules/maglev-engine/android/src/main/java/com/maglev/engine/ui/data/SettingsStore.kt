@@ -35,9 +35,20 @@ private class PersistedSettingsKv(context: Context) : SettingsKv {
  * what a person picked. [reload] is what sees a change made by the React Native screens still
  * running: the module reloads on every return to the foreground.
  */
-internal class SettingsStore(private val kv: SettingsKv) {
+internal class SettingsStore(
+    private val kv: SettingsKv,
+    /**
+     * Runs after a notifications change is saved. The foreground service reads the notice
+     * settings from its own SharedPreferences with no JS running, so the host hands the same
+     * values there (NoticePrefs) instead of leaving the screen's write unreachable.
+     */
+    private val onNotificationsSaved: (UiNotifications) -> Unit = {},
+) {
     private val _appearance = MutableStateFlow(UiAppearance())
     val appearance: StateFlow<UiAppearance> = _appearance.asStateFlow()
+
+    private val _notifications = MutableStateFlow(UiNotifications())
+    val notifications: StateFlow<UiNotifications> = _notifications.asStateFlow()
 
     /**
      * Re-reads the saved payload. Never throws: an unreadable payload keeps every default.
@@ -45,7 +56,9 @@ internal class SettingsStore(private val kv: SettingsKv) {
      * ThemeContext resolves it (the caller has the context; this store has no window).
      */
     fun reload(systemLight: Boolean = false) {
-        _appearance.value = appearanceOf(settingsBody(kv.read()), systemLight)
+        val body = settingsBody(kv.read())
+        _appearance.value = appearanceOf(body, systemLight)
+        _notifications.value = notificationsOf(body)
     }
 
     /**
@@ -56,11 +69,26 @@ internal class SettingsStore(private val kv: SettingsKv) {
         val current = _appearance.value
         val next = transform(current)
         if (next == current) return
-        kv.write(settingsJson(kv.read(), next))
+        kv.write(settingsJson(kv.read(), appearance = next))
         _appearance.value = next
     }
 
+    /**
+     * Changes what a person can see in Settings › Notifications and saves it. A no-op change
+     * writes nothing. Only the notifications section is written, so the other settings in the
+     * payload are kept as they are.
+     */
+    fun updateNotifications(transform: (UiNotifications) -> UiNotifications) {
+        val current = _notifications.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(settingsJson(kv.read(), notifications = next))
+        _notifications.value = next
+        onNotificationsSaved(next)
+    }
+
     companion object {
-        fun open(context: Context): SettingsStore = SettingsStore(PersistedSettingsKv(context))
+        fun open(context: Context, onNotificationsSaved: (UiNotifications) -> Unit = {}): SettingsStore =
+            SettingsStore(PersistedSettingsKv(context), onNotificationsSaved)
     }
 }

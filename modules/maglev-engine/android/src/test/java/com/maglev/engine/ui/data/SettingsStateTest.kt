@@ -151,6 +151,67 @@ class SettingsStateTest {
         assertEquals(1, kv.writes)
     }
 
+    @Test
+    fun `notifications read the schema defaults and normalize like the store`() {
+        assertEquals(UiNotifications("summary", false), notificationsOf(emptyMap()))
+        assertEquals(
+            UiNotifications("each", true),
+            notificationsOf(mapOf("notifications" to mapOf("downloads" to "each", "bigOwn" to true))),
+        )
+        // MaglevSettingsStore: anything but 'each' is the summary, and bigOwn is on only when true.
+        assertEquals("summary", notificationsOf(mapOf("notifications" to mapOf("downloads" to "many"))).downloads)
+        assertEquals(false, notificationsOf(mapOf("notifications" to mapOf("bigOwn" to "yes"))).bigOwn)
+    }
+
+    @Test
+    fun `a notifications write keeps the appearance and the rest of the payload`() {
+        val saved =
+            """{"version":5,"settings":{"appearance":{"mode":"dim"},"network":{"listeningPort":6881},"notifications":{"downloads":"summary","bigOwn":false,"extra":"kept"}}}"""
+        val written = settingsJson(saved, notifications = UiNotifications(downloads = "each", bigOwn = true))
+        val body = settingsBody(written)
+        assertEquals(UiNotifications("each", true), notificationsOf(body))
+        assertEquals("dim", appearanceOf(body).mode)
+        assertEquals(6881, (body["network"] as Map<*, *>)["listeningPort"])
+        assertEquals("kept", (body["notifications"] as Map<*, *>)["extra"])
+        assertTrue(written.contains("\"version\":5"))
+        // A write with no section changes nothing.
+        assertEquals(written, settingsJson(written))
+    }
+
+    @Test
+    fun `the store keeps notifications apart from appearance`() {
+        val kv = MemoryKv("""{"version":5,"settings":{"appearance":{"mode":"dim"},"notifications":{"downloads":"each"}}}""")
+        val store = SettingsStore(kv)
+        store.reload()
+        assertEquals("each", store.notifications.value.downloads)
+        store.updateNotifications { it.copy(bigOwn = true) }
+        assertEquals(UiNotifications("each", true), store.notifications.value)
+        assertEquals("dim", store.appearance.value.mode)
+        // The same value writes nothing.
+        store.updateNotifications { it }
+        assertEquals(1, kv.writes)
+    }
+
+    @Test
+    fun `a notifications change reaches the service's copy`() {
+        val seen = mutableListOf<UiNotifications>()
+        val store = SettingsStore(MemoryKv(null)) { seen.add(it) }
+        store.updateNotifications { it.copy(downloads = "each") }
+        assertEquals(listOf(UiNotifications("each", false)), seen)
+        // A no-op change writes nothing and reports nothing.
+        store.updateNotifications { it }
+        assertEquals(1, seen.size)
+    }
+
+    @Test
+    fun `live updates are on only when granted`() {
+        assertTrue(enginePermissionsOf(mapOf("liveUpdates" to "granted"))!!.liveUpdatesGranted)
+        assertEquals(false, enginePermissionsOf(mapOf("liveUpdates" to "denied"))!!.liveUpdatesGranted)
+        assertEquals(false, enginePermissionsOf(mapOf("liveUpdates" to "n/a"))!!.liveUpdatesGranted)
+        // A failed answer is no answer, not a denial.
+        assertEquals(null, enginePermissionsOf(mapOf("ok" to false)))
+    }
+
     private class MemoryKv(var value: String?) : SettingsKv {
         var writes = 0
             private set

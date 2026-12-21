@@ -13,11 +13,16 @@ internal data class EnginePermissions(
     val notifications: String? = null,
     val batteryUnrestricted: Boolean? = null,
     val legacyStorage: String? = null,
+    /** Live Updates (promoted notifications): granted, denied, or n/a below Android 16. */
+    val liveUpdates: String? = null,
 ) {
     /** Null when the answer is not known; true only when notifications are granted. */
     val notificationsGranted: Boolean? get() = notifications?.let { it == "granted" }
 
     val legacyStorageDenied: Boolean get() = legacyStorage == "denied"
+
+    /** Settings › Notifications shows On only when Live Updates are granted; denied and n/a are Off. */
+    val liveUpdatesGranted: Boolean get() = liveUpdates == "granted"
 }
 
 /** The permission answer as the Settings banners read it; a failed answer changes nothing. */
@@ -27,6 +32,7 @@ internal fun enginePermissionsOf(raw: Map<String, Any?>?): EnginePermissions? {
         notifications = raw["notifications"] as? String,
         batteryUnrestricted = raw["batteryUnrestricted"] as? Boolean,
         legacyStorage = raw["legacyStorage"] as? String,
+        liveUpdates = raw["liveUpdates"] as? String,
     )
 }
 
