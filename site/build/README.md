@@ -18,7 +18,7 @@ Node 22, no dependencies. `--shots` finds `playwright-core` the way `store/rende
 | Phone screens beside each feature | `store/images/canon/screens/*.png` (1080x2400), encoded once to `assets/screens/<id>-540` and `-1080` as `.webp` and `.avif` (Pillow). Re-encode them if the canon screens change. |
 | Comparison teaser on the home page, and `compare/index.html` | `compare.json` (apps, rows, sources, page prose and FAQ). A missing value, or "Not listed", shows as No, except in the `min-android` row. |
 | Support page `sponsor/index.html` | Words in `content.json` (`sponsor`). The three links and the ID are read from `constants/aboutCopy.ts` by the build. `verify.mjs` checks the links, the QR codes and that the page names no country. |
-| Version, "updated" date | `app.json` `expo.version`; the build date, or `SITE_DATE=YYYY-MM-DD` |
+| Version, "updated" date | `versionName` in `android/app/build.gradle` (through `scripts/lib/android-version.js`); the build date, or `SITE_DATE=YYYY-MM-DD` |
 | Brand page `brand/index.html` and `brand.json` (logo files, sizes, alt text, colours) | `BRAND_FILES` and `BRAND_COLOURS` in `build-site.mjs`. The files are the ones in `assets/`. |
 | Base URL for canonical, Open Graph, sitemap, JSON-LD and the 404 page | `SITE_URL` in `build-site.mjs` |
 | Signing fingerprint | `FINGERPRINT` in `build-site.mjs` |
@@ -31,7 +31,7 @@ Hand-written files: `assets/site.css`, `assets/site.js`, `assets/download.js`, `
 
 ## Smart Download
 
-`assets/download.js` points every `[data-dl]` button at the right APK of the newest GitHub release (arm64 only on a positive signal, x86_64 only on Android with a positive signal, universal for any other Android, desktop mode with a QR code elsewhere). The build bakes each button's `href` to the universal APK of the `app.json` version, so the click still downloads a file without JavaScript or when the API fails. Test: `node scripts/test-site-download.js` (fixture: `scripts/fixtures/site/releases.json`).
+`assets/download.js` points every `[data-dl]` button at the right APK of the newest GitHub release (arm64 only on a positive signal, x86_64 only on Android with a positive signal, universal for any other Android, desktop mode with a QR code elsewhere). The build bakes each button's `href` to the universal APK of the Gradle version, so the click still downloads a file without JavaScript or when the API fails. Test: `node scripts/test-site-download.js` (fixture: `scripts/fixtures/site/releases.json`).
 
 `assets/qr-maglev.svg` is the code for `https://harshdayal.dev/maglev` (dark `#05070A` on light `#F3F4F6`, 4-module quiet zone). Regenerate it if `SITE_URL` changes:
 

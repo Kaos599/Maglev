@@ -1,11 +1,16 @@
 #!/usr/bin/env node
-// Builds the static site in site/ from site/build/content.json, site/build/compare.json and app.json.
+// Builds the static site in site/ from site/build/content.json, site/build/compare.json and the
+// app version in android/app/build.gradle.
 //   node site/build/build-site.mjs
 // The output (index.html, compare/index.html, brand/index.html, 404.html, sitemap.xml, brand.json, llms.txt, ...) is committed;
 // GitHub Pages serves it as is. site/assets/site.css and site/assets/site.js are hand-written.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { readVersion } = require('../../scripts/lib/android-version.js');
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SITE = path.resolve(HERE, '..');
@@ -39,8 +44,7 @@ const MAKER = { name: 'Harsh Dayal', url: 'https://harshdayal.dev', github: 'htt
 const FINGERPRINT = 'c8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4';
 const PUBLISHED = '2026-11-12';
 
-const app = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.json'), 'utf8')).expo;
-const VERSION = app.version; // "<major>.<minor>"
+const { version: VERSION } = readVersion(ROOT); // "<major>.<minor>[.<patch>]" from versionName
 /** Direct link to one of the current version's APKs. The fallback for every Download button when download.js can't run. */
 const apkUrl = (kind) => `${REPO}/releases/download/v${VERSION}/Maglev-v${VERSION}-${kind}.apk`;
 const BAKED_APK = apkUrl('universal');
