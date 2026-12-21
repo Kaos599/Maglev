@@ -102,6 +102,16 @@ async function main() {
   const plugin = require('../plugins/withAppIcons.js');
   if (process.platform !== 'win32') {
     const script = read('scripts/device/test-share-handoffs.sh');
+    const rowFunction = script.slice(script.indexOf('row() {'), script.indexOf('APK_URL='));
+    const rejected = (log, launch) => require('child_process').execFileSync('bash', ['-c', [
+      'set -eu', 'CARD=test PKG=com.maglev.pr FAILED=0', 'ADB=(fixture)', 'sleep() { :; }',
+      'fixture() { echo "$LOG"; }', 'resumed_screen() { echo closed; }',
+      'on_phone() { if [[ "$1" = am && "$2" = start ]]; then echo "$*" >&2; [[ "$*" != *" -W "* && "$LAUNCH" = ok ]]; fi; }',
+      rowFunction, 'row invalid closed -d maglev://not-a-route', 'echo "$FAILED"',
+    ].join('\n')], { env: { ...process.env, LOG: log, LAUNCH: launch }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim().split('\n').pop();
+    check('a rejected route does not wait for a window that never opens', rejected('route rejected', 'ok') === '0');
+    check('a rejected route needs a successful launch and a rejection log',
+      rejected('', 'ok') === '1' && rejected('route rejected', 'failed') === '1');
     const classifier = script.slice(script.indexOf('resumed_screen()'), script.indexOf('# row <name>'));
     const screen = (pkg, component) => require('child_process').execFileSync('bash', ['-c',
       'set -eu\nPKG=$1\nADB=(fixture)\nfixture() { cat; }\n' + classifier + '\nresumed_screen', 'fixture', pkg],

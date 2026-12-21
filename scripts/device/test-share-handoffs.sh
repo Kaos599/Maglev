@@ -69,7 +69,13 @@ row() {
   shift 2
   local since
   since="$(on_phone date '+%m-%d %H:%M:%S.000' | tr -d '\r')"
-  on_phone am start -W -n "${ROW_TARGET:-$CARD}" "$@" >/dev/null 2>&1 || true
+  # Android 8.1 waits indefinitely with -W when the rejected route finishes before drawing.
+  local started=yes
+  if [ "$expect" = closed ]; then
+    on_phone am start -n "${ROW_TARGET:-$CARD}" "$@" >/dev/null 2>&1 || started=no
+  else
+    on_phone am start -W -n "${ROW_TARGET:-$CARD}" "$@" >/dev/null 2>&1 || started=no
+  fi
   sleep 2
   local log
   log="$("${ADB[@]}" logcat -d -T "$since" -s 'MaglevShare:*' 2>/dev/null | grep -v '^-' || true)"
@@ -78,6 +84,11 @@ row() {
   if [ "$got" = link ]; then
     # The card logs "No link in a hand-off" when it found nothing; otherwise it found the link.
     if echo "$log" | grep -q 'No link in a hand-off'; then got="nolink"; else got="link"; fi
+  fi
+  if [ "$started" = no ]; then
+    got=launch-failed
+  elif [ "$expect" = closed ] && ! echo "$log" | grep -q 'route rejected'; then
+    got=no-rejection
   fi
   if [ "$got" = "$expect" ]; then
     echo "PASS  $name ($got)"
