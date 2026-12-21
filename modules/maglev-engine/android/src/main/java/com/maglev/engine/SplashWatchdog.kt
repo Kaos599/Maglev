@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -16,11 +17,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Records a startup that never draws, whatever happens in JavaScript.
+ * Holds the launch splash over a slow start, and records a startup that never draws.
  *
- * The launch splash is the window background of MainActivity's starting theme, so it disappears when React
- * draws its first frame. A render error that a boundary catches above that code, a blocked JS thread, or a JS
- * start that never finishes would leave the splash there forever, over an app that is otherwise alive.
+ * The launch splash is the starting window of MainActivity's launch theme. It normally leaves when React
+ * draws its first frame, but that frame is only the waiting background: the engine may still be starting,
+ * for up to the 15 s the app waits for it. So the first draw is held - a pre-draw listener on the content
+ * view returns false, which cancels the frame and keeps the starting window - until [EngineHost.isRunning]
+ * answers, or until the app's own engine wait has passed since that first frame (counted from it, because
+ * JS starts the wait when it mounts). A failed start then still reaches its error screen.
+ *
+ * The hold cancels frames only: layout, effects, timers and the engine start run underneath.
+ *
+ * It also records a startup that never draws, whatever happens in JavaScript. A render error that a
+ * boundary catches above that code, a blocked JS thread, or a JS start that never finishes would leave the
+ * splash there forever, over an app that is otherwise alive.
  *
  * So once the activity has been in front for [STALL_MS] without drawing once, this records a stuck start. On
  * Android 12 and later the system also hands its splash over as a SplashScreenView in the decor view, which
@@ -37,6 +47,25 @@ class SplashWatchdog : Application.ActivityLifecycleCallbacks {
     private var listening = false
     private var pending: Runnable? = null
 
+    /** The content view whose first draw is held, and the check that lets it through. */
+    private var held: View? = null
+    private var holdDeadline = 0L
+    private var holdCheck: Runnable? = null
+
+    // Cancels every draw while the splash is held. The window stays invalidated, so removing it lets the next frame draw.
+    private val onPreDraw = ViewTreeObserver.OnPreDrawListener {
+        if (EngineHost.isRunning()) {
+            main.post { release() }
+            return@OnPreDrawListener true
+        }
+        if (holdDeadline == 0L) {
+            // The first frame means the app has mounted and is waiting: its engine wait starts now.
+            holdDeadline = SystemClock.uptimeMillis() + HOLD_MS
+            scheduleCheck()
+        }
+        false
+    }
+
     private val onDraw = ViewTreeObserver.OnDrawListener {
         if (!drawn) {
             drawn = true
@@ -47,6 +76,7 @@ class SplashWatchdog : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
         val decor = activity.window?.decorView ?: return
+        hold(activity)
         watched = decor
         // Listen on the window's own observer, which exists from attach on, rather than on the stand-in observer a view
         // has before attach: no draw can come before attach, and nothing depends on how the stand-in is carried over.
@@ -72,10 +102,15 @@ class SplashWatchdog : Application.ActivityLifecycleCallbacks {
         main.postDelayed(check, STALL_MS)
     }
 
-    override fun onActivityPaused(activity: Activity) = cancel()
+    // A held window behind another app is nobody's problem, and the next return starts the check again.
+    override fun onActivityPaused(activity: Activity) {
+        cancel()
+        release()
+    }
 
     override fun onActivityDestroyed(activity: Activity) {
         cancel()
+        release()
         stopWatching()
     }
 
@@ -113,6 +148,44 @@ class SplashWatchdog : Application.ActivityLifecycleCallbacks {
         return removed
     }
 
+    /**
+     * Holds the first draw of a window that has not been laid out yet. A module that starts after the
+     * window is up (a reload) finds it laid out and leaves the running app alone.
+     */
+    private fun hold(activity: Activity) {
+        if (drawn || held != null || EngineHost.isRunning()) return
+        val content = activity.findViewById<View>(android.R.id.content) ?: return
+        if (content.isLaidOut && content.width > 0) return
+        held = content
+        holdDeadline = 0L
+        content.viewTreeObserver.addOnPreDrawListener(onPreDraw)
+    }
+
+    /** Checks the deadline while no frame is being attempted, so the hold always ends. */
+    private fun scheduleCheck() {
+        holdCheck?.let { main.removeCallbacks(it) }
+        val check = Runnable {
+            holdCheck = null
+            if (held == null) return@Runnable
+            if (EngineHost.isRunning() || SystemClock.uptimeMillis() >= holdDeadline) release() else scheduleCheck()
+        }
+        holdCheck = check
+        main.postDelayed(check, CHECK_MS)
+    }
+
+    private fun release() {
+        holdCheck?.let { main.removeCallbacks(it) }
+        holdCheck = null
+        holdDeadline = 0L
+        val v = held ?: return
+        held = null
+        try {
+            v.viewTreeObserver.removeOnPreDrawListener(onPreDraw)
+        } catch (e: IllegalStateException) {
+            // The window is already gone, and its listeners with it.
+        }
+    }
+
     private fun cancel() {
         pending?.let { main.removeCallbacks(it) }
         pending = null
@@ -146,6 +219,11 @@ class SplashWatchdog : Application.ActivityLifecycleCallbacks {
          * leaves 15 s more for that late start and never cuts the app's own wait short.
          */
         const val STALL_MS = 30_000L
+
+        /** The app's own engine wait, counted from the first frame; after it JS shows the error screen. */
+        private const val HOLD_MS = 15_000L
+
+        private const val CHECK_MS = 100L
     }
 }
 
