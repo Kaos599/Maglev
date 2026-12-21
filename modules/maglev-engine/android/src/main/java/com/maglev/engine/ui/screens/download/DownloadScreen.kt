@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -146,7 +147,7 @@ internal fun DownloadScreen(
     var removeStep by rememberSaveable { mutableStateOf(RemoveStep.Closed) }
     var limitOpen by rememberSaveable { mutableStateOf(false) }
     var linkOpen by rememberSaveable { mutableStateOf(false) }
-    var existingOpen by rememberSaveable { mutableStateOf(false) }
+    var existingDismissed by rememberSaveable { mutableStateOf(false) }
     var link by rememberSaveable { mutableStateOf("") }
     var linkError by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by rememberSaveable { mutableStateOf(false) }
@@ -174,6 +175,7 @@ internal fun DownloadScreen(
         slowSince = 0
         slow = false
         flow = FlowRecord()
+        existingDismissed = false
     }
 
     // A download that leaves its pause closes Change link and its choice.
@@ -346,7 +348,7 @@ internal fun DownloadScreen(
             DownloadActionKind.OpenNetworkSettings -> navigation.open(action.route ?: "/settings/network")
             DownloadActionKind.FreeSpace -> navigation.open("/free-space")
             DownloadActionKind.PasteAnother -> navigation.open("/add-download")
-            DownloadActionKind.ChooseExisting -> existingOpen = true
+            DownloadActionKind.ChooseExisting -> existingDismissed = false
             DownloadActionKind.NewLink -> Unit
         }
     }
@@ -417,7 +419,7 @@ internal fun DownloadScreen(
         // The whole name, under back and the actions: the page's heading, saying the state too.
         KitText(
             d.name,
-            MaglevTheme.type.heading,
+            MaglevTheme.type.monoBold,
             MaglevTheme.colors.text,
             Modifier
                 .padding(top = MaglevSpacing.xs)
@@ -426,7 +428,7 @@ internal fun DownloadScreen(
                     heading()
                     contentDescription = "${d.name}, ${status.text}"
                 },
-            MaglevTypeSize.xxl,
+            MaglevTypeSize.xl,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
@@ -557,9 +559,11 @@ internal fun DownloadScreen(
                 val path = friendlyPath(folder)
                 InfoRow(label = DownloadCopy.savedTo, value = path, onPress = { scope.launch { if (!actions.openFolder(d.id)) notice = DownloadCopy.openFolderFailed } }, accessibilityLabel = DownloadCopy.savedToA11y(path))
             }
-            if (fullWhen(d.addedAt).isNotEmpty() || fullWhen(d.finishedAt).isNotEmpty()) {
-                InfoRow(label = DownloadCopy.started, value = fullWhen(d.addedAt).ifEmpty { DownloadCopy.unknown })
-                InfoRow(label = DownloadCopy.finished, value = fullWhen(d.finishedAt).ifEmpty { DownloadCopy.unknown })
+            if (fullWhen(d.addedAt).isNotEmpty()) {
+                InfoRow(label = DownloadCopy.started, value = fullWhen(d.addedAt))
+            }
+            if (fullWhen(d.finishedAt).isNotEmpty()) {
+                InfoRow(label = DownloadCopy.finished, value = fullWhen(d.finishedAt))
             }
             if (state == "downloading") {
                 InfoRow(label = DownloadCopy.speed, value = "↓ ${formatSpeed(d.downBps)}", accessibilityLabel = DownloadCopy.speedA11y(formatSpeed(d.downBps)))
@@ -633,8 +637,8 @@ internal fun DownloadScreen(
         onChange = { bps -> pickLimit(bps) },
     )
 
-    if (existingOpen && d.existing != null) {
-        ExistingSheet(download = d, actions = actions, onClose = { existingOpen = false }, onNotice = { notice = it })
+    if (!existingDismissed && d.existing != null) {
+        ExistingSheet(download = d, actions = actions, onClose = { existingDismissed = true }, onNotice = { notice = it })
     }
 }
 
@@ -729,6 +733,7 @@ private fun ProgressCard(
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
+    val stack = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.29f
     Column(
         Modifier
             .fillMaxWidth()
@@ -740,7 +745,7 @@ private fun ProgressCard(
             .semantics(mergeDescendants = true) { contentDescription = accessibilityLabel },
         verticalArrangement = Arrangement.spacedBy(MaglevSpacing.md),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.md), verticalAlignment = Alignment.CenterVertically) {
+        val badge: @Composable () -> Unit = {
             Box(
                 Modifier
                     .clip(RoundedCornerShape(MaglevRadius.sm))
@@ -751,8 +756,22 @@ private fun ProgressCard(
             ) {
                 KitText(status.lead, type.bodyStrong, tint, fontSize = MaglevTypeSize.sm, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.weight(1f))
+        }
+        val percentText: @Composable () -> Unit = {
             KitText(percent, type.monoBold, colors.text, Modifier.a11yHidden(), MaglevTypeSize.xxl)
+        }
+        // At a large font the badge and percent stack, as RN's summaryTopStacked does.
+        if (stack) {
+            Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.xs), horizontalAlignment = Alignment.Start) {
+                badge()
+                percentText()
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.md), verticalAlignment = Alignment.CenterVertically) {
+                badge()
+                Spacer(Modifier.weight(1f))
+                percentText()
+            }
         }
         ProgressBar(
             progress = progress,
@@ -904,14 +923,24 @@ private fun InfoRow(
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
+    val stack = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.29f
+    val valueEl: @Composable () -> Unit = {
+        if (valueNode != null) {
+            valueNode()
+        } else {
+            KitText(value.orEmpty(), type.body, colors.textMuted, fontSize = MaglevTypeSize.md, maxLines = if (stack) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, textAlign = if (stack) TextAlign.Start else TextAlign.End)
+        }
+    }
     val body: @Composable RowScope.() -> Unit = {
-        KitText(label, type.body, colors.text, fontSize = MaglevTypeSize.base)
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            if (valueNode != null) {
-                valueNode()
-            } else {
-                KitText(value.orEmpty(), type.body, colors.textMuted, fontSize = MaglevTypeSize.md, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+        // At a large font the value moves under the label, as RN's InfoRow does.
+        if (stack) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                KitText(label, type.body, colors.text, fontSize = MaglevTypeSize.base)
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) { valueEl() }
             }
+        } else {
+            KitText(label, type.body, colors.text, fontSize = MaglevTypeSize.base)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { valueEl() }
         }
         if (onPress != null) PixelIcon("chevron-right", size = 16.dp, color = colors.textMuted)
     }
@@ -932,6 +961,7 @@ private fun InfoRow(
                 modifier
                     .fillMaxWidth()
                     .heightIn(min = MaglevTouch.min)
+                    .alpha(if (disabled) 0.4f else 1f)
                     .testTagIf(testID)
                     .semantics {
                         contentDescription = accessibilityLabel ?: "$label, ${value.orEmpty()}"
@@ -1035,7 +1065,8 @@ private fun SpeedLimitSheet(visible: Boolean, onClose: () -> Unit, limits: Long,
     Sheet(visible = visible, onClose = onClose, title = DownloadCopy.speedLimitRow, subtitle = DownloadCopy.limitOnlyThisDownload) {
         KitText(DownloadCopy.downloadLimit, MaglevTheme.type.bodyStrong, MaglevTheme.colors.text, fontSize = MaglevTypeSize.base)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm), verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-            val stops = listOf(Double.POSITIVE_INFINITY) + SPEED_STOPS
+            // No limit is the slider's right end, so it is the last chip.
+            val stops = SPEED_STOPS + Double.POSITIVE_INFINITY
             stops.forEach { stop ->
                 val bps = mbToBps(stop)
                 Chip(

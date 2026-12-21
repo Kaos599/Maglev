@@ -704,7 +704,7 @@ internal fun downloadActions(d: DownloadRow, blocks: List<ActiveBlock> = emptyLi
                     if (reason?.override == true && (d.pausedBy != "wifi_only" || wifiOverrideAllowed(blocks))) {
                         out.add(if (d.pausedBy == "wifi_only") A.resumeMobile else A.resumeAnyway)
                     }
-                    if (reason?.settingLabel != null) out.add(DownloadAction(DownloadActionKind.OpenNetworkSettings, "settings", "Change in Settings", reason.settingRoute))
+                    if (reason?.settingLabel != null) out.add(DownloadAction(DownloadActionKind.OpenNetworkSettings, "settings", DownloadCopy.changeInSettings, reason.settingRoute))
                     out
                 }
                 else -> listOf(A.resume)

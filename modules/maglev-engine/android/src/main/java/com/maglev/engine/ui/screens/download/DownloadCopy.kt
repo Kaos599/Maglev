@@ -204,6 +204,7 @@ internal object DownloadCopy {
     const val remove = "Remove"
     const val pickFolderAgain = "Pick folder again"
     const val openSettings = "Open settings"
+    const val changeInSettings = "Change in Settings"
     const val freeSpace = "Free up space"
     const val choose = "Choose"
     const val chooseExisting = "Choose"
