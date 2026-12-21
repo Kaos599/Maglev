@@ -1550,6 +1550,8 @@ const llms = (cmp) => `# Maglev
 
 Made by ${MAKER.name} (${MAKER.url}, GitHub: ${MAKER.github}). License: GPL-3.0.
 
+The home page and the four download guides are also translated: ${I18N.languages.map((l) => `${l.label} (${abs(l.code)})`).join(', ')}.
+
 ## Video sites
 
 - Maglev downloads YouTube videos and Shorts, Instagram Reels and videos, and X (Twitter) videos on Android.
