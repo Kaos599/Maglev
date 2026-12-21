@@ -1,4 +1,4 @@
-package com.maglev.engine.ui.screens.tips
+package com.maglev.engine.ui.kit
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
@@ -15,12 +15,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.theme.MaglevTheme
 
-/** Pixelarticons are drawn on a 24 by 24 grid. */
-private const val GRID = 24f
-
 /**
- * One Pixelarticons glyph, filled from [TIP_ICON_PATHS]. The pilot carries only the icons
- * Settings › Tips draws; the shared Compose kit (U0.4) will own the full generated set.
+ * One Pixelarticons glyph, filled from [MAGLEV_ICON_PATHS] (generated from the same icon set the
+ * React Native side draws). Pixel icons are flat fills on the [ICON_GRID] square, scaled to [size].
  *
  * [label] is for an icon that stands alone. An icon next to text needs none.
  */
@@ -32,11 +29,11 @@ internal fun PixelIcon(
     color: Color = MaglevTheme.colors.accentText,
     label: String? = null,
 ) {
-    val d = TIP_ICON_PATHS[name] ?: return
+    val d = MAGLEV_ICON_PATHS[name] ?: return
     val path = remember(d) { pixelPath(d) }
     val semantics = if (label != null) Modifier.semantics { contentDescription = label } else Modifier
     Canvas(modifier.size(size).then(semantics)) {
-        scale(this.size.minDimension / GRID, pivot = Offset.Zero) {
+        scale(this.size.minDimension / ICON_GRID, pivot = Offset.Zero) {
             drawPath(path, color)
         }
     }
@@ -48,7 +45,7 @@ private val PATH_TOKEN = Regex("[MmLlHhVvZz]|-?\\d+(?:\\.\\d+)?")
  * The subset of SVG path syntax the icon set uses (M/m, L/l, H/h, V/v, Z/z) as a Compose [Path].
  * Pixelarticons are rectangles, so no curves or arcs are needed; anything else is a bug and throws.
  */
-private fun pixelPath(d: String): Path {
+internal fun pixelPath(d: String): Path {
     val path = Path()
     val tokens = PATH_TOKEN.findAll(d).map { it.value }.toList()
     var index = 0
