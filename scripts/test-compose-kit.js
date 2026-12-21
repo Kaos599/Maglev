@@ -285,6 +285,9 @@ console.log('Accessibility contract');
   check('Chip: radio, tab and button roles', /Role\.RadioButton/.test(chip) && /Role\.Tab/.test(chip) && /Role\.Button/.test(chip));
   const seg = read(path.join(KIT, 'SegmentedControl.kt'));
   check('SegmentedControl: a selectable group with radio segments', /selectableGroup\(\)/.test(seg) && /role = Role\.RadioButton/.test(seg));
+  // The trailing chevron is its own button, so it needs the name SegmentTrailing carries.
+  const trailingButton = seg.slice(seg.indexOf('trailing.onPress'));
+  check('SegmentedControl: the trailing chevron is named by its accessibilityLabel', /contentDescription = trailing\.accessibilityLabel/.test(trailingButton));
   const banner = read(path.join(KIT, 'Banner.kt'));
   check('Banner: assertive for danger, polite otherwise', /if \(tone == BannerTone\.Danger\) LiveRegionMode\.Assertive else LiveRegionMode\.Polite/.test(banner));
   const bar = read(path.join(KIT, 'ProgressBar.kt'));

@@ -184,7 +184,10 @@ private fun <T> Segment(
             haptic = MaglevHaptic.Select,
             shape = shape,
             focusRingOffset = ringOffset,
-            modifier = Modifier.width(MaglevTouch.min),
+            modifier =
+                Modifier
+                    .width(MaglevTouch.min)
+                    .semantics { contentDescription = trailing.accessibilityLabel },
         ) {
             Box(Modifier.heightIn(min = if (stack) MaglevTouch.min else MaglevTouch.min - 6.dp), contentAlignment = Alignment.Center) {
                 PixelIcon("chevron-down", size = 24.dp, color = if (active) colors.onAccent else colors.textMuted)
