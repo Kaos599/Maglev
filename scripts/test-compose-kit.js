@@ -292,6 +292,7 @@ console.log('Accessibility contract');
   check('Button: disabled dims to 0.4', /alpha\(if \(disabled\) 0\.4f/.test(button));
   const list = read(path.join(KIT, 'ListRow.kt'));
   check('ListRow: selected rows are radios', /role == RowRole\.Radio.*Role\.RadioButton/s.test(list) && /selected = if \(role == RowRole\.Radio\) selected else null/.test(list));
+  check('ListRow: disabled dims to 0.4', /alpha\(if \(disabled\) 0\.4f/.test(list));
   check('ListRow: a row with an accessory is not merged', /if \(accessory == null\)/.test(list) && /mergeDescendants = true/.test(list));
   const chip = read(path.join(KIT, 'Chip.kt'));
   check('Chip: radio, tab and button roles', /Role\.RadioButton/.test(chip) && /Role\.Tab/.test(chip) && /Role\.Button/.test(chip));

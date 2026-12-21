@@ -23,6 +23,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.browser.BrowserSettingsScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
@@ -60,6 +61,11 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
+            },
+            // Settings › Browser (US35). The store is the host's one; the screen never opens its own.
+            "/settings/browser" to ComposeScreen { _, navigation ->
+                val browser = ComposeData.browserSettings
+                if (browser != null) BrowserSettingsScreen(navigation, browser)
             },
         ),
     )

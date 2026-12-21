@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -181,6 +182,7 @@ internal fun ListRow(
             modifier
                 .fillMaxWidth()
                 .testTagIf(testID)
+                .alpha(if (disabled) 0.4f else 1f)
                 .semantics { accessibilityHint?.let { hint = it } }
                 .semantics { contentDescription = label },
     ) { pressed ->
