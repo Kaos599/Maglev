@@ -1,7 +1,8 @@
+import { validateTrackerUrl } from '../../../modules/maglev-engine/src/trackerUrl.ts';
 import type { Category, ParseContext, SearchProvider, SearchResult } from '../types.ts';
 import { httpText, ProviderError } from '../http.ts';
-import { buildMagnet, infoHashFromMagnet, normalizeInfoHash } from '../magnet.ts';
-import { extractBlocks, tagAttr, tagText, toInt, toMs, torznabAttrs } from '../text.ts';
+import { bareMagnet, normalizeInfoHash } from '../magnet.ts';
+import { extractBlocks, tagFields, tagText, toInt, toMs, torznabAttrs, xmlForTags } from '../text.ts';
 
 export interface TorznabConfig {
   id: string;
@@ -47,7 +48,83 @@ function categoryFromCode(code: number | undefined): Category | undefined {
   }
 }
 
+/** Match librqbit's decoded query keys before checking for conflicting hashes.
+ * Emit literal xt and tr for numbered keys and preserve encoded tracker values. */
+function readMagnet(value: string) {
+  let hash: string | null = null;
+  let tracked = false;
+  const pairs = value.slice('magnet:?'.length).split('#', 1)[0].replace(/[\t\r\n]/g, '').split('&');
+  for (const [index, pair] of pairs.entries()) {
+    const equals = pair.indexOf('=');
+    const rawKey = equals < 0 ? pair : pair.slice(0, equals);
+    let key: string;
+    try {
+      key = decodeURIComponent(rawKey).toLowerCase();
+    } catch {
+      // A malformed escape may still follow a literal dotted prefix in source.rs.
+      key = rawKey.toLowerCase();
+    }
+    const field = /^(xt|tr)(?:\.[0-9]+)?$/.exec(key)?.[1];
+    if (!field) {
+      // source.rs also reads arbitrary dotted suffixes. Keep those out of both native parsers.
+      if (key.startsWith('xt.') || key.startsWith('tr.')) pairs[index] = '';
+      continue;
+    }
+    const topic = field === 'xt';
+    // Native readers also accept numbered keys. Restore a tracker only after validation.
+    if (!topic) pairs[index] = '';
+    if (equals < 0) {
+      if (topic) return null;
+      continue;
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(pair.slice(equals + 1).replace(/\+/g, ' '));
+    } catch {
+      if (topic) return null;
+      continue;
+    }
+    if (!topic) {
+      if (decoded === decoded.trim() && validateTrackerUrl(decoded).ok) {
+        tracked = true;
+        pairs[index] = 'tr' + pair.slice(equals);
+      }
+    } else if (/^urn:btih:/i.test(decoded)) {
+      const raw = decoded.slice('urn:btih:'.length);
+      const next = normalizeInfoHash(raw);
+      if (!next || raw !== raw.trim() || (hash && hash !== next)) return null;
+      hash = next;
+      pairs[index] = `xt=urn:btih:${raw.length === 32 ? raw.toUpperCase() : raw}`;
+    } else {
+      // librqbit-core's Magnet::parse accepts only BTIH and BTMH 1220. Id32 takes
+      // 64 hex digits or padded base32 (one data bit in the last symbol).
+      const v2 = /^urn:btmh:1220([a-f0-9]{64}|[a-z2-7]{51}[aq]====)$/i.exec(decoded);
+      if (!v2) return null;
+      const digest = v2[1].endsWith('=') ? v2[1].toUpperCase() : v2[1];
+      pairs[index] = `xt=urn:btmh:1220${digest}`;
+    }
+  }
+  return hash ? { hash, tracked, source: value, magnet: 'magnet:?' + pairs.filter(Boolean).join('&') } : null;
+}
+
+/** All magnet enclosures have already been checked against the item's hash.
+ * Prefer the selected URL, then another spelling of its magnet, then a typed torrent. */
+function enclosureSize(rows: Record<string, string>[], source?: string): number | undefined {
+  const sized = rows.filter(row => row.url && /^\d+$/.test(row.length?.trim()));
+  const exact = sized.filter(row => row.url === source);
+  const magnets = sized.filter(row => /^magnet:\?/i.test(row.url));
+  const torrents = sized.filter(row => /^application\/x-bittorrent(?:\s*;|$)/i.test(row.type?.trim()));
+  for (const matches of [exact, magnets, torrents]) {
+    if (matches.length) return matches.length === 1 ? toInt(matches[0].length) : undefined;
+  }
+  // Some feeds omit the MIME type on their only download link.
+  if (rows.length !== 1 || !sized.length) return undefined;
+  const type = sized[0].type?.split(';')[0].trim().toLowerCase();
+  return !type || type === 'application/octet-stream' ? toInt(sized[0].length) : undefined;
+}
+
 export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): SearchResult[] {
+  body = xmlForTags(body);
   const err = /<error\s[^>]*description="([^"]*)"/i.exec(body);
   if (err) throw new ProviderError('http', err[1] || 'Indexer error');
   if (!/<rss[\s>]/i.test(body) && !/<channel[\s>]/i.test(body)) throw new ProviderError('parse', 'Unexpected response');
@@ -56,14 +133,16 @@ export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): 
     const name = tagText(item, 'title');
     if (!name) continue;
     const attrs = torznabAttrs(item);
-    const link = tagText(item, 'link');
-    const hash =
-      normalizeInfoHash(attrs.infohash?.[0]) ??
-      infoHashFromMagnet(attrs.magneturl?.[0]) ??
-      infoHashFromMagnet(link) ??
-      infoHashFromMagnet(tagAttr(item, 'enclosure', 'url'));
-    if (!hash) continue; // cannot dedupe without a hash
-    const magnetSrc = attrs.magneturl?.[0] ?? (link?.startsWith('magnet:') ? link : undefined);
+    const enclosures = tagFields(item, 'enclosure').filter(row => !/^image\//i.test(row.type?.trim()));
+    const candidates = [...(attrs.magneturl ?? []), tagText(item, 'link'), ...enclosures.map(row => row.url)];
+    const magnets = candidates.filter((value): value is string => !!value && /^magnet:\?/i.test(value))
+      .map(readMagnet);
+    const hash = normalizeInfoHash(attrs.infohash?.[0]) ?? magnets[0]?.hash;
+    if (!hash || magnets.some(value => value?.hash !== hash)) continue;
+    const tracked = magnets.find(value => value?.tracked);
+    // A private hash alone cannot tell us how to reach its tracker.
+    if (!tracked && attrs.private?.some(value => /^(1|true|yes)$/i.test(value.trim()))) continue;
+    const selected = tracked ?? magnets[0];
     const seeders = toInt(attrs.seeders?.[0]);
     const peers = toInt(attrs.peers?.[0]);
     const leechers = toInt(attrs.leechers?.[0]) ?? (peers != null && seeders != null ? Math.max(peers - seeders, 0) : peers);
@@ -75,8 +154,8 @@ export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): 
       providerId,
       name,
       infoHash: hash,
-      magnet: magnetSrc?.startsWith('magnet:') ? magnetSrc : buildMagnet(hash, name),
-      sizeBytes: toInt(attrs.size?.[0]) ?? toInt(tagText(item, 'size')) ?? toInt(tagAttr(item, 'enclosure', 'length')),
+      magnet: selected?.magnet ?? bareMagnet(hash, name),
+      sizeBytes: toInt(attrs.size?.[0]) ?? toInt(tagText(item, 'size')) ?? enclosureSize(enclosures, selected?.source),
       seeders,
       leechers,
       publishedAt: toMs(tagText(item, 'pubDate')),

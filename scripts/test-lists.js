@@ -111,12 +111,160 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
 
   console.log('[trackers]');
   const A = 'a'.repeat(40);
+  const trackersFor = (extra) => new URLSearchParams(magnet.buildMagnet(A, 'x', extra).split('?')[1]).getAll('tr');
   store.setAppliedFile(null);
+  check('a provider repeating the first built-in tracker adds no duplicate', eq(trackersFor([magnet.DEFAULT_TRACKERS[0]]), magnet.DEFAULT_TRACKERS));
   check('built-in trackers without a file', magnet.buildMagnet(A, 'x').includes('tracker.opentrackr.org'));
   store.setAppliedFile(base({ trackers: T(3) }));
   const m = magnet.buildMagnet(A, 'x', ['udp://extra.example:1']);
   check('the file replaces the default trackers', m.includes(encodeURIComponent(T(3)[0])) && !m.includes('opentrackr'));
   check('a tracker the caller passes still comes first', m.indexOf('extra.example') < m.indexOf('t0.example'));
+  const [firstTracker, second, third] = T(3);
+  const preferred = 'udp://T1.example.org:80/announce';
+  const https = 'https://Example.org:443/A?k=X';
+  const distinct = ['https://example.org/a?k=X', 'https://example.org/A?k=x'];
+  store.setAppliedFile(base({ trackers: [firstTracker, second, 'https://example.org/A?k=X', third, preferred] }));
+  check('first spelling wins within and across lists, preserving provider order, path and query case',
+    eq(trackersFor([preferred, https, preferred, ...distinct]), [preferred, https, ...distinct, firstTracker, third]));
+  check('provider order does not change later defaults', eq(trackersFor([]), [firstTracker, second, 'https://example.org/A?k=X', third]));
+  const torznab = await import('../utils/search/providers/torznab.ts');
+  const privateMagnet = `magnet:?xt=urn:btih:${A}&tr=https%3A%2F%2Fprivate.example%2Fannounce`;
+  const feed = `<rss><channel><item><title>Private</title><link>${privateMagnet.replace('&', '&amp;')}</link></item></channel></rss>`;
+  check('a supplied private indexer magnet gets no public trackers', torznab.parse(feed, { limit: 1 })[0]?.magnet === privateMagnet);
+  const indexerItem = fields => torznab.parse(
+    `<rss><channel><item><title>Example</title>${fields}</item></channel></rss>`, { limit: 1 })[0];
+  const itemMagnet = fields => indexerItem(fields)?.magnet;
+  const onlyHash = `<torznab:attr name="infohash" value="${A}"/>`;
+  check('magnet enclosure retains the supplied tracker even with an HTTP link',
+    itemMagnet(`<link>https://indexer.example/file</link><enclosure url="${privateMagnet.replace('&', '&amp;')}"/>`) === privateMagnet);
+  check('do not make a public magnet for an explicitly private hash without a supplied magnet',
+    itemMagnet(onlyHash + '<torznab:attr name="private" value="1"/>') === undefined);
+  check('unclassified indexer hashes receive no public trackers',
+    itemMagnet(onlyHash) === `magnet:?xt=urn:btih:${A.toLowerCase()}&dn=Example`);
+  const enclosed = `<enclosure url="${privateMagnet.replace('&', '&amp;')}"/>`;
+  const privateFlag = '<torznab:attr name="private" value="1"/>';
+  check('numbered conflicting topics cannot redirect the selected torrent',
+    itemMagnet(enclosed.replace('?xt=', `?xt.1=urn:btih:${'b'.repeat(40)}&amp;xt=`)) === undefined);
+  for (const key of ['%78t', 'x%74', '%78%74', '%78%74%2E1', 'x\t%74']) {
+    const conflict = indexerItem(enclosed.replace('"/>', `&amp;${key}=urn:btih:${'b'.repeat(40)}"/>`));
+    const resolved = conflict && await agg.resolveResult(conflict, new AbortController().signal);
+    check(`conflicting topic under ${key} cannot reach Add`, !resolved);
+  }
+  const resolvePrivate = async enclosure => {
+    const row = indexerItem(privateFlag + enclosure);
+    return row && (await agg.resolveResult(row, new AbortController().signal)).magnet;
+  };
+  const appendField = field => enclosed.replace('"/>', `&amp;${field}"/>`);
+  for (const field of ['tr.1=ftp://other.example/a', 'tr=%zz', '%74r.2=', 'tr', 'TR.3=%20https://example.org/a']) {
+    check(`invalid tracker field drops out before Add: ${field}`,
+      await resolvePrivate(appendField(field)) === privateMagnet);
+  }
+  for (const key of ['tr.', 'tr.backup', '%74r%2Eextra', 'TR.1a', 'tr.2.3', 'tr.%zz']) {
+    check(`private magnet cannot rely on ${key}`, !await resolvePrivate(enclosed.replace('tr=', key + '=')));
+    check(`${key} cannot reach the native tracker list beside a valid tracker`,
+      await resolvePrivate(appendField(key + '=https%3A%2F%2Funselected.example%2Fa')) === privateMagnet);
+  }
+  for (const key of ['xt.', 'xt.old', 'x%74%2E1a', 'xt.%FF']) {
+    check(`${key} cannot supply a topic`, !await resolvePrivate(enclosed.replace('xt=', key + '=')));
+    check(`${key} cannot override a valid topic`,
+      await resolvePrivate(appendField(key + '=urn:btih:' + 'b'.repeat(40))) === privateMagnet);
+  }
+  const v2 = 'urn:btmh:1220' + 'ab'.repeat(32);
+  for (const field of ['%78t', '%78t=', 'xt=', '%78t=urn:sha1:ABC', 'xt.2=urn%3Asha1%3AABC',
+    '%78%74=urn:btmh:1220', 'xt=' + v2.slice(0, -1), 'xt=' + v2 + 'f', 'xt=' + v2.slice(0, -1) + 'z',
+    'xt=' + v2.replace('1220', '1120'), 'xt=urn:btmh:1220' + 'B'.repeat(52) + '====']) {
+    check(`unsupported exact topic cannot reach Add: ${field}`, !await resolvePrivate(appendField(field)));
+  }
+  check('lowercase base32 BTIH reaches the native decoder in uppercase',
+    await resolvePrivate(enclosed.replace(A, 'b'.repeat(32))) === privateMagnet.replace(A, 'B'.repeat(32)));
+  check('hybrid magnet keeps its v1 hash, v2 hash and private tracker',
+    await resolvePrivate(appendField('xt=' + v2)) === privateMagnet + '&xt=' + v2);
+  check('encoded numbered hybrid topics work with v2 first',
+    await resolvePrivate(enclosed.replace('?xt=', '?%78t%2E12=' + encodeURIComponent(v2) + '&amp;xt.13=')) ===
+      privateMagnet.replace('?xt=', '?xt=' + v2 + '&xt='));
+  const padded = 'urn:btmh:1220' + 'B'.repeat(51) + 'Q====';
+  check('hybrid accepts the native padded base32 form',
+    await resolvePrivate(appendField('xt=' + padded)) === privateMagnet + '&xt=' + padded);
+  check('a v2-only magnet still has no v1 search identity',
+    !await resolvePrivate(enclosed.replace('urn:btih:' + A, v2)));
+  for (const key of ['%74r', 't%72', '%74%72', '%54R%2E2']) {
+    const item = indexerItem(privateFlag + enclosed.replace('tr=', key + '='));
+    check(`encoded private tracker ${key} reaches Add without public trackers`,
+      item && (await agg.resolveResult(item, new AbortController().signal)).magnet === privateMagnet);
+  }
+  check('encoded topic alone supplies the canonical hash key', itemMagnet(enclosed.replace('xt=', '%78%74=')) === privateMagnet);
+  check('double-encoded tracker key is not a tracker', !indexerItem(privateFlag + enclosed.replace('tr=', '%2574r=')));
+  check('malformed unrelated key leaves the private tracker intact',
+    itemMagnet(privateFlag + enclosed.replace('?xt=', '?%zz=x&amp;xt=')) === privateMagnet.replace('?xt=', '?%zz=x&xt='));
+  const numbered = indexerItem(privateFlag + enclosed.replace('tr=', 'tr.1='));
+  check('numbered private tracker reaches Add under the literal key librqbit reads',
+    numbered && (await agg.resolveResult(numbered, new AbortController().signal)).magnet === privateMagnet);
+  const extra = 'https://second.example/Announce?name=A+B&part=2';
+  const multi = itemMagnet(privateFlag + enclosed.replace('tr=', 'TR.2=').replace('"/>', '&amp;TR=' + encodeURIComponent(extra) + '"/>'));
+  check('all recognized tracker keys preserve order and encoded values',
+    multi === privateMagnet + '&tr=' + encodeURIComponent(extra) &&
+    eq(new URL(multi).searchParams.getAll('tr'), ['https://private.example/announce', extra]));
+  check('a tracker in a URL fragment does not qualify a private magnet',
+    itemMagnet(privateFlag + enclosed.replace('&amp;tr=', '&amp;dn=x#note&amp;tr=')) === undefined);
+  const asLink = '<link><![CDATA[' + privateMagnet + ']]></link>';
+  check('real link text in CDATA remains usable', itemMagnet(privateFlag + asLink) === privateMagnet);
+  const { tagFields } = await import('../utils/search/text.ts');
+  for (const [kind, wrap] of [
+    ['comment', text => '<!--' + text + '-->'],
+    ['description', text => '<description><![CDATA[' + text + ']]></description>'],
+  ]) {
+    check(kind + ' does not contribute raw tag fields', tagFields(wrap(enclosed), 'enclosure').length === 0);
+    for (const [field, text] of [['enclosure', enclosed], ['link', '<link>' + privateMagnet + '</link>'],
+      ['attribute', enclosed.replace('enclosure url=', 'torznab:attr name="magneturl" value=')]]) {
+      check(kind + ' cannot supply a private ' + field, !indexerItem(onlyHash + privateFlag + wrap(text)));
+    }
+    check(kind + ' cannot hide the real private flag', !indexerItem(onlyHash + wrap('</item>') + privateFlag));
+  }
+  check('a tracker-like display name is not a tracker',
+    itemMagnet(privateFlag + enclosed.replace('tr=', 'dn=test?tr=')) === undefined);
+  check('a malformed tracker cannot mask a usable enclosure',
+    itemMagnet(`<link>magnet:?xt=urn:btih:${A}&amp;tr=none</link>` + enclosed) === privateMagnet);
+  check('only an exact enclosure attribute can supply a magnet',
+    itemMagnet(enclosed.replace('url=', `originalUrl="magnet:?xt=urn:btih:${'b'.repeat(40)}" url=`)) === privateMagnet);
+  check('HTTP enclosures do not hide later magnets',
+    itemMagnet(privateFlag + '<enclosure url="https://indexer.example/file"/>' + enclosed) === privateMagnet);
+  const withCover = '<enclosure url="https://indexer.example/cover" length="2000"/>' +
+    enclosed.replace('url=', 'length="1234567890" url=');
+  check('the size belongs to the magnet enclosure', torznab.parse(
+    `<rss><channel><item><title>Example</title>${withCover}</item></channel></rss>`, { limit: 1 })[0]?.sizeBytes === 1234567890);
+  const cover = '<enclosure type="IMAGE/JPEG" url="https://indexer.example/cover" length="2000"/>';
+  const bare = length => `<enclosure url="magnet:?xt=urn:btih:${A}" length="${length}"/>`;
+  check('a cover alone cannot provide torrent size', indexerItem(onlyHash + cover)?.sizeBytes === undefined);
+  check('the bare enclosure belongs to the tracked link with the same hash',
+    indexerItem(privateFlag + asLink + cover + bare(456))?.sizeBytes === 456);
+  check('multiple same-hash enclosures with conflicting lengths leave size unknown',
+    indexerItem(asLink + bare(456) + bare(457))?.sizeBytes === undefined);
+  check('duplicate exact matches with conflicting lengths leave size unknown',
+    indexerItem(withCover + enclosed.replace('url=', 'length="99" url='))?.sizeBytes === undefined);
+  check('a typed torrent enclosure wins over the cover', indexerItem(onlyHash + cover +
+    '<enclosure type="Application/X-Bittorrent" url="https://indexer.example/file" length="987"/>')?.sizeBytes === 987);
+  check('a typed non-torrent attachment is not a fallback for torrent size',
+    indexerItem(onlyHash + '<enclosure type="text/plain" url="https://indexer.example/readme" length="15"/>')?.sizeBytes === undefined);
+  check('a missing length on the selected URL does not hide the only same-hash length',
+    indexerItem(enclosed + bare(456))?.sizeBytes === 456);
+  check('a lone untyped torrent download still supplies its length',
+    indexerItem(onlyHash + '<enclosure url="https://indexer.example/a.torrent" length="654"/>')?.sizeBytes === 654);
+  check('the exact URL takes precedence over a different same-hash enclosure',
+    indexerItem(asLink + bare(456) + withCover)?.sizeBytes === 1234567890);
+  check('explicit item size wins over enclosure fallback',
+    indexerItem('<size>777</size>' + withCover)?.sizeBytes === 777);
+  check('a quoted comparison does not end an enclosure', itemMagnet(privateFlag +
+    enclosed.replace('url=', 'title="HD > SD" url=')) === privateMagnet);
+  check('a quoted value cannot override a private flag', itemMagnet(onlyHash +
+    `<torznab:attr note="some value='0'" name="private" value="1"/>`) === undefined);
+  check('single-quoted private flag also prevents hash-only publication',
+    itemMagnet(onlyHash + "<torznab:attr name='private' value='1'/>") === undefined);
+  check('a bare link does not hide a tracker supplied in the enclosure',
+    itemMagnet(`<link>magnet:?xt=urn:btih:${A}</link>` + enclosed) === privateMagnet);
+  check('encoded topic separators in an enclosure retain its tracker',
+    itemMagnet(enclosed.replace('urn:btih:', 'urn%3Abtih%3A')) === privateMagnet);
+  check('an enclosure for another hash does not replace the declared item',
+    itemMagnet(onlyHash + enclosed.replace(A, 'b'.repeat(40))) === undefined);
   store.setAppliedFile(base({ trackers: undefined }));
   check('a file without trackers keeps the built-in ones', magnet.defaultTrackers() === magnet.DEFAULT_TRACKERS);
   store.setAppliedFile(null);
@@ -233,7 +381,11 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   await C.runListCheck(h.d, { manual: false });
   check('a file over 256 KB is rejected before it is verified', eq(h.state().sources, { kind: 'rejected', why: 'schema' }));
   h = harness({ fetchThrows: true });
+  store.setAppliedFile(base({ trackers: T(3) }));
+  h.d.apply = store.setAppliedFile;
   await C.runListCheck(h.d, { manual: false });
+  check('failed refresh keeps the last applied trackers in provider-first order', eq(trackersFor([second]), [second, firstTracker, third]));
+  store.setAppliedFile(null);
   check('network error: failed (network), the ad list still runs', eq(h.state().sources, { kind: 'failed', why: 'network' }) && h.log.ad.length === 1);
   h = harness({ status: 503 });
   await C.runListCheck(h.d, { manual: false });

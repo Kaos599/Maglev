@@ -1,4 +1,5 @@
 // Magnet and info-hash helpers.
+import { trackerKey } from '../../modules/maglev-engine/src/trackerUrl.ts';
 import { listTrackers } from '../lists/store.ts';
 
 /** The built-in trackers. A signed source list can replace them: see defaultTrackers(). */
@@ -60,9 +61,20 @@ export function withTorrentSource(magnet: string, torrentUrl: string | undefined
   return `${magnet}&xs=${encodeURIComponent(torrentUrl)}`;
 }
 
+/** A custom indexer may omit privacy metadata. Do not add public trackers on its behalf. */
+export function bareMagnet(infoHash: string, name: string): string {
+  return `magnet:?xt=urn:btih:${infoHash.toLowerCase()}&dn=${encodeURIComponent(name)}`;
+}
+
+/** Keep the first spelling of each tracker, with provider addresses ahead of defaults. */
 export function buildMagnet(infoHash: string, name: string, extraTrackers: string[] = []): string {
-  const trackers = [...extraTrackers, ...defaultTrackers()];
-  let out = `magnet:?xt=urn:btih:${infoHash.toLowerCase()}&dn=${encodeURIComponent(name)}`;
-  for (const t of trackers) out += `&tr=${encodeURIComponent(t)}`;
+  const seen = new Set<string>();
+  let out = bareMagnet(infoHash, name);
+  for (const tracker of [...extraTrackers, ...defaultTrackers()]) {
+    const key = trackerKey(tracker);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out += `&tr=${encodeURIComponent(tracker)}`;
+  }
   return out;
 }
