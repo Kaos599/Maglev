@@ -14,11 +14,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.data.NameLinesStore
+import com.maglev.engine.ui.data.TabPrefsStore
+import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -38,6 +43,15 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
             // Settings › Tips, the pilot screen (US54).
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
+            },
+            // Settings › Appearance (US39). The settings holder is the host's one; without it there is nothing to show.
+            "/settings/interface" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                if (settings != null) {
+                    val nameLines = remember { NameLinesStore.open(context) }
+                    val tabPrefs = remember { TabPrefsStore.open(context) }
+                    InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                }
             },
         ),
     )
