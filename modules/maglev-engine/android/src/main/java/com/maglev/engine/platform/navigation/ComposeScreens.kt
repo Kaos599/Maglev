@@ -24,6 +24,7 @@ import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.data.NameLinesStore
 import com.maglev.engine.ui.data.TabPrefsStore
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.updates.UpdatesScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -52,6 +53,12 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                     val tabPrefs = remember { TabPrefsStore.open(context) }
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
+            },
+            // Settings › Updates (US55). The update holder is the host's one; the updater's actions are
+            // wired by the host that owns the one machine (none yet), so network buttons stay disabled.
+            "/settings/updates" to ComposeScreen { _, navigation ->
+                val updates = ComposeData.updates
+                if (updates != null) UpdatesScreen(navigation, updates)
             },
         ),
     )
