@@ -161,6 +161,8 @@ const PURE = [
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridTokenStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/kv/KvStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',
+  // The one registrable-host rule, shared with the redirect block key.
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/RegistrableHost.kt',
 ];
 const TEST_FILES = [`${SCREEN_TEST}/BrowserLogicTest.kt`, `${DATA_TEST}/BrowserPrefsStateTest.kt`, `${DATA_TEST}/BrowserSessionTest.kt`];
 
@@ -285,6 +287,7 @@ const COMPOSABLE = [
   `${DATA}/EngineFacts.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridTokenStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/RegistrableHost.kt',
 ];
 
 // The host interfaces the screen calls, at their signatures. The real ones live in the navigation

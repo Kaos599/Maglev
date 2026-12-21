@@ -26,6 +26,7 @@ internal data class BrowserPrefs(
     val popupPolicy: String = "ask",
     val popupAllowHosts: List<String> = emptyList(),
     val popupBlockHosts: List<String> = emptyList(),
+    val redirectBlockHosts: List<String> = emptyList(),
     val privateBrowsing: Boolean = false,
     val showFrequentSites: Boolean = true,
     val showBookmarksOnStart: Boolean = true,
@@ -153,6 +154,7 @@ internal fun browserPrefsOf(raw: String?): BrowserPrefs {
         popupPolicy = if (policy in POPUP_POLICIES) policy!! else "ask",
         popupAllowHosts = normalizeSiteList(o["popupAllowHosts"]),
         popupBlockHosts = normalizeSiteList(o["popupBlockHosts"]),
+        redirectBlockHosts = normalizeSiteList(o["redirectBlockHosts"]),
         privateBrowsing = o["privateBrowsing"] == true,
         showFrequentSites = o["showFrequentSites"] != false,
         showBookmarksOnStart = o["showBookmarksOnStart"] != false,
@@ -212,6 +214,14 @@ internal class BrowserPrefsStore(
                 current.allowAdsHosts.filter { !(key == it || key.endsWith(".$it")) }
             }
         update(mapOf("allowAdsHosts" to next))
+    }
+
+    /** "Block automatic redirects" on this site (setRedirectBlock in utils/browser/siteRules.ts). */
+    fun setRedirectBlocked(host: String, blocked: Boolean) {
+        val key = redirectSiteKey(host)
+        if (key.isEmpty()) return
+        val current = _prefs.value.redirectBlockHosts
+        update(mapOf("redirectBlockHosts" to (if (blocked) (current + key).distinct() else current.filter { it != key })))
     }
 
     /** The site's pop-up choice: a site is in at most one of the two lists. */

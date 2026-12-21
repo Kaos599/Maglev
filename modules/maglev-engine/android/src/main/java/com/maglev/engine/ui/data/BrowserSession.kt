@@ -49,6 +49,13 @@ internal fun browserHost(url: String?): String {
 /** `www.` dropped, so one choice covers a site and its www form (browserUrl.ts siteKey). */
 internal fun browserSiteKey(host: String?): String = (host ?: "").lowercase().removePrefix("www.")
 
+/**
+ * The key a redirect block is saved under (utils/browser/siteRules.ts redirectSiteKey): the
+ * registrable part, except that a name under a shared hosting suffix is its own site. The same
+ * rule Kotlin's RegistrableHost.siteOf already keeps.
+ */
+internal fun redirectSiteKey(address: String): String = com.maglev.engine.browser.RegistrableHost.siteOf(browserSiteHost(address))
+
 /** The in-memory tab session: open, select, close, update. One owner per Compose browser route. */
 internal class BrowserSession(
     initial: BrowserTabsState = BrowserTabsState(listOf(BrowserTab("tab-1")), "tab-1"),

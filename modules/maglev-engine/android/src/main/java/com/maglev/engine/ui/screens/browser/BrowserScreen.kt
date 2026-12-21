@@ -59,6 +59,7 @@ import com.maglev.engine.ui.data.StartRecent
 import com.maglev.engine.ui.data.activeTab
 import com.maglev.engine.ui.data.hostAllowed
 import com.maglev.engine.ui.data.isBlank
+import com.maglev.engine.ui.data.redirectSiteKey
 import com.maglev.engine.ui.kit.Banner
 import com.maglev.engine.ui.kit.BannerTone
 import com.maglev.engine.ui.kit.Button
@@ -179,6 +180,16 @@ internal fun BrowserScreen(
     val popupSiteMode = if (popupsBlockedAtSite) "block" else if (popupsAllowedHere) "allow" else "ask"
     // What a pop-up actually does here: the site's choice, or the browser's when the site has none.
     val effectivePopupMode = effectivePopupMode(popupSiteMode, prefs.popupPolicy)
+    // A blocked redirect counts only while its site is still on the block list, and not on a dead page.
+    val redirectHost = redirectSiteKey(pageHost)
+    val redirectsBlockedHere = prefs.redirectBlockHosts.contains(redirectHost)
+    val currentRedirects =
+        if (data.crashed || data.refused != null) {
+            emptyList()
+        } else {
+            data.blockedRedirects.filter { redirectSiteKey(it.sourceUrl) in prefs.redirectBlockHosts }
+        }
+    val hasBlockedRedirect = currentRedirects.isNotEmpty()
     val loading = page.loading
 
     val leaveEditing: () -> Unit = {
@@ -260,7 +271,7 @@ internal fun BrowserScreen(
                     saved = savedHere,
                     hasUrl = pageUrl.isNotEmpty(),
                     secure = page.secure,
-                    hasBlockedRedirect = data.blockedRedirects.isNotEmpty(),
+                    hasBlockedRedirect = hasBlockedRedirect,
                     tabCount = tabsState.tabs.size,
                     onStartEditing = { startEditing(null) },
                     onOpenBookmark = { navigation.push(Href.Path("/browser-bookmarks")) },
@@ -336,7 +347,6 @@ internal fun BrowserScreen(
                     }
                     PageCover.NONE -> Unit
                 }
-                if (data.crashed) CrashedPage(onReload = actions.onReload)
                 if (page.visitExempt && data.blockedPage == null) {
                     Box(
                         Modifier
@@ -353,6 +363,7 @@ internal fun BrowserScreen(
                         )
                     }
                 }
+                if (data.crashed) CrashedPage(onReload = actions.onReload)
                 FilesOverlay(count = foundCount, onOpen = actions.onOpenTransfer)
                 if (hintShown) {
                     FoundHint(
@@ -477,6 +488,8 @@ internal fun BrowserScreen(
         onPopupMode = { prefsStore.setPopupSite(pageHost, it) },
         popupsBlockedCount = 0,
         onToggleAds = { prefsStore.setAdsAllowed(pageHost, !allowedHere) },
+        redirectsBlocked = redirectsBlockedHere,
+        onToggleRedirects = if (redirectHost.isNotEmpty()) ({ blocked -> prefsStore.setRedirectBlocked(pageHost, blocked) }) else null,
         onClear =
             if (isWebPage) {
                 {

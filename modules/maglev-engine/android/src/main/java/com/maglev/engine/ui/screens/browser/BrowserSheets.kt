@@ -129,9 +129,12 @@ internal fun SiteSettingsSheet(
     popupsBlockedCount: Int,
     onToggleAds: () -> Unit,
     onClear: (() -> Unit)?,
+    redirectsBlocked: Boolean = false,
+    onToggleRedirects: ((Boolean) -> Unit)? = null,
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
+    val toggleRedirects = onToggleRedirects
     Sheet(visible = visible, onClose = onClose, title = SiteSheetCopy.title) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = MaglevSpacing.lg).padding(bottom = MaglevSpacing.sm),
@@ -217,6 +220,15 @@ internal fun SiteSettingsSheet(
                     onPress = { onPopupMode(value) },
                 )
             }
+        }
+        if (toggleRedirects != null) {
+            ListRow(
+                title = SiteSheetCopy.redirectToggle,
+                subtitle = SiteSheetCopy.redirectHint,
+                accessory = {
+                    Toggle(value = redirectsBlocked, onValueChange = toggleRedirects, accessibilityLabel = SiteSheetCopy.redirectToggle)
+                },
+            )
         }
         if (onClear != null) {
             Box(Modifier.padding(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.sm)) {

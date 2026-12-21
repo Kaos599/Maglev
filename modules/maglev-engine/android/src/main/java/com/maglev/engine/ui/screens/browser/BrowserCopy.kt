@@ -148,6 +148,8 @@ internal object SiteSheetCopy {
     const val blockHint = "Pop-ups from this site never open."
     const val useDefault = "Use browser default"
     const val useDefaultHint = "Uses the pop-up choice in Browser settings."
+    const val redirectToggle = "Block automatic redirects"
+    const val redirectHint = "Stops this site from moving you to another site by itself."
     const val redirectBlocked = "Redirect blocked"
     const val clear = "Clear data for this site"
     const val padlockLabel = "Site settings"

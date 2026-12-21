@@ -133,6 +133,28 @@ class BrowserPrefsStateTest {
     }
 
     @Test
+    fun `a redirect key is the registrable host, shared suffixes apart`() {
+        assertEquals("example.com", redirectSiteKey("https://www.example.com/x"))
+        assertEquals("bbc.co.uk", redirectSiteKey("https://m.bbc.co.uk/news"))
+        assertEquals("alice.github.io", redirectSiteKey("https://alice.github.io/x"))
+        assertEquals("192.168.1.4", redirectSiteKey("http://192.168.1.4:8080"))
+    }
+
+    @Test
+    fun `redirect blocking writes the site key and removes it again`() {
+        var saved: String? = """{"keepMe":1}"""
+        val store = BrowserPrefsStore(read = { saved }, write = { _, value -> saved = value })
+        store.reload()
+        store.setRedirectBlocked("https://www.example.com/x", blocked = true)
+        assertEquals(listOf("example.com"), store.prefs.value.redirectBlockHosts)
+        store.setRedirectBlocked("example.com", blocked = true)
+        assertEquals(listOf("example.com"), store.prefs.value.redirectBlockHosts)
+        store.setRedirectBlocked("https://m.example.com/", blocked = false)
+        assertEquals(emptyList<String>(), store.prefs.value.redirectBlockHosts)
+        assertEquals(1L, com.maglev.engine.util.Json.long(com.maglev.engine.util.Json.parseObject(saved)["keepMe"]))
+    }
+
+    @Test
     fun `a popup choice moves a site between the two lists`() {
         var saved: String? = """{"popupAllowHosts":["a.com"],"popupBlockHosts":["b.com"]}"""
         val store = BrowserPrefsStore(read = { saved }, write = { _, value -> saved = value })
