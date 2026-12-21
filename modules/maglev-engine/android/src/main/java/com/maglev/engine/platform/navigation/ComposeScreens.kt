@@ -19,6 +19,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.ui.screens.tips.TipsPositionStore
+import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
@@ -33,6 +35,10 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
         mapOf(
             // A debug destination, not in DESTINATIONS: the host pushes it in debug builds to prove the layer.
             "/compose-spike" to ComposeScreen { params, navigation -> ComposeSpikeScreen(params, navigation) },
+            // Settings › Tips, the pilot screen (US54).
+            "/settings/tips" to ComposeScreen { params, navigation ->
+                TipsScreen(params, navigation, TipsPositionStore(context))
+            },
         ),
     )
 
