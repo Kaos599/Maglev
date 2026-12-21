@@ -37,10 +37,16 @@ const fl = read('components/browser/FloatingSheet.tsx');
 const sh = read('components/ui/Sheet.tsx');
 check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID', 'returnFocusRef'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
 check('FloatingSheet wraps Sheet with variant="floating" and no raw Modal', /<Sheet\b[\s\S]*?variant="floating"/.test(fl) && !/<Modal\b/.test(fl));
-check('Sheet floating variant is inset 16 px with radius.xl corners and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(sh) && /borderRadius: radius\.xl/.test(sh) && /marginBottom: kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)/.test(sh));
+check('Sheet floating variant is inset 16 px with radius.xl corners and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(sh) && /borderRadius: radius\.xl/.test(sh) && /const bottomMargin = isFloating \? \(kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)\) : 0/.test(sh) && /marginBottom: bottomMargin/.test(sh));
 check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{onClose\}/.test(sh));
 check('Sheet follows its content height and moves TalkBack focus', /setAccessibilityFocus/.test(sh) && /accessibilityViewIsModal/.test(sh));
 check('Sheet honours reduce motion', /m\.disabled/.test(sh));
+{
+  const strip = (sh.match(/<GestureDetector gesture=\{pan\}>([\s\S]*?)<\/GestureDetector>/) || [])[1] || '';
+  check('Sheet drag to close has one detector, on the handle and title strip only', (sh.match(/<GestureDetector\b/g) || []).length === 1 && /grabber/.test(strip) && /styles\.title/.test(strip));
+  check('Sheet body (scroll view, children, footer) has no close gesture', strip !== '' && !/children|ScrollView|footer/.test(strip) && (sh.match(/usePanGesture\(/g) || []).length === 1);
+}
+check('a canceled gesture never dismisses', /if \(!e\.canceled && shouldDismissSheet\(/.test(sh));
 check('Sheet hands TalkBack focus back to its opener once it is gone', /recentlyPressed\(\)/.test(sh) && /overlayOpened\(\)/.test(sh) && /returnFocusTo\(focusTarget\(returnRef\.current, openerRef\.current\), overlayRef\.current\)/.test(sh) && /scheduleOnRN\(unmount\)/.test(sh));
 // A card that opens by itself must not send focus to whatever was pressed last.
 for (const [f, re] of [['components/browser/PopupCard.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/StarPrompt.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/HighlightSheet.tsx', /returnFocusRef=\{null\}/]]) {
