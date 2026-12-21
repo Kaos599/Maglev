@@ -267,6 +267,7 @@ if (!composePluginVersion || !composeJars.length || !hasComposeUi) {
     }
   }
   const composeCompiler = compilerClasspath(composePluginVersion);
+  const composePluginJar = composeJars.find((j) => /compose-compiler-plugin/.test(path.basename(j))) ?? composeJars[0];
   const composeStdlib = moduleJars('org.jetbrains.kotlin/kotlin-stdlib', composePluginVersion);
   const composeCp = [...extracted, ...(composeStdlib.length ? composeStdlib : stdlib), androidJar].join(path.delimiter);
   const composeOut = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-browser-compose-'));
@@ -288,7 +289,7 @@ if (!composePluginVersion || !composeJars.length || !hasComposeUi) {
     'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-no-stdlib',
     '-no-reflect',
-    `-Xplugin=${composeJars[0]}`,
+    `-Xplugin=${composePluginJar}`,
     '-classpath',
     composeCp,
     '-d',
