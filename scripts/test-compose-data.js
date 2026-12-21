@@ -76,15 +76,36 @@ function kotlinParams(src, name) {
     else if (src[i] === ')') depth--;
     i++;
   }
-  // Comments sit inside the parameter list and may hold commas or parens; they are not declarations.
-  const inner = src
-    .slice(start, i - 1)
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/\/\/[^\n]*/g, ' ');
+  // Split the parameter list on top-level commas. Comments and strings are skipped: a comma or a
+  // bracket in a doc comment is prose, not a parameter.
+  const body = src.slice(start, i - 1);
   const chunks = [];
   let chunk = '';
   let nested = 0;
-  for (const c of inner) {
+  for (let j = 0; j < body.length; j++) {
+    const c = body[j];
+    if (c === '/' && body[j + 1] === '/') {
+      const end = body.indexOf('\n', j);
+      j = end < 0 ? body.length : end;
+      chunk += ' ';
+      continue;
+    }
+    if (c === '/' && body[j + 1] === '*') {
+      const end = body.indexOf('*/', j + 2);
+      j = end < 0 ? body.length : end + 1;
+      chunk += ' ';
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const quote = c;
+      chunk += c;
+      for (j++; j < body.length && body[j] !== quote; j++) {
+        if (body[j] === '\\') { chunk += body[j]; j++; }
+        if (j < body.length) chunk += body[j];
+      }
+      if (j < body.length) chunk += body[j];
+      continue;
+    }
     if (c === ',' && nested === 0) {
       chunks.push(chunk);
       chunk = '';
@@ -220,9 +241,12 @@ function balanced(src) {
     /LocalHapticsEnabled\.current/.test(pressable) &&
     /if \(haptic != null && hapticsEnabled\)/.test(pressable) &&
     /if \(!silent && hapticsEnabled\)/.test(toggle));
-  check('the Compose host passes the saved setting to the theme',
-    /hapticsEnabled = theme\.hapticsEnabled/.test(composeHost) && /hapticsEnabled = ComposeData\.hapticsEnabled/.test(composeHost) &&
-    /val hapticsEnabled: Boolean\s+get\(\) = attached\?\.settings\?\.appearance\?\.value\?\.vibration \?: true/.test(composeData));
+  check('the Compose host provides the gate from the saved appearance',
+    /hapticsEnabled = saved\.vibration/.test(composeHost) &&
+    /\(appearance \?: unsaved\)\.collectAsState\(\)/.test(composeHost) &&
+    /appearance: StateFlow<UiAppearance>\? = ComposeData\.settings\?\.appearance/.test(composeHost) &&
+    /fun detach\(\)/.test(composeData) && /unregisterComponentCallbacks/.test(composeData) &&
+    /ComposeData\.detach\(\)/.test(host));
 
   // The legacy pure-black branch of ThemeContext is dead: the store migrates first, and
   // mergeWithDefaults fills `mode`, so `!rawMode` is never true. Prove it by running
@@ -368,46 +392,81 @@ function balanced(src) {
   // when a ported screen needs the field.
   const DOWNLOAD_UNMAPPED = {
     origin: 'the batch queue owns it',
-    sound: 'the add screens own it',
-    boostOff: 'the list does not show it',
-    downLimitBps: 'the download sheet owns it',
-    extractAudio: 'the download sheet owns it',
-    remuxToMp4: 'the download sheet owns it',
-    sessionBytes: 'Stats owns it',
-    bytesWifi: 'Stats owns it',
-    bytesMobile: 'Stats owns it',
-    boostMobileBytes: 'Stats owns it',
-    sortedInto: 'the download sheet owns it',
-    stats: 'Stats owns it',
-    fileKey: 'the download sheet owns it',
+    sound: 'the add and download options screens own it',
+    extractAudio: 'the download options screen owns it',
+    remuxToMp4: 'no screen reads it yet',
+    boostMobileBytes: 'the Stats recorder owns it',
+    stats: 'the Stats recorder owns it',
+    fileKey: 'the torrent and subtitle screens own it',
   };
-  const mappedFromTs = (f) => downloadKt.includes(f) || (DOWNLOAD_TS_ALIASES[f] || []).every((k) => downloadKt.includes(k));
-  const downloadMissing = downloadTs.filter((f) => !mappedFromTs(f) && !DOWNLOAD_UNMAPPED[f]);
+  // `(x || []).every()` is true for a field with no alias, which would hide every miss: an alias
+  // only counts when it exists and all of its Kotlin fields do.
+  const mappedFromTs = (kt, aliases, field) =>
+    kt.includes(field) || (aliases[field] !== undefined && aliases[field].every((k) => kt.includes(k)));
+  // The body of `fun name(...)` up to the next blank line, for the field-by-field read check.
+  const kotlinFunction = (src, name) => {
+    const m = new RegExp(`fun\\s+${name}\\s*\\(`).exec(src);
+    if (!m) return '';
+    const end = src.indexOf('\n\n', m.index);
+    return src.slice(m.index, end < 0 ? src.length : end);
+  };
+  // A field is fed from `source` when its assignment reads raw.<reader>("source") or raw["source"].
+  const fedFrom = (body, field, source) =>
+    new RegExp(`\\b${field} = [^\\n]*raw(?:\\.\\w+\\("${source}"\\)|\\["${source}"\\])`).test(body);
+
+  // What the transfers and download screens actually read from a download: DownloadCard renders
+  // one as `d` and compares two as `x`/`y`, downloadCopy and the download page use `d`. Comments
+  // are stripped, so a mention in prose is not a read.
+  const DOWNLOAD_SCREEN_FILES = [
+    'components/transfers/DownloadCard.tsx',
+    'components/transfers/DownloadStats.tsx',
+    'utils/downloadCopy.ts',
+    'app/(tabs)/index.tsx',
+    'app/download/[id].tsx',
+  ];
+  const downloadScreenSrc = DOWNLOAD_SCREEN_FILES.map(source).join('\n');
+  const downloadScreenReads = new Set(
+    [...downloadScreenSrc.matchAll(/\b(?:d|x|y|download|snap)\.([A-Za-z_$][\w$]*)/g)].map((m) => m[1]),
+  );
+  const notAField = [...downloadScreenReads].filter((f) => !downloadTs.includes(f));
+  check(`a transfers screen only reads DownloadSnapshot fields${notAField.length ? ' (' + notAField.join(', ') + ')' : ''}`, notAField.length === 0);
+
+  const downloadMissing = downloadTs.filter((f) => !mappedFromTs(downloadKt, DOWNLOAD_TS_ALIASES, f) && !DOWNLOAD_UNMAPPED[f]);
   check(`DownloadRow: ${downloadTs.length} DownloadSnapshot fields, all mapped or documented${downloadMissing.length ? ' (missing: ' + downloadMissing.join(', ') + ')' : ''}`, downloadMissing.length === 0);
-  check('DownloadRow: a documented miss is still real', Object.keys(DOWNLOAD_UNMAPPED).every((f) => downloadTs.includes(f) && !downloadKt.includes(f)));
+  const downloadReadButUnmapped = [...downloadScreenReads].filter((f) => downloadTs.includes(f) && !mappedFromTs(downloadKt, DOWNLOAD_TS_ALIASES, f));
+  check(`DownloadRow: every field a transfers screen reads is mapped${downloadReadButUnmapped.length ? ' (' + downloadReadButUnmapped.join(', ') + ')' : ''}`, downloadReadButUnmapped.length === 0);
+  const downloadUnreadUnmapped = downloadTs.filter((f) => !downloadScreenReads.has(f) && !mappedFromTs(downloadKt, DOWNLOAD_TS_ALIASES, f));
+  check('DownloadRow: the documented misses are exactly the fields no screen reads',
+    Object.keys(DOWNLOAD_UNMAPPED).every((f) => downloadTs.includes(f) && !downloadScreenReads.has(f) && !downloadKt.includes(f)) &&
+    downloadUnreadUnmapped.every((f) => DOWNLOAD_UNMAPPED[f]));
+  const downloadRenameOrphans = Object.values(DOWNLOAD_RENAMES).filter((src) => !downloadTs.includes(src));
+  check(`DownloadRow: every rename reads a field TS still has${downloadRenameOrphans.length ? ' (' + downloadRenameOrphans.join(', ') + ')' : ''}`, downloadRenameOrphans.length === 0);
   const downloadExtra = downloadKt.filter((f) => !downloadTs.includes(f) && !DOWNLOAD_RENAMES[f]);
   check(`DownloadRow: no field TS does not have${downloadExtra.length ? ' (' + downloadExtra.join(', ') + ')' : ''}`, downloadExtra.length === 0);
   check('DownloadRow maps eta to etaSeconds and keeps -1', /etaSeconds = raw\.long\("eta"\)/.test(transfers));
   check('DownloadStream is kind/segmentsDone/segmentsTotal',
     (kotlinParams(transfers, 'DownloadStream') || []).join() === tsProps(tsInterface(engineTypes, 'DownloadStream')).join());
-  // Both directions of the read: every row field comes from the payload key it names (or from
-  // the TS field it renames), so a declared field cannot be a constant.
-  const readKeys = new Set();
-  for (const m of transfers.matchAll(/raw\.\w+\("([^"]+)"\)|raw\["([^"]+)"\]/g)) readKeys.add(m[1] || m[2]);
-  const downloadUnread = downloadKt.filter((f) => !readKeys.has(DOWNLOAD_RENAMES[f] || f));
-  check(`DownloadRow: every field is fed from the payload${downloadUnread.length ? ' (' + downloadUnread.join(', ') + ')' : ''}`, downloadUnread.length === 0);
+  // The mapping itself, not the declaration: each field's assignment must read its own key, so
+  // swapping two same-typed reads (downBps for upBps) fails.
+  const downloadBody = kotlinFunction(transfers, 'downloadRow');
+  const downloadMisread = downloadKt.filter((f) => !fedFrom(downloadBody, f, DOWNLOAD_RENAMES[f] || f));
+  check(`DownloadRow: every field reads its own payload key${downloadMisread.length ? ' (' + downloadMisread.join(', ') + ')' : ''}`, downloadMisread.length === 0);
+
   const debridTs = tsProps(tsInterface(engineTypes, 'DebridJob'));
   const debridKt = kotlinParams(transfers, 'DebridRow') || [];
   const DEBRID_RENAMES = { errorCode: 'error', errorMessage: 'error' };
   const DEBRID_TS_ALIASES = { error: ['errorCode', 'errorMessage'] };
   const DEBRID_UNMAPPED = { files: 'the detail screen owns them' };
-  const debridMissing = debridTs.filter((f) => !(debridKt.includes(f) || (DEBRID_TS_ALIASES[f] || []).every((k) => debridKt.includes(k))) && !DEBRID_UNMAPPED[f]);
+  const debridMissing = debridTs.filter((f) => !mappedFromTs(debridKt, DEBRID_TS_ALIASES, f) && !DEBRID_UNMAPPED[f]);
   check(`DebridRow: ${debridTs.length} DebridJob fields, all mapped or documented${debridMissing.length ? ' (missing: ' + debridMissing.join(', ') + ')' : ''}`, debridMissing.length === 0);
   check('DebridRow: a documented miss is still real', Object.keys(DEBRID_UNMAPPED).every((f) => debridTs.includes(f) && !debridKt.includes(f)));
+  const debridRenameOrphans = Object.values(DEBRID_RENAMES).filter((src) => !debridTs.includes(src));
+  check(`DebridRow: every rename reads a field TS still has${debridRenameOrphans.length ? ' (' + debridRenameOrphans.join(', ') + ')' : ''}`, debridRenameOrphans.length === 0);
   const debridExtra = debridKt.filter((f) => !debridTs.includes(f) && !DEBRID_RENAMES[f]);
   check(`DebridRow: no field TS does not have${debridExtra.length ? ' (' + debridExtra.join(', ') + ')' : ''}`, debridExtra.length === 0);
-  const debridUnread = debridKt.filter((f) => !readKeys.has(DEBRID_RENAMES[f] || f));
-  check(`DebridRow: every field is fed from the payload${debridUnread.length ? ' (' + debridUnread.join(', ') + ')' : ''}`, debridUnread.length === 0);
+  const debridBody = kotlinFunction(transfers, 'debridRow');
+  const debridMisread = debridKt.filter((f) => !fedFrom(debridBody, f, DEBRID_RENAMES[f] || f));
+  check(`DebridRow: every field reads its own payload key${debridMisread.length ? ' (' + debridMisread.join(', ') + ')' : ''}`, debridMisread.length === 0);
   check('DebridRow keeps addedByMaglev unknown when the engine is older', /val addedByMaglev: Boolean\?/.test(transfers) && /booleanOrNull\("addedByMaglev"\)/.test(transfers));
 
   console.log('Transfers: the same defaults, the same totals');

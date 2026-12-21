@@ -292,6 +292,9 @@ export class MaglevSettingsStore {
 
   /**
    * Reset settings to canonical defaults.
+   *
+   * This replaces the whole payload, every field, so a write another store made since this cache
+   * was filled is dropped: a reset is the one update that cannot merge (unlike updateSettings).
    */
   public resetToDefaults(): MaglevSettings {
     this.settings = defaultSettings(this.listenPort);

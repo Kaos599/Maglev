@@ -44,6 +44,10 @@ internal object ComposeData {
     @Volatile
     private var attached: Attached? = null
 
+    /** The configuration watcher registered by [attach], and where it was registered. */
+    private var watcher: ComponentCallbacks? = null
+    private var watcherContext: Context? = null
+
     /** Everything that needs the app context, created once by [attach]. */
     private class Attached(context: Context) {
         // A notifications change is also written where the foreground service reads it with no JS
@@ -82,17 +86,13 @@ internal object ComposeData {
         val browserSettings: BrowserSettingsStore = BrowserSettingsStore.open(context)
     }
 
+    /** The configuration watcher registered by [attach], and where it was registered. */
+    private var watcher: ComponentCallbacks? = null
+    private var watcherContext: Context? = null
+
     /** The settings holder, or null before [attach] ran (no host, no settings). */
     val settings: SettingsStore?
         get() = attached?.settings
-
-    /**
-     * Settings › Appearance › Vibration, for the Compose kit's haptic gate. On until the
-     * settings attach; the React Native side reads the same saved field through
-     * SettingsContext's setHapticsEnabled.
-     */
-    val hapticsEnabled: Boolean
-        get() = attached?.settings?.appearance?.value?.vibration ?: true
 
     /** The one tab-prefs store: the tab bar and every settings screen read it. */
     val tabPrefs: TabPrefsStore?
@@ -143,7 +143,7 @@ internal object ComposeData {
                 if (attached == null) {
                     attached = Attached(app)
                     // A `system` mode follows the phone: the night-mode bit changes with a configuration change.
-                    app.registerComponentCallbacks(
+                    val watch =
                         object : ComponentCallbacks {
                             override fun onConfigurationChanged(newConfig: Configuration) {
                                 attached?.settings?.onSystemThemeChanged()
@@ -151,8 +151,10 @@ internal object ComposeData {
 
                             @Suppress("OVERRIDE_DEPRECATION")
                             override fun onLowMemory() {}
-                        },
-                    )
+                        }
+                    app.registerComponentCallbacks(watch)
+                    watcher = watch
+                    watcherContext = app
                 }
                 if (updatesHolder == null) updatesHolder = UpdatesStore(KvUpdateKv(app))
             }
@@ -160,6 +162,16 @@ internal object ComposeData {
         // The Assistant gate can change while the app runs (its own screen writes the key).
         assistant.value = assistantEnabled(app)
         onForeground()
+    }
+
+    /** Releases the attached holders and the configuration watcher, for the module's teardown. */
+    fun detach() {
+        synchronized(this) {
+            watcher?.let { watcherContext?.unregisterComponentCallbacks(it) }
+            watcher = null
+            watcherContext = null
+            attached = null
+        }
     }
 
     /** Back in the foreground: the React Native screens may have changed a setting meanwhile. */

@@ -181,12 +181,15 @@ internal data class DownloadRow(
     val boostOff: Boolean = false,
     /** This download's own speed limit, 0 = none. */
     val downLimitBps: Long = 0,
+    /** Type folder segment chosen for this download, or null when unsorted. */
     val sortedInto: String? = null,
     /** The file's key inside its debrid job. */
     val fileKey: String? = null,
     /** Payload bytes this engine downloaded: the average speed. */
     val sessionBytes: Long = 0,
+    /** Of the bytes moved: on an unmetered link. */
     val bytesWifi: Long = 0,
+    /** The same on a metered link. */
     val bytesMobile: Long = 0,
 ) {
     /** The HTTP status of the error, the detail page's name for [errorHttpStatus]. */

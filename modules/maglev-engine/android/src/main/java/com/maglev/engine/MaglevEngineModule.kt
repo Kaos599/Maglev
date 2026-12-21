@@ -173,6 +173,7 @@ class MaglevEngineModule(reactContext: ReactApplicationContext) :
         networkWatcher = null
         context?.let { AppIconManager.applyPending(it) }
         EngineHost.emitter = null
+        ComposeData.detach()
         FilterStore.listener = null
         WebViewSupport.settledListener = null
         pendingPick?.resolve(mapOf("ok" to true, "cancelled" to true))
