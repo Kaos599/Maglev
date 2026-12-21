@@ -28,6 +28,16 @@ internal data class UiAppearance(
     val vibration: Boolean = DEFAULT_VIBRATION,
 )
 
+/**
+ * The power settings a Compose screen reads and writes (MaglevSettings.types.ts PowerSettings):
+ * whether downloads wait for the charger, and the battery level under which they pause
+ * (0 turns it off).
+ */
+internal data class UiPower(
+    val downloadOnlyWhileCharging: Boolean = DEFAULT_DOWNLOAD_ONLY_WHILE_CHARGING,
+    val batteryCutoffThreshold: Int = DEFAULT_BATTERY_CUTOFF,
+)
+
 /** The kv key the React Native settings store writes (MaglevSettingsStore.ts `storageKey`). */
 internal const val SETTINGS_KEY = "maglev_settings"
 
@@ -43,6 +53,8 @@ internal const val DEFAULT_SHOW_SPEED_TOTALS = false
 internal const val DEFAULT_SWIPE_ACTIONS = true
 internal const val DEFAULT_SHOW_FILE_ICONS = true
 internal const val DEFAULT_VIBRATION = true
+internal const val DEFAULT_DOWNLOAD_ONLY_WHILE_CHARGING = false
+internal const val DEFAULT_BATTERY_CUTOFF = 20
 
 /** Every mode constants/theme.ts has a palette for. */
 internal val APPEARANCE_MODES: Set<String> = setOf("oled", "dim", "light")
@@ -99,6 +111,19 @@ internal fun appearanceOf(settings: Map<String, Any?>, systemLight: Boolean = fa
 }
 
 /**
+ * The power settings a saved body asks for, read exactly as the React Native screen reads them
+ * (`settings.power` in app/settings/power.tsx): a missing or mistyped field is the schema default.
+ * The cutoff is not clamped here: the schema says 0 to 100, and the slider shows whatever is saved.
+ */
+internal fun powerOf(settings: Map<String, Any?>): UiPower {
+    val power = settings["power"] as? Map<*, *> ?: emptyMap<Any, Any>()
+    return UiPower(
+        downloadOnlyWhileCharging = power["downloadOnlyWhileCharging"] as? Boolean ?: DEFAULT_DOWNLOAD_ONLY_WHILE_CHARGING,
+        batteryCutoffThreshold = (power["batteryCutoffThreshold"] as? Number)?.toInt() ?: DEFAULT_BATTERY_CUTOFF,
+    )
+}
+
+/**
  * The settings body of a stored payload. The store saves `{version, settings}`; an older payload
  * is the body itself. Unreadable or empty JSON is an empty body, which reads as every default.
  */
@@ -111,7 +136,7 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
 }
 
 /**
- * The stored payload with [appearance] written into it.
+ * The stored payload with [appearance] written into it, and [power] when given.
  *
  * It is a read-modify-write of the one payload the app already keeps: every other setting and
  * the schema version stay exactly as they were, so this host never drops a field it does not
@@ -122,7 +147,7 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
  * a change here can be overwritten by the next change there. One writer per field is the rule
  * until the JavaScript store is retired.
  */
-internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
+internal fun settingsJson(raw: String?, appearance: UiAppearance, power: UiPower? = null): String {
     val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
     val envelope = parsed["settings"] is Map<*, *>
     @Suppress("UNCHECKED_CAST")
@@ -148,6 +173,15 @@ internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
     appearanceMap["showFileIcons"] = appearance.showFileIcons
     appearanceMap["vibration"] = appearance.vibration
     body["appearance"] = appearanceMap
+
+    if (power != null) {
+        val powerMap = LinkedHashMap<String, Any?>()
+        val savedPower = body["power"] as? Map<*, *>
+        if (savedPower != null) for ((key, value) in savedPower) powerMap[key.toString()] = value
+        powerMap["downloadOnlyWhileCharging"] = power.downloadOnlyWhileCharging
+        powerMap["batteryCutoffThreshold"] = power.batteryCutoffThreshold
+        body["power"] = powerMap
+    }
 
     val out = LinkedHashMap<String, Any?>()
     if (envelope) {

@@ -151,6 +151,57 @@ class SettingsStateTest {
         assertEquals(1, kv.writes)
     }
 
+    @Test
+    fun `power reads the schema defaults and the saved values`() {
+        val defaults = powerOf(emptyMap())
+        assertFalse(defaults.downloadOnlyWhileCharging)
+        assertEquals(20, defaults.batteryCutoffThreshold)
+        val saved = powerOf(mapOf("power" to mapOf("downloadOnlyWhileCharging" to true, "batteryCutoffThreshold" to 42)))
+        assertTrue(saved.downloadOnlyWhileCharging)
+        assertEquals(42, saved.batteryCutoffThreshold)
+        // A mistyped field is the default, as the React Native read falls back.
+        val odd = powerOf(mapOf("power" to mapOf("downloadOnlyWhileCharging" to "yes", "batteryCutoffThreshold" to "low")))
+        assertFalse(odd.downloadOnlyWhileCharging)
+        assertEquals(20, odd.batteryCutoffThreshold)
+    }
+
+    @Test
+    fun `a power write keeps appearance and every other field`() {
+        val saved = """{"version":5,"settings":{"appearance":{"mode":"dim","accent":"pink"},"network":{"listeningPort":6881}}}"""
+        val written =
+            settingsJson(
+                saved,
+                appearanceOf(settingsBody(saved)),
+                UiPower(downloadOnlyWhileCharging = true, batteryCutoffThreshold = 0),
+            )
+        val body = settingsBody(written)
+        assertEquals("dim", appearanceOf(body).mode)
+        assertEquals("pink", appearanceOf(body).accent)
+        assertEquals(UiPower(downloadOnlyWhileCharging = true, batteryCutoffThreshold = 0), powerOf(body))
+        assertTrue(written.contains("\"listeningPort\":6881"))
+        // Power fields the screen does not know are kept.
+        val extra = settingsJson("""{"power":{"autoExitOnComplete":true,"batteryCutoffThreshold":20}}""", UiAppearance(), UiPower(batteryCutoffThreshold = 35))
+        assertTrue(extra.contains("\"autoExitOnComplete\":true"))
+        assertEquals(35, powerOf(settingsBody(extra)).batteryCutoffThreshold)
+    }
+
+    @Test
+    fun `the store writes power once and reads it back`() {
+        val kv = MemoryKv("""{"version":5,"settings":{"appearance":{"mode":"dim"},"power":{"batteryCutoffThreshold":20}}}""")
+        val store = SettingsStore(kv)
+        store.reload()
+        assertEquals(20, store.power.value.batteryCutoffThreshold)
+        store.updatePower { it.copy(batteryCutoffThreshold = 45) }
+        assertEquals(45, store.power.value.batteryCutoffThreshold)
+        assertEquals(1, kv.writes)
+        assertEquals(45, powerOf(settingsBody(kv.value)).batteryCutoffThreshold)
+        // The appearance it did not touch is still there.
+        assertEquals("dim", appearanceOf(settingsBody(kv.value)).mode)
+        // The same value writes nothing.
+        store.updatePower { it }
+        assertEquals(1, kv.writes)
+    }
+
     private class MemoryKv(var value: String?) : SettingsKv {
         var writes = 0
             private set
