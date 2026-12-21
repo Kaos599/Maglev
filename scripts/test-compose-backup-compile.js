@@ -266,6 +266,17 @@ internal fun SettingsCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {}
+
+@Composable
+internal fun FocusAnchor(
+    anchorKey: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    content()
+}
+
+internal fun rowKey(title: String): String = "row:" + title.lowercase()
 `;
 
 for (const [name, text] of [
@@ -285,9 +296,9 @@ const realKit = fs
   .filter((f) => f.endsWith('.kt'))
   .map((f) => read(`${UI}/kit/${f}`))
   .join('\n');
-const realShell = read(`${UI}/screens/settings/SettingsPage.kt`);
+const realShell = read(`${UI}/screens/settings/SettingsPage.kt`) + read(`${UI}/screens/settings/SettingsFocus.kt`) + read(`${UI}/screens/settings/SettingsSearch.kt`);
 check('every stubbed kit signature still exists in the kit', ['fun KitText(', 'fun Banner(', 'fun Button(', 'fun ListRow(', 'fun Toggle('].every((f) => realKit.includes(f)));
-check('every stubbed shell signature still exists in the shell', ['fun SettingsPage(', 'fun SettingsCard('].every((f) => realShell.includes(f)));
+check('every stubbed shell signature still exists in the shell', ['fun SettingsPage(', 'fun SettingsCard(', 'fun FocusAnchor(', 'fun rowKey('].every((f) => realShell.includes(f)));
 check('the screen is the one compiled', sources.some((s) => s.endsWith('BackupScreen.kt')));
 
 const runtimeCp = [...stdlib, ...coroutines, ...annotations, ...collections, ...composeJars, androidJar].join(path.delimiter);

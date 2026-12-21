@@ -276,6 +276,10 @@ const unique = (list) => [...new Set(list)];
   check('every control is a kit one: the screen draws no target smaller than 44 dp', !/\.(size|height|width)\(\s*\d/.test(ktScreen) && /ListRow\(|Toggle\(|Button\(|Banner\(/.test(ktScreen));
   check('the restore button is disabled only when nothing is ticked', /disabled = st\.parts\.isEmpty\(\) && !st\.stats/.test(ktScreen));
   check('the confirming restore is the danger variant', /if \(st\.confirming\) ButtonVariant\.Danger else ButtonVariant\.Primary/.test(ktScreen));
+  check(
+    'every row is a focus anchor, as RN ListRow wraps itself',
+    calls(ktScreen, 'ListRow').length > 0 && calls(ktScreen, 'FocusAnchor').length === calls(ktScreen, 'ListRow').length,
+  );
 
   // --- one source, no second stack ------------------------------------------------------------
   console.log('One source of truth');

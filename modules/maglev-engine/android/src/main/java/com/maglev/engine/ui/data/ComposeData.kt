@@ -12,8 +12,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * Compose layer only reads the flows.
  *
  * The settings-adjacent stores live here once, not on each screen: the settings payload, the tab
- * prefs (the tab bar and Settings › Appearance read the same one), the Assistant gate and the
- * Settings hub's prefs. A screen that opened its own copy would be a second source of truth.
+ * prefs (the tab bar and Settings › Appearance read the same one), the Assistant gate, the
+ * Settings hub's prefs and the Backup screen's two UI-only preferences. A screen that opened its
+ * own copy would be a second source of truth.
  *
  * The engine events arrive here from the same emitter that sends them to JavaScript, so the two
  * UIs see one answer, not two reads. The settings come from the one payload both stores share.

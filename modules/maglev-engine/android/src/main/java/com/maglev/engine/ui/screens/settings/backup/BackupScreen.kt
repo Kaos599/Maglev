@@ -19,8 +19,10 @@ import com.maglev.engine.ui.kit.ButtonVariant
 import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.ListRow
 import com.maglev.engine.ui.kit.Toggle
+import com.maglev.engine.ui.screens.settings.FocusAnchor
 import com.maglev.engine.ui.screens.settings.SettingsCard
 import com.maglev.engine.ui.screens.settings.SettingsPage
+import com.maglev.engine.ui.screens.settings.rowKey
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
 import com.maglev.engine.ui.theme.MaglevTypeSize
@@ -201,31 +203,37 @@ private fun IdleBlock(
     onPick: () -> Unit,
 ) {
     SettingsCard {
-        ListRow(
-            icon = "upload",
-            title = BackupCopy.Export.title,
-            subtitle = BackupCopy.Export.subtitle,
-            onPress = if (busy) null else onExport,
-            disabled = busy,
-        )
-        ListRow(
-            icon = "download",
-            title = BackupCopy.Restore.title,
-            subtitle = BackupCopy.Restore.subtitle,
-            onPress = if (busy) null else onPick,
-            disabled = busy,
-        )
-        ListRow(
-            title = BackupCopy.IncludeStats.title,
-            accessory = {
-                Toggle(
-                    value = includeStats,
-                    onValueChange = onIncludeStats,
-                    accessibilityLabel = BackupCopy.IncludeStats.title,
-                )
-            },
-            disabled = busy,
-        )
+        FocusAnchor(rowKey(BackupCopy.Export.title)) {
+            ListRow(
+                icon = "upload",
+                title = BackupCopy.Export.title,
+                subtitle = BackupCopy.Export.subtitle,
+                onPress = if (busy) null else onExport,
+                disabled = busy,
+            )
+        }
+        FocusAnchor(rowKey(BackupCopy.Restore.title)) {
+            ListRow(
+                icon = "download",
+                title = BackupCopy.Restore.title,
+                subtitle = BackupCopy.Restore.subtitle,
+                onPress = if (busy) null else onPick,
+                disabled = busy,
+            )
+        }
+        FocusAnchor(rowKey(BackupCopy.IncludeStats.title)) {
+            ListRow(
+                title = BackupCopy.IncludeStats.title,
+                accessory = {
+                    Toggle(
+                        value = includeStats,
+                        onValueChange = onIncludeStats,
+                        accessibilityLabel = BackupCopy.IncludeStats.title,
+                    )
+                },
+                disabled = busy,
+            )
+        }
     }
     Caption(BackupCopy.IncludeStats.note)
     Caption(if (lastAt > 0) BackupCopy.last(relativeTime(lastAt, System.currentTimeMillis())) else BackupCopy.never)
@@ -245,28 +253,32 @@ private fun PreviewBlock(
     Caption(BackupCopy.partsHeader)
     SettingsCard {
         for (part in availableParts(st.backup)) {
-            ListRow(
-                title = part.label,
-                accessory = {
-                    Toggle(
-                        value = part in st.parts,
-                        onValueChange = { on -> onTogglePart(part, on) },
-                        accessibilityLabel = part.label,
-                    )
-                },
-            )
+            FocusAnchor(rowKey(part.label)) {
+                ListRow(
+                    title = part.label,
+                    accessory = {
+                        Toggle(
+                            value = part in st.parts,
+                            onValueChange = { on -> onTogglePart(part, on) },
+                            accessibilityLabel = part.label,
+                        )
+                    },
+                )
+            }
         }
         if (hasStats(st.backup)) {
-            ListRow(
-                title = BackupCopy.IncludeStats.restore,
-                accessory = {
-                    Toggle(
-                        value = st.stats,
-                        onValueChange = onToggleStats,
-                        accessibilityLabel = BackupCopy.IncludeStats.restore,
-                    )
-                },
-            )
+            FocusAnchor(rowKey(BackupCopy.IncludeStats.restore)) {
+                ListRow(
+                    title = BackupCopy.IncludeStats.restore,
+                    accessory = {
+                        Toggle(
+                            value = st.stats,
+                            onValueChange = onToggleStats,
+                            accessibilityLabel = BackupCopy.IncludeStats.restore,
+                        )
+                    },
+                )
+            }
         }
     }
     if (BackupPart.TORRENTS in st.parts || BackupPart.DOWNLOADS in st.parts) Caption(BackupCopy.torrentsNote)
