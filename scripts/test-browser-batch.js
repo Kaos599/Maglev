@@ -87,6 +87,57 @@ async function main() {
   check('nothing new, all duplicates', s(0, 2, 0) === '2 already in Transfers.');
   check('one failed says file, not files', s(0, 0, 1) === "Couldn't add 1 file.");
 
+  console.log('batch naming');
+  const clean = (raw) => raw.split(/[/\\]/).pop().replace(/[:*?"<>|]/g, '_').trim() || 'download';
+  const genericVideo = item('vid1', {
+    name: 'videoplayback.mp4',
+    kind: 'video',
+    mime: 'video/mp4',
+    ext: 'mp4',
+    pageUrl: 'https://site.test/watch?v=1',
+    pageTitle: '',
+  });
+  check(
+    'defaultBatchName keeps item name when nameFilesAfterPage is off',
+    b.defaultBatchName(genericVideo, { url: 'https://site.test/watch?v=1', title: 'Cool Video' }, false, clean) === 'videoplayback.mp4',
+  );
+  check(
+    'defaultBatchName uses current page title when url matches and nameFilesAfterPage is on',
+    b.defaultBatchName(genericVideo, { url: 'https://site.test/watch?v=1', title: 'Cool Video' }, true, clean) === 'Cool Video.mp4',
+  );
+  check(
+    'defaultBatchName ignores current page title when url differs',
+    b.defaultBatchName(genericVideo, { url: 'https://other.test/page', title: 'Wrong Title' }, true, clean) === 'videoplayback.mp4',
+  );
+  check(
+    'defaultBatchName sanitizes computed name',
+    b.defaultBatchName(genericVideo, { url: 'https://site.test/watch?v=1', title: 'A:B*C' }, true, clean) === 'A_B_C.mp4',
+  );
+  check(
+    'defaultBatchName leaves stream item name untouched',
+    b.defaultBatchName(hls, { url: 'https://site.test/a', title: 'Stream Title' }, true, clean) === 'v.m3u8',
+  );
+  check(
+    'resolveBatchName prefers sanitized custom name over default',
+    b.resolveBatchName(item('a'), { a: '  dir/my:file.pdf  ' }, 'default.pdf', clean) === 'my_file.pdf',
+  );
+  check(
+    'resolveBatchName falls back to default when custom name is blank or whitespace',
+    b.resolveBatchName(item('a'), { a: '   ' }, 'page-title.pdf', clean) === 'page-title.pdf',
+  );
+  check(
+    'resolveBatchName returns undefined when custom name is blank and default matches item name',
+    b.resolveBatchName(item('a'), { a: '  ' }, 'a.pdf', clean) === undefined,
+  );
+  check(
+    'resolveBatchName returns undefined when no custom name and default matches item name',
+    b.resolveBatchName(item('a'), undefined, 'a.pdf', clean) === undefined,
+  );
+  check(
+    'resolveBatchName returns default when it differs from item name and no custom name is set',
+    b.resolveBatchName(item('a'), {}, 'renamed.pdf', clean) === 'renamed.pdf',
+  );
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
@@ -101,6 +152,10 @@ async function main() {
   check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /isInstaller\(/.test(sheet));
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(scr) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
+  check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
+  check('the batch sheet passes custom names to onStart', /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
+  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
+  check('runBatchFor resolves names with resolveBatchName and preserves customNames on Retry', /resolveBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames\)/.test(scr));
 }
 
 main().then(() => {

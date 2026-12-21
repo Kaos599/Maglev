@@ -4,6 +4,7 @@
  * can still tick an installer by hand; the batch sheet then shows the installer warning. A stream cannot be ticked.
  */
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
+import { isSameUrl, preferredFoundFileName } from './defaultName.ts';
 import { isInstaller } from './foundFilter.ts';
 
 /** The most files one batch starts. Keeps the admission check and the notifications sane. */
@@ -103,4 +104,43 @@ export async function runBatch(items: readonly FoundItem[], startOne: (item: Fou
     duplicate: outcomes.filter((o) => o === 'duplicate').length,
     failed: list.filter((_, i) => outcomes[i] === 'failed'),
   };
+}
+
+/**
+ * Default filename for a file in a batch download. Mirrors the naming rule used when starting a batch: when
+ * `nameFilesAfterPage` is on for a plain file, prefers the page title (for meaningless names) via
+ * `preferredFoundFileName`, then sanitizes the result when it differs from `item.name`.
+ */
+export function defaultBatchName(
+  item: Pick<FoundItem, 'name' | 'stream' | 'pageUrl' | 'pageTitle' | 'mime' | 'kind'>,
+  page: { url?: string; title?: string } | null | undefined,
+  nameFilesAfterPage: boolean,
+  sanitize: (raw: string) => string,
+): string {
+  if (!nameFilesAfterPage || item.stream) return item.name;
+  const pageUrl = item.pageUrl || page?.url || '';
+  const name = preferredFoundFileName({
+    pageTitle: item.pageTitle || (item.pageUrl && isSameUrl(item.pageUrl, page?.url) ? page?.title ?? '' : ''),
+    itemName: item.name,
+    pageUrl,
+    mime: item.mime,
+    video: item.kind === 'video',
+    titleFirst: true,
+  });
+  return name && name !== item.name ? sanitize(name) : item.name;
+}
+
+/**
+ * Resolves the filename to pass to `startFound` for a batch item. A non-empty user-entered name overrides the
+ * default (sanitized). Otherwise, returns `defaultName` only when it differs from `item.name`.
+ */
+export function resolveBatchName(
+  item: Pick<FoundItem, 'id' | 'name'>,
+  customNames: Record<string, string> | undefined,
+  defaultName: string,
+  sanitize: (raw: string) => string,
+): string | undefined {
+  const custom = customNames?.[item.id]?.trim();
+  if (custom) return sanitize(custom);
+  return defaultName && defaultName !== item.name ? defaultName : undefined;
 }
