@@ -22,6 +22,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.data.AddTorrentHost
+import com.maglev.engine.ui.screens.add.torrent.AddTorrentScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -60,6 +62,10 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
+            },
+            // Add Torrent (US09). The engine is the one EngineHost; the list is the one telemetry state.
+            "/add-torrent" to ComposeScreen { params, navigation ->
+                AddTorrentScreen(params, navigation, AddTorrentHost, ComposeData.transfers.state)
             },
         ),
     )

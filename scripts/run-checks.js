@@ -238,6 +238,8 @@ test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stac
 test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
 test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
 test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, payload reads) compiles against android.jar and passes under JUnit.
+test-compose-add-torrent|ui|Add Torrent parity: phases, copy, constants, engine calls, the pure ports and the rules.
+test-compose-add-torrent-jvm|ui|Add Torrent: the pure JUnit suite against android.jar, and the screen compiled against Compose 1.7.6.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
