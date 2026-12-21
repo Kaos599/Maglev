@@ -16,12 +16,18 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.platform.navigation.Href
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.data.TabId
+import com.maglev.engine.ui.screens.search.SearchActions
+import com.maglev.engine.ui.screens.search.SearchScreen
+import com.maglev.engine.ui.screens.search.SearchSession
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -35,9 +41,9 @@ import com.maglev.engine.ui.theme.MaglevTypeSize
  * The Compose screens registered in this build, by destination id. A destination that is not here
  * stays on the React Native side, so the port moves one screen at a time.
  */
-internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
-    ComposeScreenRegistry(
-        mapOf(
+internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
+    val screens =
+        mutableMapOf<String, ComposeScreen>(
             // A debug destination, not in DESTINATIONS: the host pushes it in debug builds to prove the layer.
             "/compose-spike" to ComposeScreen { params, navigation -> ComposeSpikeScreen(params, navigation) },
             // Settings › Tips, the pilot screen (US54).
@@ -61,8 +67,44 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
             },
-        ),
-    )
+        )
+    // Search (US05). Drawn only once the host can run the one search stack: a box that cannot
+    // search is not shown, and the React Native tab keeps the route until then.
+    val searchPrefs = ComposeData.search
+    val searchRunner = ComposeData.searchRunner
+    if (searchPrefs != null && searchRunner != null) {
+        // Non-null locals: a smart cast does not cross into the screen lambda below.
+        val store = searchPrefs
+        val runner = searchRunner
+        screens["/search"] = ComposeScreen { _, navigation ->
+            val session = remember(runner) { SearchSession(runner) }
+            val transfers by ComposeData.transfers.state.collectAsState()
+            val tabPrefs by ComposeData.tabPrefsFlow.collectAsState()
+            val browserTabShown = tabPrefs?.hidden?.contains(TabId.BROWSE) != true
+            SearchScreen(
+                prefs = store,
+                session = session,
+                addedHashes = remember(transfers.torrents) { transfers.torrents.map { it.id.lowercase() }.toSet() },
+                actions =
+                    SearchActions(
+                        onOpenProviders = { navigation.open("/settings/search-providers") },
+                        onOpenBrowser = if (browserTabShown) null else ({ navigation.push(Href.Path("/browser")) }),
+                        onOpenUrl = { url -> navigation.push(Href.Named("/browser", mapOf("url" to url))) },
+                        onAdd = { r ->
+                            val magnet = r.magnet
+                            val direct = r.directUrl
+                            if (magnet.isNotEmpty()) {
+                                navigation.push(Href.Named("/add-torrent", mapOf("source" to magnet)))
+                            } else if (direct != null) {
+                                navigation.push(Href.Named("/add-download", mapOf("source" to direct)))
+                            }
+                        },
+                    ),
+            )
+        }
+    }
+    return ComposeScreenRegistry(screens)
+}
 
 /** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */
 @Composable
