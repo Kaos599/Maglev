@@ -30,7 +30,11 @@ const PURE = [
   `${SCREEN}/FeedsLogic.kt`,
   `${DATA}/FeedsState.kt`,
   `${DATA}/FeedsStore.kt`,
+  `${DATA}/FeedFetcher.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/feeds/FeedParser.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/OwnNetwork.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/TorrentFetcher.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/LocalHost.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/kv/KvStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',
 ];

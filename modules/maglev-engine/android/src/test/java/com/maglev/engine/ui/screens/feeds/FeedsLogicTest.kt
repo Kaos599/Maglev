@@ -86,12 +86,14 @@ class FeedsLogicTest {
         assertFalse(FeedsLogic.loadingAny(listOf(feed, other), feed.id, ok + (other.id to FeedState(FeedStatus.LOADING))))
     }
 
-    @Test fun erroredFeedsKeepListOrder() {
+    @Test fun erroredFeedsKeepListOrderAndFollowTheSelection() {
         val states = mapOf(
             other.id to FeedState(FeedStatus.ERROR, emptyList(), "boom"),
             feed.id to FeedState(FeedStatus.ERROR, emptyList(), "boom"),
         )
-        assertEquals(listOf(feed, other), FeedsLogic.erroredFeeds(listOf(feed, other), states))
+        assertEquals(listOf(feed, other), FeedsLogic.erroredFeeds(listOf(feed, other), ALL_FEEDS, states))
+        // A selected feed shows only its own error, as the RN's visibleFeeds filter does.
+        assertEquals(listOf(other), FeedsLogic.erroredFeeds(listOf(feed, other), other.id, states))
     }
 
     @Test fun isAddedReadsTheSessionAndTheList() {

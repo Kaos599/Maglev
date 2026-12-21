@@ -135,6 +135,26 @@ internal object FeedsSeen {
     }
 }
 
+/** Opening the tab refreshes the feeds, but never more than once in this long (app/(tabs)/feeds.tsx). */
+internal const val FEEDS_REFRESH_MIN_MS = 2 * 60 * 1000L
+
+/**
+ * What a visit to the tab loads: every feed that never loaded, and, when the last refresh is at
+ * least [FEEDS_REFRESH_MIN_MS] old, the feeds that did. Returns the feeds and the refresh time to
+ * keep; 0 means this visit started the clock (the RN's lastRefresh ref).
+ */
+internal fun feedsToRefresh(
+    feeds: List<Feed>,
+    states: Map<String, FeedState>,
+    lastRefresh: Long,
+    now: Long,
+): Pair<List<Feed>, Long> {
+    val never = feeds.filter { states[it.id] == null }
+    if (lastRefresh == 0L) return never to now
+    if (now - lastRefresh < FEEDS_REFRESH_MIN_MS) return never to lastRefresh
+    return (never + feeds.filter { states[it.id] != null }) to now
+}
+
 /**
  * The config the background feed check receives after a feed changes, the port of
  * buildNativeConfig in utils/prefs/feedAutomation.ts: the saved automation prefs plus the

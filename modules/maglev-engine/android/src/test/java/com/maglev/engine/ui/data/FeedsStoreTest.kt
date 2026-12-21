@@ -25,6 +25,15 @@ class FeedsStoreTest {
 
     private fun item(id: String, size: Long? = null) = FeedItem(id, "", "Item $id", "magnet:?xt=urn:btih:$id", sizeBytes = size)
 
+    @Test fun planRefreshKeepsItsClockAcrossCalls() {
+        saved[FEEDS_LIST_KEY] = FeedsJson.feedsValue(listOf(Feed("f1", "One", "https://one.test/rss")))
+        val s = store()
+        s.reload()
+        assertEquals(listOf(Feed("f1", "One", "https://one.test/rss")), s.planRefresh(5_000))
+        // The feed never loaded, so it is asked again at once; a loaded one would wait two minutes.
+        assertEquals(listOf(Feed("f1", "One", "https://one.test/rss")), s.planRefresh(6_000))
+    }
+
     @Test fun reloadReadsTheSavedListAndSeenIds() {
         saved[FEEDS_LIST_KEY] = FeedsJson.feedsValue(listOf(Feed("f1", "One", "https://one.test/rss")))
         saved[FEEDS_SEEN_KEY] = FeedsJson.seenValue(mapOf("f1" to listOf("a")))
@@ -43,6 +52,13 @@ class FeedsStoreTest {
         // Every item is marked seen on the first load, so a new feed does not report everything as new.
         assertEquals(mapOf("f1" to listOf("a", "b")), s.seen.value)
         assertEquals(FeedsJson.seenValue(mapOf("f1" to listOf("a", "b"))), saved[FEEDS_SEEN_KEY])
+    }
+
+    @Test fun theFirstLoadOfAnEmptyFeedStillSeedsIt() = runBlocking {
+        answer = { FeedFetch.Loaded("One", emptyList()) }
+        val s = store()
+        s.load(Feed("f1", "One", "https://one.test/rss"))
+        assertEquals(mapOf("f1" to emptyList<String>()), s.seen.value)
     }
 
     @Test fun aSecondLoadDoesNotReseedSeen() = runBlocking {

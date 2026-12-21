@@ -108,9 +108,9 @@ internal object FeedsLogic {
         return all.sortedWith(compareByDescending { it.publishedAt ?: 0L })
     }
 
-    /** The feeds whose last load failed, in list order. */
-    fun erroredFeeds(feeds: List<Feed>, states: Map<String, FeedState>): List<Feed> =
-        visibleFeeds(feeds, ALL_FEEDS).filter { states[it.id]?.status == FeedStatus.ERROR }
+    /** The visible feeds whose last load failed, in list order. */
+    fun erroredFeeds(feeds: List<Feed>, selected: String, states: Map<String, FeedState>): List<Feed> =
+        visibleFeeds(feeds, selected).filter { states[it.id]?.status == FeedStatus.ERROR }
 
     /** True while a visible feed never loaded or is loading: the list shows skeletons. */
     fun loadingAny(feeds: List<Feed>, selected: String, states: Map<String, FeedState>): Boolean =

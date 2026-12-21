@@ -72,18 +72,18 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 val feeds = ComposeData.feeds
                 if (feeds != null) {
                     val transfers by ComposeData.transfers.state.collectAsState()
-                    val inList = remember(transfers.torrents) { transfers.torrents.map { it.id.lowercase() }.toSet() }
-                    FeedsScreen(
-                        navigation,
-                        feeds,
+                    // Keyed by the ids, not the array: telemetry ticks every second, and a new Set would re-render every row.
+                    val inListKey = transfers.torrents.joinToString(",") { it.id.lowercase() }
+                    val inList = remember(inListKey) { if (inListKey.isEmpty()) emptySet() else inListKey.split(",").toSet() }
+                    val engine = remember {
                         FeedsEngine(
                             add = { source -> withContext(Dispatchers.IO) { EngineHost.addTorrent(source, emptyMap()) } },
                             restart = { withContext(Dispatchers.IO) { EngineHost.restartEngine() } },
                             metered = { withContext(Dispatchers.IO) { EngineHost.networkState()["metered"] == true } },
-                        ),
-                        inList = inList,
-                        wifiOnly = { ComposeData.hub?.data?.value?.wifiOnly == true },
-                    )
+                        )
+                    }
+                    val wifiOnly = remember { { ComposeData.hub?.data?.value?.wifiOnly == true } }
+                    FeedsScreen(navigation, feeds, engine, inList = inList, wifiOnly = wifiOnly)
                 }
             },
         ),

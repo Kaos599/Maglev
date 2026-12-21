@@ -192,7 +192,7 @@ check('one parser: the fetcher calls the shared FeedParser', /FeedParser\.parseF
 check('the fetcher maps the parser items, it invents none', /parsed\.items\.map \{ FeedItem\(it\.guid/.test(ktFetcher));
 check('the items keep the saved fields', /val sizeBytes: Long\?[\s\S]{0,80}val publishedAt: Long\?[\s\S]{0,80}val infoHash: String\?/.test(ktState) || /val infoHash: String\?[\s\S]{0,80}val sizeBytes: Long\?[\s\S]{0,80}val publishedAt: Long\?/.test(ktState));
 check('a feed is only saved after it parses', /suspend fun add\(url: String\): AddFeedResult[\s\S]*?is FeedFetch\.Failed -> AddFeedResult\.Failed[\s\S]*?is FeedFetch\.Loaded ->[\s\S]{0,1400}_feeds\.value = next[\s\S]{0,200}write\(FEEDS_LIST_KEY/.test(ktStore));
-check('the first load seeds seen', /if \(seenOf\(feed\.id\) == null\) markSeen\(items\)/.test(ktStore));
+check('the first load seeds seen', /if \(seenOf\(feed\.id\) == null\) seedSeen\(feed\.id, items\.map \{ it\.id \}\)/.test(ktStore));
 
 // --- theme only -------------------------------------------------------------------------------------
 console.log('Theme only');

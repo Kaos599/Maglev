@@ -48,12 +48,22 @@ internal class FeedsStore(
     /** Guards every read-modify-write: several feeds load at once, from coroutines. */
     private val lock = Any()
 
+    /** When this store last refreshed the list, across screens: 0 before the first visit. */
+    private var lastRefresh = 0L
+
     /** Re-reads the saved feed list and seen ids: the RN tab does this every time it is focused. */
     fun reload() {
         synchronized(lock) {
             _feeds.value = FeedsJson.feeds(read(FEEDS_LIST_KEY))
             _seen.value = FeedsJson.seen(read(FEEDS_SEEN_KEY))
         }
+    }
+
+    /** The feeds this visit loads, and remembers when it refreshed (2 minutes at the soonest). */
+    fun planRefresh(now: Long): List<Feed> = synchronized(lock) {
+        val (plan, stamp) = feedsToRefresh(_feeds.value, _states.value, lastRefresh, now)
+        lastRefresh = stamp
+        plan
     }
 
     /**
@@ -68,7 +78,8 @@ internal class FeedsStore(
             is FeedFetch.Loaded -> {
                 val items = result.items.map { it.copy(feedId = feed.id) }
                 putState(feed.id, FeedState(FeedStatus.OK, items))
-                if (seenOf(feed.id) == null) markSeen(items)
+                // The first fetch of a feed remembers everything, even an empty list, as the RN does.
+                if (seenOf(feed.id) == null) seedSeen(feed.id, items.map { it.id })
             }
             is FeedFetch.Failed -> putState(feed.id, FeedState(FeedStatus.ERROR, previous, result.message))
         }
@@ -118,6 +129,14 @@ internal class FeedsStore(
             write(FEEDS_SEEN_KEY, FeedsJson.seenValue(nextSeen))
         }
         onFeedsChanged(next)
+    }
+
+    private fun seedSeen(feedId: String, ids: List<String>) {
+        synchronized(lock) {
+            val next = _seen.value + (feedId to ids)
+            _seen.value = next
+            write(FEEDS_SEEN_KEY, FeedsJson.seenValue(next))
+        }
     }
 
     /** Marks items seen, in memory and on disk; the newest [FEEDS_SEEN_CAP] per feed are kept. */

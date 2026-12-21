@@ -83,6 +83,24 @@ class FeedsStateTest {
         assertEquals("not a url", hostOf("not a url"))
     }
 
+    // --- what a visit refreshes ------------------------------------------------------------------
+
+    @Test fun aVisitLoadsNewFeedsThenStaleOnes() {
+        val loaded = FeedState(FeedStatus.OK, emptyList())
+        val states = mapOf(a.id to loaded)
+        val (first, stamp) = feedsToRefresh(listOf(a, b), states, 0, 1_000)
+        assertEquals(listOf(b), first)
+        assertEquals(1_000L, stamp)
+        // Right after: only feeds that still never loaded.
+        val (soon, same) = feedsToRefresh(listOf(a, b), mapOf(a.id to loaded, b.id to loaded), stamp, 2_000)
+        assertEquals(emptyList<Feed>(), soon)
+        assertEquals(1_000L, same)
+        // Two minutes later: the loaded feeds again.
+        val (later, next) = feedsToRefresh(listOf(a, b), mapOf(a.id to loaded, b.id to loaded), stamp, 1_000 + FEEDS_REFRESH_MIN_MS)
+        assertEquals(listOf(a, b), later)
+        assertEquals(1_000 + FEEDS_REFRESH_MIN_MS, next)
+    }
+
     // --- the background check's config -----------------------------------------------------------
 
     @Test fun automationConfigCarriesTheFeedsAndPrefs() {

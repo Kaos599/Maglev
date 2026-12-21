@@ -121,12 +121,10 @@ internal fun FeedsScreen(
         scope.launch { store.load(feed) }
     }
 
-    // The first visit loads every followed feed; the RN does the same in its mount effect.
+    // The visit loads what the RN's focus effect loads: every new feed, and stale ones after 2 minutes.
     LaunchedEffect(Unit) {
         store.reload()
-        for (feed in store.feeds.value.filter { store.states.value[it.id] == null }) {
-            launch { store.load(feed) }
-        }
+        for (feed in store.planRefresh(now())) launch { store.load(feed) }
     }
 
     // Keep the saved last ids (and so the tab badge) in step with what is loaded.
@@ -389,7 +387,7 @@ private fun FeedsList(
     onAdd: (FeedItem) -> Unit,
 ) {
     val items = FeedsLogic.visibleItems(feeds, selected, states)
-    val errored = FeedsLogic.erroredFeeds(feeds, states)
+    val errored = FeedsLogic.erroredFeeds(feeds, selected, states)
     val loadingAny = FeedsLogic.loadingAny(feeds, selected, states)
     val byId = remember(feeds) { feeds.associateBy { it.id } }
     val stamp = now()
