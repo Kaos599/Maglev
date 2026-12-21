@@ -13,6 +13,8 @@ import type { BlockedRedirect } from './blockedRedirects.ts';
 export type TabData = {
   page: BrowserPageEvent | null;
   found: FoundItem[];
+  /** Normalized URLs of media elements currently playing in this tab's page/frames. */
+  playingUrls: string[];
   // Remove and Clear only hide ids: the view keeps its tracker, so a re-requested file stays hidden.
   dismissed: ReadonlySet<string>;
   blocked: number;
@@ -32,7 +34,7 @@ export type TabData = {
   loadRetrying: boolean;
 };
 
-const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });
+const newTabData = (): TabData => ({ page: null, found: [], playingUrls: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });
 
 export const tabData = new Map<string, TabData>();
 /** The address each view loaded when it mounted. It never follows the page. */

@@ -952,7 +952,7 @@ class MaglevEngineModule : Module() {
         }
 
         View(MaglevBrowserView::class) {
-            Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
+            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
                 "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 

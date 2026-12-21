@@ -85,6 +85,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Event names are the property names; they must match Events(...) in MaglevEngineModule.
     private val onPage by EventDispatcher<Map<String, Any?>>()
     private val onFound by EventDispatcher<Map<String, Any?>>()
+    private val onPlayingMedia by EventDispatcher<Map<String, Any?>>()
     private val onBlockedCount by EventDispatcher<Map<String, Any?>>()
     private val onDownloadRequest by EventDispatcher<Map<String, Any?>>()
     private val onMagnet by EventDispatcher<Map<String, Any?>>()
@@ -119,6 +120,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var streamFound = false
     // Per page load: the items StreamSniff added. A frame reports a playlist once, so Scan again puts these back.
     private val sniffed = ArrayList<FoundItem>()
+    private data class FramePlayback(val urls: List<String>, val blobPlaying: Boolean)
+    // Per page load: active playback per frame ("main" or normalized origin) and sniffed stream URLs per frame. Main thread.
+    private val playingByFrame = HashMap<String, FramePlayback>()
+    private val frameStreams = HashMap<String, LinkedHashSet<String>>()
+    private var lastPlayingUrls: List<String> = emptyList()
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
     // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
@@ -1665,6 +1671,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tracker.clear()
         sniffGate.clear()
         synchronized(sniffed) { sniffed.clear() }
+        playingByFrame.clear()
+        frameStreams.clear()
+        lastPlayingUrls = emptyList()
+        onPlayingMedia(mapOf("urls" to emptyList<String>()))
         sniffBlobNoted = false
         streamFound = false
         blockedPage.set(0)
@@ -1767,10 +1777,45 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
-    /** A playlist a frame fetched, found by its response type, or a player frame's blob: video. Main thread. */
+    private fun frameKeyOf(origin: Uri?, isMainFrame: Boolean): String {
+        if (isMainFrame) return "main"
+        return origin?.toString()?.trim()?.trimEnd('/')?.lowercase()?.takeIf { it.isNotEmpty() } ?: "subframe"
+    }
+
+    private fun computePlayingUrls(): List<String> {
+        if (playingByFrame.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        for ((frameKey, state) in playingByFrame) {
+            out.addAll(state.urls)
+            if (state.blobPlaying) {
+                frameStreams[frameKey]?.let { out.addAll(it) }
+            }
+        }
+        return out.toList()
+    }
+
+    private fun emitPlayingMedia(forceClear: Boolean = false) {
+        val next = if (forceClear) emptyList() else computePlayingUrls()
+        if (!forceClear && next == lastPlayingUrls) return
+        lastPlayingUrls = next
+        onPlayingMedia(mapOf("urls" to next))
+    }
+
+    /** A playlist a frame fetched, found by its response type, a player frame's blob: video, or active playback. Main thread. */
     private fun onSniffMessage(data: String?, origin: Uri?, isMainFrame: Boolean) {
         if (destroyed) return
         val m = StreamSniff.parse(data) ?: return
+        val frameKey = frameKeyOf(origin, isMainFrame)
+        if (m.playing) {
+            if (loadFailed) return
+            if (m.playingUrls.isEmpty() && !m.blobPlaying) {
+                playingByFrame.remove(frameKey)
+            } else {
+                playingByFrame[frameKey] = FramePlayback(m.playingUrls, m.blobPlaying)
+            }
+            emitPlayingMedia()
+            return
+        }
         if (m.blob) {
             // The main frame's own blob: video is the page scan's to report.
             if (!isMainFrame && !sniffBlobNoted) {
@@ -1795,6 +1840,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua) ?: return
         Log.i("MaglevBrowserView", "stream found by type: ${FoundClassifier.forLog(url)}")
         if (loadFailed) return
+        val streamAdded = frameStreams.getOrPut(frameKey) { LinkedHashSet() }.add(item.url)
+        if (streamAdded && playingByFrame[frameKey]?.blobPlaying == true) emitPlayingMedia()
         tracker.setPageUserAgents(null, currentUserAgent)
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
         if (tracker.add(item)) scheduleFlush()
@@ -2486,6 +2533,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // scan, its own requests), so what it found is forgotten and nothing more is taken until the next load.
             tracker.clear()
             synchronized(sniffed) { sniffed.clear() }
+            playingByFrame.clear()
+            frameStreams.clear()
+            emitPlayingMedia(forceClear = true)
             mainHandler.removeCallbacks(scanRunnable)
             scanAfterLoad = false
             newNonce()

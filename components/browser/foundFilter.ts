@@ -355,3 +355,40 @@ export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext'>):
   const ext = item.ext?.replace(/^\./, '').trim();
   return ext ? ext.toUpperCase() : null;
 }
+
+const MEDIA_URL_RE = /^(https?):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
+const DROP_RANGE_PARAMS = new Set(['range', 'bytes']);
+
+/**
+ * Matches `FoundClassifier.normalize`: lowercase scheme and host, strip #fragment and `range`/`bytes` query params,
+ * keep other query params in order. Returns null for non-http(s) URLs.
+ */
+function normalizeMediaUrl(url: string): string | null {
+  const m = MEDIA_URL_RE.exec(url.trim());
+  if (!m) return null;
+  const scheme = m[1].toLowerCase();
+  const authority = m[2];
+  if (!authority) return null;
+  const at = authority.lastIndexOf('@');
+  const userinfo = at >= 0 ? authority.slice(0, at + 1) : '';
+  const hostPort = authority.slice(at + 1).toLowerCase();
+  if (!hostPort) return null;
+  const path = m[3] || '/';
+  const rawQuery = (m[4] ?? '').replace(/^\?/, '');
+  const kept = rawQuery
+    ? rawQuery.split('&').filter((part) => part.length > 0 && !DROP_RANGE_PARAMS.has(part.split('=')[0].toLowerCase()))
+    : [];
+  const q = kept.length > 0 ? `?${kept.join('&')}` : '';
+  return `${scheme}://${userinfo}${hostPort}${path}${q}`;
+}
+
+/** True when `item.url` matches any URL in `playingUrls` after `FoundClassifier.normalize`-equivalent normalization. */
+export function isItemPlaying(item: Pick<FoundItem, 'url'>, playingUrls: readonly string[]): boolean {
+  if (!playingUrls.length) return false;
+  const target = normalizeMediaUrl(item.url);
+  if (!target) return false;
+  for (const u of playingUrls) {
+    if (normalizeMediaUrl(u) === target) return true;
+  }
+  return false;
+}

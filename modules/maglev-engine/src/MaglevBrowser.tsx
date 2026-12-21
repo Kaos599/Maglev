@@ -83,6 +83,8 @@ export type BrowserLoadErrorKind = 'notFound' | 'redirectNotFound' | 'offline' |
 export type BrowserLoadErrorEvent = { url: string; kind: BrowserLoadErrorKind };
 
 export type BrowserFoundEvent = { items: FoundItem[] };
+/** Normalized URLs of currently playing `<video>`/`<audio>` elements (and sniffed streams for playing `blob:` frames). */
+export type BrowserPlayingMediaEvent = { urls: string[] };
 /** `page` is the count for this page load; `total` is the count since the browser opened. */
 export type BrowserBlockedCountEvent = { page: number; total: number; view: string };
 /** `tapped`: the user typed or tapped to get this file. A download the page starts on its own has `tapped: false` and only joins the Files list. */
@@ -198,6 +200,7 @@ export type MaglevBrowserProps = {
   style?: StyleProp<ViewStyle>;
   onPage?: (e: BrowserPageEvent) => void;
   onFound?: (e: BrowserFoundEvent) => void;
+  onPlayingMedia?: (e: BrowserPlayingMediaEvent) => void;
   onBlockedCount?: (e: BrowserBlockedCountEvent) => void;
   onDownloadRequest?: (e: BrowserDownloadRequestEvent) => void;
   onMagnet?: (e: BrowserMagnetEvent) => void;
@@ -279,6 +282,7 @@ type NativeProps = {
   style?: StyleProp<ViewStyle>;
   onPage?: (e: NativeEvent<BrowserPageEvent>) => void;
   onFound?: (e: NativeEvent<BrowserFoundEvent>) => void;
+  onPlayingMedia?: (e: NativeEvent<BrowserPlayingMediaEvent>) => void;
   onBlockedCount?: (e: NativeEvent<BrowserBlockedCountEvent>) => void;
   onDownloadRequest?: (e: NativeEvent<BrowserDownloadRequestEvent>) => void;
   onMagnet?: (e: NativeEvent<BrowserMagnetEvent>) => void;
@@ -446,7 +450,7 @@ export async function openWebViewSettings(): Promise<boolean> {
 }
 
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
-  { onPage, onFound, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
+  { onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
   ref,
 ) {
   const nativeRef = React.useRef<MaglevBrowserRef | null>(null);
@@ -497,6 +501,7 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       ref={nativeRef}
       onPage={onPage ? (e) => onPage(e.nativeEvent) : undefined}
       onFound={onFound ? (e) => onFound(e.nativeEvent) : undefined}
+      onPlayingMedia={onPlayingMedia ? (e) => onPlayingMedia(e.nativeEvent) : undefined}
       onBlockedCount={onBlockedCount ? (e) => onBlockedCount(e.nativeEvent) : undefined}
       onDownloadRequest={onDownloadRequest ? (e) => onDownloadRequest(e.nativeEvent) : undefined}
       onMagnet={onMagnet ? (e) => onMagnet(e.nativeEvent) : undefined}

@@ -159,8 +159,18 @@ object PageScan {
     }
 }
 
-/** One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), or a `blob:` video ([blob]). */
-data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
+/**
+ * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]),
+ * or the frame's currently playing media state ([playing] = true, with normalized [playingUrls] and [blobPlaying]).
+ */
+data class SniffMessage(
+    val url: String?,
+    val mime: String?,
+    val blob: Boolean,
+    val playing: Boolean = false,
+    val playingUrls: List<String> = emptyList(),
+    val blobPlaying: Boolean = false,
+)
 
 /**
  * Finds the playlists a player fetches in any frame, by the type the server answered with. The WebView only shows
@@ -181,6 +191,8 @@ object StreamSniff {
     const val PAGE_OBJECT = "_mgq7Zk3x9"
     /** Playlists one frame reports at most. A player that refetches with new tokens can't flood the bridge. */
     const val MAX_PER_FRAME = 50
+    /** Currently playing direct media URLs one frame reports at most. */
+    const val MAX_PLAYING_URLS = 10
     /** Addresses one frame asks about when the WebView can't tell the response type itself. */
     const val MAX_PROBES = 40
     /** Probes in flight at once. The rest wait, so a page that fires many fetches can't open dozens of connections. */
@@ -275,6 +287,54 @@ object StreamSniff {
     }
     document.addEventListener('loadedmetadata', media, true);
     document.addEventListener('play', media, true);
+    var lastPlayKey = '';
+    function absPlay(u){
+      if (!u || typeof u !== 'string') return '';
+      try { return new URL(u, document.baseURI).href; } catch (e) { return u; }
+    }
+    function updatePlaying(ev){
+      if (typeof document.querySelectorAll !== 'function') return;
+      var tgt = ev && ev.target;
+      var tag = tgt && tgt.tagName;
+      if (ev && tag !== 'VIDEO' && tag !== 'AUDIO') return;
+      var els = document.querySelectorAll('video,audio');
+      var urls = [], seenU = {}, blobNow = false, MAX_PLAYING = 10;
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (!el || el.paused || el.ended) continue;
+        if (ev && (ev.type === 'ended' || ev.type === 'emptied') && el === tgt) continue;
+        var attrSrc = el.getAttribute ? el.getAttribute('src') : '';
+        var cur = String(el.currentSrc || attrSrc || el.src || '');
+        if (/^blob:/i.test(cur)) {
+          blobNow = true;
+          continue;
+        }
+        var cands = [cur];
+        if (attrSrc) cands.push(attrSrc);
+        if (typeof el.querySelectorAll === 'function') {
+          var ss = el.querySelectorAll('source');
+          for (var j = 0; j < ss.length; j++) {
+            var s = ss[j] && ss[j].getAttribute ? ss[j].getAttribute('src') : '';
+            if (s) cands.push(s);
+          }
+        }
+        for (var k = 0; k < cands.length; k++) {
+          if (!cands[k] || /^blob:/i.test(cands[k]) || /^data:/i.test(cands[k])) continue;
+          var full = absPlay(cands[k]);
+          if (!/^https?:/i.test(full) || full.length > 2048 || seenU[full]) continue;
+          seenU[full] = 1;
+          if (urls.length < MAX_PLAYING) urls.push(full);
+        }
+      }
+      var key = (blobNow ? '1|' : '0|') + urls.join('|');
+      if (key === lastPlayKey) return;
+      lastPlayKey = key;
+      send({ t: 'p', u: urls, b: blobNow });
+    }
+    var playEvents = ['play', 'playing', 'pause', 'ended', 'emptied'];
+    for (var pe = 0; pe < playEvents.length; pe++) {
+      document.addEventListener(playEvents[pe], updatePlaying, true);
+    }
   } catch (e) {}
 })();
 """
@@ -285,6 +345,21 @@ object StreamSniff {
         val o = try { JSONObject(data) } catch (_: Exception) { return null }
         return when (o.optString("t")) {
             "b" -> SniffMessage(null, null, true)
+            "p" -> {
+                val out = ArrayList<String>()
+                val seen = HashSet<String>()
+                val arr = o.optJSONArray("u")
+                if (arr != null) {
+                    var i = 0
+                    while (i < arr.length() && out.size < MAX_PLAYING_URLS) {
+                        val raw = arr.optString(i++, "")
+                        if (raw.isEmpty() || raw.length > PageScan.MAX_URL_CHARS) continue
+                        val norm = FoundClassifier.normalize(raw) ?: continue
+                        if (seen.add(norm)) out.add(norm)
+                    }
+                }
+                SniffMessage(null, null, false, playing = true, playingUrls = out, blobPlaying = o.optBoolean("b", false))
+            }
             "m" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")
