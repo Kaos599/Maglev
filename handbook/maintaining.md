@@ -31,7 +31,7 @@ Models no longer holds up the other jobs: it runs next to them, so the APK build
 
 Patch versions land with PR #231.
 
-A version is `<major>.<minor>` or `<major>.<minor>.<patch>`. `app.json` holds the truth; `package.json` mirrors it as `x.y.z` because npm needs three parts.
+A version is `<major>.<minor>` or `<major>.<minor>.<patch>`. `android/app/build.gradle` holds the truth: `versionName` and `versionCode` in `defaultConfig`. `package.json` mirrors it as `x.y.z` because npm needs three parts.
 
 | Command | Example | When |
 |---|---|---|
@@ -39,7 +39,7 @@ A version is `<major>.<minor>` or `<major>.<minor>.<patch>`. `app.json` holds th
 | `npm run version:minor` | 1.0.1 → 1.1 | New features. Resets the patch. |
 | `npm run version:major` | 1.9 → 2.0 | Big changes. Resets minor and patch. |
 
-All three run `scripts/bump-version.js`, which writes `expo.version` and `expo.android.versionCode` in `app.json` and the mirror in `package.json`.
+All three run `scripts/bump-version.js`, which rewrites the `versionName` and `versionCode` lines in `android/app/build.gradle` (through `scripts/lib/android-version.js`), the mirror in `package.json` and the release download links in `README.md`.
 
 ### versionCode
 
@@ -48,7 +48,7 @@ versionCode = major × 10000 + minor × 100 + patch      1.0 → 10000, 1.0.1 �
 APK code    = versionCode × 10 + ABI digit              universal 0, armeabi-v7a 1, x86_64 3, arm64-v8a 4
 ```
 
-The ABI digit comes from `plugins/withAbiSplits.js`. The universal APK and the app bundle (and so the Accrescent APK set) use digit 0. Android refuses to install a lower versionCode over a higher one, so never change this scheme without a migration plan. A phone that installed an arm64 APK (…4) can't move to the universal APK (…0) of the same version without reinstalling.
+The ABI digit comes from `abiCodes` in `android/app/build.gradle`. The universal APK and the app bundle (and so the Accrescent APK set) use digit 0. Android refuses to install a lower versionCode over a higher one, so never change this scheme without a migration plan. A phone that installed an arm64 APK (…4) can't move to the universal APK (…0) of the same version without reinstalling.
 
 The in-app update check compares versions part by part: 1.0 < 1.0.1 < 1.1 = 1.1.0 < 1.10. A fix release shows no What's new card; the highlights ignore the patch on purpose.
 
@@ -66,7 +66,7 @@ What the release workflow does:
 | Only tags | The run fails at once unless it runs for a `v*` tag; the manifest and publish jobs also require one. A run started by hand from a branch never publishes. |
 | Not a rehearsal | `node scripts/rehearsal-retarget.js --refuse-in-release` fails in this repository when the tree was retargeted at a rehearsal fork, or when the updater's repository id, release URLs, pinned certificate or package check differ from the real ones. See [updater-rehearsal.md](updater-rehearsal.md). |
 | Update keys | `node scripts/update-manifest.js keys --require` fails when the tree carries the new updater but `update/UpdateKeys.kt` pins fewer than two real keys. |
-| Check the tag | `node scripts/bump-version.js check <tag>` refuses a tag that doesn't match `app.json`. |
+| Check the tag | `node scripts/bump-version.js check <tag>` refuses a tag that doesn't match the version in `android/app/build.gradle`. |
 | Check the notes | `node scripts/release-notes.js build <tag>` fails when `release-notes/<version>.md` is missing or malformed. |
 | Legacy reach | `node scripts/check-updater-reach.js <tag>` loads the updater of every earlier tag from 0.23 on and checks it offers the release to every ABI, or, for a tag none of them reads, that none can see it. |
 | Get the APKs | Reuses the APKs CI built for the same commit on `main` (that run passed its models, or skipped them because the pull request's run had checked every model on the same tree). If that run is missing, failed or expired, it checks every model (**Models (fallback build)**) and then builds them itself. |
@@ -84,7 +84,7 @@ A pull request that touches versioning, the ABI split, the updater or these scri
 
 Every updater we shipped is still installed somewhere and can't be changed, so these rules hold for every release. AGENTS.md keeps a short list of the nevers.
 
-**Versions and tags.** Release tags are `v<major>.<minor>` or `v<major>.<minor>.<patch>` (1.0 onward; 0.x releases were tagged `v0.x-beta`); the release workflow refuses a tag that doesn't match `app.json`. A fix release needs `release-notes/<x.y.z>.md`. The in-app updater reads the 20 most recent releases and offers the highest one it can install, so a draft, a prerelease or a tag it can't read never hides a good one. Apps from 1.1 on understand patch tags; 1.0 reads only `v<major>.<minor>`, which is why the fixes after 1.0 shipped as 1.1. Apps up to 1.0 read only GitHub's latest release, so a patch tag is published without the latest mark and the latest release is always a `v<major>.<minor>` tag. Before building, the release workflow runs `node scripts/check-updater-reach.js <tag>`. It loads the updater from the previous release tag and fails the release if apps on that version wouldn't be offered the new one. For a `v<major>.<minor>` tag it also checks every earlier updater that reads only the latest release (0.23 to 1.0). Override only on purpose, by running the workflow by hand with `allow_unreachable`.
+**Versions and tags.** Release tags are `v<major>.<minor>` or `v<major>.<minor>.<patch>` (1.0 onward; 0.x releases were tagged `v0.x-beta`); the release workflow refuses a tag that doesn't match the version in `android/app/build.gradle`. A fix release needs `release-notes/<x.y.z>.md`. The in-app updater reads the 20 most recent releases and offers the highest one it can install, so a draft, a prerelease or a tag it can't read never hides a good one. Apps from 1.1 on understand patch tags; 1.0 reads only `v<major>.<minor>`, which is why the fixes after 1.0 shipped as 1.1. Apps up to 1.0 read only GitHub's latest release, so a patch tag is published without the latest mark and the latest release is always a `v<major>.<minor>` tag. Before building, the release workflow runs `node scripts/check-updater-reach.js <tag>`. It loads the updater from the previous release tag and fails the release if apps on that version wouldn't be offered the new one. For a `v<major>.<minor>` tag it also checks every earlier updater that reads only the latest release (0.23 to 1.0). Override only on purpose, by running the workflow by hand with `allow_unreachable`.
 
 **Never strand an installed app.** Every updater we shipped is still installed somewhere and can't be changed. A release is *legacy-visible* when 0.23 to 1.1.2 can see it: a plain tag (`v<major>.<minor>` or `v<major>.<minor>.<patch>`, minor and patch at most 99), not a draft, not a prerelease. Every legacy-visible release keeps these absolute limits, never compared with the previous release: every APK's minSdk at most 24 (none of those updaters checks minSdk); every APK at most 150 MB (the download cap in all of them); `Maglev-<tag>-universal.apk`, `-arm64-v8a.apk`, `-armeabi-v7a.apk` and `-x86_64.apk` each present with a GitHub `digest`. Every release, whatever its tag: the versionCode of every APK is above every earlier release's. The latest mark goes only on a plain `v<major>.<minor>`, normal release (0.23 to 1.0 read nothing else): pass `make_latest` explicitly on every publish, `false` for any other tag, also when a draft is published; after every publish and pull, `GET /releases/latest` must return the intended plain tag; never tick "Set as latest release" in the web UI for a release whose tag isn't plain. The 20 newest releases an unauthenticated list shows always hold a plain, normal, unpulled release within these limits (1.1 to 1.1.2 read the 20 newest; prereleases take a place, drafts don't). The rolling `beta` prerelease, once it exists, takes one of those places for good, so count 19; never draft it, mark it latest or pull it. To pull a broken release, mark it a prerelease: every updater from 1.1 skips it, and a prerelease can't be the latest. Never delete the newest release that some Android version can still install. Changing any of this needs a design first: [designs/updater-never-strand.md](designs/updater-never-strand.md).
 
@@ -161,7 +161,7 @@ The release workflow refuses a release:
 
 ## Release notes
 
-One file per version in `release-notes/`, named after `expo.version` (`1.1.md`, `1.0.1.md`). Use these headings in this order and leave out the ones a release doesn't have:
+One file per version in `release-notes/`, named after the Gradle `versionName` (`1.1.md`, `1.0.1.md`). Use these headings in this order and leave out the ones a release doesn't have:
 
 ```
 ## What's new
@@ -205,7 +205,7 @@ Only builds of `main`, `dev` and `v*` tags are signed with the release key. Ever
 
 **No build job sees the release key.** The jobs that run npm and Gradle sign with the test key in `android-test-key/` (its password `maglev-test` is in `ci.yml` on purpose). The job **Sign with the release key** then re-signs the finished APKs with `apksigner` (v2 and v3, no v1, the same schemes Gradle uses). It runs none of the repository's build code. Re-signing replaces only the signature: the job checks that every file inside each APK is unchanged and still 16 KB aligned. Every job that signs with the release key checks each APK it produced against the certificate pinned in `update/ReleaseSigner.kt` and fails on anything else. The job that builds with the test key fails if an APK carries any other key, so a `com.maglev.pr` build can never carry the release key.
 
-**Why `com.maglev.pr`.** Android only installs an update signed with the same key as the installed app, and two apps with different ids live side by side. A PR build ("Maglev PR" in the launcher) installs next to the real app, with its own data and settings, and never needs anything uninstalled. `plugins/withPrBuild.js` sets it when `MAGLEV_APP_VARIANT=pr` at prebuild: only the application id changes (`applicationIdSuffix ".pr"`); the Kotlin namespace stays `com.maglev`. Both apps answer `maglev://`, `magnet:` and `.torrent` links, so with both installed Android asks which one to open. They share the public `Download/Maglev` folder if both use it. A PR build shows "built by someone else" in Settings → Updates and never downloads an update, because the test key isn't the release key.
+**Why `com.maglev.pr`.** Android only installs an update signed with the same key as the installed app, and two apps with different ids live side by side. A PR build ("Maglev PR" in the launcher) installs next to the real app, with its own data and settings, and never needs anything uninstalled. `android/app/build.gradle` sets it when `MAGLEV_APP_VARIANT=pr` at build time: only the application id changes (`applicationIdSuffix ".pr"`); the Kotlin namespace stays `com.maglev`. Both apps answer `maglev://`, `magnet:` and `.torrent` links, so with both installed Android asks which one to open. They share the public `Download/Maglev` folder if both use it. A PR build shows "built by someone else" in Settings → Updates and never downloads an update, because the test key isn't the release key.
 
 **Check the key.** The manual workflow **Check the release signing key** (`.github/workflows/check-signing-key.yml`, Actions → Run workflow on `main` or `dev`) checks that the secrets decode to a keystore, that the password and alias open it, that the key password signs a tiny test APK, and that its certificate is the pinned one. It prints only PASS or FAIL per check and the public fingerprint. Run it once after adding the secrets to the environment, and again after deleting the repository-level copies. Run from any other branch, the environment refuses the job; that refusal is the expected result and shows the rule works.
 
