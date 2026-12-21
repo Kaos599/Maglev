@@ -1,0 +1,68 @@
+---
+title: "Installer Maglev sur Android"
+description: "Installez Maglev sur Android 7.0 ou plus en moins d'une minute, choisissez le bon APK pour votre téléphone, vérifiez la clé de signature et restez à jour."
+sidebar:
+  order: 1
+---
+
+import { Steps } from '@astrojs/starlight/components';
+import install from '../../../../data/install-facts.json';
+
+<div class="maglev-tldr">
+  <strong>Réponse rapide :</strong> Téléchargez <code>Maglev-v{install.version}-universal.apk</code> (compatible avec n'importe quel téléphone sous Android 7.0 ou version ultérieure), ouvrez-le et appuyez sur <strong>Installer</strong>. Gratuit, open source et sans compte.
+</div>
+
+## Installer en 4 étapes
+
+<Steps>
+1. Ouvrez la [page de téléchargement de Maglev](https://harshdayal.dev/maglev#install) ou la [dernière version sur GitHub](https://github.com/Kaos599/Maglev/releases/latest).
+2. Téléchargez l'APK recommandé pour votre téléphone (la plupart des téléphones utilisent `arm64-v8a` ; en cas de doute, choisissez `universal`).
+3. Ouvrez le fichier téléchargé et appuyez sur **Installer**. Si Android le demande, autorisez votre navigateur ou votre gestionnaire de fichiers à installer des apps depuis cette source.
+4. Ouvrez **Maglev** et suivez les écrans du premier lancement pour autoriser les notifications et choisir votre dossier de téléchargement.
+</Steps>
+
+## Ne faites confiance qu'aux sources officielles
+
+N'installez Maglev que depuis [github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev) ou [harshdayal.dev/maglev](https://harshdayal.dev/maglev).
+
+Maglev est une app Android pour téléphones, tablettes, Chromebooks et émulateurs, sous Android 7.0 ou version ultérieure. L'app Android est le seul Maglev officiel.
+
+## Mises à jour
+
+Ouvrez **Réglages → Mises à jour → Vérifier les mises à jour** dans Maglev pour installer les nouvelles versions. La prise en charge vidéo (yt-dlp) se met à jour séparément en Wi-Fi dans **Réglages → Sites vidéo**.
+
+## Options avancées
+
+<details>
+  <summary>Quel fichier APK choisir ? (téléchargements plus légers)</summary>
+  <p>Chaque version sur GitHub comprend quatre fichiers. Version actuelle : <strong>{install.version}</strong>.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Fichier</th>
+        <th>Choisissez-le pour</th>
+      </tr>
+    </thead>
+    <tbody>
+      {install.apkFiles.map((a) => (
+        <tr>
+          <td><code>{`Maglev-v${install.version}-${a.kind}.apk`}</code></td>
+          <td>{a.label}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</details>
+
+<details>
+  <summary>Mise à jour automatique avec Obtainium</summary>
+  <p>Si vous utilisez <a href="https://github.com/ImranR98/Obtainium">Obtainium</a>, ajoutez l'URL de ce dépôt pour suivre les versions automatiquement :</p>
+  <pre><code>https://github.com/Kaos599/Maglev</code></pre>
+</details>
+
+<details>
+  <summary>Vérifier que le fichier est authentique (empreinte SHA-256)</summary>
+  <p>Chaque APK Maglev officiel est signé avec le même certificat. Son empreinte SHA-256 est :</p>
+  <pre><code>{install.fingerprint}</code></pre>
+  <p>Vous pouvez aussi comparer le hachage du fichier avec <code>SHA256SUMS</code> sur la page de la version GitHub, ou lancer <code>apksigner verify --print-certs &lt;file.apk&gt;</code>.</p>
+</details>
