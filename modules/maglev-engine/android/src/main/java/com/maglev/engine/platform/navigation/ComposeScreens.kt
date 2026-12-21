@@ -87,7 +87,8 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                         onSync = { config ->
                             scope.launch {
                                 engine.withLock {
-                                    withContext(Dispatchers.IO) { EngineHost.setSchedule(scheduleMap(config)) }
+                                    // A failed push is swallowed, as syncScheduleToNative() does: the next change or app start retries.
+                                    withContext(Dispatchers.IO) { runCatching { EngineHost.setSchedule(scheduleMap(config)) } }
                                 }
                             }
                         },
