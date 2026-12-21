@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -127,8 +126,9 @@ internal fun TextField(
                     .focusRequester(focusRequester)
                     .onFocusChanged { focused = it.isFocused }
                     .semantics {
-                        labelText?.let { contentDescription = it }
-                        accessibilityHint?.let { hint = it }
+                        // Compose 1.7 has no hint semantics; the hint follows the label in the one spoken text.
+                        val spoken = listOfNotNull(labelText, accessibilityHint).joinToString(". ")
+                        if (spoken.isNotEmpty()) contentDescription = spoken
                         errorText?.let { error(it) }
                     }
                     .testTagIf(testID),
@@ -165,7 +165,7 @@ internal fun TextField(
                 focused && enabled -> colors.accent
                 else -> colors.borderStrong
             }
-        val minHeight = if (size == FieldSize.Lg) MaglevTouch.min.dp + MaglevSpacing.xs else MaglevTouch.min.dp
+        val minHeight = if (size == FieldSize.Lg) MaglevTouch.min + MaglevSpacing.xs else MaglevTouch.min
         val boxHeight =
             if (multiline) {
                 Modifier.heightIn(
