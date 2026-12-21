@@ -187,13 +187,14 @@ internal fun adResult(st: AdState): String? =
 internal fun lines(vararg parts: String?): String =
     parts
         .filterIndexed { i, part ->
-            part != null && !(i > 0 && part == UpdatesCopy.valueUpdated && parts[0]?.startsWith(UpdatesCopy.valueUpdated) == true)
+            !part.isNullOrEmpty() && !(i > 0 && part == UpdatesCopy.valueUpdated && parts[0]?.startsWith(UpdatesCopy.valueUpdated) == true)
         }
         .joinToString("\n")
 
 /** The first line under "Search sources and trackers": checked, updated, or built in. */
 internal fun sourcesLine(prefs: ListPrefs, now: Long = System.currentTimeMillis()): String {
-    val stamp = prefs.sourcesGeneratedAt ?: prefs.lastListCheckAt
+    // Date.parse(generatedAt) || lastListCheckAt, and only when there is a sources file at all.
+    val stamp = if (prefs.hasSourcesFile) prefs.sourcesGeneratedAt ?: prefs.lastListCheckAt else null
     return when {
         prefs.lastSourcesOkAt != null -> UpdatesCopy.sourcesChecked(relativeTime(prefs.lastSourcesOkAt, now))
         prefs.appliedSerial > 0 && stamp != null -> UpdatesCopy.sourcesUpdated(relativeTime(stamp, now))

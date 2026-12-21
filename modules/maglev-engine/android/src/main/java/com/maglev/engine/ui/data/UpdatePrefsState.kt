@@ -43,6 +43,8 @@ internal data class ListPrefs(
     val lastSourcesOkAt: Long? = null,
     /** Serial of the sources file in force; 0 for the built-in defaults. */
     val appliedSerial: Int = 0,
+    /** True when a verified sources file is applied. */
+    val hasSourcesFile: Boolean = false,
     /** The sources file's own generatedAt as epoch ms, or null. */
     val sourcesGeneratedAt: Long? = null,
 )
@@ -85,6 +87,7 @@ internal fun listPrefsOf(raw: String?): ListPrefs {
         lastListCheckAt = o.millis("lastListCheckAt"),
         lastSourcesOkAt = o.millis("lastSourcesOkAt"),
         appliedSerial = o.optInt("appliedSerial", 0),
+        hasSourcesFile = sourcesFile != null,
         sourcesGeneratedAt = sourcesFile?.optString("generatedAt")?.takeIf { it.isNotEmpty() }?.let { isoMillis(it) },
     )
 }
@@ -109,7 +112,8 @@ internal fun isoMillis(text: String): Long? {
         )
     for (pattern in patterns) {
         try {
-            val format = SimpleDateFormat(pattern, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+            // A zone in the text is UTC ('Z'); without one Date.parse reads the time as local.
+            val format = SimpleDateFormat(pattern, Locale.US).apply { if (pattern.contains("'Z'")) timeZone = TimeZone.getTimeZone("UTC") }
             val parsed = format.parse(text) ?: continue
             return parsed.time
         } catch (e: Exception) {

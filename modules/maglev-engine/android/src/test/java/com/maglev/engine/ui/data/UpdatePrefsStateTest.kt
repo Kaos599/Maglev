@@ -67,11 +67,34 @@ class UpdatePrefsStateTest {
     }
 
     @Test
+    fun `the store writes one field and keeps the rest`() {
+        val kv =
+            object : UpdateKv {
+                val saved = mutableMapOf(UPDATE_PREFS_KEY to """{"updateMode":"ask","pending":{"path":"/a.apk"},"updateAutoCheck":false}""")
+                override fun read(key: String): String? = saved[key]
+                override fun write(key: String, value: String) { saved[key] = value }
+            }
+        val store = UpdatesStore(kv)
+        store.reload()
+        assertEquals("ask", store.prefs.value.updateMode)
+        assertFalse(store.prefs.value.updateAutoCheck)
+        store.setUpdateMode("auto")
+        assertEquals("auto", updatePrefsOf(kv.saved[UPDATE_PREFS_KEY]).updateMode)
+        assertFalse(updatePrefsOf(kv.saved[UPDATE_PREFS_KEY]).updateAutoCheck)
+        assertTrue(kv.saved[UPDATE_PREFS_KEY]!!.contains("\"pending\""))
+        // A no-op change writes nothing.
+        val before = kv.saved[UPDATE_PREFS_KEY]
+        store.setUpdateMode("auto")
+        assertEquals(before, kv.saved[UPDATE_PREFS_KEY])
+    }
+
+    @Test
     fun `the ISO dates the sources file writes parse`() {
         val z = isoMillis("2026-11-14T14:50:00Z")
         assertTrue((z ?: 0) > 0)
         assertEquals(z, isoMillis("2026-11-14T14:50:00.000Z"))
-        assertEquals(z, isoMillis("2026-11-14T14:50:00"))
+        // No zone: Date.parse reads the time as local, so it parses but is not the Z instant.
+        assertTrue((isoMillis("2026-11-14T14:50:00") ?: 0) > 0)
         assertNull(isoMillis("yesterday"))
     }
 }

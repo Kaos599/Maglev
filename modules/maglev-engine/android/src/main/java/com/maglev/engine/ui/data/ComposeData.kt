@@ -40,7 +40,7 @@ internal object ComposeData {
         if (settingsHolder == null || updatesHolder == null) {
             synchronized(this) {
                 if (settingsHolder == null) settingsHolder = SettingsStore.open(context)
-                if (updatesHolder == null) updatesHolder = UpdatesStore(KvUpdateKv(context.applicationContext)).also { it.reload() }
+                if (updatesHolder == null) updatesHolder = UpdatesStore(KvUpdateKv(context.applicationContext))
             }
         }
         settingsHolder?.reload(systemLight())

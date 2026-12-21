@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -49,6 +50,7 @@ import com.maglev.engine.ui.data.UpdateInfo
 import com.maglev.engine.ui.data.UpdateState
 import com.maglev.engine.ui.data.UpdatesStore
 import com.maglev.engine.ui.data.dropsFind
+import com.maglev.engine.ui.data.updateInfoOf
 import com.maglev.engine.ui.kit.Button
 import com.maglev.engine.ui.kit.ButtonVariant
 import com.maglev.engine.ui.kit.KitText
@@ -127,8 +129,9 @@ internal fun UpdatesScreen(navigation: ComposeNavigation, store: UpdatesStore) {
     val newerManaged = (managedCheck as? ManagedCheck.Newer)?.info
     val hasUpdate = hasUpdate(update, managedCheck)
     val version = updateVersion(update, managedCheck)
-    // The sheet stays open on failures that dropped the find so the user sees why it failed and can act.
-    val cardInfo = if (update.kind != "done") info else null
+    // The sheet stays open on failures that dropped the find so the user sees why it failed and can act:
+    // this is the state's own info, not the one useHasUpdate drops for the check row.
+    val cardInfo = if (update.kind != "done") updateInfoOf(update) else null
     LaunchedEffect(cardOpen, cardInfo) {
         if (cardOpen && cardInfo == null) cardOpen = false
     }
@@ -163,7 +166,12 @@ internal fun UpdatesScreen(navigation: ComposeNavigation, store: UpdatesStore) {
                         subtitle = managedBy?.let { UpdatesCopy.managedBy(it) },
                         icon = "download",
                         onPress = {
-                            if (newerManaged != null) WebBrowser.open(app, null, newerManaged.pageUrl) else cardOpen = true
+                            val target = newerManaged
+                            if (target != null) {
+                                WebBrowser.open(app, null, target.pageUrl)
+                            } else {
+                                cardOpen = true
+                            }
                         },
                     )
                 } else {
@@ -383,10 +391,10 @@ private fun UpdateModeCard(option: UpdateModeOption, selected: Boolean, onPress:
                 PixelIcon(option.icon, size = 20.dp, color = colors.textMuted)
             }
             Column(Modifier.weight(1f).a11yHidden()) {
-                KitText(option.title, type.bodyStrong, colors.text, fontSize = MaglevTypeSize.md)
+                KitText(option.title, type.monoBold, colors.text, fontSize = MaglevTypeSize.md)
                 KitText(
                     option.description,
-                    type.body,
+                    type.body.copy(lineHeight = 17.sp),
                     colors.textMuted,
                     Modifier.padding(top = MaglevSpacing.xs),
                     MaglevTypeSize.sm,
@@ -601,9 +609,19 @@ private fun UnsignedDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
                 MaglevTypeSize.lg,
             )
             KitText(UpdatesCopy.unsignedDialogBody, type.body, colors.textMuted, fontSize = MaglevTypeSize.base)
-            Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-                Button(label = UpdatesCopy.unsignedConfirm, fullWidth = true, onPress = onConfirm)
-                Button(label = UpdatesCopy.unsignedCancel, variant = ButtonVariant.Secondary, fullWidth = true, onPress = onDismiss)
+            // ButtonPair: Cancel on the left, the main action on the right, and a reader meets the main one first.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
+                Button(
+                    label = UpdatesCopy.unsignedCancel,
+                    variant = ButtonVariant.Secondary,
+                    onPress = onDismiss,
+                    modifier = Modifier.weight(1f).semantics { traversalIndex = 1f },
+                )
+                Button(
+                    label = UpdatesCopy.unsignedConfirm,
+                    onPress = onConfirm,
+                    modifier = Modifier.weight(1f).semantics { traversalIndex = 0f },
+                )
             }
         }
     }

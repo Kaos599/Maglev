@@ -257,8 +257,10 @@ class UpdatesLogicTest {
     fun `the sources line prefers the last good check, then the file's date`() {
         val now = 1_766_400_000_000L
         assertEquals("Checked 2 h ago", sourcesLine(ListPrefs(lastSourcesOkAt = now - 2 * 60 * 60 * 1000), now))
-        assertEquals("Updated 2 h ago", sourcesLine(ListPrefs(appliedSerial = 3, sourcesGeneratedAt = now - 2 * 60 * 60 * 1000), now))
-        assertEquals("Updated 2 h ago", sourcesLine(ListPrefs(appliedSerial = 3, lastListCheckAt = now - 2 * 60 * 60 * 1000), now))
+        assertEquals("Updated 2 h ago", sourcesLine(ListPrefs(appliedSerial = 3, hasSourcesFile = true, sourcesGeneratedAt = now - 2 * 60 * 60 * 1000), now))
+        assertEquals("Updated 2 h ago", sourcesLine(ListPrefs(appliedSerial = 3, hasSourcesFile = true, lastListCheckAt = now - 2 * 60 * 60 * 1000), now))
+        // No sources file: the RN ternary is null, so a check time alone says nothing.
+        assertEquals("Built in", sourcesLine(ListPrefs(appliedSerial = 3, lastListCheckAt = now - 2 * 60 * 60 * 1000), now))
         assertEquals("Built in", sourcesLine(ListPrefs(), now))
     }
 
