@@ -77,6 +77,12 @@ internal fun SettingsPage(
     }
 }
 
+/** Small muted explanation under a control. Port of `Caption` in components/settings/SettingsParts.tsx. */
+@Composable
+internal fun SettingsCaption(text: String, modifier: Modifier = Modifier) {
+    KitText(text, MaglevTheme.type.body, MaglevTheme.colors.textMuted, modifier, MaglevTypeSize.sm)
+}
+
 /** Surface card that groups rows: 1 dp border, no shadow, clipped corners. Port of `Card`. */
 @Composable
 internal fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {

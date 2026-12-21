@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
+import com.maglev.engine.ui.screens.settings.power.PowerScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -60,6 +61,10 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
+            },
+            // Settings › Power (US45): reads and writes the same settings payload.
+            "/settings/power" to ComposeScreen { _, navigation ->
+                ComposeData.settings?.let { settings -> PowerScreen(navigation, settings) }
             },
         ),
     )

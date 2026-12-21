@@ -80,12 +80,14 @@ internal fun TextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    /** A caller that owns focus (a sheet) focuses the field when it opens. RN does this by ref. */
+    focusRequester: FocusRequester? = null,
     testID: String? = null,
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
     var focused by remember { mutableStateOf(false) }
-    val focusRequester = remember { FocusRequester() }
+    val ownFocusRequester = remember { FocusRequester() }
     val invalid = error != null
     val showClear = clearable && enabled && value.isNotEmpty()
     val fontSize = if (size == FieldSize.Lg) MaglevTypeSize.lg else MaglevTypeSize.base
@@ -117,6 +119,9 @@ internal fun TextField(
                 ),
         )
 
+    // The caller's requester when it has one (a sheet focuses the field when it opens), else the field's own.
+    val requester = if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier.focusRequester(ownFocusRequester)
+
     @Composable
     fun Field(fieldModifier: Modifier) {
         BasicTextField(
@@ -124,7 +129,7 @@ internal fun TextField(
             onValueChange = onValueChange,
             modifier =
                 fieldModifier
-                    .focusRequester(focusRequester)
+                    .then(requester)
                     .onFocusChanged { focused = it.isFocused }
                     .semantics {
                         labelText?.let { contentDescription = it }
@@ -212,7 +217,7 @@ internal fun TextField(
                         size = 16.dp,
                         onPress = {
                             onValueChange("")
-                            focusRequester.requestFocus()
+                            ownFocusRequester.requestFocus()
                         },
                         testID = testID?.let { "$it-clear" },
                     )
