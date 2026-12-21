@@ -79,3 +79,4 @@ store/render/out/
 # Generated translator helpers (site/build/i18n)
 site/build/i18n/_template.json
 site/build/i18n/_previous.json
+site/build/i18n/pages/_template.json
