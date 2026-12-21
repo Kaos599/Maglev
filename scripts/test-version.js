@@ -68,4 +68,54 @@ assert.strictEqual(versionCode('1.4'), 10400);
 assert.strictEqual(versionCode('1.4') - 1, versionCode('1.3.99'), 'a dev build of x.y is the previous minor at patch 99');
 assert(versionCode('1.4') - 1 > versionCode('1.3.4'), 'a 1.4 dev build is newer than every real 1.3.x');
 
+// The committed version block in android/app/build.gradle: the APKs carry these numbers, not app.json.
+const fs = require('fs');
+const path = require('path');
+const gradleVersion = require('./lib/android-version');
+const gradleText = fs.readFileSync(path.join(__dirname, '..', gradleVersion.GRADLE_FILE), 'utf8');
+const committed = gradleVersion.parseGradle(gradleText);
+assert.match(committed.version, /^\d+\.\d+(\.\d+)?$/, `versionName "${committed.version}" must be <major>.<minor>[.<patch>]`);
+assert.strictEqual(committed.versionCode, versionCode(committed.version), 'the committed versionCode is the one versionName computes');
+
+// ABI splits: versionCode = base * 10 + digit, one digit per ABI, 0 for the universal APK and the bundle.
+const abiLine = /^def abiCodes = \[(.*)\]$/m.exec(gradleText);
+assert(abiLine, 'android/app/build.gradle must define abiCodes');
+const abiDigits = Object.fromEntries([...abiLine[1].matchAll(/"([^"]+)":\s*(\d+)/g)].map((m) => [m[1], Number(m[2])]));
+assert.deepStrictEqual(abiDigits, { 'armeabi-v7a': 1, 'x86_64': 3, 'arm64-v8a': 4 }, 'ABI digits: armeabi-v7a 1, x86_64 3, arm64-v8a 4');
+assert(
+  /output\.versionCode\.set\(base \* 10 \+ abiCodes\.get\(abiFilter\?\.identifier, 0\)\)/.test(gradleText),
+  'every APK code is base * 10 + its ABI digit, and 0 without an ABI filter',
+);
+const base = committed.versionCode;
+const codes = { universal: base * 10, ...Object.fromEntries(Object.entries(abiDigits).map(([abi, digit]) => [abi, base * 10 + digit])) };
+for (const [abi, code] of Object.entries(codes)) assert.strictEqual(Math.floor(code / 10), base, `${abi}: ${code} carries base ${base}`);
+assert.strictEqual(codes.universal, base * 10, 'the universal APK and the bundle are the bare base');
+assert.strictEqual(new Set(Object.values(codes)).size, Object.keys(codes).length, 'the ABI digits are unique, so no two APKs share a versionCode');
+
+// A build that is not a release (MAGLEV_BUILD_LABEL, "dev.123" or "pr.45") takes one base below the release's.
+assert(
+  /def base = output\.versionCode\.getOrElse\(1\) - \(maglevBuildLabel \? 1 : 0\)/.test(gradleText),
+  'a labelled build subtracts one base',
+);
+assert.strictEqual((base - 1) * 10 + 4, codes['arm64-v8a'] - 10, 'a labelled arm64 build is ten below the release APK');
+
+// The base may still be the last shipped one right after a release, so this warns instead of failing.
+// It compares with a local manifest when one is readable (a release workflow checkout, or MAGLEV_UPDATE_MANIFEST).
+let newest = null;
+for (const rel of [process.env.MAGLEV_UPDATE_MANIFEST, 'maglev-update.json', 'update/maglev-update.json'].filter(Boolean)) {
+  const file = path.join(__dirname, '..', rel);
+  if (!fs.existsSync(file)) continue;
+  try {
+    const m = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (Number.isInteger(m.versionCode) && (!newest || m.versionCode > newest.versionCode)) newest = m;
+  } catch {
+    console.warn(`warning: ${rel} is not readable JSON; skipped`);
+  }
+}
+if (newest && base === newest.versionCode) {
+  console.warn(`warning: base ${base} is already in the update manifest of ${newest.tag || 'a release'}; bump the version before releasing`);
+} else if (newest && base < newest.versionCode) {
+  console.warn(`warning: base ${base} is behind the newest update manifest (${newest.tag || 'a release'}, ${newest.versionCode})`);
+}
+
 console.log('test-version: all assertions passed');
