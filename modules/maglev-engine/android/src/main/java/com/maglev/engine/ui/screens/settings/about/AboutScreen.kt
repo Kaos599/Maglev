@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -342,6 +345,8 @@ internal fun AboutScreen(
         Dialog(onDismissRequest = { logWarning = false }) {
             Column(
                 Modifier
+                    // The React Native dialog is 360 dp at most on a tablet.
+                    .widthIn(max = 360.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(MaglevRadius.xl))
                     .background(colors.surface)
@@ -465,7 +470,9 @@ private fun SupportSheet(
                         onClick = {},
                     )
                     .navigationBarsPadding()
-                    .padding(MaglevSpacing.xl),
+                    .padding(MaglevSpacing.xl)
+                    // A tall sheet (large font, small phone) scrolls instead of clipping its last row.
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
             ) {
                 Box(

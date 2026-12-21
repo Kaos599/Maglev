@@ -175,6 +175,96 @@ for (const [name, rnPart, ktPart] of FRAGMENTS) {
   check(`the report keeps ${name}`, rn.includes(rnPart) && (kt.includes(ktPart) || logicKt.includes(ktPart)), `${rnPart} / ${ktPart}`);
 }
 
+// Every leaf of aboutExtrasCopy is ported or documented: the RN screen tree and the Kotlin copy
+// cannot drift apart by one side adding a key. The object is evaluated (its import removed) so
+// the check sees the real nested keys, not a hand-kept list.
+console.log('Copy: every aboutExtrasCopy key is ported or documented');
+function aboutExtras() {
+  let src = aboutCopyTs.replace(/^import .*$/m, '').replace(/export const/g, 'const').replace(/ as const/g, '').replace(/:\s*(string|number|boolean)\b/g, '');
+  return new Function('REPO_URL', `${src}; return aboutExtrasCopy;`)('https://github.com/Kaos599/Maglev');
+}
+function flatten(value, prefix = '', out = []) {
+  for (const [key, each] of Object.entries(value)) {
+    const p = prefix ? `${prefix}.${key}` : key;
+    if (each && typeof each === 'object') flatten(each, p, out);
+    else out.push([p, each]);
+  }
+  return out;
+}
+const PORTED_KEYS = {
+  'aboutExtrasCopy.tagline': 'tagline',
+  'aboutExtrasCopy.licence.title': 'licenceTitle',
+  'aboutExtrasCopy.licence.value': 'licenceValue',
+  'aboutExtrasCopy.licence.hint': 'licenceHint',
+  'aboutExtrasCopy.website.title': 'websiteTitle',
+  'aboutExtrasCopy.website.hint': 'websiteHint',
+  'aboutExtrasCopy.privacy.title': 'privacyTitle',
+  'aboutExtrasCopy.privacy.hint': 'privacyHint',
+  'aboutExtrasCopy.reddit.title': 'redditTitle',
+  'aboutExtrasCopy.reddit.subtitle': 'redditSubtitle',
+  'aboutExtrasCopy.reddit.hint': 'redditHint',
+  'aboutExtrasCopy.sections.help': 'help',
+  'aboutExtrasCopy.sections.community': 'community',
+  'aboutExtrasCopy.sections.legal': 'legal',
+  'aboutExtrasCopy.releaseNotes': 'releaseNotes',
+  'aboutExtrasCopy.openFailed': 'openFailed',
+  'aboutExtrasCopy.debugLog.title': 'debugLogTitle',
+  'aboutExtrasCopy.debugLog.subtitle': 'debugLogSubtitle',
+  'aboutExtrasCopy.debugLog.dialogTitle': 'debugLogDialogTitle',
+  'aboutExtrasCopy.debugLog.dialogBody': 'debugLogDialogBody',
+  'aboutExtrasCopy.debugLog.share': 'debugLogShare',
+  'aboutExtrasCopy.debugLog.cancel': 'debugLogCancel',
+  'aboutExtrasCopy.debugLog.failed': 'debugLogFailed',
+  'aboutExtrasCopy.support.row.title': 'supportTitle',
+  'aboutExtrasCopy.support.row.subtitle': 'supportSubtitle',
+  'aboutExtrasCopy.support.row.hint': 'supportHint',
+  'aboutExtrasCopy.support.sheetTitle': 'supportSheetTitle',
+  'aboutExtrasCopy.support.intro': 'supportIntro',
+  'aboutExtrasCopy.support.sponsors.title': 'sponsorsTitle',
+  'aboutExtrasCopy.support.sponsors.subtitle': 'sponsorsSubtitle',
+  'aboutExtrasCopy.support.sponsors.hint': 'sponsorsHint',
+  'aboutExtrasCopy.support.sponsors.linkCopied': 'supportLinkCopied',
+  'aboutExtrasCopy.support.sponsors.linkFailed': 'supportLinkFailed',
+  'aboutExtrasCopy.support.kofi.title': 'kofiTitle',
+  'aboutExtrasCopy.support.kofi.subtitle': 'kofiSubtitle',
+  'aboutExtrasCopy.support.kofi.hint': 'kofiHint',
+  'aboutExtrasCopy.support.kofi.linkCopied': 'supportLinkCopied',
+  'aboutExtrasCopy.support.kofi.linkFailed': 'supportLinkFailed',
+  'aboutExtrasCopy.support.upi.title': 'upiTitle',
+  'aboutExtrasCopy.support.upi.subtitle': 'upiSubtitle',
+  'aboutExtrasCopy.support.upi.hint': 'upiHint',
+  'aboutExtrasCopy.support.upi.back': 'upiBack',
+  'aboutExtrasCopy.support.upi.backHint': 'upiBackHint',
+  'aboutExtrasCopy.support.upi.copied': 'upiCopied',
+  'aboutExtrasCopy.support.upi.copyFailed': 'upiCopyFailed',
+  'aboutExtrasCopy.support.upi.copy': 'upiCopy',
+  'aboutExtrasCopy.support.upi.note': 'upiNote',
+};
+const DOCUMENTED_KEYS = {
+  'aboutExtrasCopy.carousel': 'the About carousel, not ported',
+  'aboutExtrasCopy.support.ticket': 'the support ticket, not ported',
+  'aboutExtrasCopy.support.upi.qrLabel': 'the UPI QR image, not ported',
+  'aboutExtrasCopy.licences': 'the Licenses screen (US40)',
+  'aboutExtrasCopy.notes': "the What's new screen (US59)",
+  'aboutExtrasCopy.releaseNotesFor': "the What's new screen (US59)",
+};
+const leaves = flatten(aboutExtras(), 'aboutExtrasCopy');
+for (const [key, value] of leaves) {
+  const ktName = PORTED_KEYS[key];
+  const documented = Object.keys(DOCUMENTED_KEYS).find((p) => key === p || key.startsWith(`${p}.`));
+  if (ktName) {
+    // A function leaf (a template) is proved by the template checks below, not by equality here.
+    const isKtFun = new RegExp(`fun ${ktName}\\(`).test(copyKt);
+    const same = typeof value === 'function' || isKtFun ? true : kotlinConst(ktName) === value;
+    check(`${key} → ${ktName}`, same, typeof value === 'function' || isKtFun ? '' : `${JSON.stringify(value)} vs ${JSON.stringify(kotlinConst(ktName))}`);
+  } else {
+    check(`${key} is documented (${documented ? DOCUMENTED_KEYS[documented] : 'MISSING'})`, !!documented);
+  }
+}
+const leafKeys = leaves.map(([key]) => key);
+check('the ported-key map is not stale', Object.keys(PORTED_KEYS).every((key) => leafKeys.includes(key)), Object.keys(PORTED_KEYS).filter((key) => !leafKeys.includes(key)).join(', '));
+
+
 // Computed constants: the Kotlin expression and the React Native expression build the same value.
 console.log('Copy: the computed values');
 check('licenceUrl is REPO_URL + /blob/main/LICENSE',
