@@ -55,6 +55,7 @@ import com.maglev.engine.ui.kit.Sheet
 import com.maglev.engine.ui.kit.TextField
 import com.maglev.engine.ui.kit.Toggle
 import com.maglev.engine.ui.kit.a11yHidden
+import com.maglev.engine.ui.kit.rememberReduceMotion
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
@@ -91,6 +92,7 @@ internal fun PickerView(
     val type = MaglevTheme.type
     val music = remember(url) { url.isNotEmpty() && host.isMusic(url) }
     val copy = remember(music) { playlistCopy(music) }
+    val reduceMotion = rememberReduceMotion()
     val scope = rememberCoroutineScope()
 
     var phase by remember { mutableStateOf(PickerPhase.Reading) }
@@ -228,15 +230,16 @@ internal fun PickerView(
             }
             // Also use it next time: the site joins the list. The queue already runs, so a refusal costs nothing.
             if (accountSite != null && alsoNextTime) host.addSite(accountSite!!)
-            // The button has become the bar: let it finish before the screen changes.
-            delay(MORPH_SETTLE_MS)
+            // The button has become the bar: let it finish before the screen changes (nothing to wait for with reduce motion).
+            if (!reduceMotion) delay(MORPH_SETTLE_MS)
             starting = false
             navigation.replace(Href.Named("/choose-videos", mapOf("queue" to res.id)))
         }
     }
 
     val openBrowser: () -> Unit = {
-        navigation.replace(Href.Named("/browser", mapOf("url" to url, "open" to System.currentTimeMillis().toString(36))))
+        val params = buildMap { if (url.isNotEmpty()) put("url", url); put("open", System.currentTimeMillis().toString(36)) }
+        navigation.replace(Href.Named("/browser", params))
     }
     val openSignIn: (String) -> Unit = { site ->
         navigation.push(Href.Named("/browser", mapOf("url" to signInPageFor(site, url), "signInFor" to site)))

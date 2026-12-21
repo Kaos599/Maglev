@@ -99,12 +99,13 @@ internal fun fallbackEntryTitle(entryUrl: String, position: Int, music: Boolean)
         val path = uri?.path.orEmpty().trimEnd('/')
         slug = path.substringAfterLast('/')
         slug = try {
-            java.net.URLDecoder.decode(slug, "UTF-8")
+            // decodeURIComponent keeps "+" as is (it is split below); URLDecoder would turn it into a space.
+            java.net.URLDecoder.decode(slug.replace("+", "%2B"), "UTF-8")
         } catch (_: Exception) {
             slug
         }
     }
-    if (slug.isNotEmpty() && slug.toIntOrNull() == null && slug.any { it.isLetter() } && slug.lowercase() !in GENERIC_SLUG) {
+    if (slug.isNotEmpty() && !slug.all { it.isDigit() } && slug.any { it.isLetter() } && slug.lowercase() !in GENERIC_SLUG) {
         return slug.split('-', '_', '+').filter { it.isNotEmpty() }
             .joinToString(" ") { w -> w.replaceFirstChar { it.titlecase() } }
     }
@@ -312,7 +313,8 @@ internal fun needAccountCount(queue: VideoQueueModel): Int =
  * (or the list didn't stop itself).
  */
 internal fun canTryWithAccount(queue: VideoQueueModel): Boolean {
-    if (queue.running || needAccountCount(queue) == 0) return false
+    // The RN rule is `state === 'running'` exactly (the button is only drawn on a settled queue anyway).
+    if (queue.state == "running" || needAccountCount(queue) == 0) return false
     return queue.listStoppedBy == null || queue.stoppedWhy == "account"
 }
 

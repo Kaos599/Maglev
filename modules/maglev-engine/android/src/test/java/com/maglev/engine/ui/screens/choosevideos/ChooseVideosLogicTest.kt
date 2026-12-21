@@ -536,6 +536,22 @@ class ChooseVideosLogicTest {
     }
 
     @Test
+    fun `the sign-in tab opens YouTube's page, the video's own page, or the site's home`() {
+        assertEquals(YOUTUBE_SIGN_IN_PAGE, signInPageFor("youtube.com", "https://vimeo.com/x"))
+        assertEquals("https://www.vimeo.com/123", signInPageFor("vimeo.com", "https://www.vimeo.com/123"))
+        assertEquals("https://vimeo.com/123", signInPageFor("vimeo.com", "https://vimeo.com/123"))
+        assertEquals("https://vimeo.com/", signInPageFor("vimeo.com", "https://example.com/123"))
+        assertEquals("https://vimeo.com/", signInPageFor("vimeo.com", null))
+        assertEquals("https://vimeo.com/", signInPageFor("vimeo.com", "not a url"))
+    }
+
+    @Test
+    fun `a read id is the time and six random characters in base 36`() {
+        assertEquals("playlist-21i3v9-abc123", newReadId(123456789L, "abc123xyz"))
+        assertTrue(newReadId(1L, "zzzz").startsWith("playlist-1-"))
+    }
+
+    @Test
     fun `a post's sign-in block says post`() {
         val m = signInBlock(SignInBlockInput("SITE_NEEDS_LOGIN", VideoSiteErrorDetails("instagram.com"), post = true))
         assertEquals("This post needs your account", m.title)

@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -59,6 +60,7 @@ import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.PixelIcon
 import com.maglev.engine.ui.kit.PressableScale
 import com.maglev.engine.ui.kit.ProgressBar
+import com.maglev.engine.ui.kit.a11yHidden
 import com.maglev.engine.ui.kit.rememberReduceMotion
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
@@ -146,6 +148,7 @@ internal fun Checkbox(
         Box(
             Modifier
                 .size(20.dp)
+                .alpha(if (disabled) 0.4f else 1f)
                 .clip(shape)
                 .background(if (checked) colors.accent else androidx.compose.ui.graphics.Color.Transparent)
                 .border(1.dp, if (checked) colors.accent else colors.borderStrong, shape),
@@ -243,7 +246,7 @@ internal fun MorphButton(
                     label,
                     type.bodyStrong,
                     colors.onAccent,
-                    Modifier.padding(horizontal = MaglevSpacing.xl),
+                    Modifier.padding(horizontal = MaglevSpacing.xl).a11yHidden(),
                     MaglevTypeSize.lg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
