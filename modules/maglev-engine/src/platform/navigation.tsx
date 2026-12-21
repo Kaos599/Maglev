@@ -89,12 +89,15 @@ const TAB_IDS: ReadonlySet<string> = new Set(nav.tabDestinations(ROUTE_DESTINATI
 
 /**
  * expo-router's navigate, which is not a push: the page already on top is updated in place,
- * and a tab destination jumps to that tab instead of opening a second copy of its root.
+ * a tab destination jumps to that tab instead of opening a second copy of its root, and a
+ * screen already deeper in the stack is returned to (the stack unwinds to it) rather than
+ * opened twice.
  */
 export function navigateState(state: nav.NavigationState, rules: nav.NavRules, href: Href): nav.NavigationState | null {
   const { id, params } = resolveHref(href);
   if (nav.destinationId(state) === id) return nav.replace(state, rules, id, params);
   if (TAB_IDS.has(id)) return nav.dismissTo(nav.switchTab(state, id), rules, id);
+  if (state.stack.some((entry) => entry.destination === id)) return nav.dismissTo(state, rules, id, params);
   return nav.push(state, rules, id, params);
 }
 

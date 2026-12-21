@@ -171,6 +171,13 @@ const toScreen = host.navigateState(onRoot, rules, '/torrent/abc');
 check('navigate to a plain screen still pushes', toScreen.stack.length === 2 && toScreen.stack[1].destination === '/torrent/[id]' && toScreen.stack[1].params.id === 'abc');
 const guarded = { mainOnly: new Set(), onboardingOnly: new Set(['/settings']) };
 check('navigate keeps the guard', host.navigateState(onRoot, guarded, '/settings') === null);
+const deep = { mode: 'main', stack: [{ destination: '/', params: {} }, { destination: '/settings', params: {} }, { destination: '/settings/about', params: {} }], tab: '/settings' };
+const unwound = host.navigateState(deep, rules, '/settings');
+check(
+  'navigate unwinds to a screen already in the stack',
+  unwound.stack.length === 2 && unwound.stack[1].destination === '/settings',
+  JSON.stringify(unwound.stack.map((entry) => entry.destination)),
+);
 
 // Two calls in one handler both land: apply is a queue over the latest state, not an overwrite.
 let cell = twoDeep;
