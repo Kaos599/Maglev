@@ -20,12 +20,13 @@ function check(name, fn) {
   }
 }
 
-function runSniffScript(sniffJs, els) {
+function runSniffScript(sniffJs, els, readyState = 'complete') {
   const sent = [];
   const listeners = {};
   const win = { maglevSniff: { postMessage: (m) => sent.push(JSON.parse(m)) } };
   const doc = {
     baseURI: 'https://site.test/watch/1',
+    readyState,
     addEventListener(type, fn, capture) {
       assert.strictEqual(capture, true, `listener for ${type} must use capture phase`);
       (listeners[type] = listeners[type] || []).push(fn);
@@ -157,6 +158,36 @@ async function main() {
     assert.strictEqual(fake.sent.length, 1);
     assert.strictEqual(fake.sent[0].u.length, 10);
   });
+  check('ignores detached elements and detects already-autoplaying media', () => {
+    const detached = {
+      tagName: 'VIDEO',
+      isConnected: false,
+      paused: false,
+      ended: false,
+      currentSrc: 'https://cdn.test/detached.mp4',
+      src: '',
+      getAttribute: () => null,
+      querySelectorAll: () => [],
+    };
+    const active = {
+      tagName: 'VIDEO',
+      isConnected: true,
+      paused: false,
+      ended: false,
+      currentSrc: 'https://cdn.test/auto.mp4',
+      src: '',
+      getAttribute: () => null,
+      querySelectorAll: () => [],
+    };
+    const none = runSniffScript(sniffJs, [detached], 'complete');
+    assert.deepStrictEqual(none.sent, []);
+    const immediate = runSniffScript(sniffJs, [detached, active], 'complete');
+    assert.deepStrictEqual(immediate.sent, [{ t: 'p', u: ['https://cdn.test/auto.mp4'], b: false }]);
+    const deferred = runSniffScript(sniffJs, [detached, active], 'loading');
+    assert.deepStrictEqual(deferred.sent, []);
+    deferred.fire('DOMContentLoaded');
+    assert.deepStrictEqual(deferred.sent, [{ t: 'p', u: ['https://cdn.test/auto.mp4'], b: false }]);
+  });
 
   console.log('contracts');
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
@@ -179,6 +210,8 @@ async function main() {
     assert.ok(/FoundClassifier\.normalize\(raw\)/.test(pageScan), 'normalize missing');
     assert.ok(/PageScan\.MAX_URL_CHARS/.test(pageScan), 'URL length guard missing');
     assert.ok(/val playing: Boolean = false/.test(pageScan), 'SniffMessage.playing missing');
+    assert.ok(/el\.isConnected !== false/.test(pageScan), 'el.isConnected !== false check missing');
+    assert.ok(/DOMContentLoaded/.test(pageScan) && /document\.readyState === 'loading'/.test(pageScan), 'initial updatePlaying() missing');
   });
   check('MaglevEngineModule.kt and MaglevBrowserView.kt wire onPlayingMedia and reset state', () => {
     assert.ok(/"onPlayingMedia"/.test(mod), 'onPlayingMedia missing in Events(...)');
@@ -186,6 +219,14 @@ async function main() {
     assert.ok(/playingByFrame/.test(view) && /frameStreams/.test(view), 'frame maps missing');
     assert.ok(/playingByFrame\.clear\(\)/.test(view) && /frameStreams\.clear\(\)/.test(view), 'reset clears maps');
     assert.ok(/onPlayingMedia\(mapOf\("urls" to emptyList<String>\(\)\)\)/.test(view), 'reset emits empty list');
+    assert.ok(/if \(c\.stream != null\)[\s\S]*?recordFrameStream\(streamKey, normStream\)/.test(view), 'noteNetwork must record intercepted streams into frameStreams');
+    assert.ok(/mainHandler\.post/.test(view), 'noteNetwork must post frameStreams updates to mainHandler');
+  });
+  check('test-browser-playing.js is registered in package.json and scripts/run-checks.js', () => {
+    const pkg = JSON.parse(read('package.json'));
+    assert.ok(pkg.scripts.test.includes('node scripts/test-browser-playing.js'), 'missing from package.json test script');
+    const runner = read('scripts/run-checks.js');
+    assert.ok(/^test-browser-playing\|browser\|/m.test(runner), 'missing from scripts/run-checks.js DESCRIPTIONS');
   });
   check('PlayingMediaTest.kt exists', () => {
     assert.ok(fs.existsSync(path.join(root, 'modules/maglev-engine/android/src/test/java/com/maglev/engine/browser/PlayingMediaTest.kt')));

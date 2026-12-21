@@ -287,7 +287,7 @@ object StreamSniff {
     }
     document.addEventListener('loadedmetadata', media, true);
     document.addEventListener('play', media, true);
-    var lastPlayKey = '';
+    var lastPlayKey = '0|';
     function absPlay(u){
       if (!u || typeof u !== 'string') return '';
       try { return new URL(u, document.baseURI).href; } catch (e) { return u; }
@@ -302,28 +302,30 @@ object StreamSniff {
       for (var i = 0; i < els.length; i++) {
         var el = els[i];
         if (!el || el.paused || el.ended) continue;
-        if (ev && (ev.type === 'ended' || ev.type === 'emptied') && el === tgt) continue;
-        var attrSrc = el.getAttribute ? el.getAttribute('src') : '';
-        var cur = String(el.currentSrc || attrSrc || el.src || '');
-        if (/^blob:/i.test(cur)) {
-          blobNow = true;
-          continue;
-        }
-        var cands = [cur];
-        if (attrSrc) cands.push(attrSrc);
-        if (typeof el.querySelectorAll === 'function') {
-          var ss = el.querySelectorAll('source');
-          for (var j = 0; j < ss.length; j++) {
-            var s = ss[j] && ss[j].getAttribute ? ss[j].getAttribute('src') : '';
-            if (s) cands.push(s);
+        if (el.isConnected !== false) {
+          if (ev && (ev.type === 'ended' || ev.type === 'emptied') && el === tgt) continue;
+          var attrSrc = el.getAttribute ? el.getAttribute('src') : '';
+          var cur = String(el.currentSrc || attrSrc || el.src || '');
+          if (/^blob:/i.test(cur)) {
+            blobNow = true;
+            continue;
           }
-        }
-        for (var k = 0; k < cands.length; k++) {
-          if (!cands[k] || /^blob:/i.test(cands[k]) || /^data:/i.test(cands[k])) continue;
-          var full = absPlay(cands[k]);
-          if (!/^https?:/i.test(full) || full.length > 2048 || seenU[full]) continue;
-          seenU[full] = 1;
-          if (urls.length < MAX_PLAYING) urls.push(full);
+          var cands = [cur];
+          if (attrSrc) cands.push(attrSrc);
+          if (typeof el.querySelectorAll === 'function') {
+            var ss = el.querySelectorAll('source');
+            for (var j = 0; j < ss.length; j++) {
+              var s = ss[j] && ss[j].getAttribute ? ss[j].getAttribute('src') : '';
+              if (s) cands.push(s);
+            }
+          }
+          for (var k = 0; k < cands.length; k++) {
+            if (!cands[k] || /^blob:/i.test(cands[k]) || /^data:/i.test(cands[k])) continue;
+            var full = absPlay(cands[k]);
+            if (!/^https?:/i.test(full) || full.length > 2048 || seenU[full]) continue;
+            seenU[full] = 1;
+            if (urls.length < MAX_PLAYING) urls.push(full);
+          }
         }
       }
       var key = (blobNow ? '1|' : '0|') + urls.join('|');
@@ -334,6 +336,11 @@ object StreamSniff {
     var playEvents = ['play', 'playing', 'pause', 'ended', 'emptied'];
     for (var pe = 0; pe < playEvents.length; pe++) {
       document.addEventListener(playEvents[pe], updatePlaying, true);
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function(){ updatePlaying(); }, true);
+    } else {
+      updatePlaying();
     }
   } catch (e) {}
 })();
