@@ -149,6 +149,8 @@ function balanced(src) {
   const settingsStore = read(`${DATA}/SettingsStore.kt`);
   const engineStatus = read(`${DATA}/EngineStatus.kt`);
   const composeData = read(`${DATA}/ComposeData.kt`);
+  const nameLines = read(`${DATA}/NameLinesState.kt`);
+  const tabPrefs = read(`${DATA}/TabPrefsState.kt`);
   const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   const tsSettingsStore = read('modules/maglev-engine/src/MaglevSettingsStore.ts');
@@ -170,6 +172,14 @@ function balanced(src) {
   check(`DEFAULT_FONT_STYLE = ${fonts.DEFAULT_FONT_STYLE} (the saved default is ${saved.fontStyle})`,
     kotlinConst(appearance, 'DEFAULT_FONT_STYLE') === fonts.DEFAULT_FONT_STYLE && saved.fontStyle === fonts.DEFAULT_FONT_STYLE);
   check(`DEFAULT_LEGACY_THEME = ${saved.theme}`, kotlinConst(appearance, 'DEFAULT_LEGACY_THEME') === saved.theme);
+  check(`DEFAULT_TELEMETRY_DENSITY = ${saved.telemetryDensity}`,
+    kotlinConst(appearance, 'DEFAULT_TELEMETRY_DENSITY') === saved.telemetryDensity);
+  check('the display switches default to the schema',
+    /const val DEFAULT_SHOW_SPEED_TOTALS = false/.test(appearance) && saved.showSpeedTotals === false &&
+    /const val DEFAULT_SWIPE_ACTIONS = true/.test(appearance) && saved.swipeActions === true &&
+    /const val DEFAULT_SHOW_FILE_ICONS = true/.test(appearance) && saved.showFileIcons === true &&
+    /const val DEFAULT_VIBRATION = true/.test(appearance) && saved.vibration === true);
+  check('MODE_CHOICES adds system to the palettes', /val MODE_CHOICES: Set<String> = APPEARANCE_MODES \+ "system"/.test(appearance));
   const modes = kotlinConst(appearance, 'APPEARANCE_MODES');
   check(`APPEARANCE_MODES has the ${Object.keys(theme.palettes).length} palettes`,
     modes.length === Object.keys(theme.palettes).length && Object.keys(theme.palettes).every((m) => modes.includes(m)));
@@ -182,14 +192,46 @@ function balanced(src) {
 
   const themeContext = source('context/ThemeContext.tsx');
   const rules = [
-    ['a saved system mode follows the phone', /rawMode === 'system'/, /rawMode == "system" -> if \(systemLight\) "light" else DEFAULT_MODE/],
+    ['a saved system mode follows the phone', /rawMode === 'system'/, /modeChoice == "system"\) \(if \(systemLight\) "light" else DEFAULT_MODE\)/],
     ['light only when the phone is light', /system === 'light'/, /systemLight\) "light"/],
-    ['an unknown mode is the default', /rawMode in \{ oled: 1, dim: 1, light: 1 \}/, /rawMode != null && rawMode in APPEARANCE_MODES -> rawMode/],
+    ['an unknown mode is the default', /rawMode in \{ oled: 1, dim: 1, light: 1 \}/, /rawMode\?\.takeIf \{ it in MODE_CHOICES \} \?: DEFAULT_MODE/],
     ['an unknown accent is the default', /hasOwnProperty\.call\(accents, rawAccent\)/, /rawAccent\?\.takeIf \{ it in ACCENT_NAMES \} \?: DEFAULT_ACCENT/],
     ['an unknown font style is resolved', /resolveFontStyle\(appearance\.fontStyle\)/, /takeIf \{ it in FONT_STYLES \} \?: DEFAULT_FONT_STYLE/],
     ['pure black is the legacy pair only', /!rawMode && legacyTheme === 'PURE_OLED'/, /rawMode\.isNullOrEmpty\(\) && legacyTheme == "PURE_OLED"/],
   ];
   for (const [name, ts, kt] of rules) check(`appearance: ${name}`, ts.test(themeContext) && kt.test(appearance));
+
+  // A control shows the saved choice; the theme gets the resolved one. Writing the resolved mode
+  // would silently turn System into OLED on the next unrelated change.
+  check('a write saves the chosen mode, not the resolved one',
+    /appearanceMap\["mode"\] = appearance\.modeChoice/.test(appearance) && !/appearanceMap\["mode"\] = appearance\.mode\b/.test(appearance));
+
+  // --- the two auxiliary preferences -----------------------------------------------------------
+  console.log('Auxiliary preferences: the same kv keys, the same defaults');
+  const tsTransfersPrefs = read('utils/prefs/transfers.ts');
+  check('name lines default to 2',
+    /const val DEFAULT_NAME_LINES = 2/.test(nameLines) && /DEFAULT_NAME_LINES: NameLines = 2/.test(tsTransfersPrefs));
+  check('name lines use the React Native keys',
+    /TRANSFER_NAME_LINES_KEY = "maglev\.transfers\.nameLines\.v1"/.test(nameLines) &&
+    /FILE_NAME_LINES_KEY = "maglev\.files\.nameLines\.v1"/.test(nameLines) &&
+    tsTransfersPrefs.includes("maglev.transfers.nameLines.v1") && tsTransfersPrefs.includes("maglev.files.nameLines.v1"));
+  check('name lines only accept 0 to 3',
+    /return if \(n in 0\.\.3\) n else DEFAULT_NAME_LINES/.test(nameLines) &&
+    /n === 0 \|\| n === 1 \|\| n === 2 \|\| n === 3 \? n : DEFAULT_NAME_LINES/.test(tsTransfersPrefs));
+
+  const tabPrefsTs = await import(pathToFileURL(path.join(ROOT, 'components/tabs/tabPrefs.ts')).href);
+  const tsTabStore = read('components/tabs/tabPrefsStore.ts');
+  check('tab prefs use the React Native keys',
+    /PREFS_KEY = "maglev\.tabs\.prefs\.v1"/.test(tabPrefs) && /MIGRATED_KEY = "maglev\.tabs\.browserShown\.v1"/.test(tabPrefs) &&
+    tsTabStore.includes("maglev.tabs.prefs.v1") && tsTabStore.includes("maglev.tabs.browserShown.v1"));
+  check('the tab ids and their order are the RN ones',
+    /DEFAULT_ORDER: List<TabId> =\s*listOf\(TabId\.INDEX, TabId\.SEARCH, TabId\.BROWSE, TabId\.SETTINGS, TabId\.ASSISTANT, TabId\.FEEDS\)/.test(tabPrefs) &&
+    tabPrefsTs.defaultTabPrefs().order.join() === 'index,search,browse,settings,assistant,feeds');
+  check('Feeds is off on a new install and the locked tabs match',
+    /HIDDEN_BY_DEFAULT: List<TabId> = listOf\(TabId\.FEEDS\)/.test(tabPrefs) &&
+    tabPrefsTs.defaultTabPrefs().hidden.join() === 'feeds' &&
+    /LOCKED_TABS: Set<TabId> = setOf\(TabId\.INDEX, TabId\.SETTINGS\)/.test(tabPrefs) &&
+    tabPrefsTs.LOCKED_TABS.join() === 'index,settings');
 
   // --- transfers ------------------------------------------------------------------------------
   console.log('Transfers: every engine field is mapped or documented');
@@ -263,10 +305,10 @@ function balanced(src) {
   for (const [file, name] of [['TransfersStore', transfers], ['SettingsStore', settingsStore], ['EngineStatusStore', engineStatus]]) {
     check(`${file}: a MutableStateFlow behind a read-only StateFlow`, /MutableStateFlow/.test(name) && /StateFlow/.test(name) && /asStateFlow\(\)/.test(name));
   }
-  const dataSources = [transfers, appearance, settingsStore, engineStatus, composeData];
+  const dataSources = [transfers, appearance, settingsStore, engineStatus, composeData, nameLines, tabPrefs];
   check('no data file imports Compose', !dataSources.some((s) => /import androidx\.compose/.test(s)));
   check('no hex or rgba outside the theme', !dataSources.some((s) => /#[0-9a-fA-F]{3,8}\b|\brgba?\(/.test(strip(s))));
-  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['ComposeData.kt', composeData]]) {
+  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['ComposeData.kt', composeData], ['NameLinesState.kt', nameLines], ['TabPrefsState.kt', tabPrefs]]) {
     check(`${name}: balanced brackets`, balanced(src));
   }
 
@@ -279,7 +321,7 @@ function balanced(src) {
 
   // --- tests ----------------------------------------------------------------------------------
   console.log('The pure contract is a JUnit test');
-  for (const file of ['TransfersStateTest.kt', 'SettingsStateTest.kt', 'EngineStatusTest.kt']) {
+  for (const file of ['TransfersStateTest.kt', 'SettingsStateTest.kt', 'EngineStatusTest.kt', 'NameLinesStateTest.kt', 'TabPrefsStateTest.kt']) {
     check(`${file} exists`, fs.existsSync(path.join(ROOT, DATA_TEST, file)));
   }
   const transferTest = read(`${DATA_TEST}/TransfersStateTest.kt`);

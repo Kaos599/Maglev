@@ -10,6 +10,7 @@ import com.maglev.engine.util.Json
  * ui/theme maps them to its own enums when it builds the theme; this layer never guesses a colour.
  */
 internal data class UiAppearance(
+    /** The mode the theme draws with: `system` already followed the phone. */
     val mode: String = DEFAULT_MODE,
     val accent: String = DEFAULT_ACCENT,
     val fontStyle: String = DEFAULT_FONT_STYLE,
@@ -18,6 +19,13 @@ internal data class UiAppearance(
      * page. Kept only while no `mode` is saved, exactly like ThemeContext.
      */
     val pureBlack: Boolean = false,
+    /** The value Settings › Mode shows: oled, dim, light or system (the saved choice, not resolved). */
+    val modeChoice: String = DEFAULT_MODE,
+    val telemetryDensity: String = DEFAULT_TELEMETRY_DENSITY,
+    val showSpeedTotals: Boolean = DEFAULT_SHOW_SPEED_TOTALS,
+    val swipeActions: Boolean = DEFAULT_SWIPE_ACTIONS,
+    val showFileIcons: Boolean = DEFAULT_SHOW_FILE_ICONS,
+    val vibration: Boolean = DEFAULT_VIBRATION,
 )
 
 /** The kv key the React Native settings store writes (MaglevSettingsStore.ts `storageKey`). */
@@ -30,9 +38,20 @@ internal const val DEFAULT_MODE = "oled"
 internal const val DEFAULT_ACCENT = "lime"
 internal const val DEFAULT_FONT_STYLE = "clean"
 internal const val DEFAULT_LEGACY_THEME = "TACTICAL_DARK"
+internal const val DEFAULT_TELEMETRY_DENSITY = "COMPACT"
+internal const val DEFAULT_SHOW_SPEED_TOTALS = false
+internal const val DEFAULT_SWIPE_ACTIONS = true
+internal const val DEFAULT_SHOW_FILE_ICONS = true
+internal const val DEFAULT_VIBRATION = true
 
 /** Every mode constants/theme.ts has a palette for. */
 internal val APPEARANCE_MODES: Set<String> = setOf("oled", "dim", "light")
+
+/** Every value Settings › Mode offers; `system` follows the phone and is kept as the choice. */
+internal val MODE_CHOICES: Set<String> = APPEARANCE_MODES + "system"
+
+/** Every value of the Download page look setting. */
+internal val TELEMETRY_DENSITIES: Set<String> = setOf("COMPACT", "VERBOSE")
 
 /** Every accent the app knows, in the schema's order; anything else saved falls back to lime. */
 internal val ACCENT_NAMES: List<String> = listOf("lime", "cyan", "pink", "orange", "violet", "blue", "amber", "mint")
@@ -42,9 +61,12 @@ internal val FONT_STYLES: Set<String> = setOf("clean", "retro", "mono")
 
 /**
  * The appearance a saved settings body asks for:
- * - `mode`: a saved `system` follows the phone ([systemLight]); an unknown value is oled;
+ * - `mode`: a saved `system` follows the phone ([systemLight]); an unknown value is oled. The
+ *   chosen value is kept in [UiAppearance.modeChoice] so Settings › Mode can show it selected;
  * - `accent`: an unknown accent is lime;
  * - `fontStyle`: an unknown style is clean;
+ * - `telemetryDensity`: an unknown density is Compact;
+ * - the four switches: the schema's defaults (MaglevSettings.types.ts);
  * - `pureBlack`: only the legacy pair (no mode, `theme: 'PURE_OLED'`).
  */
 internal fun appearanceOf(settings: Map<String, Any?>, systemLight: Boolean = false): UiAppearance {
@@ -52,17 +74,20 @@ internal fun appearanceOf(settings: Map<String, Any?>, systemLight: Boolean = fa
     val rawMode = appearance["mode"] as? String
     val rawAccent = appearance["accent"] as? String
     val legacyTheme = appearance["theme"] as? String
-    val mode = when {
-        rawMode == "system" -> if (systemLight) "light" else DEFAULT_MODE
-        rawMode != null && rawMode in APPEARANCE_MODES -> rawMode
-        else -> DEFAULT_MODE
-    }
+    val modeChoice = rawMode?.takeIf { it in MODE_CHOICES } ?: DEFAULT_MODE
+    val mode = if (modeChoice == "system") (if (systemLight) "light" else DEFAULT_MODE) else modeChoice
     return UiAppearance(
         mode = mode,
         accent = rawAccent?.takeIf { it in ACCENT_NAMES } ?: DEFAULT_ACCENT,
         fontStyle = (appearance["fontStyle"] as? String)?.takeIf { it in FONT_STYLES } ?: DEFAULT_FONT_STYLE,
         // `!rawMode` in ThemeContext: an empty string is absent too.
         pureBlack = rawMode.isNullOrEmpty() && legacyTheme == "PURE_OLED",
+        modeChoice = modeChoice,
+        telemetryDensity = (appearance["telemetryDensity"] as? String)?.takeIf { it in TELEMETRY_DENSITIES } ?: DEFAULT_TELEMETRY_DENSITY,
+        showSpeedTotals = appearance["showSpeedTotals"] as? Boolean ?: DEFAULT_SHOW_SPEED_TOTALS,
+        swipeActions = appearance["swipeActions"] as? Boolean ?: DEFAULT_SWIPE_ACTIONS,
+        showFileIcons = appearance["showFileIcons"] as? Boolean ?: DEFAULT_SHOW_FILE_ICONS,
+        vibration = appearance["vibration"] as? Boolean ?: DEFAULT_VIBRATION,
     )
 }
 
@@ -99,12 +124,22 @@ internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
     val appearanceMap = LinkedHashMap<String, Any?>()
     val saved = body["appearance"] as? Map<*, *>
     if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
-    appearanceMap["mode"] = appearance.mode
+    // The saved choice, not the resolved mode: picking an accent while on System must not turn it into OLED.
+    if (appearance.pureBlack && appearance.modeChoice == DEFAULT_MODE) {
+        // The legacy pair keeps its meaning: no mode, the true-black theme.
+        appearanceMap.remove("mode")
+        appearanceMap["theme"] = "PURE_OLED"
+    } else {
+        appearanceMap["mode"] = appearance.modeChoice
+        if (appearanceMap["theme"] == "PURE_OLED") appearanceMap["theme"] = DEFAULT_LEGACY_THEME
+    }
     appearanceMap["accent"] = appearance.accent
     appearanceMap["fontStyle"] = appearance.fontStyle
-    // Keep the legacy field agreeing with what the screen shows, so the pureBlack pair never flips back.
-    if (appearance.pureBlack) appearanceMap["theme"] = "PURE_OLED"
-    else if (appearanceMap["theme"] == "PURE_OLED") appearanceMap["theme"] = DEFAULT_LEGACY_THEME
+    appearanceMap["telemetryDensity"] = appearance.telemetryDensity
+    appearanceMap["showSpeedTotals"] = appearance.showSpeedTotals
+    appearanceMap["swipeActions"] = appearance.swipeActions
+    appearanceMap["showFileIcons"] = appearance.showFileIcons
+    appearanceMap["vibration"] = appearance.vibration
     body["appearance"] = appearanceMap
 
     val out = LinkedHashMap<String, Any?>()

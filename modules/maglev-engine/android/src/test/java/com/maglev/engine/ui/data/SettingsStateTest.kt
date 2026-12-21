@@ -61,12 +61,53 @@ class SettingsStateTest {
     @Test
     fun `a write keeps every other field and the version`() {
         val saved = """{"version":3,"settings":{"onboarded":true,"appearance":{"mode":"oled","accent":"lime","fontStyle":"clean"},"network":{"listeningPort":6881}}}"""
-        val next = appearanceOf(settingsBody(settingsJson(saved, UiAppearance(mode = "light", accent = "cyan", fontStyle = "mono"))))
-        assertEquals(UiAppearance("light", "cyan", "mono", false), next)
-        val written = settingsJson(saved, UiAppearance(mode = "light", accent = "cyan", fontStyle = "mono"))
+        val next = appearanceOf(settingsBody(settingsJson(saved, UiAppearance(mode = "light", accent = "cyan", fontStyle = "mono", modeChoice = "light"))))
+        assertEquals(UiAppearance(mode = "light", accent = "cyan", fontStyle = "mono", modeChoice = "light"), next)
+        val written = settingsJson(saved, UiAppearance(mode = "light", accent = "cyan", fontStyle = "mono", modeChoice = "light"))
         assertTrue(written.contains("\"version\":3"))
         assertTrue(written.contains("\"onboarded\":true"))
         assertTrue(written.contains("\"listeningPort\":6881"))
+    }
+
+    @Test
+    fun `the mode is saved as chosen, not as it resolved`() {
+        // System follows the phone for the theme, but the choice stays System for Settings.
+        val system = appearanceOf(mapOf("appearance" to mapOf("mode" to "system")), systemLight = true)
+        assertEquals("light", system.mode)
+        assertEquals("system", system.modeChoice)
+        val written = settingsJson("""{"version":5,"settings":{}}""", system)
+        assertEquals("system", appearanceOf(settingsBody(written)).modeChoice)
+    }
+
+    @Test
+    fun `the display switches read the schema defaults`() {
+        val a = appearanceOf(emptyMap())
+        assertEquals("COMPACT", a.telemetryDensity)
+        assertFalse(a.showSpeedTotals)
+        assertTrue(a.swipeActions)
+        assertTrue(a.showFileIcons)
+        assertTrue(a.vibration)
+        val saved = appearanceOf(
+            mapOf(
+                "appearance" to
+                    mapOf(
+                        "telemetryDensity" to "VERBOSE",
+                        "showSpeedTotals" to true,
+                        "swipeActions" to false,
+                        "showFileIcons" to false,
+                        "vibration" to false,
+                    ),
+            ),
+        )
+        assertEquals("VERBOSE", saved.telemetryDensity)
+        assertTrue(saved.showSpeedTotals)
+        assertFalse(saved.swipeActions)
+        assertFalse(saved.showFileIcons)
+        assertFalse(saved.vibration)
+        // An unknown density falls back; the booleans only accept a real boolean.
+        val odd = appearanceOf(mapOf("appearance" to mapOf("telemetryDensity" to "TINY", "vibration" to "no")))
+        assertEquals("COMPACT", odd.telemetryDensity)
+        assertTrue(odd.vibration)
     }
 
     @Test
