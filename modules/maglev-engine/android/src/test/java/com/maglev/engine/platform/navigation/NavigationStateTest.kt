@@ -2,6 +2,7 @@ package com.maglev.engine.platform.navigation
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,6 +57,27 @@ class NavigationStateTest {
         val two = start.push(rules, "/settings")!!
         val replaced = two.replace(rules, "/")!!
         assertEquals(listOf("/", "/"), replaced.stack.map { it.destination })
+    }
+
+    @Test
+    fun replaceMakesANewEntryEvenOnTheSamePathname() {
+        val a = start.push(rules, "/download/[id]", mapOf("id" to "a"))!!
+        val replaced = a.replace(rules, "/download/[id]", mapOf("id" to "a"))!!
+        assertEquals(a.pathname(), replaced.pathname())
+        assertNotEquals(a.top.key, replaced.top.key)
+    }
+
+    @Test
+    fun aKeyIsNeverReusedAfterBack() {
+        val a = start.push(rules, "/settings")!!
+        val again = a.back()!!.push(rules, "/settings")!!
+        assertNotEquals(a.top.key, again.top.key)
+    }
+
+    @Test
+    fun liveEntriesNeverShareAKey() {
+        val state = start.push(rules, "/settings")!!.push(rules, "/search")!!
+        assertEquals(state.stack.size, state.stack.map { it.key }.toSet().size)
     }
 
     @Test

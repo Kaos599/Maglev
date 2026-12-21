@@ -31,6 +31,20 @@ function check(name, cond, detail = '') {
   const two = nav.push(start, rules, '/settings');
   check('back removes only the top', dests(nav.back(two)).join() === '/');
   check('replace keeps the depth', dests(nav.replace(two, rules, '/')).join() === '/,/');
+  const idA = nav.push(start, rules, '/download/[id]', { id: 'a' });
+  const idAReplaced = nav.replace(idA, rules, '/download/[id]', { id: 'a' });
+  check(
+    'a replace is a new screen even on the same pathname',
+    nav.pathname(idAReplaced) === nav.pathname(idA) && idAReplaced.stack[1].key !== idA.stack[1].key,
+  );
+  check(
+    'a key is never reused after back',
+    nav.push(nav.back(idA), rules, '/download/[id]', { id: 'a' }).stack[1].key !== idA.stack[1].key,
+  );
+  check(
+    'live entries never share a key',
+    new Set(idAReplaced.stack.map((entry) => entry.key)).size === idAReplaced.stack.length,
+  );
   const three = nav.push(two, rules, '/');
   check('dismissTo pops back to an existing screen', dests(nav.dismissTo(three, rules, '/settings')).join() === '/,/settings');
   check(

@@ -40,3 +40,7 @@ So the model keeps one shared stack plus the `tab` variable, rather than a stack
 a stack entry, switching tabs dismisses to that tab's root, and a tab's params stay on its entry
 and are restored when it is shown again. Per-tab stacks would add one stack variable per tab for
 a structure the app never renders.
+
+An entry also carries an identity key: a push or a replace makes a new one, `setParams` keeps
+it. Like params, the model abstracts it away (its stack is a sequence of destinations), because
+identity never changes which screens the guard rules talk about.

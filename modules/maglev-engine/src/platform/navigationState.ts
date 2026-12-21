@@ -7,6 +7,13 @@ import { matchRoute, resolveHref, routeFor } from './nav.ts';
 export type NavMode = 'main' | 'onboarding' | 'unavailable';
 
 export interface NavEntry {
+  /**
+   * The entry's identity. A screen instance belongs to one entry: a push or a replace
+   * allocates a new key (a replace is a new screen even on the same pathname), while
+   * setParams keeps it (the same screen, new params). 0 or absent is an entry built by
+   * hand with no identity, matched by destination.
+   */
+  key?: number;
   destination: string;
   params: Record<string, string>;
 }
@@ -20,6 +27,11 @@ export interface NavigationState {
   mode: NavMode;
   stack: NavEntry[];
   tab: string;
+  /**
+   * The next entry key to hand out. A state built by hand may leave it out: allocation
+   * then starts above the keys already in the stack.
+   */
+  nextKey?: number;
 }
 
 /**
@@ -35,7 +47,14 @@ export function rootFor(mode: NavMode): string {
 }
 
 export function initNavigation(): NavigationState {
-  return { mode: 'main', stack: [{ destination: MAIN_ROOT, params: {} }], tab: MAIN_ROOT };
+  return { mode: 'main', stack: [{ key: 1, destination: MAIN_ROOT, params: {} }], tab: MAIN_ROOT, nextKey: 2 };
+}
+
+/** A launch stack: entries 1..n, and the counter after them. */
+function seeded(
+  ...entries: { destination: string; params: Record<string, string> }[]
+): Pick<NavigationState, 'stack' | 'nextKey'> {
+  return { stack: entries.map((entry, i) => ({ key: i + 1, ...entry })), nextKey: entries.length + 1 };
 }
 
 /**
@@ -47,15 +66,15 @@ export function stateForLink(path: string, anchor: string, tabIds: ReadonlySet<s
   const match = matchRoute(path);
   if (match && tabIds.has(match.destination.id)) {
     const { params } = resolveHref(path);
-    return { mode: 'main', stack: [{ destination: match.destination.id, params }], tab: match.destination.id };
+    return { mode: 'main', tab: match.destination.id, ...seeded({ destination: match.destination.id, params }) };
   }
   const tab = tabIds.has(anchor) ? anchor : MAIN_ROOT;
-  if (!match) return { mode: 'main', stack: [{ destination: anchor, params: {} }], tab };
+  if (!match) return { mode: 'main', tab, ...seeded({ destination: anchor, params: {} }) };
   const { id, params } = resolveHref(path);
   return {
     mode: 'main',
-    stack: [{ destination: anchor, params: {} }, { destination: id, params }],
     tab,
+    ...seeded({ destination: anchor, params: {} }, { destination: id, params }),
   };
 }
 
@@ -68,6 +87,18 @@ export function top(state: NavigationState): NavEntry {
   return state.stack[state.stack.length - 1];
 }
 
+/**
+ * A key no live entry has: the stored counter, or above the stack's keys when a state was
+ * built by hand without one. A key is never reused, so a screen kept for an older entry
+ * can never be mistaken for a newer one after a back and a push.
+ */
+function allocateKey(state: NavigationState): { key: number; nextKey: number } {
+  let highest = 0;
+  for (const entry of state.stack) highest = Math.max(highest, entry.key ?? 0);
+  const key = Math.max(state.nextKey ?? 0, highest + 1);
+  return { key, nextKey: key + 1 };
+}
+
 export function push(
   state: NavigationState,
   rules: NavRules,
@@ -75,9 +106,11 @@ export function push(
   params: Record<string, string> = {},
 ): NavigationState | null {
   if (!allows(rules, state.mode, destination)) return null;
-  return { ...state, stack: [...state.stack, { destination, params }] };
+  const { key, nextKey } = allocateKey(state);
+  return { ...state, nextKey, stack: [...state.stack, { key, destination, params }] };
 }
 
+/** Swaps the top screen for a new entry: the new screen never reuses the old one's identity. */
 export function replace(
   state: NavigationState,
   rules: NavRules,
@@ -85,7 +118,8 @@ export function replace(
   params: Record<string, string> = {},
 ): NavigationState | null {
   if (!allows(rules, state.mode, destination)) return null;
-  return { ...state, stack: [...state.stack.slice(0, -1), { destination, params }] };
+  const { key, nextKey } = allocateKey(state);
+  return { ...state, nextKey, stack: [...state.stack.slice(0, -1), { key, destination, params }] };
 }
 
 /** The back button: null at the root, where the host hands the press to Android. */
@@ -113,7 +147,8 @@ export function dismissTo(
   if (!allows(rules, state.mode, destination)) return null;
   const index = state.stack.map((entry) => entry.destination).lastIndexOf(destination);
   if (index >= 0) return { ...state, stack: state.stack.slice(0, index + 1) };
-  return { ...state, stack: [...state.stack.slice(0, -1), { destination, params }] };
+  const { key, nextKey } = allocateKey(state);
+  return { ...state, nextKey, stack: [...state.stack.slice(0, -1), { key, destination, params }] };
 }
 
 export function switchTab(state: NavigationState, tab: string): NavigationState {
@@ -129,9 +164,10 @@ export function syncTab(state: NavigationState, tabIds: ReadonlySet<string>): Na
   return tabIds.has(id) && state.tab !== id ? switchTab(state, id) : state;
 }
 
-/** The guard resolved: the stack restarts at that mode's root. */
+/** The guard resolved: the stack restarts at that mode's root, as a new entry. */
 export function setMode(state: NavigationState, mode: NavMode): NavigationState {
-  return { ...state, mode, stack: [{ destination: rootFor(mode), params: {} }] };
+  const { key, nextKey } = allocateKey(state);
+  return { ...state, mode, nextKey, stack: [{ key, destination: rootFor(mode), params: {} }] };
 }
 
 /**
@@ -204,7 +240,7 @@ export function localParams(state: NavigationState): Record<string, string> {
   return entryParams(top(state));
 }
 
-/** Sets params on the top screen without moving the stack. An undefined value clears the key. */
+/** Sets params on the top screen without moving the stack or changing the screen's identity. An undefined value clears the key. */
 export function setParams(state: NavigationState, params: Record<string, string | undefined>): NavigationState {
   const entry = top(state);
   const merged: Record<string, string> = { ...entry.params };

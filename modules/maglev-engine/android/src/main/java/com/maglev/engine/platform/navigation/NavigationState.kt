@@ -4,7 +4,15 @@ package com.maglev.engine.platform.navigation
 internal enum class NavMode { MAIN, ONBOARDING, UNAVAILABLE }
 
 /** One screen on the back stack. */
-internal data class NavEntry(val destination: String, val params: Map<String, String> = emptyMap())
+internal data class NavEntry(
+    val destination: String,
+    val params: Map<String, String> = emptyMap(),
+    /**
+     * The entry's identity: a push or a replace allocates a new one (a replace is a new
+     * screen even on the same pathname), setParams keeps it. 0 is an entry built by hand.
+     */
+    val key: Long = 0,
+)
 
 /**
  * The stack slot a mounted screen belongs to: the entry it was mounted for. A screen mounts
@@ -41,15 +49,34 @@ internal data class NavigationState(
     val mode: NavMode = NavMode.MAIN,
     val stack: List<NavEntry> = listOf(NavEntry(MAIN_ROOT)),
     val tab: String = MAIN_ROOT,
+    /** The next entry key to hand out; 1 when the state was built by hand. */
+    val nextKey: Long = 1,
 ) {
     val top: NavEntry get() = stack.last()
 
-    fun push(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? =
-        if (!rules.allows(mode, destination)) null else copy(stack = stack + NavEntry(destination, params))
+    /**
+     * A key no live entry has: the stored counter, or above the stack's keys when a state
+     * was built by hand without one. A key is never reused, so a screen kept for an older
+     * entry can never be mistaken for a newer one after a back and a push.
+     */
+    private fun allocateKey(): Pair<Long, Long> {
+        val highest = stack.maxOfOrNull { it.key } ?: 0L
+        val key = maxOf(nextKey, highest + 1)
+        return key to key + 1
+    }
 
-    fun replace(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? =
-        if (!rules.allows(mode, destination)) null
-        else copy(stack = stack.dropLast(1) + NavEntry(destination, params))
+    fun push(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? {
+        if (!rules.allows(mode, destination)) return null
+        val (key, next) = allocateKey()
+        return copy(nextKey = next, stack = stack + NavEntry(destination, params, key))
+    }
+
+    /** Swaps the top screen for a new entry: the new screen never reuses the old one's identity. */
+    fun replace(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? {
+        if (!rules.allows(mode, destination)) return null
+        val (key, next) = allocateKey()
+        return copy(nextKey = next, stack = stack.dropLast(1) + NavEntry(destination, params, key))
+    }
 
     /** The back button: null at the root, where the host hands the press to Android. */
     fun back(): NavigationState? = if (stack.size <= 1) null else copy(stack = stack.dropLast(1))
@@ -62,7 +89,8 @@ internal data class NavigationState(
         if (!rules.allows(mode, destination)) return null
         val index = stack.indexOfLast { it.destination == destination }
         if (index >= 0) return copy(stack = stack.take(index + 1))
-        return copy(stack = stack.dropLast(1) + NavEntry(destination, params))
+        val (key, next) = allocateKey()
+        return copy(nextKey = next, stack = stack.dropLast(1) + NavEntry(destination, params, key))
     }
 
     fun switchTab(tab: String): NavigationState = copy(tab = tab)
@@ -76,8 +104,11 @@ internal data class NavigationState(
         return if (id in tabIds && tab != id) switchTab(id) else this
     }
 
-    /** The guard resolved: the stack restarts at that mode's root. */
-    fun setMode(mode: NavMode): NavigationState = copy(mode = mode, stack = listOf(NavEntry(rootFor(mode))))
+    /** The guard resolved: the stack restarts at that mode's root, as a new entry. */
+    fun setMode(mode: NavMode): NavigationState {
+        val (key, next) = allocateKey()
+        return copy(mode = mode, stack = listOf(NavEntry(rootFor(mode), key = key)), nextKey = next)
+    }
 
     /**
      * One screen's href, with [name] slots filled: what usePathname returns for it. Always
