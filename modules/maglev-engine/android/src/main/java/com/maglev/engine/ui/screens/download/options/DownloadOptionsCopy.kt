@@ -43,7 +43,6 @@ internal object DownloadOptionsCopy {
     const val fileName = "File name"
     const val nameEmpty = "Enter a file name."
     const val nameSlash = "A file name can't contain a slash."
-    const val updateNow = "Update now"
 
     /** The site's address is on the card, so the one tap reads a link you have seen. */
     fun readThisFrom(host: String): String = "Read this video from $host"
@@ -91,7 +90,6 @@ internal object DownloadPhotoCopy {
     const val label = "Photo"
     const val listLabel = "Photos"
     const val itemsLabel = "Photos and videos"
-    const val oneByOne = "Full size, saved one after another."
     const val pickAll = "Pick all"
     const val clearAll = "Clear all"
     const val pickOne = "Pick at least one photo."
@@ -156,21 +154,12 @@ internal object DownloadSaveCopy {
     const val defaultFolder = "Default folder"
     const val typeFolders = "Type folders"
     const val yourFolders = "Your folders"
-    const val newFolder = "New folder"
     const val choosePhone = "Choose from phone"
-    const val nameTitle = "New folder"
-    const val nameLabel = "Folder name"
-    const val useFolder = "Use folder"
     const val cancel = "Cancel"
-    const val pickAgain = "Pick again"
-    const val groupLabel = "Choose where to save"
-
-    fun newFolderHint(root: String): String = "Made inside $root"
 
     fun missingTitle(name: String): String = "Maglev can't save to $name"
 
     const val missingBody = "The folder was moved or deleted, or access was removed."
-    const val neverWorkedBody = "Pick another one."
 }
 
 /** constants/copy.ts queueCopy and the notices the add raises. */

@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.platform.navigation.ComposeNavigation
 import com.maglev.engine.ui.data.DownloadOptionsStore
@@ -97,7 +98,11 @@ internal fun DownloadOptionsScreen(
     val prefs by store.prefsState.collectAsState()
     val view = DownloadOptionsView.of(ui, prefs, doesntFit = admission.doesntFit, saveBlocked = save.blocked)
     val scope = rememberCoroutineScope()
-    val link = remember(params) { linkParams(params) }
+    // One open per link, as the RN screen's key is `url|holder`: a new map with the same params must not restart it.
+    val link =
+        remember(params["url"], params["holder"], params["since"], params["from"], params["account"], params["fresh"], params["private"]) {
+            linkParams(params)
+        }
 
     LaunchedEffect(link) {
         store.open(link)
@@ -194,6 +199,7 @@ private fun DownloadOptionsHeader(title: String, onBack: () -> Unit) {
             Modifier.padding(start = MaglevSpacing.xs).weight(1f).semantics { heading() },
             MaglevTypeSize.xl,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -755,6 +761,8 @@ private fun DownloadSelectionRow(
     leading: @Composable () -> Unit = {},
     disabled: Boolean = false,
     divider: Boolean = false,
+    /** The box first, as the RN SelectionRow's default; the item rows put it last. */
+    boxFirst: Boolean = false,
 ) {
     val colors = MaglevTheme.colors
     Column {
@@ -768,20 +776,28 @@ private fun DownloadSelectionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.md),
         ) {
+            if (boxFirst) CheckBox(checked)
             leading()
             Column(Modifier.weight(1f)) {
                 KitText(title, MaglevTheme.type.body, colors.text, fontSize = MaglevTypeSize.md)
                 if (subtitle.isNotEmpty()) KitText(subtitle, MaglevTheme.type.body, colors.textMuted, fontSize = MaglevTypeSize.sm)
             }
-            // The box is the row's state drawn, not its own target: the whole row toggles.
-            Box(
-                Modifier.size(20.dp).background(if (checked) colors.accent else androidx.compose.ui.graphics.Color.Transparent)
-                    .border(1.dp, if (checked) colors.accent else colors.borderStrong),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (checked) PixelIcon("check", size = 16.dp, color = colors.onAccent)
-            }
+            if (!boxFirst) CheckBox(checked)
         }
+    }
+}
+
+/** The row's state drawn, not its own target: the whole row toggles. */
+@Composable
+private fun CheckBox(checked: Boolean) {
+    val colors = MaglevTheme.colors
+    Box(
+        Modifier.size(20.dp)
+            .background(if (checked) colors.accent else androidx.compose.ui.graphics.Color.Transparent)
+            .border(1.dp, if (checked) colors.accent else colors.borderStrong),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (checked) PixelIcon("check", size = 16.dp, color = colors.onAccent)
     }
 }
 
@@ -794,6 +810,7 @@ private fun SubtitleRow(subtitle: DownloadSubtitle, checked: Boolean, store: Dow
         title = name,
         subtitle = note.orEmpty(),
         accessibilityLabel = if (note != null) "$name, $note" else name,
+        boxFirst = true,
     )
 }
 
@@ -889,7 +906,12 @@ private fun NoSpaceBanner(admission: Admission, store: DownloadOptionsStore, sco
                 Button(DownloadSpaceCopy.checkAgain, onPress = { scope.launch { store.recheckSpace() } }, variant = ButtonVariant.Secondary)
                 Button(DownloadSpaceCopy.freeUp, onPress = store::openFreeSpace, variant = ButtonVariant.Ghost)
                 if (admission.holderId != null) {
-                    Button(DownloadSpaceCopy.openHolder, onPress = { store.openHolder(admission.holderId) }, variant = ButtonVariant.Ghost)
+                    Button(
+                        DownloadSpaceCopy.openHolder,
+                        onPress = { store.openHolder(admission.holderId) },
+                        variant = ButtonVariant.Ghost,
+                        accessibilityLabel = admission.holderName?.let { "Open $it" },
+                    )
                 }
             }
         },

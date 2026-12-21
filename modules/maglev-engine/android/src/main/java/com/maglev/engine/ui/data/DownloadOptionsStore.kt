@@ -125,8 +125,9 @@ internal class DownloadOptionsStore(
         readId = null
         if (!answer.ok) {
             if (quiet && !fromDownload && mode == null) {
-                // The form stays as it is; the next Download tries again.
-                _ui.value = _ui.value.copy(refresh = false)
+                // The form stays as it is; the next Download tries again. A tap that waited
+                // for this read is released, as the RN fail() clears startAfterRead first.
+                _ui.value = _ui.value.copy(refresh = false, startAfterRead = false)
                 return
             }
             // The engine ends a read at the limit itself (CANCELLED): the screen says it took too long.
@@ -135,14 +136,22 @@ internal class DownloadOptionsStore(
             _ui.value = DownloadOptionsState.readFailed(_ui.value, code, DownloadErrorCopy.body(code, details, host.isPostLink(_ui.value.url)), details)
             return
         }
-        val info = answer.info ?: return
+        val info =
+            answer.info ?: run {
+                val details = answer.details
+                _ui.value = DownloadOptionsState.readFailed(_ui.value, "SITE_FAILED", DownloadErrorCopy.body("SITE_FAILED", details, host.isPostLink(_ui.value.url)), details)
+                return
+            }
         val phoneKey = if (prefs.soundLanguage == "phone") DownloadOptionsLogic.phoneTrackKey(info.audioTracks, prefs.phoneLanguage) else null
         _ui.value = DownloadOptionsState.readSucceeded(_ui.value, info, answer.readAt, prefs, phoneKey)
         val use = answer.signIn
         _ui.value = DownloadOptionsState.signInUse(_ui.value, use, signInRow(use, accountMode))
         if (use?.site != null) {
             // The row stays once shown; only a fresh read decides it again.
-            if (use.used || host.signInStatus(use.site)) _ui.value = DownloadOptionsState.accountSite(_ui.value, use.site)
+            val signedIn = use.used || host.signInStatus(use.site)
+            // A newer read may have started while the status was read: this answer is then older than the state.
+            if (mine != token) return
+            if (signedIn) _ui.value = DownloadOptionsState.accountSite(_ui.value, use.site)
         }
         refreshSpace()
     }

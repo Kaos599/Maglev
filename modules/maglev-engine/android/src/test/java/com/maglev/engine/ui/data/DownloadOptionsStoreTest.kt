@@ -81,17 +81,11 @@ class DownloadOptionsStoreTest {
             return nextQueue
         }
 
-        override fun saveTargetFolder(target: com.maglev.engine.ui.screens.download.options.SaveTarget): String? = null
-
-        override suspend fun freeSpace(folder: String?): com.maglev.engine.ui.screens.download.options.FreeSpace? = null
-
         override suspend fun admit(sizeBytes: Long?, folder: String?): Admission = Admission()
 
         override fun openSignIn(site: String, pageUrl: String) {}
 
         override fun openBrowser(url: String) {}
-
-        override fun openPlaylist(url: String) {}
 
         override fun metered(): Boolean = meteredNow
 

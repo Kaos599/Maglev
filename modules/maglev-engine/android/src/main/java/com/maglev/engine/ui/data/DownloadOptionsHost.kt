@@ -3,11 +3,9 @@ package com.maglev.engine.ui.data
 import com.maglev.engine.ui.screens.download.options.AddAnswer
 import com.maglev.engine.ui.screens.download.options.Admission
 import com.maglev.engine.ui.screens.download.options.DownloadErrorDetails
-import com.maglev.engine.ui.screens.download.options.FreeSpace
 import com.maglev.engine.ui.screens.download.options.DownloadInfo
 import com.maglev.engine.ui.screens.download.options.DownloadQueueRequest
 import com.maglev.engine.ui.screens.download.options.ReadAnswer
-import com.maglev.engine.ui.screens.download.options.SaveTarget
 import com.maglev.engine.ui.screens.download.options.SignInMode
 import com.maglev.engine.ui.screens.download.options.SignInUse
 
@@ -55,12 +53,6 @@ internal interface DownloadOptionsHost {
     /** Starts a post's queue. */
     suspend fun queue(request: DownloadQueueRequest): AddAnswer
 
-    /** The folder saved for this download's target, as the engine sees it. */
-    fun saveTargetFolder(target: SaveTarget): String?
-
-    /** Free space for a folder, or the default one. */
-    suspend fun freeSpace(folder: String?): FreeSpace?
-
     /** The admission check for a size in a folder. */
     suspend fun admit(sizeBytes: Long?, folder: String?): Admission
 
@@ -69,9 +61,6 @@ internal interface DownloadOptionsHost {
 
     /** Opens a link in Maglev's browser, replacing this screen. */
     fun openBrowser(url: String)
-
-    /** Opens the playlist picker for a link. */
-    fun openPlaylist(url: String)
 
     /** Whether the phone is on mobile data. */
     fun metered(): Boolean

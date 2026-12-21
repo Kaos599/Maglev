@@ -163,9 +163,6 @@ internal data class DownloadSaveState(
     val typeFolders: Map<String, String> = emptyMap(),
 )
 
-/** Free space for the folder, from the host. */
-internal data class FreeSpace(val freeBytes: Long, val totalBytes: Long)
-
 /** The admission answer the space banner reads. */
 internal data class Admission(
     val doesntFit: Boolean = false,
