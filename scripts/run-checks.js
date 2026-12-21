@@ -238,6 +238,8 @@ test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stac
 test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
 test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
 test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, payload reads) compiles against android.jar and passes under JUnit.
+test-compose-engine-error|ui|The Compose engine-error shell keeps the RN copy, the code table, the fallbacks, the accessibility contract and the one status store.
+test-compose-engine-error-jvm|ui|The engine-error code table, message fallbacks and details text compile against android.jar and pass under JUnit.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
