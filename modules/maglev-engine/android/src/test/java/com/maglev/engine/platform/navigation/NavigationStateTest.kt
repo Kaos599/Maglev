@@ -231,6 +231,36 @@ class NavigationStateTest {
     }
 
     @Test
+    fun aPathSegmentIsDecoded() {
+        val entry = NavEntry("/download/[id]", mapOf("id" to "a%20b"))
+        assertEquals("a b", start.localParams(entry)["id"])
+    }
+
+    @Test
+    fun aValueThePathDoesNotNameIsNotDecodedTwice() {
+        val entry = NavEntry("/download/[id]", mapOf("id" to "dl_1", "q" to "100%"))
+        assertEquals("100%", start.localParams(entry)["q"])
+    }
+
+    @Test
+    fun aMalformedEscapeStaysAsWritten() {
+        assertEquals("a%2", start.localParams(NavEntry("/download/[id]", mapOf("id" to "a%2")))["id"])
+    }
+
+    @Test
+    fun aPathValueFillsANameTheEntryDoesNotStore() {
+        val entry = NavEntry("/download/dl_abc", mapOf("q" to "1"))
+        assertEquals("dl_abc", start.localParams(entry)["id"])
+        assertEquals("1", start.localParams(entry)["q"])
+    }
+
+    @Test
+    fun setParamsWinsOverTheCapturedPathValue() {
+        val mounted = start.push(rules, "/download/[id]", mapOf("id" to "dl_abc"))!!
+        assertEquals("xyz", mounted.setParams(mapOf("id" to "xyz")).localParams()["id"])
+    }
+
+    @Test
     fun aSlotMountsAtTheTop() {
         val two = start.push(rules, "/settings")!!
         val slot = two.mountSlot()

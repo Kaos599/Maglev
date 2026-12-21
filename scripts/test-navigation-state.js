@@ -133,6 +133,16 @@ function check(name, cond, detail = '') {
     'a malformed escape stays as written',
     nav.entryParams({ destination: '/download/[id]', params: { id: 'a%2' } }).id === 'a%2',
   );
+  check(
+    'stored params win over the path',
+    nav.entryParams({ destination: '/download/dl_abc', params: { id: 'stored' } }).id === 'stored',
+  );
+  check(
+    'setParams wins over the captured path value',
+    nav.localParams(nav.setParams(mounted, { id: 'xyz' })).id === 'xyz',
+  );
+  const rawPath = nav.entryParams({ destination: '/download/dl_abc', params: { q: '1' } });
+  check('a path value fills a name the entry does not store', rawPath.id === 'dl_abc' && rawPath.q === '1');
 
   // A launch path seeds the state: a tab is the root screen, any other route sits over the anchor.
   const launchTabs = new Set(['/', '/search', '/settings']);
