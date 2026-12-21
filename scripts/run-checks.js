@@ -257,6 +257,8 @@ test-compose-storage-jvm|ui|The pure storage Kotlin (folders, settings payload, 
 test-compose-updates|ui|The Compose Settings › Updates screen keeps the RN copy, keys and accessibility contract.
 test-compose-updates-jvm|ui|The pure Updates model, prefs and screen decisions pass JUnit against android.jar.
 test-compose-whatsnew-jvm|ui|The pure What's New Kotlin (release notes parser, copy, bundled notes) runs green under JUnit.
+test-compose-search|ui|The Compose Search tab keeps the RN copy, category and sort lists, states, accessibility contract and one search prefs payload.
+test-compose-search-jvm|ui|The pure search suite (result pipeline, filters, size range, saved prefs, request state) compiles against android.jar and passes under JUnit.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };

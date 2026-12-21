@@ -117,7 +117,7 @@ private fun <T> Segment(
     modifier: Modifier,
 ) {
     val colors = MaglevTheme.colors
-    val shape = RoundedCornerShape(MaglevRadius.sm + 1)
+    val shape = RoundedCornerShape(MaglevRadius.sm + 1.dp)
     val trailing = option.trailing
     // With a trailing target the segment is clipped, so the focus ring is inset to stay visible.
     val ringOffset = if (trailing != null) (-2).dp else 0.dp

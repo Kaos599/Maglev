@@ -25,6 +25,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
+import com.maglev.engine.platform.navigation.Href
 import com.maglev.engine.storage.FolderPick
 import com.maglev.engine.storage.GalleryHide
 import com.maglev.engine.storage.StorageManager
@@ -33,12 +34,16 @@ import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.data.NameLinesStore
 import com.maglev.engine.ui.data.SpeedEngineStore
 import com.maglev.engine.ui.data.StorageActions
+import com.maglev.engine.ui.data.TabId
 import com.maglev.engine.ui.data.TabPrefsStore
 import com.maglev.engine.ui.data.UiDownloadFolder
 import com.maglev.engine.ui.data.UiStorageStatus
 import com.maglev.engine.ui.data.storageStatusOf
 import com.maglev.engine.ui.screens.download.DownloadScreen
 import com.maglev.engine.ui.screens.onboarding.OnboardingScreen
+import com.maglev.engine.ui.screens.search.SearchActions
+import com.maglev.engine.ui.screens.search.SearchScreen
+import com.maglev.engine.ui.screens.search.SearchSession
 import com.maglev.engine.ui.screens.settings.about.AboutScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.licenses.LicensesScreen
@@ -70,8 +75,8 @@ import kotlinx.coroutines.withContext
  */
 internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
     val transfersActions = HostTransfersActions()
-    return ComposeScreenRegistry(
-        mapOf(
+    val screens =
+        mutableMapOf<String, ComposeScreen>(
             // A debug destination, not in DESTINATIONS: the host pushes it in debug builds to prove the layer.
             "/compose-spike" to ComposeScreen { params, navigation -> ComposeSpikeScreen(params, navigation) },
             // The Transfers home, first tab (US04). It reads the one transfers store the host feeds.
@@ -158,8 +163,43 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
             "/settings/whats-new" to ComposeScreen { _, navigation ->
                 WhatsNewScreen(navigation, version = installedVersion(context))
             },
-        ),
-    )
+        )
+    // Search (US05). Drawn only once the host can run the one search stack: a box that cannot
+    // search is not shown, and the React Native tab keeps the route until then.
+    val searchPrefs = ComposeData.search
+    val searchRunner = ComposeData.searchRunner
+    if (searchPrefs != null && searchRunner != null) {
+        // Non-null locals: a smart cast does not cross into the screen lambda below.
+        val store = searchPrefs
+        val runner = searchRunner
+        screens["/search"] = ComposeScreen { _, navigation ->
+            val session = remember(runner) { SearchSession(runner) }
+            val transfers by ComposeData.transfers.state.collectAsState()
+            val tabPrefs by ComposeData.tabPrefsFlow.collectAsState()
+            val browserTabShown = tabPrefs?.hidden?.contains(TabId.BROWSE) != true
+            SearchScreen(
+                prefs = store,
+                session = session,
+                addedHashes = remember(transfers.torrents) { transfers.torrents.map { it.id.lowercase() }.toSet() },
+                actions =
+                    SearchActions(
+                        onOpenProviders = { navigation.open("/settings/search-providers") },
+                        onOpenBrowser = if (browserTabShown) null else ({ navigation.push(Href.Path("/browser")) }),
+                        onOpenUrl = { url -> navigation.push(Href.Named("/browser", mapOf("url" to url))) },
+                        onAdd = { r ->
+                            val magnet = r.magnet
+                            val direct = r.directUrl
+                            if (magnet.isNotEmpty()) {
+                                navigation.push(Href.Named("/add-torrent", mapOf("source" to magnet)))
+                            } else if (direct != null) {
+                                navigation.push(Href.Named("/add-download", mapOf("source" to direct)))
+                            }
+                        },
+                    ),
+            )
+        }
+    }
+    return ComposeScreenRegistry(screens)
 }
 
 /**

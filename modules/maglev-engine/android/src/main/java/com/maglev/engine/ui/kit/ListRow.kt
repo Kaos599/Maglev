@@ -25,7 +25,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,6 +73,8 @@ internal fun ListRow(
     val label =
         accessibilityLabel
             ?: listRowLabel(title, experimental, value = value, subtitle = subtitle, pressable = pressable)
+    // Compose 1.7 has no separate hint in semantics: it is spoken as the label's last sentence.
+    val spoken = if (accessibilityHint != null) "$label. $accessibilityHint" else label
     val tint = if (destructive) colors.danger else colors.text
     val shape = RoundedCornerShape(MaglevRadius.md)
 
@@ -162,7 +163,7 @@ internal fun ListRow(
                     .padding(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.sm)
                     .then(
                         if (accessory == null) {
-                            Modifier.semantics(mergeDescendants = true) { contentDescription = label }
+                            Modifier.semantics(mergeDescendants = true) { contentDescription = spoken }
                         } else {
                             Modifier
                         },
@@ -184,8 +185,7 @@ internal fun ListRow(
             modifier
                 .fillMaxWidth()
                 .testTagIf(testID)
-                .semantics { accessibilityHint?.let { hint = it } }
-                .semantics { contentDescription = label },
+                .semantics { contentDescription = spoken },
     ) { pressed ->
         Row(
             Modifier

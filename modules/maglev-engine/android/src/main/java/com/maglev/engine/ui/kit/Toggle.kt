@@ -62,7 +62,7 @@ internal fun Toggle(
         animationSpec = tween(KitMotion.fast),
         label = "toggle-knob",
     )
-    val knobX = if (reduce) (if (value) ToggleGeometry.knobOffset else 0) else (ToggleGeometry.knobOffset * knob)
+    val knobX = if (reduce) (if (value) ToggleGeometry.knobOffset.toFloat() else 0f) else (ToggleGeometry.knobOffset * knob)
     val shape = RoundedCornerShape(MaglevRadius.sm)
     Box(
         modifier =

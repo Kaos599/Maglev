@@ -59,6 +59,7 @@ internal object ComposeData {
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)
         val downloadsPrefs: DownloadsPrefsStore = DownloadsPrefsStore.open(context)
+        val search: SearchStore = SearchStore.open(context)
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -89,8 +90,19 @@ internal object ComposeData {
     val downloadsPrefs: DownloadsPrefsStore?
         get() = attached?.downloadsPrefs
 
+    /** The one search-prefs store: the Search screen reads and writes it. */
+    val search: SearchStore?
+        get() = attached?.search
+
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
+
+    /**
+     * The host's bridge to the one search stack, set by the host when it exists. Null keeps the
+     * Search tab on the React Native side: a Compose search box that cannot search is not shown.
+     */
+    @Volatile
+    var searchRunner: SearchRunner? = null
 
     private val noTabPrefs = MutableStateFlow<TabPrefs?>(null)
 
@@ -136,6 +148,7 @@ internal object ComposeData {
         now.settings.reload()
         now.hub.reload()
         now.downloadsPrefs.reload()
+        now.search.reload()
         updatesHolder?.reload()
         appContext?.let {
             assistant.value = assistantEnabled(it)
