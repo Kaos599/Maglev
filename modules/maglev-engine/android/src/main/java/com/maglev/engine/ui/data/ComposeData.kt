@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import com.maglev.engine.EngineHost
 import com.maglev.engine.permissions.PermissionHelper
+import com.maglev.engine.platform.kv.KvStore
 import com.maglev.engine.service.NoticeFollow
 import com.maglev.engine.service.NoticePrefs
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,16 +13,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * The host-owned data a Compose screen collects: the transfers list, the engine status and the
- * saved settings. One instance per process; the Kotlin host (MaglevEngineModule) feeds it and the
- * Compose layer only reads the flows.
+ * The host-owned data a Compose screen collects: the transfers list, the engine status, the
+ * saved settings and the update state. One instance per process; the Kotlin host
+ * (MaglevEngineModule) feeds it and the Compose layer only reads the flows.
  *
  * The settings-adjacent stores live here once, not on each screen: the settings payload, the tab
  * prefs (the tab bar and Settings › Appearance read the same one), the Assistant gate and the
  * Settings hub's prefs. A screen that opened its own copy would be a second source of truth.
  *
  * The engine events arrive here from the same emitter that sends them to JavaScript, so the two
- * UIs see one answer, not two reads. The settings come from the one payload both stores share.
+ * UIs see one answer, not two reads. The settings and the update preferences come from the one
+ * payloads both stores share.
  */
 internal object ComposeData {
     val transfers: TransfersStore = TransfersStore()
@@ -31,6 +33,10 @@ internal object ComposeData {
 
     private val assistant = MutableStateFlow(false)
 
+    @Volatile
+    private var updatesHolder: UpdatesStore? = null
+
+    /** The app context [attach] saw, for the phone's light/dark scheme on every reload. */
     @Volatile
     private var appContext: Context? = null
 
@@ -92,6 +98,10 @@ internal object ComposeData {
     val tabPrefsFlow: StateFlow<TabPrefs?>
         get() = attached?.tabPrefs?.prefs ?: noTabPrefs
 
+    /** The update holder, or null before [attach] ran. The updater state is published into it. */
+    val updates: UpdatesStore?
+        get() = updatesHolder
+
     /** Opens the holders on the app context and reads the saved payload. Safe to call twice. */
     fun attach(context: Context) {
         val app = context.applicationContext
@@ -112,6 +122,7 @@ internal object ComposeData {
                         },
                     )
                 }
+                if (updatesHolder == null) updatesHolder = UpdatesStore(KvUpdateKv(app))
             }
         }
         // The Assistant gate can change while the app runs (its own screen writes the key).
@@ -125,6 +136,7 @@ internal object ComposeData {
         now.settings.reload()
         now.hub.reload()
         now.downloadsPrefs.reload()
+        updatesHolder?.reload()
         appContext?.let {
             assistant.value = assistantEnabled(it)
             // The person may have changed a permission in the system settings; the answer is read again, not cached.
@@ -156,5 +168,16 @@ internal object ComposeData {
     /** The getPermissionStatus answer, the same one JavaScript gets. */
     fun onPermissionStatus(result: Map<String, Any?>?) {
         engineStatus.onPermissionStatus(result)
+    }
+}
+
+/** The update prefs through the same SQLite kv store the React Native store writes. */
+private class KvUpdateKv(context: Context) : UpdateKv {
+    private val app: Context = context.applicationContext
+
+    override fun read(key: String): String? = KvStore.get(app, key)
+
+    override fun write(key: String, value: String) {
+        KvStore.set(app, key, value)
     }
 }

@@ -48,6 +48,7 @@ import com.maglev.engine.ui.screens.settings.notifications.NotificationsScreen
 import com.maglev.engine.ui.screens.settings.power.PowerScreen
 import com.maglev.engine.ui.screens.settings.speed.SpeedScreen
 import com.maglev.engine.ui.screens.settings.storage.StorageScreen
+import com.maglev.engine.ui.screens.settings.updates.UpdatesScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.screens.transfers.DebridItem
@@ -145,6 +146,12 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
                 if (settings != null) {
                     StorageScreen(navigation, settings, ComposeData.storageStatus, ComposeStorageActions(context))
                 }
+            },
+            // Settings › Updates (US55). The update holder is the host's one; the updater's actions are
+            // wired by the host that owns the one machine (none yet), so network buttons stay disabled.
+            "/settings/updates" to ComposeScreen { _, navigation ->
+                val updates = ComposeData.updates
+                if (updates != null) UpdatesScreen(navigation, updates)
             },
         ),
     )

@@ -254,6 +254,8 @@ test-compose-power|ui|The Compose Settings › Power screen keeps the RN copy, s
 test-compose-speed|ui|The Compose Settings › Speed screen keeps the RN copy, options, keys and accessibility contract.
 test-compose-storage|ui|The Compose Settings › Storage screen keeps the RN copy, order, keys and accessibility contract.
 test-compose-storage-jvm|ui|The pure storage Kotlin (folders, settings payload, status, screen logic) passes its JUnit suite.
+test-compose-updates|ui|The Compose Settings › Updates screen keeps the RN copy, keys and accessibility contract.
+test-compose-updates-jvm|ui|The pure Updates model, prefs and screen decisions pass JUnit against android.jar.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
