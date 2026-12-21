@@ -22,6 +22,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.data.AndroidAddLinksHost
+import com.maglev.engine.ui.screens.add.links.AddLinksScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -60,6 +62,10 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
+            },
+            // Add Links (US08): the review list of a shared or pasted batch of links.
+            "/add-links" to ComposeScreen { _, navigation ->
+                AddLinksScreen(navigation, AndroidAddLinksHost(context))
             },
         ),
     )

@@ -96,6 +96,8 @@ internal data class DownloadRow(
     val state: String,
     val pausedBy: String?,
     val urlDisplay: String,
+    /** The page the link was found on, when the engine kept one; the finished-download check reads it. */
+    val pageUrl: String?,
     val size: Long?,
     val downloaded: Long,
     val downBps: Long,
@@ -234,6 +236,7 @@ internal fun downloadRow(raw: Map<String, Any?>): DownloadRow = DownloadRow(
     state = raw.text("state"),
     pausedBy = raw.textOrNull("pausedBy"),
     urlDisplay = raw.text("urlDisplay"),
+    pageUrl = raw.textOrNull("pageUrl"),
     size = raw.longOrNull("size"),
     downloaded = raw.long("downloaded"),
     downBps = raw.long("downBps"),

@@ -192,6 +192,18 @@ internal fun queueRequest(
 /** A shared list's id is a file name on the phone, so it may only hold letters, digits, `-` and `_`. */
 internal fun isSafeShareId(id: String): Boolean = Regex("^[A-Za-z0-9_-]{1,64}$").matches(id)
 
+/** True when an add failed because the native engine is stopped (utils/addErrorNotice.ts isEngineStopped). */
+internal fun isEngineStopped(code: String?, engineStopped: Boolean?): Boolean = code == "NOT_INITIALIZED" || engineStopped == true
+
+/**
+ * The body for a stopped engine: the real reason, or a plain fallback when the engine gave none.
+ * The bare "isn't running" text is what a failed restart replaces, so it is not shown as a reason.
+ */
+internal fun engineStoppedBody(code: String?, message: String?): String {
+    if (message.isNullOrEmpty() || (code == "NOT_INITIALIZED" && message.contains("isn't running"))) return AddLinksCopy.engineStoppedNoReason
+    return message
+}
+
 // ---------------------------------------------------------------------------------------------
 // Already in Transfers
 // ---------------------------------------------------------------------------------------------

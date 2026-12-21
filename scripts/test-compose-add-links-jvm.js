@@ -73,13 +73,8 @@ function moduleJars(groupAndName, version) {
   return jarsUnder(path.join(CACHE, groupAndName, pick));
 }
 
-function findCompiler() {
-  const kotlinc = process.env.KOTLINC || 'kotlinc';
-  const probe = spawnSync(kotlinc, ['-version'], { encoding: 'utf8' });
-  if (!probe.error && probe.status === 0) return { cmd: kotlinc, compilerCp: [] };
-  const compilerVersions = versions('org.jetbrains.kotlin/kotlin-compiler-embeddable');
-  if (!compilerVersions.length) return null;
-  const version = compilerVersions[compilerVersions.length - 1];
+function compilerFor(version) {
+  if (!version) return null;
   const jars = [
     ...moduleJars('org.jetbrains.kotlin/kotlin-compiler-embeddable', version),
     ...moduleJars('org.jetbrains.kotlin/kotlin-stdlib', version),
@@ -89,7 +84,17 @@ function findCompiler() {
     ...moduleJars('org.jetbrains.intellij.deps/trove4j'),
     ...moduleJars('org.jetbrains/annotations'),
   ];
+  if (!jars.length) return null;
   return { cmd: 'java', compilerCp: jars, main: 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', version };
+}
+
+function findCompiler() {
+  const kotlinc = process.env.KOTLINC || 'kotlinc';
+  const probe = spawnSync(kotlinc, ['-version'], { encoding: 'utf8' });
+  if (!probe.error && probe.status === 0) return { cmd: kotlinc, compilerCp: [] };
+  const compilerVersions = versions('org.jetbrains.kotlin/kotlin-compiler-embeddable');
+  if (!compilerVersions.length) return null;
+  return compilerFor(compilerVersions[compilerVersions.length - 1]);
 }
 
 /** The highest android.jar under $ANDROID_HOME/platforms, or null. */
@@ -179,5 +184,130 @@ if (compile.status === 0) {
 }
 
 fs.rmSync(out, { recursive: true, force: true });
+
+// --- the composables, when Compose artifacts are cached ------------------------------------------
+
+/**
+ * Compiles the Add Links screen (and the kit it draws with) against the cached Compose 1.7.6
+ * jars. With the cached Compose compiler plugin this is a real Compose compile: it proves the
+ * Kotlin API surface and the composable rules, not the rendered screen; a rendering test is
+ * still the emulator's job. Skips when the artifacts are not in the cache.
+ */
+
+// Every androidx group the Compose layer reads from (the bare `androidx.compose` is a prefix, not a group).
+const composeGroups = fs
+  .readdirSync(CACHE)
+  .filter((g) => /^(androidx\.compose\..+|androidx\.collection|androidx\.annotation|androidx\.lifecycle|androidx\.savedstate|androidx\.core|androidx\.activity)$/.test(g));
+
+// Android libraries ship as .aar; the compiler needs the classes.jar inside each one.
+const aarDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-compose-aars-'));
+let aarCount = 0;
+function artifactsOf(group) {
+  const base = path.join(CACHE, group);
+  if (!fs.existsSync(base)) return [];
+  const out = [];
+  for (const name of fs.readdirSync(base)) {
+    const moduleDir = path.join(base, name);
+    if (!fs.statSync(moduleDir).isDirectory()) continue;
+    const all = fs
+      .readdirSync(moduleDir)
+      .filter((v) => fs.statSync(path.join(moduleDir, v)).isDirectory())
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    if (!all.length) continue;
+    const versionDir = path.join(moduleDir, all[all.length - 1]);
+    for (const entry of fs.readdirSync(versionDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dir = path.join(versionDir, entry.name);
+      for (const file of fs.readdirSync(dir)) {
+        const p = path.join(dir, file);
+        if (file.endsWith('.jar') && !file.endsWith('-sources.jar') && !file.endsWith('-javadoc.jar')) out.push(p);
+        else if (file.endsWith('.aar')) {
+          const target = path.join(aarDir, `aar-${aarCount++}.jar`);
+          const unzip = spawnSync('unzip', ['-p', p, 'classes.jar'], { maxBuffer: 256 * 1024 * 1024 });
+          if (unzip.status === 0 && unzip.stdout && unzip.stdout.length > 0) {
+            fs.writeFileSync(target, unzip.stdout);
+            out.push(target);
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+const composeJars = [...new Set(composeGroups.flatMap(artifactsOf))];
+const coroutines = moduleJars('org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm');
+if (composeJars.length === 0 || coroutines.length === 0) {
+  console.log('⏭️  SKIP: no Compose artifacts in the Gradle cache, so the screen was not compiled');
+} else {
+  const UI = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui';
+  const kitFiles = fs.readdirSync(path.join(ROOT, UI, 'kit')).filter((f) => f.endsWith('.kt')).map((f) => `${UI}/kit/${f}`);
+  const themeFiles = fs.readdirSync(path.join(ROOT, UI, 'theme')).filter((f) => f.endsWith('.kt')).map((f) => `${UI}/theme/${f}`);
+  const composeSources = [
+    ...kitFiles,
+    ...themeFiles,
+    `${UI}/screens/add/links/AddLinksCopy.kt`,
+    `${UI}/screens/add/links/LinkBatchLogic.kt`,
+    `${UI}/screens/add/links/AddLinksScreen.kt`,
+    `${UI}/screens/add/links/AddLinksOptions.kt`,
+    `${UI}/data/TransfersState.kt`,
+    `${UI}/data/EngineFacts.kt`,
+    `${UI}/data/HubValues.kt`,
+    `${UI}/data/AddLinksHost.kt`,
+    `${UI}/data/SettingsState.kt`,
+    `${UI}/navigation/RouteContext.kt`,
+    'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/LinkFinder.kt',
+    'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',
+    'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/Router.kt',
+    'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/Href.kt',
+  ];
+  // The debrid service names are the only host type HubValues needs; the real enum lives beside
+  // the keystore store, which is not part of this compile.
+  const composeOut = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-add-links-compose-'));
+  const stubDir = path.join(composeOut, 'stub');
+  fs.mkdirSync(path.join(stubDir, 'com/maglev/engine/debrid'), { recursive: true });
+  const stub = path.join(stubDir, 'com/maglev/engine/debrid/DebridService.kt');
+  fs.writeFileSync(
+    stub,
+    'package com.maglev.engine.debrid\n\nenum class DebridService(val wire: String, val label: String) {\n' +
+      '    TORBOX("torbox", "TorBox"), ALLDEBRID("alldebrid", "AllDebrid"), REALDEBRID("realdebrid", "Real-Debrid"), OFFCLOUD("offcloud", "Offcloud");\n' +
+      '    companion object { fun fromWire(s: String): DebridService? = entries.firstOrNull { it.wire == s } }\n}\n',
+  );
+  // The navigation model is the host's; this compile only needs the shape RouteContext reads from it.
+  fs.mkdirSync(path.join(stubDir, 'com/maglev/engine/platform/navigation'), { recursive: true });
+  const navStub = path.join(stubDir, 'com/maglev/engine/platform/navigation/NavigationState.kt');
+  fs.writeFileSync(
+    navStub,
+    'package com.maglev.engine.platform.navigation\n\ninternal data class NavigationState(\n' +
+      '    val destinationId: String = "/",\n    val localParams: Map<String, String> = emptyMap(),\n' +
+      '    val pathname: String = "/",\n    val segments: List<String> = emptyList(),\n    val tab: String = "transfers",\n)\n',
+  );
+  const composeCp = [...composeJars, ...coroutines, ...stdlib, androidJar].join(path.delimiter);
+  // The Compose compiler turns @Composable into the code the runtime expects; without it the
+  // runtime's inline getters can't be inlined. The cached plugin is for one Kotlin version, and a
+  // plugin from another version crashes the compiler, so the compile runs on the matching one.
+  const composePlugin = moduleJars('org.jetbrains.kotlin/kotlin-compose-compiler-plugin-embeddable');
+  const pluginVersion = composePlugin.length ? path.basename(path.dirname(path.dirname(composePlugin[0]))) : null;
+  const composeCompiler = compilerFor(pluginVersion) || compiler;
+  const composeStdlib = moduleJars('org.jetbrains.kotlin/kotlin-stdlib', composeCompiler.version);
+  const composeCpFull = [...composeJars, ...coroutines, ...(composeStdlib.length ? composeStdlib : stdlib), androidJar].join(path.delimiter);
+  const pluginArgs = composePlugin.length ? [`-Xplugin=${composePlugin[0]}`] : [];
+  const composeArgs =
+    composeCompiler.compilerCp.length > 0
+      ? ['-cp', [...composeCompiler.compilerCp, ...composeCpFull.split(path.delimiter)].join(path.delimiter), composeCompiler.main, '-no-stdlib', '-no-reflect', '-classpath', composeCpFull, ...pluginArgs, '-d', composeOut, ...composeSources.map((f) => path.join(ROOT, f)), stub, navStub]
+      : ['-classpath', composeCpFull, ...pluginArgs, '-d', composeOut, ...composeSources.map((f) => path.join(ROOT, f)), stub, navStub];
+  const compose = spawnSync(compiler.cmd, composeArgs, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (compose.status !== 0) {
+    const lines = `${compose.stdout || ''}${compose.stderr || ''}`.trim().split('\n');
+    const at = lines.findIndex((l) => /Exception|error:/.test(l));
+    console.error((at >= 0 ? lines.slice(at, at + 30) : lines.slice(-30)).join('\n'));
+    failed++;
+    console.error('  FAIL the Add Links screen and the kit compile against the cached Compose artifacts');
+  } else {
+    check(`the Add Links screen and the kit compile against Compose 1.7.6 (${composeSources.length} sources)`, true);
+  }
+  fs.rmSync(composeOut, { recursive: true, force: true });
+}
+
+fs.rmSync(aarDir, { recursive: true, force: true });
 console.log(failed === 0 ? `\ncompose add links JVM: ${total} tests passed` : `\ncompose add links JVM: ${failed} check(s) failed`);
 process.exit(failed === 0 ? 0 : 1);
