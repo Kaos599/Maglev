@@ -234,6 +234,7 @@ test-ux-027|updates,ui|Add torrent hands a plain web link to Add a link, which r
 test-browser-tabs-native|browser,engine|Browser tabs, link menu, pop-ups and redirects in the Kotlin source.
 test-sort-classifier|engine,downloads|File-type classifier and sortPreview contract and vectors match the Rust table.
 test-compose-kit|ui|The Compose kit keeps the RN primitives' props, tokens and accessibility contract.
+test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stack, routes, back, links and tabs.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
