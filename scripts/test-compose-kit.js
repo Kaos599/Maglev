@@ -116,6 +116,7 @@ const COMPONENTS = [
       shape: "the ring follows the control's corners",
       role: 'semantics role of the pressable',
       selected: 'radio/tab semantics when a control is a choice',
+      toggleable: 'checkbox semantics when a press toggles a value (SelectionRow)',
     },
   },
   {

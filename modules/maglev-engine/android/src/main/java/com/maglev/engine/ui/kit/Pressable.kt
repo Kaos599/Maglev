@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +47,8 @@ internal fun PressableScale(
     role: Role = Role.Button,
     focusRingOffset: Dp = FOCUS_RING_OFFSET_DP.dp,
     selected: Boolean? = null,
+    /** When given, the press toggles this checkbox state (Role.Checkbox) instead of clicking. */
+    toggleable: Boolean? = null,
     onLongPress: (() -> Unit)? = null,
     content: @Composable BoxScope.(pressed: Boolean) -> Unit,
 ) {
@@ -76,6 +79,15 @@ internal fun PressableScale(
                 }
                 .then(
                     when {
+                        toggleable != null ->
+                            Modifier.toggleable(
+                                value = toggleable,
+                                interactionSource = interaction,
+                                indication = null,
+                                enabled = enabled,
+                                role = role,
+                                onValueChange = { press() },
+                            )
                         chosen != null -> Modifier.selectable(
                             selected = chosen,
                             interactionSource = interaction,

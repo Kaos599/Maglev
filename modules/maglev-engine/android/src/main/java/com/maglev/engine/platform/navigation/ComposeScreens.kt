@@ -31,7 +31,7 @@ import com.maglev.engine.storage.GalleryHide
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.ui.data.BoostIntroStore
 import com.maglev.engine.ui.data.ComposeData
-<<<<<<< HEAD
+import com.maglev.engine.ui.data.AndroidAddLinksHost
 import com.maglev.engine.ui.data.NameLinesStore
 import com.maglev.engine.ui.data.SpeedEngineStore
 import com.maglev.engine.ui.data.StorageActions
@@ -40,6 +40,7 @@ import com.maglev.engine.ui.data.TabPrefsStore
 import com.maglev.engine.ui.data.UiDownloadFolder
 import com.maglev.engine.ui.data.UiStorageStatus
 import com.maglev.engine.ui.data.storageStatusOf
+import com.maglev.engine.ui.screens.add.links.AddLinksScreen
 import com.maglev.engine.ui.screens.download.DownloadScreen
 import com.maglev.engine.ui.screens.engineerror.EngineErrorScreen
 import com.maglev.engine.ui.screens.feeds.FeedsEngine
@@ -188,6 +189,10 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
             // Settings › What's New (US59).
             "/settings/whats-new" to ComposeScreen { _, navigation ->
                 WhatsNewScreen(navigation, version = installedVersion(context))
+            },
+            // Add Links (US08): the review list of a shared or pasted batch of links.
+            "/add-links" to ComposeScreen { _, navigation ->
+                AddLinksScreen(navigation, AndroidAddLinksHost(context))
             },
         )
     // Search (US05). Drawn only once the host can run the one search stack: a box that cannot

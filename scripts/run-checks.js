@@ -263,6 +263,8 @@ test-compose-feeds|ui|The Compose Feeds tab keeps the RN copy, sections, states,
 test-compose-feeds-jvm|ui|The pure Feeds suite (copy rules, saved payloads, store, parser) passes under JUnit, and the screen compiles against Compose when its jars are cached.
 test-compose-engine-error|ui|The Compose engine-error shell keeps the RN copy, the code table, the fallbacks, the accessibility contract and the one status store.
 test-compose-engine-error-jvm|ui|The engine-error code table, message fallbacks and details text compile against android.jar and pass under JUnit.
+test-compose-add-links|ui|The Compose Add Links screen keeps the RN copy, kinds, states, sections and accessibility contract.
+test-compose-add-links-jvm|ui|The Add Links link model (parsing, grouping, counts, queue, Transfers matching, Save to) passes under JUnit, and the screen compiles against the cached Compose artifacts.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };

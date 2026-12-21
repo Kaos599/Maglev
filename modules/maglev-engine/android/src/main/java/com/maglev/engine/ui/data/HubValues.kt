@@ -23,14 +23,23 @@ internal data class HubData(
     val chargingOnly: Boolean = false,
     val wifiOnly: Boolean = false,
     val downloadFolderName: String? = null,
+    /** The chosen folder's mode (`posix` or `staging`), so a Save-to knows whether a subfolder can be named. */
+    val downloadFolderMode: String? = null,
+    /** settings.storage.defaultPath: the root when the engine has not answered a storage path yet. */
+    val defaultStoragePath: String = "/storage/emulated/0/Download/Maglev",
+    val sortByTypeEnabled: Boolean = true,
+    val sortFolders: Map<String, String> = DEFAULT_SORT_FOLDERS,
+    val savedFolders: List<String> = emptyList(),
     val subtitlesOn: Boolean = true,
     val debridEnabled: Boolean = false,
+    val debridDownloadWith: String = "maglev",
     // --- the auxiliary prefs, one key each, exactly as the RN hooks keep them ---
     val browserAdBlock: Boolean = true,
     val videoType: String = "video",
     val streamQuality: String = "1080",
     val audioQuality: String = "best",
     val audioFormat: String = "best",
+    val mp3Bitrate: String = "variable",
     /** Null when no search prefs are saved: the default provider list is not known here. */
     val searchEnabled: Int? = null,
     val feedEnabled: Boolean = false,
@@ -107,6 +116,8 @@ internal fun hubPayload(data: HubData, body: Map<String, Any?>, systemLight: Boo
     val subtitles = body.objectAt("subtitles")
     val debrid = body.objectAt("debrid")
     val folder = body.objectAt("downloadFolder")
+    val storage = body.objectAt("storage")
+    val sort = storage?.objectAt("sortByType")
     return data.copy(
         mode = appearance.mode,
         accent = appearance.accent,
@@ -117,9 +128,21 @@ internal fun hubPayload(data: HubData, body: Map<String, Any?>, systemLight: Boo
         chargingOnly = power?.bool("downloadOnlyWhileCharging") ?: data.chargingOnly,
         wifiOnly = network?.bool("wifiOnly") ?: data.wifiOnly,
         downloadFolderName = folder?.string("displayName"),
+        downloadFolderMode = folder?.string("mode"),
+        defaultStoragePath = storage?.string("defaultPath") ?: data.defaultStoragePath,
+        sortByTypeEnabled = sort?.bool("enabled") ?: data.sortByTypeEnabled,
+        sortFolders = sortFoldersOf(sort) ?: data.sortFolders,
+        savedFolders = (storage?.get("savedFolders") as? List<*>)?.filterIsInstance<String>() ?: data.savedFolders,
         subtitlesOn = subtitles?.bool("enabled") ?: data.subtitlesOn,
         debridEnabled = debrid?.bool("enabled") ?: data.debridEnabled,
+        debridDownloadWith = debrid?.string("downloadWith") ?: data.debridDownloadWith,
     )
+}
+
+/** The type folder names a saved Sort by type has; an unknown id keeps its default name. */
+private fun sortFoldersOf(sort: Map<String, Any?>?): Map<String, String>? {
+    val raw = sort?.objectAt("folders") ?: return null
+    return DEFAULT_SORT_FOLDERS.mapValues { (id, fallback) -> raw.string(id)?.takeIf { it.isNotBlank() } ?: fallback }
 }
 
 /** utils/prefs/browser.ts: only the fields the hub's Video sites and Browser rows show. */
@@ -132,6 +155,7 @@ internal fun hubBrowserPrefs(data: HubData, raw: String?): HubData {
         streamQuality = o.string("streamQuality") ?: "1080",
         audioQuality = o.string("audioQuality") ?: "best",
         audioFormat = o.string("audioFormat") ?: "best",
+        mp3Bitrate = o.string("mp3Bitrate") ?: "variable",
     )
 }
 
