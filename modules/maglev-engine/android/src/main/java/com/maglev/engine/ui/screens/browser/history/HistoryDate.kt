@@ -25,7 +25,7 @@ internal object HistoryDate {
         val pattern =
             skeleton(locale, if (sameYear) "EEEMMMd" else "yEEEMMMd")
                 ?: if (sameYear) "EEE d MMM" else "d MMM yyyy"
-        return format(day, pattern, zone, locale)
+        return format(day, pattern, zone, locale, fallback = if (sameYear) "EEE d MMM" else "d MMM yyyy")
     }
 
     /** "14:05" or "2:05 PM", by the device's 12/24-hour setting (toLocaleTimeString). */
@@ -33,7 +33,7 @@ internal object HistoryDate {
         ms: Long,
         zone: TimeZone = TimeZone.getDefault(),
         locale: Locale = Locale.getDefault(),
-    ): String = format(ms, skeleton(locale, "jm") ?: "HH:mm", zone, locale)
+    ): String = format(ms, skeleton(locale, "jm") ?: "HH:mm", zone, locale, fallback = "HH:mm")
 
     private fun yearOf(ms: Long, zone: TimeZone): Int =
         Calendar.getInstance(zone).run {
@@ -48,11 +48,11 @@ internal object HistoryDate {
             null
         }
 
-    private fun format(ms: Long, pattern: String, zone: TimeZone, locale: Locale): String =
+    private fun format(ms: Long, pattern: String, zone: TimeZone, locale: Locale, fallback: String): String =
         try {
             SimpleDateFormat(pattern, locale).apply { timeZone = zone }.format(Date(ms))
         } catch (_: Throwable) {
             // The RN fallbacks: a plain date string, and the first five characters of the time.
-            SimpleDateFormat("EEE MMM dd yyyy", Locale.US).apply { timeZone = zone }.format(Date(ms))
+            SimpleDateFormat(fallback, Locale.US).apply { timeZone = zone }.format(Date(ms))
         }
 }
