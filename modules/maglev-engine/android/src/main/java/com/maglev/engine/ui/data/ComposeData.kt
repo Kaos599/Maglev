@@ -2,6 +2,7 @@ package com.maglev.engine.ui.data
 
 import android.content.Context
 import com.maglev.engine.permissions.PermissionHelper
+import com.maglev.engine.ui.screens.assistant.AssistantHost
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +37,7 @@ internal object ComposeData {
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)
+        val assistantPrefs: AssistantPrefsStore = AssistantPrefsStore.open(context)
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -53,6 +55,26 @@ internal object ComposeData {
     /** The Settings hub's payload reads. */
     val hub: SettingsHubStore?
         get() = attached?.hub
+
+    /** The Assistant prefs (notice accepted, capabilities seen) both UIs share. */
+    val assistantPrefs: AssistantPrefsStore?
+        get() = attached?.assistantPrefs
+
+    @Volatile
+    private var assistantHost: AssistantHost? = null
+
+    /**
+     * The Assistant chat host, once the Kotlin chat controller exists. Until then the
+     * Assistant tab stays on the React Native screen: a composer with nothing behind it
+     * would be a button that does nothing.
+     */
+    val assistantChat: AssistantHost?
+        get() = assistantHost
+
+    /** The module hands the chat host in when it creates one; the screen reads it from here. */
+    fun attachAssistant(host: AssistantHost) {
+        assistantHost = host
+    }
 
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
@@ -82,6 +104,7 @@ internal object ComposeData {
         val now = attached ?: return
         now.settings.reload(systemLight())
         now.hub.reload()
+        now.assistantPrefs.reload()
         appContext?.let {
             assistant.value = assistantEnabled(it)
             // The person may have changed a permission in the system settings; the answer is read again, not cached.

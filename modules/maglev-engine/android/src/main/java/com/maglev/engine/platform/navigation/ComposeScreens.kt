@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.screens.assistant.AssistantScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -37,31 +38,46 @@ import com.maglev.engine.ui.theme.MaglevTypeSize
  */
 internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
     ComposeScreenRegistry(
-        mapOf(
+        buildMap {
             // A debug destination, not in DESTINATIONS: the host pushes it in debug builds to prove the layer.
-            "/compose-spike" to ComposeScreen { params, navigation -> ComposeSpikeScreen(params, navigation) },
+            put("/compose-spike") { ComposeScreen { params, navigation -> ComposeSpikeScreen(params, navigation) } }
             // Settings › Tips, the pilot screen (US54).
-            "/settings/tips" to ComposeScreen { params, navigation ->
-                TipsScreen(params, navigation, TipsPositionStore(context))
-            },
+            put("/settings/tips") {
+                ComposeScreen { params, navigation ->
+                    TipsScreen(params, navigation, TipsPositionStore(context))
+                }
+            }
             // The Settings hub (US06). Every row opens its page; a search result carries the focus id.
-            "/settings" to ComposeScreen { _, navigation ->
-                val hub = ComposeData.hub
-                if (hub != null) {
-                    val assistant by ComposeData.assistantOn.collectAsState()
-                    SettingsHubScreen(navigation, hub, ComposeData.engineStatus, assistantOn = assistant)
+            put("/settings") {
+                ComposeScreen { _, navigation ->
+                    val hub = ComposeData.hub
+                    if (hub != null) {
+                        val assistant by ComposeData.assistantOn.collectAsState()
+                        SettingsHubScreen(navigation, hub, ComposeData.engineStatus, assistantOn = assistant)
+                    }
                 }
-            },
+            }
             // Settings › Appearance (US39). The stores are the host's one each; a screen never opens its own.
-            "/settings/interface" to ComposeScreen { _, navigation ->
-                val settings = ComposeData.settings
-                val nameLines = ComposeData.nameLines
-                val tabPrefs = ComposeData.tabPrefs
-                if (settings != null && nameLines != null && tabPrefs != null) {
-                    InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+            put("/settings/interface") {
+                ComposeScreen { _, navigation ->
+                    val settings = ComposeData.settings
+                    val nameLines = ComposeData.nameLines
+                    val tabPrefs = ComposeData.tabPrefs
+                    if (settings != null && nameLines != null && tabPrefs != null) {
+                        InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                    }
                 }
-            },
-        ),
+            }
+            // The Assistant tab (US01). It registers once the Kotlin chat host exists: the screen
+            // draws the host's one chat state, and a hostless composer would do nothing.
+            val assistant = ComposeData.assistantChat
+            val assistantPrefs = ComposeData.assistantPrefs
+            if (assistant != null && assistantPrefs != null) {
+                put("/assistant") {
+                    ComposeScreen { _, navigation -> AssistantScreen(assistant, assistantPrefs, navigation) }
+                }
+            }
+        },
     )
 
 /** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */
