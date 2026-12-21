@@ -120,7 +120,7 @@ const runtimeCp = [...stdlib, ...junit, ...hamcrest].join(path.delimiter);
 
 // --- the suite ----------------------------------------------------------------------------------
 
-console.log(`Kotlin compiler: ${compiler.cmd}${compiler.version ? ` (embeddable ${compiler.version} from the Gradle cache)` : ''}`);
+console.log(`Kotlin compiler: ${compiler.version ? `kotlin-compiler-embeddable ${compiler.version} from the Gradle cache (through java)` : compiler.cmd}`);
 console.log(`JUnit: ${junit.map((j) => path.basename(j)).join(', ')}`);
 
 for (const file of PURE) check(`${file} is part of the pure layer`, fs.existsSync(path.join(ROOT, NAV, file)));

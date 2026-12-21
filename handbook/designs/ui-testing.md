@@ -42,10 +42,12 @@ running device.
 A device:
 
 ```
-$ANDROID_HOME/emulator/emulator -avd maglev36 -no-window -no-audio -no-snapshot &
+$ANDROID_HOME/emulator/emulator -avd <avd> -no-window -no-audio -no-snapshot &
 adb wait-for-device
 adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done'
 ```
+
+`<avd>` is any AVD on the API level you are testing (the SDK's `avdmanager list avd` shows them).
 
 ## Device matrix
 
