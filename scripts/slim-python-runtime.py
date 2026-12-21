@@ -6,7 +6,7 @@ unzips that file into the app's storage and runs yt-dlp with it. Some of what th
 static archive, terminal and readline libraries, documentation tools and CPython's own test modules.
 
   rewrite <file>  Rewrites the zip in place without the entries in REMOVE. Runs from the app's Gradle build (see
-                  plugins/withSizeReduction.js) after the native libraries are merged and before they are packaged.
+                  android/app/build.gradle) after the native libraries are merged and before they are packaged.
                   Fails when a rule matches nothing (the library changed shape), when something that stays still needs
                   a removed library, or when a symlink would dangle. A zip it already rewrote is only checked.
   check <file>    Checks a zip (the build's or one taken out of an APK): every removed entry is gone, the entries yt-dlp

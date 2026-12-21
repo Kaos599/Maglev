@@ -138,7 +138,7 @@ check(
   'the install flag is a boolean resource a Play build can set false',
   /<bool name="maglev_can_install_apks">true<\/bool>/.test(read('modules/maglev-engine/android/src/main/res/values/config.xml'))
 );
-check('the notes say a Play build must drop them', /PLAY BUILD/.test(read('plugins/withSelfUpdate.js')) && /PLAY BUILD/.test(read('scripts/test-manifest-permissions.js')));
+check('the Play-build note still covers the updater permissions', /PLAY BUILD/.test(read('scripts/test-manifest-permissions.js')) && ['REQUEST_INSTALL_PACKAGES', 'UPDATE_PACKAGES_WITHOUT_USER_ACTION', 'ENFORCE_UPDATE_OWNERSHIP'].every((p) => declared(manifest, p)));
 
 console.log('\n[bridge]');
 const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');

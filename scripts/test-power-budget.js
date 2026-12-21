@@ -36,16 +36,18 @@ assert(/forceEmit/.test(host), 'foreground return must force an immediate emit')
 assert(/HashMap<String,\s*String>/.test(json), 'camelize needs a key cache');
 assert(/camelCache/.test(json), 'camelCache missing');
 
-// 4. Packaging exclude for the Beider-Morse tables only; zstd stays (expo/fetch advertises it).
-const size = fs.readFileSync(path.join(root, 'plugins/withSizeReduction.js'), 'utf8');
-assert(size.includes('org/apache/commons/codec/language/bm/**'), 'bm exclude missing');
-assert(!/zstd/i.test(size.replace(/\/\/.*$/gm, '')), 'must not exclude zstd');
-const { applyPackagingExcludes } = require('../plugins/withSizeReduction');
-assert.strictEqual(typeof applyPackagingExcludes, 'function');
-const sample = 'android {\n    compileSdk 1\n}\n';
-const once = applyPackagingExcludes(sample);
-assert(once.includes('org/apache/commons/codec/language/bm/**'));
-assert.strictEqual(applyPackagingExcludes(once), once, 'not idempotent');
-assert.throws(() => applyPackagingExcludes('plugins {}'), /android \{/);
+// 4. Packaging exclude for the Beider-Morse tables only; zstd stays (an HTTP client may ask for and
+//    decode zstd replies). The settings are committed in android/, not applied by a config plugin.
+const appGradle = fs.readFileSync(path.join(root, 'android/app/build.gradle'), 'utf8');
+const gradleProps = fs.readFileSync(path.join(root, 'android/gradle.properties'), 'utf8');
+const packaging = appGradle.slice(appGradle.indexOf('packaging {'), appGradle.indexOf('ndkVersion'));
+assert(packaging.includes('org/apache/commons/codec/language/bm/**'), 'bm exclude missing');
+assert(!/zstd/i.test(packaging.replace(/\/\/.*$/gm, '')), 'must not exclude zstd');
+assert(/maglev\.useLegacyPackaging=true/.test(gradleProps), 'native libraries stay compressed');
+assert(/android\.enableMinifyInReleaseBuilds=true/.test(gradleProps), 'R8 runs on release builds');
+assert(/android\.enableShrinkResourcesInReleaseBuilds=true/.test(gradleProps), 'release resources are shrunk');
+const proguard = fs.readFileSync(path.join(root, 'android/app/proguard-rules.pro'), 'utf8');
+assert(/-keep class com\.maglev\.engine\.\*\* \{ \*; \}/.test(proguard), 'R8 must keep the engine classes JNI looks up');
+assert(/native <methods>;/.test(proguard), 'R8 must keep native methods');
 
 console.log('power budget: all checks passed');

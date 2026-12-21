@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Builds constants/videoHosts.generated.ts from constants/videoHosts.json, the one list of video sites. Kotlin reads
- * the same JSON from the APK's assets (plugins/withShareIntents.js copies it at prebuild). scripts/test-video-sites.js
+ * the same JSON from the APK's assets (android/app/src/main/assets/videoHosts.json, committed). scripts/test-video-sites.js
  * fails when the generated file is out of date.
  * Run: node scripts/gen-video-hosts.js
  */

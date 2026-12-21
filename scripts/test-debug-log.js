@@ -83,7 +83,9 @@ check('the app side answers only in a build with hooks', /PrDebugHooks\.enabled\
 check('an app action with no app running says so in its answer file', /app_not_ready/.test(actionsKt) && /app_no_answer/.test(actionsKt) && /action-\$id\.json/.test(actionsKt));
 check('answers are cleaned like the dump', /DebugLogRedactor\.redact\(o\.toString\(2\), secrets\)/.test(actionsKt));
 check('debug module declares each function as its own ReactMethod', (debugModuleKt.match(/@ReactMethod/g) || []).length === 9 && /fun addListener\(eventName: String\) = Unit/.test(debugModuleKt) && /fun removeListeners\(count: Int\) = Unit/.test(debugModuleKt));
-check('plugin adds both receivers behind the DUMP permission and removes both at level 0', /DEBUG_RECEIVERS/.test(read('plugins/withPrBuild.js')) && /android\.permission\.DUMP/.test(read('plugins/withPrBuild.js')));
+const appGradle = read('android/app/build.gradle');
+check('the PR debug manifest adds both receivers behind the DUMP permission', /DebugDumpReceiver/.test(appGradle) && /DebugActionReceiver/.test(appGradle) && (appGradle.match(/android\.permission\.DUMP/g) || []).length >= 2);
+check('level 0 generates no debug manifest', /def maglevDebugLevel = 0/.test(appGradle) && /if \(maglevDebugLevel > 0\)/.test(appGradle));
 const ciText = read('.github/workflows/ci.yml');
 check('CI fails a release APK that has the action receiver or its action name', /HAS_ACTIONS" = "\$WANT_RECEIVER"/.test(ciText) && /HAS_ACTION_NAME" = "\$WANT_RECEIVER"/.test(ciText));
 check('JS handler reads no cookies, tokens or history', !/cookie|history|getToken|signIn/i.test(actionsTs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/SECRET_KEY = [^\n]*/, '')));

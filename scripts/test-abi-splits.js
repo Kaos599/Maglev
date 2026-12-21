@@ -1,142 +1,54 @@
 const assert = require('assert');
-const { applyAbiSplits, applyArchitectures } = require('../plugins/withAbiSplits');
+const fs = require('fs');
+const path = require('path');
 
-const sample = `apply plugin: "com.android.application"
+const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
-android {
-    compileSdk rootProject.ext.compileSdkVersion
-    defaultConfig {
-        versionCode 1
-    }
-}
-`;
-const once = applyAbiSplits(sample);
-assert(/splits\s*\{\s*abi\s*\{/.test(once), 'splits block missing');
-assert(once.includes('universalApk true'), 'universalApk missing');
-// One ABI (com.maglev.pr builds): no universal APK, which would only repeat the arm64 APK under digit 0.
-const arm64Only = applyAbiSplits(sample, ['arm64-v8a']);
-assert(arm64Only.includes('universalApk false'), 'a one-ABI build must not make a universal APK');
-assert(arm64Only.includes('include "arm64-v8a"'), 'a one-ABI build includes its ABI');
-assert(/enable !gradle\.startParameter\.taskNames\.any \{ it\.toLowerCase\(\)\.contains\("bundle"\) \}/.test(once), 'splits must be off for bundle tasks');
-for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64']) assert(once.includes(`"${abi}"`), abi);
-assert(!/"x86"/.test(once), 'x86 must not be present');
-assert(once.indexOf('splits {') < once.indexOf('defaultConfig'), 'splits inside android block');
-assert(once.includes('androidComponents'), 'versionCode block missing');
-assert.strictEqual(applyAbiSplits(once), once, 'not idempotent');
-assert.throws(() => applyAbiSplits('plugins {}'), /android \{/);
+// The build settings checked here are in the committed android/app/build.gradle (they came from the
+// Expo config plugins before the port), so every assertion reads the real build file.
+const gradle = read('android/app/build.gradle');
 
-const props = applyArchitectures([
-  { type: 'property', key: 'reactNativeArchitectures', value: 'armeabi-v7a,arm64-v8a,x86,x86_64' },
-  { type: 'property', key: 'newArchEnabled', value: 'true' },
-]);
-assert.strictEqual(props.filter((p) => p.key === 'reactNativeArchitectures').length, 1);
-assert.strictEqual(props.find((p) => p.key === 'reactNativeArchitectures').value, 'armeabi-v7a,arm64-v8a,x86_64');
-assert(props.some((p) => p.key === 'newArchEnabled'));
-// MAGLEV_ABIS narrows the build (CI uses arm64 only on everyday pushes; releases build all).
-const { resolveAbis } = require('../plugins/withAbiSplits');
-assert.deepStrictEqual(resolveAbis(undefined), ['armeabi-v7a', 'arm64-v8a', 'x86_64']);
-assert.deepStrictEqual(resolveAbis(''), ['armeabi-v7a', 'arm64-v8a', 'x86_64']);
-assert.deepStrictEqual(resolveAbis(' arm64-v8a '), ['arm64-v8a']);
-assert.deepStrictEqual(resolveAbis('x86_64,arm64-v8a'), ['x86_64', 'arm64-v8a']);
-assert.throws(() => resolveAbis('x86'), /unknown ABI/);
-const narrow = applyAbiSplits(sample, ['arm64-v8a']);
-assert(narrow.includes('include "arm64-v8a"\n'), 'narrow include');
-assert(!narrow.includes('"armeabi-v7a", '), 'narrow must not list other ABIs');
-assert.strictEqual(
-  applyArchitectures([], ['arm64-v8a']).find((p) => p.key === 'reactNativeArchitectures').value,
-  'arm64-v8a',
-);
+// ---- ABIs and APK splits
+assert(/def maglevAllAbis = \['armeabi-v7a', 'arm64-v8a', 'x86_64'\]/.test(gradle), 'the three shipped ABIs');
+assert(/maglevUnknownAbis = maglevAbis - maglevAllAbis/.test(gradle) && /throw new GradleException\("MAGLEV_ABIS has unknown ABI/.test(gradle), 'an unknown MAGLEV_ABIS must fail the build');
+assert(/splits \{\s*abi \{\s*reset\(\)/.test(gradle), 'splits block missing');
+assert(/enable !gradle\.startParameter\.taskNames\.any \{ it\.toLowerCase\(\)\.contains\("bundle"\) \}/.test(gradle), 'splits must be off for bundle tasks');
+// One ABI (com.maglev.pr builds): no universal APK, which would only repeat that ABI under digit 0.
+assert(/universalApk maglevAbis\.size\(\) > 1/.test(gradle), 'a one-ABI build must not make a universal APK');
+assert(/include\(\*maglevAbis\)/.test(gradle), 'the selected ABIs are the ones included');
+assert(!/['"]x86['"]/.test(gradle), 'x86 must not be present');
+assert(gradle.indexOf('splits {') < gradle.indexOf('defaultConfig {'), 'splits inside android block');
 
-// One versionCode scheme for every output: base*10 + ABI digit (universal APK and the AAB behind the
-// bundletool APK set use digit 0). Never lower than a shipped code: 0.17 shipped 17 (universal, APK set)
-// and 171/173/174 (split APKs), and base*10 for the next release is always above all of those.
-const { versionCodeFor, ABI_DIGITS } = require('../plugins/withAbiSplits');
-assert.deepStrictEqual(ABI_DIGITS, { 'armeabi-v7a': 1, x86_64: 3, 'arm64-v8a': 4 });
-assert.strictEqual(versionCodeFor(18, 'arm64-v8a'), 184);
-assert.strictEqual(versionCodeFor(18, 'armeabi-v7a'), 181);
-assert.strictEqual(versionCodeFor(18, 'x86_64'), 183);
-assert.strictEqual(versionCodeFor(18, null), 180, 'universal APK and AAB use digit 0');
-assert.strictEqual(versionCodeFor(18, undefined), 180);
-const shipped017 = [17, 171, 173, 174];
-for (const code of [null, 'arm64-v8a', 'armeabi-v7a', 'x86_64'].map((a) => versionCodeFor(18, a))) {
-  assert(code > Math.max(...shipped017), `${code} must beat every shipped 0.17 code`);
-}
-assert(versionCodeFor(19, null) > versionCodeFor(18, 'arm64-v8a'), 'next release beats every ABI of the previous one');
-// The Gradle block must apply the scheme to ALL outputs (no ABI-only guard), or the AAB keeps the plain base.
-assert(!/abiFilter\s*!=\s*null/.test(once), 'versionCode must not be limited to ABI-filtered outputs');
-assert(/base \* 10 \+ abiCodes\.get\(abiFilter\?\.identifier, 0\)/.test(once), 'versionCode must be base*10 + digit (0 without an ABI)');
+// ---- one versionCode scheme for every output: base*10 + ABI digit (universal APK and AAB use 0).
+const abiLine = gradle.split('\n').find((l) => l.startsWith('def abiCodes = '));
+assert(abiLine, 'abiCodes map missing');
+const abiCodes = Object.fromEntries([...abiLine.matchAll(/"([^"]+)": (\d+)/g)].map((m) => [m[1], Number(m[2])]));
+assert.deepStrictEqual(abiCodes, { 'armeabi-v7a': 1, x86_64: 3, 'arm64-v8a': 4 }, 'ABI digits');
+assert(/def base = output\.versionCode\.getOrElse\(1\) - \(maglevBuildLabel \? 1 : 0\)/.test(gradle), 'a labelled build is one base below the release');
+assert(/output\.versionCode\.set\(base \* 10 \+ abiCodes\.get\(abiFilter\?\.identifier, 0\)\)/.test(gradle), 'versionCode must be base*10 + digit (0 without an ABI)');
+assert(!/abiFilter\s*!=\s*null/.test(gradle), 'versionCode must not be limited to ABI-filtered outputs');
 
-// Dev and pull request builds (MAGLEV_BUILD_LABEL) sit one base below the release and carry a versionName suffix, so the
-// updater always sees the real release as newer. A release build (no label) is unchanged.
-const { resolveBuildLabel, baseCodeFor } = require('../plugins/withAbiSplits');
-assert.strictEqual(resolveBuildLabel(undefined), '');
-assert.strictEqual(resolveBuildLabel(''), '');
-assert.strictEqual(resolveBuildLabel(' dev.123 '), 'dev.123');
-assert.strictEqual(resolveBuildLabel('pr.45'), 'pr.45');
-for (const bad of ['dev', 'dev.', 'nightly.3', 'dev.1.2', 'dev.x', '1.4-dev.3']) assert.throws(() => resolveBuildLabel(bad), /MAGLEV_BUILD_LABEL/, bad);
-assert.strictEqual(baseCodeFor(10400), 10400);
-assert.strictEqual(baseCodeFor(10400, 'dev.9'), 10399);
-for (const abi of [null, 'arm64-v8a', 'armeabi-v7a', 'x86_64']) {
-  assert(versionCodeFor(10400, abi, 'dev.9') < versionCodeFor(10400, abi), 'the release beats a dev build of its version');
-  assert(versionCodeFor(10400, abi, 'pr.9') > versionCodeFor(10304, 'arm64-v8a'), 'a 1.4 dev build still beats every 1.3 release, so it installs over one');
-}
-const labelled = applyAbiSplits(sample, ['arm64-v8a'], 'dev.123');
-assert(labelled.includes('def base = output.versionCode.getOrElse(1) - 1'), 'a labelled build is one base below');
-assert(labelled.includes('versionNameSuffix "-dev.123"'), 'a labelled build gets the versionName suffix');
-assert(!once.includes('versionNameSuffix') && !/getOrElse\(1\) - 1/.test(once), 'a release build has neither');
-assert.strictEqual(applyAbiSplits(labelled, ['arm64-v8a'], 'dev.123'), labelled, 'labelled output is idempotent');
+// ---- MAGLEV_BUILD_LABEL: dev and pull request builds sit below the release and say so in the name.
+assert(gradle.includes('maglevBuildLabel ==~ /(dev|pr)\\.\\d+/'), 'the label must look like dev.123 or pr.45');
+assert(gradle.includes('versionNameSuffix "-${maglevBuildLabel}"'), 'a labelled build gets the versionName suffix');
 
-// Debug levels of a pull request build (plugins/withPrBuild.js): label -> MAGLEV_DEBUG_LEVEL -> manifest.
-const withPrBuild = require('../plugins/withPrBuild');
-const { debugLevel, applyPrDebugHooks } = withPrBuild;
-const manifestOf = () => ({ manifest: { application: [{ 'meta-data': [{ $: { 'android:name': 'other', 'android:value': 'x' } }] }] } });
-const names = (m, k) => (m.manifest.application[0][k] || []).map((e) => e.$['android:name']);
-// Level 1 (the default) is what #600 shipped: the marker and the receiver, and nothing else.
-for (const v of [undefined, '', '1', 'on', 'junk']) assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: 'pr', MAGLEV_DEBUG_LEVEL: v }), 1, 'default level for ' + v);
-const l1 = applyPrDebugHooks(manifestOf());
-assert.deepStrictEqual(names(l1, 'meta-data'), ['other', 'com.maglev.engine.PR_DEBUG_HOOKS']);
-assert.deepStrictEqual(names(l1, 'receiver'), ['com.maglev.engine.debug.DebugDumpReceiver', 'com.maglev.engine.debug.DebugActionReceiver']);
-// Both receivers are shell-only (DUMP) and carry their own broadcast action; the action receiver never lacks the lock.
-for (const [cls, act] of [['DebugDumpReceiver', 'com.maglev.pr.DEBUG_DUMP'], ['DebugActionReceiver', 'com.maglev.pr.DEBUG_ACTION']]) {
-  const r = l1.manifest.application[0].receiver.find((x) => x.$['android:name'].endsWith(cls));
-  assert.strictEqual(r.$['android:permission'], 'android.permission.DUMP', cls + ' needs the DUMP permission');
-  assert.strictEqual(r['intent-filter'][0].action[0].$['android:name'], act);
-}
-assert.deepStrictEqual(applyPrDebugHooks(applyPrDebugHooks(manifestOf(), 1), 1), l1, 'level 1 is idempotent');
-// Level 0: no receiver, no marker.
-for (const v of ['0', 'off']) assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: 'pr', MAGLEV_DEBUG_LEVEL: v }), 0);
-const l0 = applyPrDebugHooks(manifestOf(), 0);
-assert.deepStrictEqual(names(l0, 'meta-data'), ['other']);
-assert.deepStrictEqual(names(l0, 'receiver'), [], 'level 0 has no receivers');
-assert.deepStrictEqual(names(applyPrDebugHooks(applyPrDebugHooks(manifestOf(), 2), 0), 'receiver'), [], 'level 0 removes what a level 2 run added');
-// Level 2: level 1 plus the level marker the app reads.
-for (const v of ['2', 'trace', ' Trace ']) assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: 'pr', MAGLEV_DEBUG_LEVEL: v }), 2);
-const l2 = applyPrDebugHooks(manifestOf(), 2);
-assert.deepStrictEqual(names(l2, 'meta-data'), ['other', 'com.maglev.engine.PR_DEBUG_HOOKS', 'com.maglev.engine.PR_DEBUG_LEVEL']);
-assert.deepStrictEqual(names(l2, 'receiver'), names(l1, 'receiver'));
-// A build that is not a pull request build (main, releases, local) has level 0 whatever the variable says, and the
-// plugin leaves its config alone: no suffix, no manifest changes.
-for (const variant of [undefined, '', 'release']) {
-  for (const lv of ['trace', '2', 'on', undefined]) {
-    assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: variant, MAGLEV_DEBUG_LEVEL: lv }), 0, 'no hooks for variant ' + variant);
-  }
-}
-const saved = { v: process.env.MAGLEV_APP_VARIANT, l: process.env.MAGLEV_DEBUG_LEVEL };
-process.env.MAGLEV_APP_VARIANT = 'release';
-process.env.MAGLEV_DEBUG_LEVEL = 'trace';
-const releaseConfig = { name: 'Maglev' };
-assert.strictEqual(withPrBuild(releaseConfig), releaseConfig, 'a release build is not touched');
-assert(!releaseConfig.mods && releaseConfig.name === 'Maglev');
-process.env.MAGLEV_APP_VARIANT = 'pr';
-assert(withPrBuild({ name: 'Maglev' }).name === 'Maglev PR', 'a pull request build is renamed');
-assert.strictEqual(withPrBuild({ name: 'Maglev', extra: { homepage: 'h' } }).extra.defaultListenPort, withPrBuild.PR_LISTEN_PORT, 'a pull request build gets its own default port');
-assert.notStrictEqual(withPrBuild.PR_LISTEN_PORT, 6881, 'and it is not the real app\'s 6881');
-for (const [k, v] of [['MAGLEV_APP_VARIANT', saved.v], ['MAGLEV_DEBUG_LEVEL', saved.l]]) {
-  if (v === undefined) delete process.env[k];
-  else process.env[k] = v;
-}
-// CI: the labels reach the plugin, a label change starts a run, and the finished manifest is checked.
-const ci = require('fs').readFileSync(require('path').join(__dirname, '..', '.github/workflows/ci.yml'), 'utf8');
+// ---- pull request build (com.maglev.pr): own id, own name and port, debug hooks only above level 0.
+assert(/if \(maglevAppVariant == 'pr'\) \{\s*applicationIdSuffix "\.pr"/.test(gradle), 'a pull request build gets its own application id');
+assert(/def maglevDebugLevel = 0/.test(gradle), 'the default level is 0');
+assert(/maglevDebugLevel = \(debugLevel == '0' \|\| debugLevel == 'off'\) \? 0 : \(\(debugLevel == '2' \|\| debugLevel == 'trace'\) \? 2 : 1\)/.test(gradle), '0/off is 0, 2/trace is 2, anything else is 1');
+const prManifest = gradle.slice(gradle.indexOf('def prDebugManifestXml'), gradle.indexOf('// A pull request build is a separate app'));
+assert(prManifest, 'prDebugManifestXml missing');
+assert(prManifest.includes('com.maglev.engine.PR_DEBUG_HOOKS'), 'the hooks marker');
+assert(/if \(level >= 2\)/.test(prManifest) && prManifest.includes('com.maglev.engine.PR_DEBUG_LEVEL'), 'the level marker only at trace');
+for (const cls of ['DebugDumpReceiver', 'DebugActionReceiver']) assert(prManifest.includes(`com.maglev.engine.debug.${cls}`), cls);
+for (const act of ['com.maglev.pr.DEBUG_DUMP', 'com.maglev.pr.DEBUG_ACTION']) assert(prManifest.includes(act), act);
+assert((prManifest.match(/android\.permission\.DUMP/g) || []).length >= 2, 'both receivers are shell-only (DUMP)');
+assert(/if \(maglevDebugLevel > 0\)/.test(gradle), 'level 0 generates no debug manifest');
+const prStrings = read('android/app/src/pr/res/values/strings.xml');
+assert(/<integer name="maglev_default_listen_port">6882<\/integer>/.test(prStrings), 'the pull request build listens on its own port');
+
+// ---- CI: the labels reach the build, a label change starts a run, and the finished manifest is checked.
+const ci = read('.github/workflows/ci.yml');
 assert(/types: \[opened, synchronize, reopened, labeled, unlabeled\]/.test(ci), 'a label change must start a run');
 const levelLine = ci.split('\n').find((l) => l.includes('MAGLEV_DEBUG_LEVEL: ${{'));
 assert(levelLine, 'CI must set MAGLEV_DEBUG_LEVEL');

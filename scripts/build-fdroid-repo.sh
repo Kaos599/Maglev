@@ -3,7 +3,7 @@
 #
 # Users add https://kaos599.github.io/Maglev/fdroid/repo in F-Droid, Droid-ify or Neo Store and get updates.
 # Only the split APKs go in (arm64-v8a, armeabi-v7a, x86_64). Their versionCodes end in the ABI digit
-# (plugins/withAbiSplits.js), so each phone picks its own ABI. The universal APK (digit 0) stays out: it is the
+# (android/app/build.gradle's abiCodes), so each phone picks its own ABI. The universal APK (digit 0) stays out: it is the
 # largest file and no phone needs it here.
 #
 # Prereleases stay out: that is how a pull hides a release, and it keeps the rolling `beta` prerelease out too.

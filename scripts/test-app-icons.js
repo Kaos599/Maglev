@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Launcher icon picker (Settings > Appearance > App icon): the 20 ids must agree everywhere.
 // Checks constants/appIcons.ts, scripts/build-app-icons.py, assets/app-icons (generated), previews.ts,
-// plugins/withAppIcons.js (and its manifest transform on a fixture), AppIconManager.kt, the TS bridge,
-// the copy, and that the picker renders on Android only.
+// the committed mipmaps and manifest aliases in android/ and modules/maglev-engine/android/,
+// AppIconManager.kt, the TS bridge, the copy, and that the picker renders on Android only.
 // Needs Node 22.18+ (loads the TypeScript source directly via type stripping).
 
 process.removeAllListeners('warning');
