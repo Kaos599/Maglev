@@ -77,6 +77,18 @@ internal fun SettingsPage(
     }
 }
 
+/** Small muted explanation under a control. Port of `Caption` in components/settings/SettingsParts.tsx. */
+@Composable
+internal fun Caption(text: String, modifier: Modifier = Modifier) {
+    KitText(text, MaglevTheme.type.body, MaglevTheme.colors.textMuted, modifier, MaglevTypeSize.sm)
+}
+
+/** The bold label above a group of choices. Port of the group label inside `ChipGroup`. */
+@Composable
+internal fun GroupLabel(text: String) {
+    KitText(text, MaglevTheme.type.bodyStrong, MaglevTheme.colors.text, fontSize = MaglevTypeSize.base)
+}
+
 /** Surface card that groups rows: 1 dp border, no shadow, clipped corners. Port of `Card`. */
 @Composable
 internal fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
