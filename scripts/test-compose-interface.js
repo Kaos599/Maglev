@@ -225,8 +225,10 @@ function balanced(src) {
   );
   check('the screen has no second settings source', !/KvStore|maglev_settings|SETTINGS_KEY/.test([ktScreen, ktDensity, ktTabs, ktAppIcon, ktPage].join('\n')));
   check('the screen takes the host SettingsStore', /settings: SettingsStore/.test(ktScreen) && /ComposeData\.settings/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt')));
-  check('name lines go through their store', /NameLinesStore/.test(ktScreen) && /NameLinesStore\.open\(context\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt')));
-  check('tab prefs go through their store', /TabPrefsStore/.test(ktTabs) && /TabPrefsStore\.open\(context\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt')));
+  const composeData = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/ComposeData.kt');
+  const composeScreens = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt');
+  check('name lines go through the host store', /NameLinesStore/.test(ktScreen) && /NameLinesStore\.open\(context\)/.test(composeData) && /ComposeData\.nameLines/.test(composeScreens));
+  check('tab prefs go through the host store', /TabPrefsStore/.test(ktTabs) && /TabPrefsStore\.open\(context\)/.test(composeData) && /ComposeData\.tabPrefs/.test(composeScreens));
 
   // --- order --------------------------------------------------------------------------------
   console.log('Layout: the same sections in the same order');

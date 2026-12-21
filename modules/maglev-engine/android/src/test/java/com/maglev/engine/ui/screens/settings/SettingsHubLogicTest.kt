@@ -166,6 +166,9 @@ class SettingsHubLogicTest {
         assertEquals("FilmLibrary", friendlyPath("/storage/emulated/0/FilmLibrary"))
         assertEquals("FilmLibrary", friendlyPath("/sdcard/FilmLibrary"))
         assertEquals("/data/local/FilmLibrary", friendlyPath("/data/local/FilmLibrary"))
+        // More below: within 24 px of the end counts as the end.
+        assertTrue(com.maglev.engine.ui.screens.settings.hub.nearEnd(offsetY = 900, viewportH = 100, contentH = 1024))
+        assertTrue(!com.maglev.engine.ui.screens.settings.hub.nearEnd(offsetY = 100, viewportH = 100, contentH = 1024))
     }
 
     @Test
