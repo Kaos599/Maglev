@@ -605,6 +605,59 @@ object StreamMuxer {
         return if (profile != null && depth != null) profile to depth else null
     }
 
+    /**
+     * Media3 H264Reader with slice detection can emit an AUD, SPS, PPS or SEI separately
+     * before the picture. Writing each as a frame duplicates its timestamp and can give
+     * the last picture zero duration. Keep detection for streams without delimiters.
+     * Preserve each picture (including all its slices) and emit it immediately, even at EOF.
+     */
+    internal class AvcSamples {
+        private var pending = 0
+        private var joined = ByteBuffer.allocate(0)
+
+        /** The muxer copies samples on write, so only the prefix must survive the next read. */
+        fun take(data: ByteBuffer): ByteBuffer? {
+            val picture = hasSlice(data)
+            if (picture && pending == 0) return data
+            val limit = if (picture) Int.MAX_VALUE else 1024 * 1024
+            if (data.remaining() > limit - pending) throw MuxException(CANT_JOIN)
+            val size = pending + data.remaining()
+            if (size > joined.capacity()) {
+                val larger = ByteBuffer.allocate(maxOf(size, 1024))
+                larger.put(joined.array(), 0, pending)
+                joined = larger
+            }
+            joined.clear()
+            joined.position(pending)
+            joined.put(data)
+            if (!picture) {
+                pending = size
+                return null
+            }
+            pending = 0
+            joined.flip()
+            return joined
+        }
+
+        /** Three- and four-byte Annex B start codes both end in 00 00 01. */
+        private fun hasSlice(data: ByteBuffer): Boolean {
+            var zeros = 0
+            var found = false
+            for (i in data.position() until data.limit()) {
+                val b = data.get(i).toInt()
+                if (b == 1 && zeros >= 2) {
+                    if (i + 1 >= data.limit()) throw MuxException(CANT_JOIN)
+                    found = true
+                    val type = data.get(i + 1).toInt() and 31
+                    if (type in 1..5 || type in 19..21) return true
+                }
+                zeros = if (b == 0) zeros + 1 else 0
+            }
+            if (!found) throw MuxException(CANT_JOIN)
+            return false
+        }
+    }
+
     /** Reads the sample the extractor is on into [buf], growing the buffer when the sample is larger than it. */
     private fun readSample(ex: MediaExtractorCompat, buf: ByteBuffer): Pair<ByteBuffer, Int> {
         buf.clear()
@@ -668,6 +721,7 @@ object StreamMuxer {
                 val vMedia = vx.getTrackFormat(vIdx)
                 val aMedia = if (aIdx >= 0) ax.getTrackFormat(aIdx) else null
                 val vFormat = toFormat(vMedia)
+                val avc = if (vFormat.sampleMimeType == MIME_H264) AvcSamples() else null
                 val aFormat = aMedia?.let { toFormat(it) }
                 if (isUnsupportedVp9(vFormat)) throw MuxException(CANT_JOIN)
 
@@ -704,10 +758,15 @@ object StreamMuxer {
                             ex.unselectTrack(if (source == Source.VIDEO) vIdx else aIdx)
                             continue
                         }
+                        val sample = if (source == Source.VIDEO && avc != null) avc.take(buf) else buf
+                        if (sample == null) {
+                            ex.advance()
+                            continue
+                        }
                         val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                         val t = ex.sampleTime
                         if (rewrap && timeJumps(if (source == Source.VIDEO) maxVideoUs else maxAudioUs, t)) throw MuxException(CANT_JOIN)
-                        muxer.writeSampleData(track, buf, BufferInfo(maxOf(0L, t - base), size, flags))
+                        muxer.writeSampleData(track, sample, BufferInfo(maxOf(0L, t - base), sample.remaining(), flags))
                         if (source == Source.VIDEO) {
                             videoSamples++
                             lastVideoUs = t

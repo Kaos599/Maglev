@@ -107,3 +107,27 @@ An MP3 conversion is the "extract audio" wait with a different writer: the downl
 - The engine refusing the report (`NOT_REPORTED`). `MuxRunner` deletes the file this run made, and the next poll joins again. The parts are still there, so no rule is at stake.
 - A chosen folder without a direct path. Those downloads are saved in app storage and copied into the folder after they are done; the join itself takes the save-folder route there, because the parts are already in app storage.
 - Power loss. The copy and the save-folder join are synced to disk once before the rename, so a rename never points at an empty file, but the model has no disk cache.
+
+## H.264 samples
+
+Media3 1.11.1's H264Reader can report both the access unit delimiter and the first
+slice as boundaries when slice detection is enabled. Disabling detection would lose
+boundaries in streams without delimiters. Avc.tla starts at the extractor output.
+It bounds a stream to five samples with up to two pictures. A picture here is a
+complete extractor sample containing one or more slices.
+
+- Step maps to StreamMuxer.AvcSamples.take in writeJoin. A header waits for the next
+  picture. The picture supplies the time and sync flag. Audio uses its own track.
+- Finish needs no extra write. A trailing delimiter cannot make a picture. An empty
+  video fails the existing sample count check and follows the StreamJoin fallback.
+- Pictures rejects AvcSplit, Preserved rejects AvcLost and Complete rejects AvcLast.
+  Ends assumes the extractor eventually advances. StreamMuxerTest covers split headers,
+  buffer reuse, multi-slice samples, missing delimiters and the final picture.
+
+The model assumes Media3 recognizes the picture boundaries. Decoding, timestamp
+accuracy and sample duration require fixture checks outside TLC.
+
+For a short local fixture, run
+`python3 scripts/device/check-hls-frames.py original.mp4 index.m3u8 saved.mp4`.
+It requires strict decoding, identical ordered picture hashes, one video sample per
+picture and matching video duration within 1 ms. Use a constant frame rate fixture.

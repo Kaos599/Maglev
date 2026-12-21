@@ -1,5 +1,7 @@
 package com.maglev.engine.storage
 
+import java.nio.ByteBuffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,6 +10,49 @@ import org.junit.Test
 
 /** The pure decisions of the muxer. The platform classes themselves need a device. */
 class StreamMuxerTest {
+    private fun nal(header: Int) = byteArrayOf(0, 0, 1, header.toByte(), 0x50)
+
+    @Test fun separateDelimitersAndSetupTravelWithThePictureEvenAtEndOfInput() {
+        val avc = StreamMuxer.AvcSamples()
+        val aud = byteArrayOf(0) + nal(9)
+        val setup = nal(0x67) + nal(0x68) + nal(6)
+        val picture = nal(0x65) + nal(0x65)
+        val reused = ByteBuffer.wrap(aud.copyOf())
+        assertNull(avc.take(reused))
+        reused.array().fill(0)
+        assertNull(avc.take(ByteBuffer.wrap(setup)))
+        assertArrayEquals(aud + setup + picture, avc.take(ByteBuffer.wrap(picture))!!.bytes())
+        assertNull(avc.take(ByteBuffer.wrap(aud)))
+        // No next delimiter or sentinel to trigger a flush. The final picture must already be written.
+        assertArrayEquals(aud + nal(0x41), avc.take(ByteBuffer.wrap(nal(0x41)))!!.bytes())
+    }
+
+    @Test fun completePicturesRemainSeparateWithOrWithoutDelimiters() {
+        val avc = StreamMuxer.AvcSamples()
+        for (picture in listOf(nal(9) + nal(6) + nal(5), nal(1), nal(1) + nal(1))) {
+            assertArrayEquals(picture, avc.take(ByteBuffer.wrap(picture))!!.bytes())
+        }
+        assertNull(avc.take(ByteBuffer.wrap(nal(9))))
+    }
+
+    @Test fun escapedStartCodeAndStaleBytesBeyondTheLimitAreNotSlices() {
+        val avc = StreamMuxer.AvcSamples()
+        val prefix = nal(6) + byteArrayOf(0, 0, 3, 1, 5)
+        val buffer = ByteBuffer.wrap(prefix + nal(1))
+        buffer.limit(prefix.size)
+        assertNull(avc.take(buffer))
+        assertArrayEquals(prefix + nal(5), avc.take(ByteBuffer.wrap(nal(5)))!!.bytes())
+    }
+
+    @Test(expected = StreamMuxer.MuxException::class)
+    fun endlessPrefixCannotGrowWithoutBound() {
+        val avc = StreamMuxer.AvcSamples()
+        val block = nal(6) + ByteArray(65536)
+        repeat(32) { avc.take(ByteBuffer.wrap(block)) }
+    }
+
+    private fun ByteBuffer.bytes() = ByteArray(remaining()).also { get(it) }
+
     @Test fun aStreamIsRewrappedOnlyForTheVideoAndSoundAnMp4PlaysEverywhere() {
         assertTrue(StreamMuxer.canRewrap("video/avc", "audio/mp4a-latm"))
         assertTrue(StreamMuxer.canRewrap("video/hevc", "audio/mp4a-latm"))
