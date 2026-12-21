@@ -190,8 +190,6 @@ internal fun boostUsedLine(capped: Boolean, usedBytes: Long, limitMb: Int): Stri
 internal data class BoostLimitValue(val text: String, val unit: String)
 
 /** MB, GB, TB in decimal steps; KB is left out because the smallest limit is 50 MB (BoostLimitPicker.tsx). */
-internal val BOOST_LIMIT_UNITS: List<String> = listOf("MB", "GB", "TB")
-
 private val BOOST_UNIT_FACTOR: Map<String, Double> = mapOf("MB" to 1.0, "GB" to 1000.0, "TB" to 1_000_000.0)
 
 /** The largest unit that keeps the number at 1 or more: 1000 MB reads 1 GB, 50 stays 50 MB (tidy). */

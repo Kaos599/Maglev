@@ -60,34 +60,45 @@ internal class SpeedEngineStore(private val gateway: SpeedEngineGateway) {
     private val _boostUsedBytes = MutableStateFlow(0L)
     val boostUsedBytes: StateFlow<Long> = _boostUsedBytes.asStateFlow()
 
+    /** A read that fails keeps the last answer, as the RN hook keeps its last status on a failed read. */
     suspend fun refreshRestartPending() {
-        _restartPending.value = gateway.restartPending() ?: false
+        _restartPending.value = try { gateway.restartPending() ?: false } catch (_: Exception) { _restartPending.value }
     }
 
     /** Restarts the downloader; true when it came back. Never two at once. */
     suspend fun restart(): Boolean {
         if (_busy.value) return false
         _busy.value = true
-        return try {
-            val ok = gateway.restart()
-            _restartPending.value = gateway.restartPending() ?: false
-            ok
+        var ok = false
+        try {
+            ok = gateway.restart()
         } catch (_: Exception) {
-            false
+            ok = false
         } finally {
+            // The RN hook refreshes after every attempt, failed or not.
+            try {
+                _restartPending.value = gateway.restartPending() ?: false
+            } catch (_: Exception) {
+                // Keep the last answer.
+            }
             _busy.value = false
         }
+        return ok
     }
 
     /** Reads what Boost used, only while the card is shown and Boost is on. */
     suspend fun refreshBoostUsed(enabled: Boolean) {
         if (!enabled) return
-        _boostUsedBytes.value = gateway.boostUsedBytes()
+        _boostUsedBytes.value = try { gateway.boostUsedBytes() } catch (_: Exception) { _boostUsedBytes.value }
     }
 
     /** Resets the count, then reads it again (the RN card does `then(read, read)`). */
     suspend fun resetBoostCount() {
-        gateway.resetBoostCount()
-        _boostUsedBytes.value = gateway.boostUsedBytes()
+        try {
+            gateway.resetBoostCount()
+        } catch (_: Exception) {
+            // The read below still updates the line.
+        }
+        _boostUsedBytes.value = try { gateway.boostUsedBytes() } catch (_: Exception) { _boostUsedBytes.value }
     }
 }
