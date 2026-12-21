@@ -23,6 +23,8 @@ internal enum class MaglevGroupColor { BLUE, PURPLE, PINK, RED, ORANGE, YELLOW, 
 /** Every colour role a screen may use. Port of `ThemeColors`. */
 @Immutable
 internal data class MaglevColors(
+    /** Whether this palette is a dark one (OLED and Dim are; Light is not), for art that picks a shade. */
+    val dark: Boolean,
     val bg: Color,
     val surface: Color,
     val surfaceRaised: Color,
@@ -152,6 +154,15 @@ private val groupColors: Map<MaglevGroupColor, Pair<String, String>> =
 internal val DEFAULT_MODE: MaglevMode = MaglevMode.OLED
 internal val DEFAULT_ACCENT: MaglevAccent = MaglevAccent.LIME
 
+/**
+ * The fill of one accent's swatch in Settings › Accent: the bright brand value on a dark
+ * palette, the AA-safe deeper one on Light. Port of `accents[name].bright/deep`.
+ */
+internal fun accentSwatch(accent: MaglevAccent, dark: Boolean): Color {
+    val a = accents.getValue(accent)
+    return maglevColor(if (dark) a.bright else a.deep)
+}
+
 /** Builds the roles for one mode and accent. Port of `buildColors`. */
 internal fun buildMaglevColors(
     mode: MaglevMode,
@@ -164,6 +175,7 @@ internal fun buildMaglevColors(
     val accentFill = maglevColor(if (dark) a.bright else a.deep)
     val lime = accent == MaglevAccent.LIME
     return MaglevColors(
+        dark = dark,
         bg = maglevColor(if (pureBlack && mode == MaglevMode.OLED) "#000000" else p.bg),
         surface = maglevColor(if (pureBlack && mode == MaglevMode.OLED) "#07090D" else p.surface),
         surfaceRaised = maglevColor(p.surfaceRaised),
