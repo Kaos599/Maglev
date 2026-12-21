@@ -9,7 +9,7 @@ Maglev ہر چیز کو نیچے والی ٹیب بار میں رکھتا ہے۔
 
 <div class="maglev-shots">
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/find-your-way-01-settings.webp" alt="ترتیبات ٹیب: تلاش کا خانہ، بیٹری نوٹس، ایپ کے بارے میں ⁦1.7⁩، اپ ڈیٹس، اعداد و شمار، تجاویز، اور عام سطریں جن کی شروعات ظاہری شکل اور اسسٹنٹ سے ہوتی ہیں۔" width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/find-your-way-01-settings.webp" alt="ترتیبات ٹیب: تلاش کا خانہ، بیٹری نوٹس، ایپ کے بارے میں ⁦1.7⁩، اپ ڈیٹس، اعداد و شمار، ٹپس، اور عام سطریں جن کی شروعات ظاہری شکل اور اسسٹنٹ سے ہوتی ہیں۔" width="540" height="1200" loading="lazy" />
   </figure>
   <figure class="maglev-shot">
     <img src="/maglev/docs/screens/find-your-way-02-settings-search.webp" alt="ویڈیو سائٹس کے لیے ترتیبات میں تلاش: ویڈیو سائٹس، ویڈیو سائٹ مددگار، ویڈیو سائٹس کو چلتا رکھیں، ایسی سائٹس جو آپ کا اکاؤنٹ استعمال کرتی ہیں اور ویڈیو کوالٹی کے نتائج۔" width="540" height="1200" loading="lazy" />

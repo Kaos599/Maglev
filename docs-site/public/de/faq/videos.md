@@ -8,7 +8,7 @@ Maglev liest Videos mit der Video-Unterstützung (yt-dlp), die mehr als tausend 
 
 ## Warum funktioniert eine Videoseite plötzlich nicht mehr?
 
-Videoseiten ändern ihre Seiten häufig. Maglev aktualisiert die Video-Unterstützung automatisch über Wi-Fi; unter **Einstellungen → Videoseiten** kannst du auch auf **Jetzt prüfen / Jetzt aktualisieren** tippen.
+Videoseiten ändern sich häufig. Maglev aktualisiert die Video-Unterstützung automatisch über Wi-Fi; unter **Einstellungen → Videoseiten** kannst du auch auf **Jetzt prüfen / Jetzt aktualisieren** tippen.
 
 ## Welche Videos kann Maglev speichern?
 
@@ -45,7 +45,7 @@ Die meisten Fehler kommen von der Seite: Sie hat ihre Seite geändert, verlangt 
 - **Kein Platz oder kein Ordnerzugriff:** Gib Speicher frei oder wähle den Download-Ordner unter **Einstellungen → Speicher** neu.
 - **Der Link ist privat, entfernt oder an deinem Ort gesperrt:** Versuche eine andere Kopie des Videos.
 
-[Fehlermeldungen der Videoseiten](/maglev/docs/errors/video-sites) erklärt jede Meldung.
+[Fehlermeldungen der Videoseiten](/maglev/docs/errors/video-sites) erklären jede Meldung.
 
 ## Warum verlangt ein Video eine Anmeldung?
 

@@ -15,7 +15,7 @@ _Android 7.0以降にMaglevを1分以内でインストールできます。ス�
 
 Maglevは[github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev)または[harshdayal.dev/maglev](https://harshdayal.dev/maglev)からのみインストールしてください。
 
-MaglevはAndroid 7.0以降で動作する、スマホ、タブレット、Chromebook、エミュレーター向けのAndroidアプリです。公式のMaglevはAndroidアプリだけです。
+Maglevはスマホ、タブレット、Chromebook、エミュレーター向けのAndroidアプリで、Android 7.0以降で動作します。公式のMaglevはAndroidアプリだけです。
 
 ## アップデート
 

@@ -15,7 +15,7 @@ Maglev ist eine Android-App für Handys, Tablets, Chromebooks und Emulatoren, ab
 
 ## Welche Android-Versionen unterstützt Maglev?
 
-Maglev läuft ab Android 7.0.
+Maglev läuft auf Android 7.0 und neuer.
 
 ## Welche APK-Datei soll ich herunterladen?
 

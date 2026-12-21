@@ -1,6 +1,6 @@
 # Android पर Maglev इंस्टॉल करें
 
-_Android 7.0 या उससे नए पर एक मिनट से कम में Maglev इंस्टॉल करें, अपने फ़ोन की आर्किटेक्चर के लिए सही APK चुनें, साइनिंग की जाँचें और अपडेट रहें।_
+_Android 7.0 या उससे नए पर एक मिनट से कम में Maglev इंस्टॉल करें, अपने फ़ोन के आर्किटेक्चर के लिए सही APK चुनें, साइनिंग कुंजी की जाँच करें और अपडेट रहें।_
 
 **छोटा जवाब:** Maglev-v1.7-universal.apk डाउनलोड करें (यह किसी भी Android 7.0+ फ़ोन पर चलता है), उसे खोलें और **Install** पर टैप करें। फ्री, ओपन सोर्स, और कोई अकाउंट ज़रूरी नहीं।
 
@@ -13,7 +13,7 @@ _Android 7.0 या उससे नए पर एक मिनट से कम
 
 ## सिर्फ़ आधिकारिक स्रोतों पर भरोसा करें
 
-Maglev सिर्फ़ [github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev) या [harshdayal.dev/maglev](https://harshdayal.dev/maglev) से इंस्टॉल करें।
+Maglev को सिर्फ़ [github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev) या [harshdayal.dev/maglev](https://harshdayal.dev/maglev) से इंस्टॉल करें।
 
 Maglev फ़ोन, टैबलेट, Chromebook और एमुलेटर के लिए एक Android ऐप है, जो Android 7.0 और बाद के संस्करणों पर चलता है। Android ऐप ही एकमात्र आधिकारिक Maglev है।
 

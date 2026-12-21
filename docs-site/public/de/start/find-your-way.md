@@ -2,7 +2,7 @@
 
 _Ein Rundgang durch jeden Tab von Maglev: was Übertragungen, Browser, Suche und Einstellungen tun, und wie du Tabs anpasst und Einstellungen durchsuchst._
 
-Maglev ordnet alles in einer Tab-Leiste am unteren Rand. Du kannst Tabs unter **Einstellungen → Darstellung → Tabs** ausblenden oder umsortieren.
+Maglev ordnet alles in einer Tab-Leiste am unteren Rand an. Du kannst Tabs unter **Einstellungen → Darstellung → Tabs** ausblenden oder umsortieren.
 
     ![Der Tab Einstellungen: das Suchfeld, der Hinweis zum Akku, Über 1.7, Updates, Statistiken, Tipps und die Zeilen unter Allgemein, beginnend mit Darstellung und Assistent.](/maglev/docs/screens/find-your-way-01-settings.webp)
 

@@ -10,7 +10,7 @@ Maglev lee páginas públicas de video y música con el soporte de video (yt-dlp
 
 ## Calidad de video e idioma del sonido
 
-Maglev muestra las calidades que el sitio ofrece realmente para ese video, desde resoluciones más bajas para ahorrar datos móviles hasta la pista pública más alta disponible. Si un video incluye varios idiomas de audio, puedes elegir la pista que quieras en la pantalla **Más opciones** antes de empezar.
+Maglev muestra las calidades que el sitio ofrece realmente para ese video, desde resoluciones más bajas para ahorrar datos móviles hasta la pista pública más alta disponible. Si un video incluye audio en varios idiomas, puedes elegir la pista que quieras en la pantalla **Más opciones** antes de empezar.
 
 Cuando un sitio no está en la lista de nombres de Maglev, Maglev hace una comprobación breve (unos 20 segundos) para ver si el soporte de video puede leerlo de todos modos. Si no encuentra un video directo, Maglev ofrece abrir la página en la pestaña **Navegador** integrada para que reproduzcas el video y lo guardes desde **Buscar videos**.
 

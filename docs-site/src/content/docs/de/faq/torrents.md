@@ -29,11 +29,11 @@ Ein Torrent braucht jemanden, der ihn teilt. Ohne Seeder oder Peers wartet er, u
 - Er wartet vielleicht in der Warteschlange: **Aktive Downloads** legt fest, wie viele gleichzeitig laufen.
 - **Einstellungen → Netzwerk → Erweitert** enthält **DHT**, **UPnP** und den **Eingehenden Port**.
 
-[Fehlermeldungen für Torrents](/maglev/docs/errors/torrents#metadata-timeout) behandelt diese Fälle.
+[Fehlermeldungen für Torrents](/maglev/docs/errors/torrents#metadata-timeout) behandeln diese Fälle.
 
 ## Begrenzt Maglev die Geschwindigkeit?
 
-Maglev startet ohne Geschwindigkeitslimit. Unter **Einstellungen → Geschwindigkeit und Teilen** kannst du **Download-Limit** und **Upload-Limit** festlegen (von 0,1 bis 1000 MB/s oder **Kein Limit**), außerdem **Verbindungen pro Torrent**, **Aktive Downloads** und **Gleichzeitiges Teilen**. Das ⋮-Menü eines Torrents hat sein eigenes **Geschwindigkeitslimit**, und eine Zeitplan-Regel kann die Geschwindigkeit zu bestimmten Zeiten pausieren oder begrenzen. Bleiben die Geschwindigkeiten niedrig, obwohl kein Limit gesetzt ist, sind meist wenige Seeder oder eine schwache Verbindung die Ursache. Siehe [Geschwindigkeit, Warteschlange und Teilen](/maglev/docs/guides/speed-and-seeding).
+Maglev startet ohne Geschwindigkeitslimit. Unter **Einstellungen → Geschwindigkeit und Teilen** kannst du **Download-Limit** und **Upload-Limit** festlegen (von 0,1 bis 1000 MB/s oder **Kein Limit**), außerdem **Verbindungen pro Torrent**, **Aktive Downloads** und **Gleichzeitiges Teilen**. Das ⋮-Menü eines Torrents hat sein eigenes **Geschwindigkeitslimit**, und eine Zeitplan-Regel kann zu bestimmten Zeiten Downloads pausieren oder die Geschwindigkeit begrenzen. Bleiben die Geschwindigkeiten niedrig, obwohl kein Limit gesetzt ist, sind meist wenige Seeder oder eine schwache Verbindung die Ursache. Siehe [Geschwindigkeit, Warteschlange und Teilen](/maglev/docs/guides/speed-and-seeding).
 
 ## Kann ich einen Magnet-Link ohne .torrent-Datei nutzen?
 

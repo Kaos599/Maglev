@@ -12,7 +12,7 @@ _إجابات مباشرة عن قانونية التورنت والخصوصية
 
 ## هل يرفع Maglev بيانات؟
 
-نعم. يتبادل التورنت العامل القطع مع الأقران، ويستمر التورنت المكتمل في المشاركة ⁦(seeding)⁩ افتراضيًا. ولا يشارك Maglev سوى ملفات التورنت، لا أي شيء آخر على هاتفك. لإيقاف ذلك، فعّل **Stop when done** من **Settings → Speed and sharing** أو من قائمة الخيارات (⋮) الخاصة بالتورنت، أو اضبط **Share until I have uploaded N× the size** أو **Share for at most**. و**Share on mobile data** معطّل افتراضيًا، لذا تنتظر المشاركة اتصال Wi-Fi عند استخدام بيانات الجوال.
+نعم. يتبادل التورنت العامل القطع مع الأقران، ويستمر التورنت المكتمل في البذر ⁦(seeding)⁩ افتراضيًا. ولا يشارك Maglev سوى ملفات التورنت، لا أي شيء آخر على هاتفك. لإيقاف ذلك، فعّل **Stop when done** من **Settings → Speed and sharing** أو من قائمة الخيارات (⋮) الخاصة بالتورنت، أو اضبط **Share until I have uploaded N× the size** أو **Share for at most**. و**Share on mobile data** معطّل افتراضيًا، لذا ينتظر البذر اتصال Wi-Fi عند استخدام بيانات الجوال.
 
 ## ما هي peers وseeders وtrackers؟
 
@@ -30,7 +30,7 @@ _إجابات مباشرة عن قانونية التورنت والخصوصية
 
 ## هل يحد Maglev من السرعة؟
 
-يبدأ Maglev دون حد للسرعة. وفي **Settings → Speed and sharing** يمكنك ضبط **Download limit** و**Upload limit** (من 0.1 إلى 1000 MB/s، أو **No limit**)، و**Connections per torrent**، و**Active downloads**، و**Sharing at once**. ولقائمة الخيارات (⋮) الخاصة بالتورنت حدها الخاص **Speed limit**، ويمكن لقاعدة في الجدول الزمني إيقاف السرعة مؤقتًا أو الحد منها في أوقات محددة. وإذا بقيت السرعات منخفضة دون حد مضبوط، فالسبب المعتاد قلة الباذرين أو ضعف الاتصال. راجع [السرعة وقائمة الانتظار والمشاركة](/maglev/docs/guides/speed-and-seeding).
+يبدأ Maglev دون حد للسرعة. وفي **Settings → Speed and sharing** يمكنك ضبط **Download limit** و**Upload limit** (من 0.1 إلى 1000 MB/s، أو **No limit**)، و**Connections per torrent**، و**Active downloads**، و**Sharing at once**. ولقائمة الخيارات (⋮) الخاصة بالتورنت حدها الخاص **Speed limit**، ويمكن لقاعدة في الجدول الزمني إيقاف السرعة مؤقتًا أو الحد منها في أوقات محددة. وإذا بقيت السرعات منخفضة دون حد مضبوط، فالسبب المعتاد قلة الباذرين أو ضعف الاتصال. راجع [السرعة وقائمة الانتظار والبذر](/maglev/docs/guides/speed-and-seeding).
 
 ## هل يمكنني استخدام رابط الماجنت بدون ملف ⁦.torrent⁩؟
 

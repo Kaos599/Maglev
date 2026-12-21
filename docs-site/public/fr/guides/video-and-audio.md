@@ -33,7 +33,7 @@ Un lien d’album ou de set ouvre d’abord **Choisir des vidéos** : cochez le
 
 ## Mises à jour automatiques
 
-Les sites vidéo changent souvent leurs pages. Maglev met à jour la prise en charge vidéo automatiquement en Wi-Fi pour que les liens continuent de fonctionner sans attendre une nouvelle version complète de l’app. Si un site cesse soudainement de fonctionner, ouvrez **Réglages → Sites vidéo** et appuyez sur **Vérifier maintenant** ou **Mettre à jour**.
+Les sites vidéo changent souvent leurs pages. Maglev met à jour la prise en charge vidéo automatiquement en Wi-Fi pour que les liens continuent de fonctionner sans attendre une nouvelle version complète de l’app. Si un site cesse soudainement de fonctionner, ouvrez **Réglages → Sites vidéo** et appuyez sur **Vérifier maintenant** ou **Mettre à jour maintenant**.
 
 ## Ce qu’il enregistre
 

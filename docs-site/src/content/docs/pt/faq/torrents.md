@@ -1,6 +1,6 @@
 ---
 title: "Perguntas frequentes sobre torrents e links magnet"
-description: "Respostas sobre a legalidade de torrents, privacidade, semeadura, peers, trackers, limites de velocidade e por que um torrent ou magnet pode travar no Maglev."
+description: "Respostas sobre a legalidade de torrents, privacidade, compartilhamento (seeding), peers, trackers, limites de velocidade e travamentos no Maglev."
 sidebar:
   order: 4
 ---
@@ -15,7 +15,7 @@ Como em qualquer cliente de torrent, os peers a que você se conecta, os tracker
 
 ## O Maglev faz upload?
 
-Sim. Um torrent em execução troca partes com peers, e um torrent concluído continua compartilhando (semeadura) por padrão. O Maglev compartilha apenas os arquivos do torrent, e nada mais no seu celular. Para parar, ative **Stop when done** em **Settings → Speed and sharing** ou no menu ⋮ do torrent, ou defina **Share until I have uploaded N× the size** ou **Share for at most**. **Share on mobile data** fica desativado por padrão, então o compartilhamento espera o Wi-Fi nos dados móveis.
+Sim. Um torrent em execução troca partes com peers, e um torrent concluído continua compartilhando (seeding) por padrão. O Maglev compartilha apenas os arquivos do torrent, e nada mais no seu celular. Para parar, ative **Stop when done** em **Settings → Speed and sharing** ou no menu ⋮ do torrent, ou defina **Share until I have uploaded N× the size** ou **Share for at most**. **Share on mobile data** fica desativado por padrão, então o compartilhamento espera o Wi-Fi nos dados móveis.
 
 ## O que são peers, seeders e trackers?
 
@@ -25,7 +25,7 @@ Sim. Um torrent em execução troca partes com peers, e um torrent concluído co
 
 Um torrent precisa de alguém compartilhando. Sem seeders ou peers, ele espera, e um link magnet mostra **No one has sent the file list yet** após dois minutos.
 
-- Uma regra pode segurá-lo: **Wi-Fi only**, **Only download over a VPN**, bateria, carregamento ou uma programação. O cartão tem **Resume anyway**.
+- Uma regra pode segurá-lo: **Wi-Fi only**, **Only download over a VPN**, bateria, carregando ou uma programação. O cartão tem **Resume anyway**.
 - Ele pode estar na fila: **Active downloads** define quantos rodam de uma vez.
 - **Settings → Network → Advanced** tem **DHT**, **UPnP** e a **Incoming port**.
 
@@ -37,4 +37,4 @@ O Maglev começa sem limite de velocidade. Em **Settings → Speed and sharing**
 
 ## Posso usar um link magnet sem um arquivo .torrent?
 
-Sim. Um link magnet diz ao Maglev qual torrent encontrar, e o Maglev obtém a lista de arquivos dos peers antes de você escolher os arquivos. Cole-o em **Transfers → +**, ou toque ou compartilhe-o, e escolha os arquivos quando aparecerem. Se nenhum peer responder a tempo, o Maglev oferece adicioná-lo mesmo assim e continuar procurando, ou você pode tentar o arquivo `.torrent` do site. Você não precisa de um arquivo `.torrent` para começar.
+Sim. Um link magnet diz ao Maglev qual torrent encontrar, e o Maglev obtém a lista de arquivos dos peers antes de você escolher os arquivos. Cole-o em **Transfers → +**, ou toque nele ou compartilhe-o, e escolha os arquivos quando aparecerem. Se nenhum peer responder a tempo, o Maglev oferece adicioná-lo mesmo assim e continuar procurando, ou você pode tentar o arquivo `.torrent` do site. Você não precisa de um arquivo `.torrent` para começar.

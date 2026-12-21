@@ -838,6 +838,8 @@ h1#_top {
   padding: 0.1rem 0.35rem;
   font-size: 0.875em;
   color: var(--sl-color-white);
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 /* Pure-opacity 1px image outlines */

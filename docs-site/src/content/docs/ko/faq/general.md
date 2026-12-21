@@ -11,7 +11,7 @@ Maglev는 GPL-3.0 라이선스의 무료 오픈소스입니다. Maglev에는 광
 
 ## Maglev iPhone 버전이 있나요?
 
-Maglev는 Android 7.0 이상에서 휴대폰, 태블릿, Chromebook, 에뮬레이터용으로 작동하는 Android 앱입니다. Android 앱이 유일한 공식 Maglev입니다.
+Maglev는 휴대폰, 태블릿, Chromebook, 에뮬레이터에서 실행되는 Android 앱이며 Android 7.0 이상이 필요합니다. Android 앱이 유일한 공식 Maglev입니다.
 
 ## Maglev는 어떤 Android 버전을 지원하나요?
 

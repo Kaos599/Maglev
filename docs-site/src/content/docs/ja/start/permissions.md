@@ -23,10 +23,10 @@ Maglevを初めて開くと、通知、ダウンロードフォルダ、バッ�
 
 <div class="maglev-shots">
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/permissions-01-welcome.webp" alt="初回起動：「ほとんどどんなリンクでもダウンロード」、Get startedとSkip setupのボタン。" width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/permissions-01-welcome.webp" alt="初回起動：Download almost any link、Get startedとSkip setupのボタン。" width="540" height="1200" loading="lazy" />
   </figure>
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/permissions-02-notifications.webp" alt="通知のステップ：「完了したらお知らせ」、AllowとNot now。" width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/permissions-02-notifications.webp" alt="通知のステップ：Know when it is done、AllowとNot now。" width="540" height="1200" loading="lazy" />
   </figure>
   <figure class="maglev-shot">
     <img src="/maglev/docs/screens/permissions-03-folder.webp" alt="ダウンロードフォルダのステップ：Download/Maglev、Use this folder、Choose another…、Skip。" width="540" height="1200" loading="lazy" />

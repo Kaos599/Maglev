@@ -9,7 +9,7 @@ Quando você abre o Maglev pela primeira vez, algumas telas curtas configuram no
 
 ## Os passos, em ordem
 
-1. **Welcome.** **Get started** passa para o próximo passo. **Skip setup** conclui a configuração de uma vez e mantém os ajustes padrão.
+1. **Welcome.** **Get started** passa para o próximo passo. **Skip setup** conclui a configuração de uma vez e mantém as configurações padrão.
 
 2. **Notifications** (apenas Android 13 ou superior). O Maglev pede permissão para avisar quando um download termina e mostrar seu progresso. **Allow** abre o pedido de notificação do Android. **Not now** segue adiante sem isso. No Android 12 ou anterior este passo não aparece, porque essas versões não têm permissão de notificação a pedir.
 

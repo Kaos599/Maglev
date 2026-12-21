@@ -11,7 +11,7 @@ MaglevはGPL-3.0の下で無料かつオープンソースです。広告も解�
 
 ## MaglevのiPhone版はありますか？
 
-MaglevはAndroid 7.0以降で動作する、スマホ、タブレット、Chromebook、エミュレーター向けのAndroidアプリです。公式のMaglevはAndroidアプリだけです。
+Maglevはスマホ、タブレット、Chromebook、エミュレーター向けのAndroidアプリで、Android 7.0以降で動作します。公式のMaglevはAndroidアプリだけです。
 
 ## MaglevはどのAndroidバージョンに対応していますか？
 

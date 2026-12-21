@@ -43,7 +43,7 @@ _जानें कि मैग्नेट लिंक और .torrent फ�
 - **No one sharing:** किसी पीयर के पास फ़ाइलें नहीं हैं, या मैग्नेट को फ़ाइल सूची भेजने वाला कोई नहीं मिला। उसे चलने दें, और **Settings → Speed and sharing → Stop a stuck torrent after** में तय करें कि Maglev कितनी देर इंतज़ार करे। कुछ लिस्टिंग अब शेयर नहीं होतीं; साइट का पेज या `.torrent` फ़ाइल फिर भी काम कर सकती है।
 - **Queued:** एक बार में सिर्फ़ **Active downloads** चलते हैं (डिफ़ॉल्ट रूप से 3)। इंतज़ार करें, या **Settings → Speed and sharing** में इसे बढ़ाएँ।
 - **Waiting for Wi-Fi, VPN, charger, battery या your schedule:** पंक्ति नियम का नाम बताती है। इसे **Settings → Network**, **Power** या **Scheduling** में बदलें, या जब **Resume anyway** दिखे तो उस पर टैप करें।
-- **Storage full:** जगह खाली करें, फिर फिर से शुरू करें।
+- **Storage full:** जगह खाली करें, फिर से शुरू करें।
 - **Needs your choice या Files changed:** टोरेंट खोलें और **Recheck** पर टैप करें, या फ़ोल्डर फिर से चुनें।
 - **Checking files या Moving files:** Maglev काम कर रहा है; बार प्रगति दिखाता है।
 

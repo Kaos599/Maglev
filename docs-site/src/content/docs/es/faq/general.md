@@ -11,11 +11,11 @@ Maglev es gratis y de código abierto bajo GPL-3.0. Maglev no tiene anuncios ni 
 
 ## ¿Existe una versión de Maglev para iPhone?
 
-Maglev es una app de Android para teléfonos, tabletas, Chromebooks y emuladores, en Android 7.0 y posterior. La app de Android es el único Maglev oficial.
+Maglev es una app de Android para teléfonos, tabletas, Chromebooks y emuladores, en Android 7 o posterior. La app de Android es el único Maglev oficial.
 
 ## ¿Qué versiones de Android son compatibles con Maglev?
 
-Maglev funciona en Android 7.0 o posterior.
+Maglev funciona en Android 7 o posterior.
 
 ## ¿Qué archivo APK debo descargar?
 

@@ -4,11 +4,11 @@ _Respostas sobre sites de vídeo e música compatíveis, links quebrados, transm
 
 ## Quais sites de vídeo o Maglev suporta?
 
-O Maglev lê vídeos com o suporte a vídeo (yt-dlp), que suporta mais de mil sites públicos de vídeo e áudio. Veja [Sites compatíveis](/maglev/docs/reference/supported-sites) para a lista nomeada e o link para a lista completa do yt-dlp.
+O Maglev lê vídeos com o suporte a vídeos (yt-dlp), que suporta mais de mil sites públicos de vídeo e áudio. Veja [Sites compatíveis](/maglev/docs/reference/supported-sites) para a lista de sites com suporte e o link para a lista completa do yt-dlp.
 
 ## Por que um site de vídeo parou de funcionar?
 
-Sites de vídeo mudam suas páginas com frequência. O Maglev atualiza o suporte a vídeo automaticamente no Wi-Fi, e você também pode executar **Settings → Video sites → Check now / Update now**.
+Sites de vídeo mudam suas páginas com frequência. O Maglev atualiza o suporte a vídeos automaticamente no Wi-Fi, e você também pode executar **Settings → Video sites → Check now / Update now**.
 
 ## Que vídeos o Maglev consegue salvar?
 

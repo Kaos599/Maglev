@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-Maglev ordnet alles in einer Tab-Leiste am unteren Rand. Du kannst Tabs unter **Einstellungen → Darstellung → Tabs** ausblenden oder umsortieren.
+Maglev ordnet alles in einer Tab-Leiste am unteren Rand an. Du kannst Tabs unter **Einstellungen → Darstellung → Tabs** ausblenden oder umsortieren.
 
 <div class="maglev-shots">
   <figure class="maglev-shot">

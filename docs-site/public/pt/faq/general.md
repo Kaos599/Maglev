@@ -4,7 +4,7 @@ _Respostas sobre preço, segurança, anúncios, código aberto, versões do Andr
 
 ## O Maglev é grátis? Tem anúncios ou rastreamento?
 
-O Maglev é grátis e de código aberto sob a GPL-3.0. O Maglev não tem anúncios, nem análises, e não exige conta.
+O Maglev é grátis e de código aberto sob a GPL-3.0. O Maglev não tem anúncios nem analytics, e não exige conta.
 
 ## Existe uma versão do Maglev para iPhone?
 

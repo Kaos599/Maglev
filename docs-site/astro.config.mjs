@@ -112,7 +112,22 @@ const cleanExtensionlessUrls = {
               .replace(/<link rel="canonical" href="[^"]+"\s*\/?>/, `<link rel="canonical" href="${englishFor(selfUrl)}">`)
               .replace(/[ \t]*<link rel="alternate" type="text\/markdown"[^>]*>[ \t]*\r?\n?/g, '');
           }
-          if (/(^|\/)404\.html$/.test(rel)) out = out.replace(/[ \t]*<link rel="canonical"[^>]*>[ \t]*\r?\n?/g, '');
+          if (/(^|\/)404\.html$/.test(rel)) out = out.replace(/[ \t]*<link rel="canonical"[^>]*>[ \t]*\r?\n?/g, '').replace(/[ \t]*<link rel="alternate" hreflang="[^"]+" href="[^"]+"\s*\/?>[ \t]*\r?\n?/g, '');
+          if (fallback) {
+            // The body is English: describe it as English even though the URL and chrome are the locale's.
+            out = out
+              .replace(/(<meta property="og:url" content=")[^"]+(")/, `$1${englishFor(selfUrl)}$2`)
+              .replace(/"inLanguage":"[a-zA-Z-]+"/g, '"inLanguage":"en"');
+          }
+          // The language select offers only pages that really exist in that language, and
+          // names each language so a screen reader pronounces the label in the right voice.
+          out = out.replace(/<option value="(\/maglev\/docs[^"]*)"[^>]*>([\s\S]*?)<\/option>/g, (m, href, label) => {
+            const url = href.replace(/\/$/, '') || '/maglev/docs';
+            const full = url.startsWith(DOCS_URL) ? url : `${DOCS_URL}${url.slice('/maglev/docs'.length)}`;
+            if (isFallback(full)) return '';
+            const first = url.replace(/^\/maglev\/docs\/?/, '').split('/')[0];
+            return `<option value="${href}" lang="${LOCALES[first] ? LOCALES[first].lang : 'en'}">${label}</option>`;
+          });
           const lang = langOfRel(rel);
           if (lang !== 'en') out = rewriteLocaleLinks(out, lang);
           if (out !== html) await writeFile(file, out);

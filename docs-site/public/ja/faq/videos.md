@@ -1,6 +1,6 @@
 # 動画と音声のダウンロードに関するよくある質問
 
-_対応している動画・音楽サイト、リンクが使えない場合、ライブ配信、保護された動画、非公開リンクのサインイン、音声形式についての回答をまとめています。_
+_対応している動画・音楽サイト、リンクが使えない場合、ライブ配信、保護された動画、非公開リンクのログイン、音声形式についての回答をまとめています。_
 
 ## Maglevはどの動画サイトに対応していますか？
 
@@ -14,9 +14,9 @@ Maglevは動画サポート（yt-dlp）で動画を読み取ります。yt-dlp�
 
 Maglevは、オンデマンド配信を含む公開動画と音声を保存できます。ライブ配信とDRM保護された動画はサイトのプレーヤーで再生され、Maglevはその保護を尊重します。
 
-## Instagramなどのサイトでサインインを求められるのはなぜ？
+## Instagramなどのサイトでログインを求められるのはなぜ？
 
-一部のサイトでは、特定の投稿やストーリーを見るのにアカウントが必要です。**Settings → Video sites → Sites that use your account**でサインインできます。プライベートタブはアカウントのCookieを送信しません。
+一部のサイトでは、特定の投稿やストーリーを見るのにアカウントが必要です。**Settings → Video sites → Sites that use your account**でログインできます。プライベートタブはアカウントのCookieを送信しません。
 
 ## Maglevはどの音声形式を保存できますか？
 
@@ -41,12 +41,12 @@ SoundCloud、YouTube Music、JioSaavnは音楽サイトとして登録されて�
 - **The site changed:** **Settings → Video sites**を開き、**Check now**または**Update now**をタップします。Wi-Fi接続時には自動でも更新されます。
 - **The video is live or protected:** Maglevは保存できません。保護された動画はサイト独自のプレーヤーで再生されます。
 - **Maglev can't save the stream:** Maglevのブラウザでページを開き、動画を再生して**Find videos**から保存します。
-- **The site needs an account:**下のサインインの質問をご覧ください。
+- **The site needs an account:**下のログインの質問をご覧ください。
 - **No space or no folder access:**空き容量を確保するか、**Settings → Storage**でダウンロードフォルダを選び直してください。
 - **The link is private, removed or blocked where you are:**動画の別のコピーを試してください。
 
 各メッセージの説明は[動画サイトのエラーメッセージ](/maglev/docs/errors/video-sites)にあります。
 
-## 動画でサインインを求められるのはなぜ？
+## 動画でログインを求められるのはなぜ？
 
-一部のサイトは、サインインしている人にしか動画、ストーリー、投稿を表示しません。**Settings → Video sites → Sites that use your account**にサイトを追加し、Maglevのブラウザでサインインします。プライベートタブはアカウントのCookieを送信せず、非公開または会員限定の動画はアカウントを拒否する場合もあります。
+一部のサイトは、ログインしている人にしか動画、ストーリー、投稿を表示しません。**Settings → Video sites → Sites that use your account**にサイトを追加し、Maglevのブラウザでログインします。プライベートタブはアカウントのCookieを送信せず、非公開または会員限定の動画はアカウントを拒否する場合もあります。

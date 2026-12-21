@@ -18,9 +18,9 @@ Maglevを初めて開くと、通知、ダウンロードフォルダ、バッ�
 
 ## 画面のイメージ
 
-    ![初回起動：「ほとんどどんなリンクでもダウンロード」、Get startedとSkip setupのボタン。](/maglev/docs/screens/permissions-01-welcome.webp)
+    ![初回起動：Download almost any link、Get startedとSkip setupのボタン。](/maglev/docs/screens/permissions-01-welcome.webp)
 
-    ![通知のステップ：「完了したらお知らせ」、AllowとNot now。](/maglev/docs/screens/permissions-02-notifications.webp)
+    ![通知のステップ：Know when it is done、AllowとNot now。](/maglev/docs/screens/permissions-02-notifications.webp)
 
     ![ダウンロードフォルダのステップ：Download/Maglev、Use this folder、Choose another…、Skip。](/maglev/docs/screens/permissions-03-folder.webp)
 

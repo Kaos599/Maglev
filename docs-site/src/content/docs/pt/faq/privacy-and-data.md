@@ -9,7 +9,7 @@ Para a declaração de privacidade completa, leia [harshdayal.dev/maglev/privacy
 
 ## O Maglev me rastreia ou inclui anúncios?
 
-O Maglev não inclui análises, anúncios, relatórios de falhas de terceiros nem contas de usuário.
+O Maglev não inclui analytics, anúncios, relatórios de falhas de terceiros nem contas de usuário.
 
 ## O que fica no seu celular?
 

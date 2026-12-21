@@ -37,7 +37,7 @@ Kennst du eines dieser Wörter nicht? Sieh im [Glossar](/maglev/docs/reference/g
 
 ## Warum hängt mein Torrent?
 
-Ein Torrent hängt, wenn niemand zum Herunterladen da ist, eine Regel ihn aufhält oder er an der Reihe wartet. Maglev zeigt das in der Zeile oder auf der Seite des Torrents: Niemand teilt, Warten auf Wi-Fi, In der Warteschlange, Speicher voll oder Deine Entscheidung nötig.
+Ein Torrent hängt, wenn niemand zum Herunterladen da ist, eine Regel ihn aufhält oder er in der Warteschlange wartet. Maglev zeigt das in der Zeile oder auf der Seite des Torrents: Niemand teilt, Warten auf Wi-Fi, In der Warteschlange, Speicher voll oder Deine Entscheidung nötig.
 
 - **Verbindung zu Peers oder Warten auf Peers:** Es kommen noch keine Daten. Ein Torrent braucht mindestens eine Person, die ihn teilt, also lass ihn laufen oder versuche eine andere Kopie.
 - **Niemand teilt:** Kein Peer hat die Dateien, oder ein Magnet-Link hat niemanden gefunden, der seine Dateiliste sendet. Lass ihn laufen und lege unter **Einstellungen → Geschwindigkeit und Teilen → Hängenden Torrent stoppen nach** fest, wie lange Maglev wartet. Manche Angebote werden nicht mehr geteilt; die Webseite oder die `.torrent`-Datei funktioniert vielleicht noch.

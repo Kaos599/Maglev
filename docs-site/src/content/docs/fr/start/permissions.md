@@ -11,7 +11,7 @@ Lorsque vous ouvrez Maglev pour la première fois, quelques écrans courts confi
 
 1. **Bienvenue.** **Commencer** passe à l’étape suivante. **Passer la configuration** termine immédiatement la configuration et conserve les réglages par défaut.
 
-2. **Notifications** (Android 13 et versions ultérieures uniquement). Maglev demande à vous prévenir quand un téléchargement se termine et à afficher sa progression. **Autoriser** ouvre la demande de notification d’Android. **Plus tard** passe à la suite sans l’autoriser. Sur Android 12 et versions antérieures, cette étape ne s’affiche pas, car ces versions n’ont pas d’autorisation de notification à demander.
+2. **Notifications** (Android 13 et versions ultérieures uniquement). Maglev demande l’autorisation de vous prévenir quand un téléchargement se termine et à afficher sa progression. **Autoriser** ouvre la demande de notification d’Android. **Plus tard** passe à la suite sans l’autoriser. Sur Android 12 et versions antérieures, cette étape ne s’affiche pas, car ces versions n’ont pas d’autorisation de notification à demander.
 
 3. **Dossier de téléchargement.** L’écran indique où vont les fichiers terminés, `Download/Maglev` par défaut. **Utiliser ce dossier** le conserve. **Choisir un autre dossier…** ouvre le sélecteur de dossiers d’Android. **Passer** conserve le dossier actuel. Sur Android 10 et versions antérieures, **Utiliser ce dossier** demande aussi l’accès au stockage, car l’enregistrement dans un dossier public en a besoin. Si vous refusez, l’étape affiche un avertissement et reste ouverte. Si Maglev ne peut pas écrire directement dans le dossier choisi, il copie chaque fichier dedans à la fin du téléchargement, et l’écran l’indique.
 

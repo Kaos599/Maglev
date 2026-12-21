@@ -3697,7 +3697,9 @@ Release notes for every version of Maglev on Android, grouped into Stable, Beta,
 
 What changed in each Maglev release, newest first.
 
-## Stable
+## Release notes
+
+### Stable
 
 1.7 1.6 1.5 1.4 1.3 1.2 1.1.3 1.1.2 1.1.1 1.1 1.0
 
@@ -4019,7 +4021,7 @@ What changed in each Maglev release, newest first.
 - Downloads from servers that send the whole file in a partial reply now finish.
 - A link or video download without a name no longer shows "Torrent" in its notification.
 
-## Beta
+### Beta
 
 0.33 0.32 0.31 0.30 0.27 0.26 0.25 0.24 0.23 0.22 0.21 0.20
 
@@ -4276,7 +4278,7 @@ What changed in each Maglev release, newest first.
 - The browser's file list now shows only the files on the page you're looking at. It used to keep files from every page you opened.
 - Maglev no longer asks Android for the "draw over other apps" or fingerprint permissions. It never used them.
 
-## Early builds
+### Early builds
 
 0.19 0.17 0.16 0.15 0.14 0.13 0.12 0.11 0.10 0.9 0.8 0.6 0.5 0.1
 

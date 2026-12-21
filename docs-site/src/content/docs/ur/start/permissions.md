@@ -11,7 +11,7 @@ sidebar:
 
 1. **خوش آمدید۔** **شروع کریں** اگلے مرحلے پر جاتا ہے۔ **سیٹ اپ چھوڑیں** فوراً سیٹ اپ ختم کرتا ہے اور ڈیفالٹ ترتیبات رکھتا ہے۔
 
-2. **نوٹیفکیشنز** (صرف Android 13 اور اس سے نئے ورژن پر)۔ Maglev آپ کو اطلاع دینے کی درخواست کرتا ہے جب ڈاؤن لوڈ مکمل ہو اور اس کی پیش رفت دکھانے کے لیے۔ **اجازت دیں** Android کا نوٹیفکیشن پرامپٹ کھولتا ہے۔ **ابھی نہیں** اس کے بغیر آگے بڑھتا ہے۔ Android 12 اور اس سے پرانے ورژن پر یہ مرحلہ نہیں دکھایا جاتا، کیونکہ اُن ورژنز میں مانگنے کے لیے نوٹیفکیشن کی اجازت نہیں ہوتی۔
+2. **نوٹیفکیشنز** (صرف Android 13 اور اس سے نئے ورژن پر)۔ Maglev اجازت مانگتا ہے تاکہ ڈاؤن لوڈ مکمل ہونے پر آپ کو اطلاع دے اور پیش رفت دکھا سکے۔ **اجازت دیں** Android کا نوٹیفکیشن پرامپٹ کھولتا ہے۔ **ابھی نہیں** اس کے بغیر آگے بڑھتا ہے۔ Android 12 اور اس سے پرانے ورژن پر یہ مرحلہ نہیں دکھایا جاتا، کیونکہ اُن ورژنز میں مانگنے کے لیے نوٹیفکیشن کی اجازت نہیں ہوتی۔
 
 3. **ڈاؤن لوڈ فولڈر۔** اسکرین دکھاتی ہے کہ مکمل شدہ فائلیں کہاں جاتی ہیں، بطور ڈیفالٹ `Download/Maglev`۔ **یہ فولڈر استعمال کریں** اسے رکھتا ہے۔ **دوسرا چنیں…** Android کا فولڈر چننے والا کھولتا ہے۔ **چھوڑیں** موجودہ فولڈر رکھتا ہے۔ Android 10 اور اس سے پرانے ورژن پر **یہ فولڈر استعمال کریں** اسٹوریج تک رسائی بھی مانگتا ہے، کیونکہ عوامی فولڈر میں محفوظ کرنے کے لیے یہ ضروری ہے۔ اگر آپ انکار کریں تو مرحلہ ایک تنبیہ دکھاتا ہے اور کھلا رہتا ہے۔ اگر آپ ایسا فولڈر چنیں جس میں براہ راست لکھا نہیں جا سکتا، تو فائل مکمل ہونے پر Maglev ہر فائل اس میں کاپی کرتا ہے، اور اسکرین یہ بتاتی ہے۔
 
@@ -23,19 +23,19 @@ sidebar:
 
 <div class="maglev-shots">
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/permissions-01-welcome.webp" alt="پہلا آغاز: تقریباً کوئی بھی لنک ڈاؤن لوڈ کریں، شروع کریں اور سیٹ اپ چھوڑیں کے ساتھ۔" width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/permissions-01-welcome.webp" alt="پہلا آغاز: تقریباً کوئی بھی لنک ڈاؤن لوڈ کریں، «شروع کریں» اور «سیٹ اپ چھوڑیں» کے ساتھ۔" width="540" height="1200" loading="lazy" />
   </figure>
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/permissions-02-notifications.webp" alt="نوٹیفکیشنز کا مرحلہ: علم ہو جب کام ہو جائے، اجازت دیں اور ابھی نہیں کے ساتھ۔" width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/permissions-02-notifications.webp" alt="نوٹیفکیشنز کا مرحلہ: «مکمل ہونے پر اطلاع»، «اجازت دیں» اور «ابھی نہیں» کے ساتھ۔" width="540" height="1200" loading="lazy" />
   </figure>
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/permissions-03-folder.webp" alt="ڈاؤن لوڈ فولڈر کا مرحلہ: Download/Maglev، یہ فولڈر استعمال کریں، دوسرا چنیں… اور چھوڑیں کے ساتھ۔" width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/permissions-03-folder.webp" alt="ڈاؤن لوڈ فولڈر کا مرحلہ: Download/Maglev، «یہ فولڈر استعمال کریں»، «دوسرا چنیں…» اور «چھوڑیں» کے ساتھ۔" width="540" height="1200" loading="lazy" />
   </figure>
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/permissions-04-background.webp" alt="چلتا رکھنے کا مرحلہ: چلتا رکھیں، اجازت دیں اور چھوڑیں کے ساتھ۔" width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/permissions-04-background.webp" alt="چلتا رکھنے کا مرحلہ: «چلتا رکھیں»، «اجازت دیں» اور «چھوڑیں» کے ساتھ۔" width="540" height="1200" loading="lazy" />
   </figure>
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/permissions-05-mobile-data.webp" alt="موبائل ڈیٹا کا مرحلہ: صرف Wi-Fi یا Wi-Fi اور موبائل ڈیٹا، آگے بڑھیں کے ساتھ۔" width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/permissions-05-mobile-data.webp" alt="موبائل ڈیٹا کا مرحلہ: «صرف Wi-Fi» یا «Wi-Fi اور موبائل ڈیٹا»، «آگے بڑھیں» کے ساتھ۔" width="540" height="1200" loading="lazy" />
   </figure>
 </div>
 

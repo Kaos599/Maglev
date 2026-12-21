@@ -9,7 +9,7 @@ Maglev lo organiza todo en una barra de pestañas en la parte inferior. Puedes o
 
 <div class="maglev-shots">
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/find-your-way-01-settings.webp" alt="La pestaña Ajustes: el cuadro de búsqueda, el aviso de batería, Acerca de 1.7, Actualizaciones, Estadísticas, Consejos y las filas generales que empiezan por Apariencia y Asistente." width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/find-your-way-01-settings.webp" alt="La pestaña Ajustes: el cuadro de búsqueda, el aviso de batería, Acerca de 1.7, Actualizaciones, Estadísticas, Consejos y las filas de la sección General que empiezan por Apariencia y Asistente." width="540" height="1200" loading="lazy" />
   </figure>
   <figure class="maglev-shot">
     <img src="/maglev/docs/screens/find-your-way-02-settings-search.webp" alt="Búsqueda en Ajustes de sitios de video: resultados de Sitios de video, Ayuda para sitios de video, Mantener los sitios de video funcionando, Sitios que usan tu cuenta y Calidad de video." width="540" height="1200" loading="lazy" />

@@ -4,7 +4,7 @@ _Recorre cada pestaña de Maglev en Android, descubre qué hacen Transferencias,
 
 Maglev lo organiza todo en una barra de pestañas en la parte inferior. Puedes ocultar o reordenar las pestañas en **Ajustes → Apariencia → Pestañas**.
 
-    ![La pestaña Ajustes: el cuadro de búsqueda, el aviso de batería, Acerca de 1.7, Actualizaciones, Estadísticas, Consejos y las filas generales que empiezan por Apariencia y Asistente.](/maglev/docs/screens/find-your-way-01-settings.webp)
+    ![La pestaña Ajustes: el cuadro de búsqueda, el aviso de batería, Acerca de 1.7, Actualizaciones, Estadísticas, Consejos y las filas de la sección General que empiezan por Apariencia y Asistente.](/maglev/docs/screens/find-your-way-01-settings.webp)
 
     ![Búsqueda en Ajustes de sitios de video: resultados de Sitios de video, Ayuda para sitios de video, Mantener los sitios de video funcionando, Sitios que usan tu cuenta y Calidad de video.](/maglev/docs/screens/find-your-way-02-settings-search.webp)
 

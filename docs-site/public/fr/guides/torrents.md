@@ -1,6 +1,6 @@
 # Torrents et liens magnet
 
-_Ce que sont les liens magnet et les fichiers .torrent, comment choisir des fichiers avant de télécharger, et comment contrôler le partage et le seed._
+_Ce que sont les liens magnet et les fichiers .torrent, comment choisir des fichiers avant de télécharger, et comment contrôler le partage et les seeders._
 
 **Réponse rapide :** Appuyez sur n’importe quel lien magnet ou fichier .torrent (ou partagez-le vers Maglev), cochez uniquement les fichiers voulus, puis appuyez sur **Télécharger**.
 
@@ -42,7 +42,7 @@ Un torrent est bloqué quand il n’a personne auprès de qui télécharger, qu�
 - **Connexion aux pairs ou En attente de pairs :** aucune donnée n’arrive encore. Un torrent a besoin d’au moins une personne qui le partage : laissez-le tourner ou essayez une autre copie.
 - **Personne ne partage :** aucun pair n’a les fichiers, ou un magnet n’a trouvé personne pour envoyer sa liste de fichiers. Laissez-le tourner et réglez la durée d’attente de Maglev dans **Réglages → Vitesse et partage → Arrêter un torrent bloqué après**. Certaines annonces ne sont plus partagées ; la page du site ou le fichier `.torrent` peut encore fonctionner.
 - **En file d’attente :** seuls les **Téléchargements actifs** tournent en même temps (3 par défaut). Attendez, ou augmentez ce nombre dans **Réglages → Vitesse et partage**.
-- **En attente du Wi-Fi, du VPN, de la charge, de la batterie ou de votre programmation :** la ligne indique la règle. Modifiez-la dans **Réglages → Réseau**, **Énergie** ou **Programmation**, ou appuyez sur **Reprendre quand même** quand l’option est proposée.
+- **En attente du Wi-Fi, du VPN, de la recharge, de la batterie ou de votre programmation :** la ligne indique la règle. Modifiez-la dans **Réglages → Réseau**, **Énergie** ou **Programmation**, ou appuyez sur **Reprendre quand même** quand l’option est proposée.
 - **Stockage plein :** libérez de l’espace, puis reprenez.
 - **Nécessite votre choix ou Fichiers modifiés :** ouvrez le torrent et appuyez sur **Revérifier**, ou choisissez à nouveau le dossier.
 - **Vérification des fichiers ou Déplacement des fichiers :** Maglev travaille ; la barre montre la progression.

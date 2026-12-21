@@ -12,7 +12,7 @@ Comme avec tout client torrent, les pairs auxquels vous vous connectez, les trac
 
 ## Maglev envoie-t-il des données ?
 
-Oui. Un torrent en cours échange des morceaux avec les pairs, et un torrent terminé continue de partager (seed) par défaut. Maglev ne partage que les fichiers du torrent, rien d’autre sur votre téléphone. Pour l’arrêter, activez **Arrêter une fois terminé** dans **Réglages → Vitesse et partage** ou dans le menu ⋮ du torrent, ou réglez **Partager jusqu’à avoir envoyé N× la taille** ou **Partager pendant au plus**. **Partager en données mobiles** est désactivé par défaut, donc le partage attend le Wi-Fi en données mobiles.
+Oui. Un torrent en cours échange des morceaux avec les pairs, et un torrent terminé continue de partager par défaut. Maglev ne partage que les fichiers du torrent, rien d’autre sur votre téléphone. Pour l’arrêter, activez **Arrêter une fois terminé** dans **Réglages → Vitesse et partage** ou dans le menu ⋮ du torrent, ou réglez **Partager jusqu’à avoir envoyé N× la taille** ou **Partager pendant au plus**. **Partager en données mobiles** est désactivé par défaut, donc le partage attend le Wi-Fi en données mobiles.
 
 ## Que sont les pairs, les seeders et les trackers ?
 
@@ -22,7 +22,7 @@ Les **pairs** sont les autres personnes qui partagent ou téléchargent le même
 
 Un torrent a besoin de quelqu’un qui le partage. Sans seeder ni pair, il attend, et un lien magnet affiche **Personne n’a encore envoyé la liste des fichiers** au bout de deux minutes.
 
-- Une règle peut le retenir : **Wi-Fi uniquement**, **Télécharger uniquement via un VPN**, la batterie, la charge ou une programmation. La fiche propose **Reprendre quand même**.
+- Une règle peut le retenir : **Wi-Fi uniquement**, **Télécharger uniquement via un VPN**, la batterie, la recharge ou une programmation. La fiche propose **Reprendre quand même**.
 - Il peut être en file d’attente : **Téléchargements actifs** détermine combien tournent en même temps.
 - **Réglages → Réseau → Avancé** contient **DHT**, **UPnP** et le **Port entrant**.
 
@@ -30,7 +30,7 @@ La page [Messages d’erreur des torrents](/maglev/docs/errors/torrents#metadata
 
 ## Maglev limite-t-il la vitesse ?
 
-Maglev démarre sans limite de vitesse. Dans **Réglages → Vitesse et partage**, vous pouvez régler **Limite de téléchargement** et **Limite d’envoi** (de 0,1 à 1000 MB/s, ou **Sans limite**), **Connexions par torrent**, **Téléchargements actifs** et **Partages simultanés**. Le menu ⋮ d’un torrent a sa propre **Limite de vitesse**, et une règle de programmation peut mettre en pause ou limiter la vitesse à des heures définies. Si les vitesses restent basses sans limite, la cause habituelle est un manque de seeders ou une connexion faible. Voir [Vitesse, file d’attente et partage](/maglev/docs/guides/speed-and-seeding).
+Maglev démarre sans limite de vitesse. Dans **Réglages → Vitesse et partage**, vous pouvez régler **Limite de téléchargement** et **Limite d’envoi** (de 0,1 à 1 000 MB/s, ou **Sans limite**), **Connexions par torrent**, **Téléchargements actifs** et **Partages simultanés**. Le menu ⋮ d’un torrent a sa propre **Limite de vitesse**, et une règle de programmation peut mettre en pause ou limiter la vitesse à des heures définies. Si les vitesses restent basses sans limite, la cause habituelle est un manque de seeders ou une connexion faible. Voir [Vitesse, file d’attente et partage](/maglev/docs/guides/speed-and-seeding).
 
 ## Puis-je utiliser un lien magnet sans fichier .torrent ?
 

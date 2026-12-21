@@ -8,7 +8,7 @@ Maglev analyse les vidéos avec la prise en charge vidéo (yt-dlp), qui gère pl
 
 ## Pourquoi un site vidéo a-t-il cessé de fonctionner ?
 
-Les sites vidéo changent souvent leurs pages. Maglev met à jour la prise en charge vidéo automatiquement en Wi-Fi, et vous pouvez aussi lancer **Réglages → Sites vidéo → Vérifier maintenant / Mettre à jour**.
+Les sites vidéo changent souvent leurs pages. Maglev met à jour la prise en charge vidéo automatiquement en Wi-Fi, et vous pouvez aussi lancer **Réglages → Sites vidéo → Vérifier maintenant / Mettre à jour maintenant**.
 
 ## Quelles vidéos Maglev peut-il enregistrer ?
 
@@ -36,13 +36,13 @@ Ils vont dans `Download/Maglev` comme tout téléchargement, et avec **Trier par
 
 ## Pourquoi un téléchargement vidéo a-t-il échoué ?
 
-La plupart des échecs viennent du site : il a changé sa page, demande un compte, n’envoie que des fragments de flux ou verrouille la vidéo. Le message de Maglev indique la raison et propose l’étape qui peut aider, comme Réessayer, Mettre à jour ou Ouvrir dans le navigateur.
+La plupart des échecs viennent du site : il a changé sa page, demande un compte, n’envoie que des fragments de flux ou verrouille la vidéo. Le message de Maglev indique la raison et propose l’étape qui peut aider, comme Réessayer, Mettre à jour maintenant ou Ouvrir dans le navigateur.
 
-- **Le site a changé :** ouvrez **Réglages → Sites vidéo** et appuyez sur **Vérifier maintenant** ou **Mettre à jour**. Il se met aussi à jour tout seul en Wi-Fi.
+- **Le site a changé :** ouvrez **Réglages → Sites vidéo** et appuyez sur **Vérifier maintenant** ou **Mettre à jour maintenant**. Il se met aussi à jour tout seul en Wi-Fi.
 - **La vidéo est en direct ou protégée :** Maglev ne peut pas l’enregistrer. Une vidéo protégée est lue dans le lecteur du site.
 - **Maglev ne peut pas enregistrer le flux :** ouvrez la page dans le navigateur de Maglev, lisez la vidéo et enregistrez-la depuis **Trouver des vidéos**.
 - **Le site demande un compte :** consultez la question sur la connexion ci-dessous.
-- **Plus d’espace ou plus d’accès au dossier :** libérez de l’espace, ou choisissez à nouveau le dossier de téléchargement dans **Réglages → Stockage**.
+- **Manque d’espace ou d’accès au dossier :** libérez de l’espace, ou choisissez à nouveau le dossier de téléchargement dans **Réglages → Stockage**.
 - **Le lien est privé, supprimé ou bloqué là où vous êtes :** essayez une autre copie de la vidéo.
 
 La page [Messages d’erreur des sites vidéo](/maglev/docs/errors/video-sites) explique chaque message.
