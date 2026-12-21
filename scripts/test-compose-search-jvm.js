@@ -254,26 +254,30 @@ if (!composePlugin.length || !aars.length) {
             const jar = path.join(dir, 'classes.jar');
             if (unzip.status === 0 && fs.existsSync(jar)) composeJars.push(jar);
         });
-        const composeCp = `${runtimeCp}${path.delimiter}${composeJars.join(path.delimiter)}`;
-        const composeOut = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-search-compose-'));
-        const args = [
-            '-cp',
-            [...composeCompilerCp, ...composeCp.split(path.delimiter)].join(path.delimiter),
-            'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
-            `-Xplugin=${composePlugin[0]}`,
-            '-no-stdlib',
-            '-no-reflect',
-            '-classpath',
-            composeCp,
-            '-d',
-            composeOut,
-            ...UI_SOURCES.map((f) => path.join(ROOT, f)),
-        ];
-        const run = spawnSync('java', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-        const errors = `${run.stdout || ''}${run.stderr || ''}`.split('\n').filter((l) => l.includes('error:'));
-        check(`the ${UI_SOURCES.length} Compose sources compile (Compose plugin ${pluginVersion}, ${composeJars.length} cached AARs)`, run.status === 0, errors.slice(0, 6).join(' | '));
+        if (composeJars.length === 0) {
+            console.log('  ⏭️  SKIP: could not read classes.jar out of the cached AARs (is unzip installed?), so the Compose sources were not compiled');
+        } else {
+            const composeCp = `${runtimeCp}${path.delimiter}${composeJars.join(path.delimiter)}`;
+            const composeOut = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-search-compose-'));
+            const args = [
+                '-cp',
+                [...composeCompilerCp, ...composeCp.split(path.delimiter)].join(path.delimiter),
+                'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+                `-Xplugin=${composePlugin[0]}`,
+                '-no-stdlib',
+                '-no-reflect',
+                '-classpath',
+                composeCp,
+                '-d',
+                composeOut,
+                ...UI_SOURCES.map((f) => path.join(ROOT, f)),
+            ];
+            const run = spawnSync('java', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+            const errors = `${run.stdout || ''}${run.stderr || ''}`.split('\n').filter((l) => l.includes('error:'));
+            check(`the ${UI_SOURCES.length} Compose sources compile (Compose plugin ${pluginVersion}, ${composeJars.length} cached AARs)`, run.status === 0, errors.slice(0, 6).join(' | '));
+            fs.rmSync(composeOut, { recursive: true, force: true });
+        }
         fs.rmSync(aarOut, { recursive: true, force: true });
-        fs.rmSync(composeOut, { recursive: true, force: true });
     }
 }
 
