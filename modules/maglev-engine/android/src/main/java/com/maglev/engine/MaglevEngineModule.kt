@@ -60,6 +60,7 @@ import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.subtitles.SubtitleException
 import com.maglev.engine.subtitles.SubtitleFiles
 import com.maglev.engine.subtitles.SubtitleZip
+import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.update.AppUpdater
 import com.maglev.engine.update.InstallSource
 import com.maglev.engine.update.ReleaseFeed
@@ -147,7 +148,12 @@ class MaglevEngineModule(reactContext: ReactApplicationContext) :
             // Ticket images shared from Stats are only needed for one share.
             com.maglev.engine.storage.ViewPng.clean(it)
         }
-        EngineHost.emitter = { name, body -> reactApplicationContext.emitJsEvent(name, body) }
+        EngineHost.emitter = { name, body ->
+            reactApplicationContext.emitJsEvent(name, body)
+            // The Compose screens read the same event, not a second poll.
+            ComposeData.onEngineEvent(name, body)
+        }
+        context?.let { ComposeData.attach(it) }
         // Learn whether this phone has a working WebView once the main thread is idle after the first frames: loading
         // the provider can block the main thread for hundreds of ms. Whatever needs the answer sooner asks for it itself.
         // The browser screens read the answer once at mount, usually before that probe ran: tell them how it ended.
@@ -195,6 +201,8 @@ class MaglevEngineModule(reactContext: ReactApplicationContext) :
     override fun onHostResume() {
         AppUpdater.inForeground = true
         EngineHost.onForeground()
+        // A setting may have changed in the React Native screens while the app was away.
+        ComposeData.onForeground()
     }
 
     override fun onHostPause() {
@@ -492,7 +500,7 @@ class MaglevEngineModule(reactContext: ReactApplicationContext) :
 fun init(configRaw: ReadableMap, promiseRaw: Promise) {
     val config = configRaw.toKotlinMap()
     val promise = JsPromise(promiseRaw)
-    engine(promise) { EngineHost.init(config) }
+    engine(promise) { EngineHost.init(config).also { ComposeData.onInitResult(it) } }
 }
 
 @ReactMethod
@@ -513,7 +521,7 @@ fun stopMaglev(promiseRaw: Promise) {
 @ReactMethod
 fun restartEngine(promiseRaw: Promise) {
     val promise = JsPromise(promiseRaw)
-    io(promise) { EngineHost.restartEngine() }
+    io(promise) { EngineHost.restartEngine().also { ComposeData.onInitResult(it) } }
 }
 
 @ReactMethod
