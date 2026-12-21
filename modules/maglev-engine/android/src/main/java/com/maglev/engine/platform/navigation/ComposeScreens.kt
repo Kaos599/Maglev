@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.screens.engineerror.EngineErrorScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -44,6 +45,9 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
             },
+            // The engine-error shell (US17): the downloader failed to start. It reads the one
+            // status store the host fills, and restarts through EngineHost.
+            "/engine-error" to ComposeScreen { _, _ -> EngineErrorScreen(ComposeData.engineStatus) },
             // The Settings hub (US06). Every row opens its page; a search result carries the focus id.
             "/settings" to ComposeScreen { _, navigation ->
                 val hub = ComposeData.hub
