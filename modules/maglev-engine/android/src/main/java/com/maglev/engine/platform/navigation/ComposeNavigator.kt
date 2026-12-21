@@ -85,13 +85,13 @@ internal class ComposeNavigator(
      */
     fun handleBack(anchorTab: String = NavigationState.MAIN_ROOT): Boolean {
         if (apply(state.back())) return true
-        if (state.tab != anchorTab) return openTab(anchorTab)
+        if (tabIdFor(state.tab) != tabIdFor(anchorTab)) return openTab(anchorTab)
         return false
     }
 
     /** Whether [handleBack] has something to do, so a BackHandler knows whether to enable itself. */
     fun canHandleBack(anchorTab: String = NavigationState.MAIN_ROOT): Boolean =
-        state.stack.size > 1 || state.tab != anchorTab
+        state.stack.size > 1 || tabIdFor(state.tab) != tabIdFor(anchorTab)
 
     /** Opens a screen from a tip or a link: a tab is selected, anything else pushes with its focus. */
     override fun open(route: String, focus: String?): Boolean =
@@ -117,9 +117,10 @@ internal class ComposeNavigator(
         if (!rules.allows(state.mode, id)) return DeepLinkResult.Blocked
         val isTab = tabs().any { it.id == id }
         val next = when {
-            !initial -> state.push(rules, id, resolved.params)
+            // A tab is selected, not stacked, whether the link is cold or warm.
             isTab -> state.dismissTo(rules, id, resolved.params)?.switchTab(id)
-            else -> state.setMode(state.mode).push(rules, id, resolved.params)
+            initial -> state.setMode(state.mode).push(rules, id, resolved.params)
+            else -> state.push(rules, id, resolved.params)
         }
         if (next == null) return DeepLinkResult.Blocked
         apply(next)

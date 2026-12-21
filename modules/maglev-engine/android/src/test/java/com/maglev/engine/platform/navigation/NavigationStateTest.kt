@@ -93,6 +93,13 @@ class NavigationStateTest {
     }
 
     @Test
+    fun pathnameAndSegmentsKeepThePathAsWritten() {
+        val state = start.push(rules, "/a//b")!!
+        assertEquals("/a//b", state.pathname)
+        assertEquals(listOf("a", "", "b"), state.segments)
+    }
+
+    @Test
     fun setParamsMergesAndClearsTheTopOnly() {
         val two = start.push(rules, "settings")!!.push(rules, "torrent/[id]", mapOf("id" to "abc"))!!
         val changed = two.setParams(mapOf("id" to null, "q" to "1"))
@@ -136,10 +143,26 @@ class NavigationStateTest {
     fun tabLabelsAndIconsFollowTheIds() {
         assertEquals("Transfers", tabLabel("/"))
         assertEquals("Search", tabLabel("/search"))
-        assertEquals("Settings", tabLabel("/settings/tips"))
+        assertEquals("Settings/tips", tabLabel("/settings/tips"))
         assertEquals("tab-transfers", tabIcon("/"))
         assertEquals("tab-search", tabIcon("/search"))
         assertEquals("browser", tabIcon("/browse"))
+    }
+
+    @Test
+    fun theMainRootAndTheRegistryRootAreOneTab() {
+        assertEquals("/", tabIdFor(NavigationState.MAIN_ROOT))
+        assertEquals("/", tabIdFor("/"))
+        assertEquals("/search", tabIdFor("/search"))
+    }
+
+    @Test
+    fun localParamsIsACopy() {
+        val state = start.push(rules, "torrent/[id]", mapOf("id" to "abc"))!!
+        @Suppress("UNCHECKED_CAST")
+        val read = state.localParams as MutableMap<String, String>
+        read["id"] = "changed"
+        assertEquals("abc", state.top.params["id"])
     }
 
     @Test

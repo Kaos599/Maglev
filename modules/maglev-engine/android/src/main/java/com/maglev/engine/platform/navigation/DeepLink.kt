@@ -43,7 +43,7 @@ internal object DeepLinks {
         val path = pathOf(link) ?: return null
         val match = RouteMatcher.match(path) ?: return null
         val params = LinkedHashMap<String, String>()
-        for ((key, value) in match.params) params[key] = decode(value)
+        for ((key, value) in match.params) params[key] = decodePath(value)
         params.putAll(queryOf(path))
         return DeepLink(match.destination, params)
     }
@@ -55,17 +55,25 @@ internal object DeepLinks {
         val out = LinkedHashMap<String, String>()
         for (pair in query.split('&')) {
             if (pair.isEmpty()) continue
-            val key = decode(pair.substringBefore('='))
+            val key = decodeQuery(pair.substringBefore('='))
             if (key.isEmpty()) continue
-            out[key] = decode(pair.substringAfter('=', ""))
+            out[key] = decodeQuery(pair.substringAfter('=', ""))
         }
         return out
     }
 
-    /** Percent-decoding, with a malformed escape kept as it was instead of throwing. */
-    private fun decode(value: String): String =
+    /**
+     * A query value is form-encoded, so '+' is a space, as expo-linking's URLSearchParams
+     * decoded it. A malformed escape stays as it was instead of throwing.
+     */
+    private fun decodeQuery(value: String): String = decode(value, plusIsSpace = true)
+
+    /** A path segment keeps a literal '+'; only its percent escapes are decoded. */
+    private fun decodePath(value: String): String = decode(value, plusIsSpace = false)
+
+    private fun decode(value: String, plusIsSpace: Boolean): String =
         try {
-            URLDecoder.decode(value, "UTF-8")
+            URLDecoder.decode(if (plusIsSpace) value else value.replace("+", "%2B"), "UTF-8")
         } catch (_: IllegalArgumentException) {
             value
         }

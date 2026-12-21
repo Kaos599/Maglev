@@ -19,12 +19,20 @@ internal fun hrefsForScreen(name: String, routes: List<Destination> = DESTINATIO
     return routes.filter { it.id == id || it.id.startsWith("$id/") }.map { it.id }
 }
 
-/** The label of a tab: Transfers for the root, else its first path segment, capitalised. */
+/** The label of a tab: Transfers for the root, else the id without its slash, capitalised. */
 internal fun tabLabel(id: String): String {
     if (id == "/") return "Transfers"
-    val name = id.trim('/').substringBefore('/')
-    return name.replaceFirstChar { it.uppercase() }
+    return id.trimStart('/').replaceFirstChar { it.uppercase() }
 }
+
+/**
+ * The tab a destination belongs to. The model names the main root "transfers" (the
+ * Navigation.tla name) while the route registry calls the same screen "/"; tab identity goes
+ * through this one alias, so the tab bar selects Transfers instead of comparing two names that
+ * never meet.
+ */
+internal fun tabIdFor(destination: String): String =
+    if (destination == NavigationState.MAIN_ROOT) "/" else destination
 
 /**
  * The pixel icon of a tab, by the names in the generated icon set. The browse tab's animated

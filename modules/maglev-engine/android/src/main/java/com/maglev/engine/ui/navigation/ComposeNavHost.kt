@@ -18,6 +18,7 @@ import com.maglev.engine.platform.navigation.ComposeNavigation
 import com.maglev.engine.platform.navigation.ComposeNavigator
 import com.maglev.engine.platform.navigation.ComposeScreenRegistry
 import com.maglev.engine.platform.navigation.RouteContext
+import com.maglev.engine.platform.navigation.tabIdFor
 import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
@@ -42,7 +43,8 @@ internal fun ComposeNavHost(
     val route = RouteContext.of(state)
     val screen = screens.forDestination(route.destination)
     val tabs = navigator.tabs()
-    val onTabRoot = route.destination == route.tab && tabs.any { it.id == route.destination }
+    val currentTab = tabIdFor(route.destination)
+    val onTabRoot = currentTab == tabIdFor(route.tab) && tabs.any { it.id == currentTab }
 
     BackHandler(enabled = screen != null && navigator.canHandleBack()) { navigator.handleBack() }
 
@@ -59,7 +61,7 @@ internal fun ComposeNavHost(
                 }
             }
             if (onTabRoot) {
-                MaglevTabBar(tabs = tabs, current = route.destination, onSelect = { navigator.openTab(it) })
+                MaglevTabBar(tabs = tabs, current = currentTab, onSelect = { navigator.openTab(it) })
             }
         }
     }

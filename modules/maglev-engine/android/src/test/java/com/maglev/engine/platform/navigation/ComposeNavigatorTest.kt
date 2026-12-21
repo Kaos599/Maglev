@@ -148,6 +148,18 @@ class ComposeNavigatorTest {
     }
 
     @Test
+    fun `the main root and the registry root are the same tab`() {
+        val nav = navigator()
+        // On Transfers, back leaves the app.
+        assertTrue(!nav.canHandleBack())
+        nav.switchTab("/search")
+        assertTrue(nav.canHandleBack())
+        assertTrue(nav.handleBack())
+        assertEquals("transfers", nav.state.tab)
+        assertEquals(listOf("transfers"), nav.state.stack.map { it.destination })
+    }
+
+    @Test
     fun `a warm deep link pushes`() {
         val nav = navigator()
         val result = nav.openDeepLink("maglev://torrent/abc?x=1")
@@ -162,6 +174,17 @@ class ComposeNavigatorTest {
         assertEquals(DeepLinkResult.Opened("/settings/tips", mapOf("topic" to "net")), result)
         assertEquals(listOf("transfers", "/settings/tips"), nav.state.stack.map { it.destination })
         assertEquals("transfers", nav.state.tab)
+    }
+
+    @Test
+    fun `a warm link to a tab selects it`() {
+        val nav = navigator()
+        nav.push(Href.Path("settings"))
+        val result = nav.openDeepLink("/search?q=x")
+        assertEquals(DeepLinkResult.Opened("/search", mapOf("q" to "x")), result)
+        assertEquals(listOf("/search"), nav.state.stack.map { it.destination })
+        assertEquals("/search", nav.state.tab)
+        assertEquals("x", nav.state.top.params["q"])
     }
 
     @Test

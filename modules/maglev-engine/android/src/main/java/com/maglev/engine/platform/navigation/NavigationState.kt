@@ -47,10 +47,13 @@ internal data class NavigationState(
 
     /** The pathname split on '/', as expo-router's useSegments returned it. */
     val segments: List<String>
-        get() = pathname.trim('/').split('/').filter { it.isNotEmpty() }
+        get() {
+            val path = pathname.trim('/')
+            return if (path.isEmpty()) emptyList() else path.split('/')
+        }
 
     /** The top screen's params: dynamic route values and query values together, as useLocalSearchParams returns them. */
-    val localParams: Map<String, String> get() = top.params
+    val localParams: Map<String, String> get() = LinkedHashMap(top.params)
 
     fun push(rules: NavRules, destination: String, params: Map<String, String> = emptyMap()): NavigationState? =
         if (!rules.allows(mode, destination)) null else copy(stack = stack + NavEntry(destination, params))
