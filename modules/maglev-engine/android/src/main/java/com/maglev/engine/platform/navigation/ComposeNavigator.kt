@@ -20,7 +20,7 @@ internal sealed interface DeepLinkResult {
 internal class ComposeNavigator(
     private val rules: NavRules = NavRules(emptySet(), emptySet()),
     initialState: NavigationState = NavigationState(),
-) : Router {
+) : ComposeNavigation {
     var state: NavigationState = initialState
         private set
 
@@ -88,6 +88,18 @@ internal class ComposeNavigator(
         if (state.tab != anchorTab) return openTab(anchorTab)
         return false
     }
+
+    /** Whether [handleBack] has something to do, so a BackHandler knows whether to enable itself. */
+    fun canHandleBack(anchorTab: String = NavigationState.MAIN_ROOT): Boolean =
+        state.stack.size > 1 || state.tab != anchorTab
+
+    /** Opens a screen from a tip or a link: a tab is selected, anything else pushes with its focus. */
+    override fun open(route: String, focus: String?): Boolean =
+        if (tabs().any { it.id == route }) {
+            openTab(route)
+        } else {
+            push(if (focus == null) Href.Path(route) else Href.Named(route, mapOf("focus" to focus)))
+        }
 
     /** The tabs this build knows, in registry order. */
     fun tabs(routes: List<Destination> = DESTINATIONS): List<Destination> = tabDestinations(routes)

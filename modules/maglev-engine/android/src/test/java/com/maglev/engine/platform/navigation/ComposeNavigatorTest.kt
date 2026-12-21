@@ -118,11 +118,23 @@ class ComposeNavigatorTest {
     fun `back on another tab returns to the anchor`() {
         val nav = navigator()
         nav.openTab("/search")
+        assertTrue(nav.canHandleBack())
         assertTrue(nav.handleBack())
         assertEquals("transfers", nav.state.top.destination)
         assertEquals("transfers", nav.state.tab)
         // The anchor itself: the system finishes.
+        assertTrue(!nav.canHandleBack())
         assertTrue(!nav.handleBack())
+    }
+
+    @Test
+    fun `open selects a tab and pushes anything else with its focus`() {
+        val nav = navigator()
+        assertTrue(nav.open("/search"))
+        assertEquals(listOf("/search"), nav.state.stack.map { it.destination })
+        assertTrue(nav.open("/settings/tips", "topic"))
+        assertEquals("/settings/tips", nav.state.top.destination)
+        assertEquals(mapOf("focus" to "topic"), nav.state.top.params)
     }
 
     @Test

@@ -37,3 +37,12 @@ internal interface Router {
     fun canGoBack(): Boolean
     fun canDismiss(): Boolean
 }
+
+/**
+ * What a Compose screen may ask of the host: the Router, plus [open], the port's one-call way
+ * to follow a tip's action. A tab destination is selected (the tab bar stays); anything else
+ * opens on top, carrying [focus] so a settings screen can highlight the row it names.
+ */
+internal interface ComposeNavigation : Router {
+    fun open(route: String, focus: String? = null): Boolean
+}
