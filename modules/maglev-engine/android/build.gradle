@@ -2,6 +2,11 @@ buildscript {
     // The Compose compiler ships with Kotlin, and its version must match the compiler the root project uses.
     // expo-modules-core resolves it the same way (node_modules/expo-modules-core/android/build.gradle).
     def kotlinVersion = rootProject.ext.has("kotlinVersion") ? rootProject.ext.get("kotlinVersion") : "2.2.0"
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
     dependencies {
         classpath "org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:${kotlinVersion}"
     }
