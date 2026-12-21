@@ -61,13 +61,27 @@ function reactHarness() {
   };
   const jsxRuntime = {
     Fragment: Symbol('Fragment'),
-    jsx: (type, props) => ({ type, props }),
-    jsxs: (type, props) => ({ type, props }),
+    jsx: (type, props, key) => (key === undefined ? { type, props } : { type, props, key }),
+    jsxs: (type, props, key) => (key === undefined ? { type, props } : { type, props, key }),
   };
   const react = {
     effects,
     contexts,
     instance,
+    Activity: 'Activity',
+    Fragment: jsxRuntime.Fragment,
+    Children: {
+      forEach(children, fn) {
+        const visit = (node) => {
+          if (Array.isArray(node)) node.forEach(visit);
+          else if (node !== null && node !== undefined && node !== false) fn(node);
+        };
+        visit(children);
+      },
+    },
+    isValidElement(value) {
+      return Boolean(value) && typeof value === 'object' && 'type' in value && 'props' in value;
+    },
     createContext(defaultValue) {
       const context = { defaultValue, provided: undefined };
       contexts.push(context);
@@ -308,6 +322,140 @@ check('a child in a hidden retained screen is not focused', host.useIsFocused() 
 childProbe.begin();
 check('a child in a hidden retained screen reads its own params', host.useLocalSearchParams().id === 'a');
 screenSlotContext.provided = undefined;
+
+// ---- the Stack and Tabs layouts ---------------------------------------------
+// router.tsx needs JSX too. Its chains and the navigation hooks it imports are stubbed, so the
+// test sees the layout tree itself: which entries stay mounted, in what order, with which slot,
+// and whether a layout is focused. The pure state rules are tested for real above.
+const routerFile = path.join(root, 'modules/maglev-engine/src/platform/router.tsx');
+const FakeRoot = () => null;
+const FakeTabs = () => null;
+const FakeTransfers = () => null;
+const FakeSearch = () => null;
+const FakeDownload = () => null;
+const FakeTorrent = () => null;
+const FakeAbout = () => null;
+const FAKE_CHAINS = {
+  '/': [() => FakeRoot, () => FakeTabs, () => FakeTransfers],
+  '/search': [() => FakeRoot, () => FakeTabs, () => FakeSearch],
+  '/download/[id]': [() => FakeRoot, () => FakeDownload],
+  '/torrent/[id]': [() => FakeRoot, () => FakeTorrent],
+  '/settings/about': [() => FakeRoot, () => FakeAbout],
+};
+const routerNow = { state: nav.initNavigation(), pathname: '/' };
+const routerCalls = [];
+const routerStub = {
+  push: (href) => routerCalls.push(['push', href]),
+  replace: (href) => routerCalls.push(['replace', href]),
+  navigate: (href) => routerCalls.push(['navigate', href]),
+  back: () => routerCalls.push(['back']),
+  dismissTo: (href) => routerCalls.push(['dismissTo', href]),
+  dismissAll: () => routerCalls.push(['dismissAll']),
+  setParams: (params) => routerCalls.push(['setParams', params]),
+  canGoBack: () => routerNow.state.stack.length > 1,
+  canDismiss: () => routerNow.state.stack.length > 1,
+};
+const navigationStub = {
+  NavigationProvider: ({ children }) => children,
+  router: routerStub,
+  useFocusEffect: () => {},
+  useGlobalSearchParams: () => ({}),
+  useIsFocused: () => true,
+  useLocalSearchParams: () => ({}),
+  usePathname: () => routerNow.pathname,
+  useRouter: () => routerStub,
+  useSegments: () => [],
+  useNavigationState: () => routerNow.state,
+  ScreenSlotScope: ({ slot, children }) => ({ type: 'ScreenSlotScope', props: { slot, children } }),
+  LayoutFocusScope: ({ focused, children }) => ({ type: 'LayoutFocusScope', props: { focused, children } }),
+};
+const contextMark = react.contexts.length;
+const requireForRouter = (id) => {
+  if (id === 'react') return react;
+  if (id === 'react/jsx-runtime') return jsxRuntime;
+  if (id === 'react-native') return { Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: (styles) => styles } };
+  if (id === './routeChains.generated.ts') return { ROUTE_CHAINS: FAKE_CHAINS };
+  if (id === './navigation.tsx') return navigationStub;
+  if (id.startsWith('.')) return realRequire(path.resolve(path.dirname(routerFile), id));
+  return realRequire(id);
+};
+const routerSource = fs.readFileSync(routerFile, 'utf8');
+const routerJs = ts.transpileModule(routerSource, {
+  fileName: routerFile,
+  compilerOptions: {
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2020,
+    jsx: ts.JsxEmit.ReactJSX,
+    esModuleInterop: true,
+  },
+}).outputText;
+const routerLoaded = { exports: {} };
+new Function('require', 'module', 'exports', routerJs)(requireForRouter, routerLoaded, routerLoaded.exports);
+const layout = routerLoaded.exports;
+// router.tsx creates one context at load: the chain context a layout renders into.
+const chainContext = react.contexts[contextMark];
+const renderStack = (state, children = []) => {
+  routerNow.state = state;
+  routerNow.pathname = nav.pathname(state);
+  chainContext.provided = { chain: [], index: 0 };
+  return layout.Stack({ children });
+};
+const stackViews = (tree) => {
+  const children = tree.props.children;
+  return (Array.isArray(children) ? children : [children]).filter(Boolean);
+};
+const scopeOf = (view) => view.props.children.props.children;
+const stateOf = (...entries) => stateAt(entries);
+
+// Same route, two entries: two instances with their own slots, in stack order.
+let views = stackViews(renderStack(stateOf(['/download/[id]', { id: 'a' }], ['/download/[id]', { id: 'b' }])));
+check(
+  'two entries of one route are two retained screens',
+  views.length === 2 &&
+    views[0].props.children.props.mode === 'hidden' &&
+    views[1].props.children.props.mode === 'visible' &&
+    scopeOf(views[0]).props.slot.entry.params.id === 'a' &&
+    scopeOf(views[1]).props.slot.entry.params.id === 'b',
+  views.length,
+);
+const firstKey = views[0].key;
+const secondKey = views[1].key;
+check('a retained screen is keyed by its route entry, not its component', firstKey !== secondKey, `${firstKey} / ${secondKey}`);
+views = stackViews(renderStack(stateOf(['/download/[id]', { id: 'a' }])));
+check('back returns to the entry that was mounted', views.length === 1 && views[0].key === firstKey);
+views = stackViews(renderStack(stateOf(['/download/[id]', { id: 'a' }], ['/torrent/[id]', { id: 't' }])));
+check('replace drops the replaced entry and mounts the new one', views.length === 2 && views[1].key !== secondKey);
+
+// Stack order: a deeper screen keeps the tab shell below it, mounted from the first frame.
+views = stackViews(renderStack(stateOf(['/'], ['/download/[id]', { id: 'a' }])));
+check(
+  'a deep-linked screen keeps the tab shell under it',
+  views.length === 2 && scopeOf(views[0]).type === navigationStub.LayoutFocusScope && scopeOf(views[0]).props.focused === false && scopeOf(views[1]).props.slot.index === 1,
+  views.length,
+);
+// One tab shell for every tab entry, at the newest slot, focused while it is on top.
+views = stackViews(renderStack(stateOf(['/'], ['/search'])));
+check(
+  'every tab entry shares one tab shell, focused on top',
+  views.length === 1 && scopeOf(views[0]).type === navigationStub.LayoutFocusScope && scopeOf(views[0]).props.focused === true && scopeOf(views[0]).props.children.props.chain === FAKE_CHAINS['/search'],
+  views.length,
+);
+views = stackViews(renderStack(stateOf(['/'], ['/search'], ['/download/[id]', { id: 'a' }])));
+check(
+  'the tab shell blurs when a screen outside it is on top',
+  views.length === 2 && scopeOf(views[0]).props.focused === false && scopeOf(views[1]).props.slot.index === 2,
+);
+const tabRuns = layout.retainedScreens(
+  [{ destination: '/', params: {} }, { destination: '/download/[id]', params: { id: 'a' } }, { destination: '/search', params: {} }],
+  1,
+);
+check(
+  'a tab pushed over a screen is a second shell with its own key',
+  tabRuns.length === 3 && tabRuns[0].key !== tabRuns[2].key,
+  tabRuns.map((run) => run.key).join(', '),
+);
+const unknown = layout.retainedScreens([{ destination: '/no-such-route', params: {} }], 1);
+check('an unknown destination keeps the root fallback', unknown.length === 1 && unknown[0].layout === true);
 
 if (failed) {
   console.error(`\n${failed} router hook check(s) failed`);

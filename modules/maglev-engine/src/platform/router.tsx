@@ -17,14 +17,17 @@ import { Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp,
 import { ROUTE_CHAINS } from './routeChains.generated.ts';
 import { ROUTE_DESTINATIONS } from './routeRegistry.generated.ts';
 import { matchRoute, type Href } from './nav.ts';
-import { hrefsForScreen, tabDestinations } from './navigationState.ts';
+import { entryPathname, hrefsForScreen, tabDestinations, type NavEntry, type ScreenSlot } from './navigationState.ts';
 import {
+  LayoutFocusScope,
   NavigationProvider,
   router,
+  ScreenSlotScope,
   useFocusEffect,
   useGlobalSearchParams,
   useIsFocused,
   useLocalSearchParams,
+  useNavigationState,
   usePathname,
   useRouter,
   useSegments,
@@ -105,12 +108,48 @@ function declaredHrefs(children: ReactNode): string[] {
   return hrefs;
 }
 
-/** One mounted screen of a Stack, kept across renders. */
-interface KeptScreen {
-  key: number;
-  component: ComponentType;
+/** One element a Stack renders: a stack entry, the chain element it shows, and whether it is a layout. */
+interface RetainedScreen {
+  key: string;
+  slot: ScreenSlot;
   chain: Array<() => unknown>;
   index: number;
+  layout: boolean;
+}
+
+/**
+ * The screens a Stack renders for [stack], bottom to top. Every stack entry is its own screen,
+ * keyed by its slot and path, so /download/a then /download/b are two instances and going back
+ * returns to the first one. A layout (the tab shell) is the exception: consecutive entries that
+ * render the same layout share one instance, at the newest entry's slot, because the shell holds
+ * every tab. Deriving the list from the stack keeps it in stack order and drops what was popped
+ * or replaced, with no list to mutate while rendering.
+ */
+export function retainedScreens(stack: readonly NavEntry[], depth: number): RetainedScreen[] {
+  const out: RetainedScreen[] = [];
+  for (let i = 0; i < stack.length; i++) {
+    const entry = stack[i];
+    // An unknown destination keeps the old fallback: the root chain, so something shows.
+    const chain = ROUTE_CHAINS[entry.destination] ?? ROUTE_CHAINS['/'];
+    if (!chain || depth >= chain.length) continue;
+    const layout = depth < chain.length - 1;
+    const previous = out[out.length - 1];
+    if (layout && previous?.layout && previous.chain[depth]() === chain[depth]()) {
+      // The same layout is already mounted below: move it to the newest entry it holds.
+      out[out.length - 1] = { ...previous, slot: { index: i, destination: entry.destination, entry }, chain };
+      continue;
+    }
+    out.push({
+      // A layout's key follows the run of entries it holds, not the newest entry, so switching
+      // tabs keeps the shell mounted; two separate runs (a tab pushed over a screen) differ.
+      key: layout ? `layout:${depth}:${i}` : `screen:${i}:${entryPathname(entry)}`,
+      slot: { index: i, destination: entry.destination, entry },
+      chain,
+      index: depth,
+      layout,
+    });
+  }
+  return out;
 }
 
 /**
@@ -118,60 +157,42 @@ interface KeptScreen {
  * and the host already knows the screen. A path outside the open guard is sent to its first route.
  * `screenOptions` is accepted for compatibility; the host has no header to configure.
  *
- * The top screen is shown and the screens below it stay mounted, hidden, so going back returns
- * to the same state. Showing a screen that is already in the branch drops the screens above it
- * (they were popped), and the tab shell is the anchor: it resets the branch and stays under
- * every screen opened from it.
+ * The stack itself decides what is mounted: each of its entries is a screen, bottom to top.
+ * The top one is shown and the ones below stay mounted, hidden, so going back returns to the
+ * same state; a screen that was popped or replaced is gone. The tab shell is one layout entry
+ * however many tab entries are under it.
  */
 export function Stack({ children, screenOptions: _screenOptions }: { children?: ReactNode; screenOptions?: any }) {
-  const pathname = usePathname();
+  const state = useNavigationState();
   const current = useRouter();
   const context = useContext(ChainContext);
   const declared = useMemo(() => declaredHrefs(children), [children]);
-  const currentId = matchRoute(pathname)?.destination.id ?? '/';
+  const currentId = state.stack[state.stack.length - 1].destination;
   const allowed = declared.length === 0 || declared.includes(currentId);
   const first = declared[0];
   useEffect(() => {
     if (!allowed && first) current.dismissTo(first);
   }, [allowed, first, current]);
 
-  const kept = useRef<KeptScreen[]>([]);
-  const nextKey = useRef(1);
   const index = (context?.index ?? 0) + 1;
-  const chain = context?.chain ?? [];
-  const Child = chain[index] as ComponentType | undefined;
-  const isTab = TAB_IDS.has(currentId);
-
-  if (!allowed) {
-    // The guard sends this path elsewhere: nothing below it may keep running.
-    kept.current = [];
-    return null;
-  }
-  if (Child) {
-    const position = kept.current.findIndex((keptEntry) => keptEntry.component === Child);
-    if (position >= 0) {
-      const entry = kept.current[position];
-      entry.chain = chain;
-      entry.index = index;
-      // Everything above the screen just shown was popped or replaced.
-      kept.current = kept.current.slice(0, position + 1);
-    } else {
-      kept.current.push({ key: nextKey.current++, component: Child, chain, index });
-    }
-    // The tab shell is the root of the main branch: on it, nothing from another branch stays.
-    if (isTab) kept.current = kept.current.filter((keptEntry) => keptEntry.component === Child);
-  }
+  const screens = allowed ? retainedScreens(state.stack, index) : [];
+  const activeKey = screens[screens.length - 1]?.key;
 
   return (
     <>
-      {kept.current.map((entry) => {
-        const active = entry.component === Child;
+      {screens.map((screen) => {
+        const active = screen.key === activeKey;
+        const node = <ChainNode chain={screen.chain} index={screen.index} />;
         return (
           // The View is what hides on every renderer: Activity's own hiding is applied when its
           // children are placed, not on every update. Activity keeps the state and stops effects.
-          <View key={entry.key} style={active ? styles.fill : styles.hidden}>
+          <View key={screen.key} style={active ? styles.fill : styles.hidden}>
             <Activity mode={active ? 'visible' : 'hidden'}>
-              <ChainNode chain={entry.chain} index={entry.index} />
+              {screen.layout ? (
+                <LayoutFocusScope focused={active}>{node}</LayoutFocusScope>
+              ) : (
+                <ScreenSlotScope slot={screen.slot}>{node}</ScreenSlotScope>
+              )}
             </Activity>
           </View>
         );
