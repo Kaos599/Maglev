@@ -40,6 +40,35 @@ const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
 const MODULE_FUNCTIONS = ['clearBrowserData'];
 const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
 
+check('desktop request identity is ready before a UA-triggered restart', () => {
+  const helper = stripKotlinComments(read(BROWSER + '/BrowserDesktop.kt'));
+  assert(/setUserAgentMetadata\(settings, hints\)[\s\S]*settings.userAgentString = agent/.test(helper));
+  assert(/currentUserAgent = browserDesktop.agent\(desktopMode\)\s*browserDesktop.applyTo\(w, desktopMode, currentUserAgent\)/.test(view));
+  assert(helper.includes('if (desktop) desktopHints(original) else original'));
+});
+
+check('shared desktop preference reconciles current and stale documents without racing navigation', () => {
+  assert(read('app/browser.tsx').includes('desktopMode={desktop}'));
+  assert(read('components/browser/TabWebView.tsx').includes('desktopMode={desktopMode}'));
+  assert(view.includes('navigationPending = value != null'));
+  assert(view.includes('if (failed == navigationUrl) navigationPending = false'));
+  assert(view.includes('if (loading || navigationPending || webView.url != null) applyViewport(webView)'));
+  assert(view.includes('val idle = !loading && !navigationPending && webView.progress == 100'));
+  assert(/applyViewport\(webView\)\s*applyDesktopMode\(webView\)\s*if \(idle\) reloadMainFrame/.test(view));
+  assert(/stopLoading\(\)\s*applyViewport\(webView\)/.test(view));
+  assert(/fun injectScripts\(view: WebView\)\s*\{\s*applyViewport\(view\)/.test(view));
+  assert(view.includes('if (desktopMode) BrowserDesktop.VIEWPORT else BrowserDesktop.RESTORE'));
+});
+
+check('Back and Forward settle on matching history commits without a page finish', () => {
+  for (const method of ['goBack', 'goForward']) {
+    const body = view.split('fun ' + method + '() {')[1].split('\n    }')[0];
+    assert.match(body, /navigationUrl = backForward\.getItemAtIndex.*\?\.url\s+.*webView\.go/);
+  }
+  const history = view.split('override fun doUpdateVisitedHistory')[1].split('if (loading)')[0];
+  assert.match(history, /if \(url != null && !isReload && url == navigationUrl\) navigationPending = false/);
+});
+
 check('view is registered in MaglevEngineModule', () => {
   assert(/View\(MaglevBrowserView::class\)\s*\{/.test(mod), 'View(MaglevBrowserView::class) missing');
   assert(/class MaglevBrowserView\([^)]*\)\s*:\s*ExpoView\(/.test(view), 'MaglevBrowserView must extend ExpoView');
