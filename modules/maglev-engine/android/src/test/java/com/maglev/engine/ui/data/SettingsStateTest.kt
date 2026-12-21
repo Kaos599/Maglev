@@ -1,5 +1,6 @@
 package com.maglev.engine.ui.data
 
+import android.content.res.Configuration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,14 +17,41 @@ class SettingsStateTest {
         assertEquals("oled", a.mode)
         assertEquals("lime", a.accent)
         assertEquals("clean", a.fontStyle)
-        assertFalse(a.pureBlack)
+        assertTrue(a.vibration)
+        assertEquals("oled", a.savedMode)
     }
 
     @Test
     fun `system follows the phone`() {
         val settings = mapOf("appearance" to mapOf("mode" to "system"))
-        assertEquals("light", appearanceOf(settings, systemLight = true).mode)
+        val light = appearanceOf(settings, systemLight = true)
+        assertEquals("light", light.mode)
+        assertEquals("system", light.savedMode)
         assertEquals("oled", appearanceOf(settings, systemLight = false).mode)
+    }
+
+    @Test
+    fun `the store re-resolves system when the phone theme changes`() {
+        var light = false
+        val kv = MemoryKv("""{"version":5,"settings":{"appearance":{"mode":"system"}}}""")
+        val store = SettingsStore(kv, systemLight = { light })
+        store.reload()
+        assertEquals("oled", store.appearance.value.mode)
+        light = true
+        store.onSystemThemeChanged()
+        assertEquals("light", store.appearance.value.mode)
+        assertEquals("system", store.appearance.value.savedMode)
+        light = false
+        store.reload()
+        assertEquals("oled", store.appearance.value.mode)
+    }
+
+    @Test
+    fun `the configuration night bit decides light`() {
+        assertTrue(isSystemLightUiMode(Configuration.UI_MODE_NIGHT_NO))
+        assertFalse(isSystemLightUiMode(Configuration.UI_MODE_NIGHT_YES))
+        assertFalse(isSystemLightUiMode(Configuration.UI_MODE_NIGHT_UNDEFINED))
+        assertTrue(isSystemLightUiMode(Configuration.UI_MODE_NIGHT_NO or Configuration.UI_MODE_TYPE_NORMAL))
     }
 
     @Test
@@ -31,6 +59,7 @@ class SettingsStateTest {
         assertEquals("dim", appearanceOf(mapOf("appearance" to mapOf("mode" to "dim"))).mode)
         assertEquals("light", appearanceOf(mapOf("appearance" to mapOf("mode" to "light"))).mode)
         assertEquals("oled", appearanceOf(mapOf("appearance" to mapOf("mode" to "neon"))).mode)
+        assertEquals("oled", appearanceOf(mapOf("appearance" to mapOf("mode" to "neon"))).savedMode)
     }
 
     @Test
@@ -43,11 +72,20 @@ class SettingsStateTest {
     }
 
     @Test
-    fun `pure black is only the legacy pair`() {
-        assertTrue(appearanceOf(mapOf("appearance" to mapOf("theme" to "PURE_OLED"))).pureBlack)
-        // A saved mode wins: the legacy theme is no longer read.
-        assertFalse(appearanceOf(mapOf("appearance" to mapOf("theme" to "PURE_OLED", "mode" to "oled"))).pureBlack)
-        assertFalse(appearanceOf(mapOf("appearance" to mapOf("theme" to "TACTICAL_DARK"))).pureBlack)
+    fun `vibration is on unless saved off`() {
+        assertTrue(appearanceOf(emptyMap()).vibration)
+        assertTrue(appearanceOf(mapOf("appearance" to mapOf("vibration" to true))).vibration)
+        assertFalse(appearanceOf(mapOf("appearance" to mapOf("vibration" to false))).vibration)
+        // migrateSettings only lets a real false turn it off.
+        assertTrue(appearanceOf(mapOf("appearance" to mapOf("vibration" to "off"))).vibration)
+    }
+
+    @Test
+    fun `the legacy pure black rule is not read`() {
+        // migrateSettings fills a missing mode before ThemeContext, so its legacy branch is dead.
+        val a = appearanceOf(mapOf("appearance" to mapOf("theme" to "PURE_OLED")))
+        assertEquals("oled", a.mode)
+        assertEquals("oled", a.savedMode)
     }
 
     @Test
@@ -61,23 +99,71 @@ class SettingsStateTest {
     @Test
     fun `a write keeps every other field and the version`() {
         val saved = """{"version":3,"settings":{"onboarded":true,"appearance":{"mode":"oled","accent":"lime","fontStyle":"clean"},"network":{"listeningPort":6881}}}"""
-        val next = appearanceOf(settingsBody(settingsJson(saved, UiAppearance(mode = "light", accent = "cyan", fontStyle = "mono"))))
-        assertEquals(UiAppearance("light", "cyan", "mono", false), next)
-        val written = settingsJson(saved, UiAppearance(mode = "light", accent = "cyan", fontStyle = "mono"))
+        val next = appearanceOf(settingsBody(settingsJson(saved, UiAppearance(mode = "light", accent = "cyan", fontStyle = "mono", savedMode = "light"))))
+        assertEquals(UiAppearance("light", "cyan", "mono", true, "light"), next)
+        val written = settingsJson(saved, UiAppearance(mode = "light", accent = "cyan", fontStyle = "mono", savedMode = "light"))
         assertTrue(written.contains("\"version\":3"))
         assertTrue(written.contains("\"onboarded\":true"))
         assertTrue(written.contains("\"listeningPort\":6881"))
     }
 
     @Test
-    fun `a legacy payload keeps its shape and its legacy theme until replaced`() {
-        val legacy = """{"appearance":{"theme":"PURE_OLED"}}"""
-        val written = settingsJson(legacy, UiAppearance(pureBlack = true))
+    fun `a write overlays only the fields that changed`() {
+        // Neither mode, fontStyle nor vibration is on disk: the read fills the defaults, but a
+        // write of another field must not start saving them.
+        val saved = """{"version":5,"settings":{"appearance":{"accent":"lime"}}}"""
+        val current = appearanceOf(settingsBody(saved))
+        val next = current.copy(accent = "cyan")
+        val appearance = settingsBody(settingsJson(saved, next, current))["appearance"] as Map<*, *>
+        assertEquals("cyan", appearance["accent"])
+        assertFalse(appearance.containsKey("mode"))
+        assertFalse(appearance.containsKey("fontStyle"))
+        assertFalse(appearance.containsKey("vibration"))
+        // A field that did change is written.
+        val off = settingsBody(settingsJson(saved, current.copy(vibration = false), current))["appearance"] as Map<*, *>
+        assertEquals(false, off["vibration"])
+    }
+
+    @Test
+    fun `a system choice round-trips as system, never as the resolved mode`() {
+        val kv = MemoryKv("""{"version":5,"settings":{"appearance":{"mode":"system","accent":"lime"}}}""")
+        var light = true
+        val store = SettingsStore(kv, systemLight = { light })
+        store.reload()
+        assertEquals("light", store.appearance.value.mode)
+        store.updateAppearance { it.copy(accent = "pink") }
+        assertTrue(kv.value!!.contains("\"mode\":\"system\""))
+        assertFalse(kv.value!!.contains("\"mode\":\"light\""))
+        light = false
+        store.reload()
+        assertEquals("oled", store.appearance.value.mode)
+        // Picking a palette writes the palette.
+        store.updateAppearance { it.withMode("dim", light) }
+        assertTrue(kv.value!!.contains("\"mode\":\"dim\""))
+    }
+
+    @Test
+    fun `a write keeps a change another store made since the last reload`() {
+        val kv = MemoryKv("""{"version":5,"settings":{"appearance":{"mode":"dim","accent":"lime"}}}""")
+        val store = SettingsStore(kv)
+        store.reload()
+        assertEquals("dim", store.appearance.value.mode)
+        // The React Native store writes meanwhile (the cached copy in the holder is now stale).
+        kv.value = """{"version":5,"settings":{"appearance":{"mode":"light","accent":"mint"}}}"""
+        store.updateAppearance { it.copy(accent = "pink") }
+        val written = appearanceOf(settingsBody(kv.value))
+        assertEquals("light", written.mode)
+        assertEquals("pink", written.accent)
+    }
+
+    @Test
+    fun `a legacy payload keeps its shape`() {
+        val legacy = """{"appearance":{"theme":"PURE_OLED","accent":"lime"}}"""
+        val written = settingsJson(legacy, UiAppearance(accent = "cyan"))
         assertFalse(written.contains("\"settings\""))
+        // The legacy theme is left as saved; migrateSettings ignores it once mode exists.
         assertTrue(written.contains("PURE_OLED"))
-        // Turning pure black off puts the legacy field back to the schema default.
-        val off = settingsJson(legacy, UiAppearance(pureBlack = false))
-        assertTrue(off.contains("TACTICAL_DARK"))
+        assertTrue(written.contains("\"accent\":\"cyan\""))
     }
 
     @Test
@@ -100,13 +186,39 @@ class SettingsStateTest {
         assertEquals(1, kv.writes)
     }
 
+    @Test
+    fun `an unreadable kv keeps the last value and a failed write keeps the session's`() {
+        val kv = MemoryKv("""{"version":5,"settings":{"appearance":{"mode":"dim"}}}""")
+        val store = SettingsStore(kv)
+        store.reload()
+        store.updateAppearance { it.copy(accent = "cyan") }
+        assertEquals("cyan", appearanceOf(settingsBody(kv.value)).accent)
+        kv.failRead = true
+        store.reload()
+        assertEquals("dim", store.appearance.value.mode)
+        store.updateAppearance { it.copy(accent = "violet") }
+        assertEquals("violet", store.appearance.value.accent)
+        kv.failRead = false
+        kv.failWrite = true
+        store.updateAppearance { it.copy(accent = "pink") }
+        assertEquals("pink", store.appearance.value.accent)
+        // Nothing was written: the payload still says cyan.
+        assertEquals("cyan", appearanceOf(settingsBody(kv.value)).accent)
+    }
+
     private class MemoryKv(var value: String?) : SettingsKv {
         var writes = 0
             private set
+        var failRead = false
+        var failWrite = false
 
-        override fun read(): String? = value
+        override fun read(): String? {
+            if (failRead) throw IllegalStateException("kv unavailable")
+            return value
+        }
 
         override fun write(value: String) {
+            if (failWrite) throw IllegalStateException("disk full")
             this.value = value
             writes++
         }

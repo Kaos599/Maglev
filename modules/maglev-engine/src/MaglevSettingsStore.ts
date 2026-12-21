@@ -242,9 +242,15 @@ export class MaglevSettingsStore {
 
   /**
    * Partial or full settings update with reactive broadcast and persistence (< 10ms).
+   *
+   * The merge happens on the payload currently on disk, not on the cached copy: the Kotlin host
+   * writes the same kv key while the React Native screens still run, and merging onto a stale
+   * payload would write its old fields back over that change (SettingsStore.kt re-reads the same
+   * way before it writes).
    */
   public updateSettings(updater: Partial<MaglevSettings> | ((prev: MaglevSettings) => Partial<MaglevSettings>)): MaglevSettings {
     const startTime = performance.now();
+    this.refreshFromDisk();
     const patch = typeof updater === 'function' ? updater(this.settings) : updater;
 
     this.settings = {
@@ -314,6 +320,21 @@ export class MaglevSettingsStore {
         // Suppress listener uncaught exception
       }
     });
+  }
+
+  /**
+   * Re-reads the payload another writer may have saved since this cache was filled. Storage that
+   * cannot be read keeps this session's copy, the same fallback load() takes.
+   */
+  private refreshFromDisk(): void {
+    try {
+      const raw = this.kv.getItemSync(this.storageKey);
+      if (!raw || raw === this.lastPersisted) return;
+      this.settings = migrateSettings(JSON.parse(raw), this.listenPort);
+      this.lastPersisted = raw;
+    } catch {
+      // unreadable payload: keep what this session has
+    }
   }
 
   private load(): MaglevSettings {

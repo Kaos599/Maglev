@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
@@ -21,6 +22,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.theme.MaglevRadius
 import kotlin.math.roundToInt
+
+/**
+ * Whether Maglev haptics buzz. The host provides it from Settings › Appearance › Vibration
+ * (ComposeThemeOptions.haptics); off means no control performs a haptic, the finish tick
+ * included, exactly like constants/haptics.ts on the React Native side.
+ */
+internal val LocalMaglevHapticsEnabled = staticCompositionLocalOf { true }
 
 /**
  * The shared pressable: a short press response (scale or sink), no ripple, an optional haptic
@@ -48,10 +56,11 @@ internal fun PressableScale(
     val pressed by interaction.collectIsPressedAsState()
     val amount = pressAmount(pressed, enabled)
     val haptics = LocalHapticFeedback.current
+    val hapticsOn = LocalMaglevHapticsEnabled.current
     val chosen = selected
     val press: () -> Unit = {
         onPress()
-        if (haptic != null) haptics.performHapticFeedback(haptic.type())
+        if (haptic != null && hapticsOn) haptics.performHapticFeedback(haptic.type())
     }
     Box(
         modifier =

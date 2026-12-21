@@ -89,6 +89,36 @@ internal data class StatsTag(
 /** A saved stream's progress, the parts of `DownloadStream` a list row shows. */
 internal data class DownloadStream(val kind: String, val segmentsDone: Int, val segmentsTotal: Int)
 
+/** One track of a part file already in the folder: `role` is main, video or audio. */
+internal data class ExistingTrack(val role: String, val done: Long, val total: Long, val unit: String?)
+
+/**
+ * `ExistingFile`: a file already in the folder when a link or video was added, and the answer
+ * the row waits for. [tracks] is empty for a finished file.
+ */
+internal data class ExistingFile(
+    val kind: String,
+    val own: Boolean,
+    val checked: Boolean,
+    val size: Long?,
+    val height: Int?,
+    val durationSecs: Long?,
+    val tracks: List<ExistingTrack>,
+)
+
+/** `audioConvert`: the sound conversion after a download; the row reads the format and progress. */
+internal data class AudioConvert(
+    val format: String,
+    val kbps: Int,
+    val title: String,
+    val artist: String,
+    val coverPath: String,
+    val album: String?,
+    val track: Int?,
+    val trackTotal: Int?,
+    val asIs: Boolean,
+)
+
 /** One link download's list row, the fields of `DownloadSnapshot` the transfers list reads. */
 internal data class DownloadRow(
     val id: String,
@@ -96,6 +126,8 @@ internal data class DownloadRow(
     val state: String,
     val pausedBy: String?,
     val urlDisplay: String,
+    /** Private to a debrid account: never copy, show or save it. */
+    val secretLink: Boolean,
     val size: Long?,
     val downloaded: Long,
     val downBps: Long,
@@ -105,6 +137,7 @@ internal data class DownloadRow(
     val addedAt: Long,
     val errorCode: String?,
     val errorMessage: String?,
+    val errorHttpStatus: Int?,
     val copyPending: Boolean,
     val copyFailed: Boolean,
     val fileMissing: Boolean,
@@ -119,6 +152,23 @@ internal data class DownloadRow(
     val segmentsMobile: Int,
     val stream: DownloadStream?,
     val finishedAt: Long,
+    val activeSecs: Long,
+    /** A file already in the folder waits for an answer. */
+    val existing: ExistingFile?,
+    /** The page a browser download was found on. */
+    val pageUrl: String?,
+    /** Started from a video-site read. */
+    val fromRead: Boolean,
+    /** A `needs_link` wait with a pause kept for it: the row says Paused and Resume takes it back. */
+    val keepsPause: Boolean,
+    /** A `needs_link` wait whose whole-file link has nothing to prove the bytes: Start over drops them. */
+    val unprovenWhole: Boolean,
+    /** A `needs_link` wait whose secret link came back from a restart without it: paste it again. */
+    val linkNotKept: Boolean,
+    /** The sound conversion after the download, while it runs. */
+    val audioConvert: AudioConvert?,
+    /** Maglev fell back to the root folder because the type folder wasn't writable. */
+    val sortFallback: Boolean,
 )
 
 /** One debrid job's list row, the scalar fields of `DebridJob`. Its files belong to the detail screen. */
@@ -234,6 +284,7 @@ internal fun downloadRow(raw: Map<String, Any?>): DownloadRow = DownloadRow(
     state = raw.text("state"),
     pausedBy = raw.textOrNull("pausedBy"),
     urlDisplay = raw.text("urlDisplay"),
+    secretLink = raw.flag("secretLink"),
     size = raw.longOrNull("size"),
     downloaded = raw.long("downloaded"),
     downBps = raw.long("downBps"),
@@ -243,6 +294,7 @@ internal fun downloadRow(raw: Map<String, Any?>): DownloadRow = DownloadRow(
     addedAt = raw.long("addedAt"),
     errorCode = (raw["error"] as? Map<*, *>)?.get("code") as? String,
     errorMessage = (raw["error"] as? Map<*, *>)?.get("message") as? String,
+    errorHttpStatus = (raw["error"] as? Map<*, *>)?.get("httpStatus")?.let { (it as? Number)?.toInt() },
     copyPending = raw.flag("copyPending"),
     copyFailed = raw.flag("copyFailed"),
     fileMissing = raw.flag("fileMissing"),
@@ -257,6 +309,15 @@ internal fun downloadRow(raw: Map<String, Any?>): DownloadRow = DownloadRow(
     segmentsMobile = raw.int("segmentsMobile"),
     stream = streamOf(raw["stream"]),
     finishedAt = raw.long("finishedAt"),
+    activeSecs = raw.long("activeSecs"),
+    existing = existingFileOf(raw["existing"]),
+    pageUrl = raw.textOrNull("pageUrl"),
+    fromRead = raw.flag("fromRead"),
+    keepsPause = raw.flag("keepsPause"),
+    unprovenWhole = raw.flag("unprovenWhole"),
+    linkNotKept = raw.flag("linkNotKept"),
+    audioConvert = audioConvertOf(raw["audioConvert"]),
+    sortFallback = raw.flag("sortFallback"),
 )
 
 /** A `DebridJob` as a row. `addedByMaglev` stays null for an older engine that did not say. */
@@ -335,6 +396,43 @@ private fun statsOf(raw: Any?): StatsTag? {
         batch = map["batch"] as? String,
         site = map["site"] as? String,
         noSite = map["noSite"] == true,
+    )
+}
+
+private fun existingFileOf(raw: Any?): ExistingFile? {
+    val map = raw as? Map<*, *> ?: return null
+    val tracks = (map["tracks"] as? List<*>)?.mapNotNull { each ->
+        val t = each as? Map<*, *> ?: return@mapNotNull null
+        ExistingTrack(
+            role = t["role"] as? String ?: "",
+            done = (t["done"] as? Number)?.toLong() ?: 0L,
+            total = (t["total"] as? Number)?.toLong() ?: 0L,
+            unit = t["unit"] as? String,
+        )
+    } ?: emptyList()
+    return ExistingFile(
+        kind = map["kind"] as? String ?: "",
+        own = map["own"] == true,
+        checked = map["checked"] == true,
+        size = (map["size"] as? Number)?.toLong(),
+        height = (map["height"] as? Number)?.toInt(),
+        durationSecs = (map["durationSecs"] as? Number)?.toLong(),
+        tracks = tracks,
+    )
+}
+
+private fun audioConvertOf(raw: Any?): AudioConvert? {
+    val map = raw as? Map<*, *> ?: return null
+    return AudioConvert(
+        format = map["format"] as? String ?: "",
+        kbps = (map["kbps"] as? Number)?.toInt() ?: 0,
+        title = map["title"] as? String ?: "",
+        artist = map["artist"] as? String ?: "",
+        coverPath = map["coverPath"] as? String ?: "",
+        album = map["album"] as? String,
+        track = (map["track"] as? Number)?.toInt(),
+        trackTotal = (map["trackTotal"] as? Number)?.toInt(),
+        asIs = map["asIs"] == true,
     )
 }
 

@@ -169,10 +169,14 @@ function balanced(src) {
     kotlinConst(appearance, 'DEFAULT_ACCENT') === theme.DEFAULT_ACCENT && saved.accent === theme.DEFAULT_ACCENT);
   check(`DEFAULT_FONT_STYLE = ${fonts.DEFAULT_FONT_STYLE} (the saved default is ${saved.fontStyle})`,
     kotlinConst(appearance, 'DEFAULT_FONT_STYLE') === fonts.DEFAULT_FONT_STYLE && saved.fontStyle === fonts.DEFAULT_FONT_STYLE);
-  check(`DEFAULT_LEGACY_THEME = ${saved.theme}`, kotlinConst(appearance, 'DEFAULT_LEGACY_THEME') === saved.theme);
   const modes = kotlinConst(appearance, 'APPEARANCE_MODES');
   check(`APPEARANCE_MODES has the ${Object.keys(theme.palettes).length} palettes`,
     modes.length === Object.keys(theme.palettes).length && Object.keys(theme.palettes).every((m) => modes.includes(m)));
+  const modeType = /export type AppearanceMode = ([^;]+);/.exec(read('modules/maglev-engine/src/MaglevSettings.types.ts'))[1];
+  const modeChoices = [...modeType.matchAll(/'(\w+)'/g)].map((m) => m[1]);
+  const choices = kotlinConst(appearance, 'APPEARANCE_MODE_CHOICES');
+  check(`APPEARANCE_MODE_CHOICES is the ${modeChoices.length} AppearanceMode values, in order`,
+    choices.length === modeChoices.length && choices.every((m, i) => m === modeChoices[i]));
   const accents = kotlinConst(appearance, 'ACCENT_NAMES');
   check(`ACCENT_NAMES has the ${Object.keys(theme.accents).length} accents, in order`,
     accents.length === Object.keys(theme.accents).length && accents.every((a, i) => a === Object.keys(theme.accents)[i]));
@@ -182,14 +186,40 @@ function balanced(src) {
 
   const themeContext = source('context/ThemeContext.tsx');
   const rules = [
-    ['a saved system mode follows the phone', /rawMode === 'system'/, /rawMode == "system" -> if \(systemLight\) "light" else DEFAULT_MODE/],
-    ['light only when the phone is light', /system === 'light'/, /systemLight\) "light"/],
-    ['an unknown mode is the default', /rawMode in \{ oled: 1, dim: 1, light: 1 \}/, /rawMode != null && rawMode in APPEARANCE_MODES -> rawMode/],
-    ['an unknown accent is the default', /hasOwnProperty\.call\(accents, rawAccent\)/, /rawAccent\?\.takeIf \{ it in ACCENT_NAMES \} \?: DEFAULT_ACCENT/],
+    ['a saved system mode follows the phone', /rawMode === 'system'/, /savedMode == "system" -> if \(systemLight\) "light" else DEFAULT_MODE/],
+    ['light only when the phone is light', /system === 'light'/, /if \(systemLight\) "light"/],
+    ['an unknown mode is the default', /rawMode in \{ oled: 1, dim: 1, light: 1 \}/, /savedMode in APPEARANCE_MODES -> savedMode/],
+    ['an unknown accent is the default', /hasOwnProperty\.call\(accents, rawAccent\)/, /takeIf \{ it in ACCENT_NAMES \} \?: DEFAULT_ACCENT/],
     ['an unknown font style is resolved', /resolveFontStyle\(appearance\.fontStyle\)/, /takeIf \{ it in FONT_STYLES \} \?: DEFAULT_FONT_STYLE/],
-    ['pure black is the legacy pair only', /!rawMode && legacyTheme === 'PURE_OLED'/, /rawMode\.isNullOrEmpty\(\) && legacyTheme == "PURE_OLED"/],
   ];
   for (const [name, ts, kt] of rules) check(`appearance: ${name}`, ts.test(themeContext) && kt.test(appearance));
+  check('appearance: vibration is off only when saved false',
+    /merged\.appearance\.vibration !== false/.test(source('modules/maglev-engine/src/MaglevSettingsStore.ts')) && /appearance\["vibration"\] != false/.test(appearance));
+  const pressable = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/Pressable.kt');
+  const toggle = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/kit/Toggle.kt');
+  const composeHost = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeHost.kt');
+  check('the Compose kit gates haptics on the Vibration setting',
+    /LocalMaglevHapticsEnabled = staticCompositionLocalOf \{ true \}/.test(pressable) &&
+    /if \(haptic != null && hapticsOn\)/.test(pressable) &&
+    /if \(!silent && hapticsOn\)/.test(toggle));
+  check('the Compose host provides the gate from the saved setting',
+    /LocalMaglevHapticsEnabled provides theme\.haptics/.test(composeHost) && /haptics = ComposeData\.hapticsEnabled/.test(composeHost) &&
+    /val hapticsEnabled: Boolean\s+get\(\) = settingsHolder\?\.appearance\?\.value\?\.vibration \?: true/.test(composeData));
+
+  // The legacy pure-black branch of ThemeContext is dead: the store migrates first, and
+  // mergeWithDefaults fills `mode`, so `!rawMode` is never true. Prove it by running
+  // migrateSettings, and check the Kotlin side does not read the raw legacy field at all.
+  const settingsModule = await import(pathToFileURL(path.join(ROOT, 'modules/maglev-engine/src/MaglevSettingsStore.ts')).href);
+  const migratedLegacy = settingsModule.migrateSettings({ appearance: { theme: 'PURE_OLED' } });
+  check('migrateSettings fills mode, so the legacy pure-black branch is dead',
+    migratedLegacy.appearance.mode === settingsTypes.DEFAULT_SETTINGS.appearance.mode && /!rawMode && legacyTheme === 'PURE_OLED'/.test(themeContext));
+  check('appearance reads no legacy theme', !/legacyTheme|PURE_OLED/.test(strip(appearance)));
+  check('a write saves the mode choice, never the resolved mode',
+    /appearanceMap\["mode"\] = appearance\.savedMode/.test(appearance) && !/appearanceMap\["mode"\] = appearance\.mode/.test(appearance));
+  check('migrateSettings keeps a saved vibration off and turns a missing one on',
+    settingsModule.migrateSettings({ appearance: { vibration: false } }).appearance.vibration === false &&
+    settingsModule.migrateSettings({ appearance: {} }).appearance.vibration === true);
+
 
   // --- transfers ------------------------------------------------------------------------------
   console.log('Transfers: every engine field is mapped or documented');
@@ -209,21 +239,62 @@ function balanced(src) {
 
   const downloadTs = tsProps(tsInterface(engineTypes, 'DownloadSnapshot'));
   const downloadKt = kotlinParams(transfers, 'DownloadRow') || [];
+  // A Kotlin field named after a TS field it reads through a nested object, and the TS field
+  // each of those comes from.
   const DOWNLOAD_RENAMES = {
     etaSeconds: 'eta',
     errorCode: 'error',
     errorMessage: 'error',
+    errorHttpStatus: 'error',
   };
-  const downloadMissing = downloadKt.filter((f) => !downloadTs.includes(f) && !DOWNLOAD_RENAMES[f]);
-  check(`DownloadRow: every Kotlin field is a DownloadSnapshot field or a documented read${downloadMissing.length ? ' (' + downloadMissing.join(', ') + ')' : ''}`, downloadMissing.length === 0);
+  const DOWNLOAD_TS_ALIASES = {
+    eta: ['etaSeconds'],
+    error: ['errorCode', 'errorMessage', 'errorHttpStatus'],
+  };
+  // What the transfers list does not read; another screen or layer owns it. A row only grows
+  // when a ported screen needs the field.
+  const DOWNLOAD_UNMAPPED = {
+    origin: 'the batch queue owns it',
+    sound: 'the add screens own it',
+    boostOff: 'the list does not show it',
+    downLimitBps: 'the download sheet owns it',
+    extractAudio: 'the download sheet owns it',
+    remuxToMp4: 'the download sheet owns it',
+    sessionBytes: 'Stats owns it',
+    bytesWifi: 'Stats owns it',
+    bytesMobile: 'Stats owns it',
+    boostMobileBytes: 'Stats owns it',
+    sortedInto: 'the download sheet owns it',
+    stats: 'Stats owns it',
+    fileKey: 'the download sheet owns it',
+  };
+  const mappedFromTs = (f) => downloadKt.includes(f) || (DOWNLOAD_TS_ALIASES[f] || []).every((k) => downloadKt.includes(k));
+  const downloadMissing = downloadTs.filter((f) => !mappedFromTs(f) && !DOWNLOAD_UNMAPPED[f]);
+  check(`DownloadRow: ${downloadTs.length} DownloadSnapshot fields, all mapped or documented${downloadMissing.length ? ' (missing: ' + downloadMissing.join(', ') + ')' : ''}`, downloadMissing.length === 0);
+  check('DownloadRow: a documented miss is still real', Object.keys(DOWNLOAD_UNMAPPED).every((f) => downloadTs.includes(f) && !downloadKt.includes(f)));
+  const downloadExtra = downloadKt.filter((f) => !downloadTs.includes(f) && !DOWNLOAD_RENAMES[f]);
+  check(`DownloadRow: no field TS does not have${downloadExtra.length ? ' (' + downloadExtra.join(', ') + ')' : ''}`, downloadExtra.length === 0);
   check('DownloadRow maps eta to etaSeconds and keeps -1', /etaSeconds = raw\.long\("eta"\)/.test(transfers));
   check('DownloadStream is kind/segmentsDone/segmentsTotal',
     (kotlinParams(transfers, 'DownloadStream') || []).join() === tsProps(tsInterface(engineTypes, 'DownloadStream')).join());
-  check('a download row keeps its segments and stream', /segmentsMobile = raw\.int\("segmentsMobile"\)/.test(transfers) && /stream = streamOf\(raw\["stream"\]\)/.test(transfers));
+  // Both directions of the read: every row field comes from the payload key it names (or from
+  // the TS field it renames), so a declared field cannot be a constant.
+  const readKeys = new Set();
+  for (const m of transfers.matchAll(/raw\.\w+\("([^"]+)"\)|raw\["([^"]+)"\]/g)) readKeys.add(m[1] || m[2]);
+  const downloadUnread = downloadKt.filter((f) => !readKeys.has(DOWNLOAD_RENAMES[f] || f));
+  check(`DownloadRow: every field is fed from the payload${downloadUnread.length ? ' (' + downloadUnread.join(', ') + ')' : ''}`, downloadUnread.length === 0);
   const debridTs = tsProps(tsInterface(engineTypes, 'DebridJob'));
   const debridKt = kotlinParams(transfers, 'DebridRow') || [];
-  const debridMissing = debridKt.filter((f) => !debridTs.includes(f) && !DOWNLOAD_RENAMES[f]);
-  check(`DebridRow: every Kotlin field is a DebridJob field or a documented read${debridMissing.length ? ' (' + debridMissing.join(', ') + ')' : ''}`, debridMissing.length === 0);
+  const DEBRID_RENAMES = { errorCode: 'error', errorMessage: 'error' };
+  const DEBRID_TS_ALIASES = { error: ['errorCode', 'errorMessage'] };
+  const DEBRID_UNMAPPED = { files: 'the detail screen owns them' };
+  const debridMissing = debridTs.filter((f) => !(debridKt.includes(f) || (DEBRID_TS_ALIASES[f] || []).every((k) => debridKt.includes(k))) && !DEBRID_UNMAPPED[f]);
+  check(`DebridRow: ${debridTs.length} DebridJob fields, all mapped or documented${debridMissing.length ? ' (missing: ' + debridMissing.join(', ') + ')' : ''}`, debridMissing.length === 0);
+  check('DebridRow: a documented miss is still real', Object.keys(DEBRID_UNMAPPED).every((f) => debridTs.includes(f) && !debridKt.includes(f)));
+  const debridExtra = debridKt.filter((f) => !debridTs.includes(f) && !DEBRID_RENAMES[f]);
+  check(`DebridRow: no field TS does not have${debridExtra.length ? ' (' + debridExtra.join(', ') + ')' : ''}`, debridExtra.length === 0);
+  const debridUnread = debridKt.filter((f) => !readKeys.has(DEBRID_RENAMES[f] || f));
+  check(`DebridRow: every field is fed from the payload${debridUnread.length ? ' (' + debridUnread.join(', ') + ')' : ''}`, debridUnread.length === 0);
   check('DebridRow keeps addedByMaglev unknown when the engine is older', /val addedByMaglev: Boolean\?/.test(transfers) && /booleanOrNull\("addedByMaglev"\)/.test(transfers));
 
   console.log('Transfers: the same defaults, the same totals');
@@ -283,11 +354,11 @@ function balanced(src) {
     check(`${file} exists`, fs.existsSync(path.join(ROOT, DATA_TEST, file)));
   }
   const transferTest = read(`${DATA_TEST}/TransfersStateTest.kt`);
-  for (const name of ['totals count torrents like aggregateSnapshots', 'progress is a percentage', 'an unknown time left is 0', 'peers seen stays null', 'flags are true only when true', 'move progress exists only while moving', 'held bytes fall back', 'the store publishes']) {
+  for (const name of ['totals count torrents like aggregateSnapshots', 'progress is a percentage', 'an unknown time left is 0', 'peers seen stays null', 'flags are true only when true', 'move progress exists only while moving', 'held bytes fall back', 'a waiting download keeps the fields', 'a file already in the folder', 'an audio conversion', 'the store publishes']) {
     check(`the transfers test covers ${name}`, transferTest.includes(name));
   }
   const settingsTest = read(`${DATA_TEST}/SettingsStateTest.kt`);
-  for (const name of ['an empty body reads every default', 'system follows the phone', 'an unknown accent or font falls back', 'pure black is only the legacy pair', 'a write keeps every other field', 'the store reloads and writes']) {
+  for (const name of ['an empty body reads every default', 'system follows the phone', 'the store re-resolves system', 'the configuration night bit', 'an unknown accent or font falls back', 'vibration is on unless saved off', 'the legacy pure black rule is not read', 'a write keeps every other field', 'a write overlays only the fields that changed', 'a system choice round-trips', 'a write keeps a change another store made', 'the store reloads and writes', 'an unreadable kv']) {
     check(`the settings test covers ${name}`, settingsTest.includes(name));
   }
   check('the data check runs in npm test', /node scripts\/test-compose-data\.js/.test(read('package.json')));

@@ -1,6 +1,8 @@
 package com.maglev.engine.ui.data
 
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
 
 /**
  * The host-owned data a Compose screen collects: the transfers list, the engine status and the
@@ -21,11 +23,32 @@ internal object ComposeData {
     val settings: SettingsStore?
         get() = settingsHolder
 
+    /**
+     * Settings › Appearance › Vibration, for the Compose kit's haptic gate. On until the
+     * settings attach; the React Native side reads the same saved field through
+     * SettingsContext's setHapticsEnabled.
+     */
+    val hapticsEnabled: Boolean
+        get() = settingsHolder?.appearance?.value?.vibration ?: true
+
     /** Opens the settings holder on the app context and reads the saved payload. Safe to call twice. */
     fun attach(context: Context) {
         if (settingsHolder == null) {
             synchronized(this) {
-                if (settingsHolder == null) settingsHolder = SettingsStore.open(context)
+                if (settingsHolder == null) {
+                    settingsHolder = SettingsStore.open(context)
+                    // A `system` mode follows the phone: the night-mode bit changes with a configuration change.
+                    context.applicationContext.registerComponentCallbacks(
+                        object : ComponentCallbacks {
+                            override fun onConfigurationChanged(newConfig: Configuration) {
+                                settingsHolder?.onSystemThemeChanged()
+                            }
+
+                            @Suppress("OVERRIDE_DEPRECATION")
+                            override fun onLowMemory() {}
+                        },
+                    )
+                }
             }
         }
         settingsHolder?.reload()

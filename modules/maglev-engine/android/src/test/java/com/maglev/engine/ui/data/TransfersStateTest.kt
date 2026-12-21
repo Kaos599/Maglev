@@ -172,6 +172,87 @@ class TransfersStateTest {
     }
 
     @Test
+    fun `a waiting download keeps the fields that decide its words`() {
+        val row = downloadRow(
+            mapOf(
+                "secretLink" to true,
+                "keepsPause" to true,
+                "unprovenWhole" to true,
+                "linkNotKept" to true,
+                "pageUrl" to "https://example.com/watch",
+                "fromRead" to true,
+                "sortFallback" to true,
+                "activeSecs" to 12,
+                "error" to mapOf("code" to "HTTP_STATUS", "message" to "Not found", "httpStatus" to 404),
+            ),
+        )
+        assertTrue(row.secretLink)
+        assertTrue(row.keepsPause)
+        assertTrue(row.unprovenWhole)
+        assertTrue(row.linkNotKept)
+        assertTrue(row.fromRead)
+        assertTrue(row.sortFallback)
+        assertEquals("https://example.com/watch", row.pageUrl)
+        assertEquals(12L, row.activeSecs)
+        assertEquals(404, row.errorHttpStatus)
+        val plain = downloadRow(emptyMap())
+        assertFalse(plain.secretLink)
+        assertFalse(plain.keepsPause)
+        assertFalse(plain.unprovenWhole)
+        assertFalse(plain.linkNotKept)
+        assertFalse(plain.fromRead)
+        assertFalse(plain.sortFallback)
+        assertNull(plain.pageUrl)
+        assertNull(plain.errorHttpStatus)
+    }
+
+    @Test
+    fun `a file already in the folder keeps its summary and tracks`() {
+        val row = downloadRow(
+            mapOf(
+                "existing" to mapOf(
+                    "kind" to "part",
+                    "own" to true,
+                    "checked" to false,
+                    "size" to 10,
+                    "height" to 720,
+                    "durationSecs" to 30,
+                    "tracks" to listOf(mapOf("role" to "video", "done" to 3, "total" to 9, "unit" to "parts")),
+                ),
+            ),
+        )
+        assertEquals("part", row.existing?.kind)
+        assertEquals(true, row.existing?.own)
+        assertEquals(false, row.existing?.checked)
+        assertEquals(10L, row.existing?.size)
+        assertEquals(720, row.existing?.height)
+        assertEquals(30L, row.existing?.durationSecs)
+        assertEquals(listOf(ExistingTrack("video", 3, 9, "parts")), row.existing?.tracks)
+        assertNull(downloadRow(emptyMap()).existing)
+    }
+
+    @Test
+    fun `an audio conversion keeps what the row's copy reads`() {
+        val row = downloadRow(
+            mapOf(
+                "audioConvert" to mapOf(
+                    "format" to "mp3",
+                    "kbps" to 320,
+                    "title" to "Song",
+                    "artist" to "Band",
+                    "coverPath" to "/c.jpg",
+                    "album" to "LP",
+                    "track" to 2,
+                    "trackTotal" to 8,
+                    "asIs" to true,
+                ),
+            ),
+        )
+        assertEquals(AudioConvert("mp3", 320, "Song", "Band", "/c.jpg", "LP", 2, 8, true), row.audioConvert)
+        assertNull(downloadRow(emptyMap()).audioConvert)
+    }
+
+    @Test
     fun `a debrid job with no addedByMaglev stays unknown`() {
         val row = debridRow(mapOf("id" to "j1", "service" to "torbox", "name" to "Show", "phase" to "cloud", "cloudProgress" to 0.5))
         assertNull(row.addedByMaglev)
