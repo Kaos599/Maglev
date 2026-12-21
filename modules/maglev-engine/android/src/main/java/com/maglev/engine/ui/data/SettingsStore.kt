@@ -1,6 +1,7 @@
 package com.maglev.engine.ui.data
 
 import android.content.Context
+import android.content.res.Configuration
 import com.maglev.engine.platform.kv.KvStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,37 +27,94 @@ private class PersistedSettingsKv(context: Context) : SettingsKv {
     }
 }
 
+/** True when the phone's theme is light. Only an explicit light counts, like React Native's `useColorScheme() === 'light'`. */
+internal fun isSystemLight(configuration: Configuration): Boolean = isSystemLightUiMode(configuration.uiMode)
+
+/** The night-mode bit of a Configuration uiMode. Split out so a plain JVM test can pass the constants. */
+internal fun isSystemLightUiMode(uiMode: Int): Boolean =
+    (uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_NO
+
 /**
  * The settings a Compose screen collects. It reads the payload the app already saved (no second
  * copy of the schema: [appearanceOf] is the same fallback rule as ThemeContext) and writes a change
  * back into that same payload.
  *
  * The Kotlin host owns [appearance]; a screen only collects it and calls [updateAppearance] with
- * what a person picked. [reload] is what sees a change made by the React Native screens still
- * running: the module reloads on every return to the foreground.
+ * what a person picked.
+ *
+ * One payload, two in-memory caches while the React Native screens still run (this one and
+ * MaglevSettingsStore.ts). Every write here re-reads the payload from disk under [lock] and
+ * merges onto it, and the React Native store re-reads before it merges too, so a field one wrote
+ * is not overwritten with the other's stale copy. A single field still has one writer at a time:
+ * a choice belongs to the Compose screen or to the React Native one, never both.
+ *
+ * [reload] is what sees a change made by the React Native screens: the module reloads on every
+ * return to the foreground, and [onSystemThemeChanged] re-resolves a `system` mode when the
+ * phone's theme changes.
  */
-internal class SettingsStore(private val kv: SettingsKv) {
+internal class SettingsStore(
+    private val kv: SettingsKv,
+    /** Whether the phone is in light mode. Re-read on every [reload], never cached across a configuration change. */
+    private val systemLight: () -> Boolean = { false },
+) {
+    private val lock = Any()
     private val _appearance = MutableStateFlow(UiAppearance())
     val appearance: StateFlow<UiAppearance> = _appearance.asStateFlow()
 
-    /** Re-reads the saved payload. Never throws: an unreadable payload keeps every default. */
+    /** Re-reads the saved payload. Never throws: unreadable storage keeps the last value. */
     fun reload() {
-        _appearance.value = appearanceOf(settingsBody(kv.read()))
+        synchronized(lock) {
+            val raw = try {
+                kv.read()
+            } catch (e: Exception) {
+                return
+            }
+            _appearance.value = appearanceOf(settingsBody(raw), systemLight())
+        }
+    }
+
+    /** The phone switched between light and dark: a `system` choice draws the new mode. */
+    fun onSystemThemeChanged() {
+        synchronized(lock) {
+            val current = _appearance.value
+            _appearance.value = current.copy(mode = resolvedMode(current.savedMode, systemLight()))
+        }
     }
 
     /**
      * Changes what a person can see in Settings › Appearance and saves it. A no-op change writes
-     * nothing. The other settings in the payload are kept as they are.
+     * nothing. The other settings in the payload, and the fields this transform did not change,
+     * are kept as they are on disk.
+     *
+     * The transform runs on the appearance read fresh from disk, never on the cached copy.
      */
     fun updateAppearance(transform: (UiAppearance) -> UiAppearance) {
-        val current = _appearance.value
-        val next = transform(current)
-        if (next == current) return
-        kv.write(settingsJson(kv.read(), next))
-        _appearance.value = next
+        synchronized(lock) {
+            val raw = try {
+                kv.read()
+            } catch (e: Exception) {
+                // Storage is unreadable: change the session's copy only, like the React Native store.
+                _appearance.value = transform(_appearance.value)
+                return
+            }
+            val current = appearanceOf(settingsBody(raw), systemLight())
+            val next = transform(current)
+            if (next == current) return
+            val json = settingsJson(raw, next, current)
+            try {
+                kv.write(json)
+            } catch (e: Exception) {
+                // The write is lost on disk, but this session keeps it, like the React Native store.
+            }
+            _appearance.value = next
+        }
     }
 
     companion object {
-        fun open(context: Context): SettingsStore = SettingsStore(PersistedSettingsKv(context))
+        fun open(context: Context): SettingsStore =
+            SettingsStore(
+                kv = PersistedSettingsKv(context),
+                systemLight = { isSystemLight(context.resources.configuration) },
+            )
     }
 }

@@ -48,6 +48,7 @@ internal fun Toggle(
 ) {
     val colors = MaglevTheme.colors
     val haptics = LocalHapticFeedback.current
+    val hapticsOn = LocalMaglevHapticsEnabled.current
     val reduce = rememberReduceMotion()
     val interaction = remember { MutableInteractionSource() }
     val knob by animateFloatAsState(
@@ -71,7 +72,7 @@ internal fun Toggle(
                     enabled = !disabled,
                     role = Role.Switch,
                 ) {
-                    if (!silent) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (!silent && hapticsOn) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onValueChange(!value)
                 }
                 .semantics { contentDescription = accessibilityLabel },
