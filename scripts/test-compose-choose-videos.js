@@ -293,7 +293,7 @@ function ktChunks(src) {
   const wanted = words(ktPlaylistFields.flatMap((f) => fieldWords(copy.PLAYLIST_COPY[f])));
   const ktWords = words(ktChunks(ktPlaylist));
   const missing = [...wanted].filter((w) => !ktWords.has(w));
-  check(`every word of the fields the port carries is in the Kotlin (${wanted.size})`, missing.length === 0, missing.slice(0, 8).join(' | '));
+  check(`every word of the fields the port carries is in the Kotlin (${wanted.size})`, wanted.size > 10 && missing.length === 0, missing.slice(0, 8).join(' | '));
 
   // The parts the screen uses of the bigger objects: every Kotlin literal must be a real RN one.
   const usedTs = words([...tsChunks(signInTs), ...tsChunks(batchTs), ...tsChunks(readTitleTs)]);
