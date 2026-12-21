@@ -1,10 +1,12 @@
 package com.maglev.engine.ui.data
 
 import android.content.Context
+import com.maglev.engine.EngineHost
 import com.maglev.engine.permissions.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * The host-owned data a Compose screen collects: the transfers list, the engine status and the
@@ -32,7 +34,20 @@ internal object ComposeData {
 
     /** Everything that needs the app context, created once by [attach]. */
     private class Attached(context: Context) {
-        val settings: SettingsStore = SettingsStore.open(context)
+        val settings: SettingsStore =
+            SettingsStore.open(context) { network ->
+                // The same rules the JavaScript applies through setGovernance, on the same
+                // serialized thread. The other governance fields are kept as they are.
+                EngineHost.scope.launch {
+                    EngineHost.setGovernance(
+                        EngineHost.currentGovernance().copy(
+                            wifiOnly = network.wifiOnly,
+                            seedOnMobileData = network.seedOnMobileData,
+                            vpnOnly = network.vpnOnly,
+                        ),
+                    )
+                }
+            }
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)

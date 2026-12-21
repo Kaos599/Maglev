@@ -2711,6 +2711,12 @@ object EngineHost {
     /** Kept so an engine restart or a forced governance pass sends the current state again. */
     @Volatile private var storageReserveBlocked = false
 
+    /**
+     * The rules in force now, so a caller can change the fields it owns and hand the whole set
+     * back to [setGovernance] without guessing the others.
+     */
+    fun currentGovernance(): Governance = governance
+
     fun setGovernance(g: Governance): Map<String, Any?> {
         governance = g
         val c = ctx

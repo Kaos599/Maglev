@@ -16,20 +16,27 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.EngineHost
+import com.maglev.engine.NativeCore
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.data.NetworkStatusStore
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
+import com.maglev.engine.ui.screens.settings.network.NetworkScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
 import com.maglev.engine.ui.theme.MaglevTypeSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The Compose screens registered in this build, by destination id. A destination that is not here
@@ -59,6 +66,27 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 val tabPrefs = ComposeData.tabPrefs
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                }
+            },
+            // Settings › Network (US42). The status reads the downloader's effective config and
+            // restarts it through the same EngineHost calls the React Native module makes.
+            "/settings/network" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                if (settings != null) {
+                    val status =
+                        remember {
+                            NetworkStatusStore(
+                                readStatus = {
+                                    withContext(Dispatchers.IO) { EngineHost.call { NativeCore.nativeGetEffectiveConfig() } }
+                                },
+                                restartEngine = {
+                                    withContext(Dispatchers.IO) {
+                                        EngineHost.restartEngine().also { ComposeData.onInitResult(it) }
+                                    }
+                                },
+                            )
+                        }
+                    NetworkScreen(navigation, settings, status)
                 }
             },
         ),
