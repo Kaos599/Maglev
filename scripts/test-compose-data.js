@@ -79,7 +79,9 @@ function kotlinParams(src, name) {
   const chunks = [];
   let chunk = '';
   let nested = 0;
-  for (const c of src.slice(start, i - 1)) {
+  // Comments between parameters are not part of a parameter.
+  const body = src.slice(start, i - 1).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  for (const c of body) {
     if (c === ',' && nested === 0) {
       chunks.push(chunk);
       chunk = '';
@@ -151,6 +153,7 @@ function balanced(src) {
   const composeData = read(`${DATA}/ComposeData.kt`);
   const nameLines = read(`${DATA}/NameLinesState.kt`);
   const tabPrefs = read(`${DATA}/TabPrefsState.kt`);
+  const freeSpace = read(`${DATA}/FreeSpaceState.kt`);
   const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   const tsSettingsStore = read('modules/maglev-engine/src/MaglevSettingsStore.ts');
@@ -284,6 +287,19 @@ function balanced(src) {
     /sumOf \{ it\.downloadSpeedBytes \}/.test(transfers) && /sumOf \{ it\.uploadSpeedBytes \}/.test(transfers) && /count \{ it\.state == "DOWNLOADING" \}/.test(transfers) && /count \{ it\.state == "SEEDING" \}/.test(transfers));
   check('the event body is already camelCase', /Json\.camelize\(withFileMissing\(res\)\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt')));
 
+  // --- free space -----------------------------------------------------------------------------
+  console.log('Free space: the engine answer, unknown kept unknown');
+  const spaceTs = tsProps(tsInterface(engineTypes, 'FreeSpace'));
+  const spaceKt = kotlinParams(freeSpace, 'FreeSpaceInfo') || [];
+  // The Free up space screen never reads these: stagingRoot is where staged work is written, and targetPath is the same folder as a plain path.
+  const SPACE_UNMAPPED = { stagingRoot: 'the screen never reads it', targetPath: 'the screen never reads it' };
+  const spaceMissing = spaceTs.filter((f) => !spaceKt.includes(f) && !SPACE_UNMAPPED[f]);
+  const spaceExtra = spaceKt.filter((f) => !spaceTs.includes(f));
+  check(`FreeSpaceInfo: ${spaceTs.length} TS fields, all mapped or documented${spaceMissing.length ? ' (missing: ' + spaceMissing.join(', ') + ')' : ''}`, spaceMissing.length === 0);
+  check('FreeSpaceInfo: a documented miss is still real', Object.keys(SPACE_UNMAPPED).every((f) => spaceTs.includes(f) && !spaceKt.includes(f)));
+  check(`FreeSpaceInfo: no field TS does not have${spaceExtra.length ? ' (' + spaceExtra.join(', ') + ')' : ''}`, spaceExtra.length === 0);
+  check('a failed answer is no space, and a missing number stays null', /raw\["ok"\] != true\) return null/.test(freeSpace) && /freeBytes = \(raw\["freeBytes"\] as\? Number\)\?\.toLong\(\)/.test(freeSpace));
+
   // --- engine status --------------------------------------------------------------------------
   console.log('Engine status: the same three kinds');
   const kinds = [...new Set([...engineTypes.matchAll(/kind: '(starting|ready|unavailable)'/g)].map((m) => m[1]))];
@@ -305,10 +321,10 @@ function balanced(src) {
   for (const [file, name] of [['TransfersStore', transfers], ['SettingsStore', settingsStore], ['EngineStatusStore', engineStatus]]) {
     check(`${file}: a MutableStateFlow behind a read-only StateFlow`, /MutableStateFlow/.test(name) && /StateFlow/.test(name) && /asStateFlow\(\)/.test(name));
   }
-  const dataSources = [transfers, appearance, settingsStore, engineStatus, composeData, nameLines, tabPrefs];
+  const dataSources = [transfers, appearance, settingsStore, engineStatus, composeData, nameLines, tabPrefs, freeSpace];
   check('no data file imports Compose', !dataSources.some((s) => /import androidx\.compose/.test(s)));
   check('no hex or rgba outside the theme', !dataSources.some((s) => /#[0-9a-fA-F]{3,8}\b|\brgba?\(/.test(strip(s))));
-  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['ComposeData.kt', composeData], ['NameLinesState.kt', nameLines], ['TabPrefsState.kt', tabPrefs]]) {
+  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['ComposeData.kt', composeData], ['NameLinesState.kt', nameLines], ['TabPrefsState.kt', tabPrefs], ['FreeSpaceState.kt', freeSpace]]) {
     check(`${name}: balanced brackets`, balanced(src));
   }
 
@@ -322,12 +338,16 @@ function balanced(src) {
 
   // --- tests ----------------------------------------------------------------------------------
   console.log('The pure contract is a JUnit test');
-  for (const file of ['TransfersStateTest.kt', 'SettingsStateTest.kt', 'EngineStatusTest.kt', 'NameLinesStateTest.kt', 'TabPrefsStateTest.kt']) {
+  for (const file of ['TransfersStateTest.kt', 'SettingsStateTest.kt', 'EngineStatusTest.kt', 'NameLinesStateTest.kt', 'TabPrefsStateTest.kt', 'FreeSpaceStateTest.kt']) {
     check(`${file} exists`, fs.existsSync(path.join(ROOT, DATA_TEST, file)));
   }
   const transferTest = read(`${DATA_TEST}/TransfersStateTest.kt`);
   for (const name of ['totals count torrents like aggregateSnapshots', 'progress is a percentage', 'an unknown time left is 0', 'peers seen stays null', 'flags are true only when true', 'move progress exists only while moving', 'held bytes fall back', 'the store publishes']) {
     check(`the transfers test covers ${name}`, transferTest.includes(name));
+  }
+  const spaceTest = read(`${DATA_TEST}/FreeSpaceStateTest.kt`);
+  for (const name of ['an ok answer maps every field', 'a failed answer is no space', 'a missing number stays unknown', 'numbers from JSON']) {
+    check(`the free space test covers ${name}`, spaceTest.includes(name));
   }
   const settingsTest = read(`${DATA_TEST}/SettingsStateTest.kt`);
   for (const name of ['an empty body reads every default', 'system follows the phone', 'an unknown accent or font falls back', 'pure black is only the legacy pair', 'a write keeps every other field', 'the store reloads and writes']) {

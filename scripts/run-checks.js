@@ -238,6 +238,9 @@ test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stac
 test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
 test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
 test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, payload reads) compiles against android.jar and passes under JUnit.
+test-compose-freespace|ui|The Compose Free up space screen keeps the RN copy, sections, states and accessibility contract.
+test-compose-freespace-jvm|ui|The pure Free up space suite (finished rows, selection, space answer, reserve, byte format) compiles against android.jar and passes under JUnit.
+test-compose-freespace-compile|ui|The Free up space composable compiles against the cached Compose 1.7.6 artifacts with the Compose compiler plugin.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
