@@ -397,7 +397,7 @@ internal fun reasonFor(key: String?, blocks: List<ActiveBlock> = emptyList(), qu
             val has = n != null && n > 0
             fixed(
                 key,
-                if (has) "Queued · $n at a time" else "Queued",
+                if (has) "Queued · $n at a time" else DownloadCopy.queued,
                 "Queued",
                 if (has) "$n downloads run at a time. This one starts when one finishes." else "Only some downloads run at a time. This one starts when one finishes.",
                 "Active downloads",
@@ -528,7 +528,7 @@ internal fun downloadStatus(
     }
     return when (d.state) {
         "resolving" -> mk(DownloadCopy.gettingInfo, DownloadTone.Muted, null, "—", DownloadSlot.Size)
-        "queued" -> held(reasonFor("queued", blocks, queueLimit)?.short ?: "Queued", DownloadTone.Muted)
+        "queued" -> held(reasonFor("queued", blocks, queueLimit)?.short ?: DownloadCopy.queued, DownloadTone.Muted)
         "downloading" -> {
             val situation = linkSituation(d, speedHold, quietMs)
             if (situation != LinkSituation.Flowing && isOffline(blocks)) return held(reasonFor("offline")?.short ?: DownloadCopy.stalled, DownloadTone.Muted)
@@ -550,10 +550,10 @@ internal fun downloadStatus(
         }
         "paused" -> {
             if (d.existing != null) return held(DownloadCopy.alreadyHere, DownloadTone.Muted)
-            if (d.pausedBy == "storage_full") return held(reasonFor("storage_full")?.short ?: "Paused", DownloadTone.Danger)
+            if (d.pausedBy == "storage_full") return held(reasonFor("storage_full")?.short ?: DownloadCopy.paused, DownloadTone.Danger)
             if (d.pausedBy == "storage_unavailable") return held(DownloadCopy.folderGoneCard, DownloadTone.Danger, DownloadCopy.folderGoneText)
-            if (d.notStarted && (d.pausedBy == null || d.pausedBy == "user")) return held(reasonFor("queued")?.short ?: "Queued", DownloadTone.Muted)
-            return held(reasonFor(displayHold(d.pausedBy, blocks), blocks, queueLimit)?.short ?: "Paused", DownloadTone.Muted)
+            if (d.notStarted && (d.pausedBy == null || d.pausedBy == "user")) return held(reasonFor("queued")?.short ?: DownloadCopy.queued, DownloadTone.Muted)
+            return held(reasonFor(displayHold(d.pausedBy, blocks), blocks, queueLimit)?.short ?: DownloadCopy.paused, DownloadTone.Muted)
         }
         "verifying" -> {
             val size = if ((d.size ?: 0) > 0) formatBytes(d.size!!) else "—"
@@ -577,7 +577,7 @@ internal fun downloadStatus(
         }
         "needs_link" -> when {
             d.debridJobId != null -> held(debridStoppedTitle ?: freshLinkLead(debridService), if (debridStoppedTitle != null) DownloadTone.Danger else DownloadTone.Muted)
-            waitsPaused(d) -> held("Paused", DownloadTone.Muted)
+            waitsPaused(d) -> held(DownloadCopy.paused, DownloadTone.Muted)
             offersFreshLink(d) -> held(if (d.errorCode == "LINK_REFUSED") DownloadCopy.videoSitesUpdateLead else DownloadCopy.linkExpiredUpdate, DownloadTone.Danger)
             d.linkNotKept -> held(DownloadCopy.keptLinkLead, DownloadTone.Danger)
             else ->

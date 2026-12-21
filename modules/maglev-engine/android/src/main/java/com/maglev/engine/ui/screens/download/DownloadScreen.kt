@@ -164,7 +164,7 @@ internal fun DownloadScreen(
         removeStep = RemoveStep.Closed
         limitOpen = false
         linkOpen = false
-        existingOpen = false
+        existingDismissed = false
         link = ""
         linkError = null
         busy = false

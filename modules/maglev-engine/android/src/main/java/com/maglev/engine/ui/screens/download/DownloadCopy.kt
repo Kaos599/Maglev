@@ -50,7 +50,7 @@ internal object DownloadCopy {
     const val downloaded = "Downloaded"
     const val connections = "Connections"
     const val done = "Done"
-    const val unknown = "—"
+    const val queued = "Queued"
 
     // The Link row.
     const val change = "Change"
@@ -206,7 +206,6 @@ internal object DownloadCopy {
     const val openSettings = "Open settings"
     const val changeInSettings = "Change in Settings"
     const val freeSpace = "Free up space"
-    const val choose = "Choose"
     const val chooseExisting = "Choose"
 
     // Sort by type's detail banner.
