@@ -1,5 +1,6 @@
 package com.maglev.engine.ui.screens.download.options
 
+import com.maglev.engine.ui.data.DownloadPrefs
 import com.maglev.engine.videosites.AudioLadder
 import com.maglev.engine.videosites.VideoSiteInfo
 import org.junit.Assert.assertEquals

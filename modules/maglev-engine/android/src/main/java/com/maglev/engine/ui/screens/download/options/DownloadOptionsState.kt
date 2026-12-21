@@ -1,5 +1,6 @@
 package com.maglev.engine.ui.screens.download.options
 
+import com.maglev.engine.ui.data.DownloadPrefs
 import com.maglev.engine.videosites.AudioLadder
 import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoSiteInfo
@@ -33,7 +34,7 @@ internal object DownloadOptionsState {
             privateOpen = params.privateOpen,
             phase = if (params.url.isNotEmpty()) DownloadPhase.Ask else DownloadPhase.Error,
             errorCode = if (params.url.isNotEmpty()) null else "SITE_FAILED",
-            mode = if (musicLink) DownloadMode.Audio else prefs.videoType,
+            mode = if (musicLink) DownloadMode.Audio else DownloadMode.fromWire(prefs.videoType),
         )
 
     fun readStarted(ui: DownloadOptionsUi): DownloadOptionsUi =

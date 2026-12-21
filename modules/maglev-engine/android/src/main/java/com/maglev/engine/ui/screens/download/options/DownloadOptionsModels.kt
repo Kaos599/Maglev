@@ -112,10 +112,10 @@ internal data class DownloadErrorDetails(val site: String? = null, val source: S
 /** The account the read used, as the engine reports it. */
 internal data class SignInUse(val used: Boolean, val site: String?)
 
-/** One read answer. [readAt] is when the engine read it (epoch ms). */
+/** One read answer: the parsed info, or the code and details of the failure. [readAt] is when the engine read it. */
 internal data class ReadAnswer(
     val ok: Boolean,
-    val json: String? = null,
+    val info: DownloadInfo? = null,
     val readAt: Long = 0,
     val code: String? = null,
     val details: DownloadErrorDetails? = null,
@@ -128,6 +128,8 @@ internal data class AddAnswer(
     val id: String? = null,
     val code: String? = null,
     val message: String? = null,
+    /** The engine is stopped, so the add failed for that reason (its banner offers Start the downloader). */
+    val engineStopped: Boolean = false,
 )
 
 /** Where a download goes, as the Save to card offers it. */
@@ -144,6 +146,20 @@ internal sealed interface SaveChoice {
 /** What a start call receives for the folder. */
 internal data class SaveTarget(val sort: Boolean, val category: String? = null, val folder: String? = null)
 
+/** Where this download goes, as the Save to card keeps it: the pick, the folders it offers and whether the pick is gone. */
+internal data class DownloadSaveState(
+    val choice: SaveChoice = SaveChoice.Auto,
+    val savedFolders: List<String> = emptyList(),
+    val savedLabels: List<String> = emptyList(),
+    val root: String? = null,
+    /** The type Maglev read from the file, for "by type" (`videos`, `music`...). */
+    val detectedId: String? = null,
+    val detectedFolder: String? = null,
+    /** The picked folder can no longer be written (moved, deleted, access removed). */
+    val blocked: Boolean = false,
+    val offerDefault: Boolean = true,
+)
+
 /** Free space for the folder, from the host. */
 internal data class FreeSpace(val freeBytes: Long, val totalBytes: Long)
 
@@ -154,29 +170,6 @@ internal data class Admission(
     val holderName: String? = null,
     val holderId: String? = null,
 )
-
-/** The saved defaults the screen starts from (browser prefs, the settings payload, link-download parts). */
-internal data class DownloadPrefs(
-    val videoType: DownloadMode = DownloadMode.Video,
-    val streamQuality: String = "1080",
-    val soundLanguage: String = "original",
-    val audioQuality: String = "best",
-    val audioFormat: String = "best",
-    val mp3Bitrate: String = "variable",
-    val embedInVideo: Boolean = true,
-    val subtitleLanguages: List<String> = emptyList(),
-    val wifiOnly: Boolean = false,
-    val sortByType: Boolean = true,
-    val typeFolders: Map<String, String> = DEFAULT_TYPE_FOLDERS,
-    val downloadFolder: String? = null,
-    val downloadParts: Int = 8,
-    /** The phone's language, for the "Phone's language" sound pick. */
-    val phoneLanguage: String? = null,
-)
-
-/** utils/prefs/sortByType folders as the Settings names them, when nothing is saved. */
-internal val DEFAULT_TYPE_FOLDERS: Map<String, String> =
-    mapOf("video" to "Videos", "audio" to "Music", "photo" to "Images", "other" to "Other")
 
 /** The sign-in choice for this read: on, off, or automatic (the engine decides). */
 internal enum class SignInMode(val wire: String) {
@@ -230,6 +223,22 @@ internal data class DownloadOptionsUi(
 
 /** A rung pick: the bitrate and whether it is lossless, so the rung is found again after a rebuild. */
 internal data class RungPick(val kbps: Int?, val lossless: Boolean)
+
+/** One entry of a playlist queue: a photo or a video of a post. */
+internal data class DownloadQueueEntry(val id: String, val title: String, val url: String, val kind: String?)
+
+/** A post's photos (and videos) saved through the playlist queue. */
+internal data class DownloadQueueRequest(
+    val title: String,
+    val pageUrl: String,
+    val quality: String,
+    val folder: String? = null,
+    val signIn: String = "auto",
+    val usedSite: String? = null,
+    val useAccount: Boolean = false,
+    val noSite: Boolean = false,
+    val entries: List<DownloadQueueEntry> = emptyList(),
+)
 
 /** What the switch offers for this read. */
 internal data class ModeChoices(

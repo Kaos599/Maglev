@@ -1,6 +1,8 @@
 package com.maglev.engine.ui.screens.download.options
 
+import com.maglev.engine.ui.data.DownloadPrefs
 import com.maglev.engine.videosites.AudioLadder
+import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoSiteInfo
 import kotlin.math.roundToLong
 
@@ -462,4 +464,166 @@ internal object DownloadOptionsLogic {
 
     private fun labelFor(prefix: String, est: Long?, exact: Boolean): String =
         if (est != null && est > 0) "$prefix · ${VideoSiteInfo.sizeLabel(est, exact)}" else "$prefix · —"
+}
+
+/** One download the screen starts: the link, the engine options and the stream kind when it is a playlist. */
+internal data class DownloadAddPlan(val url: String, val options: Map<String, Any?>, val stream: String? = null)
+
+/** The add-side decisions, ported from the download() body and saveChoice.ts. */
+internal object DownloadAddLogic {
+    /** The cleaned file name (a path is cut to its last part), or "download" when nothing is left. */
+    fun sanitizeFileName(raw: String): String {
+        val last = raw.split('/', '\\').lastOrNull() ?: ""
+        val cleaned =
+            last
+                .replace(Regex("[\\u0000-\\u001f\\u007f:*?\"<>|]"), "_")
+                .replace(Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF]"), "")
+                .trim { it == ' ' || it == '.' }
+        return cleaned.ifEmpty { "download" }
+    }
+
+    /** The choice in force: the pick, or what no pick would give; a pick of "by type" is void when sorting is off. */
+    fun effectiveChoice(choice: SaveChoice, sortEnabled: Boolean): SaveChoice =
+        when {
+            choice == SaveChoice.Auto && !sortEnabled -> SaveChoice.Default
+            else -> choice
+        }
+
+    fun saveTargetFor(choice: SaveChoice, sortEnabled: Boolean, detectedId: String?): SaveTarget =
+        DownloadOptionsLogic.saveTarget(effectiveChoice(choice, sortEnabled), detectedId)
+
+    /** `{ sort, category?, folder? }`, the keys a start call reads. */
+    fun saveOptions(target: SaveTarget): Map<String, Any?> =
+        buildMap {
+            put("sort", target.sort)
+            target.category?.let { put("category", it) }
+            target.folder?.let { put("folder", it) }
+        }
+
+    /** The page link of an item: the post with its place when the post has more than one item or it isn't the first. */
+    fun photoPage(url: String, position: Int, count: Int): String =
+        if (count > 1 || position > 1) VideoHosts.photoLink(url, position) else VideoHosts.postLink(url)
+
+    /** `1080p` for a height, null for none (utils/stats/tag.ts videoFormat). */
+    fun videoFormat(height: Int?): String? = height?.takeIf { it > 0 }?.let { "${it}p" }
+
+    /** The Stats format of a sound save (utils/stats/tag.ts audioFormatOf). */
+    fun audioFormatOf(convertTo: String?, keepsSource: Boolean, ext: String): String =
+        when {
+            convertTo != null -> convertTo
+            keepsSource -> "original"
+            ext == "opus" -> "opus"
+            else -> "m4a"
+        }
+
+    /** The photo format from a file name, or null (utils/stats/media.ts photoFormatOf). */
+    fun photoFormatOf(name: String): String? {
+        val dot = name.lastIndexOf('.')
+        if (dot < 0 || dot == name.length - 1) return null
+        val ext = name.substring(dot + 1).lowercase()
+        if (!Regex("^[a-z0-9]{1,5}$").matches(ext)) return null
+        val f = if (ext == "jpg") "jpeg" else ext
+        return f.takeIf { it in setOf("jpeg", "png", "webp", "gif") }
+    }
+
+    /** True when an add failed because the engine is stopped (utils/addErrorNotice.ts isEngineStopped). */
+    fun isEngineStopped(code: String?, stopped: Boolean): Boolean = stopped || code == "NOT_INITIALIZED"
+
+    /** The body of a stopped-engine banner: the engine's reason, or a plain fallback. */
+    fun engineStoppedBody(message: String?): String {
+        val m = message?.trim().orEmpty()
+        if (m.isEmpty() || m.contains("isn't running")) return DownloadQueueCopy.engineStoppedNoReason
+        return m
+    }
+
+    /** The line under a failed add: a sign-in code keeps its own words, everything else is the plain failure. */
+    fun startFailureText(code: String?, details: DownloadErrorDetails? = null): String =
+        if (DownloadErrorCopy.isSignInCode(code)) DownloadErrorCopy.body(code, details) else DownloadQueueCopy.startFailed
+
+    /**
+     * The one-file add: the engine options for the picked row, with the typed name, the folder choice,
+     * the queue flags and the sound conversion's tags. Null when the screen has no row to add.
+     */
+    fun addPlan(ui: DownloadOptionsUi, view: DownloadOptionsView, save: DownloadSaveState, segments: Int): DownloadAddPlan? {
+        val info = ui.info ?: return null
+        val picked = view.picked ?: return null
+        val row = picked.row
+        val joined = row.audio != null
+        val audioMode = view.activeMode == DownloadMode.Audio
+        val audioSave = view.audioSave
+        val rowM4a = row.extractAudio || row.stream != null || row.ext.lowercase() == "m4a"
+        val savedConversion = audioSave?.audioFormat ?: if (view.audioFormat == "mp3") "mp3" else if (rowM4a) "m4a" else null
+        val convertTo = if (audioMode && !joined) savedConversion else null
+        val keepsSource = !(view.audioFormat == "m4a" || audioSave?.extractAudio == true || row.extractAudio)
+        val format = if (audioMode) audioFormatOf(convertTo, keepsSource, view.outExtShown) else videoFormat(row.height)
+        val target = saveTargetFor(save.choice, sortEnabled = true, detectedId = save.detectedId)
+        val options = LinkedHashMap(VideoSiteInfo.addOptions(info.base, row, ui.url, null, format = format, noSite = ui.privateOpen))
+        options["name"] = "${sanitizeFileName(ui.baseName.trim())}.${view.outExtShown}"
+        options.putAll(saveOptions(target))
+        if (ui.queuedAdd) {
+            options["paused"] = true
+            options["queued"] = true
+        }
+        if (convertTo != null) {
+            options["audioFormat"] = convertTo
+            if (convertTo == "mp3") options["mp3Bitrate"] = audioSave?.mp3Bitrate ?: AudioLadder.mp3Kbps(view.mp3Rate)
+            options.putAll(AudioLadder.tagOptions(info.base, null))
+        }
+        if (!joined) {
+            if (row.extractAudio && (convertTo == null || convertTo == "m4a")) options["extractAudio"] = true
+            options["segments"] = segments
+        }
+        return DownloadAddPlan(row.video.url, options, row.stream)
+    }
+
+    /** One photo as a plain file: its own page link, the typed name and the folder. */
+    fun photoPlan(ui: DownloadOptionsUi, photo: DownloadPhoto, photos: Int, save: DownloadSaveState): DownloadAddPlan? {
+        val base = sanitizeFileName(ui.baseName.trim())
+        val page = photoPage(ui.url, photo.position, photos)
+        val target = saveTargetFor(save.choice, sortEnabled = true, detectedId = null)
+        val options = LinkedHashMap(VideoSiteInfo.photoAddOptions(photo.toBase(), page, "$base.${photo.ext}", null, noSite = ui.privateOpen))
+        options["stats"] = VideoSiteInfo.statsTag(photoFormatOf("x.${photo.ext}"), null, null, ui.privateOpen)
+        options.putAll(saveOptions(target))
+        return DownloadAddPlan(photo.url, options)
+    }
+
+    /** A post's photos (and on All its videos) through the queue. */
+    fun queuePlan(
+        ui: DownloadOptionsUi,
+        view: DownloadOptionsView,
+        prefs: DownloadPrefs,
+        save: DownloadSaveState,
+        signIn: SignInMode?,
+    ): DownloadQueueRequest? {
+        val info = ui.info ?: return null
+        val all = view.activeMode == DownloadMode.All
+        val base = sanitizeFileName(ui.baseName.trim())
+        val target = saveTargetFor(save.choice, sortEnabled = true, detectedId = null)
+        val total = view.photos.size + if (all) view.videoItems.size else 0
+        val items =
+            (view.photoPicks.map { it.position to true } + view.videoPicks.map { it.position to false })
+                .sortedBy { it.first }
+        return DownloadQueueRequest(
+            title = info.title.ifEmpty { base },
+            pageUrl = VideoHosts.postLink(ui.url),
+            quality = if (all) DownloadOptionsLogic.allQueueQuality(prefs.streamQuality) else "photo",
+            folder = target.folder,
+            signIn = if (signIn == SignInMode.Off) "off" else "auto",
+            usedSite = if (ui.accountSite != null && ui.accountOn) ui.accountSite else null,
+            useAccount = ui.accountSite != null && ui.accountOn,
+            noSite = ui.privateOpen,
+            entries =
+                items.map { (position, photo) ->
+                    DownloadQueueEntry(
+                        id = "${if (photo) "photo" else "video"}-$position",
+                        title = "$base $position",
+                        url = photoPage(ui.url, position, total),
+                        kind = if (all) (if (photo) "photo" else "video") else null,
+                    )
+                },
+        )
+    }
+
+    /** The photo row as the engine's own shape, for the shared add helpers. */
+    private fun DownloadPhoto.toBase(): VideoSiteInfo.Photo = VideoSiteInfo.Photo(url, width, height, ext, position, preview)
 }

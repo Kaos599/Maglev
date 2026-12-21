@@ -19,6 +19,8 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const SCREEN = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/screens/download/options';
 const SCREEN_TEST = 'modules/maglev-engine/android/src/test/java/com/maglev/engine/ui/screens/download/options';
+const DATA = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data';
+const DATA_TEST = 'modules/maglev-engine/android/src/test/java/com/maglev/engine/ui/data';
 const VS = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites';
 const STUBS = 'scripts/fixtures/jvm-stubs';
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -35,6 +37,15 @@ const PURE = [
   `${VS}/Lyrics.kt`,
   `${STUBS}/StreamMuxer.kt`,
   `${STUBS}/VideoSites.kt`,
+  `${DATA}/DownloadOptionsPrefs.kt`,
+  `${DATA}/DownloadOptionsHost.kt`,
+  `${DATA}/DownloadOptionsStore.kt`,
+  `${DATA}/HubValues.kt`,
+  `${DATA}/EngineStatus.kt`,
+  `${DATA}/EngineFacts.kt`,
+  `${DATA}/SettingsState.kt`,
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridTokenStore.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',
 ];
 
 const check = (() => {
@@ -132,7 +143,9 @@ if (!androidJar) skip('no android.jar under $ANDROID_HOME/platforms, so the Down
 // android.jar's org.json is a stub that throws; the Gradle cache has the real one the app uses.
 const orgJson = moduleJars('org.json/json');
 
-const runtimeCp = [...stdlib, ...junit, ...hamcrest, ...orgJson, androidJar].join(path.delimiter);
+// The state holders are StateFlows, so the suite links against the coroutines jar the app builds with.
+const coroutines = moduleJars('org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm');
+const runtimeCp = [...stdlib, ...junit, ...hamcrest, ...orgJson, ...coroutines, androidJar].join(path.delimiter);
 
 // --- the suite ----------------------------------------------------------------------------------
 
@@ -148,7 +161,12 @@ const impure = fs
   .filter((f) => read(`${SCREEN}/${f}`).includes('androidx.compose'));
 check(`Compose files are excluded (${impure.join(', ') || 'none yet'})`, true);
 
-const TEST_FILES = [`${SCREEN_TEST}/DownloadOptionsLogicTest.kt`, `${SCREEN_TEST}/DownloadOptionsStateTest.kt`];
+const TEST_FILES = [
+  `${SCREEN_TEST}/DownloadOptionsLogicTest.kt`,
+  `${SCREEN_TEST}/DownloadOptionsStateTest.kt`,
+  `${DATA_TEST}/DownloadOptionsPrefsTest.kt`,
+  `${DATA_TEST}/DownloadOptionsStoreTest.kt`,
+];
 const testFiles = TEST_FILES.filter((f) => fs.existsSync(path.join(ROOT, f)) && /@Test\b/.test(read(f)));
 const classes = testFiles.map((f) => {
   const src = read(f);
@@ -157,7 +175,10 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers the decisions and the state', ['DownloadOptionsLogicTest', 'DownloadOptionsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check(
+  'the suite covers the decisions, the state, the prefs and the store',
+  ['DownloadOptionsLogicTest', 'DownloadOptionsStateTest', 'DownloadOptionsPrefsTest', 'DownloadOptionsStoreTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))),
+);
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-download-options-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];
