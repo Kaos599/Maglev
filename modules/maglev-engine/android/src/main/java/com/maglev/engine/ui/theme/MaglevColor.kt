@@ -149,8 +149,8 @@ private val groupColors: Map<MaglevGroupColor, Pair<String, String>> =
         MaglevGroupColor.CYAN to ("#22D3EE" to "#0E7490"),
     )
 
-internal const val DEFAULT_MODE: MaglevMode = MaglevMode.OLED
-internal const val DEFAULT_ACCENT: MaglevAccent = MaglevAccent.LIME
+internal val DEFAULT_MODE: MaglevMode = MaglevMode.OLED
+internal val DEFAULT_ACCENT: MaglevAccent = MaglevAccent.LIME
 
 /** Builds the roles for one mode and accent. Port of `buildColors`. */
 internal fun buildMaglevColors(
