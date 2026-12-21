@@ -1520,3 +1520,11 @@ internal fun debridBar(r: DebridItem): DebridBar =
         "limit", "sign_in", "failed" -> DebridBar(0f, false, "error")
         else -> DebridBar(0f, false, "paused")
     }
+
+/** What the clipboard offer and Paste link accept: a magnet link or any http(s) link (utils/addableLink.ts). */
+internal fun isAddableLink(text: String): Boolean {
+    val t = text.trim()
+    if (Regex("^magnet:\\?xt=", RegexOption.IGNORE_CASE).containsMatchIn(t)) return true
+    // One link, no spaces, with a host.
+    return Regex("^https?://[^\\s/?#]+\\S*$", RegexOption.IGNORE_CASE).containsMatchIn(t)
+}

@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -39,6 +39,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +66,8 @@ import com.maglev.engine.platform.navigation.Href
 import com.maglev.engine.ui.data.DownloadRow
 import com.maglev.engine.ui.data.TorrentRow
 import com.maglev.engine.ui.data.TransfersStore
+import com.maglev.engine.ui.kit.Banner
+import com.maglev.engine.ui.kit.BannerTone
 import com.maglev.engine.ui.kit.Button
 import com.maglev.engine.ui.kit.ButtonVariant
 import com.maglev.engine.ui.kit.Chip
@@ -131,7 +134,9 @@ internal fun TransfersHomeScreen(
     var deleteOpen by rememberSaveable { mutableStateOf(false) }
     var addMenuOpen by rememberSaveable { mutableStateOf(false) }
     var clipboard by remember { mutableStateOf<String?>(null) }
-    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pasteNotice by remember { mutableStateOf<String?>(null) }
+    // A set of "kind:id" keys, saved as a list so a rotation during a selection keeps it.
+    var selectedIds by rememberSaveable(stateSaver = listSaver(save = { it.toList() }, restore = { it.toSet() })) { mutableStateOf<Set<String>>(emptySet()) }
     val selectionMode = selectedIds.isNotEmpty()
 
     // Everything the screen shows is derived here, on every telemetry tick, from the one answer.
@@ -230,7 +235,8 @@ internal fun TransfersHomeScreen(
     }
 
     CompositionLocalProvider(LocalProgressMotion provides ProgressMotion()) {
-        Column(Modifier.fillMaxSize().background(colors.bg).safeDrawingPadding()) {
+        // The tab bar clears the navigation bar, so this screen only takes the top inset (RN: paddingTop insets.top).
+        Column(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding()) {
             TransfersHeader(
                 selectionCount = if (selectionMode) selectedIds.size else null,
                 allSelected = selectedIds.size == selectableCount,
@@ -246,6 +252,7 @@ internal fun TransfersHomeScreen(
             )
 
             if (searchOpen && !selectionMode) {
+                // autoFocus and the search key wait on the kit's TextField growing a FocusRequester parameter.
                 TextField(
                     value = query,
                     onValueChange = { query = it },
@@ -260,66 +267,73 @@ internal fun TransfersHomeScreen(
                 )
             }
 
-            if (nothingHere) {
-                TeachingEmpty(
-                    onAdd = { navigation.open("/add-torrent") },
-                    onOpenFile = openFile,
-                    onSearch = { navigation.open("/search") },
-                    onBrowse = { navigation.open("/browser") },
-                    // The search prefs live in the JS store; no Kotlin reader exists yet, so the tile
-                    // does not claim a count it cannot know.
-                    searchSources = null,
-                )
-            } else {
-                FilterRow(value = filter, counts = counts, onChange = { filter = it })
-                if (filter == TransferFilter.Done && finishedCount > 0 && !selectionMode) {
-                    ClearFinishedRow(count = finishedCount, stacked = stackClear, onClear = { clearOpen = true })
-                }
-                when (val e = empty) {
-                    is TransfersEmpty.NoMatch ->
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            EmptyBlock(
-                                icon = "filter",
-                                title = e.title,
-                                body = e.body,
-                                primary =
-                                    if (e.filtering) {
-                                        EmptyBlockAction(TransfersHomeCopy.clearFilters, {
-                                            filter = TransferFilter.All
-                                            query = ""
-                                        })
-                                    } else {
-                                        null
-                                    },
-                            )
+            // The list area, with the + button floating over its bottom corner as in the RN screen.
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (nothingHere) {
+                    TeachingEmpty(
+                        onAdd = { navigation.open("/add-torrent") },
+                        onOpenFile = openFile,
+                        onSearch = { navigation.open("/search") },
+                        onBrowse = { navigation.open("/browser") },
+                        // The search prefs live in the JS store; no Kotlin reader exists yet, so the
+                        // tile does not claim a count it cannot know.
+                        searchSources = null,
+                    )
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        FilterRow(value = filter, counts = counts, onChange = { filter = it })
+                        if (filter == TransferFilter.Done && finishedCount > 0 && !selectionMode) {
+                            ClearFinishedRow(count = finishedCount, stacked = stackClear, onClear = { clearOpen = true })
                         }
-                    else ->
-                        TransferList(
-                            rows = rows,
-                            selectedIds = selectedIds,
-                            selectionMode = selectionMode,
-                            blockCtx = blockCtx,
-                            onTorrentPress = { id -> if (selectionMode) toggleSelected(selectionKey('t', id)) else navigation.push(Href.Named("/torrent/[id]", mapOf("id" to id))) },
-                            onTorrentSelect = { id -> selectedIds = selectedIds + selectionKey('t', id) },
-                            onDownloadPress = { id -> if (selectionMode) toggleSelected(selectionKey('d', id)) else navigation.push(Href.Named("/download/[id]", mapOf("id" to id))) },
-                            onDownloadSelect = { id -> selectedIds = selectedIds + selectionKey('d', id) },
-                            onDownloadAction = { d, action -> runDownloadAction(d, action, actions, navigation) },
-                            onDebridPress = { id -> if (selectionMode) toggleSelected(selectionKey('b', id)) else navigation.push(Href.Named("/debrid/[id]", mapOf("id" to id))) },
-                            onDebridSelect = { id -> selectedIds = selectedIds + selectionKey('b', id) },
-                            onStartAll = { queued -> actions.startQueued(queued) },
-                            modifier = Modifier.weight(1f),
-                        )
+                        when (val e = empty) {
+                            is TransfersEmpty.NoMatch ->
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    EmptyBlock(
+                                        icon = "filter",
+                                        title = e.title,
+                                        body = e.body,
+                                        primary =
+                                            if (e.filtering) {
+                                                EmptyBlockAction(TransfersHomeCopy.clearFilters, {
+                                                    filter = TransferFilter.All
+                                                    query = ""
+                                                })
+                                            } else {
+                                                null
+                                            },
+                                    )
+                                }
+                            else ->
+                                TransferList(
+                                    rows = rows,
+                                    selectedIds = selectedIds,
+                                    selectionMode = selectionMode,
+                                    blockCtx = blockCtx,
+                                    onTorrentPress = { id -> if (selectionMode) toggleSelected(selectionKey('t', id)) else navigation.push(Href.Named("/torrent/[id]", mapOf("id" to id))) },
+                                    onTorrentSelect = { id -> selectedIds = selectedIds + selectionKey('t', id) },
+                                    onDownloadPress = { id -> if (selectionMode) toggleSelected(selectionKey('d', id)) else navigation.push(Href.Named("/download/[id]", mapOf("id" to id))) },
+                                    onDownloadSelect = { id -> selectedIds = selectedIds + selectionKey('d', id) },
+                                    onDownloadAction = { d, action -> runDownloadAction(d, action, actions, navigation) },
+                                    onDebridPress = { id -> if (selectionMode) toggleSelected(selectionKey('b', id)) else navigation.push(Href.Named("/debrid/[id]", mapOf("id" to id))) },
+                                    onDebridSelect = { id -> selectedIds = selectedIds + selectionKey('b', id) },
+                                    onStartAll = { queued -> actions.startQueued(queued) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                        }
+                    }
+                }
+                if (!selectionMode) {
+                    AddFab(
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                        onPress = {
+                            clipboard = clipboardText(androidContext)
+                            pasteNotice = null
+                            addMenuOpen = true
+                        },
+                    )
                 }
             }
-
-            if (!selectionMode) {
-                AddFab(
-                    onPress = {
-                        clipboard = clipboardText(androidContext)
-                        addMenuOpen = true
-                    },
-                )
-            } else {
+            if (selectionMode) {
                 BulkBar(name = selectedName, onPause = ::pauseSelection, onResume = ::resumeSelection, onDelete = { deleteOpen = true })
             }
         }
@@ -327,9 +341,19 @@ internal fun TransfersHomeScreen(
         if (addMenuOpen) {
             AddMenuSheet(
                 clipboard = clipboard,
+                notice = pasteNotice,
+                onDismissNotice = { pasteNotice = null },
                 onPaste = {
-                    addMenuOpen = false
-                    clipboard?.let { navigation.push(Href.Named("/add-torrent", mapOf("source" to it))) }
+                    // Read again on the tap: a link copied inside Maglev's browser came after the menu opened.
+                    val clip = clipboardText(androidContext)
+                    when {
+                        clip.isNullOrEmpty() -> pasteNotice = TransfersHomeCopy.clipboardEmpty
+                        !isAddableLink(clip) -> pasteNotice = TransfersHomeCopy.clipboardNoLink
+                        else -> {
+                            addMenuOpen = false
+                            navigation.push(Href.Named("/add-torrent", mapOf("source" to clip)))
+                        }
+                    }
                 },
                 onType = {
                     addMenuOpen = false
@@ -857,7 +881,6 @@ private fun DownloadCard(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = MaglevSpacing.lg)
-            .heightIn(min = heights.card.dp)
             .clip(shape)
             .background(if (selected) colors.accent.copy(alpha = 0.08f) else colors.surface)
             .border(1.dp, if (selected) colors.accent else colors.border, shape),
@@ -868,7 +891,7 @@ private fun DownloadCard(
             scaleTo = 0.99f,
             role = Role.Button,
             shape = shape,
-            modifier = Modifier.fillMaxWidth().semantics {
+            modifier = Modifier.fillMaxWidth().heightIn(min = heights.card.dp).semantics {
                 contentDescription = label
                 if (selectionMode) this.selected = selected
             },
@@ -944,7 +967,6 @@ private fun TorrentCard(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = MaglevSpacing.lg)
-            .heightIn(min = heights.card.dp)
             .clip(shape)
             .background(if (selected) colors.accent.copy(alpha = 0.08f) else colors.surface)
             .border(1.dp, if (selected) colors.accent else colors.border, shape),
@@ -955,7 +977,7 @@ private fun TorrentCard(
             scaleTo = 0.99f,
             role = Role.Button,
             shape = shape,
-            modifier = Modifier.fillMaxWidth().semantics {
+            modifier = Modifier.fillMaxWidth().heightIn(min = heights.card.dp).semantics {
                 contentDescription = listOfNotNull(torrent.name, summary.lead, summary.pct, summary.value).joinToString(", ")
                 if (selectionMode) this.selected = selected
             },
@@ -1017,7 +1039,6 @@ private fun DebridCard(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = MaglevSpacing.lg)
-            .heightIn(min = heights.card.dp)
             .clip(shape)
             .background(if (selected) colors.accent.copy(alpha = 0.08f) else colors.surface)
             .border(1.dp, if (selected) colors.accent else colors.border, shape),
@@ -1028,7 +1049,7 @@ private fun DebridCard(
             scaleTo = 0.99f,
             role = Role.Button,
             shape = shape,
-            modifier = Modifier.fillMaxWidth().semantics {
+            modifier = Modifier.fillMaxWidth().heightIn(min = heights.card.dp).semantics {
                 contentDescription = "${row.job.name}, ${status.text}"
                 if (selectionMode) this.selected = selected
             },
@@ -1083,8 +1104,8 @@ private fun DebridCard(
 
 /**
  * The one status line of a card. Left: a phrase that ellipsizes, then the percent as its own
- * text. Right: one value in a fixed-width slot. The font-scale stacking of the RN line waits on
- * a window-size read; the single-row form is what this draws.
+ * text. Right: one value. The fixed-width value slot and the font-scale stacking of the RN line
+ * wait on a font-style and window-size read; the single-row form is what this draws.
  */
 @Composable
 private fun StatusLine(status: CardStatus) {
@@ -1124,9 +1145,9 @@ private fun StatusLine(status: CardStatus) {
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun AddFab(onPress: () -> Unit) {
+private fun AddFab(modifier: Modifier = Modifier, onPress: () -> Unit) {
     val colors = MaglevTheme.colors
-    Box(Modifier.fillMaxWidth().padding(end = MaglevSpacing.lg, bottom = MaglevSpacing.lg), contentAlignment = Alignment.CenterEnd) {
+    Box(modifier.padding(end = MaglevSpacing.lg, bottom = MaglevSpacing.lg), contentAlignment = Alignment.CenterEnd) {
         PressableScale(
             onPress = onPress,
             shape = RoundedCornerShape(MaglevRadius.pill),
@@ -1154,16 +1175,17 @@ private fun BulkBar(name: String?, onPause: () -> Unit, onResume: () -> Unit, on
     val type = MaglevTheme.type
     val fontScale = LocalDensity.current.fontScale
     Column(Modifier.fillMaxWidth().background(colors.surface)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
         // With bigger text the name would not fit on one line; the selected card above still names it.
         if (name != null && fontScale <= 1.15f) {
-            Box(Modifier.fillMaxWidth().border(1.dp, colors.border).padding(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.sm)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.sm)) {
                 KitText(name, type.mono, colors.text, Modifier.fillMaxWidth(), MaglevTypeSize.md, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
         }
         Row(
             Modifier
                 .fillMaxWidth()
-                .border(1.dp, colors.border)
                 .padding(horizontal = MaglevSpacing.lg, vertical = MaglevSpacing.sm),
             horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
         ) {
@@ -1369,8 +1391,8 @@ private fun ClearFinishedSheet(count: Int, onConfirm: () -> Unit, onClose: () ->
         subtitle = TransfersHomeCopy.clearFinishedSheetBody,
         actions = {
             Row(horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-                Button(TransfersHomeCopy.clear, onConfirm, icon = "check", fullWidth = true, modifier = Modifier.weight(1f))
                 Button(TransfersHomeCopy.cancel, onClose, variant = ButtonVariant.Ghost, fullWidth = true, modifier = Modifier.weight(1f))
+                Button(TransfersHomeCopy.clear, onConfirm, icon = "check", fullWidth = true, modifier = Modifier.weight(1f))
             }
         },
     ) {}
@@ -1397,8 +1419,8 @@ private fun DeleteSheet(
             subtitle = TransfersHomeCopy.NOTHING_DOWNLOADED,
             actions = {
                 Row(horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-                    Button(TransfersHomeCopy.remove, { onConfirm(false) }, icon = "trash", variant = ButtonVariant.Danger, fullWidth = true, modifier = Modifier.weight(1f))
                     Button(TransfersHomeCopy.cancel, onClose, variant = ButtonVariant.Ghost, fullWidth = true, modifier = Modifier.weight(1f))
+                    Button(TransfersHomeCopy.remove, { onConfirm(false) }, icon = "trash", variant = ButtonVariant.Danger, fullWidth = true, modifier = Modifier.weight(1f))
                 }
             },
         ) {}
@@ -1411,8 +1433,8 @@ private fun DeleteSheet(
             subtitle = if (size != null) TransfersHomeCopy.deleteSize(size) else TransfersHomeCopy.DELETE_SUBTITLE,
             actions = {
                 Row(horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-                    Button(TransfersHomeCopy.deleteConfirm(size), { onConfirm(true) }, icon = "trash", variant = ButtonVariant.Danger, fullWidth = true, modifier = Modifier.weight(1f))
                     Button(TransfersHomeCopy.cancel, onClose, variant = ButtonVariant.Ghost, fullWidth = true, modifier = Modifier.weight(1f))
+                    Button(TransfersHomeCopy.deleteConfirm(size), { onConfirm(true) }, icon = "trash", variant = ButtonVariant.Danger, fullWidth = true, modifier = Modifier.weight(1f))
                 }
             },
         ) {}
@@ -1425,8 +1447,9 @@ private fun DeleteSheet(
         actions = {
             Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-                    Button(TransfersHomeCopy.deleteFiles, { confirming = true }, icon = "trash", variant = ButtonVariant.Danger, fullWidth = true, modifier = Modifier.weight(1f))
+                    // ButtonPair draws its first child on the right: Keep files stays on the left.
                     Button(TransfersHomeCopy.keepFiles, { onConfirm(false) }, variant = ButtonVariant.Secondary, fullWidth = true, modifier = Modifier.weight(1f))
+                    Button(TransfersHomeCopy.deleteFiles, { confirming = true }, icon = "trash", variant = ButtonVariant.Danger, fullWidth = true, modifier = Modifier.weight(1f))
                 }
                 Button(TransfersHomeCopy.cancel, onClose, variant = ButtonVariant.Ghost, fullWidth = true)
             }
@@ -1438,6 +1461,8 @@ private fun DeleteSheet(
 @Composable
 private fun AddMenuSheet(
     clipboard: String?,
+    notice: String?,
+    onDismissNotice: () -> Unit,
     onPaste: () -> Unit,
     onType: () -> Unit,
     onAddMultiple: () -> Unit,
@@ -1447,6 +1472,9 @@ private fun AddMenuSheet(
     onClose: () -> Unit,
 ) {
     MaglevSheet(TransfersHomeCopy.addTitle, onClose) {
+        if (notice != null) {
+            Banner(notice, Modifier.padding(bottom = MaglevSpacing.sm), tone = BannerTone.Warning, compact = true, onDismiss = onDismissNotice)
+        }
         ListRow(title = TransfersHomeCopy.pasteLink, subtitle = clipboardHint(clipboard) ?: TransfersHomeCopy.pasteHint, icon = "clipboard", onPress = onPaste)
         ListRow(title = TransfersHomeCopy.typeLink, subtitle = TransfersHomeCopy.typeHint, icon = "link", onPress = onType)
         ListRow(title = TransfersHomeCopy.multipleTitle, subtitle = TransfersHomeCopy.multipleHint, icon = "queue", onPress = onAddMultiple)

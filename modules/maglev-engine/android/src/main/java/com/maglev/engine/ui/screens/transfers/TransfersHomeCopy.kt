@@ -77,6 +77,10 @@ internal object TransfersHomeCopy {
     val openBrowser: String = "Open the browser"
     val browseHint: String = "Find a file or video on a web page"
 
+    // ---- Notices (notices.inline) ----
+    const val clipboardEmpty: String = "Your clipboard is empty."
+    const val clipboardNoLink: String = "What you copied isn't a link."
+
     // ---- Delete sheet ----
     const val NOTHING_DOWNLOADED: String = "Nothing was downloaded, so there are no files to delete."
 

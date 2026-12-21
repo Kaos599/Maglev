@@ -542,6 +542,16 @@ class TransfersHomeLogicTest {
         assertEquals("Your TorBox account is full", debridStatus(DebridItem(debrid(phase = "limit"), emptyList())).lead)
     }
 
+    @Test
+    fun onlyALinkIsAddable() {
+        assertTrue(isAddableLink("magnet:?xt=urn:btih:abc"))
+        assertTrue(isAddableLink("  https://example.com/file.zip "))
+        assertFalse(isAddableLink("hello"))
+        assertFalse(isAddableLink("https://"))
+        assertFalse(isAddableLink("ftp://example.com/x"))
+        assertFalse(isAddableLink("https://example.com/a b"))
+    }
+
     private companion object {
         /** value to expected, shared with scripts/test-compose-transfers.js. */
         val BYTE_VECTORS = listOf(
