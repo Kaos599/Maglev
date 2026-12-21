@@ -178,6 +178,11 @@ internal fun DownloadScreen(
         existingDismissed = false
     }
 
+    // The engine's list can gain an existing file again (a new answer arrived): open the sheet for it.
+    LaunchedEffect(d.existing) {
+        if (d.existing != null) existingDismissed = false
+    }
+
     // A download that leaves its pause closes Change link and its choice.
     val state = d.state
     var previousState by remember { mutableStateOf(state) }

@@ -88,7 +88,9 @@ internal class EngineDownloadActions : DownloadPageActions {
 
     override suspend fun share(id: String): Boolean = io { EngineHost.shareDownload(id).ok() }
 
-    override suspend fun scanFileHealth() = io { EngineHost.scanFileHealth() }
+    override suspend fun scanFileHealth() {
+        io { EngineHost.scanFileHealth() }
+    }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 }
