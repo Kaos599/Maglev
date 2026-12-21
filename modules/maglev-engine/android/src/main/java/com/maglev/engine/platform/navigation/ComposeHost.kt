@@ -31,6 +31,8 @@ internal data class ComposeThemeOptions(
     val accent: MaglevAccent = MaglevAccent.LIME,
     val fontStyle: MaglevFontStyle = MaglevFontStyle.CLEAN,
     val pureBlack: Boolean = false,
+    /** Settings › Vibration: whether controls may buzz. */
+    val hapticsEnabled: Boolean = true,
 )
 
 /**
@@ -67,6 +69,7 @@ internal class ComposeHost(
                 accent = theme.accent,
                 fontStyle = theme.fontStyle,
                 pureBlack = theme.pureBlack,
+                hapticsEnabled = theme.hapticsEnabled,
             ) {
                 ComposeNavHost(navigator, screens, navigator)
             }

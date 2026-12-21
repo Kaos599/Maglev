@@ -17,24 +17,32 @@ internal object ComposeData {
     @Volatile
     private var settingsHolder: SettingsStore? = null
 
+    /** The app context [attach] saw, for the phone's light/dark scheme on every reload. */
+    @Volatile
+    private var appContext: Context? = null
+
     /** The settings holder, or null before [attach] ran (no host, no settings). */
     val settings: SettingsStore?
         get() = settingsHolder
 
     /** Opens the settings holder on the app context and reads the saved payload. Safe to call twice. */
     fun attach(context: Context) {
+        appContext = context.applicationContext
         if (settingsHolder == null) {
             synchronized(this) {
                 if (settingsHolder == null) settingsHolder = SettingsStore.open(context)
             }
         }
-        settingsHolder?.reload()
+        settingsHolder?.reload(systemLight())
     }
 
     /** Back in the foreground: the React Native screens may have changed a setting meanwhile. */
     fun onForeground() {
-        settingsHolder?.reload()
+        settingsHolder?.reload(systemLight())
     }
+
+    /** The phone's scheme now, or dark before [attach] (no context). */
+    private fun systemLight(): Boolean = appContext?.let { isSystemLight(it.resources.configuration.uiMode) } ?: false
 
     /** One event from EngineHost, the same body JavaScript gets. */
     fun onEngineEvent(name: String, body: Map<String, Any?>) {

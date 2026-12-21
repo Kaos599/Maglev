@@ -70,6 +70,16 @@ class SettingsStateTest {
     }
 
     @Test
+    fun `the phone's scheme is read from uiMode`() {
+        // Configuration.UI_MODE_NIGHT_NO = 0x10, UI_MODE_NIGHT_YES = 0x20, mask 0x30.
+        assertTrue(isSystemLight(0x10))
+        assertFalse(isSystemLight(0x20))
+        // Other uiMode bits (the type of device) do not matter.
+        assertTrue(isSystemLight(0x11))
+        assertFalse(isSystemLight(0x21))
+    }
+
+    @Test
     fun `the mode is saved as chosen, not as it resolved`() {
         // System follows the phone for the theme, but the choice stays System for Settings.
         val system = appearanceOf(mapOf("appearance" to mapOf("mode" to "system")), systemLight = true)

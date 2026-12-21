@@ -60,6 +60,13 @@ internal val ACCENT_NAMES: List<String> = listOf("lime", "cyan", "pink", "orange
 internal val FONT_STYLES: Set<String> = setOf("clean", "retro", "mono")
 
 /**
+ * Whether the phone is in light mode, from `Configuration.uiMode`. The values are Android's
+ * `UI_MODE_NIGHT_MASK` (0x30) and `UI_MODE_NIGHT_NO` (0x10); they are written here so this file
+ * stays plain Kotlin, and the test pins them.
+ */
+internal fun isSystemLight(uiMode: Int): Boolean = (uiMode and 0x30) == 0x10
+
+/**
  * The appearance a saved settings body asks for:
  * - `mode`: a saved `system` follows the phone ([systemLight]); an unknown value is oled. The
  *   chosen value is kept in [UiAppearance.modeChoice] so Settings › Mode can show it selected;

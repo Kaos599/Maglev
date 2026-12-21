@@ -162,8 +162,8 @@ internal class TabPrefsStore(
             } catch (_: Exception) {
                 null
             }
-        val migrated = read(MIGRATED_KEY) == "1"
         return try {
+            val migrated = read(MIGRATED_KEY) == "1"
             val value = if (parsed != null && !migrated) migrateTabPrefs(normalizeTabPrefs(parsed)) else normalizeTabPrefs(parsed)
             if (!migrated) {
                 if (parsed != null) write(PREFS_KEY, Json.toJson(prefsJson(value)))

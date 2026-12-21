@@ -39,9 +39,13 @@ internal class SettingsStore(private val kv: SettingsKv) {
     private val _appearance = MutableStateFlow(UiAppearance())
     val appearance: StateFlow<UiAppearance> = _appearance.asStateFlow()
 
-    /** Re-reads the saved payload. Never throws: an unreadable payload keeps every default. */
-    fun reload() {
-        _appearance.value = appearanceOf(settingsBody(kv.read()))
+    /**
+     * Re-reads the saved payload. Never throws: an unreadable payload keeps every default.
+     * [systemLight] is the phone's current scheme, so a saved `system` mode resolves the way
+     * ThemeContext resolves it (the caller has the context; this store has no window).
+     */
+    fun reload(systemLight: Boolean = false) {
+        _appearance.value = appearanceOf(settingsBody(kv.read()), systemLight)
     }
 
     /**

@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.ui.theme.LocalHapticsEnabled
 import com.maglev.engine.ui.theme.MaglevRadius
 import kotlin.math.roundToInt
 
@@ -48,12 +49,14 @@ internal fun PressableScale(
     val pressed by interaction.collectIsPressedAsState()
     val amount = pressAmount(pressed, enabled)
     val haptics = LocalHapticFeedback.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     val scale = 1f + (scaleTo - 1f) * amount
     val sink = (KitMotion.sinkDp * amount).roundToInt().dp
     val chosen = selected
     val press: () -> Unit = {
         onPress()
-        if (haptic != null) haptics.performHapticFeedback(haptic.type())
+        // Settings › Vibration turns every buzz off; the theme provides the flag.
+        if (haptic != null && hapticsEnabled) haptics.performHapticFeedback(haptic.type())
     }
     Box(
         modifier =

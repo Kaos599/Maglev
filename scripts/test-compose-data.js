@@ -216,7 +216,7 @@ function balanced(src) {
     /FILE_NAME_LINES_KEY = "maglev\.files\.nameLines\.v1"/.test(nameLines) &&
     tsTransfersPrefs.includes("maglev.transfers.nameLines.v1") && tsTransfersPrefs.includes("maglev.files.nameLines.v1"));
   check('name lines only accept 0 to 3',
-    /return if \(n in 0\.\.3\) n else DEFAULT_NAME_LINES/.test(nameLines) &&
+    /if \(n == 0\.0 \|\| n == 1\.0 \|\| n == 2\.0 \|\| n == 3\.0\) n\.toInt\(\) else DEFAULT_NAME_LINES/.test(nameLines) &&
     /n === 0 \|\| n === 1 \|\| n === 2 \|\| n === 3 \? n : DEFAULT_NAME_LINES/.test(tsTransfersPrefs));
 
   const tabPrefsTs = await import(pathToFileURL(path.join(ROOT, 'components/tabs/tabPrefs.ts')).href);
@@ -317,6 +317,7 @@ function balanced(src) {
   check('the module fans the engine events out to ComposeData', /reactApplicationContext\.emitJsEvent\(name, body\)[\s\S]{0,200}ComposeData\.onEngineEvent\(name, body\)/.test(host));
   check('the event is the one the bridge listens to', /"onTelemetry" -> transfers\.onTelemetry\(body\)/.test(composeData) && /sub\('onTelemetry'/.test(bridge));
   check('settings attach at start and reload on foreground', /context\?\.let \{ ComposeData\.attach\(it\) \}/.test(host) && /ComposeData\.onForeground\(\)/.test(host));
+  check('the phone scheme reaches the saved mode', /fun reload\(systemLight: Boolean = false\)/.test(settingsStore) && /reload\(systemLight\(\)\)/.test(composeData) && /isSystemLight\(it\.resources\.configuration\.uiMode\)/.test(composeData));
   check('init and restart report the engine status', (host.match(/ComposeData\.onInitResult\(it\)/g) || []).length === 2);
 
   // --- tests ----------------------------------------------------------------------------------

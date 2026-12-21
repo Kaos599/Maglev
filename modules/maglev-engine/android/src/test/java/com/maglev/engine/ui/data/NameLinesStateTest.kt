@@ -21,6 +21,9 @@ class NameLinesStateTest {
         assertEquals(2, normalizeNameLines("2"))
         assertEquals(3, normalizeNameLines("3"))
         assertEquals(3, normalizeNameLines(" 3 "))
+        // Read as a number, like the RN Number(): a hand-edited "2.0" is 2.
+        assertEquals(2, normalizeNameLines("2.0"))
+        assertEquals(2, normalizeNameLines("2e0"))
     }
 
     @Test

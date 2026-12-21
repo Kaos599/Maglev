@@ -19,10 +19,13 @@ internal const val FILE_NAME_LINES_KEY = "maglev.files.nameLines.v1"
 /** Every choice the screen offers, in the RN order: 1, 2, 3, then the whole name. */
 internal val NAME_LINES_CHOICES: List<Int> = listOf(1, 2, 3, 0)
 
-/** A stored value that is not 0, 1, 2 or 3 (an old build, a hand-edited store) falls back to the default. */
+/**
+ * A stored value that is not 0, 1, 2 or 3 (an old build, a hand-edited store) falls back to the
+ * default. Read as a number like the RN `Number(raw)`, so "2.0" is 2 and "2e0" is 2.
+ */
 internal fun normalizeNameLines(raw: String?): Int {
-    val n = raw?.trim()?.toIntOrNull() ?: return DEFAULT_NAME_LINES
-    return if (n in 0..3) n else DEFAULT_NAME_LINES
+    val n = raw?.trim()?.toDoubleOrNull() ?: return DEFAULT_NAME_LINES
+    return if (n == 0.0 || n == 1.0 || n == 2.0 || n == 3.0) n.toInt() else DEFAULT_NAME_LINES
 }
 
 /**
@@ -43,15 +46,23 @@ internal class NameLinesStore(
     fun setTransfer(lines: Int) {
         val next = normalizeNameLines(lines.toString())
         if (next == _transfer.value) return
-        write(TRANSFER_NAME_LINES_KEY, next.toString())
         _transfer.value = next
+        try {
+            write(TRANSFER_NAME_LINES_KEY, next.toString())
+        } catch (_: Exception) {
+            // Kept in memory only.
+        }
     }
 
     fun setFile(lines: Int) {
         val next = normalizeNameLines(lines.toString())
         if (next == _file.value) return
-        write(FILE_NAME_LINES_KEY, next.toString())
         _file.value = next
+        try {
+            write(FILE_NAME_LINES_KEY, next.toString())
+        } catch (_: Exception) {
+            // Kept in memory only.
+        }
     }
 
     companion object {

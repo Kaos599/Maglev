@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.ui.theme.LocalHapticsEnabled
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevTheme
 
@@ -48,6 +49,7 @@ internal fun Toggle(
 ) {
     val colors = MaglevTheme.colors
     val haptics = LocalHapticFeedback.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     val reduce = rememberReduceMotion()
     val interaction = remember { MutableInteractionSource() }
     val knob by animateFloatAsState(
@@ -71,7 +73,7 @@ internal fun Toggle(
                     enabled = !disabled,
                     role = Role.Switch,
                 ) {
-                    if (!silent) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (!silent && hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onValueChange(!value)
                 }
                 .semantics { contentDescription = accessibilityLabel },
