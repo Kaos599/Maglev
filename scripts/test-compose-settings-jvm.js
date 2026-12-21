@@ -26,6 +26,7 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const PURE = [
   `${SCREEN}/SettingsIndex.kt`,
   `${SCREEN}/SettingsSearch.kt`,
+  `${SCREEN}/SliderLogic.kt`,
   `${SCREEN}/appearance/InterfaceCopy.kt`,
   `${SCREEN}/hub/SettingsHubCopy.kt`,
   `${SCREEN}/hub/SettingsHubLogic.kt`,
@@ -151,6 +152,7 @@ check(`Compose files are excluded (${impure.join(', ')})`, impure.length > 0);
 const TEST_FILES = [
   `${SCREEN_TEST}/SettingsSearchTest.kt`,
   `${SCREEN_TEST}/SettingsHubLogicTest.kt`,
+  `${SCREEN_TEST}/SliderLogicTest.kt`,
   `${DATA_TEST}/HubValuesTest.kt`,
   `${DATA_TEST}/TabPrefsStateTest.kt`,
 ];
@@ -162,7 +164,7 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers search, focus, the hub rows and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'HubValuesTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check('the suite covers search, focus, the hub rows, the slider stops and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'HubValuesTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-settings-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];
