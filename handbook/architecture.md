@@ -8,13 +8,13 @@ The exact calls and JSON between the layers are in [engine-boundary.md](engine-b
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
-│ TypeScript: React Native 0.88, Expo SDK 58, expo-router       │
+│ TypeScript: React Native 0.88, Hermes, New Architecture       │
 │ app/  components/  context/  utils/  constants/               │
 │ Screens, copy, settings, search, feeds, browser UI, assistant │
 └──────────────────────────────┬────────────────────────────────┘
                  maglevEngine  │  MaglevNativeBridge.ts
 ┌──────────────────────────────▼────────────────────────────────┐
-│ Kotlin: Expo module MaglevEngine (modules/maglev-engine/android)│
+│ Kotlin: native module MaglevEngine (modules/maglev-engine)    │
 │ EngineHost: start/stop, poll loop, rules, service, storage,   │
 │ notifications, WebView, updater, yt-dlp, WorkManager jobs     │
 └──────────────────────────────┬────────────────────────────────┘
@@ -61,10 +61,10 @@ If a rule blocks a transfer partway (Wi-Fi lost with Wi-Fi only on), Kotlin call
 
 | State | Layer | Stored in | Survives process death |
 |---|---|---|---|
-| User settings (`MaglevSettings`) | TS | expo-sqlite kv-store through `MaglevSettingsStore.ts`, read synchronously so the first frame has them. `SettingsContext` holds the live copy. | yes |
+| User settings (`MaglevSettings`) | TS | the kv-store through `MaglevSettingsStore.ts`, read synchronously so the first frame has them. `SettingsContext` holds the live copy. | yes |
 | Other preferences (search, browser, tabs, feeds, Watches, tips…) | TS | kv-store through `utils/prefs/kv.ts` | yes |
-| Browser history and saved tabs | TS | expo-sqlite database, `utils/history/db.ts` | yes (private tabs never saved) |
-| Assistant API keys | TS | expo-secure-store; never written to backups | yes |
+| Browser history and saved tabs | TS | native SQLite database, `utils/history/db.ts` | yes (private tabs never saved) |
+| Assistant API keys | TS | native secure store; never written to backups | yes |
 | Transfer list for the first frame | TS | `utils/transferCache.ts`: names, sizes and states the engine last reported, never speeds | yes |
 | Live telemetry, notices, the undo window, pending taps | TS | `EngineContext` | no; rebuilt from the next poll |
 | What the user wants: Shut down, Pause all, "work wanted", schedule held, the last heartbeat | Kotlin | SharedPreferences `maglev_engine`, `maglev_schedule`, `maglev_governance` | yes. A restart reads these first. |
@@ -140,7 +140,7 @@ Only numbers the code enforces. `scripts/test-power-budget.js` checks the servic
 ## Repo map
 
 ```
-app/                       Screens (expo-router). (tabs)/ holds Transfers, Search, Feeds, Browse, Assistant, Settings.
+app/                       Screens (file-based routes). (tabs)/ holds Transfers, Search, Feeds, Browse, Assistant, Settings.
   settings/                One file per settings page.
 components/                UI pieces, grouped by screen (transfers/, detail/, browser/, search/, assistant/, ui/…).
 context/                   EngineContext (transfers), SettingsContext, ThemeContext.
@@ -150,10 +150,10 @@ utils/                     Logic without React: admission, copy builders, search
 modules/maglev-engine/
   src/                     The TS side of the boundary: types, the bridge, settings store, toNativeConfig,
                            the dev-only simulator, the browser view component.
-  android/                 Kotlin: the Expo modules, EngineHost, NativeCore, the service, storage, rules,
+  android/                 Kotlin: the native modules, EngineHost, NativeCore, the service, storage, rules,
                            browser, updater, feeds, video sites, share. Unit tests in android/src/test/.
 native/maglev-core/        Rust engine. src/ for the code, vendor/ for patched librqbit and the TLS shim.
-plugins/                   Expo config plugins: ABI splits, signing, share intents, app icons, backup rules.
+plugins/                   config transforms: ABI splits, signing, share intents, app icons, backup rules.
 scripts/                   Checks (test-*.js), generators (gen-icons, gen-licenses), release tools.
 .maestro/                  End-to-end flows run on an emulator in CI.
 .github/workflows/         ci.yml (every push and PR), release-apk.yml (tags), pull-release.yml (manual), e2e.yml, pages.yml, audit.yml.
