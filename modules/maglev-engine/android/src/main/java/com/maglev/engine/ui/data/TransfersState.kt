@@ -89,7 +89,22 @@ internal data class StatsTag(
 /** A saved stream's progress, the parts of `DownloadStream` a list row shows. */
 internal data class DownloadStream(val kind: String, val segmentsDone: Int, val segmentsTotal: Int)
 
-/** One link download's list row, the fields of `DownloadSnapshot` the transfers list reads. */
+/** `ExistingFile`: a file already in the folder when a link was added (MaglevEngine.types.ts). */
+internal data class ExistingFileRow(
+    /** `finished`: a file with the wanted name. `part`: Maglev's own unfinished files. */
+    val kind: String,
+    /** Maglev wrote it in this install and can open it. */
+    val own: Boolean,
+    /** Its bytes were compared with the link. */
+    val checked: Boolean,
+    val size: Long?,
+)
+
+/**
+ * One link download's row, the fields of `DownloadSnapshot` the list and detail screens read.
+ * The first group is what the transfers list needs; the second is what the download page adds
+ * (`app/download/[id].tsx`), so both screens read one mapping and there is no second snapshot.
+ */
 internal data class DownloadRow(
     val id: String,
     val name: String,
@@ -119,6 +134,37 @@ internal data class DownloadRow(
     val segmentsMobile: Int,
     val stream: DownloadStream?,
     val finishedAt: Long,
+    // The detail page's fields.
+    val existing: ExistingFileRow? = null,
+    /** The link is private to the user's debrid account: never copy it. */
+    val secretLink: Boolean = false,
+    val pageUrl: String? = null,
+    /** Started from a video-site read: the shown link is the page, not the stream server. */
+    val fromRead: Boolean = false,
+    /** Boost did not use mobile data for this download. */
+    val boostOff: Boolean = false,
+    /** A needs_link download whose whole bytes are unproven: Start over can drop them. */
+    val unprovenWhole: Boolean = false,
+    /** A needs_link download with a pause kept for it. */
+    val keepsPause: Boolean = false,
+    /** A needs_link download that lost a link whose only secret was its token. */
+    val linkNotKept: Boolean = false,
+    /** This download's own speed limit, 0 = none. */
+    val downLimitBps: Long = 0,
+    val sortedInto: String? = null,
+    val sortFallback: Boolean = false,
+    /** The file's key inside its debrid job. */
+    val fileKey: String? = null,
+    /** The HTTP status of an HTTP_STATUS error, for the final-4xx rule. */
+    val httpStatus: Int? = null,
+    /** Seconds spent downloading (then joining): the "Done in" line. */
+    val activeSecs: Long = 0,
+    /** Payload bytes this engine downloaded: the average speed. */
+    val sessionBytes: Long = 0,
+    val bytesWifi: Long = 0,
+    val bytesMobile: Long = 0,
+    /** `audioConvert.format` while the sound is converted after downloading (mp3, opus, m4a), else null. */
+    val audioFormat: String? = null,
 )
 
 /** One debrid job's list row, the scalar fields of `DebridJob`. Its files belong to the detail screen. */
@@ -257,6 +303,24 @@ internal fun downloadRow(raw: Map<String, Any?>): DownloadRow = DownloadRow(
     segmentsMobile = raw.int("segmentsMobile"),
     stream = streamOf(raw["stream"]),
     finishedAt = raw.long("finishedAt"),
+    existing = existingFileOf(raw["existing"]),
+    secretLink = raw.flag("secretLink"),
+    pageUrl = raw.textOrNull("pageUrl"),
+    fromRead = raw.flag("fromRead"),
+    boostOff = raw.flag("boostOff"),
+    unprovenWhole = raw.flag("unprovenWhole"),
+    keepsPause = raw.flag("keepsPause"),
+    linkNotKept = raw.flag("linkNotKept"),
+    downLimitBps = raw.long("downLimitBps"),
+    sortedInto = raw.textOrNull("sortedInto"),
+    sortFallback = raw.flag("sortFallback"),
+    fileKey = raw.textOrNull("fileKey"),
+    httpStatus = ((raw["error"] as? Map<*, *>)?.get("httpStatus") as? Number)?.toInt(),
+    activeSecs = raw.long("activeSecs"),
+    sessionBytes = raw.long("sessionBytes"),
+    bytesWifi = raw.long("bytesWifi"),
+    bytesMobile = raw.long("bytesMobile"),
+    audioFormat = ((raw["audioConvert"] as? Map<*, *>)?.get("format")) as? String,
 )
 
 /** A `DebridJob` as a row. `addedByMaglev` stays null for an older engine that did not say. */
@@ -323,6 +387,17 @@ private fun streamOf(raw: Any?): DownloadStream? {
         kind = map["kind"] as? String ?: "",
         segmentsDone = (map["segmentsDone"] as? Number)?.toInt() ?: 0,
         segmentsTotal = (map["segmentsTotal"] as? Number)?.toInt() ?: 0,
+    )
+}
+
+/** `existing`: absent means null; a present map keeps its own fields, false when the engine did not say. */
+private fun existingFileOf(raw: Any?): ExistingFileRow? {
+    val map = raw as? Map<*, *> ?: return null
+    return ExistingFileRow(
+        kind = map["kind"] as? String ?: "",
+        own = map["own"] == true,
+        checked = map["checked"] == true,
+        size = (map["size"] as? Number)?.toLong(),
     )
 }
 
