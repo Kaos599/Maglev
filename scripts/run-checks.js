@@ -236,6 +236,8 @@ test-sort-classifier|engine,downloads|File-type classifier and sortPreview contr
 test-compose-kit|ui|The Compose kit keeps the RN primitives' props, tokens and accessibility contract.
 test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stack, routes, back, links and tabs.
 test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
+test-compose-updates|ui|The Compose Settings › Updates screen keeps the RN copy, keys and accessibility contract.
+test-compose-updates-jvm|ui|The pure Updates model, prefs and screen decisions pass JUnit against android.jar.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
