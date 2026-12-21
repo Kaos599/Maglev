@@ -129,7 +129,7 @@ const onRoot = { mode: 'main', stack: [{ destination: 'transfers', params: {} }]
 const toTab = host.navigateState(onRoot, rules, '/search');
 check('navigate to a tab switches the tab instead of stacking it', toTab.tab === '/search' && toTab.stack.length === 1 && toTab.stack[0].destination === '/search');
 const toScreen = host.navigateState(onRoot, rules, '/torrent/abc');
-check('navigate to a plain screen still pushes', toScreen.stack.length === 2 && toScreen.stack[1].destination === '/torrent/abc');
+check('navigate to a plain screen still pushes', toScreen.stack.length === 2 && toScreen.stack[1].destination === '/torrent/[id]' && toScreen.stack[1].params.id === 'abc');
 const guarded = { mainOnly: new Set(), onboardingOnly: new Set(['/settings']) };
 check('navigate keeps the guard', host.navigateState(onRoot, guarded, '/settings') === null);
 
@@ -154,7 +154,7 @@ check('dismissAll then navigate both land', cell.stack.length === 1 && cell.stac
 cell = twoDeep;
 router.dismissAll();
 router.navigate('/torrent/abc');
-check('dismissAll then a push both land', cell.stack.length === 2 && cell.stack[0].destination === 'transfers' && cell.stack[1].destination === '/torrent/abc', JSON.stringify(cell));
+check('dismissAll then a push both land', cell.stack.length === 2 && cell.stack[0].destination === 'transfers' && cell.stack[1].destination === '/torrent/[id]' && cell.stack[1].params.id === 'abc', JSON.stringify(cell));
 cell = twoDeep;
 router.dismissAll();
 check('canDismiss sees the queued dismiss, not the old render', router.canDismiss() === false);
