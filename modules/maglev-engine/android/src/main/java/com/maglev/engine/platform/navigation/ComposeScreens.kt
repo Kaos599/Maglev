@@ -40,6 +40,8 @@ import com.maglev.engine.ui.data.UiDownloadFolder
 import com.maglev.engine.ui.data.UiStorageStatus
 import com.maglev.engine.ui.data.storageStatusOf
 import com.maglev.engine.ui.screens.download.DownloadScreen
+import com.maglev.engine.ui.screens.feeds.FeedsEngine
+import com.maglev.engine.ui.screens.feeds.FeedsScreen
 import com.maglev.engine.ui.screens.onboarding.OnboardingScreen
 import com.maglev.engine.ui.screens.search.SearchActions
 import com.maglev.engine.ui.screens.search.SearchScreen
@@ -82,6 +84,25 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
             // The Transfers home, first tab (US04). It reads the one transfers store the host feeds.
             "/" to ComposeScreen { params, navigation ->
                 TransfersHomeScreen(params, navigation, ComposeData.transfers, transfersActions)
+            },
+            // The Feeds tab (US03): the one FeedsStore, the Transfers list for the added marks, the Wi-Fi-only setting.
+            "/feeds" to ComposeScreen { _, navigation ->
+                val feeds = ComposeData.feeds
+                if (feeds != null) {
+                    val transfers by ComposeData.transfers.state.collectAsState()
+                    // Keyed by the ids, not the array: telemetry ticks every second, and a new Set would re-render every row.
+                    val inListKey = transfers.torrents.joinToString(",") { it.id.lowercase() }
+                    val inList = remember(inListKey) { if (inListKey.isEmpty()) emptySet() else inListKey.split(",").toSet() }
+                    val engine = remember {
+                        FeedsEngine(
+                            add = { source -> withContext(Dispatchers.IO) { EngineHost.addTorrent(source, emptyMap()) } },
+                            restart = { withContext(Dispatchers.IO) { EngineHost.restartEngine() } },
+                            metered = { withContext(Dispatchers.IO) { EngineHost.networkState()["metered"] == true } },
+                        )
+                    }
+                    val wifiOnly = remember { { ComposeData.hub?.data?.value?.wifiOnly == true } }
+                    FeedsScreen(navigation, feeds, engine, inList = inList, wifiOnly = wifiOnly)
+                }
             },
             // Settings › Tips, the pilot screen (US54).
             "/settings/tips" to ComposeScreen { params, navigation ->

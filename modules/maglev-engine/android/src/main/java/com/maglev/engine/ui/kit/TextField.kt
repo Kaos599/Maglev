@@ -188,8 +188,8 @@ internal fun TextField(
         val boxHeight =
             if (multiline) {
                 Modifier.heightIn(
-                    min = maxOf(minHeight, lineHeightDp * minLines.toFloat() + MaglevSpacing.md * 2),
-                    max = lineHeightDp * maxLines.toFloat() + MaglevSpacing.md * 2,
+                    min = maxOf(minHeight, lineHeightDp * minLines.toFloat() + MaglevSpacing.md * 2f),
+                    max = lineHeightDp * maxLines.toFloat() + MaglevSpacing.md * 2f,
                 )
             } else {
                 Modifier.heightIn(min = minHeight)

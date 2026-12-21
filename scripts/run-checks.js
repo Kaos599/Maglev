@@ -259,6 +259,8 @@ test-compose-updates-jvm|ui|The pure Updates model, prefs and screen decisions p
 test-compose-whatsnew-jvm|ui|The pure What's New Kotlin (release notes parser, copy, bundled notes) runs green under JUnit.
 test-compose-search|ui|The Compose Search tab keeps the RN copy, category and sort lists, states, accessibility contract and one search prefs payload.
 test-compose-search-jvm|ui|The pure search suite (result pipeline, filters, size range, saved prefs, request state) compiles against android.jar and passes under JUnit.
+test-compose-feeds|ui|The Compose Feeds tab keeps the RN copy, sections, states, accessibility contract and one data source.
+test-compose-feeds-jvm|ui|The pure Feeds suite (copy rules, saved payloads, store, parser) passes under JUnit, and the screen compiles against Compose when its jars are cached.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
