@@ -77,10 +77,9 @@ internal fun tabLabel(id: String, titles: Map<String, String> = emptyMap()): Str
  * The registry id of a destination: rooted, and the main root is the registry's "/".
  *
  * The model names the main root "transfers" (the Navigation.tla name) and stores that name in
- * its stack; every boundary (route context, pathname, screen lookup, tab bar, links) speaks
- * registry ids, so this is the one place the two names meet. The TypeScript facade compares the
- * names directly (state.tab === tab.id, destinationId === 'transfers'), which is the bug this
- * avoids on the Kotlin side.
+ * its stack; every boundary (route context, pathname, screen lookup, tab bar, links, rules)
+ * speaks registry ids, so this is the one place the two names meet. The TypeScript facade
+ * stores registry ids directly, so its equivalent is the identity.
  */
 internal fun canonicalId(destination: String): String = when {
     destination == NavigationState.MAIN_ROOT -> "/"

@@ -10,12 +10,13 @@ internal sealed interface DeepLinkResult {
 /**
  * The Compose layer's navigation, 1:1 with the React Native facade (navigationState.ts and
  * navigation.tsx): it owns one [NavigationState] and applies the same actions, so a ported
- * screen that calls push, replace, back, dismissTo, setParams or a tab lands where it did on
- * the React Native side. There is no second model: every action is a method of the state.
+ * screen that calls push, replace, navigate, back, dismissTo, setParams or a tab lands where
+ * it did on the React Native side. There is no second model: every action is a method of the
+ * state.
  *
  * This class is also the id boundary: the model names its main root `transfers`, the registry
- * calls it `/`, and every method here converts with [modelId] / [canonicalId] before it reads
- * or writes the state. The TypeScript facade still compares the two names directly.
+ * calls it `/`, and every method here converts with [canonicalId] / [modelId] before it reads
+ * or writes the state.
  *
  * Pure Kotlin (no Compose types), so JUnit can drive the whole navigation and the host can use
  * it without a composition. Listeners redraw a Compose host; they are called after the state
@@ -29,6 +30,9 @@ internal class ComposeNavigator(
         private set
 
     private val listeners = mutableListOf<(NavigationState) -> Unit>()
+
+    /** The tab shell's destinations, as registry ids. */
+    private val tabIds: Set<String> = tabDestinations().map { it.id }.toSet()
 
     /**
      * The entry each tab was showing when it was left, so its params are there on return.
@@ -52,45 +56,48 @@ internal class ComposeNavigator(
     }
 
     /**
-     * Applies [next] with the visible tab kept on the stack: the tab is the top when the top is
-     * a tab root (a push of a tab, a link, Back to one), else the tab the stack sits in. The
-     * model leaves the tab alone on a stack move (Navigation.tla: UNCHANGED tab), so the
-     * facade syncs it here instead of letting it drift.
+     * Applies [next] the way the React Native provider does: the tab follows the top screen
+     * when it is a tab destination, so the pathname, the tab and the stack never disagree.
      */
-    private fun applySynced(next: NavigationState?): Boolean = apply(next?.let(::synced))
+    private fun applySynced(next: NavigationState?): Boolean = apply(next?.syncTab(tabIds))
 
-    private fun synced(next: NavigationState): NavigationState {
-        val top = canonicalId(next.top.destination)
-        val root = canonicalId(next.stack.first().destination)
-        val tab = when {
-            isTab(top) -> top
-            isTab(root) -> root
-            else -> return next
-        }
-        return next.switchTab(modelId(tab))
-    }
-
-    /** Whether [id] (a registry id) is one of the tab shell's destinations. */
-    private fun isTab(id: String): Boolean = tabDestinations().any { it.id == id }
+    /** Whether [destination] (either name) is one of the tab shell's destinations. */
+    private fun isTab(destination: String): Boolean = canonicalId(destination) in tabIds
 
     override fun push(href: Href): Boolean {
         val resolved = resolveHref(href)
-        return applySynced(state.push(rules, modelId(resolved.id), resolved.params, resolved.pathParams))
+        return applySynced(state.push(rules, modelId(resolved.id), resolved.params))
     }
 
     override fun replace(href: Href): Boolean {
         val resolved = resolveHref(href)
-        return applySynced(state.replace(rules, modelId(resolved.id), resolved.params, resolved.pathParams))
+        return applySynced(state.replace(rules, modelId(resolved.id), resolved.params))
     }
 
-    /** expo-router's navigate is a push in this port (navigation.tsx, useRouter). */
-    override fun navigate(href: Href): Boolean = push(href)
+    /**
+     * expo-router's navigate, which is not a push: the page already on top is updated in
+     * place, a tab destination jumps to that tab instead of opening a second copy of its
+     * root, and a screen already deeper in the stack is returned to (the stack unwinds to it)
+     * rather than opened twice.
+     */
+    override fun navigate(href: Href): Boolean {
+        val resolved = resolveHref(href)
+        val id = canonicalId(resolved.id)
+        val next = when {
+            state.destinationId == id -> state.replace(rules, modelId(id), resolved.params)
+            id in tabIds -> state.switchTab(id).dismissTo(rules, modelId(id))
+            state.stack.any { canonicalId(it.destination) == id } ->
+                state.dismissTo(rules, modelId(id), resolved.params)
+            else -> state.push(rules, modelId(id), resolved.params)
+        }
+        return applySynced(next)
+    }
 
     override fun back(): Boolean = applySynced(state.back())
 
     override fun dismissTo(href: Href): Boolean {
         val resolved = resolveHref(href)
-        return applySynced(state.dismissTo(rules, modelId(resolved.id), resolved.params, resolved.pathParams))
+        return applySynced(state.dismissTo(rules, modelId(resolved.id), resolved.params))
     }
 
     override fun dismissAll(): Boolean = applySynced(state.dismissAll())
@@ -107,20 +114,15 @@ internal class ComposeNavigator(
     }
 
     /** The visible tab, without touching the stack. */
-    fun switchTab(tab: String): Boolean = apply(state.switchTab(modelId(tab)))
+    fun switchTab(tab: String): Boolean = apply(state.switchTab(tab))
 
     /** Opens a tab root, as the tab bar does: select the tab and drop everything above it. */
     fun openTab(tab: String): Boolean {
-        val target = modelId(tab)
+        val target = canonicalId(tab)
         retainTab()
         val saved = tabEntries[target]
-        val next = state.dismissTo(
-            rules,
-            saved?.destination ?: target,
-            saved?.params ?: emptyMap(),
-            saved?.pathParams ?: emptyMap(),
-        )
-        return applySynced(next?.switchTab(target))
+        val next = state.switchTab(target).dismissTo(rules, saved?.destination ?: modelId(target), saved?.params ?: emptyMap())
+        return applySynced(next)
     }
 
     /** Keeps the current tab root's entry (its params) before the stack is replaced. */
@@ -138,22 +140,22 @@ internal class ComposeNavigator(
      */
     fun handleBack(anchorTab: String = NavigationState.MAIN_ROOT): Boolean {
         if (applySynced(state.back())) return true
-        val anchor = modelId(anchorTab)
-        if (canonicalId(state.top.destination) == canonicalId(anchor)) return false
+        val anchor = canonicalId(anchorTab)
+        if (state.mode != NavMode.MAIN || state.destinationId == anchor) return false
         if (!rules.allows(state.mode, anchor)) return false
-        return openTab(anchor)
+        return applySynced(state.switchTab(anchor).dismissTo(rules, modelId(anchor)))
     }
 
     /** Whether [handleBack] has something to do, so a BackHandler knows whether to enable itself. */
     fun canHandleBack(anchorTab: String = NavigationState.MAIN_ROOT): Boolean {
         if (state.stack.size > 1) return true
-        val anchor = modelId(anchorTab)
-        return canonicalId(state.top.destination) != canonicalId(anchor) && rules.allows(state.mode, anchor)
+        val anchor = canonicalId(anchorTab)
+        return state.mode == NavMode.MAIN && state.destinationId != anchor && rules.allows(state.mode, anchor)
     }
 
     /** Opens a screen from a tip or a link: a tab is selected, anything else pushes with its focus. */
     override fun open(route: String, focus: String?): Boolean =
-        if (isTab(canonicalId(route))) {
+        if (isTab(route)) {
             openTab(route)
         } else {
             push(if (focus == null) Href.Path(route) else Href.Named(route, mapOf("focus" to focus)))
@@ -168,26 +170,32 @@ internal class ComposeNavigator(
 
     /**
      * A link from outside the app. A link to a tab selects that tab (cold or warm); any other
-     * link pushes, as a tap inside the app would. An [initial] link is a launch link, and
-     * expo-router's anchor applies (unstable_settings.anchor = '(tabs)' in app/_layout.tsx):
-     * it gets the mode's root underneath it so Back lands on the shell instead of leaving the
-     * app.
+     * link pushes, as a tap inside the app would. An [initial] link is a launch link, seeded
+     * exactly as stateForLink seeds the React Native host: a tab is the whole root screen, and
+     * any other route sits over [anchor] so Back lands on the tab shell.
      */
-    fun openDeepLink(link: String, initial: Boolean = false): DeepLinkResult {
+    fun openDeepLink(
+        link: String,
+        initial: Boolean = false,
+        anchor: String = NavigationState.MAIN_ROOT,
+    ): DeepLinkResult {
         val resolved = DeepLinks.resolve(link) ?: return DeepLinkResult.Unmatched
-        val id = modelId(resolved.destination.id)
+        val id = resolved.destination.id
         if (!rules.allows(state.mode, id)) return DeepLinkResult.Blocked
-        val next = when {
-            // A tab is selected, not stacked, whether the link is cold or warm.
-            isTab(canonicalId(id)) -> {
-                retainTab()
-                state.dismissTo(rules, id, resolved.params, resolved.pathParams)?.switchTab(id)
-            }
-            initial -> state.setMode(state.mode).push(rules, id, resolved.params, resolved.pathParams)
-            else -> state.push(rules, id, resolved.params, resolved.pathParams)
+        if (initial) {
+            val path = DeepLinks.pathOf(link) ?: return DeepLinkResult.Unmatched
+            // The launch stack is stateForLink's; only the guard mode belongs to this host.
+            apply(NavigationState.stateForLink(path, anchor, tabIds).copy(mode = state.mode))
+            return DeepLinkResult.Opened(id, resolved.params)
+        }
+        val next = if (isTab(id)) {
+            retainTab()
+            state.dismissTo(rules, modelId(id), resolved.params)?.switchTab(id)
+        } else {
+            state.push(rules, modelId(id), resolved.params)
         }
         if (next == null) return DeepLinkResult.Blocked
         applySynced(next)
-        return DeepLinkResult.Opened(resolved.destination.id, resolved.params)
+        return DeepLinkResult.Opened(id, resolved.params)
     }
 }

@@ -3,13 +3,12 @@ package com.maglev.engine.platform.navigation
 import java.net.URLDecoder
 
 /**
- * A link from outside the app, resolved to the screen it names and every value it carries.
- * [pathParams] is only what the path's [name] segments captured; [params] adds the query.
+ * A link from outside the app, resolved to the screen it names and every value it carries:
+ * the path's `[name]` values plus the query values, with the path winning a shared name.
  */
 internal data class DeepLink(
     val destination: Destination,
     val params: Map<String, String>,
-    val pathParams: Map<String, String>,
 )
 
 /**
@@ -42,30 +41,31 @@ internal object DeepLinks {
     }
 
     /**
-     * The screen [link] names with its params: the values its [name] segments captured plus the
-     * query values (a query value wins over a captured one with the same name, as expo-router's
-     * search params are spread over the route params). Null when no screen matches.
+     * The screen [link] names with its params: the values its `[name]` segments captured plus
+     * the query values, and the path wins when both name the same key, as resolveHref does.
+     * Null when no screen matches.
      */
     fun resolve(link: String): DeepLink? {
         val path = pathOf(link) ?: return null
         val match = RouteMatcher.match(path) ?: return null
         val captured = LinkedHashMap<String, String>()
         for ((key, value) in match.params) captured[key] = decodePath(value)
-        val params = LinkedHashMap(captured)
-        params.putAll(queryOf(path))
-        return DeepLink(match.destination, params, captured)
+        for ((key, value) in queryOf(path)) if (key !in captured) captured[key] = value
+        return DeepLink(match.destination, captured)
     }
 
-    /** The query values of [path], decoded; for a repeated key the last value wins. */
+    /**
+     * The query values of [path], decoded. The fragment is not part of the query, and a
+     * repeated key keeps its first value, as URLSearchParams.get reads it.
+     */
     fun queryOf(path: String): Map<String, String> {
-        val query = path.substringAfter('?', "").substringBefore('#')
+        val query = path.substringBefore('#').substringAfter('?', "")
         if (query.isEmpty()) return emptyMap()
         val out = LinkedHashMap<String, String>()
         for (pair in query.split('&')) {
             if (pair.isEmpty()) continue
             val key = decodeQuery(pair.substringBefore('='))
-            if (key.isEmpty()) continue
-            out[key] = decodeQuery(pair.substringAfter('=', ""))
+            if (key !in out) out[key] = decodeQuery(pair.substringAfter('=', ""))
         }
         return out
     }

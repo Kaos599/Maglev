@@ -38,14 +38,14 @@ class DeepLinkTest {
     }
 
     @Test
-    fun `a query value wins over a captured one`() {
+    fun `the path wins over a query value`() {
         val link = DeepLinks.resolve("/torrent/abc?id=xyz")!!
-        assertEquals("xyz", link.params["id"])
+        assertEquals("abc", link.params["id"])
     }
 
     @Test
-    fun `a repeated query key keeps the last value`() {
-        assertEquals(mapOf("a" to "2"), DeepLinks.queryOf("?a=1&a=2"))
+    fun `a repeated query key keeps the first value`() {
+        assertEquals(mapOf("a" to "1"), DeepLinks.queryOf("?a=1&a=2"))
     }
 
     @Test

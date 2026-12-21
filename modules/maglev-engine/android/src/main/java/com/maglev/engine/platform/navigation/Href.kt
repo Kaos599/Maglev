@@ -11,67 +11,52 @@ internal sealed interface Href {
 
     /**
      * A pathname and the params that go with it. The pathname may be a route pattern
-     * (`/torrent/[id]`) or a concrete path; the destination is always the registry's pattern.
+     * (`/torrent/[id]`) or a concrete path; its `[name]` slots are filled from [params].
      */
     data class Named(val pathname: String, val params: Map<String, String> = emptyMap()) : Href
 }
 
-/**
- * A registry destination and its params. [params] is everything the screen reads; [pathParams]
- * is only what the path captured, which is what fills the `[name]` slots of the pathname.
- */
+/** A destination id and everything a screen reads for it. */
 internal data class ResolvedHref(
     val id: String,
     val params: Map<String, String>,
-    val pathParams: Map<String, String>,
 )
 
-private fun fillSlots(pattern: String, params: Map<String, String>): String {
-    var path = pattern
+/** An object Href's pathname with its [name] slots filled. */
+private fun fillSlots(pathname: String, params: Map<String, String>): String {
+    var path = pathname
     for ((key, value) in params) path = path.replace("[$key]", value).replace("[...$key]", value)
     return path
 }
 
 /**
- * Splits an Href into the registry destination id and its params.
+ * Splits an Href into the destination id and its params, 1:1 with the TypeScript facade's
+ * resolveHref (nav.ts): a string is a path plus its decoded query, an object fills its
+ * `[name]` slots from its params, and the path is then matched, so `/download/dl_abc`
+ * becomes the `/download/[id]` destination with `{ id: 'dl_abc' }`.
  *
- * The id is always the pattern the registry keys screens by (`/torrent/[id]`), never the
- * concrete path (`/torrent/abc`): the slots are filled only in the pathname a screen reads.
- * A concrete path resolves through the same matcher as a deep link, so its captured values
- * are the path's params and a query value is not. A pattern with an unfilled slot stays a
- * pattern, and a path no screen matches is kept as written.
- *
- * Href.Path's query is split into params here, as DeepLinks.resolve does.
- *
- * The TypeScript facade (nav.ts, resolveHref) fills the slots into the id instead. That works
- * there only because its host re-matches the pathname before it looks a screen up; the Kotlin
- * host looks the id up directly, so the pattern has to survive.
+ * The path's own values win over a same-named query value, as expo-router's parseQueryParams
+ * skips a name the route already captured, and a repeated query key keeps its first value,
+ * as URLSearchParams.get reads it. A path no screen matches is kept as written.
  */
 internal fun resolveHref(href: Href): ResolvedHref {
-    val raw = when (href) {
-        is Href.Path -> href.path
-        is Href.Named -> href.pathname
-    }.substringBefore('#')
-    val path = raw.substringBefore('?')
-    val query = DeepLinks.queryOf(raw)
-    val explicit = if (href is Href.Named) href.params else emptyMap()
-    val concrete = fillSlots(path, explicit)
-    // Only a fully concrete path matches: a leftover slot would be captured as its own literal.
-    val match = if ('[' in concrete) null else RouteMatcher.match(concrete)
-    val pattern = match?.destination?.id
-    // A concrete path for a dynamic route resolves to the pattern the registry keys screens by.
-    // A path that already names a screen keeps the form the caller wrote (the model accepts a
-    // relative name): destinationId roots it at the boundary.
-    if (pattern != null && pattern != canonicalId(path)) {
-        return ResolvedHref(
-            id = pattern,
-            params = match.params + query + explicit,
-            pathParams = match.params,
-        )
+    val pathname: String
+    val explicit: Map<String, String>
+    when (href) {
+        is Href.Path -> {
+            pathname = href.path.substringBefore('#').substringBefore('?')
+            explicit = DeepLinks.queryOf(href.path)
+        }
+        is Href.Named -> {
+            pathname = href.pathname
+            explicit = href.params
+        }
     }
-    return ResolvedHref(
-        id = path,
-        params = query + explicit,
-        pathParams = explicit.filterKeys { path.contains("[$it]") || path.contains("[...$it]") },
-    )
+    val filled = fillSlots(pathname, explicit)
+    val match = RouteMatcher.match(filled)
+    if (match == null) return ResolvedHref(filled, explicit)
+    val params = LinkedHashMap(explicit)
+    // The path's captured values override the query (or an object param of the same name).
+    params.putAll(match.params)
+    return ResolvedHref(match.destination.id, params)
 }
