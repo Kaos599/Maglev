@@ -238,6 +238,8 @@ test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stac
 test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
 test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
 test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, payload reads) compiles against android.jar and passes under JUnit.
+test-compose-search|ui|The Compose Search tab keeps the RN copy, category and sort lists, states, accessibility contract and one search prefs payload.
+test-compose-search-jvm|ui|The pure search suite (result pipeline, filters, size range, saved prefs, request state) compiles against android.jar and passes under JUnit.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
