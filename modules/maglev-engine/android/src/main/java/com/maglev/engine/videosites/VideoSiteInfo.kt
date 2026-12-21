@@ -2,8 +2,6 @@ package com.maglev.engine.videosites
 
 import com.maglev.engine.storage.StreamMuxer
 import org.json.JSONObject
-import kotlin.math.ln
-import kotlin.math.pow
 
 /**
  * The quality pick for a read, in Kotlin, for the work that runs with no screen: the Quick card's line, its background
@@ -868,17 +866,10 @@ object VideoSiteInfo {
     }
 
     /** As `sizeLabel` in constants/format.ts: "82 MB" for an exact size, "~82 MB" for an estimate. */
-    fun sizeLabel(n: Long, exact: Boolean): String = (if (exact) "" else "~") + bytes(n)
+    fun sizeLabel(n: Long, exact: Boolean): String = com.maglev.engine.util.Bytes.sizeLabel(n, exact)
 
-    /** As `formatBytes` in constants/format.ts. */
-    fun bytes(n: Long): String {
-        if (n < 1) return "0 B"
-        val units = arrayOf("B", "KB", "MB", "GB", "TB")
-        var i = (ln(n.toDouble()) / ln(1024.0)).toInt().coerceIn(0, units.size - 1)
-        var v = n / 1024.0.pow(i)
-        if (v >= 1023.5 && i < units.size - 1) { i += 1; v /= 1024 }
-        return "${if (i == 0 || v >= 99.95) String.format(java.util.Locale.US, "%.0f", v) else String.format(java.util.Locale.US, "%.1f", v)} ${units[i]}"
-    }
+    /** As `formatBytes` in constants/format.ts (the one Kotlin copy is in [com.maglev.engine.util.Bytes]). */
+    fun bytes(n: Long): String = com.maglev.engine.util.Bytes.format(n)
 
     /** Names for the codes sites use, as `LANGUAGE_NAMES` in utils/videoSites.ts (the app has no Intl.DisplayNames). */
     private val LANGUAGE_NAMES = mapOf(
