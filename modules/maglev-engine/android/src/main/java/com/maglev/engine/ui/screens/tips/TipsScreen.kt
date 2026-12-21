@@ -636,7 +636,7 @@ private fun MaglevText(
     lineHeight: TextUnit? = null,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
-    textAlign: TextAlign? = null,
+    textAlign: TextAlign = TextAlign.Unspecified,
 ) {
     BasicText(
         text = text,

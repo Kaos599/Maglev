@@ -1,7 +1,10 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.maglev.engine.ui.screens.settings
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -36,9 +39,6 @@ import kotlinx.coroutines.delay
  * [SettingsFocusProvider] registers anchors and runs the scroll/hold/fade; [FocusAnchor] marks
  * a row or header. Outside a provider an anchor draws its content untouched, as in RN.
  */
-
-/** The row a focus id pointed at, once the page is open. */
-internal data class FocusTarget(val title: String, val section: String? = null)
 
 /** How long the found row stays lit while the scroll settles, then how long it fades (RN's values). */
 internal const val FOCUS_HOLD_MS: Long = 1500
