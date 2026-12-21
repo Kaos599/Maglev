@@ -97,6 +97,9 @@ for line in open(log):
     if cur and r.get('path') == path:
         rows.append(r)
 ok = [r for r in rows if r.get('status') in (200, 206) and 'bytes' in r]
+# A one-byte capability probe precedes the user's decision. Count it as a request,
+# but keep time spent on the sheet out of throughput. Include retry gaps during transfer.
+ok = [r for r in ok if r.get("range") != "bytes=0-0"]
 got = sum(r['bytes'] for r in ok)
 span = (max(r['t'] + r['sec'] for r in ok) - min(r['t'] for r in ok)) if ok else 0
 # A one-connection fallback asks for an open range (bytes=N-) or for no range at all.
@@ -125,20 +128,26 @@ tap_node() {
   "${ADB[@]}" shell input tap $xy
 }
 
-list_files() { # <n>: names starting "<n>MB", newest first, never .part
-  "${ADB[@]}" shell ls -1t "$DIR" 2>/dev/null | tr -d '\r' | grep -E "^${1}MB[ .]" | grep -v '\.part$' || true
+list_files() { # Return only final files, never parts or resume metadata.
+  local folder
+  for folder in "$DIR" "$DIR/Other"; do
+    "${ADB[@]}" shell ls -1t "$folder" 2>/dev/null | tr -d '\r' |
+      grep -E "^${1}MB( \([0-9]+\))?\.bin$" | while IFS= read -r file; do
+        printf '%s/%s\n' "$folder" "$file"
+      done
+  done
 }
 
 ROWS=()
 FAILS=0
-R_NOTE=""; R_VERDICT=""; R_MBPS="0"; R_REQ=0; R_429=0; R_WALL=0; R_SHA="-"; R_OPEN=0
+R_PARTS=""; R_NOTE=""; R_VERDICT=""; R_MBPS="0"; R_REQ=0; R_429=0; R_WALL=0; R_SHA="-"; R_OPEN=0
 
 # run_scenario <name> <mods> <MB> <parts>: sets the R_* globals.
 run_scenario() {
   local name=$1 mods=$2 n=$3 parts=$4
   local path="/t/$mods/${n}MB.bin" url="http://$HOST_IP:$PORT/t/$mods/${n}MB.bin"
   local want=$((n * 1048576)) before newfile="" xml i st
-  R_NOTE=""; R_VERDICT="FAIL"; R_MBPS="0"; R_REQ=0; R_429=0; R_WALL=0; R_SHA="-"; R_OPEN=0
+  R_PARTS="$parts"; R_NOTE=""; R_VERDICT="FAIL"; R_MBPS="0"; R_REQ=0; R_429=0; R_WALL=0; R_SHA="-"; R_OPEN=0
   echo "== $name ($mods, ${n}MB, $parts part(s))"
   ctl reset >/dev/null
   printf '{"scenario":"%s"}\n' "$name" >> "$LOG"
@@ -154,12 +163,24 @@ run_scenario() {
     xml=""; sleep 1.5
   done
   [ -n "$xml" ] || { R_NOTE="Add a link sheet (Start) not found in 30s"; return; }
-  tap_node content-desc "$parts" "$xml" || { R_NOTE="Parts chip $parts not found"; return; }
-  sleep 1
+  if tap_node content-desc Change "$xml"; then
+    sleep 1
+    xml=$(dump_ui)
+  fi
+  if tap_node content-desc "$parts" "$xml"; then
+    sleep 1
+  elif [[ "$name" =~ ^(plain|noheadrange|edge-1MB)$ ]] &&
+    printf '%s' "$xml" | grep -E 'content-desc="Parts, 1, (small file|this server can.t be split safely|size unknown)"' >/dev/null; then
+    R_PARTS=1
+    R_NOTE="One part required by file or server"
+  else
+    R_NOTE="Parts chip $parts not found"
+    return
+  fi
   tap_node text Start || { R_NOTE="Start vanished after choosing parts"; return; }
   st=$SECONDS
 
-  local deadline=$((SECONDS + TIMEOUT)) got=0 stats
+  local size="" deadline=$((SECONDS + TIMEOUT)) got=0 stats
   while [ "$SECONDS" -lt "$deadline" ]; do
     stats=$(python3 -I "$WORK/stats.py" "$LOG" "$name" "$path" "$want")
     got=$(echo "$stats" | awk '{print $3}')
@@ -167,7 +188,11 @@ run_scenario() {
       newfile=$(list_files "$n" | while IFS= read -r f; do
         printf '%s\n' "$before" | grep -qxF -- "$f" || { printf '%s\n' "$f"; break; }
       done)
-      [ -n "$newfile" ] && break
+      if [ -n "$newfile" ]; then
+        size=$("${ADB[@]}" shell "stat -c %s '$newfile'" 2>/dev/null | tr -d '\r')
+        [ "$size" = "$want" ] && break
+        newfile=""
+      fi
     fi
     sleep 1
   done
@@ -179,7 +204,7 @@ run_scenario() {
     return
   fi
 
-  local f="$DIR/$newfile" size="" sha="" exp
+  local f="$newfile" sha="" exp
   for i in 1 2 3; do
     size=$("${ADB[@]}" shell "stat -c %s '$f'" 2>/dev/null | tr -d '\r')
     [ "$size" = "$want" ] && break
@@ -201,10 +226,10 @@ add_row() { # <name> <parts>  (uses R_*)
 
 scenario() { # <name> <mods> <MB> <parts> [check]
   run_scenario "$1" "$2" "$3" "$4"
-  if [ "$5" = "refused" ] && [ "$R_VERDICT" = "PASS" ] && [ "$R_OPEN" -eq 1 ]; then
+  if [ "${5:-}" = "refused" ] && [ "$R_VERDICT" = "PASS" ] && [ "$R_OPEN" -eq 1 ]; then
     R_VERDICT="FAIL"; R_NOTE="fell back to one connection (open-ended Range seen)"
   fi
-  add_row "$1" "$4"
+  add_row "$1" "$R_PARTS"
 }
 
 scenario baseline    none         40 4
