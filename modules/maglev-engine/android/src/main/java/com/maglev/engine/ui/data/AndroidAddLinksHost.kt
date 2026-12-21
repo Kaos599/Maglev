@@ -39,7 +39,7 @@ internal class AndroidAddLinksHost(context: Context) : AddLinksHost {
 
     override fun isPlaylist(url: String): Boolean = VideoHosts.isPlaylist(app, url)
 
-    override fun isOwnNetwork(url: String): Boolean = OwnNetwork.isOwn(VideoHosts.hostOf(url), resolve = false)
+    override fun isOwnNetwork(url: String): Boolean = OwnNetwork.isOwn(VideoHosts.hostOf(url)?.removePrefix("www."), resolve = false)
 
     override fun isMetered(): Boolean {
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false

@@ -16,6 +16,7 @@ import com.maglev.engine.ui.kit.Chip
 import com.maglev.engine.ui.kit.ChipRole
 import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.Sheet
+import com.maglev.engine.ui.kit.a11yHidden
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
 import com.maglev.engine.ui.theme.MaglevTypeSize
@@ -37,6 +38,7 @@ internal fun AddLinksOptions(
     saveNote: String?,
     choice: SaveChoice,
     onChoice: (SaveChoice) -> Unit,
+    offerDefault: Boolean,
     sortEnabled: Boolean,
     sortFolders: Map<String, String>,
     savedFolders: List<String>,
@@ -63,7 +65,9 @@ internal fun AddLinksOptions(
                     horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
                     verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
                 ) {
-                    Chip(AddLinksCopy.chipDefault, selected = choice == SaveChoice.Default, onPress = { onChoice(SaveChoice.Default) }, role = ChipRole.Radio, disabled = adding)
+                    if (offerDefault) {
+                        Chip(AddLinksCopy.chipDefault, selected = choice == SaveChoice.Default, onPress = { onChoice(SaveChoice.Default) }, role = ChipRole.Radio, disabled = adding)
+                    }
                     if (sortEnabled) {
                         Chip(AddLinksCopy.chipByType, selected = choice == SaveChoice.Auto, onPress = { onChoice(SaveChoice.Auto) }, role = ChipRole.Radio, disabled = adding)
                     }
@@ -113,7 +117,7 @@ private fun ChoiceGroup(label: String, options: List<Pair<String, String>>, valu
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
     Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-        KitText(label, type.bodyStrong, colors.text, fontSize = MaglevTypeSize.base)
+        KitText(label, type.bodyStrong, colors.text, Modifier.a11yHidden(), fontSize = MaglevTypeSize.base)
         FlowRow(
             Modifier.selectableGroup().semantics { contentDescription = label },
             horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),

@@ -287,7 +287,12 @@ if (composeJars.length === 0 || coroutines.length === 0) {
   // plugin from another version crashes the compiler, so the compile runs on the matching one.
   const composePlugin = moduleJars('org.jetbrains.kotlin/kotlin-compose-compiler-plugin-embeddable');
   const pluginVersion = composePlugin.length ? path.basename(path.dirname(path.dirname(composePlugin[0]))) : null;
-  const composeCompiler = compilerFor(pluginVersion) || compiler;
+  const matchedCompiler = composePlugin.length ? compilerFor(pluginVersion) : compiler;
+  const composeCompiler = matchedCompiler || compiler;
+  if (composePlugin.length && !matchedCompiler) {
+    console.log(`⏭️  SKIP: the Compose compiler plugin ${pluginVersion} is cached but its Kotlin compiler is not, so the screen was not compiled`);
+    fs.rmSync(composeOut, { recursive: true, force: true });
+  } else {
   const composeStdlib = moduleJars('org.jetbrains.kotlin/kotlin-stdlib', composeCompiler.version);
   const composeCpFull = [...composeJars, ...coroutines, ...(composeStdlib.length ? composeStdlib : stdlib), androidJar].join(path.delimiter);
   const pluginArgs = composePlugin.length ? [`-Xplugin=${composePlugin[0]}`] : [];
@@ -295,7 +300,7 @@ if (composeJars.length === 0 || coroutines.length === 0) {
     composeCompiler.compilerCp.length > 0
       ? ['-cp', [...composeCompiler.compilerCp, ...composeCpFull.split(path.delimiter)].join(path.delimiter), composeCompiler.main, '-no-stdlib', '-no-reflect', '-classpath', composeCpFull, ...pluginArgs, '-d', composeOut, ...composeSources.map((f) => path.join(ROOT, f)), stub, navStub]
       : ['-classpath', composeCpFull, ...pluginArgs, '-d', composeOut, ...composeSources.map((f) => path.join(ROOT, f)), stub, navStub];
-  const compose = spawnSync(compiler.cmd, composeArgs, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const compose = spawnSync('java', composeArgs, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (compose.status !== 0) {
     const lines = `${compose.stdout || ''}${compose.stderr || ''}`.trim().split('\n');
     const at = lines.findIndex((l) => /Exception|error:/.test(l));
@@ -306,6 +311,7 @@ if (composeJars.length === 0 || coroutines.length === 0) {
     check(`the Add Links screen and the kit compile against Compose 1.7.6 (${composeSources.length} sources)`, true);
   }
   fs.rmSync(composeOut, { recursive: true, force: true });
+  }
 }
 
 fs.rmSync(aarDir, { recursive: true, force: true });

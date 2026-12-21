@@ -214,6 +214,7 @@ internal fun AddLinksScreen(navigation: ComposeNavigation, host: AddLinksHost) {
                 }
                 return@launch
             }
+            adding = false
             // The batch's row in Transfers says it is adding; this screen has nothing left to show.
             navigation.dismissTo(Href.Path("/"))
         }
@@ -282,6 +283,7 @@ internal fun AddLinksScreen(navigation: ComposeNavigation, host: AddLinksHost) {
                     saveNote = preview.note,
                     choice = choice,
                     onChoice = { savePick = it },
+                    offerDefault = queueFolder(SaveChoice.Default, saveCtx) != null,
                     sortEnabled = settings.sortByTypeEnabled,
                     sortFolders = settings.sortFolders,
                     savedFolders = settings.savedFolders,
@@ -389,53 +391,52 @@ private fun Footer(
 ) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(colors.bg)
-            .padding(MaglevSpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
-    ) {
+    Column(Modifier.fillMaxWidth().background(colors.bg)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
-        if (mobileNote != null) Banner(title = mobileNote, tone = BannerTone.Info)
-        if (addError != null) {
-            if (addStopped) {
-                Banner(
-                    title = AddLinksCopy.engineStoppedTitle,
-                    body = addError,
-                    tone = BannerTone.Danger,
-                    actionLabel = AddLinksCopy.startEngine,
-                    onAction = onStartEngine,
-                    actionBeside = true,
-                )
-            } else {
-                Banner(title = addError, tone = BannerTone.Danger)
-            }
-        }
-        PressableScale(
-            onPress = onOptions,
-            enabled = !adding,
-            haptic = MaglevHaptic.Tap,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = optionsLine },
+        Column(
+            Modifier.fillMaxWidth().padding(MaglevSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
         ) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = MaglevTouch.min),
-                horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                KitText(
-                    optionsLine,
-                    type.body,
-                    colors.text,
-                    Modifier.weight(1f).a11yHidden(),
-                    MaglevTypeSize.md,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                PixelIcon("chevron-right", size = 20.dp, color = colors.textMuted)
+            if (mobileNote != null) Banner(title = mobileNote, tone = BannerTone.Info)
+            if (addError != null) {
+                if (addStopped) {
+                    Banner(
+                        title = AddLinksCopy.engineStoppedTitle,
+                        body = addError,
+                        tone = BannerTone.Danger,
+                        actionLabel = AddLinksCopy.startEngine,
+                        onAction = onStartEngine,
+                        actionBeside = true,
+                    )
+                } else {
+                    Banner(title = addError, tone = BannerTone.Danger)
+                }
             }
+            PressableScale(
+                onPress = onOptions,
+                enabled = !adding,
+                haptic = MaglevHaptic.Tap,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = optionsLine },
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = MaglevTouch.min),
+                    horizontalArrangement = Arrangement.spacedBy(MaglevSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KitText(
+                        optionsLine,
+                        type.body,
+                        colors.text,
+                        Modifier.weight(1f).a11yHidden(),
+                        MaglevTypeSize.md,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    PixelIcon("chevron-right", size = 20.dp, color = colors.textMuted)
+                }
+            }
+            Button(addLabel, onAdd, size = ButtonSize.Lg, fullWidth = true, disabled = !addEnabled, loading = adding)
         }
-        Button(addLabel, onAdd, size = ButtonSize.Lg, fullWidth = true, disabled = !addEnabled, loading = adding)
     }
 }
 
