@@ -1688,18 +1688,7 @@ fun videoQueueRetryFailed(id: String, entryId: String?, promiseRaw: Promise) {
 @ReactMethod
 fun videoQueueStopAccount(id: String, promiseRaw: Promise) {
     val promise = JsPromise(promiseRaw)
-    videoWork(promise) { c ->
-        val running = synchronized(com.maglev.engine.videosites.VideoWork.lock) {
-            val q = com.maglev.engine.videosites.VideoWork.load(c, id)
-            q != null && q.optString("kind") == "queue" && q.optString("state") == "running"
-        }
-        // Under SignInFiles.lock, after the VideoWork lock is released: no step holds both.
-        if (running && com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(c, id)) {
-            mapOf("ok" to true)
-        } else {
-            Json.failure("INVALID_STATE", "That list isn't using your account.")
-        }
-    }
+    videoWork(promise) { c -> com.maglev.engine.videosites.VideoWork.stopAccount(c, id) }
 }
 
 @ReactMethod

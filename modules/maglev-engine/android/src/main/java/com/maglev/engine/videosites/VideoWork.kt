@@ -263,6 +263,23 @@ object VideoWork {
         VideoNotices.cancel(c, id)
         mapOf("ok" to true)
     }
+
+    /**
+     * `videoQueueStopAccount`: revokes a running queue's grant to use your account. The running
+     * check is under [lock]; the revoke happens after it is released, under SignInFiles.lock, so
+     * no step holds both.
+     */
+    fun stopAccount(c: Context, id: String): Map<String, Any?> {
+        val running = synchronized(lock) {
+            val q = load(c, id)
+            q != null && q.optString("kind") == "queue" && q.optString("state") == "running"
+        }
+        return if (running && com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(c, id)) {
+            mapOf("ok" to true)
+        } else {
+            com.maglev.engine.util.Json.failure("INVALID_STATE", "That list isn't using your account.")
+        }
+    }
 }
 
 /**
