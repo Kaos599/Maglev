@@ -164,13 +164,45 @@ function RouterBinding() {
 }
 
 /**
+ * The stack slot this subtree belongs to, set by the Stack or Tabs that renders it. A child
+ * mounting inside a retained (hidden) screen inherits that screen's slot instead of taking the
+ * current top, which may belong to a screen it is not part of.
+ */
+const ScreenSlotContext = createContext<nav.ScreenSlot | null>(null);
+
+/**
+ * Whether the layout around this subtree is on the shown route. A layout (the tab shell) is not
+ * a stack entry of its own: it stays focused while any of its descendants is shown, and blurs
+ * only when a screen outside it is on top.
+ */
+const LayoutFocusContext = createContext<boolean | null>(null);
+
+/** Wires a retained screen to its stack slot. Used by the router layouts, not by screens. */
+export function ScreenSlotScope({ slot, children }: { slot: nav.ScreenSlot; children: ReactNode }) {
+  return <ScreenSlotContext.Provider value={slot}>{children}</ScreenSlotContext.Provider>;
+}
+
+/** Wires a layout to whether it is on the shown route. Used by the router layouts, not by screens. */
+export function LayoutFocusScope({ focused, children }: { focused: boolean; children: ReactNode }) {
+  return <LayoutFocusContext.Provider value={focused}>{children}</LayoutFocusContext.Provider>;
+}
+
+/** The whole navigation state, for a layout that renders the stack it holds. */
+export function useNavigationState(): nav.NavigationState {
+  return useNavigation().state;
+}
+
+/**
  * The entry this screen was mounted for. The host keeps a screen mounted below the top
  * (and a visited tab mounted while another is shown), so the global top is not always this
- * screen's route: the slot is fixed at mount and read against the current stack.
+ * screen's route: the inherited slot is the screen's own, and one is fixed at mount when the
+ * component sits outside any Stack or Tabs.
  */
 function useScreenEntry(): nav.NavEntry {
   const { state } = useNavigation();
+  const inherited = useContext(ScreenSlotContext);
   const slot = useRef<nav.ScreenSlot | null>(null);
+  if (inherited) return nav.slotEntry(state, inherited);
   if (slot.current === null) slot.current = nav.mountSlot(state);
   return nav.slotEntry(state, slot.current);
 }
@@ -197,13 +229,18 @@ export function useSegments<T extends string[] = string[]>(): T {
 
 /**
  * Whether this screen is the shown one: the top of the stack, or the active tab among the
- * visited ones. A retained screen below the top reads false until it is shown again.
+ * visited ones. A retained screen below the top reads false until it is shown again. A layout
+ * reads the layout scope instead: it stays focused while any of its descendants is shown.
  */
 export function useIsFocused(): boolean {
   const { state } = useNavigation();
-  const slot = useRef<nav.ScreenSlot | null>(null);
-  if (slot.current === null) slot.current = nav.mountSlot(state);
-  return nav.slotFocused(state, slot.current, TAB_IDS);
+  const slot = useContext(ScreenSlotContext);
+  const layoutFocused = useContext(LayoutFocusContext);
+  const own = useRef<nav.ScreenSlot | null>(null);
+  if (slot) return nav.slotFocused(state, slot, TAB_IDS);
+  if (layoutFocused !== null) return layoutFocused;
+  if (own.current === null) own.current = nav.mountSlot(state);
+  return nav.slotFocused(state, own.current, TAB_IDS);
 }
 
 /**

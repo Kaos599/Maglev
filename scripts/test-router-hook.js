@@ -285,6 +285,30 @@ focusRun = renderFocus(stateAt([['/settings']]));
 focusRun.fn();
 check('returning to the screen re-runs the focus effect', runs === 2);
 
+// A layout is not a stack entry: it stays focused while any descendant is shown.
+// Contexts are created in source order: Navigation, ScreenSlot, LayoutFocus.
+const screenSlotContext = react.contexts[1];
+const layoutFocusContext = react.contexts[2];
+const layoutProbe = react.instance();
+layoutFocusContext.provided = true;
+show(stateAt([['/search']], '/search'));
+layoutProbe.begin();
+check('a layout stays focused while a descendant is shown', host.useIsFocused() === true);
+layoutFocusContext.provided = false;
+layoutProbe.begin();
+check('a layout blurs when it is not on the shown route', host.useIsFocused() === false);
+layoutFocusContext.provided = undefined;
+
+// A child mounting inside a hidden retained screen inherits that screen's slot, not the top.
+screenSlotContext.provided = { index: 0, destination: '/download/[id]', entry: { destination: '/download/[id]', params: { id: 'a' } } };
+show(stateAt([['/download/[id]', { id: 'a' }], ['/download/[id]', { id: 'b' }]]));
+const childProbe = react.instance();
+childProbe.begin();
+check('a child in a hidden retained screen is not focused', host.useIsFocused() === false);
+childProbe.begin();
+check('a child in a hidden retained screen reads its own params', host.useLocalSearchParams().id === 'a');
+screenSlotContext.provided = undefined;
+
 if (failed) {
   console.error(`\n${failed} router hook check(s) failed`);
   process.exit(1);
