@@ -58,6 +58,7 @@ import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.ListRow
 import com.maglev.engine.ui.kit.Sheet
 import com.maglev.engine.ui.kit.Toggle
+import com.maglev.engine.ui.screens.settings.Caption
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTouch

@@ -37,6 +37,18 @@ internal data class UiAppearance(
     val savedMode: String get() = modeChoice
 }
 
+/**
+ * Settings › Notifications: the Kotlin side of NotificationSettings in
+ * MaglevSettings.types.ts. Both fields ride in the one saved payload, exactly as on the
+ * React Native side.
+ */
+internal data class UiNotifications(
+    /** `summary`: one calm notification; `each`: one per download, up to 5. */
+    val downloads: String = DEFAULT_DOWNLOAD_NOTICES,
+    /** One summary only: downloads over 1 GB get their own notification. */
+    val bigOwn: Boolean = DEFAULT_BIG_OWN_NOTICE,
+)
+
 /** The kv key the React Native settings store writes (MaglevSettingsStore.ts `storageKey`). */
 internal const val SETTINGS_KEY = "maglev_settings"
 
@@ -52,6 +64,11 @@ internal const val DEFAULT_SHOW_SPEED_TOTALS = false
 internal const val DEFAULT_SWIPE_ACTIONS = true
 internal const val DEFAULT_SHOW_FILE_ICONS = true
 internal const val DEFAULT_VIBRATION = true
+internal const val DEFAULT_DOWNLOAD_NOTICES = "summary"
+internal const val DEFAULT_BIG_OWN_NOTICE = false
+
+/** Every value the downloads-in-notifications choice offers (NotificationSettings.downloads). */
+internal val DOWNLOAD_NOTICE_MODES: Set<String> = setOf("summary", "each")
 
 /** Every mode constants/theme.ts has a palette for. `system` is a choice, not a palette. */
 internal val APPEARANCE_MODES: Set<String> = setOf("oled", "dim", "light")
@@ -126,6 +143,19 @@ internal fun UiAppearance.withMode(choice: String, systemLight: Boolean): UiAppe
     copy(mode = resolvedMode(choice, systemLight), modeChoice = choice, pureBlack = false)
 
 /**
+ * The notification settings a saved body asks for, with MaglevSettingsStore's normalization:
+ * only a saved `each` is one per download, anything else is the calm summary, and bigOwn is on
+ * only when it was saved as `true`.
+ */
+internal fun notificationsOf(settings: Map<String, Any?>): UiNotifications {
+    val notifications = settings["notifications"] as? Map<*, *> ?: emptyMap<Any, Any>()
+    return UiNotifications(
+        downloads = (notifications["downloads"] as? String)?.takeIf { it in DOWNLOAD_NOTICE_MODES } ?: DEFAULT_DOWNLOAD_NOTICES,
+        bigOwn = notifications["bigOwn"] as? Boolean ?: DEFAULT_BIG_OWN_NOTICE,
+    )
+}
+
+/**
  * The settings body of a stored payload. The store saves `{version, settings}`; an older payload
  * is the body itself. Unreadable or empty JSON is an empty body, which reads as every default.
  */
@@ -138,41 +168,57 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
 }
 
 /**
- * The stored payload with the appearance fields that changed from [previous] written into it.
+ * The stored payload with the given section written into it: [appearance], [notifications], or
+ * both. A null section is left exactly as saved.
  *
  * It is a read-modify-write of the one payload the app already keeps: every other setting and
  * the schema version stay exactly as they were, so this host never drops a field it does not
- * know, and a field another setting changed on disk is kept. [previous] is the appearance read
- * from that same payload; only fields that differ from it are overlaid. With no [previous]
- * (a first write, a test) every appearance field is written. `mode` is [UiAppearance.savedMode],
- * so a `system` choice survives a write.
+ * know. Writing only the section that changed means a stale copy of the other one can never
+ * overwrite a newer saved value. For the appearance, [previous] is what was read from that same
+ * payload: only fields that differ from it are overlaid, and with no [previous] (a first write, a
+ * test) every appearance field is written. `mode` is [UiAppearance.modeChoice], so a `system`
+ * choice survives a write.
  *
- * The legacy `theme` field is left as saved: migrateSettings ignores it once `mode` exists. The
- * one exception is a payload still on the legacy true-black pair, which keeps its shape.
+ * The legacy `theme` field is left as saved: migrateSettings ignores it once `mode` exists.
  *
  * Both settings stores cache the payload in memory while the React Native screens still run, so
  * every write reads the payload fresh first and merges onto it (SettingsStore.updateAppearance,
  * MaglevSettingsStore.updateSettings). One writer per field is still the rule for two processes
  * writing at the same instant.
  */
-internal fun settingsJson(raw: String?, appearance: UiAppearance, previous: UiAppearance? = null): String =
+internal fun settingsJson(
+    raw: String?,
+    appearance: UiAppearance? = null,
+    previous: UiAppearance? = null,
+    notifications: UiNotifications? = null,
+): String =
     editSettingsJson(raw) { body ->
-        val appearanceMap = LinkedHashMap<String, Any?>()
-        val saved = body["appearance"] as? Map<*, *>
-        if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
-        fun changed(read: (UiAppearance) -> Any?): Boolean = previous == null || read(appearance) != read(previous)
-        if (changed { it.modeChoice }) {
-            // The saved choice, not the resolved mode: picking an accent while on System must not turn it into OLED.
-            appearanceMap["mode"] = appearance.modeChoice
+        if (appearance != null) {
+            val appearanceMap = LinkedHashMap<String, Any?>()
+            val saved = body["appearance"] as? Map<*, *>
+            if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
+            fun changed(read: (UiAppearance) -> Any?): Boolean = previous == null || read(appearance) != read(previous)
+            if (changed { it.modeChoice }) {
+                // The saved choice, not the resolved mode: picking an accent while on System must not turn it into OLED.
+                appearanceMap["mode"] = appearance.modeChoice
+            }
+            if (changed { it.accent }) appearanceMap["accent"] = appearance.accent
+            if (changed { it.fontStyle }) appearanceMap["fontStyle"] = appearance.fontStyle
+            if (changed { it.telemetryDensity }) appearanceMap["telemetryDensity"] = appearance.telemetryDensity
+            if (changed { it.showSpeedTotals }) appearanceMap["showSpeedTotals"] = appearance.showSpeedTotals
+            if (changed { it.swipeActions }) appearanceMap["swipeActions"] = appearance.swipeActions
+            if (changed { it.showFileIcons }) appearanceMap["showFileIcons"] = appearance.showFileIcons
+            if (changed { it.vibration }) appearanceMap["vibration"] = appearance.vibration
+            body["appearance"] = appearanceMap
         }
-        if (changed { it.accent }) appearanceMap["accent"] = appearance.accent
-        if (changed { it.fontStyle }) appearanceMap["fontStyle"] = appearance.fontStyle
-        if (changed { it.telemetryDensity }) appearanceMap["telemetryDensity"] = appearance.telemetryDensity
-        if (changed { it.showSpeedTotals }) appearanceMap["showSpeedTotals"] = appearance.showSpeedTotals
-        if (changed { it.swipeActions }) appearanceMap["swipeActions"] = appearance.swipeActions
-        if (changed { it.showFileIcons }) appearanceMap["showFileIcons"] = appearance.showFileIcons
-        if (changed { it.vibration }) appearanceMap["vibration"] = appearance.vibration
-        body["appearance"] = appearanceMap
+        if (notifications != null) {
+            val notificationsMap = LinkedHashMap<String, Any?>()
+            val saved = body["notifications"] as? Map<*, *>
+            if (saved != null) for ((key, value) in saved) notificationsMap[key.toString()] = value
+            notificationsMap["downloads"] = notifications.downloads
+            notificationsMap["bigOwn"] = notifications.bigOwn
+            body["notifications"] = notificationsMap
+        }
     }
 
 /**
@@ -195,3 +241,4 @@ internal fun editSettingsJson(raw: String?, edit: (MutableMap<String, Any?>) -> 
     }
     return Json.toJson(out)
 }
+

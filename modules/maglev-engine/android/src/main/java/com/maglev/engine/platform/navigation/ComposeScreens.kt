@@ -33,6 +33,7 @@ import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.licenses.LicensesScreen
 import com.maglev.engine.ui.screens.settings.downloads.DownloadsScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
+import com.maglev.engine.ui.screens.settings.notifications.NotificationsScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.screens.transfers.DebridItem
@@ -100,6 +101,14 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
             "/settings/about" to ComposeScreen { _, navigation -> AboutScreen(navigation, context) },
             // Settings › Licenses (US40): the generated rows, no store of its own.
             "/settings/licenses" to ComposeScreen { _, navigation -> LicensesScreen(navigation) },
+            // Settings › Notifications (US43). The Live Updates row reads the one permission answer.
+            "/settings/notifications" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                if (settings != null) {
+                    val permissions by ComposeData.engineStatus.permissions.collectAsState()
+                    NotificationsScreen(navigation, settings, permissions)
+                }
+            },
         ),
     )
 }

@@ -48,6 +48,8 @@ import com.maglev.engine.ui.kit.PressableScale
 import com.maglev.engine.ui.kit.SegmentOption
 import com.maglev.engine.ui.kit.SegmentedControl
 import com.maglev.engine.ui.kit.Toggle
+import com.maglev.engine.ui.screens.settings.Caption
+import com.maglev.engine.ui.screens.settings.GroupLabel
 import com.maglev.engine.ui.screens.settings.SettingsCard
 import com.maglev.engine.ui.screens.settings.SettingsPage
 import com.maglev.engine.ui.theme.MaglevAccent
@@ -426,16 +428,6 @@ private fun VibrationRow(value: Boolean, onChange: (Boolean) -> Unit) {
 // ---------------------------------------------------------------------------------------------
 // Small shared pieces
 // ---------------------------------------------------------------------------------------------
-
-@Composable
-internal fun Caption(text: String, modifier: Modifier = Modifier) {
-    KitText(text, MaglevTheme.type.body, MaglevTheme.colors.textMuted, modifier, MaglevTypeSize.sm)
-}
-
-@Composable
-internal fun GroupLabel(text: String) {
-    KitText(text, MaglevTheme.type.bodyStrong, MaglevTheme.colors.text, fontSize = MaglevTypeSize.base)
-}
 
 /** The saved accent name as the theme's enum; an unknown name is Lime, as in the theme. */
 internal fun accentOf(name: String): MaglevAccent =

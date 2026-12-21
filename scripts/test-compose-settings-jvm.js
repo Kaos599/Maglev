@@ -32,6 +32,8 @@ const PURE = [
   `${SCREEN}/appearance/InterfaceCopy.kt`,
   `${SCREEN}/hub/SettingsHubCopy.kt`,
   `${SCREEN}/hub/SettingsHubLogic.kt`,
+  `${SCREEN}/notifications/NotificationsCopy.kt`,
+  `${SCREEN}/notifications/NotificationsLogic.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/HubValues.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/EngineFacts.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsState.kt',
@@ -159,6 +161,7 @@ const TEST_FILES = [
   `${SCREEN_TEST}/SettingsHubLogicTest.kt`,
   `${SCREEN_TEST}/SliderLogicTest.kt`,
   `${SCREEN_TEST}/downloads/DownloadsLogicTest.kt`,
+  `${SCREEN_TEST}/notifications/NotificationsLogicTest.kt`,
   `${DATA_TEST}/HubValuesTest.kt`,
   `${DATA_TEST}/SettingsStateTest.kt`,
   `${DATA_TEST}/DownloadsStateTest.kt`,
@@ -172,7 +175,7 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers search, focus, the hub rows, the slider stops, the retry and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'DownloadsLogicTest', 'HubValuesTest', 'SettingsStateTest', 'DownloadsStateTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check('the suite covers search, focus, the hub rows, the slider stops, the retry, the notifications decisions and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'DownloadsLogicTest', 'NotificationsLogicTest', 'HubValuesTest', 'SettingsStateTest', 'DownloadsStateTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-settings-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];

@@ -76,10 +76,15 @@ function kotlinParams(src, name) {
     else if (src[i] === ')') depth--;
     i++;
   }
+  // Comments sit inside the parameter list and may hold commas or parens; they are not declarations.
+  const inner = src
+    .slice(start, i - 1)
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\/\/[^\n]*/g, ' ');
   const chunks = [];
   let chunk = '';
   let nested = 0;
-  for (const c of src.slice(start, i - 1)) {
+  for (const c of inner) {
     if (c === ',' && nested === 0) {
       chunks.push(chunk);
       chunk = '';
@@ -148,6 +153,7 @@ function balanced(src) {
   const appearance = read(`${DATA}/SettingsState.kt`);
   const settingsStore = read(`${DATA}/SettingsStore.kt`);
   const engineStatus = read(`${DATA}/EngineStatus.kt`);
+  const engineFacts = read(`${DATA}/EngineFacts.kt`);
   const composeData = read(`${DATA}/ComposeData.kt`);
   const nameLines = read(`${DATA}/NameLinesState.kt`);
   const tabPrefs = read(`${DATA}/TabPrefsState.kt`);
@@ -234,6 +240,43 @@ function balanced(src) {
 
   // A control shows the saved choice; the theme gets the resolved one. Writing the resolved mode
   // would silently turn System into OLED on the next unrelated change. The check above proves it.
+
+  // --- notifications -------------------------------------------------------------------------
+  console.log('Notifications: the schema defaults and the store normalization');
+  const savedNotices = settingsTypes.DEFAULT_SETTINGS.notifications;
+  check(`DEFAULT_DOWNLOAD_NOTICES = ${savedNotices.downloads}`,
+    kotlinConst(appearance, 'DEFAULT_DOWNLOAD_NOTICES') === savedNotices.downloads);
+  check('DEFAULT_BIG_OWN_NOTICE = false', /const val DEFAULT_BIG_OWN_NOTICE = false/.test(appearance) && savedNotices.bigOwn === false);
+  const tsNoticeModes = [.../export type DownloadNoticeMode = ([^;]+);/.exec(read('modules/maglev-engine/src/MaglevSettings.types.ts'))[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
+  const ktNoticeModes = kotlinConst(appearance, 'DOWNLOAD_NOTICE_MODES');
+  check(`DOWNLOAD_NOTICE_MODES is the schema union (${tsNoticeModes.join(', ')})`,
+    ktNoticeModes.length === tsNoticeModes.length && tsNoticeModes.every((m) => ktNoticeModes.includes(m)));
+  check('an unknown downloads mode is the summary, as the store normalizes it',
+    /merged\.notifications\.downloads !== 'each'\) merged\.notifications\.downloads = 'summary'/.test(tsSettingsStore) &&
+    /takeIf \{ it in DOWNLOAD_NOTICE_MODES \} \?: DEFAULT_DOWNLOAD_NOTICES/.test(appearance));
+  check('bigOwn is on only when saved true',
+    /merged\.notifications\.bigOwn !== true\) merged\.notifications\.bigOwn = false/.test(tsSettingsStore) &&
+    /notifications\["bigOwn"\] as\? Boolean \?: DEFAULT_BIG_OWN_NOTICE/.test(appearance));
+  check('a notifications write only writes its section',
+    /if \(notifications != null\)/.test(appearance) && /notificationsMap\["downloads"\] = notifications\.downloads/.test(appearance) &&
+    /notificationsMap\["bigOwn"\] = notifications\.bigOwn/.test(appearance));
+  check('the store publishes notifications from the same payload',
+    /val notifications: StateFlow<UiNotifications>/.test(settingsStore) && /_notifications\.value = notificationsOf\(body\)/.test(settingsStore) &&
+    /settingsJson\(kv\.read\(\), notifications = next\)/.test(settingsStore));
+
+  const permissionTs = tsProps(tsInterface(engineTypes, 'NativePermissionStatus'));
+  const permissionKt = kotlinParams(engineFacts, 'EnginePermissions') || [];
+  check(`EnginePermissions: every Kotlin field is a NativePermissionStatus field (${permissionKt.join(', ')})`,
+    permissionKt.every((f) => permissionTs.includes(f)));
+  check('live updates keep the granted/denied/n-a answer',
+    /liveUpdates = raw\["liveUpdates"\] as\? String/.test(engineFacts) && /liveUpdates == "granted"/.test(engineFacts) &&
+    /"liveUpdates" to liveUpdates\(context\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/permissions/PermissionHelper.kt')));
+  // The setting must reach the code it controls: the service reads NoticePrefs with no JS running.
+  const toNativeConfig = read('modules/maglev-engine/src/toNativeConfig.ts');
+  check('the service copy uses the keys setGovernance saves',
+    /downloadNotices: notifications\.downloads/.test(toNativeConfig) && /bigDownloadOwnNotice: notifications\.bigOwn/.test(toNativeConfig) &&
+    /NoticePrefs\.save\(/.test(composeData) && /"downloadNotices" to notices\.downloads/.test(composeData) && /NoticeFollow\.KEY_BIG_OWN to notices\.bigOwn/.test(composeData) &&
+    /EngineHost\.pollNow\(\)/.test(composeData) && /onNotificationsSaved\(next\)/.test(settingsStore));
 
   // --- the two auxiliary preferences -----------------------------------------------------------
   console.log('Auxiliary preferences: the same kv keys, the same defaults');
@@ -407,7 +450,7 @@ function balanced(src) {
   const dataSources = [transfers, appearance, settingsStore, engineStatus, composeData, nameLines, tabPrefs, downloads];
   check('no data file imports Compose', !dataSources.some((s) => /import androidx\.compose/.test(s)));
   check('no hex or rgba outside the theme', !dataSources.some((s) => /#[0-9a-fA-F]{3,8}\b|\brgba?\(/.test(strip(s))));
-  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['ComposeData.kt', composeData], ['NameLinesState.kt', nameLines], ['TabPrefsState.kt', tabPrefs], ['DownloadsState.kt', downloads]]) {
+  for (const [name, src] of [['TransfersState.kt', transfers], ['SettingsState.kt', appearance], ['SettingsStore.kt', settingsStore], ['EngineStatus.kt', engineStatus], ['EngineFacts.kt', engineFacts], ['ComposeData.kt', composeData], ['NameLinesState.kt', nameLines], ['TabPrefsState.kt', tabPrefs], ['DownloadsState.kt', downloads]]) {
     check(`${name}: balanced brackets`, balanced(src));
   }
 
@@ -416,7 +459,7 @@ function balanced(src) {
   check('the module fans the engine events out to ComposeData', /reactApplicationContext\.emitJsEvent\(name, body\)[\s\S]{0,200}ComposeData\.onEngineEvent\(name, body\)/.test(host));
   check('the event is the one the bridge listens to', /"onTelemetry" -> transfers\.onTelemetry\(body\)/.test(composeData) && /sub\('onTelemetry'/.test(bridge));
   check('settings attach at start and reload on foreground', /context\?\.let \{ ComposeData\.attach\(it\) \}/.test(host) && /ComposeData\.onForeground\(\)/.test(host));
-  check('the phone scheme reaches the saved mode', /fun reload\(systemLight: Boolean = false\)/.test(settingsStore) && /reload\(systemLight\(\)\)/.test(composeData) && /isSystemLight\(it\.resources\.configuration\.uiMode\)/.test(composeData));
+  check('the phone scheme reaches the saved mode', /fun reload\(\)/.test(settingsStore) && /settings\.reload\(\)/.test(composeData) && /isSystemLight\(it\.resources\.configuration\.uiMode\)/.test(composeData));
   check('init and restart report the engine status', (host.match(/ComposeData\.onInitResult\(it\)/g) || []).length === 2);
 
   // --- tests ----------------------------------------------------------------------------------
@@ -429,7 +472,7 @@ function balanced(src) {
     check(`the transfers test covers ${name}`, transferTest.includes(name));
   }
   const settingsTest = read(`${DATA_TEST}/SettingsStateTest.kt`);
-  for (const name of ['an empty body reads every default', 'system follows the phone', 'the store re-resolves system', 'the configuration night bit', 'an unknown accent or font falls back', 'vibration is on unless saved off', 'the legacy pure black rule is not read', 'a write keeps every other field', 'a write overlays only the fields that changed', 'a system choice round-trips', 'a write keeps a change another store made', 'the store reloads and writes', 'an unreadable kv']) {
+  for (const name of ['an empty body reads every default', 'system follows the phone', 'the store re-resolves system', 'the configuration night bit', 'an unknown accent or font falls back', 'vibration is on unless saved off', 'the legacy pure black rule is not read', 'a write keeps every other field', 'a write overlays only the fields that changed', 'a system choice round-trips', 'a write keeps a change another store made', 'the store reloads and writes', 'an unreadable kv', 'the mode is saved as chosen', 'the display switches read the schema defaults', "the phone's scheme is read from uiMode", 'a legacy theme is left as saved', 'notifications read the schema defaults', 'a notifications write keeps the appearance', 'the store keeps notifications apart', 'a notifications change reaches', 'live updates are on only when granted']) {
     check(`the settings test covers ${name}`, settingsTest.includes(name));
   }
   check('the data check runs in npm test', /node scripts\/test-compose-data\.js/.test(read('package.json')));

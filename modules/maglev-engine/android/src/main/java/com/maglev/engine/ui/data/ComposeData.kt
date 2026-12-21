@@ -3,7 +3,10 @@ package com.maglev.engine.ui.data
 import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
+import com.maglev.engine.EngineHost
 import com.maglev.engine.permissions.PermissionHelper
+import com.maglev.engine.service.NoticeFollow
+import com.maglev.engine.service.NoticePrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,7 +38,16 @@ internal object ComposeData {
 
     /** Everything that needs the app context, created once by [attach]. */
     private class Attached(context: Context) {
-        val settings: SettingsStore = SettingsStore.open(context)
+        // A notifications change is also written where the foreground service reads it with no JS
+        // running (the same keys setGovernance saves), then the notice is redrawn now.
+        val settings: SettingsStore =
+            SettingsStore.open(context) { notices ->
+                NoticePrefs.save(
+                    context,
+                    mapOf("downloadNotices" to notices.downloads, NoticeFollow.KEY_BIG_OWN to notices.bigOwn),
+                )
+                EngineHost.pollNow()
+            }
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)

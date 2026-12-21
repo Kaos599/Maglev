@@ -57,6 +57,12 @@ internal class SettingsStore(
     private val kv: SettingsKv,
     /** Whether the phone is in light mode. Re-read on every [reload], never cached across a configuration change. */
     private val systemLight: () -> Boolean = { false },
+    /**
+     * Runs after a notifications change is saved. The foreground service reads the notice
+     * settings from its own SharedPreferences with no JS running, so the host hands the same
+     * values there (NoticePrefs) instead of leaving the screen's write unreachable.
+     */
+    private val onNotificationsSaved: (UiNotifications) -> Unit = {},
 ) {
     private val lock = Any()
     private val _appearance = MutableStateFlow(UiAppearance())
@@ -67,6 +73,9 @@ internal class SettingsStore(
 
     private val _onboarding = MutableStateFlow(OnboardingSettings())
     val onboarding: StateFlow<OnboardingSettings> = _onboarding.asStateFlow()
+
+    private val _notifications = MutableStateFlow(UiNotifications())
+    val notifications: StateFlow<UiNotifications> = _notifications.asStateFlow()
 
     /** Re-reads the saved payload. Never throws: unreadable storage keeps the last value. */
     fun reload() {
@@ -80,6 +89,7 @@ internal class SettingsStore(
             _appearance.value = appearanceOf(body, systemLight())
             _downloads.value = downloadsOf(body)
             _onboarding.value = onboardingOf(body)
+            _notifications.value = notificationsOf(body)
         }
     }
 
@@ -151,10 +161,25 @@ internal class SettingsStore(
         _onboarding.value = next
     }
 
+    /**
+     * Changes what a person can see in Settings › Notifications and saves it. A no-op change
+     * writes nothing. Only the notifications section is written, so the other settings in the
+     * payload are kept as they are.
+     */
+    fun updateNotifications(transform: (UiNotifications) -> UiNotifications) {
+        val current = _notifications.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(settingsJson(kv.read(), notifications = next))
+        _notifications.value = next
+        onNotificationsSaved(next)
+    }
+
     companion object {
-        fun open(context: Context): SettingsStore =
+        fun open(context: Context, onNotificationsSaved: (UiNotifications) -> Unit = {}): SettingsStore =
             SettingsStore(
                 kv = PersistedSettingsKv(context),
+                onNotificationsSaved = onNotificationsSaved,
                 systemLight = { isSystemLight(context.resources.configuration) },
             )
     }
