@@ -30,6 +30,7 @@ import com.maglev.engine.ui.screens.download.DownloadScreen
 import com.maglev.engine.ui.screens.onboarding.OnboardingScreen
 import com.maglev.engine.ui.screens.settings.about.AboutScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.licenses.LicensesScreen
 import com.maglev.engine.ui.screens.settings.downloads.DownloadsScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
@@ -61,7 +62,6 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
             },
-<<<<<<< HEAD
             // First run (US19). The steps read the host's one settings payload and the folder and
             // permission answers; finishing writes `onboarded`, which the root guard follows.
             "/onboarding" to ComposeScreen { _, _ ->
@@ -98,6 +98,8 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
             "/download/[id]" to ComposeScreen { params, navigation -> DownloadScreen(params, navigation) },
             // Settings › About (US20). The update row waits for the update state (US55).
             "/settings/about" to ComposeScreen { _, navigation -> AboutScreen(navigation, context) },
+            // Settings › Licenses (US40): the generated rows, no store of its own.
+            "/settings/licenses" to ComposeScreen { _, navigation -> LicensesScreen(navigation) },
         ),
     )
 }

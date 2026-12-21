@@ -248,6 +248,7 @@ test-compose-onboarding|ui|The Compose Onboarding flow keeps the RN copy, steps,
 test-compose-onboarding-jvm|ui|The pure onboarding suite (step machine, folder rule, payload writes) compiles against android.jar and passes under JUnit.
 test-compose-about|ui|The Compose About screen keeps the RN copy, rows, states, accessibility and the one crash-log source.
 test-compose-about-jvm|ui|The pure About logic and crash-log suite runs green under JUnit.
+test-compose-licenses|ui|The Compose Settings › Licenses screen keeps the generated rows, the RN copy and accessibility contract.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
