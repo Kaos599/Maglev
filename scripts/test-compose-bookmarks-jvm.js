@@ -30,6 +30,7 @@ const PURE = [
   `${BROWSER}/BookmarksList.kt`,
   `${SCREEN}/BookmarksCopy.kt`,
   `${SCREEN}/BookmarksLogic.kt`,
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/BookmarksStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/TabPrefsState.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/kv/KvStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',
@@ -150,6 +151,7 @@ const TEST_FILES = [
   `${BROWSER_TEST}/BookmarkFileTest.kt`,
   `${BROWSER_TEST}/BookmarksListTest.kt`,
   `${SCREEN_TEST}/BookmarksLogicTest.kt`,
+  'modules/maglev-engine/android/src/test/java/com/maglev/engine/ui/data/BookmarksStoreTest.kt',
 ];
 const testFiles = TEST_FILES.filter((f) => fs.existsSync(path.join(ROOT, f)) && /@Test\b/.test(read(f)));
 const classes = testFiles.map((f) => {
@@ -160,8 +162,8 @@ const classes = testFiles.map((f) => {
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
 check(
-  'the suite covers the payload, the file format, the list edits and the screen logic',
-  ['BookmarksTest', 'BookmarkFileTest', 'BookmarksListTest', 'BookmarksLogicTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))),
+  'the suite covers the payload, the file format, the list edits, the store and the screen logic',
+  ['BookmarksTest', 'BookmarkFileTest', 'BookmarksListTest', 'BookmarksStoreTest', 'BookmarksLogicTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))),
 );
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-bookmarks-jvm-'));
