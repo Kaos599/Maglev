@@ -56,7 +56,7 @@ internal fun PressableScale(
     val press: () -> Unit = {
         onPress()
         // Settings › Vibration turns every buzz off; the theme provides the flag.
-        if (haptic != null && hapticsEnabled) haptics.performHapticFeedback(haptic.type())
+        if (haptic != null && hapticsEnabled) haptics.performHapticFeedback(haptic.platformType())
     }
     Box(
         modifier =
@@ -99,9 +99,9 @@ internal fun PressableScale(
 /**
  * The platform haptic closest to a Maglev verb (constants/haptics.ts). Compose UI 1.7 only has
  * two public types, so a choice ticks and every other verb is a long press; richer types
- * (Confirm, Reject, Toggle) arrive with 1.8.
+ * (Confirm, Reject, Toggle) arrive with 1.8. A screen's own handler buzzes with the same mapping.
  */
-private fun MaglevHaptic.type(): HapticFeedbackType =
+internal fun MaglevHaptic.platformType(): HapticFeedbackType =
     when (this) {
         MaglevHaptic.Select -> HapticFeedbackType.TextHandleMove
         MaglevHaptic.Tap,
