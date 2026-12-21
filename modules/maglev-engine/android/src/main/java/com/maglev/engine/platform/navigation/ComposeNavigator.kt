@@ -105,11 +105,11 @@ internal class ComposeNavigator(
     fun tabs(routes: List<Destination> = DESTINATIONS): List<Destination> = tabDestinations(routes)
 
     /**
-     * A link from outside the app. A warm link pushes, as a tap inside the app would. An
-     * [initial] link is a launch link, and expo-router's anchor applies
-     * (unstable_settings.anchor = '(tabs)' in app/_layout.tsx): a link to a tab selects that
-     * tab, and any other link gets the mode's root underneath it so Back lands on the shell
-     * instead of leaving the app.
+     * A link from outside the app. A link to a tab selects that tab (cold or warm); any other
+     * link pushes, as a tap inside the app would. An [initial] link is a launch link, and
+     * expo-router's anchor applies (unstable_settings.anchor = '(tabs)' in app/_layout.tsx):
+     * it gets the mode's root underneath it so Back lands on the shell instead of leaving the
+     * app.
      */
     fun openDeepLink(link: String, initial: Boolean = false): DeepLinkResult {
         val resolved = DeepLinks.resolve(link) ?: return DeepLinkResult.Unmatched
