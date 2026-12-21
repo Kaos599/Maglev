@@ -100,6 +100,21 @@ async function main() {
 
   // ---- plugin
   const plugin = require('../plugins/withAppIcons.js');
+  if (process.platform !== 'win32') {
+    const script = read('scripts/device/test-share-handoffs.sh');
+    const classifier = script.slice(script.indexOf('resumed_screen()'), script.indexOf('# row <name>'));
+    const screen = (pkg, component) => require('child_process').execFileSync('bash', ['-c',
+      'set -eu\nPKG=$1\nADB=(fixture)\nfixture() { cat; }\n' + classifier + '\nresumed_screen', 'fixture', pkg],
+      { cwd: path.join(root, 'scripts/device'), input: 'mResumedActivity: ActivityRecord{a u0 ' + component + ' t1}\n', encoding: 'utf8' }).trim();
+    check('share checks recognize abbreviated Android components',
+      screen('com.maglev', 'com.maglev/.OpenWebLink') === 'link' &&
+      screen('com.maglev', 'com.maglev/.engine.share.QuickShareActivity') === 'link' &&
+      screen('com.maglev', 'com.maglev/.MaglevIcon_all_dark') === 'app');
+    check('only the requested package and registered launcher aliases count',
+      screen('com.maglev.pr', 'com.maglev.pr/com.maglev.MaglevIcon_teal') === 'app' &&
+      screen('com.maglev.pr', 'com.maglev.pr/com.maglev.MaglevIcon_fake') === 'closed' &&
+      screen('com.maglev.pr', 'com.maglev/.OpenWebLink') === 'closed');
+  }
   check('plugin lists the same ids in order', same(plugin.ICON_IDS, OWNER_IDS));
   check('plugin default is teal', plugin.DEFAULT_ICON === 'teal');
   check('app.json registers the plugin', JSON.parse(read('app.json')).expo.plugins.includes('./plugins/withAppIcons.js'));

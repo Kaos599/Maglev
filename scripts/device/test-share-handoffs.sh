@@ -43,12 +43,23 @@ on_phone() {
   "${ADB[@]}" shell "$(printf '%q ' "$@")"
 }
 
-card_on_screen() {
-  "${ADB[@]}" shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -q 'QuickShareActivity'
-}
-
-app_on_screen() {
-  "${ADB[@]}" shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -qE "$PKG/[A-Za-z.]*MainActivity"
+# Android can report the alias that launched the activity instead of its target.
+# Match the exact package so an installed release cannot satisfy a PR check.
+resumed_screen() {
+  local icons
+  icons="$(cd "$(dirname "$0")" && node -e 'const p = require("../../plugins/withAppIcons.js"); console.log(p.ICON_IDS.map(p.aliasName).join(" "))')"
+  "${ADB[@]}" shell dumpsys activity activities | awk -v pkg="$PKG" -v icons="$icons" '
+    BEGIN { n = split(icons, list); for (i = 1; i <= n; i++) launcher[list[i]] = 1 }
+    /topResumedActivity|mResumedActivity/ {
+      for (i = 1; i <= NF; i++) {
+        if (index($i, pkg "/") != 1) continue
+        name = substr($i, length(pkg) + 2)
+        if (substr(name, 1, 1) == ".") name = pkg name
+        if (name == "com.maglev.engine.share.QuickShareActivity" || name == "com.maglev.OpenWebLink") card = 1
+        if (name == "com.maglev.MainActivity" || name == pkg ".MainActivity" || name in launcher) app = 1
+      }
+    }
+    END { print card ? "link" : (app ? "app" : "closed") }'
 }
 
 # row <name> <expected: link|nolink|closed|app> <am start arguments...>
@@ -62,12 +73,11 @@ row() {
   sleep 2
   local log
   log="$("${ADB[@]}" logcat -d -T "$since" -s 'MaglevShare:*' 2>/dev/null | grep -v '^-' || true)"
-  local got="closed"
-  if card_on_screen; then
+  local got
+  got="$(resumed_screen)"
+  if [ "$got" = link ]; then
     # The card logs "No link in a hand-off" when it found nothing; otherwise it found the link.
     if echo "$log" | grep -q 'No link in a hand-off'; then got="nolink"; else got="link"; fi
-  elif app_on_screen; then
-    got="app"
   fi
   if [ "$got" = "$expect" ]; then
     echo "PASS  $name ($got)"
