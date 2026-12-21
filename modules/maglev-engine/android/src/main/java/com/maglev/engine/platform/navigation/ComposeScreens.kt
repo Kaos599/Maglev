@@ -20,10 +20,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.ui.data.BoostIntroStore
 import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.data.NameLinesStore
+import com.maglev.engine.ui.data.SpeedEngineStore
 import com.maglev.engine.ui.data.TabPrefsStore
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.speed.SpeedScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -51,6 +54,15 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                     val nameLines = remember { NameLinesStore.open(context) }
                     val tabPrefs = remember { TabPrefsStore.open(context) }
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                }
+            },
+            // Settings › Speed and sharing (US49), over the same settings holder and the engine.
+            "/settings/speed" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                if (settings != null) {
+                    val boostIntro = remember { BoostIntroStore.open(context) }
+                    val engine = remember { SpeedEngineStore(HostSpeedEngine()) }
+                    SpeedScreen(navigation, settings, boostIntro, engine)
                 }
             },
         ),
