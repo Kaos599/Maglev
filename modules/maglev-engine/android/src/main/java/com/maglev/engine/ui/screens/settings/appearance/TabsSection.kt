@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -178,7 +177,6 @@ internal fun TabsSection(store: TabPrefsStore) {
                             .size(MaglevTouch.min)
                             .semantics {
                                 contentDescription = InterfaceCopy.reorderGrip(name, index, rows.size)
-                                hint = "Swipe up or down to move"
                                 // RN's adjustable role: TalkBack's swipe up/down steps through the range.
                                 progressBarRangeInfo =
                                     ProgressBarRangeInfo(index.toFloat(), 0f..(rows.size - 1).toFloat(), rows.size)

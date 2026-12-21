@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +57,7 @@ internal fun ListRow(
     selected: Boolean? = null,
     disabled: Boolean = false,
     accessibilityLabel: String? = null,
+    /** Accepted for the RN prop; Compose 1.7.6 has no hint semantics (they arrived in 1.8), so it is not spoken yet. */
     accessibilityHint: String? = null,
     testID: String? = null,
 ) {
@@ -181,7 +181,6 @@ internal fun ListRow(
             modifier
                 .fillMaxWidth()
                 .testTagIf(testID)
-                .semantics { accessibilityHint?.let { hint = it } }
                 .semantics { contentDescription = label },
     ) { pressed ->
         Row(
