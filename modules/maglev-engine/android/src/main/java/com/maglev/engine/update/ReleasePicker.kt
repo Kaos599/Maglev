@@ -14,10 +14,10 @@ import org.json.JSONObject
 object ReleasePicker {
     const val RELEASES_URL = "https://api.github.com/repos/Kaos599/Maglev/releases?per_page=20"
     private const val NOTES_MAX_CHARS = 4000
-    /** versionCode % 10, as plugins/withAbiSplits.js assigns it. */
+    /** versionCode % 10, as abiCodes in android/app/build.gradle assigns it. */
     private val ABI_BY_DIGIT = mapOf(4 to "arm64-v8a", 1 to "armeabi-v7a", 3 to "x86_64", 0 to "universal")
     private val TAG_RE = Regex("^v(\\d+)\\.(\\d+)(?:\\.(\\d+))?$")
-    // A dev or pull request build adds -dev.<run> or -pr.<run> (plugins/withAbiSplits.js); group 4 holds it.
+    // A dev or pull request build adds -dev.<run> or -pr.<run> (android/app/build.gradle); group 4 holds it.
     private val VERSION_RE = Regex("^(\\d+)\\.(\\d+)(?:\\.(\\d+))?(-(?:dev|pr)\\.\\d+)?$")
     private val DIGEST_RE = Regex("^sha256:([0-9a-fA-F]{64})$")
 

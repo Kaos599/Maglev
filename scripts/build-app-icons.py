@@ -20,7 +20,7 @@ mono drawable, every keycap shares another, and fg drawables that match (teal/al
 are one file. A solid tile is a colour resource, not a vector. previews.ts keeps each shape once.
 
 <rid> is the icon id with "-" turned into "_" (Android resource names cannot contain "-").
-plugins/withAppIcons.js copies drawable/ and the two mipmap folders into android/app/src/main/res at prebuild.
+The matching drawables and mipmaps are committed in android/app/src/main/res.
 Output is deterministic: running it twice changes nothing.
 
 Why a single vector for API 24-25: those versions cannot read <adaptive-icon>. A launcher icon there is

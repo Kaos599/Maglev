@@ -7,7 +7,7 @@ import android.content.Intent
 /**
  * `adb shell am broadcast -a com.maglev.pr.DEBUG_ACTION -n com.maglev.pr/com.maglev.engine.debug.DebugActionReceiver --es action <name> --es args '<json>' --es id <id>`
  * runs one debug action and writes files/debug/action-<id>.json (see [DebugActions]). It has the same locks as the dump
- * receiver: declared only in pull request builds (plugins/withPrBuild.js), android:permission=DUMP so only the shell can
+ * receiver: declared only in pull request builds (prDebugManifestXml in android/app/build.gradle), android:permission=DUMP so only the shell can
  * send it, and [PrDebugHooks.enabled] checked again here.
  */
 class DebugActionReceiver : BroadcastReceiver() {

@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 /**
  * Launcher icon choice.
  *
- * plugins/withAppIcons.js writes one `<activity-alias>` per icon into the manifest, each with the MAIN/LAUNCHER
+ * The manifest (modules/maglev-engine/android/src/main/AndroidManifest.xml) declares one `<activity-alias>` per icon, each with the MAIN/LAUNCHER
  * filter and `targetActivity=".MainActivity"`. Exactly one alias is enabled. Choosing an icon enables its alias
  * and disables the others with [PackageManager.setComponentEnabledSetting] and `DONT_KILL_APP`.
  *
@@ -21,7 +21,7 @@ import android.content.pm.PackageManager
 object AppIconManager {
     const val DEFAULT = "teal"
 
-    /** Same ids, same order as plugins/withAppIcons.js ICON_IDS and constants/appIcons.ts. */
+    /** Same ids, same order as constants/appIcons.ts and the manifest aliases. */
     val IDS: List<String> = listOf(
         "teal", "all-dark", "lime", "cyan", "mono", "mono-black", "mono-white", "mono-gray",
         "m-keycap-teal", "m-keycap-lime", "m-keycap-light", "m-keycap-mono", "m-keycap-cyan",

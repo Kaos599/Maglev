@@ -11,5 +11,6 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAc
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/ShareHandoff.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdateNotices.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/watch/WatchNotifier.kt
-plugins/withShareIntents.js
+android/app/src/main/java/com/maglev/MaglevShareIntent.kt
+modules/maglev-engine/android/src/main/AndroidManifest.xml
 utils/shareHandoff.ts

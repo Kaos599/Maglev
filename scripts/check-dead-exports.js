@@ -2,20 +2,19 @@
 // Lists exported symbols that nothing references. Plain Node, no dependencies. Run: npm run check:exports
 //
 // A symbol counts as dead when its name appears nowhere in the searched code except at its own declaration (a use in the
-// same file is a use). Searched: app, components, constants, context, utils, modules, assets, plugins, scripts, index.ts
+// same file is a use). Searched: app, components, constants, context, utils, modules, assets, scripts, index.ts
 // and the config files. A script that reads a source file as text and mentions the name counts as a use, as does
 // anything that imports it. Comments do not count.
 //
 // Not checked: default exports of files under app/ (expo-router loads them by path) and the names expo-router reads from
 // route files (ErrorBoundary, unstable_settings). Other default exports are dead when no file imports the module.
-// Files under plugins/ are skipped: they are the old Expo config plugins, kept for reference now that
-// their output lives in android/. Exports that are used some way a name search cannot see go in ALLOW below.
+// Exports that are used some way a name search cannot see go in ALLOW below.
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = process.env.MAGLEV_EXPORTS_ROOT || path.join(__dirname, '..');
 const DEF_DIRS = ['app', 'components', 'constants', 'context', 'utils', 'modules', 'assets'];
-const REF_DIRS = [...DEF_DIRS, 'plugins', 'scripts'];
+const REF_DIRS = [...DEF_DIRS, 'scripts'];
 const SKIP = new Set(['node_modules', '.git', 'android', 'ios', 'native', '.expo', '.cache']);
 const ROUTER_NAMES = new Set(['ErrorBoundary', 'unstable_settings', 'generateStaticParams']);
 
@@ -68,7 +67,6 @@ const dead = [];
 const seen = new Set();
 for (const f of defFiles) {
   const file = rel(f);
-  if (file.startsWith('plugins' + path.sep)) continue;
   const text = stripComments(fs.readFileSync(f, 'utf8'));
   const found = []; // [name, uses allowed at the declaration]
   for (const m of text.matchAll(/^[ \t]*export\s+(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|enum|interface|type)\s+([A-Za-z_$][\w$]*)/gm)) found.push([m[1], 1]);

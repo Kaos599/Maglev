@@ -53,7 +53,7 @@ Run the area that matches what you touched, then the full run before you open th
 | Feeds and follow rules | `--area feeds` | |
 | Watches | `--area watch` | |
 | In-app updater | `--area updates` | |
-| Version, plugins, manifest, release notes, icons, website | `--area build` | |
+| Version, manifest, release notes, icons, website | `--area build` | |
 
 A check can belong to more than one area. `--list` shows the areas.
 
@@ -119,7 +119,7 @@ minSdk is 24, and the updater promises Android 7 to 10 phones keep working. A ca
 - The settings are in `android/app/build.gradle` for `:app` and in the `lint` block of `modules/maglev-engine/android/build.gradle` for the engine. The React Native modules in `node_modules` are not linted.
 - Read a failure in the step's log: each finding names the file, the line and the API level it needs. On failure the text reports are printed into the log and attached to the run, with the HTML ones, as `lint-reports`.
 - Fix it with a `Build.VERSION.SDK_INT >= Build.VERSION_CODES.X` check around the call (or an AndroidX compat helper that already does one). Don't silence it with `@SuppressLint("NewApi")` unless the call is already guarded in a way lint can't see, and say why in a comment.
-- Pushes to `dev` and `main`, the nightly run and pull requests into `main` run it in **Build APK**, in the same Gradle call as the unit tests. A pull request into `dev` that changes Kotlin, `*.gradle` or `plugins/` runs it in its own **Android Lint** job (no Rust library), with or without the `build-apk` label.
+- Pushes to `dev` and `main`, the nightly run and pull requests into `main` run it in **Build APK**, in the same Gradle call as the unit tests. A pull request into `dev` that changes Kotlin or `*.gradle` runs it in its own **Android Lint** job (no Rust library), with or without the `build-apk` label.
 
 ### Source checks and line endings
 
@@ -198,7 +198,7 @@ These are not part of `run-checks.js`. They need a device.
 
 With both level labels, the higher one wins (trace). A pull request into `main` always builds the real `com.maglev` with no hooks, whatever its labels. CI reads the finished APK's manifest and fails the build when the receiver or the level 2 marker does not match the level.
 
-Every APK CI builds for a pull request whose base is not `main` (dev, feature branches, forks), and every run started by hand, is this `com.maglev.pr` build (`MAGLEV_APP_VARIANT=pr` in `ci.yml`). Pull requests into `main`, pushes to `dev` and `main` and releases build the real `com.maglev` with no hooks. Builds of `com.maglev.pr` carry debug hooks that the released app does not have. `plugins/withPrBuild.js` adds them to the manifest, so a build without `MAGLEV_APP_VARIANT=pr` has no receiver and no marker.
+Every APK CI builds for a pull request whose base is not `main` (dev, feature branches, forks), and every run started by hand, is this `com.maglev.pr` build (`MAGLEV_APP_VARIANT=pr` in `ci.yml`). Pull requests into `main`, pushes to `dev` and `main` and releases build the real `com.maglev` with no hooks. Builds of `com.maglev.pr` carry debug hooks that the released app does not have. `android/app/build.gradle` adds them to the manifest, so a build without `MAGLEV_APP_VARIANT=pr` has no receiver and no marker.
 
 - **State dump.** Only the shell can send the broadcast (the receiver needs `android.permission.DUMP`).
 

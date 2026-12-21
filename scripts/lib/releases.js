@@ -32,7 +32,7 @@ const USABLE_WINDOW = LEGACY_WINDOW - 1;
 const LEGACY_MIN_SDK = 24;
 /** The download cap compiled into every legacy updater (AppUpdater.kt MAX_BYTES), used when a tag can't be read. */
 const DEFAULT_LEGACY_MAX_BYTES = 150 * 1024 * 1024;
-/** Same digits as plugins/withAbiSplits.js: versionCode = base * 10 + digit. */
+/** Same digits as android/app/build.gradle's abiCodes: versionCode = base * 10 + digit. */
 const ABIS = [
   { abi: 'arm64-v8a', digit: 4 },
   { abi: 'armeabi-v7a', digit: 1 },

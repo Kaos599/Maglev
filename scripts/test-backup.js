@@ -356,6 +356,34 @@ async function main() {
   check('every NEVER_BACK_UP entry still exists in the code (no stale entries)', Object.keys(F.NEVER_BACK_UP).every((k) => found.has(k)), Object.keys(F.NEVER_BACK_UP).filter((k) => !found.has(k)).join(', '));
   check('no secret-named key is ever backed up', [...covered].every((k) => !/(apikey|token|secret|password)/i.test(k)));
 
+  // ---- Android Auto Backup rules ---------------------------------------------------------------
+  // The session folder, staging downloads and the files holding debrid tokens and saved links
+  // (maglev_debrid.xml, maglev_links.xml) must stay out of every backup path.
+  const excludesIn = (xml) =>
+    [...xml.matchAll(/<exclude\s+domain="([^"]+)"\s+path="([^"]+)"\s*\/>/g)].map((m) => `${m[1]}:${m[2]}`).sort();
+  const EXPECTED_EXCLUDES = [
+    'file:session/',
+    'external:Download/',
+    'sharedpref:youtubedl-android.xml',
+    'sharedpref:maglev_debrid.xml',
+    'sharedpref:maglev_links.xml',
+    'root:app_webview/',
+  ].sort();
+  const fullBackup = read('android/app/src/main/res/xml/maglev_backup_rules.xml');
+  check('full backup excludes every private or huge folder', JSON.stringify(excludesIn(fullBackup)) === JSON.stringify(EXPECTED_EXCLUDES), excludesIn(fullBackup).join(','));
+  const extraction = read('android/app/src/main/res/xml/maglev_data_extraction_rules.xml');
+  for (const section of ['cloud-backup', 'device-transfer']) {
+    const at = extraction.indexOf(`<${section}>`);
+    const end = extraction.indexOf(`</${section}>`, at);
+    const got = at >= 0 && end > at ? excludesIn(extraction.slice(at, end)) : [];
+    check(`data extraction (${section}) excludes the same list`, JSON.stringify(got) === JSON.stringify(EXPECTED_EXCLUDES), got.join(','));
+  }
+  const moduleManifest = read('modules/maglev-engine/android/src/main/AndroidManifest.xml');
+  check(
+    'the manifest points Auto Backup at both rule files',
+    /android:fullBackupContent="@xml\/maglev_backup_rules"/.test(moduleManifest) && /android:dataExtractionRules="@xml\/maglev_data_extraction_rules"/.test(moduleManifest)
+  );
+
   // ---- Wiring -------------------------------------------------------------------------------
   const screen = read('app/settings/backup.tsx');
   check('screen reads copy from constants/copy.ts', /backupCopy/.test(screen));

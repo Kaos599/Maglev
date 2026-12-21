@@ -6,8 +6,8 @@ import org.json.JSONObject
 
 /**
  * The video sites Maglev reads, and which paths on them are one video. The list is `constants/videoHosts.json`, the
- * same file TypeScript imports; `plugins/withShareIntents.js` copies it into the APK's assets at prebuild, so the two
- * can't drift. A link on a known host whose path doesn't match (a channel, a profile, a feed) is not a video page and
+ * same file TypeScript imports; android/app/src/main/assets/videoHosts.json is the committed copy in the APK's
+ * assets, and scripts/test-video-sites.js fails when the two drift. A link on a known host whose path doesn't match (a channel, a profile, a feed) is not a video page and
  * takes the server check like any other link, so a shared channel never turns into Download for its newest video.
  */
 object VideoHosts {

@@ -965,7 +965,7 @@ class QuickShareActivity : Activity() {
     private companion object {
         const val TAG = "MaglevShare"
 
-        /** The manifest alias that makes Maglev a browser (plugins/withShareIntents.js), fully qualified like the app icon aliases. */
+        /** The manifest alias that makes Maglev a browser (modules/maglev-engine/android/src/main/AndroidManifest.xml), fully qualified like the app icon aliases. */
         const val OPEN_WEB_LINK = "com.maglev.OpenWebLink"
 
         /** An http(s) address and nothing else, the only data the alias filter lets in. */

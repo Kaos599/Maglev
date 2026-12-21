@@ -7,26 +7,43 @@ const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
 (async () => {
-  const plugin = require('../plugins/withShareIntents.js');
   const ACT = 'com.maglev.engine.share.QuickShareActivity';
-  const manifest = {
-    manifest: { application: [{ activity: [{ $: { 'android:name': '.MainActivity' }, 'intent-filter': [] }] }] },
-  };
-  const out = plugin.applyQuickShareManifest(manifest);
-  const find = (m) => m.manifest.application[0].activity.find((a) => a.$['android:name'] === ACT);
-  const quick = find(out);
-  assert(quick, 'quick share activity declared');
-  assert.strictEqual(quick.$['android:theme'], '@style/MaglevQuickShare', 'theme kept');
-  assert.strictEqual(quick.$['android:excludeFromRecents'], 'true', 'recents setting kept');
-  const pt = quick['intent-filter'].filter((f) => f.action.some((a) => a.$['android:name'] === 'android.intent.action.PROCESS_TEXT'));
+  const manifest = read('modules/maglev-engine/android/src/main/AndroidManifest.xml');
+  const at = manifest.indexOf(`android:name="${ACT}"`);
+  assert(at >= 0, 'quick share activity declared');
+  const block = manifest.slice(at, manifest.indexOf('</activity>', at));
+  assert(/android:theme="@style\/MaglevQuickShare"/.test(block), 'theme kept');
+  assert(/android:excludeFromRecents="true"/.test(block), 'recents setting kept');
+  const filters = block.split('<intent-filter').slice(1);
+  const pt = filters.filter((f) => f.includes('android.intent.action.PROCESS_TEXT'));
   assert.strictEqual(pt.length, 1, 'one PROCESS_TEXT filter');
-  assert.strictEqual(pt[0].$['android:label'], 'Download with Maglev', 'filter label');
-  assert.strictEqual(plugin.PROCESS_TEXT_LABEL, 'Download with Maglev');
-  assert(pt[0].category.some((c) => c.$['android:name'] === 'android.intent.category.DEFAULT'), 'DEFAULT category');
-  assert(pt[0].data.some((d) => d.$['android:mimeType'] === 'text/plain'), 'text/plain');
-  assert.strictEqual(quick['intent-filter'].filter((f) => f.$ && f.$['android:label']).length, 1, 'only the PROCESS_TEXT filter is labelled');
-  const again = find(plugin.applyQuickShareManifest(JSON.parse(JSON.stringify(out))));
-  assert.strictEqual(again['intent-filter'].length, quick['intent-filter'].length, 'idempotent');
+  assert(pt[0].includes('android:label="Download with Maglev"'), 'filter label');
+  assert(pt[0].includes('android.intent.category.DEFAULT'), 'DEFAULT category');
+  assert(pt[0].includes('android:mimeType="text/plain"'), 'text/plain');
+  assert.strictEqual(filters.filter((f) => /android:label=/.test(f.split('>')[0])).length, 1, 'only the PROCESS_TEXT filter is labelled');
+
+  // The share payload is in the intent extras, so MainActivity rewrites it before React reads it:
+  // before setTheme in onCreate (the theme switch must not lose it) and in onNewIntent.
+  const mainActivity = read('android/app/src/main/java/com/maglev/MainActivity.kt');
+  const functionBody = (src, signature) => {
+    const at = src.indexOf(signature);
+    if (at < 0) return null;
+    const open = src.indexOf('{', at + signature.length);
+    if (open < 0) return null;
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}' && --depth === 0) return src.slice(open + 1, i);
+    }
+    return null;
+  };
+  const onCreate = functionBody(mainActivity, 'override fun onCreate(');
+  const onNewIntent = functionBody(mainActivity, 'override fun onNewIntent(');
+  assert(onCreate, 'MainActivity.onCreate found');
+  assert(onNewIntent, 'MainActivity.onNewIntent found');
+  const rewriteAt = onCreate.indexOf('MaglevShareIntent.rewrite(intent)');
+  assert(rewriteAt >= 0 && rewriteAt < onCreate.indexOf('setTheme('), 'the share rewrite runs before setTheme in onCreate');
+  assert(onNewIntent.includes('MaglevShareIntent.rewrite(intent)'), 'onNewIntent rewrites the share too');
 
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
   // #162: text extras go through text(key), which reads getCharSequenceExtra (styled selections keep their text).

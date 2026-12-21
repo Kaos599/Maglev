@@ -23,7 +23,7 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * The same pattern as `DebridTokenStore`: each link is encrypted with an AES-GCM key that never leaves the Android
  * Keystore (alias [ALIAS]), and the ciphertext sits in the private SharedPreferences file [PREFS], which
- * `plugins/withBackupRules.js` keeps out of Android backup. No user authentication and no unlocked-device requirement:
+ * `android/app/src/main/res/xml/maglev_backup_rules.xml` keeps out of Android backup. No user authentication and no unlocked-device requirement:
  * a headless start reads it while the phone is locked. A restore onto another phone brings no Keystore key, so nothing
  * opens: those downloads wait for their link with their bytes, as they did before this store existed.
  *

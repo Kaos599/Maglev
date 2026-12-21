@@ -39,7 +39,7 @@ test-error-actions|engine|Each error code maps to its plain message and its acti
 test-admission|downloads|Admission vectors (start, queue or hold a download) match the Kotlin port.
 test-remove-files|torrents|Remove files flow, one assertion per transition.
 test-tracker-edit|torrents|Tracker edit flow: parsing and each transition.
-test-plugins|build|Expo config plugins write the right manifest, backup rules and share intents.
+test-module-format|build|No CommonJS .js file sits inside a "type": "module" package.
 test-share-bulk|downloads|Shared links are parsed into a queue and the bulk summary line reads right.
 test-file-health-ui|torrents|File health banner states, their copy, magnet trackers and the one-tap decision.
 test-wave2-edge|engine,torrents|A duplicate add merges trackers; the VPN-only rule reaches the engine.

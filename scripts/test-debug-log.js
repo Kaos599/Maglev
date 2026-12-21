@@ -83,7 +83,15 @@ check('the app side answers only in a build with hooks', /PrDebugHooks\.enabled\
 check('an app action with no app running says so in its answer file', /app_not_ready/.test(actionsKt) && /app_no_answer/.test(actionsKt) && /action-\$id\.json/.test(actionsKt));
 check('answers are cleaned like the dump', /DebugLogRedactor\.redact\(o\.toString\(2\), secrets\)/.test(actionsKt));
 check('debug module declares each function as its own ReactMethod', (debugModuleKt.match(/@ReactMethod/g) || []).length === 9 && /fun addListener\(eventName: String\) = Unit/.test(debugModuleKt) && /fun removeListeners\(count: Int\) = Unit/.test(debugModuleKt));
-check('plugin adds both receivers behind the DUMP permission and removes both at level 0', /DEBUG_RECEIVERS/.test(read('plugins/withPrBuild.js')) && /android\.permission\.DUMP/.test(read('plugins/withPrBuild.js')));
+const appGradle = read('android/app/build.gradle');
+const prFn = appGradle.slice(appGradle.indexOf('def prDebugManifestXml'), appGradle.indexOf('// A pull request build is a separate app'));
+const receivers = [...prFn.matchAll(/<receiver\b([^>]*)>([\s\S]*?)<\/receiver>/g)].map(([, open, body]) => ({
+  attrs: Object.fromEntries([...open.matchAll(/android:(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]])),
+  actions: [...body.matchAll(/<action android:name="([^"]+)"/g)].map((m) => m[1]),
+}));
+check('the PR debug manifest declares the dump and action receivers', receivers.map((r) => r.attrs.name).join() === 'com.maglev.engine.debug.DebugDumpReceiver,com.maglev.engine.debug.DebugActionReceiver');
+check('each PR receiver pairs its own DUMP permission with its own action', receivers.length === 2 && receivers.every((r) => r.attrs.permission === 'android.permission.DUMP' && r.attrs.exported === 'true' && r.actions.length === 1) && receivers[0].actions[0] === 'com.maglev.pr.DEBUG_DUMP' && receivers[1].actions[0] === 'com.maglev.pr.DEBUG_ACTION');
+check('level 0 generates no debug manifest', /def maglevDebugLevel = 0/.test(appGradle) && /if \(maglevDebugLevel > 0\)/.test(appGradle));
 const ciText = read('.github/workflows/ci.yml');
 check('CI fails a release APK that has the action receiver or its action name', /HAS_ACTIONS" = "\$WANT_RECEIVER"/.test(ciText) && /HAS_ACTION_NAME" = "\$WANT_RECEIVER"/.test(ciText));
 check('JS handler reads no cookies, tokens or history', !/cookie|history|getToken|signIn/i.test(actionsTs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/SECRET_KEY = [^\n]*/, '')));

@@ -18,8 +18,7 @@ const { execFileSync } = require('child_process');
 const root = path.join(__dirname, '..');
 
 // Where the inventory looks: the app's source folders, the port's scripts, and the
-// root files that are source or build config. plugins/ and site/ are outside it: the
-// Expo config plugins are ported by their own tasks, and the website is not the app.
+// root files that are source or build config. site/ is outside it: the website is not the app.
 const SOURCE_DIRS = ['app', 'components', 'constants', 'context', 'modules', 'utils', 'scripts'];
 const SOURCE_FILES = ['index.ts', 'metro.config.js'];
 const SOURCE_EXT = /\.(?:ts|tsx|js)$/;

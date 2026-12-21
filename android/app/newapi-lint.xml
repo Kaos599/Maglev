@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lint settings that need a message match, used by the lint block in app/build.gradle. -->
+<lint>
+    <issue id="NewApi">
+        <!-- A style item with an attribute the running Android does not know is skipped when the theme loads,
+             so it does nothing and cannot crash on Android 7 to 11. Lint can't see that. -->
+        <ignore regexp="android:windowSplashScreenBehavior"/>
+    </issue>
+</lint>

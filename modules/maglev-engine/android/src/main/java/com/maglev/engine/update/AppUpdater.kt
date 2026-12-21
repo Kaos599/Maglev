@@ -453,7 +453,7 @@ object AppUpdater {
         )
     }
 
-    /** The installed versionCode (base * 10 + ABI digit, plugins/withAbiSplits.js), or null when unreadable. */
+    /** The installed versionCode (base * 10 + ABI digit, abiCodes in android/app/build.gradle), or null when unreadable. */
     fun installedVersionCode(context: Context): Long? = try {
         val pm = context.packageManager
         val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

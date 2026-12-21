@@ -81,7 +81,7 @@ The last two failures have the same cause. While the store and the start intent 
 | Action | Code |
 |---|---|
 | `YouShare` | `QuickShareActivity.kt` `launchApp`: puts the link in the store with `ShareHandoff.put` and starts the app from the launcher intent. |
-| `YouOpenAMagnet` | `plugins/withShareIntents.js` sends magnet and `.torrent` VIEW intents to `QuickShareActivity`, so they take the same path as a share. |
+| `YouOpenAMagnet` | The engine manifest (`modules/maglev-engine/android/src/main/AndroidManifest.xml`) sends magnet and `.torrent` VIEW intents to `QuickShareActivity`, so they take the same path as a share. |
 | `YouTapANotification` | `Notifications.kt` `contentIntent`, `WatchNotifier.kt` `link`, `UpdateNotices.kt` `aboutIntent` and `MaglevTileService.kt` all build `ShareHandoff.routeIntent`. `QuickShareActivity` accepts only routes that pass `ShareHandoff.allowedRoute`. |
 | `MaglevOpens`, fresh start | `app/+native-intent.tsx` `redirectSystemPath` with `initial`: calls `takeStartLink` (`utils/shareHandoff.ts`), which calls `ShareHandoff.take(startUp = true)`. A stored entry wins over the start URL. |
 | `MaglevOpens`, back to the front | `components/ShareHandoff.tsx` calls `takeSharedLink` on mount and whenever the app becomes active. A link that arrives through `Linking` while the app runs is newer, so `dropPendingShare` empties the store. |

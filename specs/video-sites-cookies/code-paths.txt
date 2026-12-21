@@ -44,7 +44,8 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/signin/
 modules/maglev-engine/src/MaglevEngine.types.ts
 modules/maglev-engine/src/MaglevMockEngine.ts
 modules/maglev-engine/src/MaglevNativeBridge.ts
-plugins/withBackupRules.js
+android/app/src/main/res/xml/maglev_backup_rules.xml
+android/app/src/main/res/xml/maglev_data_extraction_rules.xml
 utils/browser/privateHosts.ts
 utils/browser/privateSession.ts
 utils/crashLog.ts
