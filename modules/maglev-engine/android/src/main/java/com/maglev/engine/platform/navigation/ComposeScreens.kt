@@ -19,8 +19,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.EngineHost
+import com.maglev.engine.NativeCore
+import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
+import com.maglev.engine.ui.screens.transfers.DebridItem
+import com.maglev.engine.ui.screens.transfers.QueuedRow
+import com.maglev.engine.ui.screens.transfers.TransfersActions
+import com.maglev.engine.ui.screens.transfers.TransfersHomeScreen
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
@@ -30,17 +37,79 @@ import com.maglev.engine.ui.theme.MaglevTypeSize
  * The Compose screens registered in this build, by destination id. A destination that is not here
  * stays on the React Native side, so the port moves one screen at a time.
  */
-internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
-    ComposeScreenRegistry(
+internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
+    val transfersActions = HostTransfersActions()
+    return ComposeScreenRegistry(
         mapOf(
             // A debug destination, not in DESTINATIONS: the host pushes it in debug builds to prove the layer.
             "/compose-spike" to ComposeScreen { params, navigation -> ComposeSpikeScreen(params, navigation) },
+            // The Transfers home, first tab (US04). It reads the one transfers store the host feeds.
+            "/" to ComposeScreen { params, navigation ->
+                TransfersHomeScreen(params, navigation, ComposeData.transfers, transfersActions)
+            },
             // Settings › Tips, the pilot screen (US54).
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
             },
         ),
     )
+}
+
+/**
+ * The Transfers home's actions, over the one engine host. The screen only sees the interface;
+ * every call here is the same native call the React Native bridge makes.
+ */
+private class HostTransfersActions : TransfersActions {
+    override fun pauseTorrent(id: String) {
+        EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() }
+    }
+
+    override fun resumeTorrent(id: String) {
+        EngineHost.resumeTorrent(id)
+    }
+
+    override fun pauseDownload(id: String) {
+        EngineHost.pauseDownload(id)
+    }
+
+    override fun resumeDownload(id: String) {
+        EngineHost.resumeDownload(id)
+    }
+
+    override fun removeTorrent(id: String, deleteFiles: Boolean) {
+        EngineHost.deleteTorrent(id, deleteFiles)
+    }
+
+    override fun removeDownload(id: String, deleteFiles: Boolean) {
+        EngineHost.removeDownload(id, deleteFiles)
+    }
+
+    override fun removeDebridJob(row: DebridItem, deleteFiles: Boolean) {
+        // The RN hook's order: a finished job loses its files first, then the job; a running one is
+        // cancelled first and its finished files leave after.
+        val over = row.job.phase == "done"
+        fun drop() = row.children.filter { over || it.state == "finished" }.forEach { EngineHost.removeDownload(it.id, deleteFiles) }
+        if (over) drop()
+        EngineHost.call { NativeCore.nativeDebridJobAction(row.job.id, if (over) "forget" else "cancel") }.also { EngineHost.pollNow() }
+        if (!over) drop()
+    }
+
+    override fun pauseAll() {
+        EngineHost.pauseAll()
+    }
+
+    override fun resumeAll() {
+        EngineHost.resumeAll()
+    }
+
+    override fun openDownloadFolder() {
+        EngineHost.openDefaultFolder()
+    }
+
+    override fun startQueued(rows: List<QueuedRow>) {
+        EngineHost.startQueued(rows.map { mapOf("kind" to it.kind, "id" to it.id) }, EngineHost.pauseAllsSoFar())
+    }
+}
 
 /** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */
 @Composable

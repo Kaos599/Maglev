@@ -65,6 +65,14 @@ A Compose screen reads the engine and the settings through host-owned state hold
 
 **Known limits.** Both settings caches (JavaScript and Kotlin) live in memory while the React Native screens still run, so a change written by one can be overwritten by the next change in the other; one writer per field is the rule until the JavaScript store is retired. Compose artifacts are absent here, so the holders are compiled and tested but nothing collects them in a composition yet.
 
+## Home screen (US04)
+
+The Transfers home is the second real Compose screen (`ui/screens/transfers/`): the header and its selection form, the name filter, the six filter chips with counts, the Done filter's Clear finished row, the merged list (torrents, link downloads, debrid jobs) with the not-started group, the teaching empty state, the no-match block, a link download's card, a torrent's and a debrid job's card line, the + menu, and the sort, more, clear-finished and delete sheets. It reads the one `TransfersStore` and asks a `TransfersActions` interface the host implements over `EngineHost`; it keeps no transfers of its own.
+
+The pure layer (`TransfersHomeLogic.kt`, `TransfersHomeCopy.kt`) ports model.ts, downloadCopy.ts, reasons.ts, rates.ts, format.ts, fileKind.ts and the debrid row copy. `TransfersHomeLogicTest` runs 42 JUnit tests through `scripts/test-compose-transfers-jvm.js` (the cached Kotlin compiler against android.jar); `scripts/test-compose-transfers.js` checks the filter ids and labels, the sort keys, every static copy line against the RN sources, and re-runs the format vectors through constants/format.ts.
+
+**Known limits.** The screen is source-checked only: no Compose artifacts here, so it has never been compiled or rendered. Not ported yet: the message bar and its arrivals, the speed totals, pull to refresh, swipe actions, the bulk bar's animations, the subtitle sheet, Stop Maglev, the clipboard offer above the list, the finish flip, and saving the sort. The torrent card line covers model.ts `torrentStatus` except the sort-fallback root name, the resolving line and the quiet clock; the download card has no `existing`, `sortFallback`, `audioConvert` or `activeSecs` branch because the Kotlin row does not carry those fields yet. The actions call `EngineHost` on the Compose (main) thread: their threading is unproven until an emulator run.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.

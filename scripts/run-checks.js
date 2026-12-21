@@ -236,6 +236,8 @@ test-sort-classifier|engine,downloads|File-type classifier and sortPreview contr
 test-compose-kit|ui|The Compose kit keeps the RN primitives' props, tokens and accessibility contract.
 test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stack, routes, back, links and tabs.
 test-compose-navigation-jvm|ui|The pure Kotlin navigation suite (state, matcher, deep links, tabs, navigator) runs green under JUnit.
+test-compose-transfers|ui|The Transfers home keeps the RN filters, sort, copy and format vectors, and draws from the one store and the kit.
+test-compose-transfers-jvm|ui|The pure Transfers home suite (filters, counts, sort, grouping, empty states, status, actions, formatters) runs green under JUnit against android.jar.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };

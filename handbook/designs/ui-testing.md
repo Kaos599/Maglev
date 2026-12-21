@@ -6,6 +6,7 @@ How the Compose layer is proved, layer by layer. The project-wide rules are in
 | Layer | Command | Needs | Proves |
 |---|---|---|---|
 | Pure Kotlin (JVM) | `node scripts/test-compose-navigation-jvm.js` | a Kotlin compiler and JUnit 4 | `NavigationState`, `RouteMatcher`, `DeepLink`, `Tabs`, `ComposeNavigator`: back on a tab root, tab switch, route params, retained entries, deep-link entry, guard refusal |
+| Pure Kotlin (JVM) | `node scripts/test-compose-transfers-jvm.js` | a Kotlin compiler, JUnit 4 and android.jar | The Transfers home's filters, counts, sorting, merged list, not-started group, empty states, status lines, actions and the byte/speed/ETA formatters |
 | Gradle unit tests (CI) | `./gradlew :maglev-engine:testDebugUnitTest` | a generated `android/` tree | the same JUnit classes inside the build CI runs |
 | Compose UI (androidTest) | `./gradlew :maglev-engine:connectedDebugAndroidTest` | a device or emulator, Compose test artifacts | the rendered layer: host visibility, tab bar selection, screen keying, params per entry, focus after back |
 | Emulator contract | this page | the matrix below | the same on real Android, across the API levels the app supports |
@@ -20,6 +21,7 @@ exists it prints `SKIP` and exits 0: CI still runs the suite through `testDebugU
 
 ```
 node scripts/test-compose-navigation-jvm.js
+node scripts/test-compose-transfers-jvm.js
 node scripts/run-checks.js --area ui --no-models
 ```
 

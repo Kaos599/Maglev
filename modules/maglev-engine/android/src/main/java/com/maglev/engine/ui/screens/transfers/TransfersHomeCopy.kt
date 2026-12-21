@@ -60,6 +60,26 @@ internal object TransfersHomeCopy {
     /** "4 finished" beside the button. */
     fun finishedCount(n: Int): String = "$n finished"
 
+    val fabLabel: String = "Add a link or torrent"
+
+    // ---- The + menu (components/add/AddMenuSheet.tsx, addMenu) ----
+    val addTitle: String = "Add"
+    val magnetLink: String = "Magnet link"
+    val pasteLink: String = "Paste link"
+    val pasteHint: String = "Use the link you copied"
+    val typeLink: String = "Type a link"
+    val typeHint: String = "Enter any link, including a magnet link"
+    val multipleTitle: String = "Add multiple links"
+    val multipleHint: String = "Paste a list or import a .txt file"
+    val fileHint: String = "Pick one from your phone"
+    val findOnSearch: String = "Find on Search"
+    val searchHint: String = "Look in your sources"
+    val openBrowser: String = "Open the browser"
+    val browseHint: String = "Find a file or video on a web page"
+
+    // ---- Delete sheet ----
+    const val NOTHING_DOWNLOADED: String = "Nothing was downloaded, so there are no files to delete."
+
     // ---- More menu (transfersMenuCopy) ----
     val menuTitle: String = "More"
     val pauseAll: String = "Pause all"
@@ -122,7 +142,6 @@ internal object TransfersHomeCopy {
     const val COPY_FAILED_TEXT: String =
         "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again."
     const val FILE_MISSING_TEXT: String = "The file was deleted or moved outside Maglev. Download it again, or remove it from the list."
-    const val keptLinkLead: String = "Paste the link again to continue"
 
     // ---- Debrid (utils/debridCopy.ts) ----
     private val DEBRID_NAMES = mapOf("torbox" to "TorBox", "alldebrid" to "AllDebrid", "realdebrid" to "Real-Debrid", "offcloud" to "Offcloud")

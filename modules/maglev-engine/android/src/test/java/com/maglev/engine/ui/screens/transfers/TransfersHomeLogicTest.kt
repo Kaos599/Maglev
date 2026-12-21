@@ -550,16 +550,16 @@ class TransfersHomeLogicTest {
             1024L to "1.0 KB",
             1536L to "1.5 KB",
             1048576L to "1.0 MB",
-            432_013_312L to "412 MB",
-            (2.1 * 1024 * 1024 * 1024).toLong() to "2.1 GB",
+            432013312L to "412 MB",
+            2254857830L to "2.1 GB",
         )
         val SPEED_VECTORS = listOf(
             0L to "0 B/s",
             512L to "512 B/s",
             1024L to "1.00 KB/s",
             2048L to "2.00 KB/s",
-            625_000L to "610 KB/s",
-            2_097_152L to "2.00 MB/s",
+            625000L to "610 KB/s",
+            2097152L to "2.00 MB/s",
         )
     }
 }

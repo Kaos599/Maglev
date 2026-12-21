@@ -1505,3 +1505,18 @@ internal fun debridStatus(
         else -> mk(TransfersHomeCopy.debridChecking(svc), "muted")
     }
 }
+
+/** A debrid row's bar: how full, whether it sweeps, and its tone ("download", "seed", "paused", "error"). */
+internal data class DebridBar(val progress: Float, val indeterminate: Boolean, val tone: String)
+
+/** The bar of a debrid row. A question or a stop has no progress, so its track stays empty (model.ts debridBar). */
+internal fun debridBar(r: DebridItem): DebridBar =
+    when (r.job.phase) {
+        "checking", "adding", "ready" -> DebridBar(0f, true, "download")
+        "removing" -> if (filesAllIn(r)) DebridBar(1f, false, "seed") else DebridBar(0f, true, "download")
+        "cloud" -> r.job.cloudProgress?.let { DebridBar(it.toFloat(), false, "download") } ?: DebridBar(0f, true, "download")
+        "downloading" -> DebridBar(debridProgress(r).toFloat(), r.children.isEmpty(), if (allChildrenPaused(r)) "paused" else "download")
+        "done" -> DebridBar(1f, false, "seed")
+        "limit", "sign_in", "failed" -> DebridBar(0f, false, "error")
+        else -> DebridBar(0f, false, "paused")
+    }

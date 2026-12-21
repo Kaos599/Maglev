@@ -1,6 +1,8 @@
 package com.maglev.engine.ui.kit
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import kotlin.math.roundToInt
  * 120 ms in and 160 ms out, ease-out; with reduce motion there is no scale or sink at all, but a
  * pressed background still shows the press.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PressableScale(
     onPress: () -> Unit,
@@ -42,6 +45,7 @@ internal fun PressableScale(
     role: Role = Role.Button,
     focusRingOffset: Dp = FOCUS_RING_OFFSET_DP.dp,
     selected: Boolean? = null,
+    onLongPress: (() -> Unit)? = null,
     content: @Composable BoxScope.(pressed: Boolean) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -68,8 +72,8 @@ internal fun PressableScale(
                     }
                 }
                 .then(
-                    if (chosen != null) {
-                        Modifier.selectable(
+                    when {
+                        chosen != null -> Modifier.selectable(
                             selected = chosen,
                             interactionSource = interaction,
                             indication = null,
@@ -77,8 +81,15 @@ internal fun PressableScale(
                             role = role,
                             onClick = press,
                         )
-                    } else {
-                        Modifier.clickable(
+                        onLongPress != null -> Modifier.combinedClickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            enabled = enabled,
+                            role = role,
+                            onClick = press,
+                            onLongClick = onLongPress,
+                        )
+                        else -> Modifier.clickable(
                             interactionSource = interaction,
                             indication = null,
                             enabled = enabled,
