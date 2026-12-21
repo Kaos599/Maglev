@@ -176,7 +176,8 @@ check('the screen draws the sections in order', /sections\.forEach/.test(ktScree
 const headingAt = ktScreen.indexOf('SectionHeader(section.heading)');
 const cardAt = ktScreen.indexOf('SettingsCard {');
 check('the section heading is drawn before its card', headingAt > 0 && cardAt > headingAt);
-check('the intro is drawn inside the first card, above its row', /SettingsCard \{[\s\S]*section\.intro[\s\S]*section\.rows\.forEach/.test(ktScreen));
+const loop = ktScreen.slice(ktScreen.indexOf('sections.forEach'), ktScreen.indexOf('section.rows.forEach'));
+check('the intro is drawn inside the first card, above its row', /SettingsCard \{[\s\S]*section\.intro/.test(loop));
 
 // --- accessibility ----------------------------------------------------------------------------
 console.log('Accessibility: the same roles, labels and hints');
