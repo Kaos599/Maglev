@@ -16,20 +16,32 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.EngineHost
+import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.ui.data.ComposeData
+import com.maglev.engine.ui.data.scheduleMap
+import com.maglev.engine.ui.data.scheduleStatusFrom
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
+import com.maglev.engine.ui.screens.settings.scheduling.SchedulingScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
 import com.maglev.engine.ui.theme.MaglevTypeSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The Compose screens registered in this build, by destination id. A destination that is not here
@@ -59,6 +71,27 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                 val tabPrefs = ComposeData.tabPrefs
                 if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
+                }
+            },
+            // Settings › Scheduling (US47). One native call at a time, in order: a quick second edit
+            // must land after the first, or the alarm would keep the older schedule.
+            "/settings/scheduling" to ComposeScreen { _, navigation ->
+                val schedule = ComposeData.schedule
+                if (schedule != null) {
+                    val scope = rememberCoroutineScope()
+                    val engine = remember { Mutex() }
+                    SchedulingScreen(
+                        navigation = navigation,
+                        schedule = schedule,
+                        statusOf = { scheduleStatusFrom(ScheduleManager.status(context)) },
+                        onSync = { config ->
+                            scope.launch {
+                                engine.withLock {
+                                    withContext(Dispatchers.IO) { EngineHost.setSchedule(scheduleMap(config)) }
+                                }
+                            }
+                        },
+                    )
                 }
             },
         ),
