@@ -223,6 +223,8 @@ class AddDownloadLogicTest {
         assertEquals(ErrorPrimary.PASTE_ANOTHER, probeErrorView("SHARE_FOLDER", "A folder", null).primary)
         assertEquals(ErrorView("The engine said this", ErrorPrimary.RETRY), probeErrorView("STALLED", "The engine said this", null))
         assertEquals(ErrorView(AddDownloadCopy.somethingWentWrong, ErrorPrimary.RETRY), probeErrorView(null, null, null))
+        assertEquals(AddDownloadCopy.siteNoVideo, siteMessage("SITE_NO_VIDEO"))
+        assertEquals(AddDownloadCopy.siteFailed, siteMessage("SOMETHING_NEW"))
     }
 
     @Test
