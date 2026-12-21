@@ -46,6 +46,13 @@ const exists = (p) => fs.existsSync(path.join(root, p));
   }
   check('every row has name, version, licence', list.every((x) => x.name && x.version && x.license));
   check('react-native is MIT', find('react-native') && find('react-native').license === 'MIT');
+  check('the Android engine lists OkHttp under Apache-2.0', find('com.squareup.okhttp3:okhttp')?.license === 'Apache-2.0');
+  const lock = read('native/maglev-core/Cargo.lock');
+  for (const crate of ['adblock', 'roxmltree', 'tokio', 'tracing']) {
+    const row = find(crate === 'adblock' ? 'adblock-rust' : crate);
+    check(`About matches the locked ${crate} version`, !!row &&
+      lock.includes(`[[package]]\nname = "${crate}"\nversion = "${row.version}"`));
+  }
   check('librqbit is Apache-2.0 (from vendored Cargo.toml)', find('librqbit') && find('librqbit').license === 'Apache-2.0');
   const pkg = JSON.parse(read('package.json'));
   check('every runtime dependency is listed', Object.keys(pkg.dependencies).filter((d) => d !== 'maglev-engine').every((d) => find(d)));
