@@ -95,6 +95,18 @@ The Settings tab: `ui/screens/settings/hub/` ports `app/(tabs)/settings.tsx` wit
 
 **Unverified.** No Compose artifacts and no emulator here: `SettingsHubScreen`, the focus provider and the tab-bar collection are source-checked only, never compiled or rendered, and no Gradle build or instrumentation test ran. The JVM suite proves the pure rows, search and parsing, not the composables.
 
+## Free up space (US18)
+
+`ui/screens/freespace/` ports `app/free-space.tsx` with the shared parts it reads (`DeleteSheet`, the `SelectionRow` checkbox row, `Screen`'s header, `formatBytes`).
+
+- **Copy and structure.** `FreeSpaceCopy.kt` carries every string in the RN order: the header, the two summary cards (Free now, Kept free for your phone), the low-storage line (the storage guard's own words), the list head and Select all/none, the empty block, the remove bar, and the delete sheet's two steps. `FreeSpaceLogic.kt` holds the pure decisions: finished rows from torrents and downloads (largest first, unknown sizes last), the selection's bytes, usable free space (the smaller of the folder and a staged target), the reserve (from `StorageGuard`), the low test and `formatBytes`.
+- **One source each.** The rows come from the host `TransfersStore`; the space answer is mapped by `FreeSpaceState.freeSpaceOf` from `getFreeSpace`'s raw body (a failed call is no space, a missing number is unknown); the reserve is `StorageGuard.reserve`, the one Kotlin copy that passes Rust's vectors. The engine calls (free space, delete torrent, remove download) sit behind `FreeSpaceHost`, implemented in `ComposeScreens`, so the screen never imports `EngineHost` and a test can stub the host at its signature.
+- **States.** Unknown reads as a dash in both cards; free under the reserve turns the free value danger and shows the paused line; nothing finished shows the empty block; Select all flips to Select none; a selection shows the remove bar; the trash on a row selects it and opens the sheet; Delete files asks again with the size.
+
+**Verification.** `scripts/test-compose-freespace.js` compares the copy string by string (20 strings and the templates), the section order, the states, the accessibility contract (a checkbox row labelled name and size, the trash label, the heading, the 56 dp row, live regions) and the one-source rules. `scripts/test-compose-freespace-jvm.js` compiles the pure files against android.jar and runs `FreeSpaceLogicTest` and `FreeSpaceStateTest` (14 JUnit tests). `scripts/test-compose-freespace-compile.js` compiles `FreeSpaceScreen.kt` and the kit, theme, data and navigation code it calls against the cached Compose 1.7.6 artifacts with the Compose compiler plugin.
+
+**Known divergences.** The delete sheet's button pair never stacks on a narrow screen (the RN `ButtonPair` reflows). Keep files deletes at once: the RN's undo notice lives in `EngineContext`, which is not ported, and the result shows in a line on this screen instead of the global notice host. Names sort case-insensitively, not with the RN's locale collation. The low line and the result line are polite live regions (the RN texts are not). The `Sheet` has no slide animation or drag-to-dismiss, the kit's documented divergence.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
