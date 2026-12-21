@@ -211,7 +211,7 @@ function balanced(src) {
     ['stream chunks slider', 'label = DownloadsCopy.streamLabel'],
     ['retry slider', 'label = DownloadsCopy.retryTitle'],
     ['retry keep row', 'title = DownloadsCopy.retryKeepTitle'],
-    ['retry caption', 'SettingsCaption(DownloadsCopy.retryCaption)'],
+    ['retry caption', 'SliderCaption(DownloadsCopy.retryCaption)'],
     ['When downloads finish header', 'SectionHeader(DownloadsCopy.finishSection)'],
     ['close row', 'title = DownloadsCopy.closeTitle'],
     ['resume row', 'title = DownloadsCopy.resumeTitle'],
@@ -249,8 +249,13 @@ function balanced(src) {
   check('the value beside the label is hidden or a labelled button', /KitText\(text, type\.mono, colors\.text, Modifier\.a11yHidden\(\)/.test(ktSlider) && /contentDescription = "\$label: \$text"/.test(ktSlider) && rnSlider.includes('accessibilityLabel={`${label}: ${text}`}'));
   check('the value button says it opens a field', /hint = "Opens a field to type a value"/.test(ktSlider) && /accessibilityHint="Opens a field to type a value"/.test(rnSlider));
   check('Custom is a labelled button that opens the same field', /contentDescription = "\$customLabel \$\{label\.lowercase\(\)\}"/.test(ktSlider) && rnSlider.includes('accessibilityLabel={`${customLabel} ${label.toLowerCase()}`}'));
+  check('the value and Custom buttons are 44 dp targets', (ktSlider.match(/heightIn\(min = MaglevTouch\.min\)/g) || []).length === 2 && /hitSlop/.test(rnSlider));
   check('the typing sheet disables Save while invalid and shows the error after an edit', /disabled = error != null/.test(ktInput) && /error = if \(touched\) error else null/.test(ktInput) && /disabled=\{!!error\}/.test(rnSettingsParts) && /touched && error \? error : undefined/.test(rnSettingsParts));
   check('each slider anchors for the focus param', /FocusAnchor\(anchorKey = rowKey\(label\)\)/.test(ktSlider) && /<FocusAnchor anchorKey=\{rowKey\(label\)\}>/.test(rnSlider));
+  check('every switch row anchors too', [...ktScreen.matchAll(/^\s+ToggleRow\($/gm)].length === 5 && /FocusAnchor\(anchorKey = rowKey\(title\)\)/.test(ktScreen));
+  check('stop names appear only for a short track', /MAX_LABELLED_STOPS = 7/.test(ktSlider) && /MAX_LABELLED = 7/.test(rnSlider));
+  check('the retry slider keeps a typed value exact', /exactPosition = true/.test(ktScreen) && /exactPosition/.test(rnRetry) && /exactPosition/.test(ktSlider));
+  check('the retry value offers Custom', /customLabel = DownloadsCopy\.custom/.test(ktScreen) && /customLabel=\{retryCopy\.custom\}/.test(rnRetry));
 
   // --- theme only ----------------------------------------------------------------------------
   console.log('Theme only, no second store');

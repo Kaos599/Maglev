@@ -12,11 +12,13 @@ import com.maglev.engine.ui.data.SettingsStore
 import com.maglev.engine.ui.kit.ListRow
 import com.maglev.engine.ui.kit.SectionHeader
 import com.maglev.engine.ui.kit.Toggle
-import com.maglev.engine.ui.screens.settings.SettingsCaption
+import com.maglev.engine.ui.screens.settings.SliderCaption
 import com.maglev.engine.ui.screens.settings.SettingsCard
 import com.maglev.engine.ui.screens.settings.SettingsPage
 import com.maglev.engine.ui.screens.settings.SliderSetting
 import com.maglev.engine.ui.screens.settings.SliderTyping
+import com.maglev.engine.ui.screens.settings.FocusAnchor
+import com.maglev.engine.ui.screens.settings.rowKey
 
 /**
  * Settings › Downloads (app/settings/downloads.tsx): the shared-link and copied-link switches,
@@ -97,7 +99,7 @@ internal fun DownloadsScreen(navigation: ComposeNavigation, settings: SettingsSt
                 )
             }
         }
-        SettingsCaption(DownloadsCopy.retryCaption)
+        SliderCaption(DownloadsCopy.retryCaption)
 
         SectionHeader(DownloadsCopy.finishSection)
         SettingsCard {
@@ -120,9 +122,11 @@ internal fun DownloadsScreen(navigation: ComposeNavigation, settings: SettingsSt
 /** A row whose trailing control is a switch; the row is not merged so the switch keeps its own node. */
 @Composable
 private fun ToggleRow(title: String, subtitle: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    ListRow(
-        title = title,
-        subtitle = subtitle,
-        accessory = { Toggle(value = value, onValueChange = onChange, accessibilityLabel = title) },
-    )
+    FocusAnchor(anchorKey = rowKey(title)) {
+        ListRow(
+            title = title,
+            subtitle = subtitle,
+            accessory = { Toggle(value = value, onValueChange = onChange, accessibilityLabel = title) },
+        )
+    }
 }

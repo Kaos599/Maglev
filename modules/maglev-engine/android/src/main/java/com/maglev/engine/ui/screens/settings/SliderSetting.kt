@@ -1,9 +1,11 @@
 package com.maglev.engine.ui.screens.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,6 +24,7 @@ import com.maglev.engine.ui.kit.StepSlider
 import com.maglev.engine.ui.kit.a11yHidden
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
+import com.maglev.engine.ui.theme.MaglevTouch
 import com.maglev.engine.ui.theme.MaglevTypeSize
 
 /** What a slider's typing sheet does: its words, how the value starts, and how it is read and parsed. */
@@ -86,7 +89,10 @@ internal fun SliderSetting(
                                 hint = "Opens a field to type a value"
                             },
                     ) {
-                        KitText(text, type.mono, colors.accentText, Modifier.a11yHidden(), MaglevTypeSize.base)
+                        // RN widens the word with hitSlop; Compose has no slop, so the box is the target.
+                        Box(Modifier.heightIn(min = MaglevTouch.min), contentAlignment = Alignment.Center) {
+                            KitText(text, type.mono, colors.accentText, Modifier.a11yHidden(), MaglevTypeSize.base)
+                        }
                     }
                 } else {
                     // The slider itself speaks the value; the text beside the label would repeat it.
@@ -102,7 +108,9 @@ internal fun SliderSetting(
                                 contentDescription = "$customLabel ${label.lowercase()}"
                             },
                     ) {
-                        KitText(customLabel, type.bodyStrong, colors.accentText, fontSize = MaglevTypeSize.base)
+                        Box(Modifier.heightIn(min = MaglevTouch.min), contentAlignment = Alignment.Center) {
+                            KitText(customLabel, type.bodyStrong, colors.accentText, fontSize = MaglevTypeSize.base)
+                        }
                     }
                 }
             }
@@ -116,7 +124,7 @@ internal fun SliderSetting(
                 valueText = { i -> if (i == at) text else format(stops[i]) },
                 stopLabels = labels,
             )
-            if (caption != null) SettingsCaption(caption)
+            if (caption != null) SliderCaption(caption)
         }
     }
     if (typing != null) {
@@ -140,6 +148,6 @@ internal fun SliderSetting(
 
 /** Small muted explanation under a control: port of `Caption` in SettingsParts.tsx. */
 @Composable
-internal fun SettingsCaption(text: String, modifier: Modifier = Modifier) {
+internal fun SliderCaption(text: String, modifier: Modifier = Modifier) {
     KitText(text, MaglevTheme.type.body, MaglevTheme.colors.textMuted, modifier, MaglevTypeSize.sm)
 }
