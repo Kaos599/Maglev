@@ -10,6 +10,7 @@ stack, the guard, and the tab shell.
 - `DismissTo(d)` returns to the last screen `d` (the nearest occurrence to the top), dropping
   everything above it; when `d` is not open, it replaces only the top screen.
 - `SwitchTab(t)` changes the visible tab.
+- `SyncTab(t)` follows the top screen when it is a tab root, so the tab and the stack agree.
 - `SetMode(m)` is the guard resolving (`main`, `onboarding`, `unavailable`), which resets the stack
   to that mode's root.
 

@@ -10,7 +10,7 @@
 EXTENDS Naturals, Sequences, TLC
 
 CONSTANTS
-  Destinations,   \* every screen the registry knows, e.g. {"transfers", "settings"}
+  Destinations,   \* every screen the registry knows, e.g. {"/", "/settings"}
   MainOnly,       \* screens that need an onboarded, working app
   OnboardingOnly  \* screens that only the first run shows
 
@@ -21,7 +21,7 @@ VARIABLES
 
 vars == <<mode, stack, tab>>
 
-Tabs == {"transfers", "search", "browser"}
+Tabs == {"/", "/search", "/browse"}
 Modes == {"main", "onboarding", "unavailable"}
 
 \* What the current mode may show. The guard is a filter on navigation, not
@@ -33,8 +33,8 @@ Allowed ==
 
 Init ==
   /\ mode = "main"
-  /\ stack = <<"transfers">>
-  /\ tab = "transfers"
+  /\ stack = <<"/">>
+  /\ tab = "/"
 
 TypeOK ==
   /\ mode \in Modes
@@ -78,20 +78,28 @@ SwitchTab(t) ==
   /\ tab' = t
   /\ UNCHANGED <<mode, stack>>
 
+\* A tab root becomes the top screen: the shell follows it, so the
+\* pathname, the tab and the stack agree (the host calls this SyncTab).
+SyncTab(t) ==
+  /\ t \in Tabs
+  /\ stack[Len(stack)] = t
+  /\ tab' = t
+  /\ UNCHANGED <<mode, stack>>
+
 \* The guard changes (engine resolved, onboarding finished). It resets the
 \* stack to that mode's root, exactly as the router's guards do.
 SetMode(m) ==
   /\ m \in Modes
   /\ mode' = m
-  /\ stack' = IF m = "main" THEN <<"transfers">>
-               ELSE IF m = "onboarding" THEN <<"onboarding">>
-               ELSE <<"engine-error">>
+  /\ stack' = IF m = "main" THEN <<"/">>
+               ELSE IF m = "onboarding" THEN <<"/onboarding">>
+               ELSE <<"/engine-error">>
   /\ UNCHANGED tab
 
 Next ==
   \/ \E d \in Destinations : Push(d) \/ Replace(d) \/ DismissTo(d)
   \/ Back
-  \/ \E t \in Tabs : SwitchTab(t)
+  \/ \E t \in Tabs : SwitchTab(t) \/ SyncTab(t)
   \/ \E m \in Modes : SetMode(m)
 
 Spec == Init /\ [][Next]_vars
