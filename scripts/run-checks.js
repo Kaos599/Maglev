@@ -238,6 +238,9 @@ test-compose-navigation|ui|The Compose navigation keeps the RN facade's one stac
 test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN copy, keys and accessibility contract.
 test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
 test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, payload reads) compiles against android.jar and passes under JUnit.
+test-compose-debrid|ui|The Compose Debrid · Detail screen keeps the RN copy, sections, states and accessibility contract.
+test-compose-debrid-jvm|ui|The pure debrid suite (copy, formatters, row model, file tree, screen decisions) compiles against android.jar and passes under JUnit.
+test-compose-debrid-ui-compile|ui|The debrid composables compile against the cached Compose 1.7.6 artifacts and compiler plugin.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
