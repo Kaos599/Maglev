@@ -46,10 +46,12 @@ const exists = (p) => fs.existsSync(path.join(root, p));
   const list = lic.LICENSES;
   check('generated licence list is non-empty', Array.isArray(list) && list.length > 10);
   const find = (n) => list.find((x) => x.name === n);
-  for (const n of ['react-native', 'expo', 'librqbit', 'pixelarticons', '@expo-google-fonts/inter']) {
+  for (const n of ['react-native', 'librqbit', 'pixelarticons', 'Inter', 'Silkscreen', 'Space Mono']) {
     const e = find(n);
     check(`list includes ${n} with a licence`, !!e && typeof e.license === 'string' && e.license.length > 0 && e.license !== 'UNKNOWN');
   }
+  // The Expo packages are gone; the bundled fonts are listed under their own names instead.
+  check('no Expo package is listed any more', !list.some((x) => x.name === 'expo' || x.name.startsWith('expo-') || x.name.startsWith('@expo-google-fonts/')));
   check('every row has name, version, licence', list.every((x) => x.name && x.version && x.license));
   check('react-native is MIT', find('react-native') && find('react-native').license === 'MIT');
   check('librqbit is Apache-2.0 (from vendored Cargo.toml)', find('librqbit') && find('librqbit').license === 'Apache-2.0');
