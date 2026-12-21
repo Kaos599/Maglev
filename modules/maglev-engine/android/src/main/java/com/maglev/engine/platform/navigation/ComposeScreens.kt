@@ -1,6 +1,7 @@
 package com.maglev.engine.platform.navigation
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,16 +21,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.EngineHost
+import com.maglev.engine.storage.FolderPick
+import com.maglev.engine.storage.GalleryHide
+import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.data.NameLinesStore
+import com.maglev.engine.ui.data.StorageActions
 import com.maglev.engine.ui.data.TabPrefsStore
+import com.maglev.engine.ui.data.UiDownloadFolder
+import com.maglev.engine.ui.data.UiStorageStatus
+import com.maglev.engine.ui.data.storageStatusOf
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.storage.StorageScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
 import com.maglev.engine.ui.theme.MaglevTypeSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The Compose screens registered in this build, by destination id. A destination that is not here
@@ -53,8 +66,56 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
             },
+            // Settings › Storage (US50): the one settings payload, the engine's status and the host's actions.
+            "/settings/storage" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                if (settings != null) {
+                    StorageScreen(navigation, settings, ComposeData.storageStatus, ComposeStorageActions(context))
+                }
+            },
         ),
     )
+
+/**
+ * Settings › Storage's actions on the real host: the same folder picker, default folder and
+ * engine calls the React Native module uses, never a second copy of them.
+ */
+private class ComposeStorageActions(context: Context) : StorageActions {
+    private val app: Context = context.applicationContext
+
+    override suspend fun readStatus(): UiStorageStatus? =
+        withContext(Dispatchers.IO) {
+            storageStatusOf(EngineHost.storageStatus())
+        }
+
+    override suspend fun applyPickedFolder(treeUri: String): UiDownloadFolder? =
+        withContext(Dispatchers.IO) {
+            val answer = FolderPick.apply(app, Uri.parse(treeUri), saveAsDefault = true)
+            if (answer["ok"] != true) return@withContext null
+            UiDownloadFolder(
+                uri = answer["uri"] as? String ?: treeUri,
+                displayName = answer["displayName"] as? String ?: treeUri,
+                mode = answer["mode"] as? String ?: "direct",
+            )
+        }
+
+    override suspend fun useDefaultFolder() {
+        withContext(Dispatchers.IO) {
+            StorageManager.clearCustomFolder(app)
+            GalleryHide.apply(app)
+            EngineHost.emitStorageStatus(probeTypes = true)
+        }
+    }
+
+    override fun setHideFromGallery(hidden: Boolean) {
+        GalleryHide.save(app, mapOf("hideFromGallery" to hidden))
+        EngineHost.ioScope.launch { GalleryHide.apply(app) }
+    }
+
+    override fun setSortByType(enabled: Boolean, folders: Map<String, String>) {
+        EngineHost.scope.launch { EngineHost.applySortByType(enabled, folders) }
+    }
+}
 
 /** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */
 @Composable
