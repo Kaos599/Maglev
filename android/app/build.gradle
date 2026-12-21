@@ -134,8 +134,8 @@ android {
             fatal "NewApi"
             abortOnError true
             checkDependencies false
-            // The lint config lives in the repository's plugins/ directory, one level above android/.
-            lintConfig = file("$rootDir/../plugins/newapi-lint.xml")
+            // The lint config is committed next to this file, in android/app/.
+            lintConfig = file("newapi-lint.xml")
             // The text report (build/reports/lint-results-release.txt) is printed into the CI log on failure.
             textReport true
             htmlReport true
