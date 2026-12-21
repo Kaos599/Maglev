@@ -289,26 +289,52 @@ export function Tabs({
   screenListeners?: any;
 }) {
   const context = useContext(ChainContext);
-  const pathname = usePathname();
+  const state = useNavigationState();
   const current = useRouter();
   const declarations = useMemo(() => tabDeclarations(children), [children]);
-  const currentId = matchRoute(pathname)?.destination.id ?? '/';
-  // A destination inside the tab shell (or any tab route, even one hidden from the bar) is the
-  // shown tab. Anything else means the shell is kept under a stack screen: it stays on its last tab.
-  const known = declarations.some((declaration) => declaration.id === currentId) || TAB_IDS.has(currentId);
-  const lastShown = useRef<string | null>(null);
-  if (known) lastShown.current = currentId;
-  const shownId = (known ? currentId : lastShown.current) ?? declarations[0]?.id ?? '/';
-  const visited = useRef(new Set<string>());
-  visited.current.add(shownId);
+  const top = state.stack[state.stack.length - 1];
+  const knownIds = useMemo(() => {
+    const ids = new Set(TAB_IDS);
+    for (const declaration of declarations) ids.add(declaration.id);
+    return ids;
+  }, [declarations]);
+  // The shown tab: the top route when it is a tab, else the last tab under it. A stack screen
+  // opened from a tab keeps the shell on that tab, so it can return to where it left.
+  let shownId = declarations[0]?.id ?? '/';
+  for (let i = state.stack.length - 1; i >= 0; i--) {
+    if (knownIds.has(state.stack[i].destination)) {
+      shownId = state.stack[i].destination;
+      break;
+    }
+  }
+  // Both memories are written in an effect, never while rendering: a tab stays mounted after
+  // its first visit, and its slot keeps the entry it had when it was last shown.
+  const visited = useRef<Set<string>>(new Set());
+  const slots = useRef<Map<string, ScreenSlot>>(new Map());
+  useEffect(() => {
+    visited.current.add(shownId);
+    if (knownIds.has(top.destination)) {
+      slots.current.set(top.destination, { index: state.stack.length - 1, destination: top.destination, entry: top });
+    }
+  }, [shownId, top, state.stack.length, knownIds]);
+  const slotFor = (id: string): ScreenSlot => {
+    if (id === top.destination) return { index: state.stack.length - 1, destination: top.destination, entry: top };
+    return slots.current.get(id) ?? { index: -1, destination: id, entry: { destination: id, params: {} } };
+  };
   const byId = useMemo(() => new Map(declarations.map((declaration) => [declaration.id, declaration])), [declarations]);
   // Options are read many times per render (screens, bar, buttons); resolve each screen once.
   const optionCache = new Map<string, Record<string, any>>();
 
+  // A tab keeps its own entry: coming back restores the params it had when it was left.
+  const tabHref = (id: string): any => {
+    const params = slots.current.get(id)?.entry.params;
+    return params && Object.keys(params).length > 0 ? { pathname: id, params } : id;
+  };
+
   const navigationFor = (declaration: TabDeclaration) => ({
     navigate: (href: any) => {
       const id = typeof href === 'string' ? tabIdForName(href) : matchRoute(href?.pathname ?? '')?.destination.id;
-      if (id && TAB_IDS.has(id)) current.dismissTo(id);
+      if (id && TAB_IDS.has(id)) current.dismissTo(tabHref(id));
       else current.navigate(href);
     },
     push: (href: any) => current.push(href),
@@ -340,9 +366,12 @@ export function Tabs({
     return options;
   };
 
-  // The listeners close over the current render; the focus effect only re-runs when the tab does.
+  // The listeners close over the current render; the update effect refreshes them after each
+  // commit, so the focus effect below re-runs only when the shown tab does.
   const listenersRef = useRef(listenersFor);
-  listenersRef.current = listenersFor;
+  useEffect(() => {
+    listenersRef.current = listenersFor;
+  });
   useEffect(() => {
     const declaration = byId.get(shownId) ?? {
       name: shownId === '/' ? 'index' : shownId.replace(/^\//, ''),
@@ -366,7 +395,7 @@ export function Tabs({
     if (event.defaultPrevented) return;
     // In the tab navigator a press jumps to the tab; it never pushes it on the stack. The tab
     // already open returns to its root (dismissTo is a no-op when it already is the root).
-    current.dismissTo(declaration.id);
+    current.dismissTo(tabHref(declaration.id));
   };
 
   const longPress = (declaration: TabDeclaration) => {
@@ -413,7 +442,11 @@ export function Tabs({
     if (!active && options.lazy !== false && !visited.current.has(declaration.id)) return null;
     const routeChain = ROUTE_CHAINS[declaration.id];
     if (!routeChain) return null;
-    const screen = <ChainNode chain={routeChain} index={depth} />;
+    const screen = (
+      <ScreenSlotScope slot={slotFor(declaration.id)}>
+        <ChainNode chain={routeChain} index={depth} />
+      </ScreenSlotScope>
+    );
     return (
       // Hidden tabs stay in the tree (state, queries, scroll) behind a display:none View.
       // activityEnabled tabs also freeze: Activity stops their effects while hidden.
@@ -426,8 +459,10 @@ export function Tabs({
   // A tab route with no Tabs.Screen still shows when opened (expo appends a placeholder route).
   if (!byId.has(shownId) && TAB_IDS.has(shownId)) {
     screens.push(
-      <View key={shownId} style={styles.fill}>
-        <ChainNode chain={ROUTE_CHAINS[shownId] ?? []} index={depth} />
+      <View key={shownId} style={top.destination === shownId ? styles.fill : styles.hidden}>
+        <ScreenSlotScope slot={slotFor(shownId)}>
+          <ChainNode chain={ROUTE_CHAINS[shownId] ?? []} index={depth} />
+        </ScreenSlotScope>
       </View>,
     );
   }

@@ -461,6 +461,52 @@ check(
 const unknown = layout.retainedScreens([{ destination: '/no-such-route', params: {} }], 1);
 check('an unknown destination keeps the root fallback', unknown.length === 1 && unknown[0].layout === true);
 
+// Tabs: a hidden tab keeps its own slot, and only activityEnabled tabs are frozen.
+const tabsInstance = react.instance();
+const renderTabs = (state, children) => {
+  routerNow.state = state;
+  routerNow.pathname = nav.pathname(state);
+  chainContext.provided = { chain: [], index: 1 };
+  tabsInstance.begin();
+  return layout.Tabs({ children });
+};
+const tabsChildren = [
+  { type: layout.Tabs.Screen, props: { name: 'index' } },
+  { type: layout.Tabs.Screen, props: { name: 'search', activityEnabled: true } },
+];
+const tabScreens = (tree) => tree.props.children[0].props.children.filter(Boolean);
+const slotOf = (view) => {
+  const node = view.props.children.type === 'Activity' ? view.props.children.props.children : view.props.children;
+  return node.props.slot;
+};
+const effectsMark = react.effects.length;
+let tabsTree = renderTabs(stateOf(['/search']), tabsChildren);
+let tabViews = tabScreens(tabsTree);
+check('only the shown tab renders before it is visited', tabViews.length === 1 && slotOf(tabViews[0]).index === 0);
+// Commit the first visit, as React would after the render.
+react.effects.slice(effectsMark).forEach((effect) => effect.fn());
+tabsTree = renderTabs(stateOf(['/']), tabsChildren);
+tabViews = tabScreens(tabsTree);
+const searchView = tabViews.find((view) => view.key === '/search');
+const transfersView = tabViews.find((view) => view.key === '/');
+check(
+  'a visited tab stays mounted and an activityEnabled one is frozen while hidden',
+  tabViews.length === 2 && searchView.props.children.type === 'Activity' && searchView.props.children.props.mode === 'hidden' && transfersView.props.children.type === navigationStub.ScreenSlotScope,
+);
+// A tab keeps its entry: pressing it again restores the params it was left with.
+let effectsFrom = react.effects.length;
+renderTabs(stateAt([['/search', { q: 'x' }]]), tabsChildren);
+react.effects.slice(effectsFrom).forEach((effect) => effect.fn());
+routerCalls.length = 0;
+tabsTree = renderTabs(stateOf(['/']), tabsChildren);
+const bar = tabsTree.props.children[1].props.children;
+bar.find((button) => button.props['aria-label'] === 'Search').props.onPress();
+check(
+  'a tab press restores the tab it left',
+  routerCalls.some(([kind, href]) => kind === 'dismissTo' && href.pathname === '/search' && href.params.q === 'x'),
+  JSON.stringify(routerCalls),
+);
+
 if (failed) {
   console.error(`\n${failed} router hook check(s) failed`);
   process.exit(1);
