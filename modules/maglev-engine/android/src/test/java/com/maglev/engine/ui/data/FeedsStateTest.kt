@@ -76,6 +76,45 @@ class FeedsStateTest {
         assertEquals(mapOf(a.id to listOf("old")), FeedsSeen.storedItemIds(listOf(a), emptyMap(), stored))
     }
 
+    @Test fun hostOfDropsWwwAndKeepsThePort() {
+        assertEquals("example.com", hostOf("https://www.example.com/feed.xml"))
+        assertEquals("example.com", hostOf("https://example.com/feed.xml"))
+        assertEquals("192.168.1.5:8080", hostOf("http://192.168.1.5:8080/rss"))
+        assertEquals("not a url", hostOf("not a url"))
+    }
+
+    // --- the background check's config -----------------------------------------------------------
+
+    @Test fun automationConfigCarriesTheFeedsAndPrefs() {
+        val prefs = mapOf("enabled" to true, "intervalMins" to 60.0, "rules" to listOf(mapOf("id" to "r1", "name" to "Rule", "feedIds" to listOf(a.id), "episodes" to "new_only")))
+        val cfg = feedAutomationConfig(prefs, listOf(a))
+        assertEquals(true, cfg["enabled"])
+        assertEquals(60, cfg["intervalMins"])
+        assertEquals(listOf(mapOf("id" to a.id, "url" to a.url, "name" to a.name)), cfg["feeds"])
+        val rule = (cfg["rules"] as List<*>).single() as Map<*, *>
+        assertEquals("r1", rule["id"])
+        assertEquals(listOf(a.id), rule["feedIds"])
+        assertEquals("new_only", rule["episodes"])
+        assertEquals(true, rule["enabled"])
+    }
+
+    @Test fun automationConfigDisablesARuleWhoseFeedsAreGone() {
+        val prefs = mapOf("rules" to listOf(mapOf("id" to "r1", "feedIds" to listOf("feed_gone")), mapOf("id" to "r2", "feedIds" to emptyList<String>())))
+        val rules = feedAutomationConfig(prefs, listOf(a))["rules"] as List<*>
+        assertEquals(false, (rules[0] as Map<*, *>)["enabled"])
+        // A rule with no chosen feeds means all feeds, so it stays on.
+        assertEquals(true, (rules[1] as Map<*, *>)["enabled"])
+    }
+
+    @Test fun automationConfigDefaultsLikeNormalize() {
+        val cfg = feedAutomationConfig(null, emptyList())
+        assertEquals(false, cfg["enabled"])
+        assertEquals(30, cfg["intervalMins"])
+        assertEquals(emptyList<Any?>(), cfg["rules"])
+        assertEquals(15, feedAutomationConfig(mapOf("intervalMins" to 15), emptyList())["intervalMins"])
+        assertEquals(30, feedAutomationConfig(mapOf("intervalMins" to 45), emptyList())["intervalMins"])
+    }
+
     @Test fun countNewFromStoredUsesSavedIds() {
         val ids = mapOf(a.id to listOf("1", "2"), b.id to listOf("3"))
         assertEquals(3, FeedsSeen.countNewFromStored(listOf(a, b), ids, emptyMap()))

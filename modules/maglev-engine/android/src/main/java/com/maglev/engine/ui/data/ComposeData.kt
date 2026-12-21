@@ -1,10 +1,12 @@
 package com.maglev.engine.ui.data
 
 import android.content.Context
+import com.maglev.engine.EngineHost
 import com.maglev.engine.permissions.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * The host-owned data a Compose screen collects: the transfers list, the engine status and the
@@ -41,6 +43,18 @@ internal object ComposeData {
             read = { key -> com.maglev.engine.platform.kv.KvStore.get(context, key) },
             write = { key, value -> com.maglev.engine.platform.kv.KvStore.set(context, key, value) },
             fetch = { url -> FeedFetcher.fetch(url) },
+            onFeedsChanged = { list ->
+                // The background feed check reads the feed list from the automation config
+                // (syncFeedAutomationToNative in utils/prefs/feedAutomation.ts). Off the main thread, as the module does.
+                EngineHost.ioScope.launch {
+                    try {
+                        val prefs = prefsObject(com.maglev.engine.platform.kv.KvStore.get(context, FEEDS_AUTOMATION_KEY))
+                        EngineHost.setFeedAutomation(feedAutomationConfig(prefs, list))
+                    } catch (_: Exception) {
+                        // The next change or app start retries.
+                    }
+                }
+            },
         ).also { it.reload() }
     }
 

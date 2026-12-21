@@ -156,6 +156,7 @@ internal fun FeedsScreen(
                         notice = FeedsNotice(
                             tone = BannerTone.Success,
                             title = FeedsCopy.addedTitle,
+                            body = note,
                             actionLabel = FeedsCopy.view,
                             onAction = { navigation.open("/") },
                         )

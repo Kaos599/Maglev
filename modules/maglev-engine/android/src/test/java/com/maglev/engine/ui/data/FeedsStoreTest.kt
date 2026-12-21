@@ -9,6 +9,7 @@ import org.junit.Test
 class FeedsStoreTest {
     private val saved = HashMap<String, String>()
     private val fetchCalls = ArrayList<String>()
+    private val changedFeeds = ArrayList<List<Feed>>()
     private var answer: (String) -> FeedFetch = { FeedFetch.Loaded("Feed", emptyList()) }
 
     private fun store(now: Long = 1_700_000_000_000L) = FeedsStore(
@@ -19,6 +20,7 @@ class FeedsStoreTest {
             answer(url)
         },
         now = { now },
+        onFeedsChanged = { changedFeeds.add(it) },
     )
 
     private fun item(id: String, size: Long? = null) = FeedItem(id, "", "Item $id", "magnet:?xt=urn:btih:$id", sizeBytes = size)
@@ -77,6 +79,7 @@ class FeedsStoreTest {
         assertEquals("https://one.test/rss", feed.url)
         assertEquals(FeedsJson.feedsValue(listOf(feed)), saved[FEEDS_LIST_KEY])
         assertEquals(mapOf(feed.id to listOf("a", "b")), s.seen.value)
+        assertEquals(listOf(listOf(feed)), changedFeeds)
     }
 
     @Test fun addUsesTheHostWhenTheFeedHasNoTitle() = runBlocking {
@@ -112,6 +115,8 @@ class FeedsStoreTest {
         assertTrue(s.states.value.isEmpty())
         assertTrue(s.seen.value.isEmpty())
         assertEquals("[]", saved[FEEDS_LIST_KEY])
+        assertEquals(2, changedFeeds.size)
+        assertEquals(emptyList<Feed>(), changedFeeds.last())
     }
 
     @Test fun publishItemIdsWritesTheIdsAndCountsNewOnes() = runBlocking {

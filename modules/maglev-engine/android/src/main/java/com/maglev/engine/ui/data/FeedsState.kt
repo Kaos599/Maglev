@@ -134,3 +134,40 @@ internal object FeedsSeen {
         (ids[feed.id] ?: emptyList()).count { it !in known }
     }
 }
+
+/**
+ * The config the background feed check receives after a feed changes, the port of
+ * buildNativeConfig in utils/prefs/feedAutomation.ts: the saved automation prefs plus the
+ * current feed list. A rule whose chosen feeds are all gone is sent disabled, never as
+ * "all feeds"; a missing or unreadable pref falls back the way normalize() does.
+ */
+internal fun feedAutomationConfig(prefs: Map<String, Any?>?, feeds: List<Feed>): Map<String, Any?> {
+    val saved = prefs ?: emptyMap()
+    val ids = feeds.map { it.id }.toSet()
+    val rules = ((saved["rules"] as? List<*>) ?: emptyList<Any?>()).mapNotNull { raw ->
+        val rule = raw as? Map<*, *> ?: return@mapNotNull null
+        val id = rule["id"] as? String ?: return@mapNotNull null
+        val chosen = ((rule["feedIds"] as? List<*>) ?: emptyList<Any?>()).mapNotNull { it as? String }
+        val kept = chosen.filter { it in ids }
+        linkedMapOf(
+            "id" to id,
+            "name" to (rule["name"] as? String ?: ""),
+            "feedIds" to kept,
+            "include" to (rule["include"] as? String ?: ""),
+            "exclude" to (rule["exclude"] as? String ?: ""),
+            "episodes" to if (rule["episodes"] == "new_only") "new_only" else "all",
+            "startPaused" to (rule["startPaused"] == true),
+            "enabled" to (rule["enabled"] != false && (chosen.isEmpty() || kept.isNotEmpty())),
+        )
+    }
+    return linkedMapOf(
+        "enabled" to (saved["enabled"] == true),
+        "intervalMins" to when ((saved["intervalMins"] as? Number)?.toInt()) {
+            15 -> 15
+            60 -> 60
+            else -> 30
+        },
+        "feeds" to feeds.map { linkedMapOf("id" to it.id, "url" to it.url, "name" to it.name) },
+        "rules" to rules,
+    )
+}

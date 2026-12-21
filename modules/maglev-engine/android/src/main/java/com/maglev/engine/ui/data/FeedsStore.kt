@@ -33,6 +33,8 @@ internal class FeedsStore(
     private val write: (String, String) -> Unit,
     private val fetch: suspend (String) -> FeedFetch,
     private val now: () -> Long = System::currentTimeMillis,
+    /** Pushes the feed list to the background check after a change; the app's is EngineHost.setFeedAutomation. */
+    private val onFeedsChanged: (List<Feed>) -> Unit = {},
 ) {
     private val _feeds = MutableStateFlow<List<Feed>>(emptyList())
     val feeds: StateFlow<List<Feed>> = _feeds.asStateFlow()
@@ -87,8 +89,9 @@ internal class FeedsStore(
                     url = url,
                 )
                 val items = result.items.map { it.copy(feedId = feed.id) }
+                val next: List<Feed>
                 synchronized(lock) {
-                    val next = _feeds.value + feed
+                    next = _feeds.value + feed
                     _feeds.value = next
                     write(FEEDS_LIST_KEY, FeedsJson.feedsValue(next))
                     _states.value = _states.value + (feed.id to FeedState(FeedStatus.OK, items))
@@ -96,6 +99,7 @@ internal class FeedsStore(
                     _seen.value = nextSeen
                     write(FEEDS_SEEN_KEY, FeedsJson.seenValue(nextSeen))
                 }
+                onFeedsChanged(next)
                 AddFeedResult.Added
             }
         }
@@ -103,8 +107,9 @@ internal class FeedsStore(
 
     /** Unfollows [feed] and forgets its seen ids and loaded items, as the RN remove does. */
     fun remove(feed: Feed) {
+        val next: List<Feed>
         synchronized(lock) {
-            val next = _feeds.value.filter { it.id != feed.id }
+            next = _feeds.value.filter { it.id != feed.id }
             _feeds.value = next
             write(FEEDS_LIST_KEY, FeedsJson.feedsValue(next))
             _states.value = _states.value - feed.id
@@ -112,6 +117,7 @@ internal class FeedsStore(
             _seen.value = nextSeen
             write(FEEDS_SEEN_KEY, FeedsJson.seenValue(nextSeen))
         }
+        onFeedsChanged(next)
     }
 
     /** Marks items seen, in memory and on disk; the newest [FEEDS_SEEN_CAP] per feed are kept. */
@@ -144,12 +150,14 @@ internal class FeedsStore(
     private fun seenOf(id: String): List<String>? = synchronized(lock) { _seen.value[id] }
 }
 
-/** The address's host without a leading "www.", or the address itself (utils/feeds.ts hostOf). */
+/** The address's host (with its port) without a leading "www.", or the address itself (utils/feeds.ts hostOf). */
 internal fun hostOf(url: String): String {
-    val host = try {
-        java.net.URI(url).host
+    val uri = try {
+        java.net.URI(url)
     } catch (_: Exception) {
         null
     }
-    return host?.removePrefix("www.") ?: url
+    val host = uri?.host ?: return url
+    val port = if (uri.port in 1..65535) ":${uri.port}" else ""
+    return (host + port).removePrefix("www.")
 }

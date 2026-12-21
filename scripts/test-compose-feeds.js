@@ -81,7 +81,8 @@ const rnAddChecks = read('utils/addChecks.ts');
 const rnAddError = read('utils/addErrorNotice.ts');
 const rnFormat = read('constants/format.ts');
 const rnCopy = read('constants/copy.ts');
-const rnAll = [rnScreen, rnRow, rnNewFeed, rnMobile, rnSkeleton, rnNotice, rnFeeds, rnBadge, rnAddChecks, rnAddError, rnFormat, rnCopy].join('\n');
+const rnGuarded = read('utils/guardedFetch.ts');
+const rnAll = [rnScreen, rnRow, rnNewFeed, rnMobile, rnSkeleton, rnNotice, rnFeeds, rnBadge, rnAddChecks, rnAddError, rnFormat, rnCopy, rnGuarded].join('\n');
 
 const ktCopy = read(`${SCREEN}/FeedsCopy.kt`);
 const ktLogic = read(`${SCREEN}/FeedsLogic.kt`);
@@ -107,6 +108,9 @@ const inventory = [
   'Already in your list', 'That link is not a valid torrent', 'The downloader stopped',
   "It couldn't be started again.", 'Could not add the torrent', 'Try again in a moment.', 'Start the downloader',
   'Torrents you already added stay in your list.', 'Paste the address of an RSS or Atom feed.',
+  'The feed is too large to read.', 'This address is not an RSS or Atom feed.', 'The feed took too long to respond.',
+  'Could not reach the feed. Check your connection.',
+  'That link sent Maglev to a device on your own network or to this phone, so it was not followed.',
 ];
 const missingRn = inventory.filter((s) => !rnAll.includes(s));
 const missingKt = inventory.filter((s) => !ktAll.includes(s));
@@ -126,6 +130,7 @@ const shaped = [
   ["no source label", '`${title}, no torrent link`', ['FeedsCopy.noSourceLabel(item.title)', '$title, no torrent link']],
   ["mobile line", 'This is ${sizeLabel(sizeBytes, exact)}.', ['FeedsCopy.onMobileData(formatBytes(sizeBytes))', "You're on mobile data. This is $size."]],
   ["mobile body", '`${note} Add anyway?`', ['FeedsCopy.mobileBody(it.note)', '$note Add anyway?']],
+  ["server answered", 'The feed server answered ${res.status}.', ['$SERVER_ANSWERED $code.']],
 ];
 for (const [name, rnNeedle, ktNeedles] of shaped) {
   check(`${name} is in both`, rnAll.includes(rnNeedle) && ktNeedles.every((n) => ktAll.includes(n)), `RN ${rnNeedle} / KT ${ktNeedles.join(' , ')}`);
