@@ -233,3 +233,6 @@ internal fun friendlyPath(path: String): String {
     val stripped = path.replace(Regex("^/storage/emulated/0/?"), "").replace(Regex("^/sdcard/?"), "")
     return stripped.ifEmpty { path }
 }
+
+/** components/settings/MoreBelow.tsx nearEnd: within [slack] px of the end, or the content does not overflow. */
+internal fun nearEnd(offsetY: Int, viewportH: Int, contentH: Int, slack: Int = 24): Boolean = contentH - viewportH - offsetY <= slack

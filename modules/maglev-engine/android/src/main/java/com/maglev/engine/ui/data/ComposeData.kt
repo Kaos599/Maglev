@@ -1,6 +1,7 @@
 package com.maglev.engine.ui.data
 
 import android.content.Context
+import com.maglev.engine.permissions.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,6 +57,12 @@ internal object ComposeData {
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
 
+    private val noTabPrefs = MutableStateFlow<TabPrefs?>(null)
+
+    /** The saved tab prefs, for the tab bar; null before [attach] (the bar then uses registry order). */
+    val tabPrefsFlow: StateFlow<TabPrefs?>
+        get() = attached?.tabPrefs?.prefs ?: noTabPrefs
+
     /** Opens the holders on the app context and reads the saved payload. Safe to call twice. */
     fun attach(context: Context) {
         val app = context.applicationContext
@@ -75,7 +82,11 @@ internal object ComposeData {
         val now = attached ?: return
         now.settings.reload(systemLight())
         now.hub.reload()
-        appContext?.let { assistant.value = assistantEnabled(it) }
+        appContext?.let {
+            assistant.value = assistantEnabled(it)
+            // The person may have changed a permission in the system settings; the answer is read again, not cached.
+            engineStatus.onPermissionStatus(PermissionHelper.status(it))
+        }
     }
 
     /** The phone's scheme now, or dark before [attach] (no context). */

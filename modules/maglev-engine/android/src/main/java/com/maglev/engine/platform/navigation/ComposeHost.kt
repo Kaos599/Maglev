@@ -3,11 +3,13 @@ package com.maglev.engine.platform.navigation
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.navigation.ComposeNavHost
 import com.maglev.engine.ui.theme.MaglevAccent
 import com.maglev.engine.ui.theme.MaglevFontStyle
@@ -71,7 +73,9 @@ internal class ComposeHost(
                 pureBlack = theme.pureBlack,
                 hapticsEnabled = theme.hapticsEnabled,
             ) {
-                ComposeNavHost(navigator, screens, navigator)
+                val tabPrefs by ComposeData.tabPrefsFlow.collectAsState()
+                val assistant by ComposeData.assistantOn.collectAsState()
+                ComposeNavHost(navigator, screens, navigator, tabPrefs = tabPrefs, assistantEnabled = assistant)
             }
         }
     }

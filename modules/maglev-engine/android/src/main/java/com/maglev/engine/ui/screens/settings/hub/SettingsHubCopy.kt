@@ -125,7 +125,7 @@ internal object SettingsHubCopy {
 
     fun watchValue(count: Int): String = if (count == 0) "None" else if (count == 1) "1 title" else "$count titles"
 
-    fun subtitlesValue(on: Boolean): String = if (on) this.on else off
+    fun subtitlesValue(enabled: Boolean): String = if (enabled) on else off
 
     /** The saved mode and accent, in the label order of Settings › Appearance. */
     fun interfaceValue(mode: String, accent: String): String = "${modeLabel(mode)} · ${accentLabel(accent)}"

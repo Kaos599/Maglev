@@ -45,6 +45,8 @@ internal data class HubData(
     val debridServices: List<String> = emptyList(),
     val debridSignIn: Boolean = false,
     val appVersion: String = "",
+    /** The "More below" pill was dismissed once; it never shows again. */
+    val moreHintSeen: Boolean = false,
     // --- engine answers and other host state, copied in by the screen ---
     val assistantOn: Boolean = false,
     val storage: EngineStorage? = null,
@@ -80,6 +82,9 @@ internal const val STATS_PREFS_KEY = "maglev.stats.prefs.v1"
 /** utils/prefs/linkDownloads.ts KEY. */
 internal const val LINK_DOWNLOADS_KEY = "maglev.linkDownloads.prefs.v1"
 
+/** utils/prefs/moreHint.ts MORE_HINT_KEY: "1" once the "More below" pill was dismissed. */
+internal const val MORE_HINT_KEY = "maglev.settings.moreHintSeen.v2"
+
 /** A saved payload as a map, or null when it is missing or unreadable (the hook's defaults then). */
 internal fun prefsObject(raw: String?): Map<String, Any?>? {
     if (raw.isNullOrBlank()) return null
@@ -95,7 +100,7 @@ private fun Map<String, Any?>.int(key: String): Int? = (this[key] as? Number)?.t
 
 private fun Map<String, Any?>.long(key: String): Long? = (this[key] as? Number)?.toLong()
 
-private fun Map<String, Any?>.map(key: String): Map<String, Any?>? {
+private fun Map<String, Any?>.objectAt(key: String): Map<String, Any?>? {
     @Suppress("UNCHECKED_CAST")
     return this[key] as? Map<String, Any?>
 }
@@ -106,12 +111,12 @@ private fun Map<String, Any?>.map(key: String): Map<String, Any?>? {
  */
 internal fun hubPayload(data: HubData, body: Map<String, Any?>, systemLight: Boolean = false): HubData {
     val appearance = appearanceOf(body, systemLight)
-    val bandwidth = body.map("bandwidth")
-    val power = body.map("power")
-    val network = body.map("network")
-    val subtitles = body.map("subtitles")
-    val debrid = body.map("debrid")
-    val folder = body.map("downloadFolder")
+    val bandwidth = body.objectAt("bandwidth")
+    val power = body.objectAt("power")
+    val network = body.objectAt("network")
+    val subtitles = body.objectAt("subtitles")
+    val debrid = body.objectAt("debrid")
+    val folder = body.objectAt("downloadFolder")
     return data.copy(
         mode = appearance.mode,
         accent = appearance.accent,
@@ -197,6 +202,9 @@ internal fun hubLinkPrefs(data: HubData, raw: String?): HubData {
     val parts = o.int("downloadParts")
     return data.copy(downloadParts = if (parts != null && parts > 0) parts else 8)
 }
+
+/** utils/prefs/moreHint.ts: the flag is the exact string "1". */
+internal fun hubMoreHint(data: HubData, raw: String?): HubData = data.copy(moreHintSeen = raw == "1")
 
 /** A debrid account answer as the hub's row reads it (DebridAccounts.accounts). */
 internal fun debridRowOf(accounts: List<Map<String, Any?>>): Pair<List<String>, Boolean> {

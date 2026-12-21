@@ -14,16 +14,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.ui.data.ComposeData
-import com.maglev.engine.ui.data.NameLinesStore
-import com.maglev.engine.ui.data.TabPrefsStore
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -44,12 +44,20 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
             },
-            // Settings › Appearance (US39). The settings holder is the host's one; without it there is nothing to show.
+            // The Settings hub (US06). Every row opens its page; a search result carries the focus id.
+            "/settings" to ComposeScreen { _, navigation ->
+                val hub = ComposeData.hub
+                if (hub != null) {
+                    val assistant by ComposeData.assistantOn.collectAsState()
+                    SettingsHubScreen(navigation, hub, ComposeData.engineStatus, assistantOn = assistant)
+                }
+            },
+            // Settings › Appearance (US39). The stores are the host's one each; a screen never opens its own.
             "/settings/interface" to ComposeScreen { _, navigation ->
                 val settings = ComposeData.settings
-                if (settings != null) {
-                    val nameLines = remember { NameLinesStore.open(context) }
-                    val tabPrefs = remember { TabPrefsStore.open(context) }
+                val nameLines = ComposeData.nameLines
+                val tabPrefs = ComposeData.tabPrefs
+                if (settings != null && nameLines != null && tabPrefs != null) {
                     InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
             },
