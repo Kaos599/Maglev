@@ -329,3 +329,9 @@ P5 ─► P6 (needs P0.0; biggest) ─► P7 (needs P6.16 + P0.4)
 Critical path: `P0.0 → P0.4 → P2.1 → P2.2 → P5.1 → P6.5 → P6.16 → P7.1 → P7.13 → P7.14`.
 
 Parallel-safe work at any time: Phase 1 leaves (P1.1–P1.9) once P0.4 lands; Phase 2 leaves once P2.1 lands; Phase 6 settings batches (P6.14/P6.15) and component batch (P6.16) once P6.10 lands, split by disjoint file.
+
+## 8. Size after the port (measured)
+
+The gain is real but modest, measured against the dev APK of 1.5-dev.2123 (arm64 46.8 MB): about **1.64–1.77 MB per ABI** (central ~1.69) and about **5.9–6.0 MB for the universal APK**. It comes from the Expo `.so` files (1.48 MB compressed on arm64), a small dex share (0.12–0.25 MB estimated) and the Hermes bytecode (0.04 MB). The JS bundle is only 0.47% Expo.
+
+What stays dominates: the Rust core (12.6 MB), the browser JS engine (12.2 MB), React Native (9.1 MB), Hermes (2.7 MB), worklets/reanimated (3.0 MB), Android libraries (10.1 MB dex) and resources (6.4 MB). To prove the delta in CI, build with and without this branch and compare `app-<abi>-release.apk` at the same `MAGLEV_ABIS`; PR APKs need the `apk-debug-off` label so `MAGLEV_DEBUG_LEVEL` matches.
