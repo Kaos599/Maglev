@@ -192,30 +192,6 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
     return (parsed["settings"] as? Map<String, Any?>) ?: parsed
 }
 
-/** The parsed payload and whether it has the `{version, settings}` envelope. */
-private fun parsePayload(raw: String?): Pair<Map<String, Any?>, Boolean> {
-    val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
-    return parsed to (parsed["settings"] is Map<*, *>)
-}
-
-/** The payload's settings body, mutable, keeping every field the caller does not change. */
-private fun bodyOf(parsed: Map<String, Any?>): LinkedHashMap<String, Any?> {
-    @Suppress("UNCHECKED_CAST")
-    return LinkedHashMap(((if (parsed["settings"] is Map<*, *>) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
-}
-
-/** [body] written back into the payload, keeping the envelope and its version when there was one. */
-private fun payloadJson(parsed: Map<String, Any?>, envelope: Boolean, body: Map<String, Any?>): String {
-    val out = LinkedHashMap<String, Any?>()
-    if (envelope) {
-        out.putAll(parsed)
-        out["settings"] = body
-    } else {
-        out.putAll(body)
-    }
-    return Json.toJson(out)
-}
-
 /**
  * The stored payload with the given section written into it: [appearance], [notifications], or
  * both. A null section is left exactly as saved.
@@ -289,19 +265,14 @@ internal fun editSettingsJson(raw: String?, edit: (MutableMap<String, Any?>) -> 
         out.putAll(body)
     }
     return Json.toJson(out)
-
 }
 
 /**
  * The stored payload with only the power object written. A power change never rewrites the
  * appearance (or any other field), so the cached appearance cannot go stale over it.
  */
-internal fun powerJson(raw: String?, power: UiPower): String {
-    val (parsed, envelope) = parsePayload(raw)
-    val body = bodyOf(parsed)
-    writePower(body, power)
-    return payloadJson(parsed, envelope, body)
-}
+internal fun powerJson(raw: String?, power: UiPower): String =
+    editSettingsJson(raw) { body -> writePower(body, power) }
 
 /** Writes [power] into a settings body, keeping the power fields this host does not know. */
 private fun writePower(body: MutableMap<String, Any?>, power: UiPower) {
@@ -313,3 +284,16 @@ private fun writePower(body: MutableMap<String, Any?>, power: UiPower) {
     body["power"] = powerMap
 }
 
+
+/**
+ * The stored payload with one section changed by [update]: the section saved map (or an empty
+ * one) is handed over, changed, and written back into the same body. Every other section, every
+ * unknown field and the schema version stay as they were.
+ */
+internal fun settingsSectionJson(raw: String?, section: String, update: (LinkedHashMap<String, Any?>) -> Unit): String =
+    editSettingsJson(raw) { body ->
+        val map = LinkedHashMap<String, Any?>()
+        (body[section] as? Map<*, *>)?.forEach { (key, value) -> map[key.toString()] = value }
+        update(map)
+        body[section] = map
+    }

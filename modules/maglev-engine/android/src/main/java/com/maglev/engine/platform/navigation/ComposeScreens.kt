@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
@@ -23,8 +24,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
+import com.maglev.engine.ui.data.BoostIntroStore
 import com.maglev.engine.ui.data.ComposeData
 import com.maglev.engine.ui.data.NameLinesStore
+import com.maglev.engine.ui.data.SpeedEngineStore
 import com.maglev.engine.ui.data.TabPrefsStore
 import com.maglev.engine.ui.screens.download.DownloadScreen
 import com.maglev.engine.ui.screens.onboarding.OnboardingScreen
@@ -35,6 +38,7 @@ import com.maglev.engine.ui.screens.settings.downloads.DownloadsScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
 import com.maglev.engine.ui.screens.settings.notifications.NotificationsScreen
 import com.maglev.engine.ui.screens.settings.power.PowerScreen
+import com.maglev.engine.ui.screens.settings.speed.SpeedScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.screens.transfers.DebridItem
@@ -113,6 +117,15 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
             // Settings › Power (US45): reads and writes the same settings payload.
             "/settings/power" to ComposeScreen { _, navigation ->
                 ComposeData.settings?.let { settings -> PowerScreen(navigation, settings) }
+            },
+            // Settings › Speed and sharing (US49), over the same settings holder and the engine.
+            "/settings/speed" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                if (settings != null) {
+                    val boostIntro = remember { BoostIntroStore.open(context) }
+                    val engine = remember { SpeedEngineStore(HostSpeedEngine()) }
+                    SpeedScreen(navigation, settings, boostIntro, engine)
+                }
             },
         ),
     )

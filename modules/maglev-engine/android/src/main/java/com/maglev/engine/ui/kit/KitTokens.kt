@@ -26,7 +26,7 @@ internal enum class ForegroundRole { OnAccent, Danger, AccentText, Text }
 
 internal enum class BannerTone { Info, Warning, Danger, Success, Neutral }
 
-internal enum class ProgressTone { Download, Seed, Paused, Error }
+internal enum class ProgressTone { Download, Seed, Paused, Error, Accent }
 
 internal enum class ChipRole { Button, Radio, Tab }
 
