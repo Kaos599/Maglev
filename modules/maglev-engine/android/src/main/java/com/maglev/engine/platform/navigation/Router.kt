@@ -1,8 +1,9 @@
 package com.maglev.engine.platform.navigation
 
 /**
- * What a screen reads about its own place in the stack: its destination, the params its path
- * carried, the pathname and segments expo-router's hooks returned, and the visible tab.
+ * What a screen reads about its own place in the stack: its destination and params (from its
+ * slot's entry, like useLocalSearchParams), and the focused route's pathname, segments and
+ * tab (like usePathname, useSegments and the shell's tab, which expo-router defines globally).
  */
 internal data class RouteContext(
     val destination: String,
@@ -12,13 +13,16 @@ internal data class RouteContext(
     val tab: String,
 ) {
     companion object {
-        fun of(state: NavigationState): RouteContext = RouteContext(
-            destination = state.destinationId,
-            params = state.localParams,
-            pathname = state.pathname,
-            segments = state.segments,
-            tab = state.tab,
-        )
+        fun of(state: NavigationState, slot: ScreenSlot = state.mountSlot()): RouteContext {
+            val entry = state.slotEntry(slot)
+            return RouteContext(
+                destination = canonicalId(entry.destination),
+                params = state.localParams(entry),
+                pathname = state.pathname(),
+                segments = state.segments(),
+                tab = canonicalId(state.tab),
+            )
+        }
     }
 }
 

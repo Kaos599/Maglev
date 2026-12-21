@@ -20,7 +20,6 @@ import com.maglev.engine.platform.navigation.ComposeNavigator
 import com.maglev.engine.platform.navigation.ComposeScreenRegistry
 import com.maglev.engine.platform.navigation.RouteContext
 import com.maglev.engine.platform.navigation.TabPrefs
-import com.maglev.engine.platform.navigation.canonicalId
 import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
@@ -30,9 +29,12 @@ import com.maglev.engine.ui.theme.MaglevTheme
  * and hands every screen its [RouteContext] and [ComposeNavigation]. Android's back is consumed
  * only when the navigator can handle it; otherwise it falls through to the system.
  *
- * The screen is keyed by its entry (depth, destination and params), so a second instance of the
- * same destination starts with fresh `remember` state instead of inheriting the first one's.
- * [tabPrefs] is the saved tab bar (order, hidden tabs, titles); empty is registry order.
+ * The screen is keyed by its entry's identity (the model's key), so setParams keeps the same
+ * composition with new params, a replace renews it, and a second instance of the same
+ * destination starts with fresh `remember` state instead of inheriting the first one's. Each
+ * mounted screen keeps the slot it mounted for, so its route is its own entry even while the
+ * top moves on. [tabPrefs] is the saved tab bar (order, hidden tabs, titles); empty is registry
+ * order.
  */
 @Composable
 internal fun ComposeNavHost(
@@ -52,7 +54,7 @@ internal fun ComposeNavHost(
     val tabs = navigator.tabs(prefs = tabPrefs)
     val currentTab = route.destination
     // The bar draws on any tab root, including one the prefs hide (opened on purpose): no tab is selected then.
-    val onTabRoot = currentTab == canonicalId(route.tab)
+    val onTabRoot = currentTab == route.tab
 
     BackHandler(enabled = screens.owns(route.destination) && navigator.canHandleBack()) { navigator.handleBack() }
 
@@ -63,8 +65,15 @@ internal fun ComposeNavHost(
         Column(modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 if (screen != null) {
-                    key(state.stack.size, route.destination, route.params) {
-                        screen.Content(route.params, navigation)
+                    val screenKey = state.top.key.takeIf { it != 0L }
+                        ?: "${state.stack.size}:${route.destination}:${route.pathname}"
+                    key(screenKey) {
+                        // The slot is fixed at mount: setParams stays live, a replace does not.
+                        val slot = remember { state.mountSlot() }
+                        val own = RouteContext.of(state, slot)
+                        CompositionLocalProvider(LocalRouteContext provides own) {
+                            screen.Content(own.params, navigation)
+                        }
                     }
                 } else {
                     MissingScreen(route)
