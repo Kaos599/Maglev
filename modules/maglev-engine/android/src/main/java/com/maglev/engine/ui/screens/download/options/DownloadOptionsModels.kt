@@ -158,6 +158,9 @@ internal data class DownloadSaveState(
     /** The picked folder can no longer be written (moved, deleted, access removed). */
     val blocked: Boolean = false,
     val offerDefault: Boolean = true,
+    /** Sort by type is on, so a type choice can be said. */
+    val sortEnabled: Boolean = true,
+    val typeFolders: Map<String, String> = emptyMap(),
 )
 
 /** Free space for the folder, from the host. */
@@ -176,6 +179,16 @@ internal enum class SignInMode(val wire: String) {
     Auto("auto"),
     On("on"),
     Off("off"),
+    ;
+
+    companion object {
+        /** The route's saved value; anything else is automatic. */
+        fun fromWire(value: String?): SignInMode = when (value) {
+            "on" -> On
+            "off" -> Off
+            else -> Auto
+        }
+    }
 }
 
 /** Everything the screen keeps between two changes, the Compose shape of the RN screen's useState set. */
@@ -219,6 +232,8 @@ internal data class DownloadOptionsUi(
     val startAfterRead: Boolean = false,
     val startTick: Int = 0,
     val queuedAfterRead: Boolean = false,
+    /** The link is a post on a photo site, so its errors say "post". */
+    val post: Boolean = false,
 )
 
 /** A rung pick: the bitrate and whether it is lossless, so the rung is found again after a rebuild. */

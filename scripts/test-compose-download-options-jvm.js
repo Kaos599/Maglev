@@ -214,5 +214,104 @@ if (compile.status === 0) {
 }
 
 fs.rmSync(out, { recursive: true, force: true });
-console.log(check.failed() === 0 ? `\ncompose download options JVM: ${total} tests passed` : `\ncompose download options JVM: ${check.failed()} check(s) failed`);
+console.log(`\ncompose download options JVM: ${total} tests passed`);
+
+// --- the Compose sources, when the cached Compose artifacts are there --------------------------
+// The kit, the theme, the screen and the data layer it reads are compiled with the Compose
+// compiler plugin against the AARs in the Gradle cache. Compose is not installed everywhere, so an
+// absent artifact skips this phase instead of failing it; when it runs, a broken composable is a
+// compile error, not a bracket count.
+const UI = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui';
+const NAV = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation';
+const ktIn = (dir) => fs.readdirSync(path.join(ROOT, dir)).filter((f) => f.endsWith('.kt')).sort().map((f) => `${dir}/${f}`);
+const UI_SOURCES = [
+  ...ktIn(`${UI}/kit`),
+  ...ktIn(`${UI}/theme`),
+  ...ktIn(SCREEN),
+  `${VS}/AudioLadder.kt`,
+  `${VS}/VideoSiteInfo.kt`,
+  `${VS}/VideoHosts.kt`,
+  `${VS}/Lyrics.kt`,
+  `${STUBS}/StreamMuxer.kt`,
+  `${STUBS}/VideoSites.kt`,
+  `${UI}/navigation/RouteContext.kt`,
+  `${DATA}/DownloadOptionsPrefs.kt`,
+  `${DATA}/DownloadOptionsHost.kt`,
+  `${DATA}/DownloadOptionsStore.kt`,
+  `${DATA}/HubValues.kt`,
+  `${DATA}/EngineStatus.kt`,
+  `${DATA}/EngineFacts.kt`,
+  `${DATA}/SettingsState.kt`,
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridTokenStore.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/util/Json.kt',
+  `${NAV}/Router.kt`,
+  `${NAV}/Href.kt`,
+  `${NAV}/NavigationState.kt`,
+];
+function filesUnder(dir, suffix) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...filesUnder(p, suffix));
+    else if (entry.name.endsWith(suffix)) out.push(p);
+  }
+  return out;
+}
+const composePlugin = moduleJars('org.jetbrains.kotlin/kotlin-compose-compiler-plugin-embeddable');
+const aars = filesUnder(CACHE, '.aar');
+console.log('\nCompose sources: compiled against the cached Compose artifacts');
+if (!composePlugin.length || !aars.length) {
+  console.log('  ⏭️  SKIP: no Compose compiler plugin or Compose AAR in the Gradle cache, so the Compose sources were not compiled');
+} else {
+  const pluginVersion = path.basename(path.dirname(path.dirname(composePlugin[0])));
+  const composeCompilerCp = [
+    ...moduleJars('org.jetbrains.kotlin/kotlin-compiler-embeddable', pluginVersion),
+    ...moduleJars('org.jetbrains.kotlin/kotlin-stdlib', pluginVersion),
+    ...moduleJars('org.jetbrains.kotlin/kotlin-script-runtime', pluginVersion),
+    ...moduleJars('org.jetbrains.kotlin/kotlin-reflect', pluginVersion),
+    ...moduleJars('org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm'),
+    ...moduleJars('org.jetbrains.intellij.deps/trove4j'),
+    ...moduleJars('org.jetbrains/annotations'),
+  ];
+  if (!composeCompilerCp.length) {
+    console.log(`  ⏭️  SKIP: no Kotlin compiler ${pluginVersion} to match the Compose plugin`);
+  } else {
+    const aarOut = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-compose-aars-'));
+    const composeJars = [];
+    aars.forEach((aar, i) => {
+      const dir = path.join(aarOut, String(i));
+      const unzip = spawnSync('unzip', ['-o', '-q', aar, 'classes.jar', '-d', dir], { encoding: 'utf8' });
+      const jar = path.join(dir, 'classes.jar');
+      if (unzip.status === 0 && fs.existsSync(jar)) composeJars.push(jar);
+    });
+    if (composeJars.length === 0) {
+      console.log('  ⏭️  SKIP: could not read classes.jar out of the cached AARs (is unzip installed?), so the Compose sources were not compiled');
+    } else {
+      const composeCp = `${runtimeCp}${path.delimiter}${composeJars.join(path.delimiter)}`;
+      const composeOut = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-download-options-compose-'));
+      const args = [
+        '-cp',
+        [...composeCompilerCp, ...composeCp.split(path.delimiter)].join(path.delimiter),
+        'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+        `-Xplugin=${composePlugin[0]}`,
+        '-no-stdlib',
+        '-no-reflect',
+        '-classpath',
+        composeCp,
+        '-d',
+        composeOut,
+        ...UI_SOURCES.map((f) => path.join(ROOT, f)),
+      ];
+      const run = spawnSync('java', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const errors = `${run.stdout || ''}${run.stderr || ''}`.split('\n').filter((l) => l.includes('error:'));
+      check(`the ${UI_SOURCES.length} Compose sources compile (Compose plugin ${pluginVersion}, ${composeJars.length} cached AARs)`, run.status === 0, errors.slice(0, 6).join(' | '));
+      if (run.status !== 0 && errors.length === 0) console.error(`${run.stdout || ''}${run.stderr || ''}`.slice(0, 4000));
+      fs.rmSync(composeOut, { recursive: true, force: true });
+    }
+    fs.rmSync(aarOut, { recursive: true, force: true });
+  }
+}
+
+console.log(check.failed() === 0 ? '\ncompose download options JVM: all checks passed' : `\ncompose download options JVM: ${check.failed()} check(s) failed`);
 process.exit(check.failed() === 0 ? 0 : 1);

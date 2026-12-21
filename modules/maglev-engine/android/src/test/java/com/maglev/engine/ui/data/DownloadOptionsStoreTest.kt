@@ -121,6 +121,8 @@ class DownloadOptionsStoreTest {
         override fun openDownload(id: String) {}
 
         override fun openTransfers() {}
+
+        override fun openFreeSpace() {}
     }
 
     private fun store(host: FakeHost, clock: () -> Long): DownloadOptionsStore =

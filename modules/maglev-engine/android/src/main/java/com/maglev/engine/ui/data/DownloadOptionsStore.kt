@@ -32,7 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 internal class DownloadOptionsStore(
     private val host: DownloadOptionsHost,
-    private val prefsFlow: StateFlow<DownloadPrefs>,
+    val prefsState: StateFlow<DownloadPrefs>,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val _ui = MutableStateFlow(DownloadOptionsUi())
@@ -50,7 +50,7 @@ internal class DownloadOptionsStore(
     private var adding = false
     private var left = false
 
-    val prefs: DownloadPrefs get() = prefsFlow.value
+    val prefs: DownloadPrefs get() = prefsState.value
 
     /** The state the screen draws: the UI and everything derived from it. */
     fun view(metered: Boolean = host.metered()): DownloadOptionsView =
@@ -59,7 +59,14 @@ internal class DownloadOptionsStore(
     /** Opens the route's params: waiting for a tap, or reading at once when the link was vouched for. */
     fun open(params: DownloadLinkParams) {
         left = false
-        _ui.value = DownloadOptionsState.initial(params, prefs, host.isMusicLink(params.url))
+        _ui.value = DownloadOptionsState.initial(params, prefs, host.isMusicLink(params.url)).copy(post = host.isPostLink(params.url))
+        // The Save to card starts from the saved folder and type folders, one read each.
+        _save.value =
+            _save.value.copy(
+                root = prefs.downloadFolder,
+                typeFolders = prefs.typeFolders,
+                sortEnabled = prefs.sortByType,
+            )
     }
 
     /** The opening read: a hand-off or a trusted share reads at once; any other link waits for a tap. */
@@ -157,7 +164,7 @@ internal class DownloadOptionsStore(
     private suspend fun refreshSpace() {
         val view = view()
         val size = if (view.itemMode) null else view.shownPicked?.estBytes
-        val target = DownloadAddLogic.saveTargetFor(_save.value.choice, sortEnabled = true, detectedId = _save.value.detectedId)
+        val target = DownloadAddLogic.saveTargetFor(_save.value.choice, sortEnabled = _save.value.sortEnabled, detectedId = _save.value.detectedId)
         _admission.value = host.admit(size, target.folder ?: _save.value.root)
     }
 
@@ -199,8 +206,9 @@ internal class DownloadOptionsStore(
     }
 
     fun pickRung(rungIndex: Int) {
-        val rung = view().ladder.getOrNull(rungIndex) ?: return
-        _ui.value = DownloadOptionsState.rungPicked(_ui.value, rung)
+        val rungs = view().ladder
+        if (rungIndex !in rungs.indices) return
+        _ui.value = DownloadOptionsState.rungPicked(_ui.value, rungs[rungIndex])
     }
 
     fun pickMp3(rate: String) {
@@ -356,5 +364,26 @@ internal class DownloadOptionsStore(
     /** Open in Maglev's browser, from the error screen. */
     fun openInBrowser() {
         host.openBrowser(_ui.value.url)
+    }
+
+    /** Open the sign-in tab for the site the error names. */
+    fun openSignInTab() {
+        val site = _ui.value.errorDetails?.site ?: _ui.value.accountSite ?: return
+        host.openSignIn(site, _ui.value.url)
+    }
+
+    /** The space banner's Check again. */
+    suspend fun recheckSpace() {
+        refreshSpace()
+    }
+
+    /** The space banner's Free up space. */
+    fun openFreeSpace() {
+        host.openFreeSpace()
+    }
+
+    /** The space banner's Open it: the download holding the space. */
+    fun openHolder(id: String) {
+        host.openDownload(id)
     }
 }

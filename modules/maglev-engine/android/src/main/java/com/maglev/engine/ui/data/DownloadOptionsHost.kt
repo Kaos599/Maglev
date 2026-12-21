@@ -105,6 +105,9 @@ internal interface DownloadOptionsHost {
 
     /** Opens Transfers, for the queue's notice. */
     fun openTransfers()
+
+    /** Opens the Free up space screen, for the not-enough-space banner. */
+    fun openFreeSpace()
 }
 
 /** The sign-in answer one read carries, as the account row reads it. */
