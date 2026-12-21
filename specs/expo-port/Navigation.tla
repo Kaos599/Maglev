@@ -61,9 +61,16 @@ Back ==
   /\ stack' = SubSeq(stack, 1, Len(stack) - 1)
   /\ UNCHANGED <<mode, tab>>
 
+\* Back to the last screen d (the nearest occurrence to the top), dropping
+\* everything above it; when d is not open, only the top screen is replaced.
 DismissTo(d) ==
   /\ d \in Allowed
-  /\ stack' = <<d>>
+  /\ \/ \E i \in 1..Len(stack) :
+          /\ stack[i] = d
+          /\ \A j \in i+1..Len(stack) : stack[j] # d
+          /\ stack' = SubSeq(stack, 1, i)
+     \/ /\ \A i \in 1..Len(stack) : stack[i] # d
+        /\ stack' = SubSeq(stack, 1, Len(stack) - 1) \o <<d>>
   /\ UNCHANGED <<mode, tab>>
 
 SwitchTab(t) ==
