@@ -265,6 +265,7 @@ test-compose-engine-error|ui|The Compose engine-error shell keeps the RN copy, t
 test-compose-engine-error-jvm|ui|The engine-error code table, message fallbacks and details text compile against android.jar and pass under JUnit.
 test-compose-add-links|ui|The Compose Add Links screen keeps the RN copy, kinds, states, sections and accessibility contract.
 test-compose-add-links-jvm|ui|The Add Links link model (parsing, grouping, counts, queue, Transfers matching, Save to) passes under JUnit, and the screen compiles against the cached Compose artifacts.
+test-compose-browser|ui|The Compose Settings › Browser hub keeps the RN copy, rows, summaries, keys and accessibility contract.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };

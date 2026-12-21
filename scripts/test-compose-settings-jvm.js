@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
- * Runs the pure Kotlin settings suite with JUnit, without Gradle and without a device.
+ * Runs the pure Kotlin settings and Browser settings suites with JUnit, without Gradle and
+ * without a device.
  *
- * Compiles the settings index/search, the hub's pure row model, the Power slider's decisions,
- * the settings payload store and their JUnit files with a Kotlin compiler (from the Gradle
- * cache when kotlinc is not installed), against android.jar
- * from the local SDK, and runs each test class through JUnit. The same classes run in CI as part
- * of `:maglev-engine:testDebugUnitTest`; this is the same evidence, sooner.
+ * Compiles the settings index/search, the hub's pure row model, the Browser settings hub's
+ * prefs, rows and bookmark transfer rules, the Power slider's decisions, the settings payload
+ * store and their JUnit files with a Kotlin compiler (from the Gradle cache when kotlinc is not
+ * installed), against android.jar from the local SDK, and runs each test class through JUnit.
+ * The same classes run in CI as part of `:maglev-engine:testDebugUnitTest`; this is the same
+ * evidence, sooner.
  *
  * Skips (exit 0) when no compiler, JUnit or android.jar exists: CI still runs the suite.
  */
@@ -20,6 +22,8 @@ const ROOT = path.join(__dirname, '..');
 const SCREEN = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/screens/settings';
 const SCREEN_TEST = 'modules/maglev-engine/android/src/test/java/com/maglev/engine/ui/screens/settings';
 const DATA_TEST = 'modules/maglev-engine/android/src/test/java/com/maglev/engine/ui/data';
+const BROWSER = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/browser';
+const BROWSER_TEST = 'modules/maglev-engine/android/src/test/java/com/maglev/engine/browser';
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
 // The pure settings layer: no androidx.compose import. SettingsFocus.kt and the hub screen are
@@ -37,7 +41,14 @@ const PURE = [
   `${SCREEN}/notifications/NotificationsLogic.kt`,
   `${SCREEN}/power/PowerCopy.kt`,
   `${SCREEN}/power/PowerLogic.kt`,
+  `${SCREEN}/browser/BrowserSettingsCopy.kt`,
+  `${SCREEN}/browser/BrowserSettingsLogic.kt`,
+  `${BROWSER}/Bookmarks.kt`,
+  `${BROWSER}/BookmarkFile.kt`,
+  `${BROWSER}/SearchEngines.kt`,
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/HubValues.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/BrowserPrefsState.kt',
+  'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/BrowserSettingsStore.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/EngineFacts.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsState.kt',
   'modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/data/SettingsStore.kt',
@@ -169,10 +180,15 @@ const TEST_FILES = [
   `${SCREEN_TEST}/downloads/DownloadsLogicTest.kt`,
   `${SCREEN_TEST}/notifications/NotificationsLogicTest.kt`,
   `${SCREEN_TEST}/power/PowerLogicTest.kt`,
+  `${SCREEN_TEST}/BrowserSettingsLogicTest.kt`,
   `${DATA_TEST}/HubValuesTest.kt`,
   `${DATA_TEST}/SettingsStateTest.kt`,
   `${DATA_TEST}/DownloadsStateTest.kt`,
   `${DATA_TEST}/TabPrefsStateTest.kt`,
+  `${DATA_TEST}/BrowserPrefsStateTest.kt`,
+  `${DATA_TEST}/BrowserSettingsStoreTest.kt`,
+  `${BROWSER_TEST}/BookmarkFileTest.kt`,
+  `${BROWSER_TEST}/BookmarksTest.kt`,
 ];
 const testFiles = TEST_FILES.filter((f) => fs.existsSync(path.join(ROOT, f)) && /@Test\b/.test(read(f)));
 const classes = testFiles.map((f) => {
@@ -182,7 +198,7 @@ const classes = testFiles.map((f) => {
   return m ? `${pkg}.${m[1]}` : null;
 });
 check(`every JUnit file names a class (${testFiles.length} files)`, classes.every(Boolean), testFiles.filter((_, i) => !classes[i]).join(', '));
-check('the suite covers search, focus, the hub rows, the slider stops, the retry, the notifications and power decisions and the payload reads', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'DownloadsLogicTest', 'NotificationsLogicTest', 'PowerLogicTest', 'HubValuesTest', 'SettingsStateTest', 'DownloadsStateTest', 'TabPrefsStateTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
+check('the suite covers search, focus, the hub rows, the slider stops, the retry, the notifications and power decisions, the payload reads and the browser hub', ['SettingsSearchTest', 'SettingsHubLogicTest', 'SliderLogicTest', 'DownloadsLogicTest', 'NotificationsLogicTest', 'PowerLogicTest', 'HubValuesTest', 'SettingsStateTest', 'DownloadsStateTest', 'TabPrefsStateTest', 'BrowserSettingsLogicTest', 'BrowserPrefsStateTest', 'BrowserSettingsStoreTest', 'BookmarkFileTest', 'BookmarksTest'].every((c) => classes.some((fqn) => fqn?.endsWith(`.${c}`))));
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-settings-jvm-'));
 const sources = [...PURE.map((f) => path.join(ROOT, f)), ...testFiles.map((f) => path.join(ROOT, f))];

@@ -316,6 +316,7 @@ console.log('Accessibility contract');
   check('Button: the stacked icon box only exists with an icon or loading', /if \(loading \|\| icon != null\) \{\s*Box\(Modifier\.height\(20\.dp\)/.test(button));
   const list = read(path.join(KIT, 'ListRow.kt'));
   check('ListRow: selected rows are radios', /role == RowRole\.Radio.*Role\.RadioButton/s.test(list) && /selected = if \(role == RowRole\.Radio\) selected else null/.test(list));
+  check('ListRow: disabled dims to 0.4', /alpha\(if \(disabled\) 0\.4f/.test(list));
   check('ListRow: a row with an accessory is not merged', /if \(accessory == null\)/.test(list) && /mergeDescendants = true/.test(list));
   // RN dims the inner view, not the focus ring, so the alpha must sit in the content lambda.
   const listContent = list.slice(list.lastIndexOf(') { pressed ->'));

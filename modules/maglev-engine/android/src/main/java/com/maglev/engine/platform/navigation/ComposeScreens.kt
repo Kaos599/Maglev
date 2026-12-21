@@ -51,6 +51,7 @@ import com.maglev.engine.ui.screens.search.SearchScreen
 import com.maglev.engine.ui.screens.search.SearchSession
 import com.maglev.engine.ui.screens.settings.about.AboutScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
+import com.maglev.engine.ui.screens.settings.browser.BrowserSettingsScreen
 import com.maglev.engine.ui.screens.settings.licenses.LicensesScreen
 import com.maglev.engine.ui.screens.settings.downloads.DownloadsScreen
 import com.maglev.engine.ui.screens.settings.hub.SettingsHubScreen
@@ -193,6 +194,11 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry {
             // Add Links (US08): the review list of a shared or pasted batch of links.
             "/add-links" to ComposeScreen { _, navigation ->
                 AddLinksScreen(navigation, AndroidAddLinksHost(context))
+            },
+            // Settings › Browser (US35). The store is the host's one; the screen never opens its own.
+            "/settings/browser" to ComposeScreen { _, navigation ->
+                val browser = ComposeData.browserSettings
+                if (browser != null) BrowserSettingsScreen(navigation, browser)
             },
         )
     // Search (US05). Drawn only once the host can run the one search stack: a box that cannot

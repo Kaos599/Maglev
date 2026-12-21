@@ -79,6 +79,7 @@ internal object ComposeData {
                 }
             },
         ).also { it.reload() }
+        val browserSettings: BrowserSettingsStore = BrowserSettingsStore.open(context)
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -105,17 +106,13 @@ internal object ComposeData {
     val hub: SettingsHubStore?
         get() = attached?.hub
 
-    /** The downloads screen's auxiliary prefs (link-download counts, copied-link prompt). */
-    val downloadsPrefs: DownloadsPrefsStore?
-        get() = attached?.downloadsPrefs
-
-    /** The one search-prefs store: the Search screen reads and writes it. */
-    val search: SearchStore?
-        get() = attached?.search
-
     /** The Feeds tab's followed feeds, seen ids and load states. */
     val feeds: FeedsStore?
         get() = attached?.feeds
+
+    /** The Browser settings page's prefs and bookmark reads (and its one bookmark writer). */
+    val browserSettings: BrowserSettingsStore?
+        get() = attached?.browserSettings
 
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
@@ -172,6 +169,7 @@ internal object ComposeData {
         now.hub.reload()
         now.downloadsPrefs.reload()
         now.search.reload()
+        now.browserSettings.reload()
         updatesHolder?.reload()
         appContext?.let {
             assistant.value = assistantEnabled(it)
