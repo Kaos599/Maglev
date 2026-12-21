@@ -43,6 +43,7 @@ internal fun PressableScale(
     role: Role = Role.Button,
     focusRingOffset: Dp = FOCUS_RING_OFFSET_DP.dp,
     selected: Boolean? = null,
+    onClickLabel: String? = null,
     content: @Composable BoxScope.(pressed: Boolean) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -86,6 +87,7 @@ internal fun PressableScale(
                             indication = null,
                             enabled = enabled,
                             role = role,
+                            onClickLabel = onClickLabel,
                             onClick = press,
                         )
                     },
