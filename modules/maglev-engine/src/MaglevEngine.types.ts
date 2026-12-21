@@ -896,6 +896,10 @@ export interface DownloadSnapshot {
   secretLink?: boolean;
   /** The debrid job that owns this download. Absent or null for an ordinary download. */
   debridJobId?: string | null;
+  /** Destination receipt after a job leaves history. Does not enable remote actions. */
+  debridBatchId?: string | null;
+  /** Relative torrent directory persisted for staged copies and Open folder. */
+  debridSubfolder?: string | null;
   name: string;
   state: DownloadState;
   /** Why a `paused` download is stopped: `user`, `storage_full`, or a governance tag. */
@@ -1098,6 +1102,10 @@ export interface DebridJob {
   stillOnService: boolean;
   /** Maglev put the copy on the service, so Remove takes it off again. False for a torrent that was already there. Absent from an older engine. */
   addedByMaglev?: boolean;
+  /** The saved copy accepts more file keys. Absent on older engines. */
+  canAddFiles?: boolean;
+  /** A local cancellation must leave this retained copy alone. */
+  retainedSelection?: boolean;
   /** Unix seconds. */
   addedAt: number;
 }

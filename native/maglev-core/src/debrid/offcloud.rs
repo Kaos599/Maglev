@@ -330,10 +330,11 @@ pub fn parse_history(reply: &HttpReply) -> Result<Vec<Request>, DebridError> {
             Some(a) => a,
             None => return Err(DebridError::unreadable(S, Some(reply.status))),
         },
-        Value::Null => return Ok(Vec::new()),
         _ => return Err(DebridError::unreadable(S, Some(reply.status))),
     };
-    Ok(list.iter().filter_map(parse_request).collect())
+    // This inventory decides whether an add returned an existing request.
+    list.iter().map(parse_request).collect::<Option<Vec<_>>>()
+        .ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))
 }
 
 pub fn find_by_hash<'a>(list: &'a [Request], hash: &str) -> Option<&'a Request> {
@@ -371,7 +372,8 @@ fn name_from_url(url: &str, request_id: &str) -> String {
         Some(i) => &path[i + request_id.len() + 2..],
         None => path.rsplit('/').next().unwrap_or(path),
     };
-    percent_decode(tail)
+    // Only literal slashes delimit URL components. Encoded slash and backslash are filename data.
+    tail.split('/').map(percent_decode).collect::<Vec<_>>().join("/")
 }
 
 fn percent_decode(s: &str) -> String {
@@ -381,7 +383,11 @@ fn percent_decode(s: &str) -> String {
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
             if let Some(n) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                out.push(n);
+                if matches!(n, b'/' | b'\\') {
+                    out.extend_from_slice(&b[i..i + 3]);
+                } else {
+                    out.push(n);
+                }
                 i += 3;
                 continue;
             }
@@ -417,7 +423,7 @@ impl OcFile {
 /// `cloud/explore/{id}`: a list of direct links (the documented shape), or `{files: [{path, name, size, url}]}`.
 pub fn parse_explore(reply: &HttpReply, request_id: &str) -> Result<Vec<OcFile>, DebridError> {
     let v = read(reply)?;
-    let files = match &v {
+    let files: Vec<OcFile> = match &v {
         Value::Array(a) => a
             .iter()
             .filter_map(Value::as_str)
@@ -442,6 +448,14 @@ pub fn parse_explore(reply: &HttpReply, request_id: &str) -> Result<Vec<OcFile>,
             .collect(),
         _ => return Err(DebridError::unreadable(S, Some(reply.status))),
     };
+    let count = v.as_array().or_else(|| v["files"].as_array()).map(Vec::len);
+    let mut seen = std::collections::HashSet::new();
+    if count != Some(files.len()) || files.iter().any(|f| {
+        f.path.split(['/', '\\']).any(|part| matches!(part, "" | "." | ".."))
+            || !seen.insert(f.path.replace('\\', "/").to_lowercase())
+    }) {
+        return Err(DebridError::unreadable(S, Some(reply.status)));
+    }
     Ok(files)
 }
 

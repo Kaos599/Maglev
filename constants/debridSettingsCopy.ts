@@ -36,7 +36,7 @@ export const debridSettingsCopy = {
   notCachedFetch: 'Fetch it there',
   notCachedMaglev: 'Download directly',
   removeDoneTitle: 'Remove from the service after download',
-  removeDoneSubtitle: "Frees your account's space once the files are on your phone.",
+  removeDoneSubtitle: "Turn this off to download more files later from the same transfer.",
   seesNote: 'The service sees each torrent you send it and your IP address. Peers see the service, not you.',
   bannerTitle: (service: string) => `${service} signed you out`,
   bannerBody: 'Sign in again to keep your transfers going.',

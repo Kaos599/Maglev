@@ -1279,7 +1279,13 @@ Under **Settings → Debrid services → Adding torrents**:
 
 - **Default for new torrents** is the choice Add torrent starts on. You can change it for each torrent.
 - **If the service doesn't have it** chooses what happens when the service has not cached the torrent yet: **Ask**, **Fetch it there** (uses one of your account's active downloads), or **Download directly**.
-- **Remove from the service after download** frees your account's space once the files are on your phone.
+- **Remove from the service after download** tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later.
+
+## Download more files
+
+Turn off **Remove from the service after download** before the transfer finishes. Open the transfer in Maglev and tap **Download more files**. All remaining files start selected. Untick any you don’t want, then tap **Start download**. Your earlier downloads stay in place.
+
+This option needs a retained transfer with a file list, unpicked files and the same connected account. Keep the transfer in your history. If the service has removed its copy, you may need to send the torrent again.
 
 ## Privacy
 
@@ -3172,7 +3178,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It is experimental and needs a paid plan. |
 | Default for new torrents | Adding torrents | Sets what Add torrent starts on, Direct or a connected service. Default: Direct. |
 | If the service doesn't have it | Adding torrents | Chooses what happens when the service doesn't have a torrent cached: ask, fetch it there, or download directly. Default: Ask. |
-| Remove from the service after download | Adding torrents | Removes the torrent from your debrid account once the files are on your phone, which frees space. Default: On. |
+| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Default: On. |
 
 ## Languages
 

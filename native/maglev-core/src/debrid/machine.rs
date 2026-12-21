@@ -140,7 +140,11 @@ pub struct Job {
     /// The service's id for its copy.
     pub service_id: Option<String>,
     /// Maglev made the copy, so Maglev takes it off. False when the lookup found it already on the account.
+    // Older stores also set added_by_maglev after a hash lookup. Never inherit that authority.
+    #[serde(rename = "confirmed_creation")]
     pub added_by_maglev: bool,
+    /// Additional files use a retained copy. Cancelling them must not remove it.
+    pub retained_selection: bool,
     /// The user tapped "Fetch it on <service>" for this torrent.
     pub approved: bool,
     pub cached: Seen,
@@ -148,8 +152,10 @@ pub struct Job {
     pub looked_up: bool,
     pub only_files: Option<Vec<String>>,
     pub folder: String,
+    /// The first batch layout survives replacement of the provider listing and its file IDs.
+    pub batch_root: Option<String>,
     pub files: Vec<JobFile>,
-    /// Chosen file keys. `None` until chosen (one file is chosen by itself).
+    /// Resolved file keys. A missing initial pick still needs confirmation.
     pub chosen: Option<Vec<String>>,
     pub children: Vec<Child>,
     pub error: Option<JobError>,
@@ -185,11 +191,13 @@ impl Default for Job {
             sent: false,
             service_id: None,
             added_by_maglev: false,
+            retained_selection: false,
             approved: false,
             cached: Seen::Unknown,
             looked_up: false,
             only_files: None,
             folder: String::new(),
+            batch_root: None,
             files: Vec::new(),
             chosen: None,
             children: Vec::new(),
@@ -246,6 +254,7 @@ pub enum Event {
     OtherAccount(JobError),
     Approve,
     TryAgain,
+    MoreFiles(Vec<String>),
     CloudReady,
     LinkGot,
     ChildrenFinished,
@@ -294,6 +303,36 @@ impl Job {
         use Phase::*;
         let p = self.phase;
         match ev {
+            Event::MoreFiles(keys) if !pol.remove_done && self.has_remaining() => {
+                let mut chosen = self.chosen.clone().unwrap_or_default();
+                let mut available: std::collections::HashSet<_> = self.files.iter().map(|f| &f.key).collect();
+                for key in &chosen {
+                    available.remove(key);
+                }
+                for child in &self.children {
+                    available.remove(&child.file_key);
+                }
+                if keys.is_empty() || !keys.iter().all(|key| available.remove(key)) {
+                    return false;
+                }
+                chosen.extend(keys);
+                self.only_files = Some(chosen.clone());
+                self.chosen = Some(chosen);
+                self.retained_selection = true;
+                self.finished_at = 0;
+                self.waiting_since_ms = 0;
+                self.phase = Ready;
+                true
+            }
+            // Resuming a retained selection only needs another link, never another add.
+            Event::Connected | Event::TryAgain if self.retained_selection
+                && matches!((&ev, p), (Event::Connected, SignIn) | (Event::TryAgain, Limit)) => {
+                self.phase = Ready;
+                self.error = None;
+                self.failures = 0;
+                self.retry_at_ms = None;
+                true
+            }
             // YouConnect: a job stopped on "Sign in again" goes back to the start. One that already sent an add
             // looks its copy up before anything else.
             Event::Connected if p == SignIn => {
@@ -352,7 +391,7 @@ impl Job {
                 self.service_id = Some(service_id);
                 self.sent = false;
                 // Only the add's own answer decides. A copy the service already had is never marked as Maglev's.
-                self.added_by_maglev = self.added_by_maglev || ours;
+                self.added_by_maglev = ours;
                 if ready {
                     self.cached = Seen::Yes;
                 } else if self.cached == Seen::Unknown {
@@ -383,12 +422,28 @@ impl Job {
             // LookUpCopy: found, keep its id and go on; not there, forget the id so the next add is safe.
             Event::CopyFound(found) if p == Adding => {
                 self.looked_up = true;
+                if self.service_id.as_ref() != found.as_ref().map(|f| &f.service_id) {
+                    // File IDs and unlocked links are local to one remote transfer. Preserve the
+                    // selected paths and local children, then require a fresh provider listing.
+                    if !self.files.is_empty() {
+                        let picks = self.wanted_files().iter().map(|f| f.key.clone()).collect::<Vec<_>>();
+                        if !picks.is_empty() {
+                            self.only_files = Some(picks.clone());
+                            self.chosen = Some(picks);
+                        }
+                        self.files.clear();
+                    }
+                    self.cached = Seen::Unknown;
+                    self.waiting_since_ms = 0;
+                }
                 match found {
                     Some(f) => {
+                        // A matching hash can belong to a different transfer after sign-in.
+                        self.added_by_maglev = match self.service_id.as_ref() {
+                            Some(previous) => self.added_by_maglev && previous == &f.service_id,
+                            None => false,
+                        };
                         self.service_id = Some(f.service_id);
-                        // After a sent add the copy is Maglev's (the lookup before the first add found none). A copy
-                        // met any other time was there already, or is the one this job already had.
-                        self.added_by_maglev = self.added_by_maglev || self.sent;
                         self.sent = false;
                         if f.ready {
                             self.cached = Seen::Yes;
@@ -397,6 +452,7 @@ impl Job {
                     }
                     None => {
                         self.service_id = None;
+                        self.added_by_maglev = false;
                         self.sent = false;
                     }
                 }
@@ -430,7 +486,7 @@ impl Job {
                 true
             }
             Event::ChildrenFinished if p == Downloading => {
-                self.phase = if pol.remove_done && self.added_by_maglev { Cleaning } else { Done };
+                self.phase = if !self.retained_selection && pol.remove_done && self.added_by_maglev { Cleaning } else { Done };
                 true
             }
             Event::LinkStopped if p == Downloading => {
@@ -440,6 +496,7 @@ impl Job {
             // RemoveCopy: the copy is off the service (or was never there).
             Event::Removed if p.is_removing() => {
                 self.service_id = None;
+                self.added_by_maglev = false;
                 self.sent = false;
                 self.still_on_service = false;
                 self.phase = p.after_removing();
@@ -487,16 +544,38 @@ impl Job {
         }
     }
 
-    /// More than one file and none chosen: `GetLink` waits for "Choose files".
-    pub fn needs_choice(&self) -> bool {
-        self.chosen.is_none() && self.files.len() > 1
+    /// A partial job needs unambiguous file keys and a saved reference for each link.
+    pub fn has_remaining(&self) -> bool {
+        if !matches!(self.phase, Phase::Done | Phase::Downloading) || self.sent || self.still_on_service
+            || self.service_id.as_deref().is_none_or(str::is_empty) {
+            return false;
+        }
+        let Some(chosen) = &self.chosen else { return false };
+        if chosen.is_empty() || chosen.len() >= self.files.len() {
+            return false;
+        }
+        let mut keys = std::collections::HashSet::new();
+        let mut ids = std::collections::HashSet::new();
+        self.files.iter().all(|f| !f.key.trim().is_empty() && !f.service_id.trim().is_empty()
+            && keys.insert(&f.key) && ids.insert(&f.service_id))
+            && chosen.iter().all(|key| keys.contains(key))
     }
 
-    /// The files a job downloads: the chosen ones, or the only one.
+    /// A shortened provider list cannot replace an unresolved add-screen selection.
+    pub(super) fn implicit_single(&self) -> bool {
+        self.chosen.is_none() && self.only_files.is_none() && self.files.len() == 1
+    }
+
+    /// Wait for confirmation once a listing exists and no selection resolved.
+    pub fn needs_choice(&self) -> bool {
+        self.chosen.is_none() && !self.files.is_empty() && !self.implicit_single()
+    }
+
+    /// The files this job may request without further confirmation.
     pub fn wanted_files(&self) -> Vec<&JobFile> {
         match &self.chosen {
             Some(keys) => self.files.iter().filter(|f| keys.contains(&f.key)).collect(),
-            None if self.files.len() == 1 => self.files.iter().collect(),
+            None if self.implicit_single() => self.files.iter().collect(),
             None => Vec::new(),
         }
     }
@@ -505,7 +584,7 @@ impl Job {
     /// shares a folder. Each file then keeps its path, with no type folder added inside it - the
     /// tree is the download's own, as the torrent engine's is.
     pub fn keeps_own_tree(&self) -> bool {
-        self.files.iter().any(|f| f.path.contains('/') || f.path.contains('\\'))
+        self.batch_root.is_some() || self.files.len() > 1 || self.files.iter().any(|f| f.path.contains('/') || f.path.contains('\\'))
     }
 }
 
@@ -607,10 +686,29 @@ mod tests {
         let found = Found { service_id: "5".into(), ready: true };
         j.apply(Event::CopyFound(Some(found)), &POL);
         assert_eq!(j.phase, Phase::Ready);
-        assert!(j.added_by_maglev);
+        assert!(!j.added_by_maglev, "a hash match cannot prove creation");
     }
 
     // H1: a copy the user already had is never claimed, however many times the job looks it up.
+    #[test]
+    fn reauth_only_preserves_ownership_of_the_exact_transfer() {
+        for next in [Some("T2"), None, Some("T1")] {
+            let mut j = job(Service::TorBox);
+            j.phase = Phase::Adding;
+            j.apply(Event::Added { service_id: "T1".into(), ready: true, ours: true }, &POL);
+            j.apply(Event::BadToken(err("DEBRID_SIGN_IN")), &POL);
+            j.apply(Event::Connected, &POL);
+            assert!(j.apply(Event::CopyFound(next.map(|id| Found { service_id: id.into(), ready: true })), &POL));
+            assert_eq!(j.added_by_maglev, next == Some("T1"));
+            if next.is_none() {
+                j.apply(Event::Added { service_id: "T2".into(), ready: true, ours: false }, &POL);
+            }
+            j.apply(Event::LinkGot, &POL);
+            j.apply(Event::ChildrenFinished, &POL);
+            assert_eq!(j.phase, if next == Some("T1") { Phase::Cleaning } else { Phase::Done });
+        }
+    }
+
     #[test]
     fn a_copy_met_again_after_sign_in_is_still_not_ours() {
         let mut j = job(Service::TorBox);

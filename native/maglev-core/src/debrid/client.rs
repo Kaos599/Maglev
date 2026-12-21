@@ -251,7 +251,8 @@ impl Client {
         let explored = self.oc_call(offcloud::explore(key.expose(), id), key).await.and_then(|x| offcloud::parse_explore(&x, id));
         match explored {
             Ok(f) if !f.is_empty() => Ok(f),
-            Ok(_) | Err(DebridError { code: DebridCode::Unknown | DebridCode::Gone | DebridCode::Failed, .. }) => {
+            // An unreadable listing cannot establish that this was a single file.
+            Ok(_) | Err(DebridError { code: DebridCode::Gone | DebridCode::Failed, .. }) => {
                 let r = match req {
                     Some(r) => r,
                     None => {
@@ -287,6 +288,14 @@ impl Client {
         }
     }
 
+    async fn rd_info(&self, key: &Token, id: &str) -> Result<realdebrid::Torrent, DebridError> {
+        let t = self.rd(key, |b| realdebrid::info(b, id), realdebrid::parse_info).await?;
+        if t.id != id {
+            return Err(DebridError::unreadable(Service::RealDebrid, None));
+        }
+        Ok(t)
+    }
+
     /// Real-Debrid's cache check after an add: pick every file, then read the status. A cached torrent is
     /// `downloaded` at once. Right after the add Real-Debrid is often still reading the magnet (`magnet_conversion`),
     /// which says nothing either way, so the status is read again for a few seconds before deciding. A call that got
@@ -294,7 +303,7 @@ impl Client {
     async fn rd_probe(&self, key: &Token, id: &str) -> Result<realdebrid::Torrent, DebridError> {
         let mut tries = 0;
         let t = loop {
-            match self.rd(key, |b| realdebrid::info(b, id), realdebrid::parse_info).await {
+            match self.rd_info(key, id).await {
                 Ok(t) if t.status == "magnet_conversion" && tries < RD_CONVERT_TRIES => {}
                 Ok(t) => break t,
                 Err(e) if e.code == DebridCode::Unavailable && e.retry_after.is_none() && tries < RD_CONVERT_TRIES => {}
@@ -307,7 +316,7 @@ impl Client {
             return Ok(t);
         }
         self.rd(key, |b| realdebrid::select_all(b, id), realdebrid::parse_selected).await?;
-        self.rd(key, |b| realdebrid::info(b, id), realdebrid::parse_info).await
+        self.rd_info(key, id).await
     }
 
     // ---- sign-in and account ------------------------------------------------------------------------------
@@ -488,6 +497,9 @@ impl Client {
             Service::TorBox => {
                 let n: i64 = id.parse().map_err(|_| bad_id())?;
                 let t = torbox::parse_torrent_one(&self.call(&torbox::my_list_one(key.expose(), n)).await?)?;
+                if t.id != n {
+                    return Err(DebridError::unreadable(svc, None));
+                }
                 if t.ready {
                     let files = t
                         .files
@@ -505,6 +517,9 @@ impl Client {
             Service::AllDebrid => {
                 let n: i64 = id.parse().map_err(|_| bad_id())?;
                 let m = alldebrid::parse_status_one(&self.call(&alldebrid::status_one(key.expose(), n)).await?)?;
+                if m.id != n {
+                    return Err(DebridError::unreadable(svc, None));
+                }
                 match m.phase {
                     alldebrid::MagnetPhase::Failed(c) => Ok(Status::Failed(c)),
                     alldebrid::MagnetPhase::Working => Ok(Status::Working {
@@ -514,7 +529,7 @@ impl Client {
                         size: m.size,
                     }),
                     alldebrid::MagnetPhase::Ready => {
-                        let f = alldebrid::parse_files(&self.call(&alldebrid::magnet_files(key.expose(), n)).await?)?;
+                        let f = alldebrid::parse_files(&self.call(&alldebrid::magnet_files(key.expose(), n)).await?, n)?;
                         if f.missing_links > 0 && f.files.is_empty() {
                             return Ok(Status::Working { progress: m.progress, no_peers: false, name: m.name, size: m.size });
                         }
@@ -523,7 +538,7 @@ impl Client {
                 }
             }
             Service::RealDebrid => {
-                let t = self.rd(key, |b| realdebrid::info(b, id), realdebrid::parse_info).await?;
+                let t = self.rd_info(key, id).await?;
                 let working = |t: realdebrid::Torrent| Status::Working { progress: t.progress, no_peers: false, name: t.name, size: t.size };
                 match realdebrid::phase_of(&t.status) {
                     realdebrid::Phase::Failed(c) => Ok(Status::Failed(c)),

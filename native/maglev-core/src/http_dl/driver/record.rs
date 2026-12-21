@@ -101,7 +101,11 @@ pub struct DlRecord {
     pub secret_link: bool,
     /// The debrid job that owns this download, and the file of the torrent it holds.
     pub debrid_job_id: Option<String>,
+    /// After pruning, keep only the destination identity. Never use it to request links.
+    pub debrid_batch_id: Option<String>,
     pub file_key: Option<String>,
+    /// Relative torrent directory for staged copies and Open folder.
+    pub debrid_subfolder: Option<String>,
     /// The user had paused this download (by hand, or with Stop Maglev) when the app stopped, and the restart lost its
     /// link. It waits for a fresh link like any other, then goes back to paused instead of starting by itself. Saved,
     /// so a second restart before the link comes keeps it; cleared when the download leaves the wait any other way.
@@ -205,7 +209,9 @@ impl Default for DlRecord {
             timing: Timing::default(),
             secret_link: false,
             debrid_job_id: None,
+            debrid_batch_id: None,
             file_key: None,
+            debrid_subfolder: None,
             resume_paused: false,
             base_folder: None,
             sort_pending: false,

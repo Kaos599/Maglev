@@ -14,6 +14,11 @@ import org.json.JSONObject
  * Answers are raw snake_case maps like the rest of the engine's; the bridge camelizes them. No answer holds a key.
  */
 object DebridAccounts {
+    private val epochs = DebridService.values().associateWith { AccountEpoch() }
+
+    /** Capture before reading Rust's account states, including in headless polls. */
+    internal fun versions() = epochs.mapValues { it.value.read() }
+
     /** Services whose saved key the Keystore could not open at this start. Settings says "Sign in again" for them, not "connected". */
     private val unopened: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -24,6 +29,8 @@ object DebridAccounts {
     fun handTokensToEngine(c: Context) {
         if (!NativeCore.loaded) return
         for (s in DebridService.values()) {
+            val epoch = epochs.getValue(s)
+            val generation = epoch.read()
             if (!DebridTokenStore.hasKey(c, s) || DebridTokenStore.isBad(c, s)) continue
             // A Keystore that fails for a moment gets a second try. A key that can never open is marked bad, so the app
             // says "Sign in again"; it is not deleted, and Rust moves the service's jobs to the same question.
@@ -32,26 +39,34 @@ object DebridAccounts {
                 Thread.sleep(300)
                 read = DebridTokenStore.read(c, s)
             }
-            when (read) {
-                is DebridTokenStore.Read.Key -> {
-                    unopened -= s.wire
-                    NativeCore.nativeSetDebridToken(s.wire, read.plain)
-                }
-                DebridTokenStore.Read.Dead -> DebridTokenStore.setBad(c, s, true)
-                else -> {
-                    unopened += s.wire
-                    Log.w(TAG, "the Keystore did not open the ${s.wire} key; it will be tried again at the next start")
+            epoch.accept(generation) {
+                when (val result = read) {
+                    is DebridTokenStore.Read.Key -> {
+                        unopened -= s.wire
+                        NativeCore.nativeSetDebridToken(s.wire, result.plain)
+                    }
+                    DebridTokenStore.Read.Dead -> DebridTokenStore.setBad(c, s, true)
+                    else -> {
+                        unopened += s.wire
+                        Log.w(TAG, "the Keystore did not open the ${s.wire} key; it will be tried again at the next start")
+                    }
                 }
             }
         }
     }
 
     /** Saves a new key and gives it to Rust. False when the Keystore refused to store it. */
-    fun connect(c: Context, service: DebridService, token: String): Boolean {
-        if (!DebridTokenStore.save(c, service, token)) return false
-        unopened -= service.wire
-        if (NativeCore.loaded) NativeCore.nativeSetDebridToken(service.wire, token.trim())
-        return true
+    private fun connect(c: Context, service: DebridService, token: String, generation: Long, res: Map<String, Any?>): Boolean {
+        val epoch = epochs.getValue(service)
+        return epoch.accept(generation) {
+            epoch.replace {
+                if (!DebridTokenStore.save(c, service, token)) return@replace false
+                unopened -= service.wire
+                if (NativeCore.loaded) NativeCore.nativeSetDebridToken(service.wire, token.trim())
+                rememberAccount(c, service, res)
+                true
+            }
+        } == true
     }
 
     /**
@@ -59,8 +74,10 @@ object DebridAccounts {
      * records what stays on the service. The app asks the user about those before it calls this.
      */
     fun disconnect(c: Context, service: DebridService) {
-        DebridTokenStore.forget(c, service)
-        if (NativeCore.loaded) NativeCore.nativeSetDebridToken(service.wire, "")
+        epochs.getValue(service).replace {
+            DebridTokenStore.forget(c, service)
+            if (NativeCore.loaded) NativeCore.nativeSetDebridToken(service.wire, "")
+        }
     }
 
     private const val TAG = "DebridAccounts"
@@ -106,12 +123,12 @@ object DebridAccounts {
      * state and the account's name.
      */
     fun connectPoll(c: Context, service: DebridService): Map<String, Any?> {
+        val generation = epochs.getValue(service).read()
         val res = call { NativeCore.nativeDebridSignInPoll(service.wire) }
         if (!isOk(res)) return res
         if (res["state"] != "connected") return linkedMapOf("ok" to true, "state" to res["state"])
         val key = res["key"] as? String ?: return Json.failure("DEBRID_UNKNOWN", "The service didn't send a key")
-        if (!connect(c, service, key)) return Json.failure("INTERNAL", "Maglev couldn't keep the key safe on this phone")
-        rememberAccount(c, service, res)
+        if (!connect(c, service, key, generation, res)) return Json.failure("INTERNAL", "Maglev couldn't keep the key safe on this phone")
         return linkedMapOf("ok" to true, "state" to "connected", "name" to res["name"])
     }
 
@@ -119,33 +136,36 @@ object DebridAccounts {
 
     /** A pasted key: Rust asks the service first, and the key is kept only when it works. Answers `{name}` or `DEBRID_SIGN_IN`. */
     fun saveKey(c: Context, service: DebridService, key: String): Map<String, Any?> {
+        val generation = epochs.getValue(service).read()
         val res = call { NativeCore.nativeDebridCheckKey(service.wire, key.trim()) }
         if (!isOk(res)) return res
-        if (!connect(c, service, key)) return Json.failure("INTERNAL", "Maglev couldn't keep the key safe on this phone")
-        rememberAccount(c, service, res)
+        if (!connect(c, service, key, generation, res)) return Json.failure("INTERNAL", "Maglev couldn't keep the key safe on this phone")
         return linkedMapOf("ok" to true, "name" to res["name"])
     }
 
     /** Asks the service about the saved key. A refused key is marked bad here, so the Settings page says "Sign in again". */
     fun refreshAccount(c: Context, service: DebridService): Map<String, Any?> {
+        val generation = epochs.getValue(service).read()
         if (!DebridTokenStore.hasKey(c, service)) return linkedMapOf("ok" to true)
         val res = call { NativeCore.nativeDebridAccount(service.wire) }
-        when {
-            isOk(res) -> rememberAccount(c, service, res)
-            res["code"] == "DEBRID_SIGN_IN" -> DebridTokenStore.setBad(c, service, true)
-        }
-        return res
+        return epochs.getValue(service).accept(generation) {
+            if (isOk(res)) rememberAccount(c, service, res)
+            else if (res["code"] == "DEBRID_SIGN_IN") DebridTokenStore.setBad(c, service, true)
+            res
+        } ?: linkedMapOf("ok" to true)
     }
 
     /**
      * The snapshot's `debrid_accounts`: a service Rust says is signed out gets the bad mark, so a restart does not hand
      * the refused key back. Runs on every poll; the mark is written only when it changes.
      */
-    fun syncBadMarks(c: Context, listAnswer: Map<String, Any?>) {
+    fun syncBadMarks(c: Context, listAnswer: Map<String, Any?>, versions: Map<DebridService, Long>) {
         for (a in Json.list(listAnswer["debrid_accounts"])) {
             val s = (a["service"] as? String)?.let { DebridService.fromWire(it) } ?: continue
-            if (a["state"] == "sign_in" && !DebridTokenStore.isBad(c, s)) DebridTokenStore.setBad(c, s, true)
-            (a["plan"] as? String)?.let { keepPlan(c, s, it) }
+            epochs.getValue(s).accept(versions.getValue(s)) {
+                if (a["state"] == "sign_in" && !DebridTokenStore.isBad(c, s)) DebridTokenStore.setBad(c, s, true)
+                (a["plan"] as? String)?.let { keepPlan(c, s, it) }
+            }
         }
     }
 

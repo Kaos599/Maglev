@@ -128,7 +128,9 @@ impl Downloads {
                 extract_audio: opts.extract_audio,
                 secret_link: opts.secret_link,
                 debrid_job_id: opts.debrid_job_id.clone(),
+                debrid_batch_id: None,
                 file_key: opts.file_key.clone(),
+                debrid_subfolder: opts.debrid_subfolder.clone(),
                 audio_convert: convert_ext.map(|ext| AudioConvert {
                     format: ext.to_string(),
                     // Opus keeps the site's packets, so there is no bit rate to record.
@@ -871,6 +873,7 @@ impl Downloads {
                     "existing": r.existing,
                     "kept_existing": r.kept_existing,
                     "debrid_job_id": r.debrid_job_id,
+                    "debrid_batch_id": r.debrid_batch_id,
                     "secret_link": r.secret_link,
                     "unproven_whole": starts_over_in_place(r),
                     // You paused it before the restart that lost its link: the link it takes leaves it paused.
@@ -878,6 +881,7 @@ impl Downloads {
                     // A restart couldn't give back the whole link of a link whose only secret was its query.
                     "link_not_kept": lost_kept_link(r),
                     "file_key": r.file_key,
+                    "debrid_subfolder": r.debrid_subfolder,
                     "sorted_into": r.sorted_into,
                     "sort_fallback": r.sort_fallback,
                     "added_at": r.added_at,

@@ -37,12 +37,11 @@ impl EngineHost {
 
 impl Host for EngineHost {
     #[allow(clippy::too_many_arguments)]
-    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, sort: bool, service: &str) -> Result<String, EngineError> {
-        let opts = json!({
+    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, subfolder: Option<&str>, service: &str) -> Result<String, EngineError> {
+        let mut opts = json!({
             "name": name,
             "folder": folder,
-            // A debrid file keeps the folders its service gave it; a flat one still sorts by type.
-            "sort": sort,
+            "debrid_subfolder": subfolder,
             "segments": PARTS,
             "secret_link": true,
             "debrid_job_id": job_id,
@@ -50,6 +49,10 @@ impl Host for EngineHost {
             // Named now, so a job forgotten before the download finishes still counts under its service.
             "stats": { "via": "debrid", "site": service },
         });
+        // Absent means use the user's setting. A torrent tree owns its layout.
+        if subfolder.is_some() {
+            opts["sort"] = json!(false);
+        }
         self.downloads.add(url, &opts.to_string()).map(|a| a.id)
     }
 
@@ -125,6 +128,16 @@ pub(crate) fn refuse_if_in_maglev(source: &str, is_known: impl Fn(&str) -> bool)
     Ok(())
 }
 
+/// Reject a malformed entry instead of silently accepting a partial file selection.
+pub(super) fn selection_keys(raw: &str) -> Result<Option<Vec<String>>, EngineError> {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::String(s)) if s == "all" => Ok(None),
+        Ok(v) => serde_json::from_value::<Vec<String>>(v).map(Some)
+            .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those files aren't valid")),
+        Err(_) => Err(EngineError::new(ErrorCode::InvalidArgument, "Those files aren't valid")),
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct AddArgs {
@@ -191,11 +204,11 @@ impl MaglevEngine {
 
     /// `files_json` is `"all"` or a list of file keys.
     pub fn debrid_choose_files(&self, id: &str, files_json: &str) -> Result<(), EngineError> {
-        let keys = match serde_json::from_str::<Value>(files_json) {
-            Ok(Value::String(s)) if s == "all" => None,
-            Ok(Value::Array(a)) => Some(a.into_iter().filter_map(|v| v.as_str().map(str::to_string)).collect()),
-            _ => return Err(EngineError::new(ErrorCode::InvalidArgument, "Those files aren't valid")),
-        };
+        let keys = selection_keys(files_json)?;
+        // A finished job no longer excludes a direct torrent. Check again before reopening it.
+        if let Ok(source) = self.debrid.magnet(id) {
+            refuse_if_in_maglev(&source, |hash| Self::parse_id(hash).map(|(_, h)| self.is_known(hash, h)).unwrap_or(false))?;
+        }
         self.debrid.choose_files(id, keys)
     }
 
@@ -261,7 +274,7 @@ impl MaglevEngine {
             Polled::Waiting => json!({ "state": "waiting" }),
             Polled::Expired => json!({ "state": "expired" }),
             Polled::Connected { key, account } => {
-                self.debrid.note_account(svc, &account.account_id);
+                self.debrid.verified_key(svc, &key, &account.account_id);
                 // Filed under the new key: it applies once the app saves that key, and never to the one held now.
                 self.debrid.note_plan(svc, &key, account.plan);
                 let mut v = account_json(&account);
@@ -283,6 +296,7 @@ impl MaglevEngine {
         let a = self.debrid_call(40, self.debrid_signin.check_key(svc, key))?;
         // The key is saved right after by the app; the plan it reported is what the next add is judged by, and only
         // while that key is the one held.
+        self.debrid.verified_key(svc, key, &a.account_id);
         self.debrid.note_plan(svc, key, a.plan);
         Ok(account_json(&a))
     }

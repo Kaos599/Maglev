@@ -41,6 +41,8 @@ interface MockAccount {
 }
 
 interface MockJob {
+  retainedSelection?: boolean;
+  removed?: boolean;
   id: string;
   service: DebridService;
   source: string;
@@ -271,14 +273,31 @@ export class MockDebrid {
     return { ok: true };
   }
 
+  /** Mirror the native retained-copy guard in the development engine. */
+  private canExtend(j: MockJob): boolean {
+    return (j.phase === 'done' || j.phase === 'downloading') && !j.removed && !this.hooks.removeDone()
+      && !this.needKey(j.service) && this.wanted(j).length < j.files.length;
+  }
+
   chooseFiles(jobId: string, files: 'all' | string[]): EngineResult {
     const j = this.jobs.get(jobId);
     if (!j) return fail('NOT_FOUND', "That transfer isn't in your list");
-    if (this.phaseOf(j) !== 'choose') return fail('INVALID_STATE', "This transfer can't do that right now");
+    const more = this.canExtend(j);
+    if (!more && this.phaseOf(j) !== 'choose') return fail('INVALID_STATE', "This transfer can't do that right now");
     if (files !== 'all' && (files.length === 0 || files.some((k) => !j.files.some((f) => f.key === k)))) {
       return fail('INVALID_ARGUMENT', "Those files aren't valid");
     }
-    j.chosen = files === 'all' ? null : files;
+    if (more) {
+      const prior = this.wanted(j);
+      if (files === 'all' || new Set(files).size !== files.length || files.some(k => prior.includes(k) || j.children.has(k))) {
+        return fail('INVALID_ARGUMENT', "Pick files you haven't downloaded");
+      }
+      j.chosen = [...prior, ...files];
+      j.retainedSelection = true;
+      j.phase = 'ready';
+    } else {
+      j.chosen = files === 'all' ? null : files;
+    }
     this.hooks.changed();
     return { ok: true };
   }
@@ -287,6 +306,7 @@ export class MockDebrid {
     const j = this.jobs.get(jobId);
     if (!j) return fail('NOT_FOUND', "That transfer isn't in your list");
     if (this.isOver(j.phase)) return fail('INVALID_STATE', "This transfer can't do that right now");
+    if (j.retainedSelection || j.children.size) return fail('INVALID_STATE', 'This would restart the whole torrent');
     const torrentId = await this.hooks.addTorrent(j.source, j.folder);
     if (!torrentId) return fail('INTERNAL', 'Maglev could not start this torrent');
     this.cancelJob(j);
@@ -349,6 +369,8 @@ export class MockDebrid {
         retryAtMs: null,
         stillOnService: false,
         addedByMaglev: true,
+        canAddFiles: this.canExtend(j),
+        retainedSelection: j.retainedSelection,
         addedAt: j.addedAt,
       }));
   }
@@ -422,10 +444,11 @@ export class MockDebrid {
         const ids = [...j.children.values()];
         if (ids.length === 0 || ids.includes('pending')) return false;
         if (!ids.every((id) => this.downloads.stateOf(id) === 'finished')) return false;
-        j.phase = this.hooks.removeDone() ? 'removing' : 'done';
+        j.phase = !j.retainedSelection && this.hooks.removeDone() ? 'removing' : 'done';
         return true;
       }
       case 'removing':
+        j.removed = true;
         j.phase = 'done';
         return true;
       default:

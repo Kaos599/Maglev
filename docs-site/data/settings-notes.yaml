@@ -350,8 +350,7 @@ debrid-realdebrid:
     and to disconnect.
   when: It is experimental and needs a paid plan.
 debrid-remove-done:
-  summary: Removes the torrent from your debrid account once the files are on your
-    phone, which frees space.
+  summary: Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later.
   default: On
 debrid-services:
   summary: Connects a paid debrid service that downloads torrents on its servers

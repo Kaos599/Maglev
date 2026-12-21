@@ -130,8 +130,12 @@ object FileActions {
      * ("Invalid URI") and drops the user on the launcher. That happens after startActivity returns, so it cannot be
      * caught; those versions go straight to the Downloads list, which always opens.
      */
-    fun openFolder(context: Context, outputFolder: String): String? {
-        val docUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) folderDocumentUri(context, outputFolder) else null
+    fun openFolder(context: Context, outputFolder: String): String? =
+        openRecordedFolder(context, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) folderDocumentUri(context, outputFolder) else null)
+
+    /** A verified child receipt can refer to a different tree than today's default. */
+    fun openRecordedFolder(context: Context, document: Uri?): String? {
+        val docUri = document?.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }
         if (docUri != null) {
             val view = Intent(Intent.ACTION_VIEW)
                 .setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)

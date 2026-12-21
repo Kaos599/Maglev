@@ -111,7 +111,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Remove from the service after download",
     "debrid",
     "Debrid services",
-    ["delete", "clean up", "remove", "space", "slot", "cloud", "cache", "torbox", "alldebrid", "debrid", "real-debrid"],
+    ["download more files", "keep files", "select files", "delete", "clean up", "remove", "space", "slot", "cloud", "cache", "torbox", "alldebrid", "debrid", "real-debrid"],
     "Adding torrents",
   ),
   // About

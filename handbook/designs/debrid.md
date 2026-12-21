@@ -413,6 +413,10 @@ The file downloads use the existing download notifications. One new kind, on the
 
 Before any add, the job runs "find a copy by hash" once. If the torrent is already on the account, the job uses that copy and marks it `addedByMaglev: false`. `DUPLICATE_ITEM` and "Download already queued" count as found, not as errors ([rdt-client #1043](https://github.com/rogerfar/rdt-client/issues/1043)).
 
+A hash lookup can resume a download but gives no permission to delete. Cleanup requires the same verified account and transfer and the creation result recorded by this version. Older ownership flags could also come from hash matches, so those copies stay on the service. When a transfer changes, Maglev requests a new listing and checks the selected paths before asking for links.
+
+Direct handoff starts a whole torrent. Once a job has children or an additional selection, Maglev hides this action and refuses stale requests. Pruning a completed job leaves each download its storage reference for copy retries.
+
 An add is never retried blind. `begin_add` saves `sent` before the request; a lost answer (timeout, Android closing Maglev) leads to "find a copy by hash" before another add ([OneCopy](../../specs/debrid/README.md#rules)).
 
 ### How often

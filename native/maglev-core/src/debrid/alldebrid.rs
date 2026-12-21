@@ -339,12 +339,13 @@ pub fn parse_status_one(reply: &HttpReply) -> Result<MagnetStatus, DebridError> 
 
 pub fn parse_status_all(reply: &HttpReply) -> Result<Vec<MagnetStatus>, DebridError> {
     let d = envelope(reply)?;
+    // An omitted ID would make the upload of an existing magnet appear to create it.
     match d.get("magnets") {
-        Some(Value::Array(a)) => Ok(a.iter().filter_map(parse_magnet).collect()),
-        Some(Value::Object(o)) => Ok(o.values().filter_map(parse_magnet).collect()),
-        Some(Value::Null) | None => Ok(Vec::new()),
-        _ => Err(DebridError::unreadable(S, Some(reply.status))),
+        Some(Value::Array(a)) => a.iter().map(parse_magnet).collect::<Option<Vec<_>>>(),
+        Some(Value::Object(o)) => o.values().map(parse_magnet).collect::<Option<Vec<_>>>(),
+        _ => None,
     }
+    .ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))
 }
 
 pub fn find_by_hash<'a>(list: &'a [MagnetStatus], hash: &str) -> Option<&'a MagnetStatus> {
@@ -374,7 +375,7 @@ fn flatten(nodes: &[Value], prefix: &str, out: &mut FlatFiles) {
     }
 }
 
-pub fn parse_files(reply: &HttpReply) -> Result<FlatFiles, DebridError> {
+pub fn parse_files(reply: &HttpReply, expected: i64) -> Result<FlatFiles, DebridError> {
     let d = envelope(reply)?;
     let m = d
         .get("magnets")
@@ -383,6 +384,10 @@ pub fn parse_files(reply: &HttpReply) -> Result<FlatFiles, DebridError> {
         .ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))?;
     if let Some(e) = m.get("error") {
         return Err(map_error(reply.status, e.get("code").and_then(Value::as_str)));
+    }
+    let id = m.get("id").and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
+    if id != Some(expected) {
+        return Err(DebridError::unreadable(S, Some(reply.status)));
     }
     let nodes = m.get("files").and_then(Value::as_array).ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))?;
     let mut out = FlatFiles { files: Vec::new(), missing_links: 0 };
@@ -546,7 +551,8 @@ mod tests {
             {"n":"ubuntu.iso","s":5665497088,"l":"https://alldebrid.com/f/aaa"},
             {"n":"extras","e":[{"n":"a.txt","s":4,"l":"https://alldebrid.com/f/bbb"},{"n":"b.txt","s":5}]}
         ]}]}}"#;
-        let f = parse_files(&reply(body)).unwrap();
+        assert!(parse_files(&reply(body), 456).is_err());
+        let f = parse_files(&reply(body), 123).unwrap();
         assert_eq!(f.files.len(), 2);
         assert_eq!(f.files[1].path, "extras/a.txt");
         assert_eq!(f.files[1].id, "https://alldebrid.com/f/bbb");

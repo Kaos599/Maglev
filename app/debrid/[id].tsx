@@ -44,6 +44,7 @@ import {
   debridProgress,
   debridStatus,
   debridTotals,
+  remainingDebridFiles,
   type DebridRow,
 } from '../../components/transfers/model';
 import { formatEta } from '../../utils/rates';
@@ -79,25 +80,34 @@ export default function DebridScreen() {
     () => (job ? { job, children: downloads.filter((d) => d.debridJobId === job.id) } : null),
     [job, downloads],
   );
-  const choosing = job?.phase === 'choose';
-  const treeFiles = useMemo<TreeFile[]>(() => (job ? job.files.map((f, i) => ({ index: i, path: f.path, length: f.size ?? 0 })) : []), [job]);
+  const [addingTo, setAddingTo] = useState<string | null>(null);
+  const remaining = useMemo(() => (job ? remainingDebridFiles(job) : []), [job]);
+  const adding = addingTo === job?.id && remaining.length > 0;
+  const choosing = job?.phase === 'choose' || adding;
+  const choices = useMemo(() => adding ? remaining : job?.files.map((f, index) => ({ ...f, index })), [adding, remaining, job]);
+  const treeFiles = useMemo<TreeFile[]>(() => (choices ?? []).map((f) => ({ index: f.index, path: f.path, length: f.size ?? 0 })), [choices]);
   const browser = useFileBrowser(treeFiles, choosing);
   // The file list slides in as it arrives, like the one on Add a torrent.
   const fresh = useArrival(choosing && (job?.files.length ?? 0) > 0);
 
   // Every file starts picked: "Download all" is one tap, and the user takes away what they don't want.
-  const choiceKey = choosing ? `${job?.id}:${job?.files.map((f) => f.key).join('|')}` : '';
+  const choiceKey = choosing ? JSON.stringify([job?.id, adding, choices?.map((f) => f.key)]) : '';
   useEffect(() => {
-    if (!choiceKey || !job) return;
-    setPicked(new Set(job.files.map((_, i) => i)));
+    if (!choiceKey || !choices) {
+      setAddingTo(null);
+      return;
+    }
+    browser.reset();
+    setPicked(new Set(choices.map((f) => f.index)));
     // The list is the job's own; it changes only when the service sends a different one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [choiceKey]);
 
   const goBack = useCallback(() => {
+    if (adding) return setAddingTo(null);
     if (router.canGoBack()) router.back();
     else router.replace('/');
-  }, [router]);
+  }, [adding, router]);
 
   const openChild = useCallback((childId: string) => router.push({ pathname: '/download/[id]', params: { id: childId } }), [router]);
 
@@ -119,13 +129,14 @@ export default function DebridScreen() {
   }, []);
 
   const startChosen = useCallback(async () => {
-    if (!job || picked.size === 0 || busy) return;
+    if (!job || !choices || picked.size === 0 || busy) return;
     setBusy(true);
-    const all = picked.size === job.files.length;
+    const all = !adding && picked.size === choices.length;
     const res = await maglevEngine.debridChooseFiles(job.id, all ? 'all' : job.files.filter((_, i) => picked.has(i)).map((f) => f.key));
     setBusy(false);
+    if (res.ok) setAddingTo(null);
     if (!res.ok) showNotice({ message: debridFailText(res.code, job.service) });
-  }, [job, picked, busy, showNotice]);
+  }, [job, choices, adding, picked, busy, showNotice]);
 
   const copyMagnet = useCallback(async () => {
     if (!job) return;
@@ -186,11 +197,12 @@ export default function DebridScreen() {
   const pct = Math.round(debridProgress(row) * 100);
   const tint = toneColor(status.tone, colors);
   const all = debridActions(row);
+  const allowDirect = all.some(a => a.kind === 'maglev');
   const stopped = job.phase === 'ask' || job.phase === 'limit' || job.phase === 'sign_in' || job.phase === 'failed';
   const freePlan = debridAccounts.some((a) => a.service === svc && a.connected && a.plan === 'free');
   const errorCopy =
     job.phase === 'failed' || job.phase === 'limit' || job.phase === 'sign_in'
-      ? debridErrorCopy(job.error?.code ?? PHASE_CODE[job.phase] ?? '', svc, { freePlan })
+      ? debridErrorCopy(job.error?.code ?? PHASE_CODE[job.phase] ?? '', svc, { freePlan, allowDirect })
       : null;
   // The banner's buttons are the stopped phase's own way out. Remove lives in the menu; Choose files is the list below.
   // A finished one-file job reads like the other pages: Open, then Share | Open folder side by side. Several files:
@@ -202,9 +214,10 @@ export default function DebridScreen() {
   const removeNote = debridRemoveNote(job);
   const childById = new Map<string, DownloadSnapshot>(row.children.map((d) => [d.id, d]));
   const sized = row.children.reduce((n, d) => n + d.downloaded, 0);
-  const pickedBytes = job.files.reduce((n, f, i) => (picked.has(i) ? n + (f.size ?? 0) : n), 0);
-  const totalBytes = job.files.reduce((n, f) => n + (f.size ?? 0), 0);
-  const sizesKnown = job.files.every((f) => f.size != null);
+  const listed = choices ?? [];
+  const pickedBytes = listed.reduce((n, f) => (picked.has(f.index) ? n + (f.size ?? 0) : n), 0);
+  const totalBytes = listed.reduce((n, f) => n + (f.size ?? 0), 0);
+  const sizesKnown = listed.every((f) => f.size != null);
 
   const headerActions = (
     <>
@@ -291,7 +304,7 @@ export default function DebridScreen() {
 
             {job.phase === 'ask' ? (
               <View style={styles.block}>
-                <Banner tone="info" title={debridRowCopy.ask(svc)} body={copy.askBody(svc)} />
+                <Banner tone="info" title={debridRowCopy.ask(svc)} body={copy.askBody(svc, allowDirect)} />
               </View>
             ) : errorCopy ? (
               <View style={styles.block}>
@@ -322,17 +335,22 @@ export default function DebridScreen() {
               </View>
             ) : null}
 
-            <SectionHeader title={copy.filesHeading} />
+            {remaining.length > 0 ? (
+              <View style={styles.block}>
+                <Button label={adding ? 'Cancel' : copy.moreFiles} variant="secondary" fullWidth disabled={busy} onPress={() => setAddingTo(adding ? null : job.id)} />
+              </View>
+            ) : null}
+            <SectionHeader title={adding ? copy.moreFiles : copy.filesHeading} />
             {choosing && job.files.length > 0 ? (
               <View>
-                <Text style={[styles.hint, styles.block]}>{copy.chooseHint}</Text>
+                <Text style={[styles.hint, styles.block]}>{adding ? copy.moreHint : copy.chooseHint}</Text>
                 <FilesBar
                   browser={browser}
                   boxState={tickState(browser.view.visible, picked)}
                   onBox={toggleVisible}
-                  title={sizesKnown ? folderViewCopy.selectedOf(formatBytes(pickedBytes), formatBytes(totalBytes)) : addTorrentSpaceCopy.selected(picked.size, job.files.length)}
-                  subtitle={sizesKnown ? folderViewCopy.filesOf(picked.size, job.files.length) : undefined}
-                  canSearch={job.files.length > 1}
+                  title={sizesKnown ? folderViewCopy.selectedOf(formatBytes(pickedBytes), formatBytes(totalBytes)) : addTorrentSpaceCopy.selected(picked.size, listed.length)}
+                  subtitle={sizesKnown ? folderViewCopy.filesOf(picked.size, listed.length) : undefined}
+                  canSearch={listed.length > 1}
                 />
               </View>
             ) : null}
@@ -342,6 +360,12 @@ export default function DebridScreen() {
 
       <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title={job.name || 'Torrent'} returnFocusRef={moreRef}>
         {choosing ? <ListRow title={copy.chooseTitle} icon="file" onPress={() => setMoreOpen(false)} /> : null}
+        {job.phase === 'done' || job.retainedSelection ? (
+          <ListRow title={copy.manageCopy(svc)} icon="cloud" onPress={() => {
+            setMoreOpen(false);
+            void Linking.openURL(DEBRID_SITES[svc]).catch(() => showNotice({ message: copy.actionFailed }));
+          }} />
+        ) : null}
         <ListRow title={copy.copyMagnet} icon="magnet" onPress={() => void copyMagnet()} />
         <ListRow
           title={debridActionLabel('remove', svc)}
