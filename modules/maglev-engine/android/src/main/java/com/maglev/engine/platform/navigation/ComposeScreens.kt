@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.maglev.engine.ui.screens.settings.whatsnew.WhatsNewScreen
 import com.maglev.engine.ui.screens.tips.TipsPositionStore
 import com.maglev.engine.ui.screens.tips.TipsScreen
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -39,8 +40,20 @@ internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
             "/settings/tips" to ComposeScreen { params, navigation ->
                 TipsScreen(params, navigation, TipsPositionStore(context))
             },
+            // Settings › What's New (US59).
+            "/settings/whats-new" to ComposeScreen { _, navigation ->
+                WhatsNewScreen(navigation, version = installedVersion(context))
+            },
         ),
     )
+
+/** The version expo-constants reports on the React Native side: the installed package's versionName. */
+private fun installedVersion(context: Context): String =
+    try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+    } catch (_: Throwable) {
+        ""
+    }
 
 /** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */
 @Composable
