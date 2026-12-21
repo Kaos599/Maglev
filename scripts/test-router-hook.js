@@ -5,8 +5,10 @@
 //
 // It also checks the host's own router parity: the provider binds the imperative router, useFocusEffect
 // re-runs when the caller's callback identity changes, navigate updates/jumps instead of pushing, and two
-// calls in one handler both land. navigation.tsx needs JSX and hooks, so it is transpiled with TypeScript
-// and run against a small hook harness here; the pure decisions run for real.
+// calls in one handler both land. Retained screens (kept below the top, or a visited tab behind another)
+// keep their own route context and blur while hidden, and a tab press moves the state's tab with the stack.
+// navigation.tsx needs JSX and hooks, so it is transpiled with TypeScript and run against a small hook
+// harness here; the pure decisions run for real.
 const fs = require('fs');
 const path = require('path');
 const ts = require('typescript');
@@ -32,9 +34,31 @@ check('no screen imports the global expo-router router', bad.length === 0, bad.j
 // ---- the host's router hooks, against a hook harness -------------------------
 const navFile = path.join(root, 'modules/maglev-engine/src/platform/navigation.tsx');
 
+/**
+ * A minimal hook runtime. useRef is the only hook with per-instance memory, so each
+ * simulated component instance is a dispatcher with its own slots; begin() starts one of
+ * that instance's renders, the way React reuses a component's hook state on every render.
+ */
 function reactHarness() {
   const effects = [];
   const contexts = [];
+  let hooks = null;
+  const instance = () => {
+    const refs = [];
+    let slot = 0;
+    const dispatcher = {
+      begin() {
+        slot = 0;
+        hooks = dispatcher;
+      },
+      useRef(value) {
+        const index = slot++;
+        if (!(index in refs)) refs[index] = { current: value };
+        return refs[index];
+      },
+    };
+    return dispatcher;
+  };
   const jsxRuntime = {
     Fragment: Symbol('Fragment'),
     jsx: (type, props) => ({ type, props }),
@@ -43,6 +67,7 @@ function reactHarness() {
   const react = {
     effects,
     contexts,
+    instance,
     createContext(defaultValue) {
       const context = { defaultValue, provided: undefined };
       contexts.push(context);
@@ -58,7 +83,7 @@ function reactHarness() {
       return fn();
     },
     useRef(value) {
-      return { current: value };
+      return hooks ? hooks.useRef(value) : { current: value };
     },
     useState(value) {
       return [typeof value === 'function' ? value() : value, () => {}];
@@ -94,6 +119,7 @@ new Function('require', 'module', 'exports', outputText)(requireFromHost, loaded
 const host = loaded.exports;
 const nav = realRequire(path.join(root, 'modules/maglev-engine/src/platform/navigationState.ts'));
 const rules = { mainOnly: new Set(), onboardingOnly: new Set(['/onboarding']) };
+const tabs = new Set(['/', '/search', '/settings']);
 const start = nav.initNavigation();
 const twoDeep = { ...start, stack: [...start.stack, { destination: '/settings/about', params: {} }], tab: '/settings' };
 
@@ -103,21 +129,20 @@ const children = Array.isArray(tree.props.children) ? tree.props.children : [tre
 const binding = children.find((child) => child && typeof child.type === 'function' && child.type.name === 'RouterBinding');
 check('NavigationProvider renders the router binding', Boolean(binding));
 
-// useFocusEffect follows the caller's callback identity, like expo-router.
-const runs = [];
-const firstEffect = () => {
-  runs.push('first');
-  return () => runs.push('first cleanup');
-};
-host.useFocusEffect(firstEffect);
-const firstRun = react.effects.at(-1);
-check('useFocusEffect depends on the callback, not []', firstRun.deps.length === 1 && firstRun.deps[0] === firstEffect);
-const firstCleanup = firstRun.fn();
-const secondEffect = () => runs.push('second');
-host.useFocusEffect(secondEffect);
-check('a new callback identity re-runs useFocusEffect', react.effects.at(-1).deps[0] === secondEffect);
-firstCleanup();
-check('the old run cleans up before the new one', runs.join() === 'first,first cleanup');
+// A tab press (dismissTo of the tab) moves the state's tab with the stack, so pathname, tab and stack agree.
+const provider = tree.props.value;
+provider.apply((state) => nav.dismissTo(state, rules, '/settings'));
+check(
+  'a tab press moves the tab state with the stack',
+  nav.top(provider.current()).destination === '/settings' && provider.current().tab === '/settings',
+  JSON.stringify(provider.current()),
+);
+provider.apply((state) => nav.dismissTo(state, rules, '/settings/about'));
+check(
+  'a plain screen leaves the tab state alone',
+  nav.top(provider.current()).destination === '/settings/about' && provider.current().tab === '/settings',
+  JSON.stringify(provider.current()),
+);
 
 // navigate is not a push.
 const onSettings = { mode: 'main', stack: [{ destination: '/settings', params: {} }], tab: '/settings' };
@@ -125,7 +150,7 @@ const samePage = host.navigateState(onSettings, rules, '/settings');
 check('navigate to the current page updates it in place', samePage.stack.length === 1 && samePage.stack[0].destination === '/settings');
 const withParam = host.navigateState(onSettings, rules, { pathname: '/settings', params: { section: 'browser' } });
 check('navigate to the current page keeps the new params', withParam.stack.length === 1 && withParam.stack[0].params.section === 'browser');
-const onRoot = { mode: 'main', stack: [{ destination: 'transfers', params: {} }], tab: 'transfers' };
+const onRoot = { mode: 'main', stack: [{ destination: '/', params: {} }], tab: '/' };
 const toTab = host.navigateState(onRoot, rules, '/search');
 check('navigate to a tab switches the tab instead of stacking it', toTab.tab === '/search' && toTab.stack.length === 1 && toTab.stack[0].destination === '/search');
 const toScreen = host.navigateState(onRoot, rules, '/torrent/abc');
@@ -154,7 +179,7 @@ check('dismissAll then navigate both land', cell.stack.length === 1 && cell.stac
 cell = twoDeep;
 router.dismissAll();
 router.navigate('/torrent/abc');
-check('dismissAll then a push both land', cell.stack.length === 2 && cell.stack[0].destination === 'transfers' && cell.stack[1].destination === '/torrent/[id]' && cell.stack[1].params.id === 'abc', JSON.stringify(cell));
+check('dismissAll then a push both land', cell.stack.length === 2 && cell.stack[0].destination === '/' && cell.stack[1].destination === '/torrent/[id]' && cell.stack[1].params.id === 'abc', JSON.stringify(cell));
 cell = twoDeep;
 router.dismissAll();
 check('canDismiss sees the queued dismiss, not the old render', router.canDismiss() === false);
@@ -171,6 +196,94 @@ const unbind = bindRun.fn();
 check('the imperative router is bound while the host is mounted', host.router.canGoBack() === true);
 unbind();
 check('the imperative router unbinds with the host', host.router.canGoBack() === false);
+
+// ---- retained screens: own route context, real focus, tab state -------------
+// The host keeps a screen mounted below the top and a visited tab mounted behind
+// another, so hooks must read the entry their screen was mounted for, not the global top.
+const stateAt = (entries, tab = '/') => ({
+  mode: 'main',
+  stack: entries.map(([destination, params]) => ({ destination, params: params ?? {} })),
+  tab,
+});
+// Each screen reads the same live provider state, exactly like the retained tree does.
+const show = (state) => {
+  context.provided = { state, rules, apply() {}, current: () => state };
+  return state;
+};
+show(stateAt([['/download/[id]', { id: 'a' }]]));
+
+// One simulated instance per mounted screen: its useRef slots survive its own renders.
+const screenA = react.instance();
+const readA = () => {
+  screenA.begin();
+  return {
+    focused: host.useIsFocused(),
+    pathname: host.usePathname(),
+    segments: host.useSegments().join(),
+    local: host.useLocalSearchParams().id,
+    global: host.useGlobalSearchParams().id,
+  };
+};
+let a = readA();
+check('a mounted screen is focused and reads its route', a.focused === true && a.pathname === '/download/a' && a.segments === 'download,[id]' && a.local === 'a' && a.global === 'a', JSON.stringify(a));
+show(stateAt([['/download/[id]', { id: 'a' }], ['/download/[id]', { id: 'b' }]]));
+a = readA();
+check('a retained screen under the top is not focused', a.focused === false);
+check('a retained screen keeps its own local params', a.local === 'a', JSON.stringify(a));
+check('the pathname stays global, as expo-router defines it', a.pathname === '/download/b');
+check('global params follow the top route', a.global === 'b');
+const screenB = react.instance();
+screenB.begin();
+const bLocal = host.useLocalSearchParams().id;
+check('the screen on top reads its own params', bLocal === 'b');
+show(stateAt([['/download/[id]', { id: 'a' }]]));
+a = readA();
+check('the screen is focused again after back', a.focused === true && a.local === 'a');
+
+// A tab stays mounted while another is shown: it blurs and returns by destination.
+const tabScreen = react.instance();
+const readTab = () => {
+  tabScreen.begin();
+  return host.useIsFocused();
+};
+show(stateAt([['/search']], '/search'));
+check('a tab is focused when it is shown', readTab() === true);
+show(stateAt([['/settings']], '/settings'));
+check('a hidden tab is not focused', readTab() === false);
+show(stateAt([['/search'], ['/settings/about']], '/search'));
+check('a tab under a stack screen is not focused', readTab() === false);
+show(stateAt([['/search']], '/search'));
+check('a returning tab is focused again', readTab() === true);
+
+// useFocusEffect runs while focused, cleans up on blur, and re-runs on return.
+const focusHook = react.instance();
+let runs = 0;
+let cleanups = 0;
+const focusEffect = () => {
+  runs++;
+  return () => {
+    cleanups++;
+  };
+};
+const renderFocus = (state) => {
+  context.provided = { state, rules, apply() {}, current: () => state };
+  react.effects.length = 0;
+  focusHook.begin();
+  host.useFocusEffect(focusEffect);
+  return react.effects.at(-1);
+};
+let focusRun = renderFocus(stateAt([['/settings']]));
+check('useFocusEffect depends on the callback and the focus', focusRun.deps.length === 2 && focusRun.deps[0] === focusEffect && focusRun.deps[1] === true);
+const focusCleanup = focusRun.fn();
+check('a focused screen runs its focus effect', runs === 1);
+focusRun = renderFocus(stateAt([['/settings'], ['/settings/about']]));
+check('a screen below the top renders its effect blurred', focusRun.deps[1] === false);
+focusCleanup();
+check('the blur cleanup is the one React runs', cleanups === 1);
+check('a blurred screen does not run its focus effect', focusRun.fn() === undefined && runs === 1);
+focusRun = renderFocus(stateAt([['/settings']]));
+focusRun.fn();
+check('returning to the screen re-runs the focus effect', runs === 2);
 
 if (failed) {
   console.error(`\n${failed} router hook check(s) failed`);

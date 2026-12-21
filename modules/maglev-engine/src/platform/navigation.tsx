@@ -50,7 +50,9 @@ export function NavigationProvider({
   const latest = useRef(state);
   const current = useCallback(() => latest.current, []);
   const apply = useCallback((update: NavUpdate) => {
-    const next = resolveUpdate(latest.current, update);
+    // The tab follows the top screen again after every change, so the pathname, the tab and
+    // the stack never disagree (a tab press moves the stack, not the tab field).
+    const next = nav.syncTab(resolveUpdate(latest.current, update), TAB_IDS);
     if (next === latest.current) return;
     latest.current = next;
     setState(next);
@@ -161,14 +163,30 @@ function RouterBinding() {
   return null;
 }
 
+/**
+ * The entry this screen was mounted for. The host keeps a screen mounted below the top
+ * (and a visited tab mounted while another is shown), so the global top is not always this
+ * screen's route: the slot is fixed at mount and read against the current stack.
+ */
+function useScreenEntry(): nav.NavEntry {
+  const { state } = useNavigation();
+  const slot = useRef<nav.ScreenSlot | null>(null);
+  if (slot.current === null) slot.current = nav.mountSlot(state);
+  return nav.slotEntry(state, slot.current);
+}
+
 export function useLocalSearchParams<T extends Record<string, string> = Record<string, string>>(): T {
+  return nav.entryParams(useScreenEntry()) as T;
+}
+
+/** The focused route's params, wherever the component sits: the top screen's. */
+export function useGlobalSearchParams<T extends Record<string, string> = Record<string, string>>(): T {
   return nav.localParams(useNavigation().state) as T;
 }
 
-export function useGlobalSearchParams<T extends Record<string, string> = Record<string, string>>(): T {
-  return useLocalSearchParams<T>();
-}
-
+// usePathname and useSegments stay global, as expo-router defines them (they read the focused
+// route's info): the Stack and Tabs layouts themselves call them to decide what to render, so a
+// per-screen value would freeze the host on the route it mounted with.
 export function usePathname(): string {
   return nav.pathname(useNavigation().state);
 }
@@ -177,20 +195,29 @@ export function useSegments<T extends string[] = string[]>(): T {
   return nav.segments(useNavigation().state) as T;
 }
 
-/** Only the top screen is mounted by the host, so it is always the focused one. */
+/**
+ * Whether this screen is the shown one: the top of the stack, or the active tab among the
+ * visited ones. A retained screen below the top reads false until it is shown again.
+ */
 export function useIsFocused(): boolean {
-  return true;
+  const { state } = useNavigation();
+  const slot = useRef<nav.ScreenSlot | null>(null);
+  if (slot.current === null) slot.current = nav.mountSlot(state);
+  return nav.slotFocused(state, slot.current, TAB_IDS);
 }
 
 /**
- * Runs [effect] while the screen is focused (mounted), with its cleanup before a re-run and on
- * unmount. Like expo-router, a new callback identity re-runs it: wrap the effect in useCallback.
+ * Runs [effect] while the screen is focused, with its cleanup when it blurs, before a re-run
+ * and on unmount. Like expo-router, a new callback identity re-runs it: wrap the effect in
+ * useCallback.
  */
 export function useFocusEffect(effect: () => void | (() => void)): void {
+  const focused = useIsFocused();
   useEffect(() => {
+    if (!focused) return;
     const cleanup = effect();
     return typeof cleanup === 'function' ? cleanup : undefined;
-  }, [effect]);
+  }, [effect, focused]);
 }
 
 /**

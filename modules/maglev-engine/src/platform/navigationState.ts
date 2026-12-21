@@ -22,16 +22,20 @@ export interface NavigationState {
   tab: string;
 }
 
-export const MAIN_ROOT = 'transfers';
-export const ONBOARDING_ROOT = 'onboarding';
-export const ERROR_ROOT = 'engine-error';
+/**
+ * The root destinations, as registry ids (routeRegistry.generated.ts): the main root is the
+ * transfers tab, whose expo-router id is '/'. A bare name would never match a guard's id.
+ */
+export const MAIN_ROOT = '/';
+export const ONBOARDING_ROOT = '/onboarding';
+export const ERROR_ROOT = '/engine-error';
 
 export function rootFor(mode: NavMode): string {
   return mode === 'onboarding' ? ONBOARDING_ROOT : mode === 'unavailable' ? ERROR_ROOT : MAIN_ROOT;
 }
 
 export function initNavigation(): NavigationState {
-  return { mode: 'main', stack: [{ destination: MAIN_ROOT, params: {} }], tab: 'transfers' };
+  return { mode: 'main', stack: [{ destination: MAIN_ROOT, params: {} }], tab: MAIN_ROOT };
 }
 
 /** The model's Allowed: the guard is a filter on navigation, not only a description. */
@@ -95,34 +99,53 @@ export function switchTab(state: NavigationState, tab: string): NavigationState 
   return { ...state, tab };
 }
 
+/**
+ * The tab follows the top screen when it is a tab destination, so the pathname, the tab and
+ * the stack agree. The shell reads the shown tab from the pathname, so the state must too.
+ */
+export function syncTab(state: NavigationState, tabIds: ReadonlySet<string>): NavigationState {
+  const id = destinationId(state);
+  return tabIds.has(id) && state.tab !== id ? switchTab(state, id) : state;
+}
+
 /** The guard resolved: the stack restarts at that mode's root. */
 export function setMode(state: NavigationState, mode: NavMode): NavigationState {
   return { ...state, mode, stack: [{ destination: rootFor(mode), params: {} }] };
 }
 
-/** The href of the top screen, with [name] slots filled. This is what usePathname returns. */
-export function pathname(state: NavigationState): string {
-  const entry = top(state);
-  // expo-router's pathname is always rooted, whatever form the destination was stored in,
-  // and never carries the search or hash.
+/**
+ * The href of one screen, with [name] slots filled. expo-router's pathname is always rooted,
+ * whatever form the destination was stored in, and never carries the search or hash.
+ */
+export function entryPathname(entry: NavEntry): string {
   let path = entry.destination.startsWith('/') ? entry.destination : `/${entry.destination}`;
   path = path.split('#')[0].split('?')[0];
   for (const [key, value] of Object.entries(entry.params)) path = path.replace(`[${key}]`, value);
   return path;
 }
 
+/** The href of the top screen. This is what usePathname returns. */
+export function pathname(state: NavigationState): string {
+  return entryPathname(top(state));
+}
+
 /**
- * The pathname split the way expo-router's useSegments returns it: the file-route pattern with
- * its group directories, not the values. '/torrent/abc' -> ['torrent', '[id]'],
+ * One screen's pathname split the way expo-router's useSegments returns it: the file-route
+ * pattern with its group directories, not the values. '/torrent/abc' -> ['torrent', '[id]'],
  * '/settings' -> ['(tabs)', 'settings'], and the tab index -> ['(tabs)'].
  */
-export function segments(state: NavigationState): string[] {
-  const path = pathname(state);
-  const destination = matchRoute(path)?.destination ?? routeFor(top(state).destination);
+export function entrySegments(entry: NavEntry): string[] {
+  const path = entryPathname(entry);
+  const destination = matchRoute(path)?.destination ?? routeFor(entry.destination);
   if (!destination) return path.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
   const parts = destination.file.replace(/^app\//, '').replace(/\.(tsx|ts|jsx|js)$/, '').split('/');
   if (parts[parts.length - 1] === 'index') parts.pop();
   return parts;
+}
+
+/** The segments of the top screen. This is what useSegments returns. */
+export function segments(state: NavigationState): string[] {
+  return entrySegments(top(state));
 }
 
 /** The path's [name] values, ignoring a slot the destination left as its own placeholder. */
@@ -137,12 +160,17 @@ function capturedParams(path: string): Record<string, string> {
 }
 
 /**
- * The top screen's params: dynamic route values and query values together, as
- * useLocalSearchParams returns them. Stored params win: pathname already resolved the
- * [name] slots with them, and they are the explicit ones (query or setParams).
+ * One screen's params: dynamic route values and query values together, as expo-router's
+ * useLocalSearchParams returns them for that route. Stored params win: the pathname already
+ * resolved the [name] slots with them, and they are the explicit ones (query or setParams).
  */
+export function entryParams(entry: NavEntry): Record<string, string> {
+  return { ...capturedParams(entryPathname(entry)), ...entry.params };
+}
+
+/** The top screen's params. This is what useLocalSearchParams returns outside a screen. */
 export function localParams(state: NavigationState): Record<string, string> {
-  return { ...capturedParams(pathname(state)), ...top(state).params };
+  return entryParams(top(state));
 }
 
 /** Sets params on the top screen without moving the stack. An undefined value clears the key. */
@@ -165,6 +193,46 @@ export function destinationId(state: NavigationState): string {
 export function screenFor<T>(state: NavigationState, loaders: Record<string, () => T>): T | undefined {
   const loader = loaders[destinationId(state)];
   return loader ? loader() : undefined;
+}
+
+/**
+ * The stack slot a mounted screen belongs to: the entry it was mounted for. A screen mounts
+ * when the host shows it, so its slot is the top entry at that moment. Entries only change at
+ * the end of the stack, so the index does not move while the screen stays mounted.
+ */
+export interface ScreenSlot {
+  /** The stack index at mount. */
+  index: number;
+  /** The destination the screen was mounted for. */
+  destination: string;
+  /** The entry at mount, kept for when the slot is later held by another destination. */
+  entry: NavEntry;
+}
+
+/** The slot of a screen mounting now: it is the shown one, so the top entry is its own. */
+export function mountSlot(state: NavigationState): ScreenSlot {
+  const entry = top(state);
+  return { index: state.stack.length - 1, destination: entry.destination, entry };
+}
+
+/**
+ * The entry a slot shows: its own stack entry while that entry still holds the slot (so
+ * setParams stays live), otherwise the entry it mounted with.
+ */
+export function slotEntry(state: NavigationState, slot: ScreenSlot): NavEntry {
+  const entry = state.stack[slot.index];
+  return entry && entry.destination === slot.destination ? entry : slot.entry;
+}
+
+/**
+ * Whether a slot is the shown screen. A stack screen is shown only when it is the top entry
+ * itself. A tab is shown by destination: the shell reads the shown tab from the pathname and
+ * keeps every visited tab mounted, so the active tab is the one whose destination is on top.
+ */
+export function slotFocused(state: NavigationState, slot: ScreenSlot, tabIds: ReadonlySet<string>): boolean {
+  const shown = slotEntry(state, slot);
+  if (shown.destination !== top(state).destination) return false;
+  return tabIds.has(slot.destination) || slot.index === state.stack.length - 1;
 }
 
 /**
