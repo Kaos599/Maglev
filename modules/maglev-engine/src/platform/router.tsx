@@ -9,6 +9,7 @@
 import { Children, createContext, isValidElement, useContext, useEffect, useMemo } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { Pressable, Text, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ROUTE_CHAINS } from './routeChains.generated.ts';
 import { ROUTE_DESTINATIONS } from './routeRegistry.generated.ts';
 import { matchRoute, type Href } from './nav.ts';
@@ -129,10 +130,14 @@ Stack.Protected = function StackProtected({ guard, children }: { guard: boolean;
 /** The tab shell: the active tab's screen above a bar that opens each tab's root. */
 export function Tabs({ children: _children, screenOptions: _screenOptions, screenListeners: _screenListeners }: { children?: ReactNode; screenOptions?: any; screenListeners?: any }) {
   const current = useRouter();
+  // The bar owns the bottom edge, as the real tab bar did (height 64 + inset): without the inset
+  // the row is laid out under the system navigation bar, invisible and untappable on a phone
+  // whose bar is tall (API 27 is 48 dp) and clipped labels on gesture navigation.
+  const insets = useSafeAreaInsets();
   return (
     <View style={{ flex: 1 }}>
       <Outlet />
-      <View style={{ flexDirection: 'row' }}>
+      <View style={{ flexDirection: 'row', paddingBottom: insets.bottom }}>
         {tabDestinations(ROUTE_DESTINATIONS).map((tab) => (
           <Pressable
             key={tab.id}
