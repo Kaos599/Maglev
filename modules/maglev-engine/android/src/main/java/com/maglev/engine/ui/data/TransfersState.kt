@@ -169,6 +169,18 @@ internal data class DownloadRow(
     val audioConvert: AudioConvert?,
     /** Maglev fell back to the root folder because the type folder wasn't writable. */
     val sortFallback: Boolean,
+    /** Type folder segment chosen for this download, or null when unsorted. */
+    val sortedInto: String?,
+    /** This download's own speed limit, bytes per second. 0 = no limit. */
+    val downLimitBps: Long,
+    /** Boost did not use mobile data for this download (the site refused it, or it is skipped). */
+    val boostOff: Boolean,
+    /** Payload bytes downloaded for the item: average speed = sessionBytes / activeSecs. */
+    val sessionBytes: Long,
+    /** Of the bytes moved: on an unmetered link. */
+    val bytesWifi: Long,
+    /** The same on a metered link. */
+    val bytesMobile: Long,
 )
 
 /** One debrid job's list row, the scalar fields of `DebridJob`. Its files belong to the detail screen. */
@@ -318,6 +330,12 @@ internal fun downloadRow(raw: Map<String, Any?>): DownloadRow = DownloadRow(
     linkNotKept = raw.flag("linkNotKept"),
     audioConvert = audioConvertOf(raw["audioConvert"]),
     sortFallback = raw.flag("sortFallback"),
+    sortedInto = raw.textOrNull("sortedInto"),
+    downLimitBps = raw.long("downLimitBps"),
+    boostOff = raw.flag("boostOff"),
+    sessionBytes = raw.long("sessionBytes"),
+    bytesWifi = raw.long("bytesWifi"),
+    bytesMobile = raw.long("bytesMobile"),
 )
 
 /** A `DebridJob` as a row. `addedByMaglev` stays null for an older engine that did not say. */

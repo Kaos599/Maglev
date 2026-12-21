@@ -182,6 +182,12 @@ class TransfersStateTest {
                 "pageUrl" to "https://example.com/watch",
                 "fromRead" to true,
                 "sortFallback" to true,
+                "sortedInto" to "Video",
+                "downLimitBps" to 2048,
+                "boostOff" to true,
+                "sessionBytes" to 1000,
+                "bytesWifi" to 700,
+                "bytesMobile" to 300,
                 "activeSecs" to 12,
                 "error" to mapOf("code" to "HTTP_STATUS", "message" to "Not found", "httpStatus" to 404),
             ),
@@ -194,6 +200,12 @@ class TransfersStateTest {
         assertTrue(row.sortFallback)
         assertEquals("https://example.com/watch", row.pageUrl)
         assertEquals(12L, row.activeSecs)
+        assertEquals("Video", row.sortedInto)
+        assertEquals(2048L, row.downLimitBps)
+        assertTrue(row.boostOff)
+        assertEquals(1000L, row.sessionBytes)
+        assertEquals(700L, row.bytesWifi)
+        assertEquals(300L, row.bytesMobile)
         assertEquals(404, row.errorHttpStatus)
         val plain = downloadRow(emptyMap())
         assertFalse(plain.secretLink)
