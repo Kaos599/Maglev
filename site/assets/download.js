@@ -87,12 +87,28 @@
 
   function versionOf(tag) { return String(tag || '').replace(/^v/i, ''); }
 
-  // The visible label never changes; the version and size live in the title and aria-label, which start with the visible words so voice control can say them.
-  function buttonLabel() { return 'Download latest'; }
+  /** Keep the accessible name aligned with the visible words used for voice control. */
+  function buttonLabel(a) {
+    var label = a && typeof a.querySelector === 'function' && a.querySelector('[data-dl-label]');
+    return (label && label.textContent.trim()) || 'Download latest';
+  }
 
-  function buttonTitle(release, asset) {
+  /** Preserve localized link copy when the release API supersedes the baked APK. */
+  function releaseLabel(label, href, tag) {
+    var old = /\/download\/v([^/]+)\//.exec(href || '');
+    return label && old && tag ? label.replace(old[1], versionOf(tag)) : label;
+  }
+
+  /** Replace only the size suffix added by a previous release refresh. */
+  function withSize(text, asset) {
     var size = formatSize(asset && asset.size);
-    return 'Download Maglev ' + versionOf(release.tag_name) + (size ? ', ' + size : '');
+    return text.replace(/, \d+(?:\.\d+)? (?:KB|MB)$/, '') + (size ? ', ' + size : '');
+  }
+
+  /** Use the page's own title so the verb stays in the right place for this language. */
+  function buttonTitle(release, asset, title, href) {
+    var localized = releaseLabel(title, href, release.tag_name);
+    return withSize(localized || 'Download Maglev ' + versionOf(release.tag_name), asset);
   }
 
   function fileLabel(kind) {
@@ -315,12 +331,18 @@
   function applyRelease(release, picked) {
     var asset = picked.asset;
     document.querySelectorAll('[data-dl]').forEach(function (a) {
+      var previous = a.href;
       a.href = asset.browser_download_url;
+      if (a.getAttribute('data-dl') === 'link') {
+        var name = releaseLabel(a.getAttribute('aria-label'), previous, release.tag_name);
+        if (name) a.setAttribute('aria-label', name);
+        if (a.title) a.title = releaseLabel(a.title, previous, release.tag_name);
+      }
       if (a.getAttribute('data-dl') === 'main') {
         var label = a.querySelector('[data-dl-label]');
-        if (label) label.textContent = buttonLabel();
-        a.title = buttonTitle(release, asset);
-        a.setAttribute('aria-label', 'Download latest, ' + a.title.replace(/^Download /, ''));
+        if (label) label.textContent = buttonLabel(a);
+        a.title = buttonTitle(release, asset, a.title, previous);
+        a.setAttribute('aria-label', buttonLabel(a) + ', ' + withSize('Maglev ' + versionOf(release.tag_name), asset));
       }
     });
   }
@@ -350,7 +372,7 @@
 
   return {
     pickLatest: pickLatest, pickAsset: pickAsset, detectEnv: detectEnv, formatSize: formatSize,
-    recentReleases: recentReleases, buildDialog: buildDialog, fallbackDialog: fallbackDialog, formatDate: formatDate, versionOf: versionOf, buttonLabel: buttonLabel, buttonTitle: buttonTitle, fileLabel: fileLabel,
+    recentReleases: recentReleases, buildDialog: buildDialog, fallbackDialog: fallbackDialog, formatDate: formatDate, versionOf: versionOf, buttonLabel: buttonLabel, releaseLabel: releaseLabel, buttonTitle: buttonTitle, fileLabel: fileLabel,
     classify: classify, init: init,
   };
 });
