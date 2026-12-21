@@ -1,14 +1,15 @@
 package com.maglev.engine.platform.navigation
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavigationStateTest {
     private val rules = NavRules(
-        mainOnly = setOf("transfers", "settings"),
-        onboardingOnly = setOf("onboarding"),
+        mainOnly = setOf("/", "/settings"),
+        onboardingOnly = setOf("/onboarding"),
     )
     private val start = NavigationState()
 
@@ -17,25 +18,26 @@ class NavigationStateTest {
     @Test
     fun startsWithOneScreen() {
         assertEquals(1, start.stack.size)
-        assertEquals("transfers", start.top.destination)
+        assertEquals("/", start.top.destination)
+        assertEquals("/", start.tab)
     }
 
     @Test
     fun pushOpensOnTop() {
-        val next = start.push(rules, "settings")!!
-        assertEquals(listOf("transfers", "settings"), next.stack.map { it.destination })
+        val next = start.push(rules, "/settings")!!
+        assertEquals(listOf("/", "/settings"), next.stack.map { it.destination })
     }
 
     @Test
     fun guardRefusesOnboardingInMainMode() {
-        assertNull(start.push(rules, "onboarding"))
+        assertNull(start.push(rules, "/onboarding"))
     }
 
     @Test
     fun guardRefusesMainScreenWhileOnboarding() {
         val onboarding = start.setMode(NavMode.ONBOARDING)
-        assertNull(onboarding.push(rules, "settings"))
-        assertEquals("onboarding", onboarding.push(rules, "onboarding")!!.top.destination)
+        assertNull(onboarding.push(rules, "/settings"))
+        assertEquals("/onboarding", onboarding.push(rules, "/onboarding")!!.top.destination)
     }
 
     @Test
@@ -45,21 +47,21 @@ class NavigationStateTest {
 
     @Test
     fun backRemovesOnlyTheTop() {
-        val two = start.push(rules, "settings")!!
-        assertEquals(listOf("transfers"), two.back()!!.stack.map { it.destination })
+        val two = start.push(rules, "/settings")!!
+        assertEquals(listOf("/"), two.back()!!.stack.map { it.destination })
     }
 
     @Test
     fun replaceKeepsTheDepth() {
-        val two = start.push(rules, "settings")!!
-        val replaced = two.replace(rules, "transfers")!!
-        assertEquals(listOf("transfers", "transfers"), replaced.stack.map { it.destination })
+        val two = start.push(rules, "/settings")!!
+        val replaced = two.replace(rules, "/")!!
+        assertEquals(listOf("/", "/"), replaced.stack.map { it.destination })
     }
 
     @Test
     fun dismissToPopsBackToAnExistingScreen() {
-        val three = start.push(rules, "settings")!!.push(rules, "transfers")!!
-        assertEquals(listOf("transfers", "settings"), three.dismissTo(rules, "settings")!!.stack.map { it.destination })
+        val three = start.push(rules, "/settings")!!.push(rules, "/")!!
+        assertEquals(listOf("/", "/settings"), three.dismissTo(rules, "/settings")!!.stack.map { it.destination })
     }
 
     @Test
@@ -94,16 +96,28 @@ class NavigationStateTest {
 
     @Test
     fun switchTabLeavesTheStack() {
-        val next = start.switchTab("search")
-        assertEquals("search", next.tab)
+        val next = start.switchTab("/search")
+        assertEquals("/search", next.tab)
         assertEquals(start.stack, next.stack)
     }
 
     @Test
+    fun syncTabFollowsTheTopTab() {
+        val state = NavigationState(stack = listOf(NavEntry("/settings")), tab = "/")
+        assertEquals("/settings", state.syncTab(setOf("/", "/settings")).tab)
+    }
+
+    @Test
+    fun syncTabLeavesANonTabTop() {
+        val state = NavigationState(stack = listOf(NavEntry("/settings/about")), tab = "/settings")
+        assertEquals("/settings", state.syncTab(setOf("/", "/settings")).tab)
+    }
+
+    @Test
     fun setModeResetsToThatRoot() {
-        assertEquals("onboarding", start.setMode(NavMode.ONBOARDING).top.destination)
-        assertEquals("engine-error", start.setMode(NavMode.UNAVAILABLE).top.destination)
-        assertEquals("transfers", start.setMode(NavMode.MAIN).top.destination)
+        assertEquals("/onboarding", start.setMode(NavMode.ONBOARDING).top.destination)
+        assertEquals("/engine-error", start.setMode(NavMode.UNAVAILABLE).top.destination)
+        assertEquals("/", start.setMode(NavMode.MAIN).top.destination)
     }
 
     @Test
@@ -116,7 +130,7 @@ class NavigationStateTest {
 
     @Test
     fun pathnameFillsDynamicParams() {
-        val withParam = start.push(rules, "torrent/[id]", mapOf("id" to "abc"))!!
+        val withParam = start.push(rules, "/torrent/[id]", mapOf("id" to "abc"))!!
         assertEquals("/torrent/abc", withParam.pathname())
     }
 
@@ -133,8 +147,16 @@ class NavigationStateTest {
     }
 
     @Test
+    fun entryHelpersReadThatEntry() {
+        val entry = NavEntry("/download/[id]", mapOf("id" to "dl_1"))
+        assertEquals("/download/dl_1", start.pathname(entry))
+        assertEquals(listOf("download", "[id]"), start.segments(entry))
+        assertEquals("dl_1", start.localParams(entry)["id"])
+    }
+
+    @Test
     fun segmentsAreTheFileRoutePattern() {
-        val withParam = start.push(rules, "torrent/[id]", mapOf("id" to "abc"))!!
+        val withParam = start.push(rules, "/torrent/[id]", mapOf("id" to "abc"))!!
         assertEquals(listOf("torrent", "[id]"), withParam.segments())
     }
 
@@ -160,7 +182,7 @@ class NavigationStateTest {
 
     @Test
     fun localParamsAreTheTopEntryParams() {
-        val withParam = start.push(rules, "torrent/[id]", mapOf("id" to "abc"))!!
+        val withParam = start.push(rules, "/torrent/[id]", mapOf("id" to "abc"))!!
         assertEquals("abc", withParam.localParams()["id"])
     }
 
@@ -184,5 +206,41 @@ class NavigationStateTest {
     fun storedParamsWinOverThePath() {
         val state = NavigationState(stack = listOf(NavEntry("/download/dl_abc", mapOf("id" to "stored"))))
         assertEquals("stored", state.localParams()["id"])
+    }
+
+    @Test
+    fun aSlotMountsAtTheTop() {
+        val two = start.push(rules, "/settings")!!
+        val slot = two.mountSlot()
+        assertEquals(1, slot.index)
+        assertEquals("/settings", slot.destination)
+    }
+
+    @Test
+    fun aRetainedSlotKeepsItsEntry() {
+        val a = start.push(rules, "/download/[id]", mapOf("id" to "a"))!!
+        val slot = a.mountSlot()
+        val b = a.push(rules, "/download/[id]", mapOf("id" to "b"))!!
+        assertEquals("a", b.slotEntry(slot).params["id"])
+    }
+
+    @Test
+    fun aSlotIsFocusedOnlyOnTop() {
+        val a = start.push(rules, "/settings/about")!!
+        val slot = a.mountSlot()
+        assertTrue(a.slotFocused(slot, setOf("/")))
+        val b = a.push(rules, "/settings/backup")!!
+        assertFalse(b.slotFocused(slot, setOf("/")))
+        assertTrue(b.back()!!.slotFocused(slot, setOf("/")))
+    }
+
+    @Test
+    fun aTabSlotIsFocusedByDestination() {
+        val tabs = setOf("/", "/search", "/settings")
+        val search = NavigationState(stack = listOf(NavEntry("/search")), tab = "/search")
+        val slot = search.mountSlot()
+        val settings = NavigationState(stack = listOf(NavEntry("/settings")), tab = "/settings")
+        assertFalse(settings.slotFocused(slot, tabs))
+        assertTrue(search.slotFocused(slot, tabs))
     }
 }

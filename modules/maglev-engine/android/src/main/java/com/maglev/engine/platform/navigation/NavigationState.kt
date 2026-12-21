@@ -7,6 +7,18 @@ internal enum class NavMode { MAIN, ONBOARDING, UNAVAILABLE }
 internal data class NavEntry(val destination: String, val params: Map<String, String> = emptyMap())
 
 /**
+ * The stack slot a mounted screen belongs to: the entry it was mounted for. A screen mounts
+ * when the host shows it, so its slot is the top entry at that moment. Entries only change at
+ * the end of the stack, so the index does not move while the screen stays mounted.
+ */
+internal data class ScreenSlot(
+    val index: Int,
+    val destination: String,
+    /** The entry at mount, kept for when the slot is later held by another destination. */
+    val entry: NavEntry,
+)
+
+/**
  * Which screens a mode may show. The sets come from the host's route policy; this is the
  * filter the model calls Allowed, so a blocked screen is never pushed.
  */
@@ -28,7 +40,7 @@ internal data class NavRules(
 internal data class NavigationState(
     val mode: NavMode = NavMode.MAIN,
     val stack: List<NavEntry> = listOf(NavEntry(MAIN_ROOT)),
-    val tab: String = "transfers",
+    val tab: String = MAIN_ROOT,
 ) {
     val top: NavEntry get() = stack.last()
 
@@ -55,15 +67,23 @@ internal data class NavigationState(
 
     fun switchTab(tab: String): NavigationState = copy(tab = tab)
 
+    /**
+     * The tab follows the top screen when it is a tab destination, so the pathname, the tab
+     * and the stack agree. The shell reads the shown tab from the pathname, so the state must too.
+     */
+    fun syncTab(tabIds: Set<String>): NavigationState {
+        val id = top.destination
+        return if (id in tabIds && tab != id) switchTab(id) else this
+    }
+
     /** The guard resolved: the stack restarts at that mode's root. */
     fun setMode(mode: NavMode): NavigationState = copy(mode = mode, stack = listOf(NavEntry(rootFor(mode))))
 
     /**
-     * The href of the top screen, with [name] slots filled: what usePathname returns. Always
+     * One screen's href, with [name] slots filled: what usePathname returns for it. Always
      * rooted, whatever form the destination was stored in, and never carrying search or hash.
      */
-    fun pathname(): String {
-        val entry = top
+    fun pathname(entry: NavEntry = top): String {
         var path = if (entry.destination.startsWith("/")) entry.destination else "/${entry.destination}"
         path = path.substringBefore('#').substringBefore('?')
         for ((key, value) in entry.params) path = path.replaceFirst("[$key]", value)
@@ -71,13 +91,13 @@ internal data class NavigationState(
     }
 
     /**
-     * The pathname split the way useSegments returns it: the file-route pattern with its group
-     * directories, not the values. "/torrent/abc" -> ["torrent", "[id]"], "/settings" ->
-     * ["(tabs)", "settings"], and the tab index -> ["(tabs)"].
+     * One screen's pathname split the way useSegments returns it: the file-route pattern with
+     * its group directories, not the values. "/torrent/abc" -> ["torrent", "[id]"],
+     * "/settings" -> ["(tabs)", "settings"], and the tab index -> ["(tabs)"].
      */
-    fun segments(): List<String> {
-        val path = pathname()
-        val destination = RouteMatcher.match(path)?.destination ?: DESTINATIONS.firstOrNull { it.id == top.destination }
+    fun segments(entry: NavEntry = top): List<String> {
+        val path = pathname(entry)
+        val destination = RouteMatcher.match(path)?.destination ?: DESTINATIONS.firstOrNull { it.id == entry.destination }
         if (destination == null) return path.trim('/').split('/').filter { it.isNotEmpty() }
         val parts = destination.file
             .removePrefix("app/")
@@ -99,16 +119,43 @@ internal data class NavigationState(
     }
 
     /**
-     * The top screen's params: dynamic route values and query values together, as
-     * useLocalSearchParams returns them. Stored params win: the pathname already resolved the
-     * [name] slots with them, and they are the explicit ones (query or setParams).
+     * One screen's params: dynamic route values and query values together, as
+     * useLocalSearchParams returns them for that route. Stored params win: the pathname
+     * already resolved the [name] slots with them, and they are the explicit ones.
      */
-    fun localParams(): Map<String, String> = capturedParams(pathname()) + top.params
+    fun localParams(entry: NavEntry = top): Map<String, String> = capturedParams(pathname(entry)) + entry.params
+
+    /** The slot of a screen mounting now: it is the shown one, so the top entry is its own. */
+    fun mountSlot(): ScreenSlot = ScreenSlot(stack.size - 1, top.destination, top)
+
+    /**
+     * The entry a slot shows: its own stack entry while that entry still holds the slot (so
+     * setParams stays live), otherwise the entry it mounted with.
+     */
+    fun slotEntry(slot: ScreenSlot): NavEntry {
+        val entry = stack.getOrNull(slot.index)
+        return if (entry != null && entry.destination == slot.destination) entry else slot.entry
+    }
+
+    /**
+     * Whether a slot is the shown screen. A stack screen is shown only when it is the top
+     * entry itself. A tab is shown by destination: the shell reads the shown tab from the
+     * pathname and keeps every visited tab mounted, so the active tab is the one on top.
+     */
+    fun slotFocused(slot: ScreenSlot, tabIds: Set<String>): Boolean {
+        val shown = slotEntry(slot)
+        if (shown.destination != top.destination) return false
+        return slot.destination in tabIds || slot.index == stack.size - 1
+    }
 
     companion object {
-        const val MAIN_ROOT = "transfers"
-        const val ONBOARDING_ROOT = "onboarding"
-        const val ERROR_ROOT = "engine-error"
+        /**
+         * The root destinations, as registry ids: the main root is the transfers tab, whose
+         * expo-router id is "/". A bare name would never match a guard's id.
+         */
+        const val MAIN_ROOT = "/"
+        const val ONBOARDING_ROOT = "/onboarding"
+        const val ERROR_ROOT = "/engine-error"
 
         fun rootFor(mode: NavMode): String = when (mode) {
             NavMode.MAIN -> MAIN_ROOT
