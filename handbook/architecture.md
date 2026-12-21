@@ -153,7 +153,6 @@ modules/maglev-engine/
   android/                 Kotlin: the native modules, EngineHost, NativeCore, the service, storage, rules,
                            browser, updater, feeds, video sites, share. Unit tests in android/src/test/.
 native/maglev-core/        Rust engine. src/ for the code, vendor/ for patched librqbit and the TLS shim.
-plugins/                   config transforms: ABI splits, signing, share intents, app icons, backup rules.
 scripts/                   Checks (test-*.js), generators (gen-icons, gen-licenses), release tools.
 .maestro/                  End-to-end flows run on an emulator in CI.
 .github/workflows/         ci.yml (every push and PR), release-apk.yml (tags), pull-release.yml (manual), e2e.yml, pages.yml, audit.yml.

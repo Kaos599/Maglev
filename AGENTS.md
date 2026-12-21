@@ -37,7 +37,6 @@ modules/maglev-engine/
   src/                   TS bridge (MaglevNativeBridge), mock engine (dev/web only), settings store, toNativeConfig
   android/               Kotlin: NativeCore (JNI), MaglevEngineModule, foreground service, storage, share card
 native/maglev-core/      Rust: librqbit session, scheduler (pure), JNI exports, stream server
-plugins/                 config transforms (ABI splits, share intents, signing)
 specs/                   TLA+ state machines, one folder per feature, checked by `npm run models`
 handbook/                how Maglev works and how to contribute (start at handbook/README.md)
 scripts/                 checks (`npm run check` explains each one), icon and licence generators
@@ -104,7 +103,7 @@ Work containing any of the following is rejected:
 - **Storage:** default to `Download/Maglev`, which is visible in file managers. A custom folder goes through the SAF picker, using direct POSIX writes when possible and otherwise staging plus copy-on-complete. Never request `MANAGE_EXTERNAL_STORAGE` in the Play build.
 - **Permissions** are requested during onboarding, each with a reason screen. `POST_NOTIFICATIONS` is requested on API 33+. Battery optimization goes through the system settings intent. Every denial must have a recovery path.
 - **Foreground service:** type `specialUse` on API 34+ (no 6-hour cap) and `dataSync` below it. A future Play build flips back to `dataSync` and its `onTimeout` handling. The service runs only while there is work (see [handbook/architecture.md](handbook/architecture.md)), restarts headless after process death, and offers Pause all / Resume all / Shut down. On API 36+ the notification is a promoted Live Update while downloading.
-- **Release APKs:** universal, arm64-v8a, armeabi-v7a and x86_64, all from one build (`plugins/withAbiSplits.js`). No x86.
+- **Release APKs:** universal, arm64-v8a, armeabi-v7a and x86_64, all from one build (`android/app/build.gradle`). No x86.
 
 ---
 
@@ -119,7 +118,7 @@ Work containing any of the following is rejected:
   - Never rename or remove a field of `maglev-update.json`; fields are only added. Never commit `MAGLEV_UPDATE_KEY` or any signing key, and never override `allow_unreachable` except on purpose.
 - **Keep the original APK signing key** while any supported Android is below 13 (minSdk below 33): after a rotation those phones still verify the original key.
 - Use Conventional Commits: `feat|fix|refactor|test|docs|ci(<scope>): …`. Keep commits atomic.
-- **Release signing:** only builds of `main`, `dev` and `v*` tags get the release key. Its secrets (`MAGLEV_KEYSTORE_B64`, `MAGLEV_KEYSTORE_PASSWORD`, `MAGLEV_KEY_ALIAS`, `MAGLEV_KEY_PASSWORD`) live in the GitHub environment `release-signing`, open only to those refs. Build jobs never see them: they sign with the public test key in `android-test-key/` (`plugins/withReleaseSigning.js`), and the job **Sign with the release key** in `ci.yml` re-signs pushes to `dev` and `main` with `apksigner` (v2+v3) and builds the APK set; `main` re-signs the PR's own build. Pull requests (forks too) and other branches build `com.maglev.pr`, "Maglev PR" (`plugins/withPrBuild.js`, `MAGLEV_APP_VARIANT=pr`), which installs next to the real app: test those with `--package com.maglev.pr` and never uninstall `com.maglev`. Every release-signed APK is checked against the certificate in `update/ReleaseSigner.kt`. `check-signing-key.yml` (manual) checks the secrets. Details: [handbook/maintaining.md](handbook/maintaining.md#signing).
+- **Release signing:** only builds of `main`, `dev` and `v*` tags get the release key. Its secrets (`MAGLEV_KEYSTORE_B64`, `MAGLEV_KEYSTORE_PASSWORD`, `MAGLEV_KEY_ALIAS`, `MAGLEV_KEY_PASSWORD`) live in the GitHub environment `release-signing`, open only to those refs. Build jobs never see them: they sign with the public test key in `android-test-key/` (`android/app/build.gradle`), and the job **Sign with the release key** in `ci.yml` re-signs pushes to `dev` and `main` with `apksigner` (v2+v3) and builds the APK set; `main` re-signs the PR's own build. Pull requests (forks too) and other branches build `com.maglev.pr`, "Maglev PR" (`android/app/build.gradle`, `MAGLEV_APP_VARIANT=pr`), which installs next to the real app: test those with `--package com.maglev.pr` and never uninstall `com.maglev`. Every release-signed APK is checked against the certificate in `update/ReleaseSigner.kt`. `check-signing-key.yml` (manual) checks the secrets. Details: [handbook/maintaining.md](handbook/maintaining.md#signing).
 
 ---
 
