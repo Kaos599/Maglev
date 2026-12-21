@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -92,7 +91,8 @@ internal fun TextField(
     // RN's line height is 1.4 of the font size, in points for the text and dp for the box.
     val lineHeight = (fontSize.value * 1.4f).sp
     val lineHeightDp = (fontSize.value * 1.4f).dp
-    val labelText = accessibilityLabel ?: label ?: placeholder
+    // Compose 1.7 has no hint property: the RN accessibilityHint joins the spoken label.
+    val labelText = listOfNotNull(accessibilityLabel ?: label ?: placeholder, accessibilityHint).joinToString(". ")
     val errorText = error
     val textStyle =
         (if (mono) type.mono else type.body).copy(
@@ -128,7 +128,6 @@ internal fun TextField(
                     .onFocusChanged { focused = it.isFocused }
                     .semantics {
                         labelText?.let { contentDescription = it }
-                        accessibilityHint?.let { hint = it }
                         errorText?.let { error(it) }
                     }
                     .testTagIf(testID),
@@ -165,7 +164,7 @@ internal fun TextField(
                 focused && enabled -> colors.accent
                 else -> colors.borderStrong
             }
-        val minHeight = if (size == FieldSize.Lg) MaglevTouch.min.dp + MaglevSpacing.xs else MaglevTouch.min.dp
+        val minHeight = if (size == FieldSize.Lg) MaglevTouch.min + MaglevSpacing.xs else MaglevTouch.min
         val boxHeight =
             if (multiline) {
                 Modifier.heightIn(

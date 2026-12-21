@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -177,11 +176,12 @@ internal fun ListRow(
         shape = shape,
         selected = if (role == RowRole.Radio) selected else null,
         role = if (role == RowRole.Radio) Role.RadioButton else Role.Button,
+        // The click action label is where TalkBack reads RN's accessibilityHint.
+        onClickLabel = accessibilityHint,
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTagIf(testID)
-                .semantics { accessibilityHint?.let { hint = it } }
                 .semantics { contentDescription = label },
     ) { pressed ->
         Row(
