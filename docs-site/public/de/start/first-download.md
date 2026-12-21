@@ -1,6 +1,6 @@
 # Dein erster Download in Maglev
 
-_Drei schnelle Wege, um dein erstes Video, Audio, Foto, eine Datei oder einen Torrent in Maglev auf Android zu speichern: teilen, einfügen, im Browser öffnen._
+_Drei Wege, um dein erstes Video, Audio oder Foto, eine Datei oder einen Torrent in Maglev auf Android zu speichern: teilen, einfügen, im Browser öffnen._
 
 **Kurze Antwort:** Tippe bei einem Video oder Link auf **Teilen**, wähle **Maglev**, wähle eine Qualität oder **Nur Audio** und tippe auf **Herunterladen**. Dateien landen in Download/Maglev.
 

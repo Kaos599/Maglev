@@ -8,13 +8,13 @@ Beim ersten Öffnen von Maglev richten ein paar kurze Bildschirme Benachrichtigu
 
 1. **Willkommen.** **Loslegen** geht zum nächsten Schritt. **Einrichtung überspringen** beendet die Einrichtung sofort und behält die Standardeinstellungen.
 
-2. **Benachrichtigungen** (nur ab Android 13). Maglev fragt, ob es dich benachrichtigen darf, wenn ein Download fertig ist, und ob es den Fortschritt anzeigen darf. **Erlauben** öffnet die Benachrichtigungsabfrage von Android. **Nicht jetzt** geht ohne weiter. Unter Android 12 und älter wird dieser Schritt nicht angezeigt, weil es in diesen Versionen keine Benachrichtigungsberechtigung zu erfragen gibt.
+2. **Benachrichtigungen** (nur ab Android 13). Maglev fragt, ob es dich benachrichtigen darf, wenn ein Download fertig ist, und ob es den Fortschritt anzeigen darf. **Erlauben** öffnet die Benachrichtigungsabfrage von Android. **Nicht jetzt** geht ohne sie weiter. Unter Android 12 und älter wird dieser Schritt nicht angezeigt, weil es in diesen Versionen keine Benachrichtigungsberechtigung zu erfragen gibt.
 
 3. **Download-Ordner.** Der Bildschirm zeigt, wohin fertige Dateien gehen, standardmäßig `Download/Maglev`. **Diesen Ordner verwenden** behält ihn. **Anderen wählen…** öffnet die Ordnerauswahl von Android. **Überspringen** behält den aktuellen Ordner. Unter Android 10 und älter fragt **Diesen Ordner verwenden** auch nach Speicherzugriff, weil das Speichern in einem öffentlichen Ordner ihn braucht. Wenn du ablehnst, zeigt der Schritt eine Warnung und bleibt offen. Kann Maglev nicht direkt in den gewählten Ordner schreiben, kopiert es jede Datei hinein, sobald sie fertig ist, und der Bildschirm sagt das auch.
 
 4. **Weiterlaufen lassen.** Android kann Downloads stoppen, um Akku zu sparen. **Erlauben** öffnet die Akku-Einstellungen von Android mit der Bitte, Maglev auszunehmen, damit Downloads im Hintergrund weiterlaufen. **Überspringen** lässt die Einstellung, wie sie ist.
 
-5. **Mobile Daten.** Wähle **Nur Wi-Fi** oder **Wi-Fi und mobile Daten** und tippe dann auf **Weiter**. Zuerst ist **Wi-Fi und mobile Daten** ausgewählt. Mit **Nur Wi-Fi** warten Downloads, bis du im Wi-Fi bist. **Weiter** speichert die Wahl und schließt die Einrichtung ab.
+5. **Mobile Daten.** Wähle **Nur Wi-Fi** oder **Wi-Fi und mobile Daten** und tippe dann auf **Weiter**. Zuerst ist **Wi-Fi und mobile Daten** ausgewählt. Mit **Nur Wi-Fi** warten Downloads, bis du über Wi-Fi verbunden bist. **Weiter** speichert die Wahl und schließt die Einrichtung ab.
 
 ## So sehen die Bildschirme aus
 

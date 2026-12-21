@@ -9,10 +9,10 @@ Maglev ordnet alles in einer Tab-Leiste am unteren Rand. Du kannst Tabs unter **
 
 <div class="maglev-shots">
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/find-your-way-01-settings.webp" alt="Der Tab Einstellungen: das Suchfeld, der Hinweis zum Akku, Über 1.7, Updates, Statistik, Tipps und die Zeilen unter Allgemein, beginnend mit Darstellung und Assistent." width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/find-your-way-01-settings.webp" alt="Der Tab Einstellungen: das Suchfeld, der Hinweis zum Akku, Über 1.7, Updates, Statistiken, Tipps und die Zeilen unter Allgemein, beginnend mit Darstellung und Assistent." width="540" height="1200" loading="lazy" />
   </figure>
   <figure class="maglev-shot">
-    <img src="/maglev/docs/screens/find-your-way-02-settings-search.webp" alt="Die Einstellungssuche nach Videoseiten: Treffer für Videoseiten, Videoseiten-Hilfe, Videoseiten funktionsfähig halten, Seiten, die dein Konto verwenden, und Videoqualität." width="540" height="1200" loading="lazy" />
+    <img src="/maglev/docs/screens/find-your-way-02-settings-search.webp" alt="Die Einstellungssuche nach Videoseiten: Treffer für Videoseiten, Videoseiten-Hilfe, Videoseiten am Laufen halten, Seiten, die dein Konto verwenden, und Videoqualität." width="540" height="1200" loading="lazy" />
   </figure>
 </div>
 

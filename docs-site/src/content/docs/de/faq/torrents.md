@@ -1,6 +1,6 @@
 ---
 title: "FAQ zu Torrents und Magnet-Links"
-description: "Klare Antworten zu Legalität von Torrents, Privatsphäre, Seeding, Peers und Trackern, Geschwindigkeitslimits und hängenden Torrents oder Magnet-Links."
+description: "Klare Antworten zu Torrent-Legalität, Privatsphäre, Seeding, Peers und Trackern, Tempolimits und warum Torrents oder Magnet-Links in Maglev hängen."
 sidebar:
   order: 4
 ---

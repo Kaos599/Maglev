@@ -27,7 +27,7 @@ Cambia a **Solo audio** al añadir un enlace de video o música. Maglev puede gu
 
 ## ¿Cómo descargo una canción de SoundCloud o YouTube Music?
 
-SoundCloud, YouTube Music y JioSaavn son sitios de música con nombre, así que sus enlaces se abren en Audio: elige la calidad y el formato del sonido y toca Descargar. Bandcamp y Audiomack funcionan igual, y un álbum, set o lista de reproducción abre Elegir videos, donde marcas las canciones que quieras.
+SoundCloud, YouTube Music y JioSaavn son sitios de música de la lista, así que sus enlaces se abren en Audio: elige la calidad y el formato del sonido y toca Descargar. Bandcamp y Audiomack funcionan igual, y un álbum, set o lista de reproducción abre Elegir videos, donde marcas las canciones que quieras.
 
 Los formatos son Mejor calidad, Original, Opus, M4A y MP3, con los que ofrezca la página. MP3 tarda un poco más porque tu teléfono lo codifica al final.
 

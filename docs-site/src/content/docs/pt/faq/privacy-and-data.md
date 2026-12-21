@@ -17,7 +17,7 @@ O Maglev armazena seus downloads, histórico, favoritos, configurações e logs 
 
 ## O que é salvo em um backup?
 
-Um backup criado em **Settings → Backup and restore** salva suas configurações e preferências. Chaves de API (como as de debrid ou do assistant) nunca entram nos backups.
+Um backup criado em **Settings → Backup and restore** salva suas configurações e preferências. Chaves de API (como as de debrid ou do assistente) nunca entram nos backups.
 
 ## O que há em um log de depuração?
 

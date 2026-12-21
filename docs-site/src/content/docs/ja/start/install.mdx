@@ -1,6 +1,6 @@
 ---
-title: "Android に Maglev をインストールする"
-description: "Android 7.0 以降に Maglev を 1 分以内でインストールできます。スマホのアーキテクチャに合った APK の選び方、署名キーの確認、最新版の維持について説明します。"
+title: "AndroidにMaglevをインストールする"
+description: "Android 7.0以降にMaglevを1分以内でインストールできます。スマホのアーキテクチャに合ったAPKの選び方、署名キーの確認、最新版の維持について説明します。"
 sidebar:
   order: 1
 ---
@@ -9,33 +9,33 @@ import { Steps } from '@astrojs/starlight/components';
 import install from '../../../../data/install-facts.json';
 
 <div class="maglev-tldr">
-  <strong>要点:</strong> <code>Maglev-v{install.version}-universal.apk</code> をダウンロードし (Android 7.0 以上の端末ならどれでも動作します)、開いて <strong>Install</strong> をタップします。無料でオープンソース、アカウントは不要です。
+  <strong>要点：</strong> <code>Maglev-v{install.version}-universal.apk</code>をダウンロードし（Android 7.0以上の端末ならどれでも動作します）、開いて<strong>Install</strong>をタップします。無料でオープンソース、アカウントは不要です。
 </div>
 
-## 4 ステップでインストール
+## 4ステップでインストール
 
 <Steps>
-1. [Maglev のダウンロードページ](https://harshdayal.dev/maglev#install) または [GitHub の最新リリース](https://github.com/Kaos599/Maglev/releases/latest) を開きます。
-2. お使いのスマホに合う推奨 APK をダウンロードします (ほとんどのスマホは `arm64-v8a` です。わからない場合は `universal` を選んでください)。
-3. ダウンロードしたファイルを開き、**Install** をタップします。Android から求められたら、その提供元 (ブラウザやファイルマネージャー) にアプリのインストールを許可します。
-4. **Maglev** を開き、初回起動の画面に沿って通知を許可し、ダウンロードフォルダを選びます。
+1. [Maglevのダウンロードページ](https://harshdayal.dev/maglev#install)または[GitHubの最新リリース](https://github.com/Kaos599/Maglev/releases/latest)を開きます。
+2. お使いのスマホに合う推奨APKをダウンロードします（ほとんどのスマホは`arm64-v8a`です。わからない場合は`universal`を選んでください）。
+3. ダウンロードしたファイルを開き、**Install**をタップします。Androidから求められたら、その提供元（ブラウザやファイルマネージャー）にアプリのインストールを許可します。
+4. **Maglev**を開き、初回起動の画面に沿って通知を許可し、ダウンロードフォルダを選びます。
 </Steps>
 
 ## 信頼できるのは公式の入手元だけ
 
-Maglev は [github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev) または [harshdayal.dev/maglev](https://harshdayal.dev/maglev) からのみインストールしてください。
+Maglevは[github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev)または[harshdayal.dev/maglev](https://harshdayal.dev/maglev)からのみインストールしてください。
 
-Maglev は Android 7.0 以降で動作する、スマホ、タブレット、Chromebook、エミュレーター向けの Android アプリです。公式の Maglev は Android アプリだけです。
+MaglevはAndroid 7.0以降で動作する、スマホ、タブレット、Chromebook、エミュレーター向けのAndroidアプリです。公式のMaglevはAndroidアプリだけです。
 
 ## アップデート
 
-Maglev 内で **Settings → Updates → Check for updates** を開くと、新しいリリースをインストールできます。動画サポート (yt-dlp) は Wi-Fi 接続時に **Settings → Video sites** から個別に更新されます。
+Maglev内で**Settings → Updates → Check for updates**を開くと、新しいリリースをインストールできます。動画サポート（yt-dlp）はWi-Fi接続時に**Settings → Video sites**から個別に更新されます。
 
 ## 詳細オプション
 
 <details>
-  <summary>どの APK ファイルを選べばいいですか？ (ダウンロードサイズを小さくしたい場合)</summary>
-  <p>GitHub の各リリースには 4 つのファイルが含まれています。現在のバージョン: <strong>{install.version}</strong>。</p>
+  <summary>どのAPKファイルを選べばいいですか？（ダウンロードサイズを小さくしたい場合）</summary>
+  <p>GitHubの各リリースには4つのファイルが含まれています。現在のバージョン：<strong>{install.version}</strong>。</p>
   <table>
     <thead>
       <tr>
@@ -55,14 +55,14 @@ Maglev 内で **Settings → Updates → Check for updates** を開くと、新�
 </details>
 
 <details>
-  <summary>Obtainium で自動更新する</summary>
-  <p><a href="https://github.com/ImranR98/Obtainium">Obtainium</a> を使っている場合は、このリポジトリの URL を追加するとリリースを自動で追跡できます:</p>
+  <summary>Obtainiumで自動更新する</summary>
+  <p><a href="https://github.com/ImranR98/Obtainium">Obtainium</a>を使っている場合は、このリポジトリのURLを追加するとリリースを自動で追跡できます：</p>
   <pre><code>https://github.com/Kaos599/Maglev</code></pre>
 </details>
 
 <details>
-  <summary>ファイルが本物か確認する (SHA-256 フィンガープリント)</summary>
-  <p>公式の Maglev APK はすべて同じ証明書で署名されています。SHA-256 フィンガープリントは次のとおりです:</p>
+  <summary>ファイルが本物か確認する（SHA-256フィンガープリント）</summary>
+  <p>公式のMaglev APKはすべて同じ証明書で署名されています。SHA-256フィンガープリントは次のとおりです：</p>
   <pre><code>{install.fingerprint}</code></pre>
-  <p>GitHub のリリースページにある <code>SHA256SUMS</code> とファイルのハッシュを比較することも、<code>apksigner verify --print-certs &lt;file.apk&gt;</code> を実行することもできます。</p>
+  <p>GitHubのリリースページにある<code>SHA256SUMS</code>とファイルのハッシュを比較することも、<code>apksigner verify --print-certs &lt;file.apk&gt;</code>を実行することもできます。</p>
 </details>

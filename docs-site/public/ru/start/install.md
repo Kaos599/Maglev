@@ -15,7 +15,7 @@ _Установите Maglev на Android 7.0 или новее меньше ч�
 
 Устанавливайте Maglev только с [github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev) или [harshdayal.dev/maglev](https://harshdayal.dev/maglev).
 
-Maglev — приложение для Android на телефонах, планшетах, Chromebook и эмуляторах, работает на Android 7.0 и новее. Официальный Maglev существует только как приложение для Android.
+Maglev работает на телефонах, планшетах, Chromebook и эмуляторах под управлением Android 7.0 и новее. Официальный Maglev существует только как приложение для Android.
 
 ## Обновления
 

@@ -1,6 +1,6 @@
 # Torrents e links magnet
 
-_Saiba o que são links magnet e arquivos .torrent, como escolher arquivos individuais antes de baixar no Maglev e como controlar o seed e o compartilhamento._
+_Saiba o que são links magnet e arquivos .torrent, como escolher arquivos individuais antes de baixar no Maglev e como controlar semeadura e compartilhamento._
 
 **Resposta rápida:** Toque em qualquer link magnet ou arquivo .torrent (ou compartilhe-o com o Maglev), marque apenas os arquivos que quiser e toque em **Download**.
 
@@ -40,7 +40,7 @@ Não conhece alguma dessas palavras? Consulte o [Glossário](/maglev/docs/refere
 Um torrent fica travado quando não há ninguém de quem baixar, quando uma regra o segura ou quando ele espera a vez. O Maglev indica qual é o caso na linha ou na página do torrent: No one sharing, Waiting for Wi-Fi, Queued, Storage full ou Needs your choice.
 
 - **Connecting to peers or Waiting for peers:** ainda não chegam dados. Um torrent precisa de pelo menos uma pessoa compartilhando, então deixe-o rodando ou tente outra cópia.
-- **No one sharing:** nenhum peer tem os arquivos, ou um magnet não encontrou ninguém para enviar a lista de arquivos. Deixe-o rodando e defina quanto tempo o Maglev espera em **Settings → Speed and sharing → Stop a stuck torrent after**. Alguns anúncios não são mais compartilhados; a página do site ou o arquivo `.torrent` ainda pode funcionar.
+- **No one sharing:** nenhum peer tem os arquivos, ou um magnet não encontrou ninguém para enviar a lista de arquivos. Deixe-o rodando e defina quanto tempo o Maglev espera em **Settings → Speed and sharing → Stop a stuck torrent after**. Alguns torrents listados não são mais compartilhados; a página do site ou o arquivo `.torrent` ainda pode funcionar.
 - **Queued:** só rodam **Active downloads** de uma vez (3 por padrão). Espere ou aumente em **Settings → Speed and sharing**.
 - **Waiting for Wi-Fi, VPN, charger, battery or your schedule:** a linha indica a regra. Altere em **Settings → Network**, **Power** ou **Scheduling**, ou toque em **Resume anyway** quando a opção aparecer.
 - **Storage full:** libere espaço e retome.

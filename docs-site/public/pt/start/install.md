@@ -2,7 +2,7 @@
 
 _Instale o Maglev no Android 7.0+ em menos de um minuto, escolha o APK certo para seu celular, confira a chave de assinatura e mantenha-o atualizado._
 
-**Resposta rápida:** Baixe Maglev-v1.7-universal.apk (funciona em qualquer celular com Android 7.0+), abra e toque em **Install**. Grátis, open source e sem conta.
+**Resposta rápida:** Baixe Maglev-v1.7-universal.apk (funciona em qualquer celular com Android 7.0+), abra e toque em **Install**. Grátis, de código aberto e sem conta.
 
 ## Instalar em 4 passos
 

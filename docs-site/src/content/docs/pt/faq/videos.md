@@ -27,7 +27,7 @@ Mude para **Audio only** ao adicionar um link de vídeo ou música. O Maglev pod
 
 ## Como baixo uma música do SoundCloud ou do YouTube Music?
 
-SoundCloud, YouTube Music e JioSaavn são sites de música nomeados, então seus links abrem em Audio: escolha a qualidade do som e o formato, e toque em Download. Bandcamp e Audiomack funcionam do mesmo jeito, e um álbum, set ou playlist abre Choose videos, onde você marca as músicas que quiser.
+SoundCloud, YouTube Music e JioSaavn são sites de música reconhecidos pelo Maglev, então seus links abrem em Audio: escolha a qualidade do som e o formato, e toque em Download. Bandcamp e Audiomack funcionam do mesmo jeito, e um álbum, set ou playlist abre Choose videos, onde você marca as músicas que quiser.
 
 Os formatos são Best quality, Original, Opus, M4A e MP3, conforme o que a página oferece. MP3 leva um pouco mais de tempo porque o celular o codifica no final.
 
@@ -43,7 +43,7 @@ A maioria das falhas vem do site: ele mudou a página, quer uma conta, envia só
 
 - **O site mudou:** abra **Settings → Video sites** e toque em **Check now** ou **Update now**. Ele também se atualiza sozinho no Wi-Fi.
 - **O vídeo é ao vivo ou protegido:** o Maglev não consegue salvá-lo. Vídeo protegido é reproduzido no player do próprio site.
-- **O Maglev não consegue salvar o stream:** abra a página no navegador do Maglev, reproduza o vídeo e salve-o em **Find videos**.
+- **O Maglev não consegue salvar o stream:** abra a página no navegador do Maglev, reproduza o vídeo e salve-o a partir de **Find videos**.
 - **O site exige uma conta:** veja a pergunta sobre login abaixo.
 - **Sem espaço ou sem acesso à pasta:** libere espaço ou escolha a pasta de downloads novamente em **Settings → Storage**.
 - **O link é privado, foi removido ou está bloqueado onde você está:** tente outra cópia do vídeo.

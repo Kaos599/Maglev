@@ -8,7 +8,7 @@ Maglev бесплатный, его код открыт под лицензие�
 
 ## Есть ли версия Maglev для iPhone?
 
-Maglev — приложение для Android на телефонах, планшетах, Chromebook и эмуляторах, работает на Android 7.0 и новее. Официальный Maglev существует только как приложение для Android.
+Maglev работает на телефонах, планшетах, Chromebook и эмуляторах под управлением Android 7.0 и новее. Официальный Maglev существует только как приложение для Android.
 
 ## Какие версии Android поддерживает Maglev?
 
@@ -32,4 +32,4 @@ Maglev — открытый проект на GitHub, и все официаль
 
 ## Как поддержать Maglev?
 
-Поставьте проекту звезду на GitHub, сообщайте о понятных ошибках или зайдите на [harshdayal.dev/maglev/sponsor](https://harshdayal.dev/maglev/sponsor).
+Поставьте проекту звезду на GitHub, присылайте понятные отчёты об ошибках или зайдите на [harshdayal.dev/maglev/sponsor](https://harshdayal.dev/maglev/sponsor).

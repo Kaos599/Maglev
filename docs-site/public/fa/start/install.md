@@ -15,7 +15,7 @@ _Maglev را روی Android 7.0 یا بالاتر در کمتر از یک دقی
 
 Maglev را فقط از [github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev) یا [harshdayal.dev/maglev](https://harshdayal.dev/maglev) نصب کنید.
 
-Maglev یک برنامه Android برای گوشی‌ها، تبلت‌ها، کروم‌بوک‌ها و شبیه‌سازها است، روی Android 7.0 و بالاتر. برنامه Android تنها Maglev رسمی است.
+Maglev یک برنامه Android برای گوشی‌ها، تبلت‌ها، کروم‌بوک‌ها و شبیه‌ساز‌ها است که روی Android 7.0 و بالاتر اجرا می‌شود. تنها نسخه رسمی Maglev، برنامه Android است.
 
 ## به‌روزرسانی‌ها
 

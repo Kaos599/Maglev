@@ -4,7 +4,7 @@ _Antworten zu Kosten, Sicherheit, Werbung, offenem Quellcode, Android-Versionen,
 
 ## Ist Maglev kostenlos? Gibt es Werbung oder Tracking?
 
-Maglev ist kostenlos und Open Source unter GPL-3.0. Maglev hat keine Werbung, keine Analyse und braucht kein Konto.
+Maglev ist kostenlos und Open Source unter GPL-3.0. Maglev hat keine Werbung, keine Analytics und braucht kein Konto.
 
 ## Gibt es eine iPhone-Version von Maglev?
 

@@ -15,7 +15,7 @@ Como con cualquier cliente de torrents, los pares con los que te conectas, los t
 
 ## ¿Maglev sube datos?
 
-Sí. Un torrent en funcionamiento intercambia piezas con pares, y un torrent terminado sigue compartiendo (sembrando) de forma predeterminada. Maglev comparte solo los archivos del torrent, no nada más de tu teléfono. Para detenerlo, activa **Detener al terminar** en **Ajustes → Velocidad y uso compartido** o en el menú ⋮ del torrent, o configura **Compartir hasta subir N× el tamaño** o **Compartir como máximo**. **Compartir con datos móviles** está desactivado de forma predeterminada, así que compartir espera al Wi-Fi con datos móviles.
+Sí. Un torrent en funcionamiento intercambia piezas con pares, y un torrent terminado sigue compartiendo (sembrando) de forma predeterminada. Maglev comparte solo los archivos del torrent, no otras cosas de tu teléfono. Para detenerlo, activa **Detener al terminar** en **Ajustes → Velocidad y uso compartido** o en el menú ⋮ del torrent, o configura **Compartir hasta subir N× el tamaño** o **Compartir como máximo**. **Compartir con datos móviles** está desactivado de forma predeterminada, así que, con datos móviles, compartir espera a tener Wi-Fi.
 
 ## ¿Qué son los pares, las semillas y los trackers?
 

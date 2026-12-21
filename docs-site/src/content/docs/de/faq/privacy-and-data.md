@@ -9,7 +9,7 @@ Die vollständige Datenschutzerklärung findest du unter [harshdayal.dev/maglev/
 
 ## Verfolgt mich Maglev oder zeigt es Werbung?
 
-Maglev hat keine Analyse, keine Werbung, keine Absturzberichte von Drittanbietern und keine Benutzerkonten.
+Maglev hat keine Analytics, keine Werbung, keine Absturzberichte von Drittanbietern und keine Benutzerkonten.
 
 ## Was bleibt auf deinem Handy?
 

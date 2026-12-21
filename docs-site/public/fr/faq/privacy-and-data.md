@@ -1,20 +1,20 @@
 # FAQ sur la confidentialité et les données de Maglev
 
-_Ce que Maglev stocke localement sur Android, quelles requêtes réseau quittent l'appareil, et comment marchent sauvegardes, journaux et services facultatifs._
+_Ce que Maglev stocke localement sur Android, quelles requêtes réseau quittent l’appareil, et comment marchent sauvegardes, journaux et services facultatifs._
 
 Pour la déclaration de confidentialité complète, lisez [harshdayal.dev/maglev/privacy](https://harshdayal.dev/maglev/privacy).
 
 ## Maglev me suit-il ou affiche-t-il des publicités ?
 
-Maglev n'inclut ni analyse d'audience, ni publicité, ni rapport de plantage tiers, ni compte utilisateur.
+Maglev n’inclut ni analyse d’audience, ni publicité, ni rapport de plantage tiers, ni compte utilisateur.
 
-## Qu'est-ce qui reste sur votre téléphone ?
+## Qu’est-ce qui reste sur votre téléphone ?
 
-Maglev stocke vos téléchargements, l'historique, les favoris, les réglages et les journaux de débogage localement sur votre appareil, sauf si vous choisissez de les exporter ou de les partager.
+Maglev stocke vos téléchargements, l’historique, les favoris, les réglages et les journaux de débogage localement sur votre appareil, sauf si vous choisissez de les exporter ou de les partager.
 
-## Qu'est-ce qui est enregistré dans une sauvegarde ?
+## Qu’est-ce qui est enregistré dans une sauvegarde ?
 
-Une sauvegarde créée dans **Réglages → Sauvegarde et restauration** enregistre vos réglages et préférences. Les clés API (comme celles de debrid ou de l'assistant) ne sont jamais incluses dans les sauvegardes.
+Une sauvegarde créée dans **Réglages → Sauvegarde et restauration** enregistre vos réglages et préférences. Les clés API (comme celles de debrid ou de l’assistant) ne sont jamais incluses dans les sauvegardes.
 
 ## Que contient un journal de débogage ?
 

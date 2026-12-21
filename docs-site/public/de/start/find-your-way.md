@@ -4,9 +4,9 @@ _Ein Rundgang durch jeden Tab von Maglev: was Übertragungen, Browser, Suche und
 
 Maglev ordnet alles in einer Tab-Leiste am unteren Rand. Du kannst Tabs unter **Einstellungen → Darstellung → Tabs** ausblenden oder umsortieren.
 
-    ![Der Tab Einstellungen: das Suchfeld, der Hinweis zum Akku, Über 1.7, Updates, Statistik, Tipps und die Zeilen unter Allgemein, beginnend mit Darstellung und Assistent.](/maglev/docs/screens/find-your-way-01-settings.webp)
+    ![Der Tab Einstellungen: das Suchfeld, der Hinweis zum Akku, Über 1.7, Updates, Statistiken, Tipps und die Zeilen unter Allgemein, beginnend mit Darstellung und Assistent.](/maglev/docs/screens/find-your-way-01-settings.webp)
 
-    ![Die Einstellungssuche nach Videoseiten: Treffer für Videoseiten, Videoseiten-Hilfe, Videoseiten funktionsfähig halten, Seiten, die dein Konto verwenden, und Videoqualität.](/maglev/docs/screens/find-your-way-02-settings-search.webp)
+    ![Die Einstellungssuche nach Videoseiten: Treffer für Videoseiten, Videoseiten-Hilfe, Videoseiten am Laufen halten, Seiten, die dein Konto verwenden, und Videoqualität.](/maglev/docs/screens/find-your-way-02-settings-search.webp)
 
 ## Tabs
 

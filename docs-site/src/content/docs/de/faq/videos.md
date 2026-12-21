@@ -11,7 +11,7 @@ Maglev liest Videos mit der Video-Unterstützung (yt-dlp), die mehr als tausend 
 
 ## Warum funktioniert eine Videoseite plötzlich nicht mehr?
 
-Videoseiten ändern ihre Seiten häufig. Maglev aktualisiert die Video-Unterstützung automatisch über Wi-Fi, du kannst auch **Einstellungen → Videoseiten → Jetzt prüfen / Jetzt aktualisieren** ausführen.
+Videoseiten ändern ihre Seiten häufig. Maglev aktualisiert die Video-Unterstützung automatisch über Wi-Fi; unter **Einstellungen → Videoseiten** kannst du auch auf **Jetzt prüfen / Jetzt aktualisieren** tippen.
 
 ## Welche Videos kann Maglev speichern?
 

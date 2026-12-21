@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-## Maglev 免费吗？有广告或跟踪吗？
+## Maglev 免费吗？有广告或追踪吗？
 
 Maglev 基于 GPL-3.0 免费开源。Maglev 没有广告、没有分析统计，也不需要账号。
 

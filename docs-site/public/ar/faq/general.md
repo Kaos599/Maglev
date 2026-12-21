@@ -16,11 +16,11 @@ Maglev تطبيق Android للهواتف والأجهزة اللوحية وأج�
 
 ## أي ملف APK يجب أن أنزّل؟
 
-تستخدم معظم الهواتف الحديثة `arm64-v8a`. وتستخدم هواتف 32 بت الأقدم `armeabi-v7a`، وتستخدم أجهزة Chromebook والمحاكيات `x86_64`، ويعمل `universal` على أي جهاز Android. راجع [تثبيت Maglev](/maglev/docs/start/install).
+تستخدم معظم الهواتف الحديثة `arm64-v8a`. وتستخدم هواتف 32 بت الأقدم `armeabi-v7a`، وتستخدم أجهزة Chromebook والمحاكيات `x86_64`، ويعمل `universal` على أي جهاز Android. راجع [تثبيت Maglev](/maglev/docs/ar/start/install).
 
 ## هل تثبيت Maglev آمن؟
 
-Maglev مفتوح المصدر على GitHub، وكل ملف APK رسمي موقّع بالشهادة نفسها، لذا يمكنك التحقق من بصمة SHA-256 الخاصة به ومن `SHA256SUMS` في [تثبيت Maglev](/maglev/docs/start/install).
+Maglev مفتوح المصدر على GitHub، وكل ملف APK رسمي موقّع بالشهادة نفسها، لذا يمكنك التحقق من بصمة SHA-256 الخاصة به ومن `SHA256SUMS` في [تثبيت Maglev](/maglev/docs/ar/start/install).
 
 ## هل يمكنني نقل إعدادات Maglev إلى هاتف جديد؟
 

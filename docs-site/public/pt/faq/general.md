@@ -4,7 +4,7 @@ _Respostas sobre preço, segurança, anúncios, código aberto, versões do Andr
 
 ## O Maglev é grátis? Tem anúncios ou rastreamento?
 
-O Maglev é grátis e open source sob a GPL-3.0. O Maglev não tem anúncios, nem análises, e não exige conta.
+O Maglev é grátis e de código aberto sob a GPL-3.0. O Maglev não tem anúncios, nem análises, e não exige conta.
 
 ## Existe uma versão do Maglev para iPhone?
 
@@ -20,15 +20,15 @@ A maioria dos celulares modernos usa `arm64-v8a`. Celulares 32-bit mais antigos 
 
 ## É seguro instalar o Maglev?
 
-O Maglev é open source no GitHub e todo APK oficial é assinado com o mesmo certificado, então você pode verificar sua impressão digital SHA-256 e o `SHA256SUMS` em [Instalar o Maglev](/maglev/docs/start/install).
+O Maglev é de código aberto no GitHub e todo APK oficial é assinado com o mesmo certificado, então você pode verificar sua impressão digital SHA-256 e o `SHA256SUMS` em [Instalar o Maglev](/maglev/docs/start/install).
 
 ## Posso mover minha configuração do Maglev para um novo celular?
 
 O Maglev inclui **Settings → Backup and restore** para exportar suas configurações e levá-las a um novo celular. Chaves de API nunca entram nos backups.
 
-## Qual é a diferença entre o Maglev e outros downloaders?
+## Qual é a diferença entre o Maglev e outros apps de download?
 
-Compare o Maglev lado a lado com outros downloaders Android em [harshdayal.dev/maglev/compare](https://harshdayal.dev/maglev/compare).
+Compare o Maglev lado a lado com outros apps de download para Android em [harshdayal.dev/maglev/compare](https://harshdayal.dev/maglev/compare).
 
 ## Como apoio o Maglev?
 

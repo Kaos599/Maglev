@@ -1,4 +1,4 @@
-# Sua primeira transferência no Maglev
+# Seu primeiro download no Maglev
 
 _Siga três maneiras rápidas de salvar seu primeiro vídeo, áudio, foto, arquivo ou torrent no Maglev para Android: compartilhe, cole ou abra no navegador._
 
@@ -17,7 +17,7 @@ _Siga três maneiras rápidas de salvar seu primeiro vídeo, áudio, foto, arqui
 
 1. Abra o **Maglev** e vá para **Transfers**.
 2. Toque em **+** e escolha **Type a link**.
-3. Cole o link e espere um momento até o Maglev lê-lo.
+3. Cole o link e espere um momento enquanto o Maglev o lê.
 4. Escolha a qualidade, o formato de áudio ou os arquivos e toque em **Download**.
 
 ### 3. Copiar um link de qualquer lugar

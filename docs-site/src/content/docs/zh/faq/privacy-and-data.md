@@ -7,7 +7,7 @@ sidebar:
 
 完整的隐私声明请阅读 [harshdayal.dev/maglev/privacy](https://harshdayal.dev/maglev/privacy)。
 
-## Maglev 会跟踪我或包含广告吗？
+## Maglev 会追踪我或包含广告吗？
 
 Maglev 不含分析统计、广告、第三方崩溃报告，也没有用户账号。
 

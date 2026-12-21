@@ -37,7 +37,7 @@ GitHub 上的每个版本都包含四个文件。当前版本：**1.7**。
 
   ### 使用 Obtainium 自动更新
 
-如果你使用 Obtainium，请添加以下仓库地址以自动跟踪版本更新：
+如果你使用 Obtainium，请添加以下仓库地址以自动追踪版本更新：
 
   ```
 https://github.com/Kaos599/Maglev

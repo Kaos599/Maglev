@@ -1,6 +1,6 @@
 # FAQ zu Torrents und Magnet-Links
 
-_Klare Antworten zu Legalität von Torrents, Privatsphäre, Seeding, Peers und Trackern, Geschwindigkeitslimits und hängenden Torrents oder Magnet-Links._
+_Klare Antworten zu Torrent-Legalität, Privatsphäre, Seeding, Peers und Trackern, Tempolimits und warum Torrents oder Magnet-Links in Maglev hängen._
 
 ## Ist Torrenting legal?
 

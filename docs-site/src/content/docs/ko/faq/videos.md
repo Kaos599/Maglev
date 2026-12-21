@@ -7,7 +7,7 @@ sidebar:
 
 ## Maglev는 어떤 동영상 사이트를 지원하나요?
 
-Maglev는 동영상 지원(yt-dlp)으로 동영상을 읽으며, yt-dlp는 1,000개가 넘는 공개 동영상 및 오디오 사이트를 지원합니다. 이름이 있는 목록과 yt-dlp 전체 목록 링크는 [지원하는 사이트](/maglev/docs/reference/supported-sites)를 참고하세요.
+Maglev는 동영상 지원(yt-dlp)으로 동영상을 읽으며, yt-dlp는 1,000개가 넘는 공개 동영상 및 오디오 사이트를 지원합니다. 이름을 올린 사이트 목록과 yt-dlp 전체 목록 링크는 [지원하는 사이트](/maglev/docs/reference/supported-sites)를 참고하세요.
 
 ## 동영상 사이트가 갑자기 작동하지 않는 이유는 무엇인가요?
 
@@ -19,7 +19,7 @@ Maglev는 주문형 스트림을 포함해 공개 동영상과 오디오를 저�
 
 ## Instagram 같은 사이트에서 로그인하라고 하는 이유는 무엇인가요?
 
-일부 사이트는 특정 게시물이나 스토리를 보려면 계정이 필요합니다. **Settings → Video sites → Sites that use your account**에서 로그인할 수 있습니다. 비공개 탭은 계정 쿠키를 절대 전송하지 않습니다.
+일부 사이트는 특정 게시물이나 스토리를 보려면 계정이 필요합니다. **Settings → Video sites → Sites that use your account**에서 로그인할 수 있습니다. 시크릿 탭은 계정 쿠키를 절대 전송하지 않습니다.
 
 ## Maglev는 어떤 오디오 형식을 저장하나요?
 
@@ -27,7 +27,7 @@ Maglev는 주문형 스트림을 포함해 공개 동영상과 오디오를 저�
 
 ## SoundCloud나 YouTube Music에서 노래를 다운로드하려면 어떻게 하나요?
 
-SoundCloud, YouTube Music, JioSaavn은 이름 있는 음악 사이트라 링크가 Audio로 열립니다. 음질과 형식을 고른 뒤 Download를 누르세요. Bandcamp와 Audiomack도 같은 방식이며, 앨범, 세트, 재생목록 링크는 원하는 곡을 체크하는 Choose videos 화면으로 열립니다.
+SoundCloud, YouTube Music, JioSaavn은 지원하는 음악 사이트라 링크가 Audio로 열립니다. 음질과 형식을 고른 뒤 Download를 누르세요. Bandcamp와 Audiomack도 같은 방식이며, 앨범, 세트, 재생목록 링크는 원하는 곡을 체크하는 Choose videos 화면으로 열립니다.
 
 형식은 Best quality, Original, Opus, M4A, MP3이며, 페이지가 제공하는 형식만 선택할 수 있습니다. MP3는 다운로드 마지막에 휴대폰이 인코딩하므로 조금 더 걸립니다.
 
@@ -52,4 +52,4 @@ SoundCloud, YouTube Music, JioSaavn은 이름 있는 음악 사이트라 링크�
 
 ## 동영상에서 로그인하라고 하는 이유는 무엇인가요?
 
-일부 사이트는 로그인한 사람에게만 동영상, 스토리, 게시물을 보여 줍니다. **Settings → Video sites → Sites that use your account**에 사이트를 추가하고 Maglev 브라우저를 통해 로그인하세요. 비공개 탭은 계정 쿠키를 절대 전송하지 않으며, 비공개 동영상이나 멤버 전용 동영상은 계정이 있어도 재생을 거부할 수 있습니다.
+일부 사이트는 로그인한 사람에게만 동영상, 스토리, 게시물을 보여 줍니다. **Settings → Video sites → Sites that use your account**에 사이트를 추가하고 Maglev 브라우저를 통해 로그인하세요. 시크릿 탭은 계정 쿠키를 절대 전송하지 않으며, 비공개 동영상이나 멤버 전용 동영상은 계정이 있어도 재생을 거부할 수 있습니다.

@@ -1,6 +1,6 @@
 ---
 title: "Perguntas frequentes sobre torrents e links magnet"
-description: "Respostas sobre a legalidade de torrents, privacidade, seed, peers, trackers, limites de velocidade e por que um torrent ou link magnet pode travar no Maglev."
+description: "Respostas sobre a legalidade de torrents, privacidade, semeadura, peers, trackers, limites de velocidade e por que um torrent ou magnet pode travar no Maglev."
 sidebar:
   order: 4
 ---
@@ -15,7 +15,7 @@ Como em qualquer cliente de torrent, os peers a que você se conecta, os tracker
 
 ## O Maglev faz upload?
 
-Sim. Um torrent em execução troca partes com peers, e um torrent concluído continua compartilhando (seed) por padrão. O Maglev compartilha apenas os arquivos do torrent, e nada mais no seu celular. Para parar, ative **Stop when done** em **Settings → Speed and sharing** ou no menu ⋮ do torrent, ou defina **Share until I have uploaded N× the size** ou **Share for at most**. **Share on mobile data** fica desativado por padrão, então o compartilhamento espera o Wi-Fi nos dados móveis.
+Sim. Um torrent em execução troca partes com peers, e um torrent concluído continua compartilhando (semeadura) por padrão. O Maglev compartilha apenas os arquivos do torrent, e nada mais no seu celular. Para parar, ative **Stop when done** em **Settings → Speed and sharing** ou no menu ⋮ do torrent, ou defina **Share until I have uploaded N× the size** ou **Share for at most**. **Share on mobile data** fica desativado por padrão, então o compartilhamento espera o Wi-Fi nos dados móveis.
 
 ## O que são peers, seeders e trackers?
 
