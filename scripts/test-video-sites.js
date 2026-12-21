@@ -769,7 +769,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const readCookies = read(ENGINE_KT2 + 'videosites/ReadCookies.kt');
   const engineHostSrc = read(ENGINE_KT2 + 'EngineHost.kt');
   const addBody = engineHostSrc.slice(engineHostSrc.indexOf('fun addDownload('), engineHostSrc.indexOf('fun pauseDownload('));
-  const refreshBody = engineHostSrc.slice(engineHostSrc.indexOf('fun refreshDownloadUrl('), engineHostSrc.indexOf('fun refreshDownloadUrl(') + 900);
+  // Scope both contracts to the whole method, including destination checks before the native call.
+  const refreshBody = engineHostSrc.match(/^    fun refreshDownloadUrl\([\s\S]*?^    \}$/m)?.[0] ?? '';
   check('tiktok: every add and every new link gets the cookies the read set for that link, before Rust sees the options',
     /ReadCookies\.addTo\(opts, url\)\s*\n(\s*\/\/[^\n]*\n)*\s*val pausesBefore = pauseAlls\.get\(\)\s*\n\s*val optsJson = Json\.toJson\(opts\)\s*\n\s*val added = NotStarted\.held \{\s*\n\s*val added = call \{ NativeCore\.nativeAddDownload\(url, optsJson\)/.test(addBody)
     // The same link given to a download that waits for it gets the same options, cookies included.

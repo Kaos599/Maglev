@@ -1,0 +1,121 @@
+# Duplicate file decisions
+
+One incoming plain link and one conflicting transfer or regular file. Race represents one
+intervening add or a change of identity, bytes or state before the decision commits.
+Recheck returns to a new preflight. Keep includes renaming and never consumes the owner.
+
+| Action | Implementation and evidence |
+| --- | --- |
+| Probe, Choose | Add download and FoundDownload use the same duplicate panel after probing. Quick Share hands matches to Add. Check URL and destination plus name in the Rust driver. |
+| Race, Start, SafeStart | Guarded add checks again under the records lock, including names reserved by unresolved adds. The blind design adds after a racing start. |
+| Replace, Confirm, Preserved | A second tap confirms replacement. Validate the decision again at commit. The stale design deletes after a state change. |
+| Check, Validated, Settles | Refresh with the original request headers. The paused-file comparison also guards stopped plain files. Even matching validators require overlap when bytes are held. VerifiedLink rebinds into a user pause, then the host requests normal resume unless Pause all intervened. This models permission to resume, with admission and network holds covered by the link-download model. A mismatch changes nothing. The trustName design accepts mismatched bytes. Fairness assumes the check eventually answers. |
+| Cancel | Back, dismissal and process loss before a choice leave no pending add or decision on disk. Open only views the file or transfer. |
+
+A match by destination name wins over a URL match elsewhere. Only an unambiguous owner at
+the selected path can be replaced. Queue marks, a rule pause, a running writer, a stream
+or a pending existing-file decision withhold destructive actions. Provider documents are
+looked up by sanitized relative name in the picked tree. They can be opened or copied
+under a free name. Replacement is disabled for staged storage. When the probe fails the
+error screen can still open a local match. A network hold allows a separate add using
+the name from the URL.
+
+Run `node scripts/check-models.js specs/download-duplicates` and `node scripts/test-download-duplicates.js`.
+Rust duplicate tests exercise real records and files. The model abstracts file I/O, native UI, network
+proof and numbering. It does not guarantee a successful replacement download or protect against
+another app changing a file between its last inspection and the filesystem operation.
+
+Resolve waits for one hidden row to leave or return through Undo, then probes again.
+Visible rejects offering choices on that row (hidden). The shared hook observes the
+removal list and both starts use the context retry. The oldOwner design accepts a
+verified URL even after a different row reserves the name during the comparison.
+The Rust dispatch guard must repeat conflict selection inside the commit lock.
+
+Confirm publishes the replacement list atomically under the save and records locks.
+Unlink removes the confirmed payload. Finish returns the new row. Interrupt before publication keeps
+the original. After publication, even if interrupted after Unlink, restore sees the new record
+and may still encounter the original bytes. Durable rejects unlinking first (early).
+The model bounds interruption to one restart and assumes pending removal resolves
+and local storage operations return. It does not cover device power loss.
+
+The Rust tests `duplicate_failed_install_preserves_the_original` and
+`duplicate_restart_after_unlink_restores_the_replacement` exercise publication
+failure and the restart boundary. `duplicate_resume_rejects_a_new_destination_owner`
+races a URL-only match. `test-download-duplicates.js` checks the hidden-row
+predicate and both callers. Device testing still needs to exercise Undo timing.
+
+Preflight covers one automatic lookup, a stopped engine, one file owner and two possible
+destinations. Poll maps to useDownloadConflict and the bridge read list. ReadOnly rejects
+a restart during polling. Destination requires the predicted folder to account for a
+blocked type directory. Commit maps to resolving the writable folder before claim and
+freezing it in the record. Reservation rejects a late switch into another owner's path.
+Refresh covers the zero-byte case without a validator in refresh_url. Consistent rejects
+ignoring a known size disagreement. Settles assumes each lookup and storage check returns.
+The model abstracts the filesystem probe and leaves changes after reservation to normal
+transfer error handling. Duplicates covers ticket races, replacement and byte overlap.
+
+The stopped-engine case runs through the bridge in scripts/test-engine-restart.js.
+In driver/relink_tests.rs the duplicate_preflight tests cover a known size mismatch
+without saved bytes, a file blocking the type folder, a stale replacement ticket after
+the obstruction disappears, and a sorted claim that survives a wait for Wi-Fi.
+Only guarded interactive adds resolve the type folder at add time. Ordinary adds still
+defer the choice to the first probe. Looking for conflicts never creates a folder.
+
+Poll returns an opaque plan even on a clear lookup. Commit compares it to the
+resolved destination in claim for Check and Keep, including Quick Share. The
+late design loses that first plan. The driver drift tests change the folder in
+both directions between lookup and add. A staged tree change also invalidates it.
+
+Recover maps to the stopped prompt in DuplicateChoices. Recovery rejects a
+read-only retry loop. Only the restart button can request a restart. Success
+runs Poll again, never an add. A failed attempt leaves the button available.
+The bound is one user response and one restart attempt, assuming the user acts
+or dismisses and the restart returns. See scripts/test-download-duplicates.js.
+
+Destination follows one automatic URL or stream Probe, one Tap (restart or dismiss),
+one possible switch from A to B, a Decide (add or interactive refresh), and an
+optional Restart before Publish. Consent maps to passiveProbe in MaglevNativeBridge
+and test-engine-restart. Confirmed maps to claim and current_decision before and
+after the network wait. MixedTicket pairs the original ticket for A with a fresh plan for B. Pinned maps to the saved DlRecord key, the Android binding
+and copyStagedDownloads, including cleanup. See the duplicate_tree Rust tests
+and test-download-duplicates. Settles assumes a response to the prompt and eventual
+provider access. A lost grant must retain the staged file until access returns.
+The model abstracts the provider write and the durability of successful commits.
+
+The download tree is bound before adding or refreshing. A queued add stores
+the same key as a running add. An earlier staged row without a key takes one
+only after a verified interactive refresh. DownloadTreeTest checks retry with
+a changed or cleared default and refusal when the mapping disappears.
+
+TreeOwner uses Destination's Lookup specification. ResolveName maps to
+conflict_locked and download_conflict. A and B share a staging path, and A
+has a row for the requested name. B can have a row, a provider document,
+both or neither. ReadTree maps to EngineHost.checkDownload and stagedConflict.
+SelectedOwner requires B's name owner first, then its document, then its paused
+or restored link under a numbered name, then A's link or staging reservation.
+LiteralLink misses a signed URL whose query was removed on restart.
+The restored case maps to same_link for NeedsLink with lost credentials.
+An unrelated path cannot claim the row. The result offers a comparison only.
+The separate Check action still verifies saved bytes before resuming.
+SharedOwner returns A before checking B. MaskedLink lets A hide B's numbered
+row even when B has no provider document for the requested name.
+LookupSettles assumes the provider answers. The duplicate_tree tests cover
+competing rows, provider lookup, URL fallback and reservation under the lock.
+test-download-duplicates checks the provider call and reservation actions.
+
+Storage integration: creating a one-off staged folder depends on the storage
+picker. Its Staging/.picked/<key> folders use the private picked:<key> mapping.
+When combining the changes, keep the per-row binding ahead of the default in
+copy workers, progress, admission and receipt checks. Pass the captured tree
+to cleanup. The storage changes own durable publication receipts and service
+recovery. The ordinary duplicate flow persists its destination independently.
+
+Reconcile EngineHost.kt and StorageManager.kt with QuickShareActivity.kt and
+QuickShareAdd.kt so the card, lookup and add all use the same captured key.
+In driver/dispatch.rs, admission and resume need free space for delivery_tree
+even on ordinary staging paths. Resolve that key before consulting .picked or
+the current default. Reuse it for progress, publication, retries, receipt
+validation and cleanup. A lost grant must leave the staged bytes in place.
+Integration check: queue on A, switch to B with different free space and a
+file of the same name, restart and retry. Check A's capacity and receipt for
+the queued row and open B's document for the new request.

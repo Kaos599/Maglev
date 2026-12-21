@@ -254,8 +254,23 @@ impl Downloads {
         err_msg: Option<&str>,
         prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
     ) -> Option<(State, Vec<Effect>)> {
+        self.dispatch_guarded(id, tag, err_msg, |_| true, prepare)
+    }
+
+    /// Resolve cross-record preconditions before the mutable borrow, under the same lock as the step.
+    pub(super) fn dispatch_guarded(
+        self: &Arc<Self>,
+        id: &str,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+        accepts: impl FnOnce(&Inner) -> bool,
+        prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
+    ) -> Option<(State, Vec<Effect>)> {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
+        if !accepts(inner) {
+            return None;
+        }
         let rec = inner.records.get_mut(id)?;
         let live = inner.live.entry(id.to_string()).or_default();
         let ev = prepare(rec, live)?;

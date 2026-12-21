@@ -110,6 +110,9 @@ pub struct DlRecord {
     pub base_folder: Option<String>,
     /// True while type-folder classification is deferred until the first server probe.
     pub sort_pending: bool,
+    /// Opaque Android preference key captured before a guarded staged add. Never a provider URI.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_tree: Option<String>,
     /// Chosen type folder name, or None when unsorted.
     pub sorted_into: Option<String>,
     /// True when creating/writing the type folder failed (non-ENOSPC) and we fell back to root.
@@ -209,6 +212,7 @@ impl Default for DlRecord {
             resume_paused: false,
             base_folder: None,
             sort_pending: false,
+            delivery_tree: None,
             sorted_into: None,
             sort_fallback: false,
             subfolder: None,

@@ -23,7 +23,7 @@ object QuickShareAdd {
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
     private val BUSY_STATUSES = setOf(429, 503)
 
-    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?)
+    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?, val mime: String? = null, val plan: String? = null)
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
     data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean)
@@ -160,7 +160,7 @@ object QuickShareAdd {
     /** Sorts a `probeUrl` result by its `ok`, `code` and `http_status` keys (the failure map is built in error.rs). */
     internal fun answerOf(probe: Map<String, Any?>): Answer {
         if (probe["ok"] == true) {
-            return Answer.File(Info((probe["name"] as? String)?.ifEmpty { null }, (probe["size"] as? Number)?.toLong()?.takeIf { it > 0 }, null, null))
+            return Answer.File(Info((probe["name"] as? String)?.ifEmpty { null }, (probe["size"] as? Number)?.toLong()?.takeIf { it > 0 }, null, null, probe["content_type"] as? String))
         }
         val code = probe["code"] as? String
         // A share link with no file behind it: the engine's words, never the read for video.
@@ -193,17 +193,20 @@ object QuickShareAdd {
         return "${m.groupValues[1].lowercase()}://$host${m.groupValues[3].ifEmpty { "/" }}$id"
     }
 
+    /** Keep the original file lookup with the card. A second lookup must not silently move the add. */
+    fun checkedFile(cls: ShareClass, info: Info): Pair<Info, Existing?> {
+        val res = EngineHost.downloadConflict(cls.source.orEmpty(), mapOf(
+            "name" to (info.name ?: cls.name), "duplicateMime" to info.mime,
+        ))
+        val hit = if (res["conflict"] is Map<*, *>) Existing(0) else null
+        return info.copy(plan = res["plan"] as? String) to hit
+    }
+
     /** The torrent or download already in Maglev for this source, with how far it is. Null when it is new. */
     fun findExisting(cls: ShareClass, info: Info): Existing? {
+        if (cls.kind == ShareKind.FILE_LINK) return checkedFile(cls, info).second
         val list = EngineHost.call { NativeCore.nativeListTorrents() }
         if (list["ok"] != true) return null
-        if (cls.kind == ShareKind.FILE_LINK) {
-            val shown = displayUrl(cls.source ?: return null)
-            val d = Json.list(list["downloads"]).firstOrNull { (it["url_display"] as? String) == shown } ?: return null
-            val size = Json.long(d["size"])
-            val pct = if (d["state"] == "finished") 100 else if (size > 0) (Json.long(d["downloaded"]) * 100 / size).toInt() else 0
-            return Existing(pct.coerceIn(0, 100))
-        }
         val hash = (cls.infoHash ?: info.infoHash) ?: return null
         val t = Json.list(list["torrents"]).firstOrNull { (it["id"] as? String).equals(hash, ignoreCase = true) } ?: return null
         val total = Json.long(t["total_bytes"])
@@ -240,14 +243,33 @@ object QuickShareAdd {
      * Adds the source. Starts the engine and the foreground service first (the card is on screen, so Android allows it).
      * A refused service start is reported, not hidden: the add still happens.
      */
-    fun add(c: Context, cls: ShareClass, localTorrent: String?, signedIn: Boolean = false, paused: Boolean = false): Outcome {
+    fun add(c: Context, cls: ShareClass, localTorrent: String?, signedIn: Boolean = false, paused: Boolean = false, knownInfo: Info? = null): Outcome {
         if (!startEngine(c)) return Outcome(false, "ENGINE_UNAVAILABLE", false, false)
+        // Automatic adds also need a filename before claiming a destination. No cookies before a tap.
+        val url = cls.source.orEmpty()
+        val login = if (cls.kind == ShareKind.FILE_LINK && signedIn) signInOptions(c, url) else emptyMap()
+        val file = if (cls.kind == ShareKind.FILE_LINK) {
+            val candidate = when {
+                login.isNotEmpty() -> (answerOf(EngineHost.probeUrl(url, login, PROBE_MS)) as? Answer.File)?.info
+                knownInfo?.name != null -> knownInfo
+                else -> inspect(cls, null)
+            }
+            if (candidate == null || candidate.name.isNullOrBlank()) return Outcome(false, "CHECK_LINK", false, false)
+            val (got, hit) = checkedFile(cls, candidate)
+            if (got.plan == null) return Outcome(false, "CHECK_LINK", false, false)
+            if (hit != null) return Outcome(false, "DUPLICATE", true, false)
+            if (knownInfo?.plan != null && knownInfo.plan != got.plan) return Outcome(false, "CHECK_LINK", false, false)
+            got
+        } else null
         // A paused add (Add to queue) has nothing to run, so it does not start the foreground service: the service
         // would only be turned off again at once.
         val serviceStarted = paused || BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         val hold: Map<String, Any?> = if (paused) mapOf("paused" to true, "queued" to true) else emptyMap()
         val res = if (cls.kind == ShareKind.FILE_LINK) {
-            EngineHost.addDownload(cls.source ?: "", (if (signedIn) signInOptions(c, cls.source ?: "") else emptyMap()) + mapOf("stats" to mapOf("via" to "share")) + hold)
+            EngineHost.addDownload(url, login + mapOf(
+                "stats" to mapOf("via" to "share"), "duplicateAction" to "check",
+                "name" to file?.name, "duplicateMime" to file?.mime, "duplicatePlan" to file?.plan,
+            ) + hold)
         } else {
             EngineHost.addTorrent(localTorrent ?: cls.source ?: "", mapOf("stats" to mapOf("via" to "share")) + hold)
         }

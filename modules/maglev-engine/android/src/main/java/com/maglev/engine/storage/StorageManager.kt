@@ -136,6 +136,27 @@ object StorageManager {
     }
 
     fun customUri(context: Context): String? = prefs(context).getString(KEY_URI, null)
+    /** A one-off picker can bind a private subfolder independently of the default. */
+    fun selectedDownloadTree(context: Context, folder: String): String? =
+        DownloadTree.selected(stagingDir(context).absolutePath, folder, customUri(context)) {
+            prefs(context).getString("picked:$it", null)
+        }
+
+    /** Bind before Rust admits the row. A failed commit must never lead to an unbound add. */
+    fun bindDownloadTree(context: Context, tree: String): Boolean {
+        val uri = android.net.Uri.parse(tree)
+        return try {
+            SafStorageManager.hasPersistedPermission(context, uri) &&
+                prefs(context).edit().putString("download_tree:" + DownloadTree.key(tree), tree).commit()
+        } catch (_: Exception) { false }
+    }
+
+    /** Read the same tree on every attempt, including when Settings was cleared or changed. */
+    fun downloadTree(context: Context, row: Map<String, Any?>): String? =
+        DownloadTree.resolve(row["delivery_tree"] as? String, customUri(context)) {
+            prefs(context).getString("download_tree:$it", null)
+        }
+
     fun customName(context: Context): String? = prefs(context).getString(KEY_NAME, null)
 
     fun isStagingPath(context: Context, outputFolder: String): Boolean {
@@ -178,8 +199,7 @@ object StorageManager {
      * unfinished `.part` and `.maglev-dl.json` leftovers. Returns bytes freed.
      * Blocking, call from IO.
      */
-    fun freeStagedDownload(context: Context, folder: String, name: String, targetName: String = name): Long {
-        val tree = customUri(context)?.let { android.net.Uri.parse(it) } ?: return 0L
+    fun freeStagedDownload(context: Context, folder: String, name: String, targetName: String, tree: android.net.Uri): Long {
         if (!isStagingPath(context, folder)) return 0L
         val leftovers = setOf("$name.part", "$name.maglev-dl.json")
         return StagingCleanup.free(stagingDir(context), File(folder), listOf(name) + leftovers) { rel, f ->

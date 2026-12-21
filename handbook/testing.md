@@ -59,6 +59,13 @@ A check can belong to more than one area. `--list` shows the areas.
 
 Speed: `tsc` takes about eight seconds and is the slowest. `test-browser-found-files` and `test-p3-reality-contracts` take about a second each. Every other check runs in under a second on a laptop. All of them in a row take about 30 seconds, and four at a time (the default) take 10 to 15.
 
+### Duplicate link decisions
+
+Run `node scripts/test-download-duplicates.js` for the choice list, mock and entry points.
+Run `node scripts/test-engine-restart.js` for automatic conflict lookups after Shut down.
+Run `node scripts/check-models.js specs/download-duplicates --jobs 1` for four safe designs and seventeen counterexamples. Run DownloadTreeTest for selection, restart and missing Android bindings.
+From `native/maglev-core`, run `cargo test --lib http_dl::driver::relink_tests::` for failed saves, restart after unlink, racing claims and loopback byte comparisons.
+
 ## What the checks look like
 
 There are four kinds. Knowing which one failed tells you where to look.

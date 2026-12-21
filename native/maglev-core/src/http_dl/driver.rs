@@ -104,6 +104,7 @@ mod manager;
 pub use manager::set_kept_links;
 mod dispatch;
 mod actions;
+mod duplicates;
 mod govern;
 mod transfer;
 mod files;
@@ -1128,13 +1129,17 @@ impl OverlapPlan {
     /// compared: the one run `[0, held)` of a single connection, or the finished stretch of each part of a split
     /// download (its holes are not on disk yet).
     fn take(rec: &DlRecord, live: &Live, info: &ProbeInfo) -> Option<Self> {
+        Self::for_link(rec, live, info, false)
+    }
+
+    fn for_link(rec: &DlRecord, live: &Live, info: &ProbeInfo, compare_bytes: bool) -> Option<Self> {
         let total = rec.size?;
         if rec.held == 0
             || rec.name.is_empty()
             || rec.stream.is_some()
             || info.size != Some(total)
             || !link_can_continue(info)
-            || validators_agree(rec.validator.as_deref(), info)
+            || (!compare_bytes && validators_agree(rec.validator.as_deref(), info))
         {
             return None;
         }

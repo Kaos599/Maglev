@@ -2,6 +2,9 @@
 
 use super::*;
 
+// Always take this before inner. A pre-replacement snapshot must never land after the new list.
+pub(super) static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
 /// The whole links Kotlin's encrypted store hands back before a start (`nativeSetKeptLinks`), by session folder. The
 /// restore of that folder's list takes them all: each goes back on its own download or is dropped from memory then.
 static KEPT_LINKS: Mutex<Vec<(PathBuf, HashMap<String, String>)>> = Mutex::new(Vec::new());
@@ -258,7 +261,6 @@ impl Downloads {
     pub(super) fn save(&self) -> bool {
         // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
         // one, and a removed download would come back after a restart.
-        static SAVE_LOCK: Mutex<()> = Mutex::new(());
         let _one_at_a_time = SAVE_LOCK.lock();
         *self.last_save.lock() = Instant::now();
         let (downloads, print) = {
@@ -269,6 +271,11 @@ impl Downloads {
         if std::mem::replace(&mut *self.kept_print.lock(), print) != print {
             self.kept_gen.fetch_add(1, Ordering::SeqCst);
         }
+        self.write_snapshot(downloads)
+    }
+
+    /// The caller holds SAVE_LOCK from snapshot through atomic publication.
+    pub(super) fn write_snapshot(&self, downloads: Vec<DlRecord>) -> bool {
         let file = StoreFile { version: 1, downloads };
         match serde_json::to_vec(&file) {
             Ok(bytes) => match write_atomic(&self.store_path(), &bytes) {

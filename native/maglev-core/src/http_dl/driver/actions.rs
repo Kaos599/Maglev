@@ -29,16 +29,25 @@ impl Downloads {
             .clone()
             .filter(|f| !f.trim().is_empty())
             .unwrap_or_else(|| self.default_dir.to_string_lossy().into_owned());
-        let requested_name = opts
+        let mut requested_name = opts
             .name
             .as_deref()
             .map(sanitize_filename)
             .map(|n| if let Some(ext) = convert_ext { with_extension(&n, ext) } else { n });
         let should_sort = opts.sort.unwrap_or_else(|| self.sort_config.lock().enabled);
+        if should_sort && opts.duplicate_action.is_some() && opts.category.is_none() {
+            opts.category = requested_name.as_deref().map(|n| crate::sort::category(n, opts.duplicate_mime.as_deref()).id().to_string());
+        }
         // A playlist or album's own folder. A sorted download puts it inside the type folder once that is known (after the
         // probe); an unsorted one has it now, below the download folder.
         let subfolder = opts.subfolder.as_deref().map(crate::config::clean_folder_name).filter(|s| !s.is_empty());
-        let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort {
+        let sort_folders = should_sort.then(|| self.sort_config.lock().folders.clone());
+        let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort && opts.duplicate_action.is_some() {
+            // Interactive adds already have the proposed filename and MIME type. Reserve
+            // the actual directory now so the first probe cannot move the claim later.
+            let (dir, into, fallback) = self.reserve_sorted_dir(&opts, Path::new(&base_folder), sort_folders.as_ref())?;
+            (dir.to_string_lossy().into_owned(), Some(base_folder.clone()), false, opts.category.clone(), into, fallback)
+        } else if should_sort {
             (base_folder.clone(), Some(base_folder.clone()), true, opts.category.clone(), None, false)
         } else if let Some(sub) = subfolder.as_deref() {
             // A folder that can't be made (or a full disk, which the first write reports again) leaves the file in the download folder.
@@ -49,7 +58,6 @@ impl Downloads {
         } else {
             (base_folder.clone(), None, false, None, None, false)
         };
-        let sort_folders = should_sort.then(|| self.sort_config.lock().folders.clone());
         let url_str = clean.to_string();
         // A playlist skips a video whose file is already there, without asking. Only where the file's place is known
         // now: a sorted add picks its type folder after the probe, which then answers for it (`auto_keep_if_skipped`).
@@ -62,12 +70,16 @@ impl Downloads {
         }
         let block = self.first_block();
         let id = {
+            let replacing = opts.duplicate_action.as_deref() == Some("replace");
+            let _save = replacing.then(|| manager::SAVE_LOCK.lock());
             let mut inner = self.inner.lock();
             let want_stream = opts.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone()));
             let same_stream = |r: &DlRecord| {
                 r.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone())) == want_stream
             };
-            if let Some(existing) = inner.records.values().find(|r| {
+            if let Some(action) = opts.duplicate_action.as_deref() {
+                requested_name = Some(self.claim(&inner, &url_str, Path::new(&folder), &opts, action)?);
+            } else if let Some(existing) = inner.records.values().find(|r| {
                 (same_link(r, &url_str, &folder)
                     || (sort_pending
                         && r.base_folder.as_deref() == Some(base_folder.as_str())
@@ -108,6 +120,7 @@ impl Downloads {
                 requested_name,
                 base_folder: stored_base,
                 sort_pending,
+                delivery_tree: if opts.duplicate_staged { opts.duplicate_tree.clone() } else { None },
                 sorted_into,
                 sort_fallback,
                 subfolder: if sort_pending { subfolder.clone() } else { None },
@@ -167,6 +180,9 @@ impl Downloads {
                 || rec.secret_link;
             rec.link_login = auth.is_some();
             rec.keep_link = keeps_whole_link(&rec, auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+            if replacing {
+                self.install_replacement(&mut inner, &rec, Path::new(&rec.folder), &opts)?;
+            }
             inner.live.insert(
                 id.clone(),
                 Live {
@@ -487,6 +503,13 @@ impl Downloads {
     pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
         let (clean, auth) = parse_http_url(url)?;
+        let decision = opts.duplicate_ticket.as_ref().map(|_| self.decision_folder(&opts));
+        let valid = |inner: &Inner| decision.as_ref().is_none_or(|dir| {
+            self.current_decision(inner, id, clean.as_str(), dir, &opts)
+        });
+        if decision.is_some() && !valid(&self.inner.lock()) {
+            return Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
+        }
         let (state, size, validator, is_stream, old_url, old_lan, old_pinned, other_video, unproven) = self
             .update(id, |r, _| {
                 let other = r.held > 0 && another_video(r, &opts);
@@ -504,7 +527,7 @@ impl Downloads {
             })
             .ok_or_else(EngineError::not_found)?;
         let paused = matches!(state, State::Paused(_));
-        if state != State::NeedsLink && !paused {
+        if state != State::NeedsLink && !paused && decision.is_none() {
             let msg = if matches!(state, State::Downloading | State::Queued | State::Resolving) {
                 "Pause the download first, then give it a new link"
             } else {
@@ -567,7 +590,7 @@ impl Downloads {
         if opts.restart {
             return self.start_over(id, &bind, &reply);
         }
-        if state == State::NeedsLink {
+        if state == State::NeedsLink && decision.is_none() {
             // As it always was: the old comparison, the record's facts untouched.
             let same = link_matches(size, validator.as_deref(), &reply.info);
             if same && unproven && clean.as_str() == old_url {
@@ -627,7 +650,13 @@ impl Downloads {
 
         // Same size but no ETag or date to vouch for it (another host's mirror rarely repeats them): the paused
         // download has stopped writing, so slices of the new link are compared with the bytes on disk, off the lock.
-        let plan = self.update(id, |rec, live| OverlapPlan::take(rec, live, &reply.info)).flatten();
+        let plan = self.update(id, |rec, live| {
+            if decision.is_some() {
+                OverlapPlan::for_link(rec, live, &reply.info, true)
+            } else {
+                OverlapPlan::take(rec, live, &reply.info)
+            }
+        }).flatten();
         let overlap = match &plan {
             Some(p) => Some(overlap_matches(&client, &slice_url, if found.is_some() { None } else { bind.auth.as_ref() }, &slice_hdrs, p).await),
             None => None,
@@ -635,14 +664,41 @@ impl Downloads {
         // The checks took a while. Under one lock: still paused (it may have been resumed), still the same file and
         // bytes as the record holds now, then the link and the transition together.
         let mut refusal: Option<EngineError> = None;
-        let stepped = self.dispatch_if(id, None, None, |rec, live| {
-            if !matches!(rec.state, State::Paused(_)) || plan.as_ref().is_some_and(|p| !p.still_holds(rec)) {
+        let stepped = self.dispatch_guarded(id, None, None, valid, |rec, live| {
+            if (decision.is_none() && !matches!(rec.state, State::Paused(_))) || plan.as_ref().is_some_and(|p| !p.still_holds(rec)) {
                 refusal = Some(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
+                return None;
+            }
+            let _turn = if decision.is_some() {
+                let Ok(turn) = live.turn.clone().try_lock_owned() else {
+                    refusal = Some(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
+                    return None;
+                };
+                Some(turn)
+            } else {
+                None
+            };
+            // Even without a validator or any saved bytes, contradictory sizes
+            // rule out the proposed duplicate. Leave ordinary manual relinks alone.
+            let different_size = rec.size.zip(reply.info.size).is_some_and(|(old, new)| old != new);
+            if decision.is_some() && (different_size || (rec.held > 0 && overlap != Some(true))) {
+                refusal = Some(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
                 return None;
             }
             if let Err(msg) = paused_link_fit(rec.size, rec.validator.as_deref(), rec.held, &reply.info, overlap) {
                 refusal = Some(EngineError::new(ErrorCode::FileChanged, msg));
                 return None;
+            }
+            if let Some(p) = plan.as_ref().filter(|_| overlap == Some(true)) {
+                // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
+                // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
+                let folder = PathBuf::from(&rec.folder);
+                let mut sc = Sidecar::new(&reply.final_url, &rec.name, reply.info.size, reply.info.validator.clone()).with_origin(sidecar_origin(rec));
+                sc.segments = p.segments.clone();
+                if sc.save(&sidecar_path(&folder, &rec.name)).is_err() && decision.is_some() {
+                    refusal = Some(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new link"));
+                    return None;
+                }
             }
             bind.apply(rec, live);
             // The file's facts as this link states them: the same size and ETag, and its own resume support.
@@ -651,19 +707,23 @@ impl Downloads {
             // Equal bytes vouch for a link with no ETag or date: it resumes with a plain Range (no validator).
             rec.resumable = reply.info.resumable || (overlap == Some(true) && link_can_continue(&reply.info));
             rec.parts_ok = reply.ranges_ok;
-            if let Some(p) = plan.as_ref().filter(|_| overlap == Some(true)) {
-                // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
-                // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
-                let folder = PathBuf::from(&rec.folder);
-                let mut sc = Sidecar::new(&reply.final_url, &rec.name, rec.size, rec.validator.clone()).with_origin(sidecar_origin(rec));
-                sc.segments = p.segments.clone();
-                let _ = sc.save(&sidecar_path(&folder, &rec.name));
+            if decision.is_some() {
+                // A verified refresh also binds a legacy staged record to the checked tree.
+                if opts.duplicate_staged {
+                    rec.delivery_tree = opts.duplicate_tree.clone();
+                }
+                rec.start_paused = false;
+                rec.error = None;
+                rec.unproven_whole = false;
+                Some(Event::VerifiedLink)
+            } else {
+                Some(Event::NewLink { matches: true })
             }
-            Some(Event::NewLink { matches: true })
         });
         match (stepped, refusal) {
             (_, Some(e)) => Err(e),
             (Some(_), None) => Ok(()),
+            (None, None) if decision.is_some() => Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG)),
             (None, None) => Err(EngineError::not_found()),
         }
     }
@@ -878,6 +938,7 @@ impl Downloads {
                     // A restart couldn't give back the whole link of a link whose only secret was its query.
                     "link_not_kept": lost_kept_link(r),
                     "file_key": r.file_key,
+                    "delivery_tree": r.delivery_tree,
                     "sorted_into": r.sorted_into,
                     "sort_fallback": r.sort_fallback,
                     "added_at": r.added_at,

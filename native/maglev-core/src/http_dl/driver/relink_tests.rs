@@ -58,6 +58,8 @@ async fn answer(mut sock: TcpStream) -> std::io::Result<()> {
         "/lm.bin" => (LEN, "ETag: W/\"weak\"\r\nLast-Modified: Wed, 01 Jan 2025 00:00:00 GMT", true, 7),
         "/lm-other.bin" => (LEN, "ETag: W/\"weak\"\r\nLast-Modified: Thu, 02 Jan 2025 00:00:00 GMT", true, 9),
         "/mirror.bin" | "/split-mirror.bin" => (LEN, "ETag: \"m1\"", true, 7),
+        "/duplicate-good.bin" => (LEN, "ETag: \"m1\"", true, 7),
+        "/duplicate-diff.bin" => (LEN, "ETag: \"v1\"", true, 9),
         "/mirror-diff.bin" => (LEN, "ETag: \"m2\"", true, 9),
         "/mirror-bare.bin" => (LEN, "", true, 7),
         "/bare-bytes.bin" => (LEN, "", true, BARE_FILL.load(std::sync::atomic::Ordering::SeqCst)),
@@ -1293,4 +1295,605 @@ async fn a_link_pasted_while_a_kept_link_is_probed_wins_and_the_kept_link_change
     assert_eq!(r.held, 1000);
     assert!(!lost_kept_link(&r));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn planned(d: &Downloads, url: &str, options: &str) -> String {
+    let mut opts: Value = serde_json::from_str(options).unwrap();
+    opts["duplicate_plan"] = d.download_conflict(url, options).unwrap()["plan"].clone();
+    assert!(opts["duplicate_plan"].is_string());
+    opts.to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_guard_checks_filename_before_probe_and_does_not_mutate() {
+    let dir = tmp("duplicate-guard");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    let opts = r#"{"duplicate_action":"check", "name":"a.bin", "sort":false}"#;
+    let error = d.add("https://example.test/fresh", &planned(&d, "https://example.test/fresh", opts)).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Duplicate);
+    assert_eq!(error.id.as_deref(), Some("dl_a"));
+    assert_eq!(rec(&d).held, 1000);
+    assert_eq!(d.inner.lock().records.len(), 1);
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_racing_starts_claim_one_name() {
+    let dir = tmp("duplicate-race");
+    let d = build(&dir, &["wifi_only"]);
+    let opts = r#"{"duplicate_action":"check", "name":"one.bin", "sort":true}"#;
+    let first = planned(&d, "https://example.test/a", opts);
+    let second = planned(&d, "https://example.test/b", opts);
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|s| {
+        let other = s.spawn(|| { barrier.wait(); d.add("https://example.test/b", &second) });
+        barrier.wait();
+        let a = d.add("https://example.test/a", &first);
+        let b = other.join().unwrap();
+        assert_ne!(a.is_ok(), b.is_ok());
+        assert_eq!(a.err().or(b.err()).unwrap().code, ErrorCode::Duplicate);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_replacement_is_bound_to_file_and_state() {
+    let dir = tmp("duplicate-replace");
+    let d = build(&dir, &["wifi_only"]);
+    let url = "https://example.test/fresh?signature=private";
+    let mut opts = json!({"name":"a.bin", "sort":false, "duplicate_action":"replace"});
+    let check = |o: &Value| d.download_conflict(url, &o.to_string()).unwrap()["conflict"].clone();
+    let file = dir.join("a.bin");
+    std::fs::write(&file, b"first").unwrap();
+    let hit = check(&opts);
+    assert_eq!(hit["state"], "file");
+    assert!(!hit.to_string().contains("private"));
+    opts["duplicate_ticket"] = hit["ticket"].clone();
+    std::fs::write(&file, b"second").unwrap();
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert_eq!(std::fs::read(&file).unwrap(), b"second");
+    put(&d, &dir, 1, State::Finished);
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    opts["duplicate_ticket"] = check(&opts)["ticket"].clone();
+    d.update("dl_a", |r, _| r.state = State::Downloading);
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert_eq!(std::fs::read(&file).unwrap(), b"second");
+    d.update("dl_a", |r, _| r.state = State::Finished);
+    opts["duplicate_ticket"] = check(&opts)["ticket"].clone();
+    d.add(url, &opts.to_string()).unwrap();
+    assert!(!file.exists());
+    assert!(!d.inner.lock().records.contains_key("dl_a"));
+    assert!(part_path(&dir, "a.bin").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_cookie_and_relink_need_a_current_decision() {
+    let (dir, port) = (tmp("duplicate-relink"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::NeedsLink);
+    for state in [State::NeedsLink, State::Error(DlError::Network), State::Paused(PauseReason::User)] {
+        d.update("dl_a", |r, _| { r.state = state; r.validator = Some("\"v1\"".into()); });
+        let mut opts = json!({"name":"a.bin", "sort":false, "headers":{"Cookie":"sid=1"}});
+        for path in ["duplicate-diff.bin", "duplicate-good.bin"] {
+            let url = format!("http://127.0.0.1:{port}/{path}");
+            let hit = d.download_conflict(&url, &opts.to_string()).unwrap()["conflict"].clone();
+            opts["duplicate_plan"] = d.download_conflict(&url, &opts.to_string()).unwrap()["plan"].clone();
+            opts["duplicate_ticket"] = hit["ticket"].clone();
+            let before = rec(&d);
+            let res = d.refresh_url("dl_a", &url, &opts.to_string()).await;
+            if path == "duplicate-diff.bin" {
+                assert_eq!(res.unwrap_err().code, ErrorCode::FileChanged);
+                assert_eq!(rec(&d).url, before.url);
+                assert_eq!(rec(&d).state, state);
+            } else {
+                res.unwrap();
+                assert_eq!(rec(&d).state, State::Paused(PauseReason::User));
+                assert_eq!(d.inner.lock().live["dl_a"].cookie.as_deref(), Some("sid=1"));
+                assert_eq!(d.refresh_url("dl_a", &url, &opts.to_string()).await.unwrap_err().code, ErrorCode::InvalidState);
+            }
+            assert_eq!(rec(&d).held, 1000);
+            assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7;1000]);
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_keep_both_reserves_disk_and_pending_names_and_allows_rename() {
+    let dir = tmp("duplicate-number");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    std::fs::write(dir.join("a (1).bin"), b"mine").unwrap();
+    let url = rec(&d).url;
+    let mut opts = json!({"name":"a.bin", "sort":false, "duplicate_action":"keep"});
+    opts["duplicate_plan"] = d.download_conflict(&url, &opts.to_string()).unwrap()["plan"].clone();
+    for n in [2, 3] {
+        let add = d.add(&url, &opts.to_string()).unwrap();
+        assert_eq!(d.inner.lock().records[&add.id].requested_name, Some(format!("a ({n}).bin")));
+    }
+    opts["name"] = json!("rename.bin");
+    assert_eq!(d.download_conflict(&url, &opts.to_string()).unwrap()["conflict"]["id"], "dl_a");
+    assert!(d.download_conflict(&(url.clone()+"?other"), &opts.to_string()).unwrap()["conflict"].is_null());
+    let other = d.add(&url, &planned(&d, &url, &opts.to_string())).unwrap();
+    assert_eq!(d.inner.lock().records[&other.id].requested_name.as_deref(), Some("rename.bin"));
+    assert_eq!(std::fs::read(dir.join("a (1).bin")).unwrap(), b"mine");
+    assert_eq!(rec(&d).held, 1000);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_resume_rechecks_after_network_wait() {
+    let (dir, port) = (tmp("duplicate-stale"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let url = format!("http://127.0.0.1:{port}/slow-duplicate.bin");
+    let mut opts = json!({"name":"a.bin", "sort":false});
+    let lookup = d.download_conflict(&url, &opts.to_string()).unwrap();
+    opts["duplicate_plan"] = lookup["plan"].clone();
+    opts["duplicate_ticket"] = lookup["conflict"]["ticket"].clone();
+    let copy = d.clone();
+    let check = tokio::spawn(async move { copy.refresh_url("dl_a", &url, &opts.to_string()).await });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    d.update("dl_a", |r, _| r.state = State::Downloading);
+    assert_eq!(check.await.unwrap().unwrap_err().code, ErrorCode::InvalidState);
+    assert!(rec(&d).url.ends_with("/old.bin"));
+    assert_eq!(rec(&d).state, State::Downloading);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_stopping_writer_and_unclaimed_part_are_protected() {
+    let dir = tmp("duplicate-writer");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    let url = "https://example.test/new";
+    let mut opts = json!({"name":"a.bin", "sort":false, "duplicate_action":"replace"});
+    let check = |o: &Value| d.download_conflict(url, &o.to_string()).unwrap()["conflict"].clone();
+    opts["duplicate_ticket"] = check(&opts)["ticket"].clone();
+    let turn = d.inner.lock().live["dl_a"].turn.clone();
+    let writer = turn.lock().await;
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    drop(writer);
+    d.update("dl_a", |r, _| { r.name.clear(); r.requested_name = Some("a.bin".into()); r.held = 0; });
+    assert_eq!(check(&opts)["replaceable"], false);
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7;1000]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_sorted_disk_and_paused_replacement_require_confirmation() {
+    let dir = tmp("duplicate-sorted");
+    let d = build(&dir, &["wifi_only"]);
+    let url = "https://example.test/fresh";
+    let mut opts = json!({"name":"a.bin", "sort":true, "category":"Collection", "duplicate_action":"check"});
+    let check = |o: &Value| d.download_conflict(url, &o.to_string()).unwrap()["conflict"].clone();
+    let folder = dir.join("Collection");
+    assert!(check(&opts).is_null());
+    opts["duplicate_plan"] = d.download_conflict(url, &opts.to_string()).unwrap()["plan"].clone();
+    assert!(!folder.exists());
+    std::fs::create_dir(&folder).unwrap();
+    let file = folder.join("a.bin");
+    std::fs::write(&file, b"old").unwrap();
+    assert_eq!(check(&opts)["state"], "file");
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    opts["duplicate_action"] = json!("replace");
+    opts["duplicate_ticket"] = check(&opts)["ticket"].clone();
+    opts["duplicate_staged"] = json!(true);
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert_eq!(std::fs::read(&file).unwrap(), b"old");
+    opts["duplicate_staged"] = json!(false);
+    d.add(url, &opts.to_string()).unwrap();
+    assert!(!file.exists());
+    opts["sort"] = json!(false);
+    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    opts["duplicate_ticket"] = check(&opts)["ticket"].clone();
+    d.add(url, &opts.to_string()).unwrap();
+    assert!(!part_path(&dir, "a.bin").exists());
+    assert!(!d.inner.lock().records.contains_key("dl_a"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_provider_lookup_is_relative_and_does_not_expose_link() {
+    let dir = tmp("duplicate-provider");
+    let d = build(&dir, &["wifi_only"]);
+    let url = "https://example.test/secret?token=private";
+    let opts = json!({"name":"../a.bin", "folder":dir, "sort":true, "category":"Collection", "duplicate_staged":true});
+    let result = d.download_conflict(url, &opts.to_string()).unwrap();
+    assert_eq!(result["lookup"], "Collection/a.bin");
+    assert!(!result.to_string().contains("private"));
+    assert!(!result.to_string().contains("secret"));
+    assert!(!dir.join("Collection").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_failed_install_preserves_the_original() {
+    let dir = tmp("duplicate-save-failure");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    let url = "https://example.test/fresh";
+    let mut opts = json!({"name":"a.bin","sort":false,"duplicate_action":"replace"});
+    opts["duplicate_ticket"] = d.download_conflict(url, &opts.to_string()).unwrap()["conflict"]["ticket"].clone();
+    std::fs::create_dir(dir.join(STORE_FILE)).unwrap();
+    let result = d.add(url, &opts.to_string());
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
+    assert_eq!(rec(&d).held, 1000);
+    assert_eq!(d.inner.lock().records.len(), 1);
+    assert!(result.is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_resume_rejects_a_new_destination_owner() {
+    let (dir, port) = (tmp("duplicate-owner"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let url = format!("http://127.0.0.1:{port}/slow-claim.bin");
+    d.update("dl_a", |r, _| r.url = url.clone());
+    let mut opts = json!({"name":"proposed.bin","sort":false});
+    let lookup = d.download_conflict(&url, &opts.to_string()).unwrap();
+    opts["duplicate_plan"] = lookup["plan"].clone();
+    opts["duplicate_ticket"] = lookup["conflict"]["ticket"].clone();
+    let copy = d.clone();
+    let check = tokio::spawn(async move { copy.refresh_url("dl_a", &url, &opts.to_string()).await });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    let mut other = rec(&d);
+    other.id = "dl_b".into();
+    other.url = "https://example.test/other".into();
+    other.name = "proposed.bin".into();
+    d.inner.lock().records.insert(other.id.clone(), other);
+    assert_eq!(check.await.unwrap().unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(rec(&d).held, 1000);
+    assert_eq!(rec(&d).state, State::Paused(PauseReason::User));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Interrupt this thread only, immediately after unlink and before add's usual save.
+thread_local! {
+    pub(super) static INTERRUPT_REPLACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[tokio::test]
+async fn duplicate_restart_after_unlink_restores_the_replacement() {
+    let dir = tmp("duplicate-interruption");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    assert!(d.save());
+    let url = "https://example.test/fresh";
+    let mut opts = json!({"name":"a.bin","sort":false,"duplicate_action":"replace"});
+    opts["duplicate_ticket"] = d.download_conflict(url, &opts.to_string()).unwrap()["conflict"]["ticket"].clone();
+    INTERRUPT_REPLACE.set(true);
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.add(url, &opts.to_string())));
+    assert!(stopped.is_err() && !INTERRUPT_REPLACE.get());
+    assert!(!part_path(&dir, "a.bin").exists());
+    drop(d);
+    let restored = build(&dir, &["wifi_only"]);
+    let inner = restored.inner.lock();
+    assert_eq!(inner.records.len(), 1);
+    let new = inner.records.values().next().unwrap();
+    assert_ne!(new.id, "dl_a");
+    assert_eq!(new.url, url);
+    assert_eq!(new.requested_name.as_deref(), Some("a.bin"));
+    drop(inner);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_preflight_rejects_known_size_change_without_bytes_or_validator() {
+    let (dir, port) = (tmp("duplicate-empty"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::NeedsLink);
+    std::fs::write(part_path(&dir, "a.bin"), []).unwrap();
+    d.update("dl_a", |r, _| { r.held = 0; r.validator = None; });
+    let before = rec(&d);
+    let url = format!("http://127.0.0.1:{port}/other.bin");
+    let mut opts = json!({"name":"a.bin","sort":false});
+    let lookup = d.download_conflict(&url, &opts.to_string()).unwrap();
+    opts["duplicate_plan"] = lookup["plan"].clone();
+    opts["duplicate_ticket"] = lookup["conflict"]["ticket"].clone();
+    let err = d.refresh_url("dl_a", &url, &opts.to_string()).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FileChanged);
+    let after = rec(&d);
+    assert_eq!((after.url, after.size, after.state), (before.url, before.size, before.state));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_preflight_checks_parent_and_reserves_actual_fallback() {
+    let dir = tmp("duplicate-fallback");
+    let d = build(&dir, &["wifi_only"]);
+    std::fs::write(dir.join("Collection"), b"blocking file").unwrap();
+    let original = dir.join("a.bin");
+    std::fs::write(&original, b"original").unwrap();
+    let url = "https://example.test/new";
+    let mut opts = json!({"name":"a.bin","sort":true,"category":"Collection","duplicate_action":"check"});
+    opts["duplicate_plan"] = d.download_conflict(url, &opts.to_string()).unwrap()["plan"].clone();
+    let hit = d.download_conflict(url, &opts.to_string()).unwrap()["conflict"].clone();
+    assert_eq!(hit["state"], "file");
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    opts["duplicate_action"] = json!("keep");
+    let added = d.add(url, &opts.to_string()).unwrap();
+    let r = d.inner.lock().records[&added.id].clone();
+    assert_eq!(r.requested_name.as_deref(), Some("a (1).bin"));
+    assert!(r.sort_fallback && !r.sort_pending);
+    assert_eq!(PathBuf::from(&r.folder), dir);
+    assert_eq!(std::fs::read(original).unwrap(), b"original");
+    // The obstruction disappears while the new record is waiting. Its reservation stays put.
+    std::fs::remove_file(dir.join("Collection")).unwrap();
+    opts["duplicate_action"] = json!("replace");
+    opts["duplicate_ticket"] = hit["ticket"].clone();
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), b"original");
+    let flat = r#"{"name":"a (1).bin","sort":false,"duplicate_action":"check"}"#;
+    assert_eq!(d.add("https://example.test/third", &planned(&d, "https://example.test/third", flat)).unwrap_err().code, ErrorCode::Duplicate);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_preflight_freezes_the_sorted_reservation_before_transfer() {
+    let dir = tmp("duplicate-freeze");
+    let d = build(&dir, &["wifi_only"]);
+    let opts = r#"{"name":"a.bin","sort":true,"category":"Collection","duplicate_action":"check"}"#;
+    let added = d.add("https://example.test/new", &planned(&d, "https://example.test/new", opts)).unwrap();
+    let r = d.inner.lock().records[&added.id].clone();
+    assert!(!r.sort_pending && !r.sort_fallback);
+    assert_eq!(PathBuf::from(&r.folder), dir.join("Collection"));
+    assert_eq!(r.sorted_into.as_deref(), Some("Collection"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_plan_rechecks_clear_and_keep_when_the_type_folder_changes() {
+    let dir = tmp("duplicate-plan");
+    let d = build(&dir, &["wifi_only"]);
+    let url = "https://example.test/new";
+    let mut opts = json!({"name":"a.bin","sort":true,"category":"Collection","duplicate_action":"check"});
+    let poll = d.download_conflict(url, &opts.to_string()).unwrap();
+    assert!(poll["conflict"].is_null());
+    opts["duplicate_plan"] = poll["plan"].clone();
+    std::fs::write(dir.join("Collection"), b"blocked").unwrap();
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    std::fs::write(dir.join("a.bin"), b"old").unwrap();
+    let poll = d.download_conflict(url, &opts.to_string()).unwrap();
+    assert_eq!(poll["conflict"]["state"], "file");
+    opts["duplicate_action"] = json!("keep");
+    opts["duplicate_plan"] = poll["plan"].clone();
+    std::fs::remove_file(dir.join("Collection")).unwrap();
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert!(d.inner.lock().records.is_empty());
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), b"old");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_plan_requires_the_same_picked_tree_even_with_shared_staging() {
+    let dir = tmp("duplicate-tree");
+    let d = build(&dir, &["wifi_only"]);
+    let url = "https://example.test/new";
+    let mut opts = json!({"name":"a.bin","duplicate_action":"check","duplicate_staged":true,"duplicate_tree":"tree-one"});
+    let poll = d.download_conflict(url, &opts.to_string()).unwrap();
+    assert!(!poll.to_string().contains("tree-one"));
+    opts["duplicate_plan"] = poll["plan"].clone();
+    opts["duplicate_tree"] = json!("tree-two");
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    opts["duplicate_plan"] = Value::Null;
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert!(d.inner.lock().records.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_plan_staged_fallback_copies_to_the_checked_parent() {
+    let dir = tmp("duplicate-copy");
+    let d = build(&dir, &["wifi_only"]);
+    let url = "https://example.test/new";
+    std::fs::write(dir.join("Collection"), b"blocked").unwrap();
+    let opts = json!({"name":"a.bin","sort":true,"category":"Collection","duplicate_action":"check",
+        "folder":dir,"duplicate_staged":true,"duplicate_tree":"picked"}).to_string();
+    assert_eq!(d.download_conflict(url, &opts).unwrap()["lookup"], "a.bin");
+    let added = d.add(url, &planned(&d, url, &opts)).unwrap();
+    let r = d.inner.lock().records[&added.id].clone();
+    assert!(r.sort_fallback);
+    assert_eq!(r.sorted_into, None, "SAF copy must use the checked parent");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_tree_queued_add_keeps_its_destination_after_restart() {
+    let dir = tmp("duplicate-tree-restart");
+    let d = build(&dir, &["wifi_only"]);
+    let url = "https://example.test/a.bin";
+    let opts = json!({"name":"a.bin","paused":true,"duplicate_action":"check",
+        "duplicate_staged":true,"duplicate_tree":"tree-a","sort":false}).to_string();
+    let added = d.add(url, &planned(&d, url, &opts)).unwrap();
+    assert!(d.save());
+    drop(d);
+    let restored = build(&dir, &["wifi_only"]);
+    assert_eq!(restored.snapshots()[0]["delivery_tree"], "tree-a");
+    restored.update(&added.id, |r, _| { r.state = State::Finished; });
+    assert_eq!(restored.snapshots()[0]["delivery_tree"], "tree-a");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_tree_refresh_requires_the_original_plan_and_preserves_bytes() {
+    let (dir, port) = (tmp("duplicate-tree-refresh"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let url = format!("http://127.0.0.1:{port}/duplicate-good.bin");
+    let mut opts = json!({"name":"a.bin","sort":false,"duplicate_staged":true,"duplicate_tree":"tree-a",
+        "headers":{"Cookie":"sid=1"}});
+    let read = d.download_conflict(&url, &opts.to_string()).unwrap();
+    opts["duplicate_ticket"] = read["conflict"]["ticket"].clone();
+    let original = rec(&d).url;
+    opts["duplicate_tree"] = json!("tree-b");
+    let other = d.download_conflict(&url, &opts.to_string()).unwrap();
+    for (tree, plan) in [
+        ("tree-b", read["plan"].clone()),
+        ("tree-b", other["plan"].clone()), // An old ticket cannot be paired with a new plan either.
+        ("tree-a", Value::Null),
+    ] {
+        opts["duplicate_tree"] = json!(tree);
+        opts["duplicate_plan"] = plan;
+        assert_eq!(d.refresh_url("dl_a", &url, &opts.to_string()).await.unwrap_err().code, ErrorCode::InvalidState);
+        assert_eq!(rec(&d).url, original);
+        assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
+    }
+    opts["duplicate_plan"] = read["plan"].clone();
+    d.refresh_url("dl_a", &url, &opts.to_string()).await.unwrap();
+    assert_eq!(d.snapshots()[0]["delivery_tree"], "tree-a");
+    opts["duplicate_tree"] = json!("tree-b");
+    let other = d.download_conflict(&url, &opts.to_string()).unwrap();
+    assert_eq!(other["conflict"]["resumable"], false);
+    opts["duplicate_plan"] = other["plan"].clone();
+    opts["duplicate_ticket"] = other["conflict"]["ticket"].clone();
+    assert_eq!(d.refresh_url("dl_a", &url, &opts.to_string()).await.unwrap_err().code, ErrorCode::InvalidState);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_tree_foreign_name_checks_provider_before_any_fallback() {
+    let dir = tmp("duplicate-other-tree");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1, State::Finished);
+    d.update("dl_a", |r, _| r.delivery_tree = Some("tree-a".into()));
+    let old = rec(&d).url;
+    let url = "https://example.test/new";
+    let mut opts = json!({"name":"a.bin","folder":dir,"sort":false,"paused":true,
+        "duplicate_action":"check","duplicate_staged":true,"duplicate_tree":"tree-b"});
+    let check = |url: &str| d.download_conflict(url, &opts.to_string()).unwrap();
+    for staged in [false, true] {
+        if staged { std::fs::write(dir.join("a.bin"), b"still copying").unwrap(); }
+        let other = check(url);
+        assert_eq!(other["lookup"], "a.bin");
+        assert_eq!(other["conflict"]["state"], "staging");
+        assert_eq!(other["conflict"]["replaceable"], false);
+        assert_eq!(other["conflict"]["resumable"], false);
+        let link = check(&old);
+        assert_eq!(link["lookup"], "a.bin");
+        assert_eq!(link["conflict"]["id"], "dl_a");
+        assert_eq!(link["conflict"]["state"], "finished");
+        assert_eq!(d.add(url, &planned(&d, url, &opts.to_string())).unwrap_err().code, ErrorCode::Duplicate);
+    }
+    opts["duplicate_action"] = json!("keep");
+    let kept = d.add(url, &planned(&d, url, &opts.to_string())).unwrap();
+    assert_eq!(d.inner.lock().records[&kept.id].requested_name.as_deref(), Some("a (1).bin"));
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), b"still copying");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_tree_same_name_rows_follow_the_selected_tree() {
+    let dir = tmp("duplicate-tree-pair");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1, State::Finished);
+    d.update("dl_a", |r, _| r.delivery_tree = Some("tree-a".into()));
+    let mut b = rec(&d);
+    let url = b.url.clone();
+    b.id = "dl_b".into();
+    b.url = "https://example.test/b".into();
+    b.delivery_tree = Some("tree-b".into());
+    d.inner.lock().records.insert(b.id.clone(), b);
+    for (tree, id) in [("tree-a", "dl_a"), ("tree-b", "dl_b")] {
+        let opts = json!({"name":"a.bin","folder":dir,"sort":false,"duplicate_staged":true,"duplicate_tree":tree});
+        let hit = d.download_conflict(&url, &opts.to_string()).unwrap();
+        assert_eq!(hit["conflict"]["id"], id);
+        assert_eq!(hit["conflict"]["replaceable"], false);
+        assert!(hit.get("lookup").is_none());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_tree_foreign_reservation_cannot_mask_a_numbered_exact_link() {
+    let dir = tmp("duplicate-numbered-link");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| r.delivery_tree = Some("tree-a".into()));
+    let url = "https://example.test/b";
+    let mut b = rec(&d);
+    b.id = "dl_b".into();
+    b.name = "a (1).bin".into();
+    b.url = url.into();
+    b.delivery_tree = Some("tree-b".into());
+    b.added_at += 1;
+    std::fs::write(part_path(&dir, &b.name), vec![8u8; 1000]).unwrap();
+    d.inner.lock().records.insert(b.id.clone(), b);
+    let mut opts = json!({"name":"a.bin","folder":dir,"sort":false,"duplicate_staged":true,"duplicate_tree":"tree-b"});
+    for shared_url in [false, true] {
+        if shared_url {
+            d.update("dl_a", |r, _| r.url = url.into());
+        }
+        let hit = d.download_conflict(url, &opts.to_string()).unwrap();
+        assert_eq!(hit["lookup"], "a.bin");
+        assert_eq!(hit["conflict"]["id"], "dl_b");
+        assert_eq!(hit["conflict"]["resumable"], true);
+        assert_eq!(hit["conflict"]["replaceable"], false);
+        opts["duplicate_ticket"] = hit["conflict"]["ticket"].clone();
+        opts["duplicate_plan"] = hit["plan"].clone();
+        let decision = parse_options(&opts.to_string()).unwrap();
+        let inner = d.inner.lock();
+        assert!(d.current_decision(&inner, "dl_b", url, &dir, &decision));
+        assert!(!d.current_decision(&inner, "dl_a", url, &dir, &decision));
+        assert_eq!(d.claim(&inner, url, &dir, &decision, "keep").unwrap(), "a (2).bin");
+    }
+    let decision = parse_options(&opts.to_string()).unwrap();
+    d.update("dl_a", |r, _| r.delivery_tree = Some("tree-b".into()));
+    assert!(!d.current_decision(&d.inner.lock(), "dl_b", url, &dir, &decision));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_tree_signed_link_after_restart_still_requires_matching_bytes() {
+    let port = serve().await;
+    for fill in [9u8, 7] {
+        let dir = tmp("duplicate-signed-restart");
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.update("dl_a", |r, _| r.delivery_tree = Some("tree-a".into()));
+        let mut b = rec(&d);
+        b.id = "dl_b".into();
+        b.name = "a (1).bin".into();
+        b.url = format!("http://127.0.0.1:{port}/signed.bin?token=old");
+        b.needs_login = true;
+        b.delivery_tree = Some("tree-b".into());
+        let part = part_path(&dir, &b.name);
+        std::fs::write(&part, vec![fill; 1000]).unwrap();
+        d.inner.lock().records.insert(b.id.clone(), b);
+        assert!(d.save());
+        drop(d);
+
+        let d = build(&dir, &[]);
+        let url = format!("http://127.0.0.1:{port}/signed.bin?token=new");
+        let restored = || d.inner.lock().records["dl_b"].clone();
+        assert_eq!(restored().state, State::NeedsLink);
+        assert_eq!(restored().url, safe_url(&url));
+        let mut opts = json!({"name":"a.bin","folder":dir,"sort":false,"duplicate_staged":true,"duplicate_tree":"tree-b"});
+        let unrelated = url.replace("signed.bin", "different.bin");
+        let other = d.download_conflict(&unrelated, &opts.to_string()).unwrap();
+        assert_eq!(other["conflict"]["state"], "staging");
+        let hit = d.download_conflict(&url, &opts.to_string()).unwrap();
+        assert_eq!(hit["lookup"], "a.bin");
+        assert_eq!(hit["conflict"]["id"], "dl_b");
+        assert_eq!(hit["conflict"]["resumable"], true);
+        assert_eq!(hit["conflict"]["replaceable"], false);
+        opts["duplicate_plan"] = hit["plan"].clone();
+        opts["duplicate_ticket"] = hit["conflict"]["ticket"].clone();
+        let result = d.refresh_url("dl_b", &url, &opts.to_string()).await;
+        if fill == 7 {
+            result.unwrap();
+            assert_eq!(restored().url, url);
+        } else {
+            assert_eq!(result.unwrap_err().code, ErrorCode::FileChanged);
+            assert_eq!(restored().state, State::NeedsLink);
+            assert_eq!(restored().url, safe_url(&url));
+        }
+        assert_eq!(std::fs::read(&part).unwrap(), vec![fill; 1000]);
+        assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
