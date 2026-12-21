@@ -181,12 +181,36 @@ class TransfersStateTest {
     }
 
     @Test
+    fun `a debrid job keeps its files, unknown size and all`() {
+        val row = debridRow(
+            mapOf(
+                "id" to "j1",
+                "files" to listOf(
+                    mapOf("key" to "a/b.mkv", "path" to "B/b.mkv", "size" to 10, "chosen" to true, "downloadId" to "d1"),
+                    mapOf("key" to "a/c.srt", "path" to "B/c.srt"),
+                ),
+            ),
+        )
+        assertEquals(listOf("a/b.mkv", "a/c.srt"), row.files.map { it.key })
+        assertEquals(10L, row.files[0].size)
+        assertEquals("d1", row.files[0].downloadId)
+        assertNull(row.files[1].size)
+        assertFalse(row.files[1].chosen)
+        assertNull(row.files[1].downloadId)
+    }
+
+    @Test
     fun `the store publishes the mapped event and clears`() {
         val store = TransfersStore()
         assertEquals(TransfersState(), store.state.value)
+        assertFalse(store.state.value.listsLive)
         store.onTelemetry(mapOf("torrents" to listOf(snapshot(mapOf("downBps" to 9)))))
         assertEquals(9L, store.state.value.totalDownloadSpeedBytes)
         assertEquals(1, store.state.value.torrents.size)
+        assertTrue(store.state.value.listsLive)
+        // An empty event still counts as a list: everything missing from it is gone.
+        store.onTelemetry(emptyMap())
+        assertTrue(store.state.value.listsLive)
         store.clear()
         assertEquals(TransfersState(), store.state.value)
     }

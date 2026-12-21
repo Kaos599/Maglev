@@ -121,7 +121,16 @@ internal data class DownloadRow(
     val finishedAt: Long,
 )
 
-/** One debrid job's list row, the scalar fields of `DebridJob`. Its files belong to the detail screen. */
+/** One file of a debrid job (`DebridJobFile`): the key a choice sends, its path, and the link download it started. */
+internal data class DebridFile(
+    val key: String,
+    val path: String,
+    val size: Long?,
+    val chosen: Boolean,
+    val downloadId: String?,
+)
+
+/** One debrid job's list row, the scalar fields of `DebridJob` and its files (the detail screen reads them). */
 internal data class DebridRow(
     val id: String,
     val service: String,
@@ -136,9 +145,14 @@ internal data class DebridRow(
     val stillOnService: Boolean,
     val addedByMaglev: Boolean?,
     val addedAt: Long,
+    val files: List<DebridFile> = emptyList(),
 )
 
-/** What one `onTelemetry` event says: the rows and the totals `aggregateSnapshots` computes. */
+/**
+ * What one `onTelemetry` event says: the rows and the totals `aggregateSnapshots` computes.
+ * [listsLive] is the React Native `listsLive`: true once the first list arrived, so a detail
+ * screen opened from a notification waits instead of saying its job is gone.
+ */
 internal data class TransfersState(
     val torrents: List<TorrentRow> = emptyList(),
     val downloads: List<DownloadRow> = emptyList(),
@@ -148,6 +162,7 @@ internal data class TransfersState(
     val activeDownloads: Int = 0,
     val activeUploads: Int = 0,
     val serviceBlocked: Boolean = false,
+    val listsLive: Boolean = false,
 )
 
 /**
@@ -274,6 +289,16 @@ internal fun debridRow(raw: Map<String, Any?>): DebridRow = DebridRow(
     stillOnService = raw.flag("stillOnService"),
     addedByMaglev = raw.booleanOrNull("addedByMaglev"),
     addedAt = raw.long("addedAt"),
+    files = rows(raw["files"]).map(::debridFile),
+)
+
+/** A `DebridJobFile`: an unknown size stays null, and a missing `chosen` reads false (never assumed chosen). */
+internal fun debridFile(raw: Map<String, Any?>): DebridFile = DebridFile(
+    key = raw.text("key"),
+    path = raw.text("path"),
+    size = raw.longOrNull("size"),
+    chosen = raw.flag("chosen"),
+    downloadId = raw.textOrNull("downloadId"),
 )
 
 // ---------------------------------------------------------------------------
@@ -348,7 +373,8 @@ internal class TransfersStore {
     val state: StateFlow<TransfersState> = _state.asStateFlow()
 
     fun onTelemetry(payload: Map<String, Any?>) {
-        _state.value = transfersState(payload)
+        // Once an event arrived, the list is live: a job missing from it is gone, not still coming.
+        _state.value = transfersState(payload).copy(listsLive = true)
     }
 
     /** Drops the list, for a shutdown or a test. */
