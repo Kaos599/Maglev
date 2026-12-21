@@ -38,47 +38,45 @@ import com.maglev.engine.ui.theme.MaglevTypeSize
  */
 internal fun maglevComposeScreens(context: Context): ComposeScreenRegistry =
     ComposeScreenRegistry(
-        buildMap {
+        mapOf(
             // A debug destination, not in DESTINATIONS: the host pushes it in debug builds to prove the layer.
-            put("/compose-spike") { ComposeScreen { params, navigation -> ComposeSpikeScreen(params, navigation) } }
+            "/compose-spike" to ComposeScreen { params, navigation -> ComposeSpikeScreen(params, navigation) },
             // Settings › Tips, the pilot screen (US54).
-            put("/settings/tips") {
-                ComposeScreen { params, navigation ->
-                    TipsScreen(params, navigation, TipsPositionStore(context))
-                }
-            }
+            "/settings/tips" to ComposeScreen { params, navigation ->
+                TipsScreen(params, navigation, TipsPositionStore(context))
+            },
             // The Settings hub (US06). Every row opens its page; a search result carries the focus id.
-            put("/settings") {
-                ComposeScreen { _, navigation ->
-                    val hub = ComposeData.hub
-                    if (hub != null) {
-                        val assistant by ComposeData.assistantOn.collectAsState()
-                        SettingsHubScreen(navigation, hub, ComposeData.engineStatus, assistantOn = assistant)
-                    }
+            "/settings" to ComposeScreen { _, navigation ->
+                val hub = ComposeData.hub
+                if (hub != null) {
+                    val assistant by ComposeData.assistantOn.collectAsState()
+                    SettingsHubScreen(navigation, hub, ComposeData.engineStatus, assistantOn = assistant)
                 }
-            }
+            },
             // Settings › Appearance (US39). The stores are the host's one each; a screen never opens its own.
-            put("/settings/interface") {
-                ComposeScreen { _, navigation ->
-                    val settings = ComposeData.settings
-                    val nameLines = ComposeData.nameLines
-                    val tabPrefs = ComposeData.tabPrefs
-                    if (settings != null && nameLines != null && tabPrefs != null) {
-                        InterfaceScreen(navigation, settings, nameLines, tabPrefs)
-                    }
+            "/settings/interface" to ComposeScreen { _, navigation ->
+                val settings = ComposeData.settings
+                val nameLines = ComposeData.nameLines
+                val tabPrefs = ComposeData.tabPrefs
+                if (settings != null && nameLines != null && tabPrefs != null) {
+                    InterfaceScreen(navigation, settings, nameLines, tabPrefs)
                 }
-            }
-            // The Assistant tab (US01). It registers once the Kotlin chat host exists: the screen
-            // draws the host's one chat state, and a hostless composer would do nothing.
-            val assistant = ComposeData.assistantChat
-            val assistantPrefs = ComposeData.assistantPrefs
-            if (assistant != null && assistantPrefs != null) {
-                put("/assistant") {
-                    ComposeScreen { _, navigation -> AssistantScreen(assistant, assistantPrefs, navigation) }
-                }
-            }
-        },
+            },
+        ) + assistantScreens(),
     )
+
+/**
+ * The Assistant tab (US01), registered once the Kotlin chat host exists: the screen draws the
+ * host's one chat state, and a hostless composer would be a button that does nothing. Until
+ * then the Assistant tab stays on the React Native screen.
+ */
+private fun assistantScreens(): Map<String, ComposeScreen> {
+    val assistant = ComposeData.assistantChat ?: return emptyMap()
+    val prefs = ComposeData.assistantPrefs ?: return emptyMap()
+    return mapOf(
+        "/assistant" to ComposeScreen { _, navigation -> AssistantScreen(assistant, prefs, navigation) },
+    )
+}
 
 /** Debug page: the theme's roles, its spacing scale and its type slots, so the bridge is visible. */
 @Composable

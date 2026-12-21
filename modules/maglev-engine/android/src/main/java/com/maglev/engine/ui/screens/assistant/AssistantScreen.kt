@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,10 +45,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
@@ -339,29 +338,34 @@ private fun ChatBody(
 private fun EmptyChat(providerName: String, onPick: (String) -> Unit, onCapabilities: () -> Unit) {
     val colors = MaglevTheme.colors
     val type = MaglevTheme.type
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(MaglevSpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(MaglevSpacing.lg),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
-            SUGGESTIONS.forEach { suggestion -> Chip(label = suggestion, onPress = { onPick(suggestion) }) }
+    // The RN scroll's content grows to the screen and centres (flexGrow: 1, justifyContent: center).
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val viewport = maxHeight
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = viewport)
+                .padding(MaglevSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MaglevSpacing.lg, Alignment.CenterVertically),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(MaglevSpacing.sm)) {
+                SUGGESTIONS.forEach { suggestion -> Chip(label = suggestion, onPress = { onPick(suggestion) }) }
+            }
+            KitText(
+                AssistantCopy.privacyProvider(providerName),
+                type.body.copy(lineHeight = 18.sp),
+                colors.textMuted,
+                fontSize = MaglevTypeSize.md,
+            )
+            KitText(
+                AssistantCopy.PRIVACY_SAVED,
+                type.body.copy(lineHeight = 18.sp),
+                colors.textMuted,
+                fontSize = MaglevTypeSize.md,
+            )
+            Button(AssistantCopy.WHAT_CAN_IT_DO, onPress = onCapabilities, variant = ButtonVariant.Ghost)
         }
-        KitText(
-            AssistantCopy.privacyProvider(providerName),
-            type.body.copy(lineHeight = 18.sp),
-            colors.textMuted,
-            fontSize = MaglevTypeSize.md,
-        )
-        KitText(
-            AssistantCopy.PRIVACY_SAVED,
-            type.body.copy(lineHeight = 18.sp),
-            colors.textMuted,
-            fontSize = MaglevTypeSize.md,
-        )
-        Button(AssistantCopy.WHAT_CAN_IT_DO, onPress = onCapabilities, variant = ButtonVariant.Ghost)
     }
 }
 
