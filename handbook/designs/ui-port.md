@@ -95,6 +95,20 @@ The Settings tab: `ui/screens/settings/hub/` ports `app/(tabs)/settings.tsx` wit
 
 **Unverified.** No Compose artifacts and no emulator here: `SettingsHubScreen`, the focus provider and the tab-bar collection are source-checked only, never compiled or rendered, and no Gradle build or instrumentation test ran. The JVM suite proves the pure rows, search and parsing, not the composables.
 
+## Settings · Network (US42)
+
+`ui/screens/settings/network/` ports `app/settings/network.tsx` with the shared parts it reads (`SettingsPage`, `Card`, `ListRow`, `Toggle`, `NetworkRestartBanner`, `utils/networkStatus.ts`, `networkAdvancedCopy`).
+
+- **Copy and structure.** `NetworkCopy.kt` carries all 14 strings: the page title, the three switches with their subtitles, the Advanced row and the restart banner's title, action, busy label and two notices. `NetworkLogic.kt` holds the pure decisions: the three rows in the RN order and the field each writes, the change itself, the banner (only a true pending answer; `Restarting…` while busy) and the RN timings (700 ms after a change, a 4 s notice).
+- **Settings.** `SettingsStore` now carries the network section beside the appearance one and writes each section only when it changes, so a network save never rewrites appearance from a stale copy. A saved change is handed to the engine's governance rules: the same `setGovernance` the JavaScript applies, on the same serialized thread, with every other field kept (`EngineHost.currentGovernance`). The three switches are Android governance rules; the Rust config is untouched because these fields are not part of it.
+- **Downloader status.** `NetworkStatus.kt` and `NetworkStatusStore.kt` port `useNetworkStatus`: `restart_pending` in either casing, an unknown answer is no banner, one restart at a time, and the notice is the outcome. The read and restart calls are injected; the wiring passes `EngineHost.call { NativeCore.nativeGetEffectiveConfig() }` and `EngineHost.restartEngine()` (feeding `ComposeData.onInitResult`), the same calls the module makes.
+
+**Verification.** `scripts/test-compose-network.js` compares the copy string by string in both directions, the three rows and their saved keys with the RN order, the Advanced row and its route, the banner states and timings, the accessibility contract (a `Switch` role with a 44 dp target, a label per row, focus anchors, a live-region banner) and the wiring (one `SettingsStore`, an injected status store, no kv read or hex in the screen, governance applied on the JS thread). The settings JVM suite now compiles the five new pure files against `android.jar` with the cached Kotlin compiler and runs `NetworkSettingsTest`, `NetworkStatusTest` and `NetworkLogicTest` (61 JUnit tests in all). The screen was also compiled for real against the cached Compose 1.7.6 artifacts and the Compose compiler plugin 2.2.10.
+
+**Known divergences.** The restart notice is an inline `Banner` that clears after 4 s, not the app-wide snackbar (the Compose layer has no notice host yet). The banner reads only the downloader's `restart_pending`, not the JavaScript bridge's older `restartRequired` fallback: an unknown answer shows nothing. The block-list status the same RN helper reads is not ported: it belongs to the Advanced network page, which is not. The effective-config read and the restart run on `Dispatchers.IO`, where the module serializes them on the engine's control thread. While the JavaScript settings provider still runs it keeps its own in-memory copy, so it does not see this change until the app restarts (the same one-writer limit as Appearance).
+
+**Unverified.** No emulator or device here, so nothing was rendered or tapped, and no Gradle build ran. The composable compile used the kit and settings-focus files as fixed on `spike/ui-build` (`aedb750ff`, `8d4b6c3fa`): this branch predates those compile fixes (a duplicate `FocusTarget` and kit lines Compose 1.7 rejects), so the same files do not compile as they stand here.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
