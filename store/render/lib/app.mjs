@@ -123,21 +123,21 @@ export function tabBar(active, { show = [] } = {}) {
 }
 
 /** App font files: Inter and Silkscreen (the Clean font style), Space Mono (Retro and Mono). */
-const FONT_DIR = path.join(ROOT, 'node_modules', '@expo-google-fonts');
+const FONT_DIR = path.join(ROOT, 'android', 'app', 'src', 'main', 'res', 'font');
 export const fontFaces = () =>
   [
-    ['Inter', 400, 'inter/400Regular/Inter_400Regular.ttf'],
-    ['Inter', 500, 'inter/500Medium/Inter_500Medium.ttf'],
-    ['Inter', 600, 'inter/600SemiBold/Inter_600SemiBold.ttf'],
-    ['Inter', 700, 'inter/700Bold/Inter_700Bold.ttf'],
-    ['Silkscreen', 400, 'silkscreen/400Regular/Silkscreen_400Regular.ttf'],
+    ['Inter', 400, 'inter_400regular.ttf'],
+    ['Inter', 500, 'inter_500medium.ttf'],
+    ['Inter', 600, 'inter_600semi_bold.ttf'],
+    ['Inter', 700, 'inter_700bold.ttf'],
+    ['Silkscreen', 400, 'silkscreen_400regular.ttf'],
     // The Retro and Mono font styles (constants/fontStyles.ts).
-    ['Space Mono', 400, 'space-mono/400Regular/SpaceMono_400Regular.ttf'],
-    ['Space Mono', 700, 'space-mono/700Bold/SpaceMono_700Bold.ttf'],
+    ['Space Mono', 400, 'space_mono_400regular.ttf'],
+    ['Space Mono', 700, 'space_mono_700bold.ttf'],
   ]
     .map(([f, w, p]) => {
       const file = path.join(FONT_DIR, p);
-      if (!fs.existsSync(file)) throw new Error(`missing font ${file}: run npm install in the repo first`);
+      if (!fs.existsSync(file)) throw new Error(`missing font ${file}`);
       return `@font-face{font-family:${f};font-weight:${w};src:url(${pathToFileURL(file).href})}`;
     })
     .join('\n');

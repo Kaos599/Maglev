@@ -10,8 +10,8 @@ SITE_DATE=YYYY-MM-DD node site/build/build-site.mjs && node site/build/verify.mj
 ```
 
 `render.mjs <id> [<id> ...]` renders single frames (and skips the fastlane copy and the site screens).
-Needs Node 22.18 or newer (it imports the app's `.ts` files directly), the repo's `node_modules` (fonts),
-and `playwright-core` with its headless Chromium, found the same way as `site/build/verify.mjs` does
+Needs Node 22.18 or newer (it imports the app's `.ts` files directly), and `playwright-core` with its
+headless Chromium, found the same way as `site/build/verify.mjs` does
 (`npx --yes playwright-core@1.58.2 --version` once, or set `PLAYWRIGHT_CORE`). `encode-site.py` needs
 Pillow 11.2 or newer; `sharp` is not in the app's dependencies.
 
@@ -31,7 +31,7 @@ Pillow 11.2 or newer; `sharp` is not in the app's dependencies.
 |---|---|
 | Words | `constants/copy.ts`, `utils/subtitles/copy.ts`, `utils/browser/hardening.ts`. Transfers cards take their status line, button and file icon from the app's own model (`components/transfers/model.ts`, `utils/downloadCopy.ts`, `utils/cardIcon.ts`). Words written inline in a component are checked with `inline(file, text)` in `lib/app.mjs`: the render stops if the app no longer says them. |
 | Colours | `buildColors()` from `constants/theme.ts`, the default OLED theme with the lime accent |
-| Fonts | Inter and Silkscreen from `node_modules/@expo-google-fonts` (the Clean font style) |
+| Fonts | Inter and Silkscreen (the Clean font style) and Space Mono (Retro and Mono), from the app's `android/app/src/main/res/font/` |
 | Icons | `components/icons.generated.ts` (Pixelarticons) and the tab glyphs in `components/tabs/tabGlyphs.ts` |
 | Tab bar | `defaultTabPrefs()` and `visibleTabs()` from `components/tabs/tabPrefs.ts`, labels from `app/(tabs)/_layout.tsx` |
 | Sizes, speeds, time left | `constants/format.ts` and `utils/rates.ts`, from the bytes and seconds in `data.json` |
