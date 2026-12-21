@@ -239,22 +239,62 @@ function balanced(src) {
 
   const downloadTs = tsProps(tsInterface(engineTypes, 'DownloadSnapshot'));
   const downloadKt = kotlinParams(transfers, 'DownloadRow') || [];
+  // A Kotlin field named after a TS field it reads through a nested object, and the TS field
+  // each of those comes from.
   const DOWNLOAD_RENAMES = {
     etaSeconds: 'eta',
     errorCode: 'error',
     errorMessage: 'error',
     errorHttpStatus: 'error',
   };
-  const downloadMissing = downloadKt.filter((f) => !downloadTs.includes(f) && !DOWNLOAD_RENAMES[f]);
-  check(`DownloadRow: every Kotlin field is a DownloadSnapshot field or a documented read${downloadMissing.length ? ' (' + downloadMissing.join(', ') + ')' : ''}`, downloadMissing.length === 0);
+  const DOWNLOAD_TS_ALIASES = {
+    eta: ['etaSeconds'],
+    error: ['errorCode', 'errorMessage', 'errorHttpStatus'],
+  };
+  // What the transfers list does not read; another screen or layer owns it. A row only grows
+  // when a ported screen needs the field.
+  const DOWNLOAD_UNMAPPED = {
+    origin: 'the batch queue owns it',
+    sound: 'the add screens own it',
+    boostOff: 'the list does not show it',
+    downLimitBps: 'the download sheet owns it',
+    extractAudio: 'the download sheet owns it',
+    remuxToMp4: 'the download sheet owns it',
+    sessionBytes: 'Stats owns it',
+    bytesWifi: 'Stats owns it',
+    bytesMobile: 'Stats owns it',
+    boostMobileBytes: 'Stats owns it',
+    sortedInto: 'the download sheet owns it',
+    stats: 'Stats owns it',
+    fileKey: 'the download sheet owns it',
+  };
+  const mappedFromTs = (f) => downloadKt.includes(f) || (DOWNLOAD_TS_ALIASES[f] || []).every((k) => downloadKt.includes(k));
+  const downloadMissing = downloadTs.filter((f) => !mappedFromTs(f) && !DOWNLOAD_UNMAPPED[f]);
+  check(`DownloadRow: ${downloadTs.length} DownloadSnapshot fields, all mapped or documented${downloadMissing.length ? ' (missing: ' + downloadMissing.join(', ') + ')' : ''}`, downloadMissing.length === 0);
+  check('DownloadRow: a documented miss is still real', Object.keys(DOWNLOAD_UNMAPPED).every((f) => downloadTs.includes(f) && !downloadKt.includes(f)));
+  const downloadExtra = downloadKt.filter((f) => !downloadTs.includes(f) && !DOWNLOAD_RENAMES[f]);
+  check(`DownloadRow: no field TS does not have${downloadExtra.length ? ' (' + downloadExtra.join(', ') + ')' : ''}`, downloadExtra.length === 0);
   check('DownloadRow maps eta to etaSeconds and keeps -1', /etaSeconds = raw\.long\("eta"\)/.test(transfers));
   check('DownloadStream is kind/segmentsDone/segmentsTotal',
     (kotlinParams(transfers, 'DownloadStream') || []).join() === tsProps(tsInterface(engineTypes, 'DownloadStream')).join());
-  check('a download row keeps its segments and stream', /segmentsMobile = raw\.int\("segmentsMobile"\)/.test(transfers) && /stream = streamOf\(raw\["stream"\]\)/.test(transfers));
+  // Both directions of the read: every row field comes from the payload key it names (or from
+  // the TS field it renames), so a declared field cannot be a constant.
+  const readKeys = new Set();
+  for (const m of transfers.matchAll(/raw\.\w+\("([^"]+)"\)|raw\["([^"]+)"\]/g)) readKeys.add(m[1] || m[2]);
+  const downloadUnread = downloadKt.filter((f) => !readKeys.has(DOWNLOAD_RENAMES[f] || f));
+  check(`DownloadRow: every field is fed from the payload${downloadUnread.length ? ' (' + downloadUnread.join(', ') + ')' : ''}`, downloadUnread.length === 0);
   const debridTs = tsProps(tsInterface(engineTypes, 'DebridJob'));
   const debridKt = kotlinParams(transfers, 'DebridRow') || [];
-  const debridMissing = debridKt.filter((f) => !debridTs.includes(f) && !DOWNLOAD_RENAMES[f]);
-  check(`DebridRow: every Kotlin field is a DebridJob field or a documented read${debridMissing.length ? ' (' + debridMissing.join(', ') + ')' : ''}`, debridMissing.length === 0);
+  const DEBRID_RENAMES = { errorCode: 'error', errorMessage: 'error' };
+  const DEBRID_TS_ALIASES = { error: ['errorCode', 'errorMessage'] };
+  const DEBRID_UNMAPPED = { files: 'the detail screen owns them' };
+  const debridMissing = debridTs.filter((f) => !(debridKt.includes(f) || (DEBRID_TS_ALIASES[f] || []).every((k) => debridKt.includes(k))) && !DEBRID_UNMAPPED[f]);
+  check(`DebridRow: ${debridTs.length} DebridJob fields, all mapped or documented${debridMissing.length ? ' (missing: ' + debridMissing.join(', ') + ')' : ''}`, debridMissing.length === 0);
+  check('DebridRow: a documented miss is still real', Object.keys(DEBRID_UNMAPPED).every((f) => debridTs.includes(f) && !debridKt.includes(f)));
+  const debridExtra = debridKt.filter((f) => !debridTs.includes(f) && !DEBRID_RENAMES[f]);
+  check(`DebridRow: no field TS does not have${debridExtra.length ? ' (' + debridExtra.join(', ') + ')' : ''}`, debridExtra.length === 0);
+  const debridUnread = debridKt.filter((f) => !readKeys.has(DEBRID_RENAMES[f] || f));
+  check(`DebridRow: every field is fed from the payload${debridUnread.length ? ' (' + debridUnread.join(', ') + ')' : ''}`, debridUnread.length === 0);
   check('DebridRow keeps addedByMaglev unknown when the engine is older', /val addedByMaglev: Boolean\?/.test(transfers) && /booleanOrNull\("addedByMaglev"\)/.test(transfers));
 
   console.log('Transfers: the same defaults, the same totals');
@@ -314,7 +354,7 @@ function balanced(src) {
     check(`${file} exists`, fs.existsSync(path.join(ROOT, DATA_TEST, file)));
   }
   const transferTest = read(`${DATA_TEST}/TransfersStateTest.kt`);
-  for (const name of ['totals count torrents like aggregateSnapshots', 'progress is a percentage', 'an unknown time left is 0', 'peers seen stays null', 'flags are true only when true', 'move progress exists only while moving', 'held bytes fall back', 'the store publishes']) {
+  for (const name of ['totals count torrents like aggregateSnapshots', 'progress is a percentage', 'an unknown time left is 0', 'peers seen stays null', 'flags are true only when true', 'move progress exists only while moving', 'held bytes fall back', 'a waiting download keeps the fields', 'a file already in the folder', 'an audio conversion', 'the store publishes']) {
     check(`the transfers test covers ${name}`, transferTest.includes(name));
   }
   const settingsTest = read(`${DATA_TEST}/SettingsStateTest.kt`);
