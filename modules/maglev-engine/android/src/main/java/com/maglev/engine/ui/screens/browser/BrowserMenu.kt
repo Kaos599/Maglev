@@ -39,6 +39,7 @@ import com.maglev.engine.ui.kit.PixelIcon
 import com.maglev.engine.ui.kit.PressableScale
 import com.maglev.engine.ui.kit.Sheet
 import com.maglev.engine.ui.kit.Toggle
+import com.maglev.engine.ui.kit.a11yHidden
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
@@ -183,7 +184,8 @@ internal fun IconActionRow(actions: List<IconAction>) {
                         action.label,
                         type.body,
                         labelTint,
-                        fontSize = MaglevTypeSize.xs,
+                        Modifier.a11yHidden(),
+                        MaglevTypeSize.xs,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,

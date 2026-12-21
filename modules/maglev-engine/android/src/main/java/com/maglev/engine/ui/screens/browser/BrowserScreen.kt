@@ -66,6 +66,7 @@ import com.maglev.engine.ui.kit.PixelIcon
 import com.maglev.engine.ui.kit.PressableScale
 import com.maglev.engine.ui.kit.ProgressBar
 import com.maglev.engine.ui.kit.TextField
+import com.maglev.engine.ui.kit.a11yHidden
 import com.maglev.engine.ui.theme.MaglevRadius
 import com.maglev.engine.ui.theme.MaglevSpacing
 import com.maglev.engine.ui.theme.MaglevTheme
@@ -344,27 +345,30 @@ internal fun BrowserScreen(
             menuOpen = false
             siteOpen = true
         },
-        onBookmark = actions.onBookmark,
-        onEditBookmark = actions.onEditBookmark,
-        onReload = { if (state.loading) actions.onStop() else actions.onReload() },
+        onBookmark = { menuOpen = false; actions.onBookmark() },
+        onEditBookmark = { menuOpen = false; actions.onEditBookmark() },
+        onReload = {
+            menuOpen = false
+            if (state.loading) actions.onStop() else actions.onReload()
+        },
         onBack = {
             menuOpen = false
             if (state.canGoBack) actions.onGoBack() else leave()
         },
-        onForward = actions.onGoForward,
-        onShare = { actions.onShare(currentUrl, pageTitle) },
+        onForward = { menuOpen = false; actions.onGoForward() },
+        onShare = { menuOpen = false; actions.onShare(currentUrl, pageTitle) },
         onBookmarks = { menuOpen = false; navigation.open("/browser-bookmarks") },
         onHistory = { menuOpen = false; navigation.open("/browser-history") },
         onBrowserSettings = { menuOpen = false; navigation.open("/settings/browser") },
         onCloseBrowser = { menuOpen = false; leave() },
-        onSetVisitExempt = actions.onSetVisitExempt,
+        onSetVisitExempt = { menuOpen = false; actions.onSetVisitExempt(it) },
         inTab = inTab,
     )
 
     SiteSettingsSheet(
         visible = siteOpen,
         onClose = { siteOpen = false },
-        host = pageHost,
+        host = pageHost.ifEmpty { hostOf(currentRedirects.firstOrNull()?.sourceUrl ?: "") },
         secure = if (pageOnlyUrl.isNotEmpty()) state.page?.secure else null,
         adBlockOn = state.prefs.adBlock,
         adsAllowed = allowedHere,
@@ -472,14 +476,17 @@ private fun AddressBar(
                 PressableScale(
                     onPress = onOpenSite,
                     modifier =
-                        Modifier.size(MaglevTouch.min).semantics {
-                            contentDescription =
-                                padlockLabel(
-                                    if (pageUrl.isEmpty()) null else pageUrl,
-                                    state.page?.secure == true,
-                                    hasBlockedRedirect,
-                                )
-                        },
+                        Modifier
+                            .height(MaglevTouch.min)
+                            .widthIn(min = MaglevTouch.min)
+                            .semantics {
+                                contentDescription =
+                                    padlockLabel(
+                                        if (pageUrl.isEmpty()) null else pageUrl,
+                                        state.page?.secure == true,
+                                        hasBlockedRedirect,
+                                    )
+                            },
                     shape = shape,
                 ) {
                     Row(
@@ -492,7 +499,7 @@ private fun AddressBar(
                             color = if (padlockWarns(if (pageUrl.isEmpty()) null else pageUrl, state.page?.secure == true)) colors.warning else colors.textMuted,
                         )
                         if (hasBlockedRedirect) {
-                            KitText(SiteSheetCopy.redirectBlocked, type.body, colors.warning, fontSize = MaglevTypeSize.xs, maxLines = 1)
+                            KitText(SiteSheetCopy.redirectBlocked, type.body, colors.warning, Modifier.a11yHidden(), MaglevTypeSize.xs, maxLines = 1)
                         }
                     }
                 }
@@ -511,7 +518,8 @@ private fun AddressBar(
                     text = idle.ifEmpty { "Search or type an address" },
                     style = type.mono,
                     color = if (idle.isNotEmpty()) colors.text else colors.textFaint,
-                    modifier = Modifier.fillMaxWidth(),
+                    // The pressable already speaks the address; the text must not be read twice.
+                    modifier = Modifier.fillMaxWidth().a11yHidden(),
                     fontSize = MaglevTypeSize.md,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -532,7 +540,7 @@ private fun AddressBar(
                     .border(2.dp, colors.textMuted, RoundedCornerShape(MaglevRadius.sm))
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
-                KitText(tabButtonText(tabCount), type.monoBold, colors.text, fontSize = MaglevTypeSize.xs, maxLines = 1)
+                KitText(tabButtonText(tabCount), type.monoBold, colors.text, Modifier.a11yHidden(), MaglevTypeSize.xs, maxLines = 1)
             }
         }
         IconButton(icon = "more", accessibilityLabel = "More", onPress = onOpenMenu, disabled = !ready)
@@ -675,10 +683,18 @@ private fun FindBar(
                 )
             }
         }
-        PressableScale(onPress = { if (hasMatches) onStep(false) }, enabled = hasMatches, modifier = Modifier.size(MaglevTouch.min)) {
+        PressableScale(
+            onPress = { if (hasMatches) onStep(false) },
+            enabled = hasMatches,
+            modifier = Modifier.size(MaglevTouch.min).semantics { contentDescription = FindCopy.previous },
+        ) {
             PixelIcon("arrow-up", size = 24.dp, color = colors.text, modifier = Modifier.alpha(if (hasMatches) 1f else 0.4f))
         }
-        PressableScale(onPress = { if (hasMatches) onStep(true) }, enabled = hasMatches, modifier = Modifier.size(MaglevTouch.min)) {
+        PressableScale(
+            onPress = { if (hasMatches) onStep(true) },
+            enabled = hasMatches,
+            modifier = Modifier.size(MaglevTouch.min).semantics { contentDescription = FindCopy.next },
+        ) {
             PixelIcon("arrow-down", size = 24.dp, color = colors.text, modifier = Modifier.alpha(if (hasMatches) 1f else 0.4f))
         }
         IconButton(icon = "close", accessibilityLabel = FindCopy.close, onPress = onClose)

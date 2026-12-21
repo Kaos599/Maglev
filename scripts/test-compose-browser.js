@@ -229,6 +229,7 @@ const FULL = [
   for (const [rn, ktRe, name] of INLINE) check(`${name} is the RN copy`, rn.test(rnScreen) && ktRe.test(screen));
 
   check('the address is a button with the address in its label', /contentDescription = "\$\{addressLabel\(idle\)\}/.test(screen));
+  check('the text inside a labelled control is hidden from the tree', (screen.match(/a11yHidden\(\)/g) || []).length >= 3);
   check('the address explains the double tap in its spoken text', screen.includes('$addressHint'));
   check('the padlock label is joined from what it is, the connection and a blocked redirect', /padlockLabel\(/.test(screen) && /fun padlockLabel/.test(read(`${SCREEN}/BrowserLogic.kt`)));
   check('the private shield carries its label', screen.includes('contentDescription = HistoryCopy.privateIndicator'));

@@ -61,7 +61,8 @@ internal fun NoWebViewScreen(
         when {
             state.restartState == WebViewRestartState.READY && state.restartFailed -> NoWebViewCopy.restartFailed
             state.restartState == WebViewRestartState.READY -> NoWebViewCopy.restartBody
-            else -> NoWebViewCopy.restartBusyBody
+            state.restartState == WebViewRestartState.BUSY -> NoWebViewCopy.restartBusyBody
+            else -> NoWebViewCopy.body
         }
     Column(modifier.fillMaxSize().background(colors.bg).safeDrawingPadding()) {
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {

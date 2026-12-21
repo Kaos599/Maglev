@@ -38,8 +38,8 @@ internal data class BrowserBlockedPage(
 @Immutable
 internal data class BrowserLoadError(val url: String, val kind: String)
 
-/** Whether Maglev can restart now: the WebView part broke while none was on. */
-internal enum class WebViewRestartState { READY, BUSY }
+/** Whether Maglev can restart now: a WebView part broke while none was on. `NONE` needs no restart. */
+internal enum class WebViewRestartState { NONE, READY, BUSY }
 
 /** Everything the browser shows that the host owns. */
 @Immutable
@@ -74,7 +74,7 @@ internal data class BrowserState(
     val foundHint: FoundHintState = FoundHintState.IDLE,
     /** The phone has a working WebView. Without one the browser shows its own screen instead. */
     val webViewAvailable: Boolean = true,
-    val restartState: WebViewRestartState = WebViewRestartState.READY,
+    val restartState: WebViewRestartState = WebViewRestartState.NONE,
     val restartFailed: Boolean = false,
     /** A download is waiting for a new link from this page: its name, for the banner. */
     val relinkName: String? = null,
