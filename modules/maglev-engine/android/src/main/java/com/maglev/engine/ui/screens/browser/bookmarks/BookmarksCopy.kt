@@ -42,7 +42,6 @@ internal object BookmarksCopy {
     const val importSubtitle = "From an HTML file or Safari's ZIP."
     const val exportRow = "Export bookmarks"
     const val exportSubtitle = "Save them as an HTML file."
-    const val importLabel = "Import bookmarks"
 
     // What the notices say.
     const val added = "Bookmark added."
@@ -59,7 +58,6 @@ internal object BookmarksCopy {
     const val tooBig = "That file is too big to be a bookmarks file."
     const val zipNoEntry = "No bookmarks file in that ZIP. Export bookmarks as HTML from your other browser."
     const val zipUnreadable = "Maglev couldn't open that ZIP."
-    const val importing = "Importing bookmarks…"
     const val undoGone = "Those bookmarks were already removed."
     const val pickAnother = "Pick another file"
     const val pickFolder = "Pick folder again"
