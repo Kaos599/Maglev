@@ -31,13 +31,23 @@ private class PersistedSettingsKv(context: Context) : SettingsKv {
  * copy of the schema: [appearanceOf] is the same fallback rule as ThemeContext) and writes a change
  * back into that same payload.
  *
- * The Kotlin host owns [appearance]; a screen only collects it and calls [updateAppearance] with
- * what a person picked. [reload] is what sees a change made by the React Native screens still
- * running: the module reloads on every return to the foreground.
+ * The Kotlin host owns [appearance] and [network]; a screen only collects them and calls
+ * [updateAppearance] or [updateNetwork] with what a person picked. [reload] is what sees a change
+ * made by the React Native screens still running: the module reloads on every return to the foreground.
+ *
+ * [applyNetwork] is how a saved network change reaches the engine (the Android governance rules),
+ * the same way the React Native settings provider applied every change. It runs after the write,
+ * with the new values; it is empty in tests.
  */
-internal class SettingsStore(private val kv: SettingsKv) {
+internal class SettingsStore(
+    private val kv: SettingsKv,
+    private val applyNetwork: (UiNetwork) -> Unit = {},
+) {
     private val _appearance = MutableStateFlow(UiAppearance())
     val appearance: StateFlow<UiAppearance> = _appearance.asStateFlow()
+
+    private val _network = MutableStateFlow(UiNetwork())
+    val network: StateFlow<UiNetwork> = _network.asStateFlow()
 
     /**
      * Re-reads the saved payload. Never throws: an unreadable payload keeps every default.
@@ -45,7 +55,9 @@ internal class SettingsStore(private val kv: SettingsKv) {
      * ThemeContext resolves it (the caller has the context; this store has no window).
      */
     fun reload(systemLight: Boolean = false) {
-        _appearance.value = appearanceOf(settingsBody(kv.read()), systemLight)
+        val body = settingsBody(kv.read())
+        _appearance.value = appearanceOf(body, systemLight)
+        _network.value = networkOf(body)
     }
 
     /**
@@ -56,11 +68,26 @@ internal class SettingsStore(private val kv: SettingsKv) {
         val current = _appearance.value
         val next = transform(current)
         if (next == current) return
-        kv.write(settingsJson(kv.read(), next))
+        kv.write(settingsJson(kv.read(), appearance = next))
         _appearance.value = next
     }
 
+    /**
+     * Changes a network switch, saves it and hands it to the engine. Returns the new values; a
+     * no-op change writes nothing and applies nothing.
+     */
+    fun updateNetwork(transform: (UiNetwork) -> UiNetwork): UiNetwork {
+        val current = _network.value
+        val next = transform(current)
+        if (next == current) return current
+        kv.write(settingsJson(kv.read(), network = next))
+        _network.value = next
+        applyNetwork(next)
+        return next
+    }
+
     companion object {
-        fun open(context: Context): SettingsStore = SettingsStore(PersistedSettingsKv(context))
+        fun open(context: Context, applyNetwork: (UiNetwork) -> Unit = {}): SettingsStore =
+            SettingsStore(PersistedSettingsKv(context), applyNetwork)
     }
 }
