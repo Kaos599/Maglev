@@ -28,6 +28,36 @@ internal data class UiAppearance(
     val vibration: Boolean = DEFAULT_VIBRATION,
 )
 
+/**
+ * The folder a person picked as the download target (MaglevSettings.types.ts
+ * `DownloadFolder`), sanitized as the RN store reads it.
+ */
+internal data class UiDownloadFolder(
+    val uri: String,
+    val displayName: String,
+    /** `direct` when Maglev writes there, `staging` when finished files are copied in. */
+    val mode: String,
+)
+
+/**
+ * The storage choices Settings › Storage shows, read from the one saved payload with the
+ * React Native store's fallbacks (MaglevSettings.types.ts `StorageSettings` and
+ * sortFolders.ts `sanitizeSortByType`).
+ */
+internal data class UiStorage(
+    val downloadFolder: UiDownloadFolder? = null,
+    /** Off unless the saved value says true, as sanitizeSortByType reads it. */
+    val sortByTypeEnabled: Boolean = false,
+    val sortFolders: Map<String, String> = DEFAULT_SORT_FOLDERS,
+    val savedFolders: List<String> = emptyList(),
+    val hideFromGallery: Boolean = false,
+    /** The default download folder, shown when no custom one is picked. */
+    val defaultPath: String = DEFAULT_STORAGE_PATH,
+)
+
+/** The engine's default download folder (DEFAULT_SETTINGS.storage.defaultPath). */
+internal const val DEFAULT_STORAGE_PATH = "/storage/emulated/0/Download/Maglev"
+
 /** The kv key the React Native settings store writes (MaglevSettingsStore.ts `storageKey`). */
 internal const val SETTINGS_KEY = "maglev_settings"
 
@@ -111,7 +141,37 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
 }
 
 /**
- * The stored payload with [appearance] written into it.
+ * The storage choices of a saved body, with the same fallbacks as the React Native store:
+ * an unreadable folder is none, folder names are cleaned and made distinct, saved folders are
+ * filtered, and the two switches take the schema's defaults.
+ */
+internal fun storageOf(settings: Map<String, Any?>): UiStorage {
+    val storage = settings["storage"] as? Map<*, *>
+    val sort = sanitizeSortByType(storage?.get("sortByType") as? Map<*, *>)
+    return UiStorage(
+        downloadFolder = downloadFolderOf(settings["downloadFolder"]),
+        sortByTypeEnabled = sort.enabled,
+        sortFolders = sort.folders,
+        savedFolders = sanitizeSavedFolders(storage?.get("savedFolders")),
+        hideFromGallery = storage?.get("hideFromGallery") as? Boolean ?: false,
+        defaultPath = storage?.get("defaultPath") as? String ?: DEFAULT_STORAGE_PATH,
+    )
+}
+
+/** One saved folder, as sanitizeFolder in MaglevSettingsStore.ts reads it. */
+private fun downloadFolderOf(raw: Any?): UiDownloadFolder? {
+    val folder = raw as? Map<*, *> ?: return null
+    val uri = folder["uri"] as? String
+    if (uri.isNullOrEmpty()) return null
+    return UiDownloadFolder(
+        uri = uri,
+        displayName = folder["displayName"] as? String ?: uri,
+        mode = if (folder["mode"] == "staging") "staging" else "direct",
+    )
+}
+
+/**
+ * The stored payload with [appearance] and, when given, [storage] written into it.
  *
  * It is a read-modify-write of the one payload the app already keeps: every other setting and
  * the schema version stay exactly as they were, so this host never drops a field it does not
@@ -122,12 +182,26 @@ internal fun settingsBody(raw: String?): Map<String, Any?> {
  * a change here can be overwritten by the next change there. One writer per field is the rule
  * until the JavaScript store is retired.
  */
-internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
+internal fun settingsJson(raw: String?, appearance: UiAppearance, storage: UiStorage? = null): String {
     val parsed = if (raw.isNullOrBlank()) emptyMap() else Json.parseObject(raw).takeIf { it["ok"] != false } ?: emptyMap()
     val envelope = parsed["settings"] is Map<*, *>
     @Suppress("UNCHECKED_CAST")
     val body = LinkedHashMap(((if (envelope) parsed["settings"] else parsed) as? Map<String, Any?>) ?: emptyMap())
 
+    writeAppearance(body, appearance)
+    if (storage != null) writeStorage(body, storage)
+
+    val out = LinkedHashMap<String, Any?>()
+    if (envelope) {
+        out.putAll(parsed)
+        out["settings"] = body
+    } else {
+        out.putAll(body)
+    }
+    return Json.toJson(out)
+}
+
+private fun writeAppearance(body: MutableMap<String, Any?>, appearance: UiAppearance) {
     val appearanceMap = LinkedHashMap<String, Any?>()
     val saved = body["appearance"] as? Map<*, *>
     if (saved != null) for ((key, value) in saved) appearanceMap[key.toString()] = value
@@ -148,13 +222,29 @@ internal fun settingsJson(raw: String?, appearance: UiAppearance): String {
     appearanceMap["showFileIcons"] = appearance.showFileIcons
     appearanceMap["vibration"] = appearance.vibration
     body["appearance"] = appearanceMap
+}
 
-    val out = LinkedHashMap<String, Any?>()
-    if (envelope) {
-        out.putAll(parsed)
-        out["settings"] = body
+/** Writes the storage fields the screen owns, keeping every other storage key. */
+private fun writeStorage(body: MutableMap<String, Any?>, storage: UiStorage) {
+    if (storage.downloadFolder == null) {
+        body.remove("downloadFolder")
     } else {
-        out.putAll(body)
+        body["downloadFolder"] =
+            linkedMapOf(
+                "uri" to storage.downloadFolder.uri,
+                "displayName" to storage.downloadFolder.displayName,
+                "mode" to storage.downloadFolder.mode,
+            )
     }
-    return Json.toJson(out)
+    val storageMap = LinkedHashMap<String, Any?>()
+    val saved = body["storage"] as? Map<*, *>
+    if (saved != null) for ((key, value) in saved) storageMap[key.toString()] = value
+    storageMap["sortByType"] =
+        linkedMapOf(
+            "enabled" to storage.sortByTypeEnabled,
+            "folders" to LinkedHashMap(storage.sortFolders),
+        )
+    storageMap["savedFolders"] = storage.savedFolders
+    storageMap["hideFromGallery"] = storage.hideFromGallery
+    body["storage"] = storageMap
 }

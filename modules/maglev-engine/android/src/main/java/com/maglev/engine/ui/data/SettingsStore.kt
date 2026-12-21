@@ -39,13 +39,18 @@ internal class SettingsStore(private val kv: SettingsKv) {
     private val _appearance = MutableStateFlow(UiAppearance())
     val appearance: StateFlow<UiAppearance> = _appearance.asStateFlow()
 
+    private val _storage = MutableStateFlow(UiStorage())
+    val storage: StateFlow<UiStorage> = _storage.asStateFlow()
+
     /**
      * Re-reads the saved payload. Never throws: an unreadable payload keeps every default.
      * [systemLight] is the phone's current scheme, so a saved `system` mode resolves the way
      * ThemeContext resolves it (the caller has the context; this store has no window).
      */
     fun reload(systemLight: Boolean = false) {
-        _appearance.value = appearanceOf(settingsBody(kv.read()), systemLight)
+        val body = settingsBody(kv.read())
+        _appearance.value = appearanceOf(body, systemLight)
+        _storage.value = storageOf(body)
     }
 
     /**
@@ -58,6 +63,19 @@ internal class SettingsStore(private val kv: SettingsKv) {
         if (next == current) return
         kv.write(settingsJson(kv.read(), next))
         _appearance.value = next
+    }
+
+    /**
+     * Changes a storage choice Settings › Storage shows and saves it in the same payload. The
+     * folder and the two switches are the fields this screen owns; every other setting stays as
+     * it was. A no-op change writes nothing.
+     */
+    fun updateStorage(transform: (UiStorage) -> UiStorage) {
+        val current = _storage.value
+        val next = transform(current)
+        if (next == current) return
+        kv.write(settingsJson(kv.read(), _appearance.value, next))
+        _storage.value = next
     }
 
     companion object {
