@@ -94,7 +94,7 @@ function kotlinHasDefault(src, fn, param) {
 const COMPONENTS = [
   {
     rn: 'PressableScale', tsFile: 'components/ui/PressableScale.tsx', tsInterface: 'PressableScaleProps', ktFile: 'Pressable.kt', ktName: 'PressableScale',
-    tsExtra: ['disabled', 'onPress', 'onPressIn', 'onPressOut', 'onFocus', 'onBlur', 'focusable', 'testID', 'accessibilityLabel'],
+    tsExtra: ['disabled', 'onPress', 'onPressIn', 'onPressOut', 'onLongPress', 'onFocus', 'onBlur', 'focusable', 'testID', 'accessibilityLabel'],
     missing: {
       style: 'a style callback becomes the content lambda, which receives pressed',
       containerStyle: "layout lives on the caller's modifier",

@@ -240,6 +240,8 @@ test-compose-interface|ui|The Compose Settings › Interface screen keeps the RN
 test-compose-settings|ui|The Compose Settings hub keeps the RN sections, rows, copy, values, focus param and accessibility contract.
 test-compose-settings-jvm|ui|The pure settings suite (index search, focus matching, hub rows, slider stops, downloads retry, payload reads) compiles against android.jar and passes under JUnit.
 test-compose-downloads|ui|The Compose Settings › Downloads screen keeps the RN copy, keys, order and accessibility contract.
+test-compose-transfers|ui|The Transfers home keeps the RN filters, sort, copy and format vectors, and draws from the one store and the kit.
+test-compose-transfers-jvm|ui|The pure Transfers home suite (filters, counts, sort, grouping, empty states, status, actions, formatters) runs green under JUnit against android.jar.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };

@@ -111,6 +111,14 @@ The Settings tab: `ui/screens/settings/hub/` ports `app/(tabs)/settings.tsx` wit
 
 **Unverified.** No Compose artifacts and no emulator here: the screen, the slider row and the sheet are source-checked (brackets balanced, imports and APIs read by hand), never compiled or rendered, and no Gradle build or instrumentation test ran. The JVM suite proves the pure retry and stop math and the payload reads and writes, not the composables.
 
+## Home screen (US04)
+
+The Transfers home is the second real Compose screen (`ui/screens/transfers/`): the header and its selection form, the name filter, the six filter chips with counts, the Done filter's Clear finished row, the merged list (torrents, link downloads, debrid jobs) with the not-started group, the teaching empty state, the no-match block, a link download's card, a torrent's and a debrid job's card line, the + menu, and the sort, more, clear-finished and delete sheets. It reads the one `TransfersStore` and asks a `TransfersActions` interface the host implements over `EngineHost`; it keeps no transfers of its own.
+
+The pure layer (`TransfersHomeLogic.kt`, `TransfersHomeCopy.kt`) ports model.ts, downloadCopy.ts, reasons.ts, rates.ts, format.ts, fileKind.ts and the debrid row copy. `TransfersHomeLogicTest` runs 42 JUnit tests through `scripts/test-compose-transfers-jvm.js` (the cached Kotlin compiler against android.jar); `scripts/test-compose-transfers.js` checks the filter ids and labels, the sort keys, every static copy line against the RN sources, and re-runs the format vectors through constants/format.ts.
+
+**Known limits.** The screen is source-checked only: no Compose artifacts here, so it has never been compiled or rendered. Not ported yet: the message bar and its arrivals, the speed totals, pull to refresh, swipe actions, the bulk bar's animations, the subtitle sheet, Stop Maglev, the clipboard offer above the list, the finish flip, and saving the sort. The status line has no fixed-width value slot or large-font stacking, the search field does not take focus, the brand mark is the wordmark alone, the empty state's hint is not word-highlighted, Browser opens `/browser` instead of `openBrowser`'s URL, and ButtonPair is a plain row (no stacking at large fonts). The torrent card line covers model.ts `torrentStatus` except the sort-fallback root name, the resolving line and the quiet clock; the download card has no `existing`, `sortFallback`, `audioConvert`, `activeSecs` or `httpStatus` branch because the Kotlin row does not carry those fields yet, so a refused 4xx reads as a network error. The actions call `EngineHost` on the Compose (main) thread: their threading is unproven until an emulator run.
+
 ## Known limits
 
 - No emulator binary or attached device in this environment, so runtime checks are blocked until one exists.
