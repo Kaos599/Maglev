@@ -228,9 +228,12 @@ function balanced(src) {
     /LocalMaglevHapticsEnabled = staticCompositionLocalOf \{ true \}/.test(pressable) &&
     /if \(haptic != null && hapticsOn\)/.test(pressable) &&
     /if \(!silent && hapticsOn\)/.test(toggle));
-  check('the Compose host provides the gate from the saved setting',
-    /LocalMaglevHapticsEnabled provides theme\.haptics/.test(composeHost) && /haptics = ComposeData\.hapticsEnabled/.test(composeHost) &&
-    /val hapticsEnabled: Boolean\s+get\(\) = settingsHolder\?\.appearance\?\.value\?\.vibration \?: true/.test(composeData));
+  check('the Compose host provides the gate from the saved appearance',
+    /LocalMaglevHapticsEnabled provides saved\.vibration/.test(composeHost) &&
+    /\(appearance \?: unsaved\)\.collectAsState\(\)/.test(composeHost) &&
+    /appearance: StateFlow<UiAppearance>\? = ComposeData\.settings\?\.appearance/.test(composeHost) &&
+    /fun detach\(\)/.test(composeData) && /unregisterComponentCallbacks/.test(composeData) &&
+    /ComposeData\.detach\(\)/.test(host));
 
   // The legacy pure-black branch of ThemeContext is dead: the store migrates first, and
   // mergeWithDefaults fills `mode`, so `!rawMode` is never true. Prove it by running

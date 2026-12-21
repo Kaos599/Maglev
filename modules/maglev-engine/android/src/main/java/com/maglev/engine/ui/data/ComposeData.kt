@@ -19,39 +19,47 @@ internal object ComposeData {
     @Volatile
     private var settingsHolder: SettingsStore? = null
 
+    /** The configuration watcher registered by [attach], and where it was registered. */
+    private var watcher: ComponentCallbacks? = null
+    private var watcherContext: Context? = null
+
     /** The settings holder, or null before [attach] ran (no host, no settings). */
     val settings: SettingsStore?
         get() = settingsHolder
-
-    /**
-     * Settings › Appearance › Vibration, for the Compose kit's haptic gate. On until the
-     * settings attach; the React Native side reads the same saved field through
-     * SettingsContext's setHapticsEnabled.
-     */
-    val hapticsEnabled: Boolean
-        get() = settingsHolder?.appearance?.value?.vibration ?: true
 
     /** Opens the settings holder on the app context and reads the saved payload. Safe to call twice. */
     fun attach(context: Context) {
         if (settingsHolder == null) {
             synchronized(this) {
                 if (settingsHolder == null) {
-                    settingsHolder = SettingsStore.open(context)
+                    val app = context.applicationContext
+                    settingsHolder = SettingsStore.open(app)
                     // A `system` mode follows the phone: the night-mode bit changes with a configuration change.
-                    context.applicationContext.registerComponentCallbacks(
-                        object : ComponentCallbacks {
-                            override fun onConfigurationChanged(newConfig: Configuration) {
-                                settingsHolder?.onSystemThemeChanged()
-                            }
+                    val watch = object : ComponentCallbacks {
+                        override fun onConfigurationChanged(newConfig: Configuration) {
+                            settingsHolder?.onSystemThemeChanged()
+                        }
 
-                            @Suppress("OVERRIDE_DEPRECATION")
-                            override fun onLowMemory() {}
-                        },
-                    )
+                        @Suppress("OVERRIDE_DEPRECATION")
+                        override fun onLowMemory() {}
+                    }
+                    app.registerComponentCallbacks(watch)
+                    watcher = watch
+                    watcherContext = app
                 }
             }
         }
         settingsHolder?.reload()
+    }
+
+    /** Releases the settings holder and its configuration watcher, for the module's teardown. */
+    fun detach() {
+        synchronized(this) {
+            watcher?.let { watcherContext?.unregisterComponentCallbacks(it) }
+            watcher = null
+            watcherContext = null
+            settingsHolder = null
+        }
     }
 
     /** Back in the foreground: the React Native screens may have changed a setting meanwhile. */
