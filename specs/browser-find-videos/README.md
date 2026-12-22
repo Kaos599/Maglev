@@ -8,7 +8,7 @@ A page that says where its video is lists it in Files before play: in the main p
 
 [PlayerScan](PlayerScan.tla) checks one initial scan and one possible source attachment in either scan context. A supplied source on an ordinary player must appear even before Play. The model treats ad evidence as an input. PosterLost rejects size-only filtering, AdPlayer admits a blocked player and Decoration schedules work for class or style churn. The observer still coalesces source mutations. The executable scan fixtures check the actual attributes and ad hints.
 
-- The new subframe scan requires document-start injection in Maglev's isolated world. Private mode skips registration and discards frame messages. Basic discovery needs no quality lookup or permission to contact a provider.
+- The full FrameScan script requires document-start injection in Maglev's isolated world. Private mode skips registration and discards frame messages. Basic discovery needs no quality lookup or permission to contact a provider.
 - An isolated frame asks for its document nonce through the WebView reply channel. The first reply starts discovery after commit. A full navigation drops the previous proxies. A history change rotates the nonce. Surviving frames scan their current DOM again. The cleared tracker needs each live declaration once, even when its URL appeared on an earlier route. They never resend a saved report. Scan again always delivers the final live slots, even for an empty frame. On pagehide the frame releases its channel and its rows. A cached page requests another binding when it returns. The browser retains at most 128 frame proxies per document and rejects a report whose captured nonce has expired. The [transport model](../video-sites-quick/EarlyRead.tla) covers delayed delivery.
 - An item a frame declared carries that frame's origin as its Referer, never the frame's full address.
 - A frame declares media only (video, audio, player meta): its images and file links stay the main page's scan's.
@@ -16,6 +16,54 @@ A page that says where its video is lists it in Files before play: in the main p
 - The page's own statements are read: JSON-LD `VideoObject` (`contentUrl`, `embedUrl`), `twitter:player:stream`, `data-src`/`data-video-src` on media elements, and quoted `.m3u8`/`.mpd`/`.mp4` addresses in inline scripts. Structured data and scripts share one 200,000-character text budget per document. Ordinary scripts contribute up to 20,000 characters each. Scan again resets the main document budget.
 - A known YouTube or Vimeo embed (iframe, or a JSON-LD `embedUrl`) becomes a row for the video's own page, named by the iframe's title when it has one.
 - The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
+
+## Legacy child declarations
+
+On WebViews without isolated injection, the existing StreamSniff page-world
+channel can carry a limited declaration from a child frame. Keep FrameScan
+and its nonce isolated. Only accept an explicit HTTP(S) HLS or DASH manifest
+path (.m3u8 or .mpd) on a media element or its nested source. A blob,
+an opaque address, a filename in script text or a claimed response type
+cannot supply this evidence. Treat the message as untrusted.
+
+[LegacyDeclaration](LegacyDeclaration.tla) follows one normalized media
+address and one delayed message. Grant requires a registered legacy child
+of the current committed document, an active foreground tab, inspection
+enabled and private mode off. Disabled includes sign-in tabs. Hide, loss
+of permission, detach, withdrawal, rescan and navigation retire pending
+evidence. A new grant must read live declarations. A delayed message cannot
+become current by showing the tab again or revisiting the same address.
+The model represents a fresh binding or slot revision as a current message.
+
+Deliver lists a provisional row before play. Neither discovery nor rendering
+that row may start a request, including the size lookup in useFoundSize.
+An explicit tap is separate from automatic probing. Observe represents
+independent network evidence for the same item. Withdrawal of the last
+declaring owner removes a provisional row but preserves an observed one.
+History replacement and full navigation clear both kinds of ownership.
+FoundOwnership covers multiple frame owners. PlayerTitle covers naming.
+
+[LegacyDeclarationBudget](LegacyDeclarationBudget.tla) scales the limits
+down to one distinct address per frame and two frame/address pairs per
+document. Three successive proxies and two addresses exercise both limits.
+Scan again clears live declarations. The same frame can report a previously
+charged URL even at capacity. Neither rescanning nor replacing a frame
+refunds the document's reservations.
+
+| Negative controls (after the module name) | Rule broken |
+| --- | --- |
+| Early, Background, Private, Disabled, Main, Isolated, Detached | Consent at grant |
+| Hidden, Replay | Revocation on hide and rejection of stale delivery |
+| Guess, Probe | Explicit manifests and no automatic request for a provisional row |
+| Miss, Ghost, Erase | Pre-play listing, final withdrawal and retention of network evidence |
+| Frame, Document, Refund, Recycle, Forget | Per-frame and document limits, persistent charges and reuse |
+
+The models abstract URL parsing, DOM timing and actual network traffic.
+Check a cross-origin child with a titled video and nested source before
+play. Open Files and verify zero extra requests. Remove the source before
+and after a real request, hide and show the tab, change history with a
+message in flight, and repeat Scan again at capacity. Check that private
+and sign-in tabs never receive a declaration grant.
 
 ## Opening qualities
 
@@ -33,7 +81,7 @@ An explicit Files tap can open qualities on a supported public single-video page
 
 - A player that hides its address until play: unchanged, as the issue says.
 - Playlists a player fetches: `StreamSniff` already finds those by response type.
-- Frame scans on a WebView without isolated document-start injection (they stay main-frame only, as the rest of the document-start work does).
+- Full child-frame scanning without isolated injection. The legacy exception covers explicit media manifests only.
 
 ## Files
 
@@ -83,7 +131,7 @@ StreamRescan follows one playlist still in the bounded tracker. Init covers
 a network request, a frame declaration, both or neither. The player can
 disappear before Scan again. ScanAgain maps to the screen clearing Files
 and resetFound requeuing observed playlists. ScanDom maps to scan and
-bindFrameScanners. Without isolated injection only the parent can rescan.
+bindFrameScanners. Legacy child declarations use their own grant and budget models.
 Flush maps to drain and onFound. Leave covers failure or a new document,
 including same-address replacement. Exact rejects ForgetRequest and
 ReplayFrame, which respectively lose a request or replay a withdrawn

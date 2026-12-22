@@ -127,6 +127,104 @@ async function main() {
         && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
     check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
     {
+      const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(scanKt)[1];
+      const assembleSniff = (objName) => sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
+        .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
+        .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+      {
+        const grant = '12345678-0000-4000-8000-000000000001';
+        const declare = 'declare:A:' + grant;
+        const player = (tagName, attrs, sources = []) => ({
+          tagName, getAttribute: k => attrs[k] ?? null, hidden: !!attrs.hidden, offsetWidth: 320, offsetHeight: 180,
+          currentSrc: 'https://ignored.test/current.m3u8',
+          querySelectorAll: selector => selector === 'source' ? sources.map(src => ({ getAttribute: k => k === 'src' ? src : null })) : [],
+        });
+        const frame = (name = pageObject, top = false) => {
+          const sent = [], players = [], events = {}, timers = new Map();
+          let observer, reads = 0, fetches = 0, bindings = 0, id = 0;
+          const channel = { postMessage: raw => sent.push(JSON.parse(raw)) };
+          const win = { [name]: channel, innerWidth: 640, innerHeight: 360,
+            addEventListener(k, fn) { events[k] = fn; }, removeEventListener(k, fn) { if (events[k] === fn) delete events[k]; } };
+          win.top = top ? win : {};
+          const doc = { baseURI: 'https://player.test/path/', addEventListener() {},
+            querySelectorAll(selector) { reads++; return selector === 'video,audio' ? players : []; } };
+          class Mutations {
+            constructor(fn) { this.fn = fn; }
+            observe() { observer = this; }
+            disconnect() { if (observer === this) observer = null; }
+          }
+          class Timing { observe() { bindings++; } disconnect() {} }
+          new Function('window', 'document', 'PerformanceObserver', 'MutationObserver', 'setTimeout', 'clearTimeout', 'fetch', assembleSniff(name))(
+            win, doc, Timing, Mutations, (fn, ms) => { timers.set(++id, { fn, ms }); return id; }, key => timers.delete(key), () => { fetches++; });
+          const bind = data => channel.onmessage({ data });
+          const flush = () => { const batch = [...timers.values()]; timers.clear(); batch.forEach(t => t.fn()); };
+          bind('A');
+          return { win, players, timers, events, bind, flush, mutate: () => observer?.fn([]),
+            reports: () => sent.filter(m => m.declarations), reads: () => reads, bindings: () => bindings,
+            watching: () => !!observer, fetches: () => fetches };
+        };
+        for (const blocked of [frame('maglevSniff'), frame(pageObject, true)]) {
+          blocked.bind(declare);
+          check('legacy DOM ignores top and isolated grants without rebinding', !blocked.watching() && !blocked.reads() && blocked.bindings() === 1);
+        }
+        const f = frame();
+        f.bind('declare:old:' + grant);
+        f.bind('declare:A:invalid');
+        f.bind('withdraw:old');
+        check('legacy DOM waits for the current owner and a UUID', !f.watching() && !f.reads() && f.bindings() === 1);
+        f.bind(declare);
+        f.players.push(player('VIDEO', { src: 'main.M3U8?x=1', title: 'Film' }, ['main.M3U8?x=1', '/alt.mpd']),
+          player('AUDIO', { src: '/sound.mpd', title: 'Radio' }, ['//cdn.test/s.m3u8']),
+          player('VIDEO', { src: 'blob:https://player.test/a.mpd' }, ['movie.mp4?x=.mpd', 'data:,a.mpd', 'opaque', 'https://user@cdn.test/private.mpd']),
+          player('VIDEO', { hidden: true, class: 'ad', src: 'ad.m3u8' }),
+          player('AUDIO', { 'data-maglev-hid': '1' }, ['hidden.mpd']));
+        for (let i = 0; i < 100; i++) f.mutate();
+        check('legacy DOM coalesces delayed mutations', f.timers.size === 1 && [...f.timers.values()][0].ms > 0 && f.reads() === 1);
+        f.flush();
+        const expected = ['https://player.test/path/main.M3U8?x=1', 'https://player.test/alt.mpd', 'https://player.test/sound.mpd', 'https://cdn.test/s.m3u8'];
+        check('legacy DOM reports unique explicit child playlists and player titles only', JSON.stringify(f.reports().at(-1)) ===
+          JSON.stringify({ declarations: grant, items: expected.map((url, i) => ({ url, title: i < 2 ? 'Film' : 'Radio' })) }));
+        const count = f.reports().length;
+        f.bind(declare);
+        check('legacy DOM repeats the full snapshot on Scan again', f.reports().length === count + 1 && f.reports().at(-1)?.items.length === 4);
+        f.bind('withdraw:old');
+        f.players.length = 0;
+        f.mutate(); f.flush();
+        check('legacy DOM removal sends an empty snapshot', f.reports().length === count + 2 && f.reports().at(-1)?.items.length === 0);
+        f.players.push(player('VIDEO', { src: '/' + 'x'.repeat(2040) + '.mpd', title: 'x'.repeat(150) },
+          Array.from({ length: 12 }, (_, i) => i + '.mpd')));
+        f.mutate(); f.flush();
+        const rows = f.reports().at(-1)?.items;
+        check('legacy DOM bounds absolute URLs, titles and rows without fetching', rows?.length === 8 &&
+          rows.every((row, i) => row.url === 'https://player.test/path/' + i + '.mpd' && row.title.length === 120) && !f.fetches());
+        f.win.innerWidth = 1;
+        f.events.resize?.(); f.flush();
+        check('legacy DOM withdraws rows in a tiny frame', f.reports().at(-1)?.items.length === 0);
+        const rotated = frame();
+        rotated.bind(declare);
+        rotated.mutate();
+        const stale = [...rotated.timers.values()][0];
+        const nextGrant = grant.slice(0, -1) + '2';
+        rotated.bind('declare:A:' + nextGrant);
+        stale?.fn();
+        check('legacy DOM a fresh grant invalidates pending scans', rotated.reads() === 2 &&
+          rotated.reports().length === 2 && rotated.reports().at(-1).declarations === nextGrant);
+        rotated.mutate(); rotated.flush();
+        check('legacy DOM unchanged mutations do not repeat the snapshot', rotated.reads() === 3 && rotated.reports().length === 2);
+        for (const stop of ['withdraw:A', 'B', 'pagehide']) {
+          const session = frame();
+          session.bind(declare);
+          session.mutate();
+          const pending = [...session.timers.values()][0];
+          if (stop === 'pagehide') session.events.pagehide({ isTrusted: true });
+          else session.bind(stop);
+          const before = session.reads();
+          pending?.fn();
+          session.mutate(); session.flush();
+          check('legacy DOM cancels pending work on ' + stop, !!pending && !session.watching() && !session.events.resize &&
+            session.reads() === before && session.bindings() === (stop === 'B' ? 2 : 1));
+        }
+      }
       // Runs the real script against a fake page whose WebView leaves contentType off resource timing, so every
       // fetched address is probed with a header-only fetch.
       const run = async (typeFor, hang, objName = 'maglevSniff') => {
@@ -149,9 +247,7 @@ async function main() {
         const win = { [objName]: channel, addEventListener(k, fn) { events[k] = fn; } };
         const doc = { addEventListener(k, fn) { events[k] = fn; } };
         const fakeTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
-        const body = sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
-          .replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
-          .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        const body = assembleSniff(objName);
         new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
           win, doc, Observer, Timing, fetchFake, Abort, fakeTimeout, () => {});
         const bind = data => channel.onmessage?.({ data });
@@ -185,9 +281,7 @@ async function main() {
           calls.push({ url, init });
           return new Response(response(url), { headers: { 'content-type': 'text/plain' } });
         };
-        const body = sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
-          .replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
-          .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        const body = assembleSniff(objName);
         new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', body)(
           win, doc, Observer, legacy ? class {} : Timing, get);
         const play = () => events.play({ target: { tagName: 'VIDEO', currentSrc: 'blob:player' } });
@@ -407,12 +501,16 @@ async function main() {
         && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt)
         && /WEB_MESSAGE_LISTENER/.test(viewKt) && /addWebMessageListener\(w, StreamSniff\.PAGE_OBJECT, rules\)/.test(viewKt)
         && /addDocumentStartJavaScript\(w, StreamSniff\.PAGE_SCRIPT, rules\)/.test(viewKt));
+    check('leaving private mode cannot grant an old child a scan until a fresh public navigation',
+      viewKt.includes('if (value) privateDocument = true') &&
+      /pageCommitted = false\s+privateDocument = privateMode/.test(viewKt) &&
+      /legacySniff && sniffers\[reply\] == false && active && mediaInspection && !privateMode && !privateDocument/.test(viewKt));
     const mediaLogs = viewKt.split('\n').filter(line => line.includes('Log.i("MaglevMedia"'));
     check('PR reports identify the source and stream type without logging even a partial playback URL',
       /"stream-sniff"/.test(viewKt) && mediaLogs.some(line => line.includes('stream found by type')) &&
       mediaLogs.every(line => /prBuild/.test(line) && !/url|origin|referer|header|\.message/i.test(line)) &&
-      /mediaInspection && !privateMode && inspections\.size < 2 && inspections\.add\(reply\)\) \{\s*if \(active\) syncInspections/.test(viewKt) &&
-      /active && mediaInspection && !privateMode\) \{\s*runCatching \{ reply.postMessage\("inspect:\$documentId"\)/.test(viewKt));
+      /mediaInspection && !privateMode && !privateDocument && inspections\.size < 2 && inspections\.add\(reply\)\) \{\s*if \(active\) syncInspections/.test(viewKt) &&
+      /active && mediaInspection && !privateMode && !privateDocument\) \{\s*runCatching \{ reply.postMessage\("inspect:\$documentId"\)/.test(viewKt));
     check('visibility changes suspend pending inspections before delayed WebView pause',
       /active = value\s*if \(destroyed\) return\s*syncInspections\(\)\s*applyActive/.test(viewKt) &&
       viewKt.includes('reply.postMessage("suspend:$documentId")') && viewKt.includes('if (historyChanged) "history:$message"'));

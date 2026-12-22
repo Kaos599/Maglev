@@ -560,7 +560,63 @@ object StreamSniff {
         remember(e, u, t);
       }
     }
+    // Only a granted legacy child lacks FrameScan. Read explicit DOM attributes, never resource timing or bodies.
+    var stopDeclarations = null;
+    function declare(grant){
+      if (stopDeclarations) stopDeclarations();
+      var timer = 0, changes, previous = '';
+      function scan(){
+        if (stopDeclarations !== stop) return;
+        timer = 0;
+        var items = [], urls = new Set();
+        function add(player, raw){
+          if (!raw || raw.length > 2048) return;
+          var link;
+          try { link = new URL(raw, document.baseURI); } catch (e) { return; }
+          var url = link.href, path = link.pathname.toLowerCase();
+          if ((link.protocol !== 'https:' && link.protocol !== 'http:') || link.username || link.password || url.length > 2048 ||
+              !(path.endsWith('.m3u8') || path.endsWith('.mpd')) || urls.has(url)) return;
+          // Like the main scan, allow a zero-size player waiting for Play unless it looks like an ad.
+          var label = (player.getAttribute('id') || '') + ' ' + (player.getAttribute('class') || '');
+          if ((/\b(ads?|advertisement|preroll|beacon|pixel)\b/i.test(label) ||
+               /\/(ads?|advertisement|preroll|beacon|pixel)[./]/i.test(path)) &&
+              (player.hidden || player.offsetWidth < 2 || player.offsetHeight < 2)) return;
+          urls.add(url);
+          items.push({ url: url, title: (player.getAttribute('title') || '').trim().slice(0, 120) });
+        }
+        if (window.innerWidth >= 2 && window.innerHeight >= 2) {
+          var players = document.querySelectorAll('video,audio');
+          for (var i = 0; i < players.length && items.length < 8; i++) {
+            var player = players[i];
+            if (player.getAttribute('data-maglev-hid') !== null) continue;
+            add(player, player.getAttribute('src'));
+            var sources = player.querySelectorAll('source');
+            for (var j = 0; j < sources.length && items.length < 8; j++) add(player, sources[j].getAttribute('src'));
+          }
+        }
+        var snapshot = stringify.call(J, items);
+        if (stopDeclarations !== stop || snapshot === previous) return;
+        previous = snapshot;
+        send({ declarations: grant, items: items });
+      }
+      function schedule(){
+        if (stopDeclarations === stop && !timer) timer = setTimeout(scan, 500);
+      }
+      function stop(){
+        stopDeclarations = null;
+        if (timer) clearTimeout(timer);
+        if (changes) changes.disconnect();
+        window.removeEventListener('resize', schedule);
+      }
+      stopDeclarations = stop;
+      changes = new MutationObserver(schedule);
+      changes.observe(document, { childList: true, subtree: true, attributes: true,
+        attributeFilter: ['src', 'title', 'hidden', 'data-maglev-hid', 'id', 'class', 'style', 'href'] });
+      window.addEventListener('resize', schedule);
+      scan();
+    }
     function release(){
+      if (stopDeclarations) stopDeclarations();
       pending = '';
       owner = '';
       queue = [];
@@ -578,6 +634,18 @@ object StreamSniff {
     }
     h.onmessage = function(event){
       var generation = event.data;
+      if (typeof generation !== 'string') return;
+      if (generation.indexOf('withdraw:') === 0) {
+        if (generation === 'withdraw:' + owner && stopDeclarations) stopDeclarations();
+        return;
+      }
+      if (generation.indexOf('declare:') === 0) {
+        var prefix = 'declare:' + owner + ':';
+        if (detached || !owner || '$obj' !== '$PAGE_OBJECT' || window === window.top || generation.indexOf(prefix) !== 0) return;
+        var grant = generation.slice(prefix.length);
+        if (grant.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}/i.test(grant)) declare(grant);
+        return;
+      }
       if (owner && generation === 'suspend:' + owner) {
         inspect = false;
         queue = queue.filter(function(job){ return !job.body; });

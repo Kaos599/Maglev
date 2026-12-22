@@ -27,6 +27,8 @@ export type FoundItem = {
   /** `stream-sniff`: a playlist the page fetched, found by the type the server sent rather than by its address. */
   source: 'network' | 'page' | 'download' | 'stream-sniff';
   stream: null | 'hls' | 'dash';
+  /** An idle child player declared this playlist. Wait for selection or independent confirmation before probing. */
+  provisional?: boolean;
   pageUrl: string;
   pageTitle: string;
   /** Title of the player declaring this media address, independent of the document title. */

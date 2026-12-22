@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Found-list lifecycle, native side: resetFound, and same-document navigation resets the tracker.
-// Static: reads Kotlin and TS source, plus the pure dismiss helpers and the screen wiring (Scan again, dismiss, Undo).
+// Checks source wiring and runs the merge, row lookup and dismiss logic.
 process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
@@ -141,10 +141,75 @@ check('registration takes a Promise', /AsyncFunction\("resetFound"\)\s*\{\s*view
 check('TS ref types resetFound as a Promise<void>', /resetFound\(\): Promise<void>/.test(wrapper));
 check('TS handle forwards resetFound', /resetFound:\s*\(\)\s*=>/.test(wrapper) && /nativeRef\.current\?\.resetFound\(\)/.test(wrapper));
 
+// Run the row hook with stable dependencies so a flag-only change has to wake the effect.
+async function provisionalRows(mk) {
+  const ts = require('typescript');
+  const { mergeFound } = await import('../components/browser/foundFilter.ts');
+  const sizes = await import('../utils/foundSize.ts');
+  const calls = [];
+  let lookup;
+  let previous;
+  const imports = {
+    react: {
+      useState: init => [init(), () => {}],
+      useEffect(effect, deps) {
+        if (!previous || deps.some((value, i) => !Object.is(previous[i], value))) effect();
+        previous = deps;
+      },
+    },
+    '../../utils/videoSites': { isVideoSiteUrl: () => false },
+    '../../utils/foundSize': {
+      ...sizes,
+      createSizeProber: () => ({
+        peek: () => ({ size: 123, estimate: true, height: 720 }),
+        run: (_, task) => {
+          calls.push('queue');
+          lookup = task();
+          return lookup;
+        },
+      }),
+      fetchFileInfo: async () => { calls.push('file'); return {}; },
+    },
+    './FoundDownload': { downloadHeaders: async () => { calls.push('headers'); return {}; } },
+  };
+  const file = 'components/browser/useFoundSize.ts';
+  const js = ts.transpileModule(read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const hook = {};
+  require('node:vm').runInNewContext(js, { exports: hook, require: name => imports[name] }, { filename: file });
+  const probe = async () => { calls.push('stream'); return { ok: true }; };
+  check('the browser bridge accepts an optional provisional flag', /provisional\?: boolean/.test(block(wrapper, /export type FoundItem =/)));
+  for (const stream of ['hls', 'dash']) {
+    const ext = stream === 'hls' ? 'm3u8' : 'mpd';
+    const observed = mk(stream, { stream, ext, url: `https://cdn.test/master.${ext}`, mime: null });
+    const declared = { ...observed, source: 'page', provisional: true };
+    const [idle] = mergeFound([], [declared, declared]);
+    check(stream + ' repeated declarations stay provisional', idle.provisional === true);
+    const [confirmed] = mergeFound([idle], [observed]);
+    check(stream + ' identical headers still confirm the row without mutating it', !confirmed.provisional && idle.provisional === true);
+    check(stream + ' explicit false also confirms', !mergeFound([idle], [{ ...observed, provisional: false }])[0].provisional);
+    check(stream + ' a later declaration cannot downgrade an observation',
+      !mergeFound([], [observed, { ...declared, referer: 'https://frame.test/' }])[0].provisional);
+    check(stream + ' stale evidence cannot confirm a new visit', mergeFound([idle], [observed], [], idle.pageUrl, 'new', 'old')[0].provisional);
+    check(stream + ' withdrawal and redeclaration start fresh', mergeFound([confirmed], [declared], [idle.id])[0].provisional);
+    lookup = undefined;
+    calls.length = 0;
+    const result = hook.useFoundSize(idle, 'ua', probe);
+    await lookup;
+    check(stream + ' a provisional row never queues a lookup or reads headers', calls.length === 0);
+    check(stream + ' cached quality and size stay hidden until confirmation',
+      result.height === null && result.size === null && hook.knownSizeOf(idle) === null);
+    calls.length = 0;
+    hook.useFoundSize(confirmed, 'ua', probe);
+    await lookup;
+    check(stream + ' confirmation alone enables the normal stream probe', calls.join() === 'queue,headers,stream');
+  }
+}
+
 async function screen() {
   const d = await import('../components/browser/foundDismiss.ts');
   const mk = (id, over = {}) => ({ id, url: `https://cdn.test/${id}.mp4`, kind: 'video', mime: 'video/mp4', ext: 'mp4', name: `${id}.mp4`, size: null, width: null, height: null, source: 'network', stream: null, pageUrl: 'https://site.test/a', pageTitle: 'A', ...over });
   const items = [mk('a'), mk('b'), mk('c')];
+  await provisionalRows(mk);
 
   console.log('dismiss helpers');
   check('nothing dismissed shows everything', d.visibleFound(items, new Set()).length === 3);
