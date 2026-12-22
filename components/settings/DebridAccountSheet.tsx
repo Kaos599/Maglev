@@ -19,8 +19,11 @@ type Problem = 'expired' | 'denied' | 'network' | 'refused' | null;
 
 const DEFAULT_POLL_SEC = 5;
 
-/** Offcloud has no sign-in on its website for apps: only a pasted API key. */
-const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud']);
+/**
+ * Services with no sign-in to offer from here, only a pasted API key: Offcloud has none on its website for apps, and
+ * Premiumize's OAuth device code needs a registered client id Maglev doesn't have yet.
+ */
+const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud', 'premiumize']);
 
 /**
  * One debrid account: connect (sign in on the service's site with a short code or PIN, or paste a key), see the account,
@@ -50,6 +53,7 @@ export function DebridAccountSheet({
   const [codeCopied, flashCode] = useCopied();
   const word = copy.codeWord[service];
 
+  const limits = service === 'premiumize' ? copy.limits(account?.limitUsed, account?.boosterPoints) : '';
   const connected = !!account?.connected && account.state === 'ok';
   const [view, setView] = useState<View_>('start');
   const [session, setSession] = useState<DebridConnectStart | null>(null);
@@ -60,12 +64,21 @@ export function DebridAccountSheet({
   const [confirm, setConfirm] = useState<{ jobs: number } | null>(null);
   // A sign-in that is open. Closing the sheet, or a new start, ends the previous one.
   const live = useRef(false);
+  const generation = useRef(0);
 
   const cancelSession = useCallback(() => {
+    generation.current++;
     if (!live.current) return;
     live.current = false;
     void maglevEngine.debridConnectCancel(service);
   }, [service]);
+
+  const close = () => {
+    cancelSession();
+    onClose();
+  };
+
+  useEffect(() => () => cancelSession(), [cancelSession]);
 
   // Every open starts on the right view; closing drops the sign-in and forgets a half-typed key.
   useEffect(() => {
@@ -115,12 +128,17 @@ export function DebridAccountSheet({
   const start = useCallback(async () => {
     haptic('tap');
     cancelSession();
+    const ticket = generation.current;
+    live.current = true;
     setBusy(true);
     setProblem(null);
     const res = await maglevEngine.debridConnectStart(service);
+    if (ticket !== generation.current) return;
     setBusy(false);
-    if (!res.ok) return fail(res.code);
-    live.current = true;
+    if (!res.ok) {
+      live.current = false;
+      return fail(res.code);
+    }
     setSession(res);
     setView('code');
   }, [service, cancelSession, fail]);
@@ -129,11 +147,12 @@ export function DebridAccountSheet({
   // until the service gives a key, and the key stays in native code.
   useEffect(() => {
     if (!visible || view !== 'code' || !session || problem) return;
+    const ticket = generation.current;
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       const res = await maglevEngine.debridConnectPoll(service);
-      if (stop) return;
+      if (stop || ticket !== generation.current) return;
       if (!res.ok) {
         live.current = false;
         return fail(res.code);
@@ -177,13 +196,18 @@ export function DebridAccountSheet({
 
   const saveKey = async () => {
     const k = key.trim();
-    if (!k || busy) return;
+    if (!k || busy || live.current) return;
+    const ticket = ++generation.current;
+    live.current = true;
     haptic('commit');
     setBusy(true);
     setProblem(null);
     const res = await maglevEngine.debridSaveKey(service, k);
+    if (ticket !== generation.current) return;
+    live.current = false;
     setBusy(false);
     if (!res.ok) {
+      if (res.code === 'CANCELLED') return;
       haptic('fail');
       if (res.code === 'DEBRID_SIGN_IN') {
         setProblem('refused');
@@ -198,14 +222,20 @@ export function DebridAccountSheet({
 
   const askDisconnect = async () => {
     haptic('warn');
-    setConfirm({ jobs: await activeJobCount(service) });
+    const ticket = generation.current;
+    const jobs = await activeJobCount(service);
+    if (ticket === generation.current) setConfirm({ jobs });
   };
   const disconnect = async () => {
+    cancelSession();
+    const ticket = generation.current;
     const jobs = confirm?.jobs ?? 0;
     setBusy(true);
     const res = await maglevEngine.debridDisconnect(service);
+    if (ticket !== generation.current) return;
     setBusy(false);
     if (!res.ok) {
+      if (res.code === 'CANCELLED') return;
       haptic('fail');
       showNotice({ message: copy.disconnectFailed }, 4000);
       return;
@@ -239,7 +269,7 @@ export function DebridAccountSheet({
 
   return (
     <>
-      <Sheet visible={visible && !confirm} onClose={onClose} title={title}>
+      <Sheet visible={visible && !confirm} onClose={close} title={title}>
         <View style={s.body}>
           {view === 'start' ? (
             <>
@@ -293,7 +323,9 @@ export function DebridAccountSheet({
                 help={copy.keyHelp[service]}
                 error={problem === 'refused' || problem === 'network' ? (problemLine ?? undefined) : undefined}
                 value={key}
+                editable={!busy}
                 onChangeText={(t) => {
+                  if (busy || live.current) return;
                   setKey(t);
                   if (problem) setProblem(null);
                 }}
@@ -313,6 +345,7 @@ export function DebridAccountSheet({
             <>
               <View style={s.lines}>
                 {account.name ? <Text style={s.text}>{copy.linesName(account.name)}</Text> : null}
+                {limits ? <Text style={s.text}>{limits}</Text> : null}
                 {planText(account) ? <Text style={s.text}>{planText(account)}</Text> : null}
               </View>
               {isFreeTorBox(account) ? <Text style={s.text}>{settingsCopy.torboxFreeNote}</Text> : null}
@@ -323,7 +356,7 @@ export function DebridAccountSheet({
         </View>
       </Sheet>
 
-      <Sheet visible={visible && !!confirm} onClose={() => setConfirm(null)} title={copy.disconnectTitle(name)}>
+      <Sheet visible={visible && !!confirm} onClose={() => { if (!busy) setConfirm(null); }} title={copy.disconnectTitle(name)}>
         <View style={s.body}>
           <Text style={s.text}>{copy.disconnectBody(name)}</Text>
           {confirm && confirm.jobs > 0 ? <Text style={s.text}>{copy.disconnectJobs(confirm.jobs, name)}</Text> : null}

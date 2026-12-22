@@ -345,13 +345,15 @@ debrid-not-cached:
 debrid-offcloud:
   summary: Opens Offcloud's sheet to paste an API key and to disconnect.
   when: It is experimental and needs a paid plan.
+debrid-premiumize:
+  summary: Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details.
+  when: This experimental service needs a paid plan.
 debrid-realdebrid:
   summary: Opens Real-Debrid's sheet to sign in with a code or paste an API token,
     and to disconnect.
   when: It is experimental and needs a paid plan.
 debrid-remove-done:
-  summary: Removes the torrent from your debrid account once the files are on your
-    phone, which frees space.
+  summary: Tries to remove transfers Maglev added after saving the files. Premiumize keeps files and folders in your cloud storage.
   default: On
 debrid-services:
   summary: Connects a paid debrid service that downloads torrents on its servers

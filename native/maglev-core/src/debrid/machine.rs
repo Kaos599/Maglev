@@ -141,6 +141,10 @@ pub struct Job {
     pub service_id: Option<String>,
     /// Maglev made the copy, so Maglev takes it off. False when the lookup found it already on the account.
     pub added_by_maglev: bool,
+    /// Customer verified when this reference was acquired. The separate added flag
+    /// controls transfer cleanup. Later Settings reads cannot bind a legacy reference.
+    #[serde(alias = "premiumize_owner", skip_serializing_if = "Option::is_none")]
+    pub premiumize_account: Option<String>,
     /// The user tapped "Fetch it on <service>" for this torrent.
     pub approved: bool,
     pub cached: Seen,
@@ -185,6 +189,7 @@ impl Default for Job {
             sent: false,
             service_id: None,
             added_by_maglev: false,
+            premiumize_account: None,
             approved: false,
             cached: Seen::Unknown,
             looked_up: false,
@@ -218,9 +223,10 @@ pub struct Policy {
     pub remove_done: bool,
 }
 
-/// How a service answers "do you have it": TorBox looks without adding; the others must add and read `ready`.
+/// How a service answers "do you have it": TorBox and Premiumize look without adding; the others must add and read
+/// `ready`.
 pub fn starts_with_lookup(service: Service) -> bool {
-    matches!(service, Service::TorBox)
+    matches!(service, Service::TorBox | Service::Premiumize)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -289,6 +295,13 @@ impl Job {
         }
     }
 
+    /// A Premiumize cache reference renews a link without creating a cloud transfer.
+    fn may_have_copy(&self) -> bool {
+        self.sent || self.service_id.as_deref().is_some_and(|id| {
+            self.service != Service::Premiumize || !id.starts_with("magnet:")
+        })
+    }
+
     /// Apply one event. `true` when it fit the phase and the record changed.
     pub fn apply(&mut self, ev: Event, pol: &Policy) -> bool {
         use Phase::*;
@@ -312,7 +325,7 @@ impl Job {
             Event::Disconnect if p.is_active() || p.is_stopped() || p.is_removing() => {
                 self.phase = Cancelled;
                 self.retry_at_ms = None;
-                self.still_on_service = self.service_id.is_some() || self.sent;
+                self.still_on_service = self.may_have_copy();
                 true
             }
             // OtherAccount: the copy lives on an account this key can't reach. The job ends and says so.
@@ -320,14 +333,14 @@ impl Job {
                 self.phase = Failed;
                 self.error = Some(e);
                 self.retry_at_ms = None;
-                self.still_on_service = self.service_id.is_some() || self.sent;
+                self.still_on_service = self.may_have_copy();
                 true
             }
             // A "bad token" answer: the job waits for "Sign in again". One that is already taking its copy off just ends.
             Event::BadToken(e) if matches!(p, Checking | Adding | Ask | Limit | Cloud | Ready | Dropping | Cancelling | Cleaning) => {
                 if matches!(p, Cancelling | Cleaning) {
                     self.phase = p.after_removing();
-                    self.still_on_service = self.service_id.is_some() || self.sent;
+                    self.still_on_service = self.may_have_copy();
                 } else {
                     self.phase = SignIn;
                     self.error = Some(e);
@@ -352,7 +365,7 @@ impl Job {
                 self.service_id = Some(service_id);
                 self.sent = false;
                 // Only the add's own answer decides. A copy the service already had is never marked as Maglev's.
-                self.added_by_maglev = self.added_by_maglev || ours;
+                self.added_by_maglev = ours;
                 if ready {
                     self.cached = Seen::Yes;
                 } else if self.cached == Seen::Unknown {
@@ -385,10 +398,14 @@ impl Job {
                 self.looked_up = true;
                 match found {
                     Some(f) => {
+                        // A lookup can rediscover our sent add or the same saved copy. Ownership
+                        // never follows a different id returned for the same torrent.
+                        let same = self.service_id.as_ref() == Some(&f.service_id);
+                        if !same {
+                            self.premiumize_account = None;
+                        }
+                        self.added_by_maglev = self.sent || (same && self.added_by_maglev);
                         self.service_id = Some(f.service_id);
-                        // After a sent add the copy is Maglev's (the lookup before the first add found none). A copy
-                        // met any other time was there already, or is the one this job already had.
-                        self.added_by_maglev = self.added_by_maglev || self.sent;
                         self.sent = false;
                         if f.ready {
                             self.cached = Seen::Yes;
@@ -397,6 +414,8 @@ impl Job {
                     }
                     None => {
                         self.service_id = None;
+                        self.added_by_maglev = false;
+                        self.premiumize_account = None;
                         self.sent = false;
                     }
                 }
@@ -440,6 +459,8 @@ impl Job {
             // RemoveCopy: the copy is off the service (or was never there).
             Event::Removed if p.is_removing() => {
                 self.service_id = None;
+                self.added_by_maglev = false;
+                self.premiumize_account = None;
                 self.sent = false;
                 self.still_on_service = false;
                 self.phase = p.after_removing();
@@ -451,7 +472,7 @@ impl Job {
                 if p == Dropping {
                     self.phase = SignIn;
                 } else {
-                    self.still_on_service = self.service_id.is_some() || self.sent;
+                    self.still_on_service = self.may_have_copy();
                     self.phase = p.after_removing();
                 }
                 true
@@ -518,8 +539,9 @@ mod tests {
     }
 
     #[test]
-    fn torbox_looks_first_and_alldebrid_adds() {
+    fn torbox_and_premiumize_look_first_and_alldebrid_adds() {
         assert_eq!(job(Service::TorBox).phase, Phase::Checking);
+        assert_eq!(job(Service::Premiumize).phase, Phase::Checking);
         assert_eq!(job(Service::AllDebrid).phase, Phase::Adding);
     }
 
@@ -554,6 +576,34 @@ mod tests {
         assert!(j.apply(Event::Removed, &POL));
         assert_eq!(j.phase, Phase::Ask);
         assert!(j.service_id.is_none());
+    }
+
+    #[test]
+    fn premiumize_policy_change_does_not_transfer_ownership() {
+        let mut j = job(Service::Premiumize);
+        assert!(j.apply(Event::Looked(Cached::No), &WAIT));
+        j.sent = true;
+        assert!(j.apply(Event::Added { service_id: "new".into(), ready: false, ours: true }, &POL));
+        assert_eq!(j.phase, Phase::Dropping);
+        assert!(j.apply(Event::Removed, &POL));
+        assert!(!j.added_by_maglev);
+        assert!(j.apply(Event::Approve, &POL));
+        // Also handle a saved Ask from a version that left ownership set.
+        j.added_by_maglev = true;
+        assert!(j.apply(Event::Added { service_id: "existing".into(), ready: false, ours: false }, &POL));
+        assert!(!j.added_by_maglev);
+    }
+
+    #[test]
+    fn lookup_preserves_ownership_only_for_the_same_copy() {
+        for id in [Some("same"), Some("other"), None] {
+            let mut j = job(Service::AllDebrid);
+            j.service_id = Some("same".into());
+            j.added_by_maglev = true;
+            let found = id.map(|s| Found { service_id: s.into(), ready: true });
+            assert!(j.apply(Event::CopyFound(found), &POL));
+            assert_eq!(j.added_by_maglev, id == Some("same"));
+        }
     }
 
     // NoSlotWithoutTap: the service waits on a torrent only after approval or the setting.

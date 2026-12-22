@@ -33,17 +33,27 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
         }
     }
 
-    /** [debrid] for a call about one service. An unknown service name is `INVALID_ARGUMENT`. */
-    fun debridWith(promise: Promise, service: String, block: (Context, DebridService) -> Map<String, Any?>) {
+    /** Reserve the service action here, before debrid schedules its IO coroutine. */
+    fun <T> ordered(
+        promise: Promise,
+        service: String,
+        reserve: (DebridService) -> T,
+        block: (Context, DebridService, T) -> Map<String, Any?>,
+    ) {
         val s = DebridService.fromWire(service)
         if (s == null) {
             promise.resolve(Json.failure("INVALID_ARGUMENT", "Unknown debrid service"))
             return
         }
-        debrid(promise) { c -> block(c, s) }
+        val ticket = reserve(s)
+        debrid(promise) { c -> block(c, s, ticket) }
     }
 
-    // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Accounts, keys and sign-in run in Kotlin; checks, jobs and file choices go to
+    fun debridWith(promise: Promise, service: String, block: (Context, DebridService) -> Map<String, Any?>) {
+        ordered(promise, service, { Unit }) { c, s, _ -> block(c, s) }
+    }
+
+    // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize). Accounts, keys and sign-in run in Kotlin; checks, jobs and file choices go to
     // Rust. No answer holds a key. All of it is off the serialized engine thread: the calls reach a service over the net.
     AsyncFunction("debridAccounts") { promise: Promise ->
         debrid(promise) { c -> linkedMapOf("ok" to true, "accounts" to DebridAccounts.accounts(c)) }
@@ -55,14 +65,16 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
         debridWith(promise, service) { c, s -> DebridAccounts.connectPoll(c, s).also { EngineHost.pollNow() } }
     }
     AsyncFunction("debridConnectCancel") { service: String, promise: Promise ->
-        debridWith(promise, service) { _, s -> DebridAccounts.connectCancel(s) }
+        ordered(promise, service, DebridAccounts::cancelAttempts) { _, s, _ -> DebridAccounts.connectCancel(s) }
     }
     AsyncFunction("debridSaveKey") { service: String, key: String, promise: Promise ->
-        debridWith(promise, service) { c, s -> DebridAccounts.saveKey(c, s, key).also { EngineHost.pollNow() } }
+        ordered(promise, service, DebridAccounts::beginAttempt) { c, s, attempt ->
+            DebridAccounts.saveKey(c, s, key, attempt).also { if (it["ok"] == true) EngineHost.pollNow() }
+        }
     }
     AsyncFunction("debridDisconnect") { service: String, promise: Promise ->
-        debridWith(promise, service) { c, s ->
-            DebridAccounts.disconnect(c, s)
+        ordered(promise, service, DebridAccounts::cancelAttempts) { c, s, revision ->
+            if (!DebridAccounts.disconnect(c, s, revision)) return@ordered Json.failure("CANCELLED", "Account changed")
             EngineHost.pollNow()
             linkedMapOf("ok" to true)
         }

@@ -121,11 +121,32 @@ async function main() {
   check('every debrid status line starts with the cloud', ['checking', 'cloud', 'ask', 'done', 'failed'].every((p) => st(job('x', p)).cloud === true));
   check('an offline job reads Waiting for a connection', st(job('x', 'downloading', { files: [file('a', 100)] }), [kid('1', 'x', { state: 'paused', pausedBy: 'offline' })]).lead === 'Waiting for a connection');
   const dc = await import('../utils/debridCopy.ts');
+  check('Premiumize removal leaves both files and folders on the account',
+    /files and folders stay/i.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'cloud', addedByMaglev: true })));
+  check('Premiumize leaves cloud folders alone and makes no claim about a cached copy',
+    dc.debridRemoveNote({ service: 'premiumize', phase: 'ready', addedByMaglev: false }) === null &&
+    /folders stay/.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'cloud', addedByMaglev: true })));
+  check('Premiumize cleanup is best effort and unknown ownership is explicit',
+    /try/.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'cloud', addedByMaglev: true })) &&
+    /may/.test(dc.debridDetailCopy.stillOnService('premiumize')) &&
+    /check/i.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'failed', addedByMaglev: false })));
+  const { debridSheetCopy, debridSettingsCopy } = await import('../constants/debridSettingsCopy.ts');
+  check('Settings explains that Premiumize retains files and folders', /Premiumize keeps cloud files and folders/.test(debridSettingsCopy.removeDoneSubtitle));
+  check('Settings describes best-effort cleanup of owned transfers', /tries.*Maglev added/i.test(debridSettingsCopy.removeDoneSubtitle));
+  check('Premiumize shows known limits including zero and omits missing values',
+    debridSheetCopy.limits?.(0.42, 0) === 'Fair use 42% used · 0 booster points' &&
+    debridSheetCopy.limits?.(0, null) === 'Fair use 0% used' &&
+    debridSheetCopy.limits?.(undefined, 1) === '1 booster point' &&
+    debridSheetCopy.limits?.(null, null) === '');
+  check('Premiumize limits do not assume a full download queue', /fair-use/.test(dc.debridErrorCopy('DEBRID_LIMIT', 'premiumize').body));
+  check('an unclear Premiumize response asks to check the account before resending',
+    !dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').actions.includes('tryAgain') &&
+    /account/.test(dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').body));
   check('the Remove note says whether the service keeps its copy', dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: false }) === 'It stays on TorBox, because it was there before you sent it.' && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: true }) === "It's also removed from TorBox." && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud' }) === null);
   check('no debrid word says Maglev for the phone path', !/Download with Maglev|Use Maglev|This phone/.test(JSON.stringify([dc.debridErrorCopy('DEBRID_PLAN', 'torbox'), dc.debridActionLabel('maglev', 'torbox'), dc.debridDetailCopy.askBody('torbox')])));
   check('the 10 GB cap is named only for a Free plan', /10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: true }).body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox').body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: false }).body));
   check('the no-apps body says what to do', /directly/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body) && /paid/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body));
-  check('every debrid service is marked Experimental', ['torbox', 'alldebrid', 'realdebrid', 'offcloud'].every((s) => dc.isExperimentalService(s)));
+  check('every debrid service is marked Experimental', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'].every((s) => dc.isExperimentalService(s)));
   check('removing offers nothing', acts(job('x', 'removing')) === '');
   check('archives are named when a job holds them', m.debridArchiveLine(job('x', 'done', { files: [file('a.rar', 1), file('b.rar', 1), file('c.rar', 1)] })) === 'Saved as they came: 3 .rar files.');
 

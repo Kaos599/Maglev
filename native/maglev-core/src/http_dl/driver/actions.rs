@@ -485,6 +485,14 @@ impl Downloads {
     /// refuses it with `INVALID_STATE`. Pasting the same link again starts a `NeedsLink` download over when that link
     /// sent the file whole with nothing to prove it (`unproven_whole`).
     pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
+        self.refresh_url_if(id, url, options_json, &|| true).await
+    }
+
+    /// An automatic renewal can outlive its account. Check inside the step that would bind the
+    /// link or turn NeedsLink into FileChanged. The predicate must not take the job lock.
+    pub(crate) async fn refresh_url_if(
+        self: &Arc<Self>, id: &str, url: &str, options_json: &str, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
         let (clean, auth) = parse_http_url(url)?;
         let (state, size, validator, is_stream, old_url, old_lan, old_pinned, other_video, unproven) = self
@@ -577,7 +585,7 @@ impl Downloads {
                 // A download you paused before the restart (`resume_paused`) starts over paused by you, unless this is
                 // the link added again as a plain Download (`start`). Added again with Add to queue (`paused`), it
                 // starts over paused by you whether or not it was marked.
-                return self.start_over_with(id, Some((&bind, &reply)), Some((clean.as_str(), !opts.start)));
+                return self.start_over_with(id, Some((&bind, &reply)), Some((clean.as_str(), !opts.start, current)));
             }
             // The link and the step under one lock, and only while it still waits: a Start over or a Remove that came
             // while the link was probed has moved it on, and this link must not re-point what runs now.
@@ -588,7 +596,7 @@ impl Downloads {
             let mut waited = false;
             let mut held = false;
             self.dispatch_if(id, None, None, |rec, live| {
-                if rec.state != State::NeedsLink {
+                if rec.state != State::NeedsLink || !current() {
                     return None;
                 }
                 // A kept link given back is checked again in the step that takes it: the wait it was kept for and the
@@ -636,7 +644,7 @@ impl Downloads {
         // bytes as the record holds now, then the link and the transition together.
         let mut refusal: Option<EngineError> = None;
         let stepped = self.dispatch_if(id, None, None, |rec, live| {
-            if !matches!(rec.state, State::Paused(_)) || plan.as_ref().is_some_and(|p| !p.still_holds(rec)) {
+            if !current() || !matches!(rec.state, State::Paused(_)) || plan.as_ref().is_some_and(|p| !p.still_holds(rec)) {
                 refusal = Some(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
                 return None;
             }
@@ -688,7 +696,7 @@ impl Downloads {
         self: &Arc<Self>,
         id: &str,
         link: Option<(&NewLinkBind<'_>, &ProbeReply)>,
-        same_link: Option<(&str, bool)>,
+        same_link: Option<(&str, bool, &(dyn Fn() -> bool + Sync))>,
     ) -> Result<(), EngineError> {
         // A user pause is lifted by Start over; a rule that holds the download still holds it.
         let tag = top_block(&self.blocked_for(id)).cloned();
@@ -705,8 +713,8 @@ impl Downloads {
             // the bytes go in this same step.
             let may = if in_place {
                 starts_over_in_place(rec)
-            } else if let Some((u, _)) = same_link {
-                rec.state == State::NeedsLink && rec.held > 0 && rec.unproven_whole && rec.url == u
+            } else if let Some((u, _, current)) = same_link {
+                current() && rec.state == State::NeedsLink && rec.held > 0 && rec.unproven_whole && rec.url == u
             } else {
                 matches!(rec.state, State::Paused(_))
             };
@@ -740,7 +748,7 @@ impl Downloads {
                 }
             }
             moved_on = true;
-            if same_link.is_some_and(|(_, keep)| (keep && rec.resume_paused) || queued) {
+            if same_link.is_some_and(|(_, keep, _)| (keep && rec.resume_paused) || queued) {
                 return Some(Event::UserStartOverBlocked(PauseReason::User));
             }
             Some(ev)

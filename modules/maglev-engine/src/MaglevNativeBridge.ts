@@ -222,6 +222,8 @@ type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoTyp
 export class MaglevEngineBridge implements MaglevEngineApi {
   private impl: MaglevEngineApi | null = null;
   private usingNative = false;
+  // Keep only an identity per service. A restart must never re-submit a superseded key.
+  private readonly keyAttempts = new Map<DebridService, symbol>();
   private status: EngineStatus = { kind: 'starting', message: 'Starting…' };
   private started = false;
   private startPromise: Promise<EngineStatus> | null = null;
@@ -491,8 +493,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
    * A native call. Only methods in RESTART_ON_NOT_INITIALIZED (user-initiated changes) restart the engine once, and
    * retry once, when it answers NOT_INITIALIZED. Reads and polling return the failure as it is.
    */
-  private async callNativeRecovering<T>(method: string, ...args: unknown[]): Promise<T> {
+  private async callNativeRecovering<T>(method: string, args: unknown[], ticket?: symbol): Promise<T> {
     const first = await this.callNative<T>(method, ...args);
+    if (ticket && this.keyAttempts.get(args[0] as DebridService) !== ticket) return unavailable('Sign-in was cancelled', 'CANCELLED');
     const r = first as unknown as { ok?: boolean; code?: string };
     // Reads and polling (anything not in USER_ACTION_METHODS) return the failure as it is.
     if (r?.ok !== false || r.code !== 'NOT_INITIALIZED' || !RESTART_ON_NOT_INITIALIZED.has(method) || !this.lastConfig) {
@@ -500,6 +503,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     }
     // One shared restart (single flight), then one retry below.
     const restarted = await this.restartNative(this.lastConfig);
+    if (ticket && this.keyAttempts.get(args[0] as DebridService) !== ticket) return unavailable('Sign-in was cancelled', 'CANCELLED');
     // `engineStopped` tells the UI to offer "Start engine" with the real reason in `message`.
     if (!restarted.ok) return { ...restarted, engineStopped: true } as unknown as T;
     // A Start all is judged against the Pause all count of its own tap: the retry carries that count, so a Pause all made
@@ -522,8 +526,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
 
   /** Routes to native or simulator. Before a successful start, returns a typed failure. */
   private async route<T>(method: keyof MaglevEngineApi, ...args: unknown[]): Promise<T> {
+    const ticket = method === 'debridSaveKey' ? Symbol() : undefined;
+    if (ticket) this.keyAttempts.set(args[0] as DebridService, ticket);
+    if (method === 'debridDisconnect' || method === 'debridConnectCancel') this.keyAttempts.delete(args[0] as DebridService);
     if (!this.usingNative && !this.impl) await this.awaitStart();
-    if (this.usingNative) return this.callNativeRecovering<T>(method, ...args);
+    if (ticket && this.keyAttempts.get(args[0] as DebridService) !== ticket) return unavailable('Sign-in was cancelled', 'CANCELLED');
+    if (this.usingNative) return this.callNativeRecovering<T>(method, args, ticket);
     if (this.impl) {
       try {
         return await (this.impl[method] as (...a: unknown[]) => Promise<T>)(...args);

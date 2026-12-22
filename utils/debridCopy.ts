@@ -25,13 +25,14 @@ export const DEBRID_NAMES: Record<DebridService, string> = {
   alldebrid: 'AllDebrid',
   realdebrid: 'Real-Debrid',
   offcloud: 'Offcloud',
+  premiumize: 'Premiumize',
 };
 
 /**
  * Every service is marked Experimental: each needs a paid plan with that service, and none has been proven across
  * account types. TorBox's Free plan is refused every app call, which only a real account showed.
  */
-export const DEBRID_EXPERIMENTAL: ReadonlySet<DebridService> = new Set<DebridService>(['torbox', 'alldebrid', 'realdebrid', 'offcloud']);
+export const DEBRID_EXPERIMENTAL: ReadonlySet<DebridService> = new Set<DebridService>(['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize']);
 
 export const isExperimentalService = (service: DebridService): boolean => DEBRID_EXPERIMENTAL.has(service);
 
@@ -79,6 +80,13 @@ export function debridErrorCopy(code: string, service: DebridService, opts: { vp
         actions: ['downloadWithMaglev', 'remove'],
       };
     case 'DEBRID_LIMIT':
+      if (service === 'premiumize') {
+        return {
+          title: 'Premiumize reached a limit',
+          body: 'Check your fair-use points and service limits on Premiumize, then try again.',
+          actions: ['tryAgain', 'downloadWithMaglev'],
+        };
+      }
       return {
         title: `Your ${n} account is full`,
         body: 'All its active downloads are in use. Try again when one finishes.',
@@ -106,6 +114,13 @@ export function debridErrorCopy(code: string, service: DebridService, opts: { vp
       return { title: `This was sent with another ${n} account`, body: 'Send it again with the account you use now.', actions: ['sendAgain', 'remove'] };
     case 'DEBRID_UNKNOWN':
     default:
+      if (service === 'premiumize') {
+        return {
+          title: "Couldn't confirm the Premiumize response",
+          body: 'Check your Premiumize account before sending this torrent again. It may already be there.',
+          actions: ['downloadWithMaglev', 'remove'],
+        };
+      }
       return { title: `${n} had a problem`, body: 'Something went wrong. Try again, or download it directly.', actions: ['tryAgain', 'downloadWithMaglev'] };
   }
 }
@@ -226,7 +241,8 @@ export const debridDetailCopy = {
   removeStays: (service: DebridService) => `It stays on ${DEBRID_NAMES[service]}, because it was there before you sent it.`,
   removeKeep: 'Remove (keep files)',
   removeDelete: 'Remove and delete files',
-  stillOnService: (service: DebridService) => `It's still on ${DEBRID_NAMES[service]}.`,
+  stillOnService: (service: DebridService) =>
+    service === 'premiumize' ? 'A transfer or file may still be on Premiumize. Check your account.' : `It's still on ${DEBRID_NAMES[service]}.`,
   openService: (service: DebridService) => `Open ${DEBRID_NAMES[service]}`,
   archives: (n: number, ext: string) => `Saved as they came: ${n} ${ext} ${n === 1 ? 'file' : 'files'}.`,
   fileSkipped: 'Not downloading',
@@ -241,6 +257,16 @@ export const debridDetailCopy = {
  * over); one that was already there stays. Null when an older engine did not say, or nothing is left to say.
  */
 export function debridRemoveNote(job: { service: DebridService; phase: string; addedByMaglev?: boolean }): string | null {
+  if (job.service === 'premiumize') {
+    if (job.phase === 'done') return null;
+    if (job.addedByMaglev) {
+      return 'Maglev will try to remove the transfer. Cloud files and folders stay on Premiumize.';
+    }
+    if (job.phase === 'failed' || job.phase === 'adding' || job.addedByMaglev == null) {
+      return 'Check Premiumize for a transfer. Maglev leaves it there if it cannot confirm who added it.';
+    }
+    return null;
+  }
   if (job.addedByMaglev === true) return job.phase !== 'done' ? debridDetailCopy.removeAlso(job.service) : null;
   if (job.addedByMaglev === false) return debridDetailCopy.removeStays(job.service);
   return null;
@@ -252,6 +278,7 @@ export const DEBRID_SITES: Record<DebridService, string> = {
   alldebrid: 'https://alldebrid.com',
   realdebrid: 'https://real-debrid.com',
   offcloud: 'https://offcloud.com',
+  premiumize: 'https://www.premiumize.me',
 };
 
 /** What a failed call says: the error table's title for a debrid code, else the plain "couldn't do that". Never the engine's own text. */

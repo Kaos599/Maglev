@@ -1,4 +1,4 @@
-# Debrid services: TorBox, AllDebrid, Real-Debrid and Offcloud
+# Debrid services: TorBox, AllDebrid, Real-Debrid, Offcloud and Premiumize
 
 Status: design, not built. Issue [#286](https://github.com/Kaos599/Maglev/issues/286). The state model is [specs/debrid/](../../specs/debrid/README.md) (9 of 9 designs give their expected result). This page is the spec an implementer builds from and a reviewer checks against. It replaces the design in the first draft of PR #299; [What changed from the first draft](#what-changed-from-the-first-draft) lists the differences and why.
 
@@ -105,7 +105,7 @@ Device sign-in for open-source apps with the shared client id `X245A4XAIBGVM`, a
 
 ### Experimental services
 
-All four services are marked **Experimental** in Settings → Debrid services, in the account sheet and in the service list of Add torrent, and each needs a paid plan with that service. TorBox is on the list because a real Free account showed that its API refuses apps (below). AllDebrid, Real-Debrid and Offcloud are built from their public docs. "Use debrid" stays off by default, so nobody sees any service until they turn it on. Each one keeps the same job model, error codes, backoff and lock rules as TorBox.
+All five services are marked **Experimental** in Settings → Debrid services, in the account sheet and in the service list of Add torrent, and each is meant for a paid plan with that service (Premiumize also has Free accounts, with fair-use points). TorBox is on the list because a real Free account showed that its API refuses apps (below). AllDebrid, Real-Debrid, Offcloud and Premiumize are built from their public docs. "Use debrid" stays off by default, so nobody sees any service until they turn it on. Each one keeps the same job model, error codes, backoff and lock rules as TorBox.
 
 ### TorBox Free: the plan gate
 
@@ -150,6 +150,24 @@ Since March 2025 a TorBox Free account can't use the API from apps (pricing page
 | Limits | None published. Maglev keeps to 10 calls a second and 60 a minute |
 | Errors | `{error: "..."}` text: "User not authorized", "Purchase a premium downloading addon", "IP address needs to be registered", "exceeded your daily quota" **[C]** |
 | Plans | A free account has a few links and some cloud space **[C]** |
+
+### Premiumize
+
+| | |
+|---|---|
+| API | `https://www.premiumize.me/api/...`; every answer is JSON with `status`, and an error is `{status:"error", message, code}` on HTTP 200 **[V]** [docs](https://www.premiumize.me/api) |
+| Sign in | API key pasted (premiumize.me → Account) for now. OAuth 2.0 is offered, device code included, but it needs a client id from premiumize.me/registerclient, which Maglev does not have. A follow-up, noted in `premiumize.rs` |
+| Auth header | `Authorization: Bearer <key>` for an API key and an OAuth access token alike **[V]** |
+| Cache check | `POST /cache/check items[]=`: parallel arrays `{response:[bool], filename, filesize}` in request order **[V]**. Takes links (Maglev sends the magnet of the info-hash). Gives no file list |
+| Add | `POST /transfer/create src=` (a link, or a .torrent as a multipart file part) gives `{id, name}` **[V]**. Maglev sends only approved misses here. The app currently accepts magnets for debrid |
+| Status | `GET /transfer/list`: `transfers[{id, name, status, progress, message, folder_id, file_id, created_at}]` **[V]**. `status` is `queued`, `running`, `finished`, `seeding` (files already in the cloud) or `error`; `progress` is 0 to 1. `folder_id` is set once finished (a multi-file source), `file_id` for one file |
+| Files | `GET /folder/list?id=` walks the folder (`content[]` with `id`, `name`, `type`, `size` for files) or `GET /item/details?id=` for the one file **[V]** |
+| Link | `GET /item/details?id=` gives the file's `link` **[V]**; `POST /transfer/directdl src=` gives `content[{path, size, link}]` without storing the source, and is used for cache hits and their renewals **[V]** |
+| Remove | Only remove a transfer record that Maglev created after verifying the current customer. Cloud files and folders stay on the account because another transfer can share them. |
+| Account | `GET /account/info`: `customer_id`, `premium_until` (Unix seconds, null on Free), `limit_used`, `booster_points` **[V]** |
+| Limits | No number published; `rate_limit_reached` is answered when calls come too fast. Maglev keeps to 10 calls a second and 60 a minute |
+| Errors | `authentication_failed`, `permission_denied`, `account_limit_reached`, `service_limit_reached`, `rate_limit_reached`, `service_down`, `not_found`, `service_unsupported`, `invalid_request`, `transient_error`, `semi_permanent_error`, `permanent_error`, `link_generation_failed`, `unknown_error` **[V]** |
+| Plans | Free accounts exist, with fair-use points (`limit_used`, `booster_points`) **[V]** |
 
 ## How it fits Maglev
 
@@ -401,17 +419,19 @@ The file downloads use the existing download notifications. One new kind, on the
 
 ### Calls per job
 
-| Step | TorBox | AllDebrid | Real-Debrid | Offcloud |
-|---|---|---|---|---|
-| Look | `checkcached?hash=&format=list&list_files=true` | (none) | (none) | (none) |
-| Find a copy by hash | `mylist` (paged, `limit=1000`) matching `hash` | `v4.1/magnet/status` list matching `hash` | `torrents` (paged, 100 a page) matching `hash` | `cloud/history` matching the hash in `originalLink` |
-| Add | `createtorrent` with `seed=1`, `allow_zip=false`, and `add_only_if_cached=true` unless `approved` or the setting is "Fetch it there"; `DOWNLOAD_NOT_CACHED` then counts as "doesn't have it" with nothing added | `magnet/upload` (or `upload/file`); `ready: false` without approval → delete, then ask | `addMagnet` (or `addTorrent`), `selectFiles all`, `torrents/info`; not `downloaded` without approval → delete, then ask | `cloud`; not `downloaded` without approval → remove, then ask |
-| Status | `mylist?id=&bypass_cache=true`; ready when `download_present` | `v4.1/magnet/status id=`; ready when `statusCode` 4 and every file has a link | `torrents/info/{id}`; picks every file when it waits for a choice; ready when `downloaded` | `cloud/history`; ready when `downloaded` |
-| Files | from `mylist` `files[]` (`id`, `name`, `size`) | `magnet/files` tree, flattened | selected `files[]` paired with `links[]` | `cloud/explore/{id}` |
-| Link | `requestdl?token=&torrent_id=&file_id=&redirect=false` | `link/unlock` (and `link/delayed`) | `unrestrict/link` | the explored link itself |
-| Remove | `controltorrent` delete | `magnet/delete` | `torrents/delete` | `cloud/remove` |
+| Step | TorBox | AllDebrid | Real-Debrid | Offcloud | Premiumize |
+|---|---|---|---|---|---|
+| Look | `checkcached?hash=&format=list&list_files=true` | (none) | (none) | (none) | `cache/check items[]=<magnet>` |
+| Find a copy by hash | `mylist` (paged, `limit=1000`) matching `hash` | `v4.1/magnet/status` list matching `hash` | `torrents` (paged, 100 a page) matching `hash` | `cloud/history` matching the hash in `originalLink` | (none: the transfer list has no hash) |
+| Add | `createtorrent` with `seed=1`, `allow_zip=false`, and `add_only_if_cached=true` unless `approved` or the setting is "Fetch it there"; `DOWNLOAD_NOT_CACHED` then counts as "doesn't have it" with nothing added | `magnet/upload` (or `upload/file`); `ready: false` without approval → delete, then ask | `addMagnet` (or `addTorrent`), `selectFiles all`, `torrents/info`; not `downloaded` without approval → delete, then ask | `cloud`; not `downloaded` without approval → remove, then ask | Cache hits use `transfer/directdl`. Only approved misses use `transfer/create` |
+| Status | `mylist?id=&bypass_cache=true`; ready when `download_present` | `v4.1/magnet/status id=`; ready when `statusCode` 4 and every file has a link | `torrents/info/{id}`; picks every file when it waits for a choice; ready when `downloaded` | `cloud/history`; ready when `downloaded` | `transfer/list`; ready when `finished` or `seeding` |
+| Files | from `mylist` `files[]` (`id`, `name`, `size`) | `magnet/files` tree, flattened | selected `files[]` paired with `links[]` | `cloud/explore/{id}` | `folder/list?id=` walked, or `item/details?id=` |
+| Link | `requestdl?token=&torrent_id=&file_id=&redirect=false` | `link/unlock` (and `link/delayed`) | `unrestrict/link` | the explored link itself | `directdl` for cache hits or `item/details?id=` for cloud files |
+| Remove | `controltorrent` delete | `magnet/delete` | `torrents/delete` | `cloud/remove` | `transfer/delete` only. Cloud files and folders stay. |
 
-Before any add, the job runs "find a copy by hash" once. If the torrent is already on the account, the job uses that copy and marks it `addedByMaglev: false`. `DUPLICATE_ITEM` and "Download already queued" count as found, not as errors ([rdt-client #1043](https://github.com/rogerfar/rdt-client/issues/1043)).
+Premiumize lists transfer IDs without hashes. Maglev requires an explicit transfer list before adding and leaves existing IDs alone. A malformed or cyclic folder tree or nesting beyond eight levels stops the job before file selection. The account sheet shows reported fair use and booster points, including zero. Only a future expiry counts as paid. A lost create reply stops the job because retrying could create a second copy. Check the account for a leftover transfer. A saved ID survives sign-in. Cached magnets use no account storage and renew each signed link by matching the path and size in a fresh response.
+
+For the other services, before any add, the job runs "find a copy by hash" once. If the torrent is already on the account, the job uses that copy and marks it `addedByMaglev: false`. `DUPLICATE_ITEM` and "Download already queued" count as found, not as errors ([rdt-client #1043](https://github.com/rogerfar/rdt-client/issues/1043)).
 
 An add is never retried blind. `begin_add` saves `sent` before the request; a lost answer (timeout, Android closing Maglev) leads to "find a copy by hash" before another add ([OneCopy](../../specs/debrid/README.md#rules)).
 
@@ -436,6 +456,7 @@ One token bucket per service in `client.rs`:
 | AllDebrid | 5 a second, 300 a minute | 12 a second, 600 a minute **[V]** |
 | Real-Debrid | 200 a minute (no per-second cap: one add is five quick calls) | 250 a minute **[V]** |
 | Offcloud | 10 a second, 60 a minute | none published |
+| Premiumize | 10 a second, 60 a minute | none published (`rate_limit_reached` when too fast) **[V]** |
 
 A 429, 503 or 5xx: wait `Retry-After` (seconds; capped at 10 minutes, as `rules::parse_retry_after` does), else 5 s, 15 s, 60 s, 5 min, then every 5 min, with jitter. The job keeps its phase and shows "TorBox isn't answering. Trying again in 2 min." after the second failure. `MAINTENANCE` and `AUTH_UNAVAILABLE` are treated the same way; they say nothing about the token.
 
@@ -549,7 +570,7 @@ The services see each torrent you send and the address you send it from. Real-De
 
 ### JNI (Kotlin to Rust only)
 
-`nativeSetDebridToken(service, token)` (empty string forgets it and cancels that service's jobs in the same call), `nativeDebridSignInStart`, `nativeDebridSignInPoll` (the only export whose answer holds a token; Kotlin never forwards it), `nativeDebridSignInCancel`, `nativeDebridCheckKey`, `nativeDebridAccount`, plus one export per Rust method in the table above. Rust tells Kotlin about a bad token through the snapshot (`debridAccounts[].state`), and Kotlin saves the mark.
+`nativeSetDebridToken(service, token, validated)` (empty string forgets it and cancels that service's jobs in the same call), `nativeDebridSignInStart`, `nativeDebridSignInPoll` (the only export whose answer holds a token; Kotlin never forwards it), `nativeDebridSignInCancel`, `nativeDebridCheckKey`, `nativeDebridAccount`, plus one export per Rust method in the table above. Rust tells Kotlin about a bad token through the snapshot (`debridAccounts[].state`), and Kotlin saves the mark.
 
 ### Snapshot
 
@@ -655,7 +676,7 @@ Ranked by value for effort:
 | 4 | Play while downloading | Medium | Low | Open the file in a player as it downloads, as for torrents (`streamUrl`). Never hand the service's link to another app. |
 | 5 | Several accounts per service | Low | Medium | |
 | 6 | Usenet through TorBox | Low for Maglev's users | Medium | |
-| 7 | Premiumize and others | Low | Medium each | Premiumize's OAuth needs a registered client id. |
+| 7 | Other services, and Premiumize's OAuth device sign-in | Low | Medium each | Premiumize is in with a pasted key; its OAuth needs a registered client id. |
 
 ## Open questions and prerequisites
 

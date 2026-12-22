@@ -50,8 +50,10 @@ impl Host for EngineHost {
         self.downloads.add(url, &opts.to_string()).map(|a| a.id)
     }
 
-    fn refresh_child<'a>(&'a self, download_id: &'a str, url: &'a str) -> BoxFut<'a, Result<(), EngineError>> {
-        Box::pin(async move { self.downloads.refresh_url(download_id, url, "{}").await })
+    fn refresh_child<'a>(
+        &'a self, download_id: &'a str, url: &'a str, current: &'a (dyn Fn() -> bool + Sync),
+    ) -> BoxFut<'a, Result<(), EngineError>> {
+        Box::pin(async move { self.downloads.refresh_url_if(download_id, url, "{}", current).await })
     }
 
     fn child_state(&self, id: &str) -> ChildState {
@@ -135,14 +137,31 @@ fn service_of(s: &str) -> Result<Service, EngineError> {
     Service::parse(s).ok_or_else(|| EngineError::new(ErrorCode::InvalidArgument, "Unknown debrid service"))
 }
 
-fn account_json(a: &AccountInfo) -> Value {
+fn account_json(a: &AccountInfo, limits: super::AccountLimits) -> Value {
     json!({
         "account_id": a.account_id,
         "name": a.name,
         "plan": plan_name(a.plan),
         "premium_until": a.premium_until,
         "is_trial": a.is_trial,
+        "limit_used": limits.limit_used,
+        "booster_points": limits.booster_points,
     })
+}
+
+#[test]
+fn premiumize_account_bridge_preserves_reported_zero_and_omits_secrets() {
+    let reply = super::http::HttpReply {
+        status: 200,
+        retry_after: None,
+        body: r#"{"status":"success","customer_id":"9","premium_until":99,"limit_used":0.42,"booster_points":0,"apikey":"ignored"}"#.into(),
+    };
+    let (info, limits) = super::premiumize::parse_account(&reply, 100).unwrap();
+    let view = account_json(&info, limits);
+    assert_eq!(view["plan"], "free");
+    assert_eq!(view["limit_used"], 0.42);
+    assert_eq!(view["booster_points"], 0.0);
+    assert!(view.get("apikey").is_none());
 }
 
 impl MaglevEngine {
@@ -155,8 +174,8 @@ impl MaglevEngine {
     }
 
     /// `nativeSetDebridToken` once the engine runs: the key and the service's jobs change in one locked call.
-    pub fn debrid_set_token(&self, svc: Service, key: &str) {
-        self.debrid.set_token(svc, key);
+    pub fn debrid_set_token(&self, svc: Service, key: &str, validated: bool) {
+        self.debrid.install_token(svc, key, validated);
     }
 
     pub fn debrid_add(&self, source: &str, options_json: &str) -> Result<Value, EngineError> {
@@ -204,7 +223,8 @@ impl MaglevEngine {
         self.run(Duration::from_secs(60), self.debrid.refresh_link(id, now_ms()))?
     }
 
-    /// "Does the service have it?" with no add. Only TorBox can say without adding; the others answer `unknown` with no call.
+    /// "Does the service have it?" with no add. TorBox and Premiumize can say without adding; the others answer
+    /// `unknown` with no call.
     pub fn debrid_check(&self, service: &str, source: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
         let tok = self.debrid_token(svc)?;
@@ -261,7 +281,7 @@ impl MaglevEngine {
                 self.debrid.note_account(svc, &account.account_id);
                 // Filed under the new key: it applies once the app saves that key, and never to the one held now.
                 self.debrid.note_plan(svc, &key, account.plan);
-                let mut v = account_json(&account);
+                let mut v = account_json(&account, Default::default());
                 v["state"] = json!("connected");
                 v["key"] = json!(key);
                 v
@@ -277,24 +297,24 @@ impl MaglevEngine {
     /// A pasted key. Not saved here; the answer holds no key.
     pub fn debrid_check_key(&self, service: &str, key: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
-        let a = self.debrid_call(40, self.debrid_signin.check_key(svc, key))?;
-        // The key is saved right after by the app; the plan it reported is what the next add is judged by, and only
-        // while that key is the one held.
-        self.debrid.note_plan(svc, key, a.plan);
-        Ok(account_json(&a))
+        let (a, limits) = self.debrid_call(40, self.debrid_signin.check_key(svc, key))?;
+        // Premiumize validation may finish after disconnect or another paste of the same key.
+        // Kotlin publishes the winning plan. TorBox still needs its plan before the next add.
+        if svc != Service::Premiumize {
+            self.debrid.note_plan(svc, key, a.plan);
+        }
+        Ok(account_json(&a, limits))
     }
 
     /// The saved key's account, for the Settings page.
     pub fn debrid_account(&self, service: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
         let tok = self.debrid_token(svc)?;
-        match self.run(Duration::from_secs(40), self.debrid.client().account(svc, &tok))? {
-            Ok(a) => {
+        match self.run(Duration::from_secs(40), self.debrid.client().account_details(svc, &tok))? {
+            Ok((a, limits)) => {
                 self.debrid.note_account_for(svc, &tok, &a.account_id);
-                // Filed under the key the call used: a reply that comes back after a new sign-in can't set the new
-                // account's plan.
-                self.debrid.note_plan(svc, tok.expose(), a.plan);
-                Ok(account_json(&a))
+                self.debrid.note_plan_for(svc, &tok, a.plan);
+                Ok(account_json(&a, limits))
             }
             Err(e) => {
                 if e.code == DebridCode::SignIn {

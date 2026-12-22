@@ -84,7 +84,19 @@ async function main() {
   check('a disconnected default is direct; nothing is read before the accounts load', unusableDefault('torbox', [], false, ['torbox']) === null && !peerReadAllowed('maglev', [], null, false));
   // A service picked on Add torrent whose account then can't be used (signed out, or a Free TorBox plan) is kept: a
   // magnet waits on it instead of going to peers, even though the pick skips the default's question.
-  const { magnetWaitsOn } = await import('../utils/debridAdd.ts');
+  const { magnetWaitsOn, checkOutcome } = await import('../utils/debridAdd.ts');
+  const { MockDebrid } = await import('../modules/maglev-engine/src/MaglevMockDebrid.ts');
+  const pm = new MockDebrid({ changed() {} }, {});
+  const sample = 'magnet:?xt=urn:btih:' + '0'.repeat(40);
+  check('Premiumize requires a key and rejects a refused key', !pm.connectStart('premiumize').ok && !pm.saveKey('premiumize', 'bad').ok);
+  pm.saveKey('premiumize', 'fixture');
+  const hit = checkOutcome('premiumize', pm.check('premiumize', sample));
+  check('Premiumize cache answers defer file selection until download', hit.kind === 'ready' && hit.files === null);
+  check('Premiumize distinguishes a miss from an unknown answer',
+    checkOutcome('premiumize', pm.check('premiumize', sample.slice(0, -1) + 'f')).kind === 'notThere' &&
+    checkOutcome('premiumize', { ok: true, cached: 'unknown' }).kind === 'failed');
+  pm.disconnect('premiumize');
+  check('a disconnected Premiumize account cannot check a magnet', !pm.check('premiumize', sample).ok);
   check('a picked service that is no longer usable asks, picked or not', magnetWaitsOn('torbox', [], true, true, null) === 'torbox' && magnetWaitsOn('alldebrid', ['torbox'], true, false, null) === 'alldebrid');
   check('a usable picked service and a picked Direct ask nothing', magnetWaitsOn('torbox', ['torbox'], true, true, null) === null && magnetWaitsOn('maglev', [], true, true, 'torbox') === null);
   check('an unusable default asks until the user picks', magnetWaitsOn('maglev', [], true, false, 'torbox') === 'torbox');
@@ -100,11 +112,162 @@ async function main() {
   const tokenStore = read(ENGINE_KT + 'debrid/DebridTokenStore.kt');
   // utils/debridAccounts.ts imports React, so its list is read as text.
   const DEBRID_SERVICES = [...(/DEBRID_SERVICES[^=]*=\s*\[([^\]]*)\]/.exec(read('utils/debridAccounts.ts'))?.[1] ?? '').matchAll(/'(\w+)'/g)].map((x) => x[1]);
+  // The Kotlin enum is the wire-name source of truth: the TS list must match it exactly, both ways.
+  const KOTLIN_SERVICES = [...(/enum class DebridService[\s\S]*?\n\}/.exec(tokenStore)?.[0].matchAll(/\("(\w+)",\s*"/g) ?? [])].map((x) => x[1]);
   check(
     'every service the app offers is one Kotlin knows, and none is hidden in Kotlin alone',
-    DEBRID_SERVICES.length === 4 && DEBRID_SERVICES.every((s) => tokenStore.includes(`("${s}",`)) && !/ALLDEBRID_SHOWN/.test(share),
+    DEBRID_SERVICES.length === 5 &&
+      DEBRID_SERVICES.length === KOTLIN_SERVICES.length &&
+      DEBRID_SERVICES.every((s) => KOTLIN_SERVICES.includes(s)) &&
+      !/ALLDEBRID_SHOWN/.test(share),
   );
   // A Free TorBox account is never offered: Add torrent, Search, the card and Settings' default all skip it.
+  check('the debrid tip names every service', /id: 'debrid'.*Premiumize/.test(read('constants/tipsCopy.ts')));
+  // Render the actual sheet callbacks with deferred native replies. Keep hooks across close and reopen.
+  {
+    const ts = require('typescript');
+    const js = ts.transpileModule(read('components/settings/DebridAccountSheet.tsx'), { compilerOptions: {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX,
+    } }).outputText;
+    const { debridSheetCopy: copy } = await import('../constants/debridSettingsCopy.ts');
+    const slots = [], events = [], replies = new Map(), screen = {};
+    let cursor, nodes, writes = 0;
+    const hooks = {
+      useMemo: () => ({}),
+      useCallback(fn, deps) {
+        const i = cursor++, old = slots[i];
+        if (!old || deps.some((d, j) => d !== old.deps[j])) slots[i] = { fn, deps };
+        return slots[i].fn;
+      },
+      useRef: current => slots[cursor++] ??= { current },
+      useState(initial) {
+        const i = cursor++;
+        if (!(i in slots)) slots[i] = initial;
+        return [slots[i], value => { writes++; slots[i] = value; }];
+      },
+      useEffect(fn, deps) {
+        const i = cursor++, old = slots[i];
+        if (old && deps.every((d, j) => old.deps[j] === d)) return;
+        old?.cleanup?.();
+        slots[i] = { deps, cleanup: fn() };
+      },
+    };
+    const jsx = (type, props) => nodes.push({ type, ...props });
+    const modules = {
+      react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx },
+      'maglev-engine': { maglevEngine: {
+        debridSaveKey: (_, key) => new Promise(resolve => replies.set(key, resolve)),
+        debridConnectCancel: () => events.push('cancel'),
+        debridDisconnect: async () => ({ ok: true }),
+      } },
+      '../../context/ThemeContext': { useTheme: () => ({}) },
+      '../../context/EngineContext': { useEngineActions: () => ({ showNotice: () => events.push('notice') }) },
+      '../../constants/debridSettingsCopy': { debridSheetCopy: copy },
+      '../../constants/haptics': { haptic: kind => { if (kind === 'fail') events.push(kind); } },
+      '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' }, isExperimentalService: () => true },
+      '../../utils/debridAccounts': { activeJobCount: async () => 0 },
+      '../motion': { useCopied: () => [] }, '../ui': { Sheet: 'Sheet', TextField: 'Input' },
+    };
+    require('node:vm').runInNewContext(js, { exports: screen, require: id => modules[id] ?? {} });
+    const render = (visible, account = null) => {
+      cursor = 0;
+      nodes = [];
+      screen.DebridAccountSheet({ visible, account, service: 'premiumize', onClose() {}, onChanged: () => events.push('changed') });
+    };
+    const submit = key => {
+      render(true);
+      render(true);
+      nodes.find(n => n.label === copy.pasteKeyButton).onPress();
+      render(true);
+      nodes.find(n => n.type === 'Input').onChangeText(key);
+      render(true);
+      nodes.find(n => n.type === 'Input').onSubmitEditing();
+    };
+    const close = () => { nodes.find(n => n.type === 'Sheet').onClose(); render(false); };
+    const answer = async (k, ok) => {
+      replies.get(k)({ ok, code: 'DEBRID_SIGN_IN' });
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    submit('A');
+    // A queued keyboard event can still have the pre-submit closure.
+    nodes.find(n => n.type === 'Input').onChangeText('queued edit');
+    render(true);
+    const checking = nodes.find(n => n.type === 'Input');
+    checking.onChangeText('late edit');
+    render(true);
+    const field = nodes.find(n => n.type === 'Input');
+    field.onSubmitEditing();
+    check('a pending key stays locked even if a late keyboard event arrives',
+      checking.editable === false && field.value === 'A' && !replies.has('late edit'));
+    close();
+    check('closing a pending key cancels native validation', events.join() === 'cancel');
+    events.length = 0;
+    submit('B');
+    await answer('B', true);
+    const published = writes;
+    await answer('A', true);
+    check('B then A publishes only B and leaves the reopened sheet alone',
+      events.join() === 'notice,changed' && writes === published);
+    close();
+    submit('C');
+    close();
+    submit('D');
+    events.length = 0;
+    const pending = writes;
+    await answer('C', false);
+    check('a late refusal cannot clear busy or mark the next key refused', !events.length && writes === pending);
+    await answer('D', false);
+    check('a current refusal still shows feedback', events.join() === 'fail' && writes > pending);
+    render(true);
+    const refused = nodes.find(n => n.type === 'Input');
+    refused.onChangeText('corrected');
+    render(true);
+    check('a refused key can be corrected', refused.editable !== false &&
+      nodes.find(n => n.type === 'Input').value === 'corrected');
+    close();
+    submit('E');
+    close();
+    events.length = 0;
+    const closed = writes;
+    await answer('E', true);
+    check('a dismissed validation cannot publish to a hidden sheet', !events.length && writes === closed);
+
+    // An earlier list request may also be queued behind a completed disconnect.
+    const reads = [], accountHooks = {};
+    modules['maglev-engine'].maglevEngine.debridAccounts = () => new Promise(resolve => reads.push(resolve));
+    const source = ts.transpileModule(read('utils/debridAccounts.ts'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    }).outputText;
+    require('node:vm').runInNewContext(source, { exports: accountHooks, require: id => modules[id] ?? {} });
+    slots.length = cursor = 0;
+    const { reload } = accountHooks.useDebridAccounts();
+    const before = reload(), after = reload();
+    reads[1]({ ok: true, accounts: [] });
+    await after;
+    reads[0]({ ok: true, accounts: [{ service: 'premiumize', connected: true }] });
+    await before;
+    cursor = 0;
+    check('a pre-disconnect list cannot restore the account in Settings', accountHooks.useDebridAccounts().accounts.length === 0);
+    const validation = read('native/maglev-core/src/debrid/host.rs').split('pub fn debrid_check_key')[1].split('pub fn debrid_account')[0];
+    check('Premiumize validation cannot cache a candidate before Kotlin accepts it',
+      !validation.includes('.note_plan(') || /if svc != Service::Premiumize \{\s*self\.debrid\.note_plan/.test(validation));
+    const bridge = read(ENGINE_KT + 'debrid/DebridModulePart.kt');
+    check('the bridge reserves the attempt before dispatch and forwards that exact ticket',
+      /val ticket = reserve\(s\)\s*debrid\(promise\) \{ c -> block\(c, s, ticket\)/.test(bridge) &&
+      /ordered\(promise, service, DebridAccounts::beginAttempt\) \{ c, s, attempt ->\s*DebridAccounts.saveKey\(c, s, key, attempt\)/.test(bridge));
+  }
+
+  const cachedAccounts = read(ENGINE_KT + 'debrid/DebridAccounts.kt');
+  const startup = cachedAccounts.split('fun handTokensToEngine')[1].split('private fun connect')[0];
+  check('startup gates the entire Keystore result and only sign-in supplies validation',
+    /handover\([\s\S]*DebridTokenStore\.read[\s\S]*when \(read\)[\s\S]*validated = false/.test(startup) &&
+    /nativeSetDebridToken\(service.wire, token.trim\(\), validated = true\)/.test(cachedAccounts));
+  const poll = read(ENGINE_KT + 'EngineHost.kt').split('private fun pollLocked()')[1].split('val torrents =')[0];
+  check('poll captures account revisions before reading Rust and checks them before saving a refusal or plan',
+    /val revisions = DebridAccounts\.captureRevisions\(\)[\s\S]*val res = transferList\(\)[\s\S]*syncBadMarks\(it, res, revisions\)/.test(poll) &&
+    /sessions\.getValue\(s\)\.publish\(revisions\.getValue\(s\), a\) \{[\s\S]{0,220}setBad[\s\S]{0,130}keepPlan/.test(cachedAccounts));
+  check('account cache keeps both optional Premiumize limits',
+    ['limit_used', 'booster_points'].every(k => cachedAccounts.includes('"' + k + '" to') && cachedAccounts.includes('cached["' + k + '"]')));
   const accountsSrc = read('utils/debridAccounts.ts');
   check('usableServices skips a Free TorBox account', /function usableServices[\s\S]*?!isFreeTorBox\(a\)/.test(accountsSrc) && /service === 'torbox' && a\.connected && a\.plan === 'free'/.test(accountsSrc));
   check('the card never sends to a Free TorBox account', /"torbox" && it\["plan"\] == "free"/.test(share));

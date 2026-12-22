@@ -43,13 +43,13 @@ VARIABLES
   known,     \* disk (Kotlin, next to the token): "ok", or "bad" once a call answered "bad token"
   up,        \* TRUE while Maglev's process runs
   inEngine,  \* memory (Rust): TRUE while Rust holds the token to make calls
-  kind,      \* how the service answers "do you have it": "lookup" (TorBox checkcached) or "probe"
+  kind,      \* lookup, probe, or Premiumize hit, new transfer or existing transfer
              \* (AllDebrid, Real-Debrid: add it, then read whether it is ready). Fixed per service.
   job,       \* disk (Rust, maglev-debrid.json): "none", "checking", "adding", "ask", "limit", "cloud",
              \* "failed", "ready", "downloading", "signIn", "dropping", "cancelling", "cleaning",
              \* "done" or "cancelled"
   sent,      \* disk: TRUE once an add was sent and its answer (the service's id) isn't saved yet
-  svcId,     \* disk: TRUE while the job holds the service's id for its copy
+  svcId,     \* disk: TRUE while the job holds a service ID or direct magnet
   copies,    \* at the service: how many copies of this torrent sit on the account (capped at 2)
   cached,    \* does the service already have this torrent: "unknown" before the add, then "yes" or "no".
              \* Set to "yes" once the service finishes fetching it.
@@ -68,6 +68,9 @@ vars == <<account, stored, known, up, inEngine, kind, job, sent, svcId, copies, 
           alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
 
 \* Jobs where something is moving: the service or the link downloader works on the torrent.
+Premiumize == kind \in {"pmHit", "pmNew", "pmExisting"}
+Protected == Premiumize /\ (kind # "pmNew" \/ ~svcId)
+
 Active == {"checking", "adding", "cloud", "ready", "downloading"}
 \* Jobs stopped on a question for the user. Nothing downloads.
 Stopped == {"ask", "limit", "failed", "signIn"}
@@ -81,7 +84,7 @@ TypeOK ==
   /\ known \in {"ok", "bad"}
   /\ up \in BOOLEAN
   /\ inEngine \in BOOLEAN
-  /\ kind \in {"lookup", "probe"}
+  /\ kind \in {"lookup", "probe", "pmHit", "pmNew", "pmExisting"}
   /\ job \in {"none", "done", "cancelled"} \cup Active \cup Stopped \cup Removing
   /\ sent \in BOOLEAN
   /\ svcId \in BOOLEAN
@@ -104,11 +107,11 @@ Init ==
   /\ known = "ok"
   /\ up = TRUE
   /\ inEngine = FALSE
-  /\ kind \in {"lookup", "probe"}
+  /\ kind \in {"lookup", "probe", "pmHit", "pmNew", "pmExisting"}
   /\ job = "none"
   /\ sent = FALSE
   /\ svcId = FALSE
-  /\ copies = 0
+  /\ copies = IF kind = "pmExisting" THEN 1 ELSE 0
   /\ cached = "unknown"
   /\ approved = FALSE
   /\ alwaysWait \in BOOLEAN
@@ -160,7 +163,7 @@ YouConnect ==
   /\ known' = "ok"
   /\ badAnswers' = 0
   /\ job' = IF job # "signIn" THEN job
-            ELSE IF kind = "lookup" /\ ~sent /\ ~svcId THEN "checking" ELSE "adding"
+            ELSE IF kind # "probe" /\ ~sent /\ ~svcId THEN "checking" ELSE "adding"
   /\ UNCHANGED <<up, kind, sent, svcId, copies, cached, approved, alwaysWait, removeDone, engine, range,
                  bytes, restarted, leaked, cutEarly>>
 
@@ -215,7 +218,8 @@ YouAddViaDebrid(c) ==
   /\ job = "none"
   /\ ~engine
   /\ stored /\ known = "ok"
-  /\ job' = IF kind = "lookup" THEN "checking" ELSE "adding"
+  /\ job' = IF kind # "probe" THEN "checking" ELSE "adding"
+  /\ Premiumize => ((kind = "pmHit") = (c = "yes"))
   /\ cached' = c
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, approved, alwaysWait,
                  removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
@@ -243,13 +247,14 @@ LookupAnswers ==
 \* service makes its copy. The answer may come back with the id, or be lost (timeout, or Android
 \* closes Maglev). The rejected design doesn't look at `sent` and adds again after a lost answer.
 Add ==
+  /\ kind # "pmHit" \/ DESIGN = "createsOnHit"
   /\ job = "adding"
   /\ ~svcId
   /\ ~sent \/ DESIGN = "addsAgain"
   /\ CanCall
   /\ \E answered \in BOOLEAN :
        Call(/\ sent' = ~answered
-            /\ copies' = IF copies < 2 THEN copies + 1 ELSE 2
+            /\ copies' = IF kind = "pmExisting" THEN copies ELSE IF copies < 2 THEN copies + 1 ELSE 2
             /\ svcId' = answered
             /\ job' = IF answered THEN AfterAdd ELSE job
             /\ UNCHANGED <<cached, approved, bytes, restarted, cutEarly>>)
@@ -258,8 +263,8 @@ Add ==
 \* The add is refused: every active slot is in use, or the plan's daily or monthly adds are spent.
 \* Nothing is added.
 AddRefused ==
-  /\ job = "adding"
-  /\ ~svcId /\ ~sent
+  /\ (kind # "pmHit" /\ job = "adding" /\ ~svcId /\ ~sent)
+     \/ (Premiumize /\ job \in {"checking", "ready"})
   /\ CanCall
   /\ Call(/\ job' = "limit"
           /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, cutEarly>>)
@@ -269,6 +274,7 @@ AddRefused ==
 \* an id, looks its copy up by hash in the account's list before anything else. Found: keep its id
 \* and go on. Not there: forget the id, so the next add is safe.
 LookUpCopy ==
+  /\ ~Premiumize
   /\ job = "adding"
   /\ sent \/ svcId
   /\ CanCall
@@ -277,6 +283,24 @@ LookUpCopy ==
           /\ job' = IF copies > 0 THEN AfterAdd ELSE job
           /\ UNCHANGED <<copies, cached, approved, bytes, restarted, cutEarly>>)
   /\ UNCHANGED <<account, stored, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
+
+\* A hash magnet is a local reference on a hit. Saved IDs survive sign-in.
+\* Without a returned ID the service cannot reconcile by hash.
+PremiumizeResume ==
+  /\ Premiumize /\ job = "adding" /\ CanCall
+  /\ kind = "pmHit" \/ svcId \/ sent
+  /\ job' = IF sent THEN "failed" ELSE AfterAdd
+  /\ svcId' = ~sent
+  /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, copies, cached, approved,
+                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+
+\* An incomplete preflight fails before sending. An incomplete tree fails before starting HTTP.
+PremiumizeIncomplete ==
+  /\ Premiumize /\ CanCall
+  /\ (job = "adding" /\ ~sent /\ ~svcId /\ kind # "pmHit") \/ job \in {"ready", "cloud"}
+  /\ job' = "failed"
+  /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, approved,
+                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
 
 \* You tap "Fetch it on <service>". The add happens next.
 YouApprove ==
@@ -291,7 +315,7 @@ YouApprove ==
 YouTryAgain ==
   /\ up
   /\ job = "limit"
-  /\ job' = IF kind = "lookup" THEN "checking" ELSE "adding"
+  /\ job' = IF kind # "probe" /\ ~sent /\ ~svcId THEN "checking" ELSE "adding"
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, approved,
                  alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
 
@@ -353,7 +377,7 @@ Finishes ==
   /\ job = "downloading"
   /\ bytes = "some"
   /\ bytes' = "all"
-  /\ job' = IF removeDone THEN "cleaning" ELSE "done"
+  /\ job' = IF removeDone /\ ~Protected THEN "cleaning" ELSE "done"
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, approved,
                  alwaysWait, removeDone, engine, range, restarted, badAnswers, leaked, cutEarly>>
 
@@ -373,14 +397,15 @@ LinkStops ==
 RemoveCopy ==
   /\ up
   /\ job \in Removing
-  /\ IF CanCall
+  /\ IF CanCall /\ (~Protected \/ (DESIGN = "dropsExisting" /\ svcId) \/ (DESIGN = "dropsUnknown" /\ sent))
        THEN Call(/\ copies' = IF (svcId \/ sent) /\ copies > 0 THEN copies - 1 ELSE copies
                  /\ svcId' = FALSE
                  /\ sent' = FALSE
                  /\ job' = After(job)
                  /\ UNCHANGED <<cached, approved, bytes, restarted, cutEarly>>)
        ELSE /\ job' = IF job = "dropping" THEN "signIn" ELSE After(job)
-            /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, badAnswers, leaked,
+            /\ svcId' = IF CanCall /\ Protected /\ ~sent THEN FALSE ELSE svcId
+            /\ UNCHANGED <<sent, copies, cached, approved, bytes, restarted, badAnswers, leaked,
                            cutEarly>>
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
 
@@ -413,6 +438,7 @@ Next ==
   \/ AndroidKillsMaglev \/ MaglevStarts
   \/ \E c \in {"yes", "no"} : YouAddViaDebrid(c)
   \/ YouAddWithMaglev
+  \/ PremiumizeResume \/ PremiumizeIncomplete
   \/ LookupAnswers \/ Add \/ AddRefused \/ LookUpCopy \/ YouApprove \/ YouTryAgain
   \/ CloudFinishes \/ CloudFails \/ TimePasses
   \/ GetLink \/ BytesArrive \/ Finishes \/ LinkStops
@@ -430,9 +456,13 @@ OnlyConnectedService == ~leaked
 NoSlotWithoutTap == (job = "cloud" /\ cached # "yes") => (approved \/ alwaysWait)
 
 \* When Maglev asks whether to fetch it there, nothing it added to look is still on the account.
-AskLeavesNothing == job = "ask" => copies = 0
+AskLeavesNothing == job = "ask" => copies = (IF kind = "pmExisting" THEN 1 ELSE 0)
 
 \* One add per torrent: a lost answer or a restart never puts a second copy on the account.
+DirectWithoutCopy == kind = "pmHit" => (copies = 0 /\ ~sent)
+ExistingSurvives == kind = "pmExisting" => copies = 1
+UnansweredPreserved == (Premiumize /\ sent) => (~svcId /\ copies = 1)
+NoBlindDelete == (Premiumize /\ sent /\ job = "cancelling") => ~ENABLED (RemoveCopy /\ copies' < copies)
 OneCopy == copies <= 1
 
 \* A revoked or expired token gets one "bad token" answer, then the job waits for "Sign in again".

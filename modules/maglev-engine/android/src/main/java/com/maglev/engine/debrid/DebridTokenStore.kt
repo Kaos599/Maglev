@@ -21,7 +21,8 @@ enum class DebridService(val wire: String, val label: String) {
     TORBOX("torbox", "TorBox"),
     ALLDEBRID("alldebrid", "AllDebrid"),
     REALDEBRID("realdebrid", "Real-Debrid"),
-    OFFCLOUD("offcloud", "Offcloud");
+    OFFCLOUD("offcloud", "Offcloud"),
+    PREMIUMIZE("premiumize", "Premiumize");
 
     companion object {
         fun fromWire(s: String): DebridService? = values().firstOrNull { it.wire == s }

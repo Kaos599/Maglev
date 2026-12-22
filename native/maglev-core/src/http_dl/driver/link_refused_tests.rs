@@ -427,6 +427,37 @@ async fn serve_flaky_len(len: usize) -> (u16, Arc<Flaky>) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn premiumize_obsolete_probe_cannot_poison_the_real_child() {
+    let dir = tmpdir("pm-stale-probe");
+    let (port, st) = serve_flaky().await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let url = format!("http://127.0.0.1:{port}/a.bin");
+    let id = d.add(&url, r#"{"segments":1,"secret_link":true}"#).unwrap().id;
+    let snap = wait_state(&d, "error").await;
+    assert_eq!(snap["error"]["code"], "HTTP_STATUS");
+    assert!(d.expire_link(&id));
+    let held = snap["downloaded"].as_u64().unwrap();
+    assert!(held > 0);
+
+    st.dead.store(false, std::sync::atomic::Ordering::SeqCst);
+    let matching = format!("{url}?fresh=1");
+    let stale = d.refresh_url_if(&id, &matching, "{}", &|| false).await.unwrap_err();
+    assert_eq!(stale.code, ErrorCode::InvalidState);
+    assert_eq!(d.state_of(&id), Some(State::NeedsLink));
+
+    let (other, _) = serve_flaky_len(FILE_LEN + 1).await;
+    let different = format!("http://127.0.0.1:{other}/a.bin");
+    let stale = d.refresh_url_if(&id, &different, "{}", &|| false).await.unwrap_err();
+    assert_eq!(stale.code, ErrorCode::InvalidState);
+    assert_eq!(d.state_of(&id), Some(State::NeedsLink));
+    assert_eq!(d.snapshots()[0]["downloaded"].as_u64(), Some(held));
+    let live = d.refresh_url_if(&id, &different, "{}", &|| true).await.unwrap_err();
+    assert_eq!(live.code, ErrorCode::FileChanged);
+    assert_eq!(d.state_of(&id), Some(State::Error(DlError::FileChanged)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_secret_download_that_hits_a_404_mid_file_resumes_from_the_same_byte_on_a_fresh_link() {
     use std::sync::atomic::Ordering::SeqCst;
     let dir = tmpdir("deadlink");

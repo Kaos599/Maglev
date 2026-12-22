@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use parking_lot::Mutex;
 
@@ -14,11 +14,11 @@ use super::Service;
 
 /// An API key. Opaque; read it only with [`Token::expose`] at the point of building a request.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Token(String);
+pub struct Token(Arc<String>);
 
 impl Token {
     pub fn new(s: impl Into<String>) -> Token {
-        Token(s.into())
+        Token(Arc::new(s.into()))
     }
 
     /// The key text. Call only when putting it into a request.
@@ -54,6 +54,12 @@ impl Tokens {
 
     pub fn get(&self, service: Service) -> Option<Token> {
         self.map.lock().get(&service).cloned()
+    }
+
+    /// Clones share one sign-in. Saving even the same key creates a fresh instance.
+    /// Plan lookup still compares key text because a key can be checked before it is saved.
+    pub fn is_current(&self, service: Service, captured: &Token) -> bool {
+        self.map.lock().get(&service).is_some_and(|live| Arc::ptr_eq(&live.0, &captured.0))
     }
 
     pub fn has(&self, service: Service) -> bool {

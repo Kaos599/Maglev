@@ -1153,6 +1153,7 @@ object EngineHost {
     private fun pollLocked() {
         if (!initialized) return
         val addsBefore = NotStarted.addsSoFar()
+        val revisions = DebridAccounts.captureRevisions()
         val res = transferList()
         if (!isOk(res)) {
             if (res["code"] == "NOT_INITIALIZED") initialized = false
@@ -1163,7 +1164,7 @@ object EngineHost {
         NoticePoster.onGoodPoll()
         ctx?.let { heartbeat(it) }
         boost?.poll()
-        ctx?.let { DebridAccounts.syncBadMarks(it, res) }
+        ctx?.let { DebridAccounts.syncBadMarks(it, res, revisions) }
         val torrents = Json.list(res["torrents"])
         val downloads = Json.list(res["downloads"])
         ctx?.let { NotStarted.settle(it, addsBefore, torrents, downloads) }

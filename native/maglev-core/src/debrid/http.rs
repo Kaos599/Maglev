@@ -288,6 +288,12 @@ impl Limiter {
         Limiter::new(&[(10, 1_000), (60, 60_000)])
     }
 
+    /// Premiumize publishes no number either (it answers `rate_limit_reached`), so the same careful cap:
+    /// 10 a second and 60 a minute.
+    pub fn premiumize_calls() -> Self {
+        Limiter::new(&[(10, 1_000), (60, 60_000)])
+    }
+
     /// Take a slot now (`Ok`) or say how many ms to wait (`Err`).
     pub fn acquire(&mut self, now_ms: u64) -> Result<(), u64> {
         let longest = self.windows.iter().map(|w| w.1).max().unwrap_or(0);

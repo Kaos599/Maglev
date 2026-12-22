@@ -26,10 +26,10 @@ import { parseMagnet } from './magnet.ts';
  *   an odd digit is three files (so "Choose files" shows up);
  * - a pasted key that starts with `bad` is refused (`DEBRID_SIGN_IN`);
  * - a magnet name (`dn=`) with `full` in it stops at `DEBRID_LIMIT`, with `plan` at `DEBRID_PLAN`.
- * Only TorBox says whether it has a torrent; the others answer `unknown`, like the real ones.
+ * Only TorBox and Premiumize say whether they have a torrent; the others answer `unknown`, like the real ones.
  */
 
-const SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud'];
+const SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'];
 const FILE_SIZE = 700_000_000;
 
 interface MockAccount {
@@ -71,7 +71,7 @@ export interface MockDebridHooks {
 
 const fail = (code: EngineErrorCode, message: string, extra: { id?: string } = {}): EngineResult<any> => ({ ok: false, code, message, ...extra });
 
-const LABEL: Record<DebridService, string> = { torbox: 'TorBox', alldebrid: 'AllDebrid', realdebrid: 'Real-Debrid', offcloud: 'Offcloud' };
+const LABEL: Record<DebridService, string> = { torbox: 'TorBox', alldebrid: 'AllDebrid', realdebrid: 'Real-Debrid', offcloud: 'Offcloud', premiumize: 'Premiumize' };
 
 function lastDigit(hash: string): number {
   const d = parseInt(hash.slice(-1), 16);
@@ -128,6 +128,7 @@ export class MockDebrid {
 
   connectStart(service: DebridService): EngineResult<DebridConnectStart> {
     const a = this.accounts.get(service)!;
+    if (service === 'premiumize') return fail('DEBRID_SIGN_IN', 'Paste your Premiumize API key.');
     a.signingIn = true;
     a.polls = 0;
     return {
@@ -191,12 +192,12 @@ export class MockDebrid {
     const no = this.needKey(service);
     if (no) return no as EngineResult<DebridCheck>;
     const m = parseMagnet(source);
-    if (!m || service !== 'torbox') return { ok: true, cached: 'unknown', files: null };
+    if (!m || (service !== 'torbox' && service !== 'premiumize')) return { ok: true, cached: 'unknown', files: null };
     const cached = lastDigit(m.infoHash) < 8;
     return {
       ok: true,
       cached: cached ? 'yes' : 'no',
-      files: cached ? filesFor(m.name ?? 'Mock torrent', m.infoHash).map((f) => ({ path: f.path, size: f.size })) : null,
+      files: cached && service === 'torbox' ? filesFor(m.name ?? 'Mock torrent', m.infoHash).map((f) => ({ path: f.path, size: f.size })) : null,
     };
   }
 
@@ -376,7 +377,7 @@ export class MockDebrid {
         if (lower.includes('plan')) return this.stop(j, 'failed', 'DEBRID_PLAN', `Your ${LABEL[j.service]} plan doesn't allow this.`);
         if (lower.includes('full')) return this.stop(j, 'limit', 'DEBRID_LIMIT', `Your ${LABEL[j.service]} account is full.`);
         j.files = filesFor(j.name, j.hash);
-        j.cached = j.service === 'torbox' ? lastDigit(j.hash) < 8 : null;
+        j.cached = j.service === 'torbox' || j.service === 'premiumize' ? lastDigit(j.hash) < 8 : null;
         if (j.cached !== false || j.approved) {
           j.phase = j.cached === false ? 'cloud' : 'ready';
           j.cloudProgress = j.cached === false ? 0 : null;

@@ -1,6 +1,6 @@
 # Debrid: download a torrent through your own account
 
-A debrid service (TorBox, AllDebrid, Real-Debrid) downloads a torrent on its own servers, then gives you a direct link, so the file arrives at full speed even when the torrent has few peers (issue #286). Debrid is optional and off by default. The account is yours: you connect it in Settings, and Maglev stays free and works the same without one. The full design is [handbook/designs/debrid.md](../../handbook/designs/debrid.md).
+A debrid service (TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize) downloads a torrent on its own servers, then gives you a direct link, so the file arrives at full speed even when the torrent has few peers (issue #286). Debrid is optional and off by default. The account is yours: you connect it in Settings, and Maglev stays free and works the same without one. The full design is [handbook/designs/debrid.md](../../handbook/designs/debrid.md).
 
 Eight things can go wrong, and the model checks each:
 
@@ -38,7 +38,7 @@ stateDiagram-v2
   state "Downloaded" as Done
   state "Removed, or handed to Maglev" as Cancelled
 
-  [*] --> Checking: you pick TorBox on Add torrent
+  [*] --> Checking: you pick TorBox or Premiumize on Add torrent
   [*] --> Adding: you pick AllDebrid (or Real-Debrid) on Add torrent
   Checking --> Adding: it has it, or you already agreed to wait
   Checking --> Ask: it doesn't
@@ -47,14 +47,16 @@ stateDiagram-v2
   Adding --> Removing: added only to look, it doesn't have them
   Removing --> Ask: the look-only copy is gone
   Adding --> Limit: every slot or today's adds are used
-  Adding --> Adding: answer lost, so look the copy up by hash first
+  Adding --> Ready: Premiumize cache hit, keep the magnet
+  Adding --> Failed: Premiumize list incomplete or create reply lost
+  Adding --> Adding: other services look up a lost answer by hash
   Ask --> Adding: you tap Fetch it on <service>
   Limit --> Checking: you tap Try again (AllDebrid goes to Sending)
   Cloud --> Ready: the service finishes
   Cloud --> Failed: dead torrent, too big, refused
   Ready --> Downloading: Maglev gets a direct link
   Downloading --> Ready: link expired, network changed, or Maglev restarted
-  Downloading --> Removing: all bytes arrive (Remove after download on)
+  Downloading --> Removing: all bytes arrive and cleanup is on for an owned transfer
   Downloading --> Done: all bytes arrive (Remove after download off)
   Removing --> Done: removed after download
   Checking --> SignIn: "bad token"
@@ -84,6 +86,9 @@ Each rule is an invariant in `Debrid.tla`. TLC checks it in every state it can r
 | `OnlyConnectedService` | Nothing reaches a debrid service unless you connected an account with it: no magnet, no token, no call. |
 | `NoSlotWithoutTap` | The service fetches a torrent it didn't have only after you tap "Fetch it on <service>", or chose "Fetch it there" under "If the service doesn't have it" in Settings. |
 | `AskLeavesNothing` | When Maglev asks whether to fetch it there, nothing it added only to look is still on your account. |
+| `DirectWithoutCopy` | A Premiumize cache hit sends no create and consumes no transfer. |
+| `ExistingSurvives` | A transfer present before create stays on the account. |
+| `UnansweredPreserved`, `NoBlindDelete` | A lost Premiumize answer leaves no usable ID and cancellation must skip deletion. |
 | `OneCopy` | One add per torrent. A lost answer or a restart never puts a second copy on your account. |
 | `RevokedNeverLoops` | A revoked or expired token gets one "bad token" answer, then the job waits for "Sign in again". Maglev doesn't keep calling, even after a restart. |
 | `ResumeNotRestart` | A fresh link continues the file when the server supports Range. It never starts the file over. |
@@ -96,7 +101,10 @@ Each rule is an invariant in `Debrid.tla`. TLC checks it in every state it can r
 
 | Design | What it did | Result |
 |---|---|---|
-| `Debrid.cfg` | Look before adding where the service can, ask before using a slot, save "add sent" before sending, stop on a bad token, refresh links in place, remove from the service only after the file is done, forget the token on Disconnect. | All rules hold in all 6,952 reachable states. |
+| `DropsUnknown.cfg` | Allowing deletion without a returned ID. | NoBlindDelete breaks in 5 steps. |
+| `CreatesOnHit.cfg` | Creating on a Premiumize cache hit. | DirectWithoutCopy breaks in 4 steps. |
+| `DropsExisting.cfg` | Deleting a pre-existing Premiumize transfer on cancel. | ExistingSurvives breaks in 6 steps. |
+| `Debrid.cfg` | Look before adding where the service can, ask before using a slot, save "add sent" before sending, stop on a bad token, refresh links in place, remove from the service only after the file is done, forget the token on Disconnect. | All rules hold in all 13,216 reachable states. |
 | `AutoSlot.cfg` | A torrent the service doesn't have starts downloading there without asking. | `NoSlotWithoutTap` breaks in 3 steps: you connect, add a torrent the service doesn't have, and it takes your only free slot. |
 | `AsksWithCopy.cfg` | AllDebrid adds the torrent to look, then asks whether to fetch it there, with the copy still on the account. | `AskLeavesNothing` breaks in 3 steps. Tap "Download with Maglev" and AllDebrid keeps fetching a torrent you said no to. |
 | `AddsAgain.cfg` | An add whose answer was lost is simply sent again. | `OneCopy` breaks in 4 steps: connect, add, the answer times out, add again. This is the bug that filled rdt-client users' accounts with copies ([rdt-client #905](https://github.com/rogerfar/rdt-client/issues/905)). |
@@ -119,19 +127,38 @@ Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debri
 | `MaglevStarts` | `EngineHost.startEngine` (app and headless) calls `nativeInit`, which runs `DebridJobs::load` (a `downloading` job becomes `ready`; its child download is in `needs_link` from `SecretsLost`), then `DebridAccounts.handTokensToEngine`. A key marked bad is not handed over. |
 | `YouAddViaDebrid` | `nativeAddDebridTorrent` calls `DebridJobs::add`. |
 | `YouAddWithMaglev` | `maglevEngine.addTorrent`, as today. |
-| `LookupAnswers` | `DebridJobs::on_lookup` after `Client::look` (TorBox `checkcached`). |
+| `LookupAnswers` | `DebridJobs::on_lookup` after `Client::look` (TorBox `checkcached`, Premiumize `cache/check`). |
 | `Add` | `DebridJobs::begin_add` saves `sent` (the add does not go out when the save fails) and returns the job; the request goes out; `DebridJobs::on_added` saves the service's id and whether the add's own answer says the copy is Maglev's (TorBox `DUPLICATE_ITEM` and an AllDebrid id the list already held are not). In the model they are one action: the request goes out between them, outside the lock. |
 | `AddRefused` | `DebridJobs::on_add_error` clears `sent` only for an answer that proves nothing was added, then `DebridJobs::on_error` (`Refused`); an unreadable or lost reply keeps `sent`. `DebridJobs::on_add_not_cached` for TorBox's `DOWNLOAD_NOT_CACHED`. |
-| `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`). A first by-hash lookup also runs before the first add. A copy is Maglev's only when an add was sent first; a copy met any other time, on any later lookup too, is never removed by Maglev. |
+| `PremiumizeResume` | `step_add` reuses an ID or hash magnet through `on_found`. An unanswered create stops through `on_error`. |
+| `PremiumizeIncomplete` | `premiumize_ids` rejects an incomplete snapshot before create. An incomplete listing from `premiumize_files` stops the job before any child starts. |
+| `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`). Except on Premiumize, a first by-hash lookup also runs before the first add. A copy is Maglev's only when an add was sent first; a copy met any other time, on any later lookup too, is never removed by Maglev. |
 | `YouApprove`, `YouTryAgain` | `nativeDebridJobAction` with `fetch` or `retry` calls `DebridJobs::approve`, `DebridJobs::retry`. |
 | `CloudFinishes`, `CloudFails` | The poller: `DebridJobs::step_cloud` calls `on_cloud_ready` or `on_error`. |
 | `GetLink` | `DebridJobs::step_links`: starts a child link download marked secret (`Downloads::add` with `secret_link`), or calls `Downloads::refresh_url` on the one it has; `finish_links` moves the job to `downloading`. Wi-Fi only and VPN only hold the file downloads, not these calls. A child that ended in an error is handled here too: a dead link (404, 410, ...) is sent to `needs_link` by `Downloads::expire_link` and takes a fresh link through `refresh_url`, so the bytes already on disk are kept (same file, same size and validator rules); three dead links in a row stop the job; a network error gets one retry. |
 | `BytesArrive`, `Finishes`, `LinkStops` | The existing link downloader, `http_dl/driver.rs`. `DebridJobs::step_children` reads the children: all finished moves the job on, one in `needs_link` moves it to `ready`. |
-| `RemoveCopy` | `DebridJobs::step_remove` after `Client::remove` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), finding the id by hash first when only `sent` is saved. A copy Maglev did not add is never removed. A removal that fails for another reason is retried; a copy taken only to look never reaches the question until it is verified gone. |
+| `RemoveCopy` | `DebridJobs::step_remove` after `Client::remove` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), skipping protected Premiumize references and otherwise finding the id by hash first when only `sent` is saved. A copy Maglev did not add is never removed. A removal that fails for another reason is retried; a copy taken only to look never reaches the question until it is verified gone. |
 | `TimePasses` | Only in the rejected design. |
 | `YouUseMaglevInstead` | `nativeDebridToTorrent` calls `DebridJobs::hand_to_torrent`. The engine takes its own locks to add the torrent, so the store's lock is not held across that call (holding it deadlocked against the snapshot): the job is marked busy, so the poller does not step it; the phase is checked under the lock, the torrent is added, and under the lock again the job goes to `cancelling`. If a tap moved the job meanwhile, it is cancelled instead. With the poller held off, no step of the job can download in between, so the model's single step stays a faithful summary. |
 | `YouCancel` | `nativeDebridJobAction` with `cancel` calls `DebridJobs::cancel`. |
 | `Over` | No code. |
+
+### Premiumize and the lookup model
+
+A cache hit uses the existing ready-copy path (`CopyFound`). Its reference is the hash-only magnet.
+`GetLink` calls `transfer/directdl` and matches the selected path and size again on refresh.
+No account copy is created or removed. A miss requires approval or the fetch setting before
+`transfer/create`. On reconnect a saved transfer ID is reused. The list has no hash, so a lost
+create reply cannot be reconciled by `LookUpCopy`. The existing `Fail` and `RemoveSkipped` events
+stop the job and report a possible leftover instead of sending another add.
+
+For one job with up to two copies, both policy choices, restarts and partial downloads,
+`pmHit` must keep zero copies, `pmExisting` must preserve the original and `pmNew` may
+remove only a confirmed ID. Lost answers retain a possible copy. The poller's next local
+step stops an unanswered add when running with a key. No network progress is assumed.
+The snapshot models a stable account between list and create. TLC cannot establish
+concurrent external changes, API response completeness or file identity. Offline job
+tests check parsing, the eight-level folder bound and selection on link renewal.
 
 ## What the model leaves out
 
@@ -157,3 +184,178 @@ The design's [phone test plan](../../handbook/designs/debrid.md#phone-test-plan)
 6. **StartsOver.** Pause a half-done file for 3 hours, resume. The bytes stay.
 7. **KeepsJobs.** Disconnect while a torrent waits on TorBox. The row says "Removed" and nothing more reaches TorBox.
 8. **FallsBack.** Wait an hour on a slow torrent on TorBox. Maglev's torrent engine never starts on its own.
+
+### Premiumize delivery and ownership
+
+[Delivery.tla](Delivery.tla) follows one unapproved request and at most one
+reapproval. Fetch can change to Ask before the first reply. The second
+transfer can be new or already present. The model distinguishes two files
+sharing a key from a valid listing, and direct delivery from unknown or
+staged delivery. A restored cleanup resumes at the same removal decision.
+
+| Step | Rust check | Regression |
+|---|---|---|
+| Sent, dropping, ask, approved | Job::apply binds ownership to the current ID and clears it on removal. DebridJobs::step_add checks the pre-create list. | premiumize_reapproval_cannot_delete_an_existing_file |
+| List, failed | parse_folder rejects repeated names and embedded path components. Restored records with duplicate keys cannot start a child. | ambiguous_cloud_names_fail_the_whole_listing, premiumize_saved_duplicate_keys_cannot_share_a_finished_child |
+| Finished, end | step_remove checks the destination before cleanup, including after restart. RemoveSkipped records a retained copy. | premiumize_cleanup_requires_final_delivery_even_after_restart |
+
+StaleOwner, Duplicate and Staging violate CurrentOwner, DistinctKeys and
+DeliveredFirst in six, two and four steps respectively. Weak fairness covers
+local decisions with replies supplied. The model assumes a stable account and
+does not verify provider writes. Rust receives no SAF publication receipt, so
+a finished staged child leaves the remote copy available.
+
+### Premiumize account changes
+
+[Account.tla](Account.tla) extends the delivery checks with one transfer created on A,
+with or without durable proof, through cleanup, cancellation, dropping or a stall.
+A restart retains only the saved owner. The active key may change during account
+verification or listing. Each request uses the captured key.
+The model assumes that a key identifies one account throughout a request and
+that a request already sent cannot be recalled.
+
+| Action or rule | Code and regression |
+| --- | --- |
+| Restart, Capture, Verify | step_add records a verified customer ID with the new copy. Both removal paths read account/info again. premiumize_rotation_before_removal and premiumize_missing_proof_keeps_remote cover restart, mismatch and missing evidence. |
+| ListCopy, DeleteStep | Client checks the active key before each delete. premiumize_rotation_during_removal covers replacement while awaiting a reply. |
+| MatchingOwner, Settles | A delete requires the creator, a matching answer and an unchanged key. Otherwise skip removal and retain the remote record. WrongAccount.cfg omits identity verification and RotatedKey.cfg trusts a stale answer. Progress assumes each request returns. |
+
+WrongAccount.cfg and RotatedKey.cfg break MatchingOwner in
+four steps. The account check uses a fresh response for the captured key.
+The two keys in the model stand for different customers. The Rust test
+premiumize_same_customer_new_key_after_restart also checks a renewed key
+for the same customer. premiumize_unverified_creator_never_sends_create
+covers a missing customer ID and a stale account reply before creation.
+
+The same bounded run covers a saved transfer on reconnect, polling, starting
+a child and renewing a link. A saved binding can be missing. A later account
+label never proves the source of an old ID. A refresh may succeed or be
+refused after a replacement or disconnect.
+
+| Action and invariant | Implementation and regression |
+| --- | --- |
+| Verify, Read, MatchingOwner | DebridJobs checks the saved customer against the active key before reusing IDs. premiumize_saved_ids_require_the_same_customer covers restart and renewal. ReusesId.cfg skips the check. |
+| DeleteStep, FilePreserved | Client removes only a verified transfer record. Even one file reference can be shared. premiumize_shared_file_survives_cleanup covers two references. SharedFile.cfg deletes the file. |
+| Publish, CurrentCache | DebridAccounts checks for replacement under the same lock as publication. DebridAccountsTest covers stale success and refusal. LateRefresh.cfg accepts a stale reply. |
+
+Capture includes EngineHost taking a per-service revision before the transfer
+snapshot. Publish covers both the bad mark and the plan in syncBadMarks.
+StalePoll.cfg accepts an old poll after replacement and fails in two steps.
+Reconnect represents one disconnect and sign-in with identical key text.
+The Kotlin revision and Rust token instance both change. SameKey.cfg checks
+only the text and accepts an old account reply in three steps. CurrentCache
+requires the original session for both success and refusal. The model cannot
+prove provider behavior or the effects of a request already sent.
+
+### Pasted keys
+
+[KeyAttempt](KeyAttempt.tla) follows one service, two submissions and one sheet.
+Submit reserves the attempt in DebridModulePart before Worker runs on the IO scope.
+Dismiss invalidates the sheet callback and cancels pending validation or requests
+disconnect. Forget clears the captured account unless a newer connection won.
+Reply covers success and refusal. DebridAccounts checks the attempt under the
+AccountSession lock before publishing either answer. Render checks the sheet
+generation again before changing busy state, showing feedback or reloading.
+Current excludes stale writes and feedback. Settled assumes workers return and
+the bridge delivers replies. LateKey accepts every reply, LateDispatch assigns
+order inside the worker and LateSheet renders after dismissal. DebridAccountsTest
+and scripts/test-quick-share.js exercise these cases. The model abstracts storage
+errors as rejection and leaves process restart to Account.
+
+EarlyPlan records a candidate plan inside the Rust validation call. Premiumize
+returns that plan to Kotlin and only the winning attempt publishes it. A new
+token session drops prior plan notes even for identical key text. Render also
+models the final publication check in useDebridAccounts.reload, where successive
+list reads take the place of the two sheet attempts.
+Worker includes resuming after an engine restart. MaglevNativeBridge keeps
+the original attempt across that wait. A stale retry would claim a new ticket
+as in LateDispatch. scripts/test-engine-restart.js holds the restart open to
+exercise cancellation, disconnect and a second submission.
+
+### Startup and explicit revalidation
+
+Handover bounds one outstanding Keystore read of A, a replacement or
+disconnect, a refusal and one revalidation. Restore maps to AccountSession.handover
+in DebridAccounts. It checks the saved revision and bad mark before publishing
+any read result, including a failed retry. Change maps to replace or forget.
+Refuse maps to DebridJobs.on_error. Submit and Edit map to the key field in
+DebridAccountSheet. Validated maps to connect through nativeSetDebridToken
+and DebridJobs.install_token. The validation flag belongs only to a successful
+sign-in. Automatic restore cannot clear a refusal.
+
+Aligned keeps the engine on the usable saved account. Stable keeps a pending
+submission visible unchanged. Settled assumes the read and validation return.
+KeyAttempt separately covers dismissal and competing submissions. OldStartup
+replays A over B, BlockedKey ignores a verified re-entry, and BusyEdit lets
+the field change while A is pending.
+
+### Premiumize cloud file identity
+
+[Media.tla](Media.tla) checks one completed request at each of three points.
+The [Premiumize API](https://www.premiumize.me/api) documents a successful
+`GET /api/item/details?id=…` response with a file `id`, `name`, byte `size`
+and fresh `link`. The transfer supplies the single file's ID. For a folder,
+each file's ID and byte count come from the folder listing. A missing size
+cannot prove a match, even for an empty file. A signed URL may change.
+
+| Model action or rule | Code and regression |
+| --- | --- |
+| Read at list | `Client::premiumize_files` checks the returned ID in `premiumize::parse_item` before recording the first size. `premiumize_media_listing_checks_the_transfer_file_id` rejects a substituted ID. |
+| Read at start and renew | `Client::link` supplies the selected ID and size. `DebridJobs::get_link` sends errors to `on_error` before starting or refreshing a child. The `premiumize_media_start_checks_*` and `premiumize_media_renewal_checks_*` tests exercise both calls. |
+| SameMedia | UncheckedList accepts a different ID. UncheckedStart and UncheckedRenew accept a different size. Each breaks the rule in one step. |
+| AcceptValid and Settled | A matching reply succeeds in `premiumize_media_matching_start_and_renewal_succeed`. Progress assumes the request returns. |
+
+Rotate models a key replacement, a fresh installation of identical key text,
+or disconnect while a request is in flight. CurrentOnly requires a stale
+response to be ignored and a current one to be handled. LateMediaError
+applies an obsolete error after rotation and breaks this rule in two steps.
+On success get_link checks still_takes. On failure on_error and on_add_error
+use with_current under the same job lock as install_token. Sign-in failures
+already check the captured session under that lock. The two
+premiumize_late_media_error tests cover a substituted item during renewal,
+retry with the new session, and unchanged prompt and backoff state.
+premiumize_late_add_error_preserves_uncertain_submission checks that an
+old refusal cannot clear the record of a possibly submitted add.
+
+The bound covers a single reply with matching metadata, a different ID,
+a missing required field, a changed byte count, a busy service or a refusal.
+The addError case covers errors only. handledError abstracts the existing
+retry, prompt and terminal outcomes. It assumes the service
+reports metadata truthfully. Cache hits use separate path and size checks
+on `transfer/directdl`.
+
+### Delayed Premiumize results
+
+DelayedResult checks one operation across one key change. Rotate can run
+during the request or between receipt and commit. It covers a different key,
+a fresh installation of the same text and a disconnect. Receive and Commit
+are fair. The model assumes that the request returns and that saving succeeds.
+
+| Model | Implementation and regression |
+|---|---|
+| SessionOnly and CurrentHandled | DebridJobs.with_current and apply_current compare token instances under the job lock. Lookup, add preflight, cloud and file listings use that check. LateRead accepts an obsolete answer. premiumize_late_cache_answer_leaves_lookup_pending exercises a same-key installation. |
+| Refresh and NoStaleDelay | get_link reconciles a restarted child even on disconnect. It commits the result, refusal count and cooldown under the lock. finish_links checks again. LateChild and LateCooldown break these rules. premiumize_child_refresh_rechecks_session_at_completion checks successful and refused refreshes and a changed file. premiumize_child_start_ignores_late_error covers start failure. |
+| Removal | on_remove_error, step_remove and gave_up_waiting guard retries, skipped deletion and stall failure. LateRemoval consumes an old result. premiumize_late_removal_error_cannot_exhaust_attempts covers cleanup, cancellation, dropping and a stalled cloud transfer. |
+| KeepReceipt | Confirmed writes are facts about the original transfer. on_added retains creator proof for an accepted create and checks the session before publishing metadata. A disconnected job retains its uncertain submission. step_remove and gave_up_waiting record confirmed deletes to avoid repeating them. LostReceipt and LateName separate those cases. premiumize_late_create_keeps_proof_without_publishing_metadata and premiumize_late_delete_success_is_not_repeated exercise both paths. |
+
+The cooldown flag represents the ten-minute child retry limit. A receipt
+represents retaining evidence of the write or possible write, including a
+cancelled submission. It grants no authority to delete on another account.
+Account checks that separate decision. The bound omits simultaneous jobs,
+transport timing and host file operations.
+
+### Premiumize dispatch and the next poll
+
+WriteBoundary follows one operation through a wait, the commit and a poll.
+Change replaces the key, reinstalls identical text or disconnects. Cancel
+can arrive while a create waits or after an authorized stall delete was
+sent. A fair return and a subsequent fair poll are assumed. The model uses
+a mismatching file probe and a confirmed successful deletion. Uncertain
+replies and the creator evidence are covered separately above.
+
+| Rule | Production step and regression |
+|---|---|
+| Authorized | Client.add passes a reservation to call_if. After pacing, DebridJobs.begin_add checks the captured token and phase and saves sent before handing the create to transport. premiumize_paced_create_checks_session_at_dispatch checks four invalidations and a live control. EarlyCreate sends before checking again. |
+| FreshPoll | EngineHost.refresh_child passes the session predicate to Downloads.refresh_url_if. The downloader checks it in dispatch_if before applying NewLink, including a mismatch. premiumize_child_refresh_rechecks_session_at_completion polls again. premiumize_obsolete_probe_cannot_poison_the_real_child checks the downloader and retained progress against a local fixture. StaleChildState leaves an error for the next poll. |
+| Once | gave_up_waiting retires the matching service ID on a confirmed delete even if Cancel has taken the job. step_remove can still finish local cancellation. premiumize_cancel_during_stall_delete_consumes_receipt_once counts calls across both polls. RepeatDelete makes receipt retirement depend on Fail. |
+| Progress | A current create is dispatched, a current mismatch is reported and a confirmed stall delete retires ownership. |

@@ -72,6 +72,29 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     return b;
   };
 
+  // A restart must not submit a superseded key as a new attempt.
+  for (const action of ['replace', 'disconnect', 'cancel', 'other service']) {
+    const b = await fresh();
+    const init = native.init;
+    let release, started;
+    const restarting = new Promise(resolve => { started = resolve; });
+    native.init = () => new Promise(resolve => { release = resolve; started(); });
+    let attempts = 0;
+    native.debridSaveKey = async () => ++attempts === 1 ? { ok: false, code: 'NOT_INITIALIZED' } : { ok: true };
+    native.debridDisconnect = native.debridConnectCancel = async () => ({ ok: true });
+    const pending = b.debridSaveKey('premiumize', 'fixture-A');
+    await restarting;
+    if (action === 'replace') await b.debridSaveKey('premiumize', 'fixture-B');
+    else if (action === 'disconnect') await b.debridDisconnect('premiumize');
+    else await b.debridConnectCancel(action === 'cancel' ? 'premiumize' : 'offcloud');
+    release({ ok: true });
+    const result = await pending;
+    native.init = init;
+    check('pending paste across restart: ' + action, action === 'other service'
+      ? result.ok && attempts === 2
+      : result.code === 'CANCELLED' && attempts === (action === 'replace' ? 2 : 1));
+  }
+
   // (a) stopped engine: add restarts with lastConfig and succeeds
   {
     const b = await fresh();

@@ -163,6 +163,7 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetDebridToken(
     _class: JClass,
     service: JString,
     token: JString,
+    validated: jboolean,
 ) -> jstring {
     let out = guarded(|| {
         let (Some(service), Some(token)) = (read_str(&mut env, &service), read_str(&mut env, &token)) else {
@@ -172,7 +173,7 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetDebridToken(
             Some(svc) => {
                 // With the engine running, the key and the service's jobs change in one locked call.
                 match ENGINE.lock().clone() {
-                    Some(e) => e.debrid_set_token(svc, &token),
+                    Some(e) => e.debrid_set_token(svc, &token, validated != 0),
                     None => {
                         crate::debrid::tokens::TOKENS.set(svc, &token);
                     }

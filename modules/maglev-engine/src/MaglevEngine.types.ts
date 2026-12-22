@@ -1000,8 +1000,8 @@ export interface DownloadSnapshot {
 // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
 // ---------------------------------------------------------------------------
 
-/** All four are labelled Experimental in the app, and each needs a paid plan with that service. */
-export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
+/** All five are labelled Experimental in the app, and each needs a paid plan with that service. */
+export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
 
 /** `sign_in`: the service refused the saved key, so the account needs "Sign in again". */
 export type DebridAccountStatus = 'ok' | 'sign_in';
@@ -1016,6 +1016,9 @@ export interface DebridAccount {
   plan: 'free' | 'paid' | 'unknown';
   /** Unix seconds when premium ends, or null when unknown or not applicable. */
   premiumUntil: number | null;
+  /** Premiumize fair-use fraction consumed and remaining booster points, when reported. */
+  limitUsed?: number | null;
+  boosterPoints?: number | null;
   isTrial: boolean;
 }
 

@@ -82,12 +82,15 @@ export type CheckOutcome =
   | { kind: 'ready'; files: { path: string; size: number | null }[] | null }
   | { kind: 'notThere' }
   | { kind: 'failed' }
-  /** The service can't be asked before adding (every service but TorBox). */
+  /** The service can't be asked before adding (every service but TorBox and Premiumize). */
   | { kind: 'willCheck' };
+
+/** Services that can say whether they have a torrent before it is added (Rust `starts_with_lookup`). */
+const CHECKS_FIRST: ReadonlySet<DebridService> = new Set<DebridService>(['torbox', 'premiumize']);
 
 export function checkOutcome(service: DebridService, res: { ok: boolean } & Partial<DebridCheck>): CheckOutcome {
   if (!res.ok) return { kind: 'failed' };
-  if (service !== 'torbox') return { kind: 'willCheck' };
+  if (!CHECKS_FIRST.has(service)) return { kind: 'willCheck' };
   if (res.cached === 'yes') return { kind: 'ready', files: res.files ?? null };
   if (res.cached === 'no') return { kind: 'notThere' };
   // "No answer" is not "not cached".

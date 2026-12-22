@@ -9,7 +9,7 @@ import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
 import { DEBRID_NAMES } from './debridCopy';
 
 /** The services the UI offers, in this order. All are marked Experimental (`DEBRID_EXPERIMENTAL`). */
-export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud'];
+export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'];
 
 /**
  * True for a connected TorBox account on its Free plan: TorBox refuses every app call from it except the cache check,
@@ -89,6 +89,7 @@ export function useDebridAccounts(): {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const alive = useRef(true);
+  const latestRead = useRef(0);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -96,8 +97,9 @@ export function useDebridAccounts(): {
     };
   }, []);
   const reload = useCallback(async () => {
+    const read = ++latestRead.current;
     const res = await maglevEngine.debridAccounts();
-    if (!alive.current) return;
+    if (!alive.current || read !== latestRead.current) return;
     setAccounts(res.ok ? res.accounts.filter((a) => DEBRID_SERVICES.includes(a.service)) : []);
     setFailed(!res.ok);
     setLoaded(true);

@@ -57,7 +57,9 @@ pub enum ChildState {
 pub trait Host: Send + Sync {
     /// Start a link download for one file, marked secret. Returns the download's id.
     fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, service: &str) -> Result<String, EngineError>;
-    fn refresh_child<'a>(&'a self, download_id: &'a str, url: &'a str) -> BoxFut<'a, Result<(), EngineError>>;
+    fn refresh_child<'a>(
+        &'a self, download_id: &'a str, url: &'a str, current: &'a (dyn Fn() -> bool + Sync),
+    ) -> BoxFut<'a, Result<(), EngineError>>;
     fn child_state(&self, download_id: &str) -> ChildState;
     /// Run a child that stopped on a network or stall error again, on the same link.
     fn retry_child(&self, download_id: &str);
@@ -229,6 +231,19 @@ fn safe_segments(path: &str) -> Vec<String> {
     path.split(['/', '\\']).filter(|s| !s.is_empty() && *s != "." && *s != "..").map(clean_segment).collect()
 }
 
+/// A file key must identify exactly one cloud file, including after a restart.
+fn duplicate_keys(job: &Job) -> bool {
+    let mut keys = HashSet::new();
+    job.files.iter().any(|f| !keys.insert(&f.key))
+}
+
+/// Only known shared storage paths prove direct delivery. Keep unknown and private destinations.
+fn direct_destination(folder: &str) -> bool {
+    folder.starts_with("/storage/")
+        && !folder.split('/').any(|s| matches!(s, "." | ".." | "Staging" | ".picked"))
+        && !folder.contains("/Android/data/")
+}
+
 /// Turns the paths the user picked on the add screen (the service's `checkcached` list, or a .torrent's own list) into
 /// the file keys of the service's own list. A pick matches a file by its exact path. Assumption, not yet seen on a real
 /// account: the two lists may differ only by the torrent's folder in front, so a pick with no exact match takes the one
@@ -341,9 +356,18 @@ impl DebridJobs {
     /// Change one job under the lock and save before returning. A step that changed nothing writes nothing, so the poller
     /// does not rewrite and sync the file every few seconds.
     fn with<R>(&self, id: &str, f: impl FnOnce(&mut Job, &Policy) -> R) -> Option<R> {
+        self.with_current(id, None, f)
+    }
+
+    /// A Premiumize reply belongs to the session that requested it, even if the new key has identical text.
+    /// Check under the same lock as install_token, before changing the job or any service-wide retry state.
+    fn with_current<R>(&self, id: &str, used: Option<&Token>, f: impl FnOnce(&mut Job, &Policy) -> R) -> Option<R> {
         let pol = self.policy();
         let mut inner = self.inner.lock();
         let job = inner.jobs.get_mut(id)?;
+        if job.service == Service::Premiumize && used.is_some_and(|key| !self.tokens.is_current(job.service, key)) {
+            return None;
+        }
         let before = job.clone();
         let r = f(job, &pol);
         if job.phase.is_over() && job.finished_at == 0 {
@@ -361,6 +385,11 @@ impl DebridJobs {
 
     fn apply(&self, id: &str, ev: Event) -> bool {
         self.with(id, |j, pol| j.apply(ev, pol)).unwrap_or(false)
+    }
+
+    /// Commit a session-dependent result without allowing a key change between the check and the event.
+    fn apply_current(&self, id: &str, tok: &Token, ev: Event) -> bool {
+        self.with_current(id, Some(tok), |j, pol| j.apply(ev, pol)).unwrap_or(false)
     }
 
     fn get(&self, id: &str) -> Option<Job> {
@@ -387,10 +416,15 @@ impl DebridJobs {
 
     // ---- YouConnect, YouDisconnect ---------------------------------------------------------------------------
 
+    #[cfg(test)]
+    fn set_token(&self, svc: Service, key: &str) {
+        self.install_token(svc, key, false);
+    }
+
     /// Kotlin hands over a key (at every start, or after sign-in), or an empty one to forget it. One locked call:
     /// a new key moves the service's jobs stopped on "Sign in again" back to the start; an empty key cancels the
     /// service's jobs, and what is already on the service stays there (the key to remove it is gone).
-    pub fn set_token(&self, svc: Service, key: &str) {
+    pub fn install_token(&self, svc: Service, key: &str, validated: bool) {
         let key = key.trim();
         let pol = self.policy();
         // Real-Debrid access tokens made from the old sign-in must not outlive it. Taken before `inner`: the token map
@@ -399,6 +433,9 @@ impl DebridJobs {
             self.client.rd_forget_except(key);
         }
         let mut inner = self.inner.lock();
+        if svc == Service::Premiumize && self.token(svc).as_ref().map(Token::expose) != Some(key) {
+            self.accounts.lock().remove(&svc);
+        }
         if key.is_empty() {
             self.tokens.set(svc, "");
             self.plans.lock().remove(&svc);
@@ -411,17 +448,19 @@ impl DebridJobs {
                 }
             }
         } else {
-            // The same key that was just rejected is not a new sign-in.
-            if self.bad.lock().get(&svc).map(|t| t.expose() == key).unwrap_or(false) {
+            // Only the winning, freshly checked Premiumize submission can lift a
+            // refusal for identical key text. A startup replay must keep waiting.
+            let revalidated = svc == Service::Premiumize && validated;
+            if !revalidated && self.bad.lock().get(&svc).is_some_and(|t| t.expose() == key) {
                 return;
             }
             self.bad.lock().remove(&svc);
             self.confirmed.lock().remove(&svc);
             self.tokens.set(svc, key);
-            // A plan read for another key says nothing about this one. One read for this very key (the sign-in or
-            // the key check just before it is saved) stays.
+            // Premiumize publishes its plan in Kotlin. Even a matching note belongs to the
+            // previous session. Other services keep the plan learned during sign-in.
             if let Some(v) = self.plans.lock().get_mut(&svc) {
-                v.retain(|(k, _)| k.expose() == key);
+                v.retain(|(k, _)| svc != Service::Premiumize && k.expose() == key);
             }
             for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
                 j.apply(Event::Connected, &pol);
@@ -650,16 +689,19 @@ impl DebridJobs {
     // ---- answers (one step each) -----------------------------------------------------------------------------
 
     /// LookupAnswers.
-    pub fn on_lookup(&self, id: &str, cached: Cached) -> bool {
-        self.apply(id, Event::Looked(cached))
+    fn on_lookup(&self, id: &str, cached: Cached, tok: &Token) -> bool {
+        self.apply_current(id, tok, Event::Looked(cached))
     }
 
     /// Add, step one: save `sent` before the request leaves, so a lost answer is looked up before another add.
     /// `None` when the job can't send an add now, or when `sent` could not be written: an add never leaves without its
     /// record on disk, or a restart would add a second copy.
-    pub fn begin_add(&self, id: &str) -> Option<Job> {
+    fn begin_add(&self, id: &str, tok: &Token) -> Option<Job> {
         let mut inner = self.inner.lock();
         let job = inner.jobs.get_mut(id)?;
+        if job.service == Service::Premiumize && !self.tokens.is_current(job.service, tok) {
+            return None;
+        }
         if !(job.phase == Phase::Adding && job.service_id.is_none() && !job.sent) {
             return None;
         }
@@ -677,34 +719,34 @@ impl DebridJobs {
 
     /// Add, step two: the answer came back with the service's id. `ours` is false when the answer says the torrent was
     /// already on the account.
-    pub fn on_added(&self, id: &str, copy: super::client::Copy, ours: bool) -> bool {
-        let name = copy.name.clone();
-        let size = copy.size;
-        let ready = copy.ready;
+    fn on_added(&self, id: &str, copy: super::client::Copy, ours: bool, creator: Option<String>, tok: &Token) -> bool {
         self.with(id, |j, pol| {
-            if j.name.is_empty() && !name.is_empty() {
-                j.name = name;
+            // The transfer was created even if the session changed. Bind the receipt to its original
+            // owner so we neither submit it again nor authorize another account to use it.
+            if !j.apply(Event::Added { service_id: copy.id, ready: copy.ready, ours }, pol) {
+                return false;
             }
-            if size > 0 && j.total_size.is_none() {
-                j.total_size = Some(size);
+            if j.service == Service::Premiumize {
+                j.account_id = creator.clone();
+                j.premiumize_account = creator;
+                if !self.tokens.is_current(j.service, tok) {
+                    return true;
+                }
             }
-            j.apply(Event::Added { service_id: copy.id, ready, ours }, pol)
+            if j.name.is_empty() && !copy.name.is_empty() {
+                j.name = copy.name;
+            }
+            if copy.size > 0 && j.total_size.is_none() {
+                j.total_size = Some(copy.size);
+            }
+            true
         })
         .unwrap_or(false)
     }
 
-    pub fn on_add_not_cached(&self, id: &str) -> bool {
-        self.apply(id, Event::AddNotCached)
-    }
-
-    /// LookUpCopy.
-    pub fn on_found(&self, id: &str, found: Option<Found>) -> bool {
-        self.apply(id, Event::CopyFound(found))
-    }
-
     /// CloudFinishes: the service has the files. Saves them with the job; one file is chosen by itself.
-    pub fn on_cloud_ready(&self, id: &str, files: Vec<ServiceFile>, name: &str, size: u64) -> bool {
-        self.with(id, |j, pol| {
+    fn on_cloud_ready(&self, id: &str, files: Vec<ServiceFile>, name: &str, size: u64, tok: &Token) -> bool {
+        self.with_current(id, Some(tok), |j, pol| {
             Self::set_files(j, files, name, size);
             Self::clear_choose_note(j);
             j.apply(Event::CloudReady, pol)
@@ -741,52 +783,46 @@ impl DebridJobs {
     /// here: only the add itself can prove that nothing was added (`on_add_error`).
     pub fn on_error(&self, id: &str, e: DebridError, now_ms: i64, used: Option<&Token>) {
         let svc = e.service;
-        let pol = self.policy();
         let mut je = job_error(&e);
-        match e.code {
-            DebridCode::SignIn => {
-                let current = self.tokens.get(svc);
-                if let (Some(u), Some(c)) = (used, &current) {
-                    if u.expose() != c.expose() {
-                        return;
-                    }
-                }
-                if let Some(t) = current.or_else(|| used.cloned()) {
-                    self.bad.lock().insert(svc, t);
-                }
-                self.tokens.set(svc, "");
-                if svc == Service::RealDebrid {
-                    self.client.rd_forget();
-                }
-                let mut inner = self.inner.lock();
-                for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
-                    j.apply(Event::BadToken(je.clone()), &pol);
-                }
-                self.save_locked(&inner);
+        if e.code == DebridCode::SignIn {
+            let pol = self.policy();
+            // Compare and clear under the same lock as set_token. A late refusal
+            // must never revoke a replacement that arrived between these operations.
+            let mut inner = self.inner.lock();
+            if used.is_some_and(|key| !self.tokens.is_current(svc, key)) {
+                return;
             }
-            DebridCode::Unavailable => self.transient(id, &e, now_ms),
+            if let Some(t) = self.tokens.get(svc) {
+                self.bad.lock().insert(svc, t);
+            }
+            self.tokens.set(svc, "");
+            if svc == Service::RealDebrid {
+                self.client.rd_forget();
+            }
+            for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
+                j.apply(Event::BadToken(je.clone()), &pol);
+            }
+            self.save_locked(&inner);
+            return;
+        }
+        self.with_current(id, used, |j, pol| match e.code {
+            DebridCode::Unavailable => self.transient(j, &e, now_ms),
             DebridCode::Confirm | DebridCode::NetworkRefused | DebridCode::Limit | DebridCode::Quota => {
-                if e.code == DebridCode::Confirm && self.confirmed.lock().insert(svc) {
-                    // First time: confirm the new place by email.
-                } else if e.code == DebridCode::Confirm {
-                    // A repeat: the network itself is refused.
+                // A repeat confirmation request means the network itself is refused.
+                if e.code == DebridCode::Confirm && !self.confirmed.lock().insert(svc) {
                     let n = DebridError::new(svc, DebridCode::NetworkRefused, e.http_status, e.service_code.clone());
                     je = job_error(&n);
                 }
-                self.with(id, |j, pol| {
-                    if !j.apply(Event::Refused(je.clone()), pol) {
-                        // A job with a copy (polling), or one whose add may be on its way, just tries again later.
-                        j.failures += 1;
-                        j.retry_at_ms = Some(now_ms + 60_000);
-                    }
-                });
+                if !j.apply(Event::Refused(je), pol) {
+                    // A job with a copy, or one whose add may be on its way, tries again later.
+                    j.failures += 1;
+                    j.retry_at_ms = Some(now_ms + 60_000);
+                }
             }
             _ => {
-                self.with(id, |j, pol| {
-                    j.apply(Event::Fail(je), pol);
-                });
+                j.apply(Event::Fail(je), pol);
             }
-        }
+        });
     }
 
     /// An error from the add request itself. Only a definite refusal proves nothing was added and clears `sent`; a
@@ -795,9 +831,9 @@ impl DebridJobs {
         // A refusal says nothing was added. Real-Debrid's add can also refuse after its copy was made (picking the
         // files of a torrent too big for the plan); the client takes that copy off before it reports the refusal.
         if e.refuses_add() {
-            self.with(id, |j, _| j.sent = false);
+            self.with_current(id, Some(tok), |j, _| j.sent = false);
         } else if e.code == DebridCode::Unknown {
-            self.with(id, |j, _| {
+            self.with_current(id, Some(tok), |j, _| {
                 j.failures += 1;
                 j.retry_at_ms = Some(now_ms + 60_000);
             });
@@ -808,18 +844,15 @@ impl DebridJobs {
 
     /// The service did not answer, or said it is busy: keep the phase and try again after a growing wait. No job calls
     /// that service before then.
-    fn transient(&self, id: &str, e: &DebridError, now_ms: i64) {
-        let mut until = 0;
-        self.with(id, |j, _| {
-            j.failures += 1;
-            let jitter = (now_ms % 1000) as f64 / 1000.0;
-            let d = retry_delay(j.failures - 1, e.retry_after, jitter);
-            until = now_ms + d.as_millis() as i64;
-            j.retry_at_ms = Some(until);
-            if j.failures >= 2 {
-                j.error = Some(job_error(e));
-            }
-        });
+    fn transient(&self, j: &mut Job, e: &DebridError, now_ms: i64) {
+        j.failures += 1;
+        let jitter = (now_ms % 1000) as f64 / 1000.0;
+        let d = retry_delay(j.failures - 1, e.retry_after, jitter);
+        let until = now_ms + d.as_millis() as i64;
+        j.retry_at_ms = Some(until);
+        if j.failures >= 2 {
+            j.error = Some(job_error(e));
+        }
         if until > 0 {
             let mut m = self.service_until.lock();
             let slot = m.entry(e.service).or_insert(0);
@@ -827,8 +860,8 @@ impl DebridJobs {
         }
     }
 
-    fn ok_call(&self, id: &str) {
-        self.with(id, |j, _| {
+    fn ok_call(&self, id: &str, tok: &Token) {
+        self.with_current(id, Some(tok), |j, _| {
             j.failures = 0;
             j.retry_at_ms = None;
             if j.error.as_ref().map(|e| e.code == "DEBRID_UNAVAILABLE").unwrap_or(false) {
@@ -843,9 +876,9 @@ impl DebridJobs {
     /// small service calls. The services run side by side, so one that hangs does not hold up the others.
     pub async fn tick(&self, now_ms: i64) {
         let _ = self.first_tick_ms.compare_exchange(0, now_ms, Ordering::SeqCst, Ordering::SeqCst);
-        let [t, a, r, o]: [Vec<String>; 4] = {
+        let [t, a, r, o, p]: [Vec<String>; 5] = {
             let inner = self.inner.lock();
-            let mut by: [Vec<String>; 4] = Default::default();
+            let mut by: [Vec<String>; 5] = Default::default();
             for j in inner.jobs.values() {
                 let slot = Service::ALL.iter().position(|s| *s == j.service).unwrap_or(0);
                 by[slot].push(j.id.clone());
@@ -856,7 +889,8 @@ impl DebridJobs {
             self.advance_all(t, now_ms),
             self.advance_all(a, now_ms),
             self.advance_all(r, now_ms),
-            self.advance_all(o, now_ms)
+            self.advance_all(o, now_ms),
+            self.advance_all(p, now_ms)
         );
         self.prune(now_ms / 1000);
     }
@@ -1005,6 +1039,14 @@ impl DebridJobs {
         }
     }
 
+    /// A refresh belongs to the session that requested it, including across a same-key reconnect.
+    pub fn note_plan_for(&self, svc: Service, tok: &Token, plan: Plan) {
+        let _inner = self.inner.lock();
+        if self.tokens.is_current(svc, tok) {
+            self.note_plan(svc, tok.expose(), plan);
+        }
+    }
+
     /// True when the service is TorBox and its plan is Free: the account works for lookups only.
     fn no_apps(&self, svc: Service) -> bool {
         svc == Service::TorBox && self.plan_of(svc) == Some(Plan::Free)
@@ -1014,7 +1056,7 @@ impl DebridJobs {
     /// key is left to the next call that uses it.
     async fn refresh_plan(&self, svc: Service, tok: &Token) {
         if let Ok(a) = self.client.account(svc, tok).await {
-            self.note_plan(svc, tok.expose(), a.plan);
+            self.note_plan_for(svc, tok, a.plan);
         }
     }
 
@@ -1022,23 +1064,89 @@ impl DebridJobs {
         let Some(tok) = self.token(job.service) else { return };
         match self.client.look(job.service, &tok, &job.infohash).await {
             Ok((c, _files)) => {
-                self.ok_call(&job.id);
-                self.on_lookup(&job.id, c);
+                self.ok_call(&job.id, &tok);
+                self.on_lookup(&job.id, c, &tok);
             }
             Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
         }
     }
 
+    /// Verify the exact key used for the next operation. A key can change during
+    /// account/info, and an account label supplied by Settings may postdate the ID.
+    async fn premiumize_customer(&self, job: &Job, tok: &Token, now: i64) -> Option<String> {
+        let reply = self.client.account(job.service, tok).await;
+        if !self.tokens.is_current(job.service, tok) {
+            return None;
+        }
+        match reply {
+            Ok(a) => Some(a.account_id),
+            Err(e) => {
+                self.on_error(&job.id, e, now, Some(tok));
+                None
+            }
+        }
+    }
+
+    /// A saved reference is usable only by the customer that acquired it, even after restart.
+    async fn can_use_copy(&self, job: &Job, tok: &Token, now: i64) -> bool {
+        if job.service != Service::Premiumize {
+            return true;
+        }
+        let Some(customer) = self.premiumize_customer(job, tok, now).await else { return false };
+        let mut inner = self.inner.lock();
+        if !self.tokens.is_current(job.service, tok) {
+            return false;
+        }
+        let Some(live) = inner.jobs.get_mut(&job.id) else { return false };
+        if live.phase != job.phase || live.service_id != job.service_id || live.premiumize_account != job.premiumize_account {
+            return false;
+        }
+        if live.premiumize_account.as_ref() == Some(&customer) {
+            return true;
+        }
+        let error = job_error(&DebridError::new(job.service, DebridCode::OtherAccount, None, None));
+        live.apply(Event::OtherAccount(error), &self.policy());
+        self.save_locked(&inner);
+        false
+    }
+
     async fn step_add(&self, job: &Job, now: i64) {
         let Some(tok) = self.token(job.service) else { return };
         let svc = job.service;
+        if svc == Service::Premiumize {
+            // The list has no hash. Never treat an unanswered create as evidence that nothing was added.
+            if job.sent {
+                return self.on_error(&job.id, DebridError::unreadable(svc, None), now, Some(&tok));
+            }
+            if let Some(id) = &job.service_id {
+                if !self.can_use_copy(job, &tok, now).await {
+                    return;
+                }
+                let found = Found { service_id: id.clone(), ready: !job.files.is_empty() };
+                self.apply_current(&job.id, &tok, Event::CopyFound(Some(found)));
+                return;
+            }
+            if job.cached == super::machine::Seen::Yes {
+                // directdl takes a source, not a transfer ID. Keep only the hash magnet, never a signed URL.
+                let service_id = super::premiumize::magnet_for_hash(&job.infohash);
+                let Some(customer) = self.premiumize_customer(job, &tok, now).await else { return };
+                self.with_current(&job.id, Some(&tok), |j, pol| {
+                    if j.apply(Event::CopyFound(Some(Found { service_id, ready: true })), pol) {
+                        j.account_id = Some(customer.clone());
+                        j.premiumize_account = Some(customer);
+                    }
+                });
+                return;
+            }
+        }
         // A job that sent an add without saving the answer, one that comes back from "Sign in again" with an id, and
         // a job that has not looked yet: look the copy up by hash first.
         if job.sent || job.service_id.is_some() || !job.looked_up {
             match self.client.find_copy(svc, &tok, &job.infohash).await {
                 Ok(found) => {
-                    self.ok_call(&job.id);
-                    self.on_found(&job.id, found.map(|c| Found { service_id: c.id, ready: c.ready }));
+                    self.ok_call(&job.id, &tok);
+                    let copy = found.map(|c| Found { service_id: c.id, ready: c.ready });
+                    self.apply_current(&job.id, &tok, Event::CopyFound(copy));
                 }
                 Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
             }
@@ -1052,26 +1160,59 @@ impl DebridJobs {
                 return self.on_add_error(&job.id, DebridError::new(svc, DebridCode::PlanNoApps, None, None), now, &tok);
             }
         }
-        let Some(j) = self.begin_add(&job.id) else { return };
-        let source = match self.read_source(&j) {
+        // Complete the read before marking an add sent. A failed read is safe to retry.
+        let mut creator = None;
+        let before = if svc == Service::Premiumize {
+            let Some(customer) = self.premiumize_customer(job, &tok, now).await else { return };
+            creator = Some(customer);
+            match self.client.premiumize_ids(&tok).await {
+                Ok(ids) if self.tokens.is_current(svc, &tok) => ids,
+                Ok(_) => return,
+                Err(e) => return self.on_error(&job.id, e, now, Some(&tok)),
+            }
+        } else {
+            Vec::new()
+        };
+        // Premiumize has no lookup by hash. A request still waiting for a slot must not be
+        // marked sent or survive a disconnect, a replacement key or a cancellation.
+        let reserved;
+        let j = if svc == Service::Premiumize {
+            job
+        } else {
+            let Some(snapshot) = self.begin_add(&job.id, &tok) else { return };
+            reserved = snapshot;
+            &reserved
+        };
+        let source = match self.read_source(j) {
             Ok(s) => s,
             // Nothing left the phone, so the add was not sent.
             Err(e) => return self.on_add_error(&job.id, e, now, &tok),
         };
         let only_if_cached = starts_with_lookup(svc) && !(j.approved || self.policy().always_wait);
-        match self.client.add(svc, &tok, &source, &j.infohash, only_if_cached).await {
+        let mut skipped = false;
+        let result = self.client.add(svc, &tok, &source, &j.infohash, only_if_cached, || {
+            skipped = self.begin_add(&job.id, &tok).is_none();
+            !skipped
+        }).await;
+        if skipped {
+            return;
+        }
+        match result {
             Ok(AddOutcome::Added(c)) => {
-                self.ok_call(&job.id);
-                self.on_added(&job.id, c, true);
+                self.ok_call(&job.id, &tok);
+                let ours = !before.contains(&c.id);
+                self.on_added(&job.id, c, ours, creator, &tok);
             }
             Ok(AddOutcome::Existing(c)) => {
-                self.ok_call(&job.id);
-                self.on_added(&job.id, c, false);
+                self.ok_call(&job.id, &tok);
+                self.on_added(&job.id, c, false, None, &tok);
             }
             Ok(AddOutcome::NotCached) => {
-                self.ok_call(&job.id);
-                self.with(&job.id, |j, _| j.sent = false);
-                self.on_add_not_cached(&job.id);
+                self.ok_call(&job.id, &tok);
+                self.with_current(&job.id, Some(&tok), |j, pol| {
+                    j.sent = false;
+                    j.apply(Event::AddNotCached, pol);
+                });
             }
             // The answer may be lost with the add already made: `sent` stays unless the service refused outright.
             Err(e) => self.on_add_error(&job.id, e, now, &tok),
@@ -1106,15 +1247,23 @@ impl DebridJobs {
         if self.gave_up_waiting(job, &tok, &sid, now).await {
             return;
         }
+        if !self.can_use_copy(job, &tok, now).await {
+            return;
+        }
         self.next_poll.lock().insert(job.id.clone(), now + self.poll_every(job, now));
-        match self.client.status(job.service, &tok, &sid).await {
+        let status = self.client.status(job.service, &tok, &sid).await;
+        if job.service == Service::Premiumize && !self.tokens.is_current(job.service, &tok) {
+            self.next_poll.lock().remove(&job.id);
+            return;
+        }
+        match status {
             Ok(Status::Ready { files, name, size, .. }) => {
-                self.ok_call(&job.id);
-                self.on_cloud_ready(&job.id, files, &name, size);
+                self.ok_call(&job.id, &tok);
+                self.on_cloud_ready(&job.id, files, &name, size, &tok);
             }
             Ok(Status::Working { progress, no_peers, name, size }) => {
-                self.ok_call(&job.id);
-                self.with(&job.id, |j, _| {
+                self.ok_call(&job.id, &tok);
+                self.with_current(&job.id, Some(&tok), |j, _| {
                     if progress.is_some() && progress != j.cloud_progress {
                         j.waiting_since_ms = now;
                     }
@@ -1132,10 +1281,10 @@ impl DebridJobs {
             // Real-Debrid waits for a file choice. Maglev picks every file of a copy it added; a copy the user already
             // had is theirs, so the job waits and says where to pick.
             Ok(Status::NeedsSelection { name, size }) if job.added_by_maglev => {
-                self.ok_call(&job.id);
+                self.ok_call(&job.id, &tok);
                 match self.client.select_all(job.service, &tok, &sid).await {
                     Ok(()) => {
-                        self.with(&job.id, |j, _| {
+                        self.with_current(&job.id, Some(&tok), |j, _| {
                             if j.name.is_empty() && !name.is_empty() {
                                 j.name = name;
                             }
@@ -1148,9 +1297,9 @@ impl DebridJobs {
                 }
             }
             Ok(Status::NeedsSelection { .. }) => {
-                self.ok_call(&job.id);
+                self.ok_call(&job.id, &tok);
                 let svc = job.service;
-                self.with(&job.id, |j, _| {
+                self.with_current(&job.id, Some(&tok), |j, _| {
                     j.error = Some(JobError {
                         code: CHOOSE_ON_SERVICE.to_string(),
                         message: format!("Choose the files on {} first", svc.display()),
@@ -1160,7 +1309,7 @@ impl DebridJobs {
                 });
             }
             Ok(Status::Failed(code)) => {
-                self.ok_call(&job.id);
+                self.ok_call(&job.id, &tok);
                 self.on_error(&job.id, DebridError::new(job.service, code, None, None), now, Some(&tok));
             }
             Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
@@ -1184,15 +1333,21 @@ impl DebridJobs {
         }
         let svc = job.service;
         let ours = job.added_by_maglev;
-        let removed = ours && self.client.remove(svc, tok, copy_id).await.is_ok();
+        let removed = ours && self.client.remove(svc, tok, copy_id, job.premiumize_account.as_deref(), self.tokens).await.is_ok();
         let e = job_error(&DebridError::new(svc, DebridCode::Failed, None, None));
-        self.with(&job.id, |j, pol| {
-            if j.apply(Event::Fail(e), pol) {
-                if removed {
-                    j.service_id = None;
-                } else if ours {
-                    j.still_on_service = true;
-                }
+        // A confirmed delete is a durable fact. A failure from a retired session is not a stall verdict.
+        self.with_current(&job.id, (!removed).then_some(tok), |j, pol| {
+            if removed && j.service_id.as_deref() == Some(copy_id) {
+                // The delete was confirmed even if cancellation now owns the phase transition.
+                // Leave Cancelling in charge of local child cleanup on the next pass.
+                j.service_id = None;
+                j.added_by_maglev = false;
+                j.premiumize_account = None;
+                j.sent = false;
+                j.still_on_service = false;
+            }
+            if j.apply(Event::Fail(e), pol) && !removed && ours {
+                j.still_on_service = true;
             }
         });
         true
@@ -1242,11 +1397,19 @@ impl DebridJobs {
             if self.gave_up_waiting(&job, &tok, &copy_id, now).await {
                 return;
             }
+            if !self.can_use_copy(&job, &tok, now).await {
+                return;
+            }
             self.next_poll.lock().insert(job.id.clone(), now + self.poll_every(&job, now));
-            match self.client.status(job.service, &tok, &copy_id).await {
+            let status = self.client.status(job.service, &tok, &copy_id).await;
+            if job.service == Service::Premiumize && !self.tokens.is_current(job.service, &tok) {
+                self.next_poll.lock().remove(&job.id);
+                return;
+            }
+            match status {
                 Ok(Status::Ready { files, name, size, .. }) => {
-                    self.ok_call(&job.id);
-                    self.with(&job.id, |j, _| Self::set_files(j, files, &name, size));
+                    self.ok_call(&job.id, &tok);
+                    self.with_current(&job.id, Some(&tok), |j, _| Self::set_files(j, files, &name, size));
                 }
                 Ok(Status::Working { .. }) | Ok(Status::NeedsSelection { .. }) => {}
                 Ok(Status::Failed(code)) => self.on_error(&job.id, DebridError::new(job.service, code, None, None), now, Some(&tok)),
@@ -1254,7 +1417,11 @@ impl DebridJobs {
             }
             return;
         }
-        if job.needs_choice() {
+        // Older saved listings can contain two files addressed by the same child key.
+        if job.service == Service::Premiumize && duplicate_keys(&job) {
+            return self.on_error(&job.id, DebridError::unreadable(job.service, None), now, Some(&tok));
+        }
+        if job.needs_choice() || !self.can_use_copy(&job, &tok, now).await {
             return;
         }
         for f in job.wanted_files() {
@@ -1268,7 +1435,7 @@ impl DebridJobs {
                         continue;
                     }
                     self.get_link(&job, f, Some(did), &tok, &copy_id, now).await;
-                    return self.finish_links(&job.id);
+                    return self.finish_links(&job.id, &tok);
                 }
                 // A network or stall error: the same link gets one more try, no more than every ten minutes.
                 Some(ChildState::Retryable) => {
@@ -1280,12 +1447,14 @@ impl DebridJobs {
                     if !self.still_takes(&job.id, &tok) {
                         return;
                     }
-                    self.last_refresh.lock().insert(did.clone(), now);
                     self.host.retry_child(&did);
                     if !self.settle_restart(&job.id, &did) {
                         return;
                     }
-                    return self.finish_links(&job.id);
+                    self.with_current(&job.id, Some(&tok), |_, _| {
+                        self.last_refresh.lock().insert(did, now);
+                    });
+                    return self.finish_links(&job.id, &tok);
                 }
                 // The server says the file is not at this link (404, 410, ...). The download waits for a fresh link
                 // and keeps its bytes. Three in a row stop the job. A fresh link that works resets the count only
@@ -1295,28 +1464,24 @@ impl DebridJobs {
                     if !self.still_takes(&job.id, &tok) {
                         return;
                     }
-                    let n = self
-                        .with(&job.id, |j, _| {
-                            j.link_refusals += 1;
-                            j.link_refusals
-                        })
-                        .unwrap_or(0);
+                    let Some(n) = self.with_current(&job.id, Some(&tok), |j, pol| {
+                        Self::record_refusal(j, pol);
+                        j.link_refusals
+                    }) else { return };
                     if n >= 3 {
-                        let e = DebridError::new(job.service, DebridCode::Refused, None, None);
-                        self.apply(&job.id, Event::Fail(job_error(&e)));
                         return;
                     }
                     if self.host.expire_child(&did) {
                         self.last_refresh.lock().remove(&did);
                         self.get_link(&job, f, Some(did), &tok, &copy_id, now).await;
-                        self.with(&job.id, |j, _| j.link_refusals = j.link_refusals.max(n));
+                        self.with_current(&job.id, Some(&tok), |j, _| j.link_refusals = j.link_refusals.max(n));
                     } else {
                         // Not a download that can wait for a link: start the file again.
                         self.host.remove_child(&did, true);
-                        self.with(&job.id, |j, _| j.children.retain(|c| c.download_id != did));
+                        self.with_current(&job.id, Some(&tok), |j, _| j.children.retain(|c| c.download_id != did));
                         self.get_link(&job, f, None, &tok, &copy_id, now).await;
                     }
-                    return self.finish_links(&job.id);
+                    return self.finish_links(&job.id, &tok);
                 }
                 Some(ChildState::Broken(code)) => {
                     let je = JobError {
@@ -1325,20 +1490,20 @@ impl DebridJobs {
                         http_status: None,
                         service_code: None,
                     };
-                    self.apply(&job.id, Event::Fail(je));
+                    self.apply_current(&job.id, &tok, Event::Fail(je));
                     return;
                 }
                 _ => {
                     self.get_link(&job, f, None, &tok, &copy_id, now).await;
-                    return self.finish_links(&job.id);
+                    return self.finish_links(&job.id, &tok);
                 }
             }
         }
-        self.apply(&job.id, Event::LinkGot);
+        self.apply_current(&job.id, &tok, Event::LinkGot);
     }
 
     /// After one link was got: when every chosen file now runs or is finished, the job moves on at once.
-    fn finish_links(&self, id: &str) {
+    fn finish_links(&self, id: &str, tok: &Token) {
         let Some(job) = self.get(id) else { return };
         if job.phase != Phase::Ready || job.needs_choice() {
             return;
@@ -1351,7 +1516,7 @@ impl DebridJobs {
                 .unwrap_or(false)
         });
         if linked {
-            self.apply(id, Event::LinkGot);
+            self.apply_current(id, tok, Event::LinkGot);
         }
     }
 
@@ -1359,7 +1524,7 @@ impl DebridJobs {
     /// (not cancelled, taking its copy off, failed or done) and the service's key is still the one the link was got
     /// with. Called with `inner` held; the key registry is a leaf lock, so taking it here keeps the lock order.
     fn takes_links(&self, j: &Job, tok: &Token) -> bool {
-        matches!(j.phase, Phase::Ready | Phase::Downloading) && self.tokens.get(j.service).as_ref() == Some(tok)
+        matches!(j.phase, Phase::Ready | Phase::Downloading) && self.tokens.is_current(j.service, tok)
     }
 
     /// `takes_links` on the job as it is now.
@@ -1401,6 +1566,15 @@ impl DebridJobs {
         }
     }
 
+    /// Count a refusal and apply its terminal transition in the same job transaction.
+    fn record_refusal(j: &mut Job, pol: &Policy) {
+        j.link_refusals += 1;
+        if j.link_refusals >= 3 {
+            let e = DebridError::new(j.service, DebridCode::Refused, None, None);
+            j.apply(Event::Fail(job_error(&e)), pol);
+        }
+    }
+
     async fn get_link(&self, job: &Job, f: &JobFile, child: Option<String>, tok: &Token, copy_id: &str, now: i64) {
         let sf = ServiceFile { id: f.service_id.clone(), path: f.path.clone(), size: f.size };
         let key = format!("{}\0{}", job.id, f.key);
@@ -1432,45 +1606,42 @@ impl DebridJobs {
         if !self.still_takes(&job.id, tok) {
             return;
         }
-        self.ok_call(&job.id);
+        self.ok_call(&job.id, tok);
         match child {
             Some(did) => {
-                self.last_refresh.lock().insert(did.clone(), now);
-                match self.host.refresh_child(&did, &url).await {
-                    // The refresh itself awaited (the host checks the new link first): confirm before counting it.
-                    Ok(()) => {
-                        if self.settle_restart(&job.id, &did) {
-                            self.with(&job.id, |j, _| j.link_refusals = 0);
-                        }
-                    }
-                    Err(e) if e.code == ErrorCode::FileChanged => {
-                        let je = JobError {
-                            code: "FILE_CHANGED".into(),
-                            message: format!("{}'s copy of this file changed", job.service.display()),
-                            http_status: None,
-                            service_code: None,
-                        };
-                        self.apply(&job.id, Event::Fail(je));
-                    }
-                    // Wi-Fi only, a bad signal or a timeout say nothing about the link: try again at the next
-                    // chance. Only the server turning the link down counts, three times in a row.
-                    Err(e) if matches!(e.code, ErrorCode::Blocked | ErrorCode::Network) => {
-                        self.last_refresh.lock().remove(&did);
-                    }
-                    Err(e) if e.http_status.is_none() && !matches!(e.code, ErrorCode::AuthRequired | ErrorCode::LinkRefused) => {
-                        self.last_refresh.lock().remove(&did);
-                    }
-                    Err(_) => {
-                        let n = self.with(&job.id, |j, _| {
-                            j.link_refusals += 1;
-                            j.link_refusals
-                        });
-                        if n.unwrap_or(0) >= 3 {
-                            let e = DebridError::new(job.service, DebridCode::Refused, None, None);
-                            self.apply(&job.id, Event::Fail(job_error(&e)));
-                        }
-                    }
+                // This predicate runs under the downloader lock. Only consult the leaf token registry.
+                let current = || job.service != Service::Premiumize || self.tokens.is_current(job.service, tok);
+                let result = self.host.refresh_child(&did, &url, &current).await;
+                // A successful host call actually restarted the child. Reconcile cancellation or disconnect
+                // even when the original session can no longer publish its counters or cooldown.
+                if result.is_ok() && !self.settle_restart(&job.id, &did) {
+                    return;
                 }
+                self.with_current(&job.id, Some(tok), |j, pol| {
+                    if !matches!(j.phase, Phase::Ready | Phase::Downloading) {
+                        return;
+                    }
+                    match result {
+                        Ok(()) => j.link_refusals = 0,
+                        Err(e) if e.code == ErrorCode::FileChanged => {
+                            let je = JobError {
+                                code: "FILE_CHANGED".into(),
+                                message: format!("{}'s copy of this file changed", job.service.display()),
+                                http_status: None,
+                                service_code: None,
+                            };
+                            j.apply(Event::Fail(je), pol);
+                        }
+                        // Local blocks and transport errors do not count as server refusals.
+                        Err(e) if matches!(e.code, ErrorCode::Blocked | ErrorCode::Network)
+                            || (e.http_status.is_none() && !matches!(e.code, ErrorCode::AuthRequired | ErrorCode::LinkRefused)) => {
+                            self.last_refresh.lock().remove(&did);
+                            return;
+                        }
+                        Err(_) => Self::record_refusal(j, pol),
+                    }
+                    self.last_refresh.lock().insert(did, now);
+                });
             }
             None => {
                 let parts = safe_segments(&f.path);
@@ -1505,7 +1676,7 @@ impl DebridJobs {
                     }
                     Err(e) => {
                         let je = JobError { code: e.code.as_str().to_string(), message: e.message, http_status: e.http_status, service_code: None };
-                        self.apply(&job.id, Event::Fail(je));
+                        self.apply_current(&job.id, tok, Event::Fail(je));
                     }
                 }
             }
@@ -1551,8 +1722,22 @@ impl DebridJobs {
             return;
         };
         let svc = job.service;
+        if svc == Service::Premiumize && matches!(job.phase, Phase::Cleaning | Phase::Cancelling) {
+            // Finished in private staging only proves the HTTP leg. Kotlin publishes to SAF
+            // later and Rust gets no delivery receipt. Check here even for restored cleanup.
+            let delivery = job.phase == Phase::Cleaning || !job.children.is_empty();
+            let unreadable = job.error.as_ref().is_some_and(|e| e.code == "DEBRID_UNKNOWN");
+            if unreadable || duplicate_keys(job) || (delivery && !direct_destination(&job.folder)) {
+                self.apply(&job.id, Event::RemoveSkipped);
+                return;
+            }
+        }
         let mut copy = job.service_id.clone();
         if copy.is_none() && job.sent {
+            if svc == Service::Premiumize {
+                self.apply(&job.id, Event::RemoveSkipped);
+                return;
+            }
             // An add went out without its answer saved: find the copy by hash first.
             match self.client.find_copy(svc, &tok, &job.infohash).await {
                 Ok(Some(c)) => copy = Some(c.id),
@@ -1564,9 +1749,13 @@ impl DebridJobs {
             self.apply(&job.id, Event::Removed);
             return;
         };
-        match self.client.remove(svc, &tok, &copy_id).await {
+        let creator = job.premiumize_account.as_deref().filter(|_| job.added_by_maglev);
+        match self.client.remove(svc, &tok, &copy_id, creator, self.tokens).await {
+            Err(e) if svc == Service::Premiumize && e.code == DebridCode::OtherAccount => {
+                self.apply_current(&job.id, &tok, Event::RemoveSkipped);
+            }
             Ok(()) => {
-                self.ok_call(&job.id);
+                self.ok_call(&job.id, &tok);
                 self.apply(&job.id, Event::Removed);
             }
             Err(e) => self.on_remove_error(job, e, now, &tok),
@@ -1581,7 +1770,7 @@ impl DebridJobs {
         match e.code {
             DebridCode::SignIn | DebridCode::Unavailable => self.on_error(&job.id, e, now, Some(tok)),
             _ => {
-                self.with(&job.id, |j, pol| {
+                self.with_current(&job.id, Some(tok), |j, pol| {
                     j.failures += 1;
                     if j.failures >= REMOVE_TRIES && j.phase != Phase::Dropping {
                         j.apply(Event::Removed, pol);
@@ -1613,7 +1802,7 @@ impl DebridJobs {
         }
         let pol = self.policy();
         let mut inner = self.inner.lock();
-        if key.is_some_and(|k| self.tokens.get(svc).as_ref() != Some(k)) {
+        if key.is_some_and(|k| !self.tokens.is_current(svc, k)) {
             return;
         }
         self.accounts.lock().insert(svc, account_id.to_string());
@@ -1775,6 +1964,8 @@ mod tests {
         expired: Mutex<Vec<String>>,
         orphans: Mutex<Vec<(String, String, String)>>,
         refresh_error: Mutex<Option<ErrorCode>>,
+        on_refresh_reply: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+        start_error: Mutex<Option<ErrorCode>>,
         /// Job ids of downloads, as the downloads list holds them: `release_children` clears the ones it rejects.
         owners: Mutex<HashMap<String, String>>,
         /// Called inside `add_torrent`, standing in for the engine's own locks.
@@ -1797,6 +1988,12 @@ mod tests {
 
     impl Host for FakeHost {
         fn start_child(&self, url: &str, job_id: &str, file_key: &str, _name: &str, _folder: &str, _service: &str) -> Result<String, EngineError> {
+            if let Some(code) = *self.start_error.lock() {
+                if let Some(f) = self.on_start_child.lock().as_ref() {
+                    f();
+                }
+                return Err(EngineError::new(code, "start failed"));
+            }
             let id = format!("dl_{}", self.children.lock().len() + 1);
             self.children.lock().insert(id.clone(), ChildState::Running);
             self.started.lock().push((url.to_string(), job_id.to_string(), file_key.to_string()));
@@ -1805,14 +2002,25 @@ mod tests {
             }
             Ok(id)
         }
-        fn refresh_child<'a>(&'a self, download_id: &'a str, _url: &'a str) -> BoxFut<'a, Result<(), EngineError>> {
+        fn refresh_child<'a>(
+            &'a self, download_id: &'a str, _url: &'a str, current: &'a (dyn Fn() -> bool + Sync),
+        ) -> BoxFut<'a, Result<(), EngineError>> {
             self.refreshed.lock().push(download_id.to_string());
             let fail = *self.refresh_error.lock();
-            if fail.is_none() {
-                self.children.lock().insert(download_id.to_string(), ChildState::Running);
-                self.restarted();
-            }
             Box::pin(async move {
+                if let Some(f) = self.on_refresh_reply.lock().as_ref() {
+                    f();
+                }
+                if !current() {
+                    return Err(EngineError::new(ErrorCode::InvalidState, "Session changed"));
+                }
+                if fail.is_none() {
+                    self.children.lock().insert(download_id.to_string(), ChildState::Running);
+                    self.restarted();
+                }
+                if fail == Some(ErrorCode::FileChanged) {
+                    self.children.lock().insert(download_id.into(), ChildState::Broken("FILE_CHANGED"));
+                }
                 match fail {
                     Some(code) => Err(EngineError::new(code, "refused")),
                     None => Ok(()),
@@ -1868,10 +2076,27 @@ mod tests {
     }
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("maglev-debrid-jobs-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        // Several cases use the same scenario name in parallel. Only reuse a directory via rig_in.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let d = std::env::temp_dir().join(format!("maglev-debrid-jobs-{name}-{}-{id}", std::process::id()));
+            match std::fs::create_dir(&d) {
+                Ok(()) => return d,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create job fixture: {e}"),
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_fixture_names_have_independent_saved_jobs() {
+        let first = tmp("parallel");
+        std::fs::write(first.join("saved"), b"first").unwrap();
+        let second = tmp("parallel");
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(first.join("saved")).unwrap(), b"first");
+        assert!(!second.join("saved").exists());
     }
 
     fn rig_in(dir: PathBuf, settings: Settings) -> Rig {
@@ -1888,6 +2113,800 @@ mod tests {
 
     fn only_job(r: &Rig) -> Job {
         r.jobs.inner.lock().jobs.values().next().cloned().unwrap()
+    }
+
+    #[tokio::test]
+    async fn premiumize_reuses_existing_transfer_after_limit_and_sign_in() {
+        let r = rig("pm-limit");
+        for _ in 0..4 {
+            r.net.on("premiumize.account", PM_A);
+        }
+        r.jobs.set_token(Service::Premiumize, KEY);
+        let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+        r.net.on("premiumize.cache_check", PM_MISS);
+        ticks(&r, 1).await;
+        r.jobs.approve(&id).unwrap();
+        let existing = r#"{"status":"success","transfers":[{"id":"old","status":"running"}]}"#;
+        r.net.on("premiumize.transfer_list", PM_EMPTY);
+        r.net.on("premiumize.transfer_create", r#"{"status":"error","code":"account_limit_reached"}"#);
+        ticks(&r, 2).await;
+        assert_eq!(only_job(&r).phase, Phase::Limit);
+        r.jobs.retry(&id).unwrap();
+        r.net.on("premiumize.cache_check", PM_MISS);
+        r.net.on("premiumize.transfer_list", existing);
+        r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"old"}"#);
+        ticks(&r, 2).await;
+        assert!(!only_job(&r).added_by_maglev);
+        r.net.on("premiumize.transfer_list", r#"{"status":"error","code":"authentication_failed"}"#);
+        ticks(&r, 3).await;
+        assert_eq!(only_job(&r).phase, Phase::SignIn);
+        r.jobs.set_token(Service::Premiumize, "replacement");
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).service_id.as_deref(), Some("old"));
+        assert_eq!(r.net.count("premiumize.transfer_create"), 2);
+        r.jobs.cancel(&id).unwrap();
+        ticks(&r, 1).await;
+        assert_eq!(r.net.count("premiumize.transfer_delete"), 0);
+    }
+
+    const PM_MISS: &str = r#"{"status":"success","response":[false]}"#;
+    const PM_EMPTY: &str = r#"{"status":"success","transfers":[]}"#;
+    const PM_FILES: &str = r#"{"status":"success","content":[{"path":"a","size":3,"link":"https://cdn.example.test/a"},{"path":"b","size":10,"link":"https://cdn.example.test/dl/secret-link-123"}]}"#;
+
+    const PM_A: &str = r#"{"status":"success","customer_id":"101"}"#;
+    const PM_B: &str = r#"{"status":"success","customer_id":"202"}"#;
+
+    async fn pm_owned(name: &str, phase: Phase) -> Rig {
+        let r = rig(name);
+        r.jobs.set_token(Service::Premiumize, KEY);
+        let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.cache_check", PM_MISS);
+        r.net.on("premiumize.transfer_list", PM_EMPTY);
+        r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"t"}"#);
+        // Keep the simulated transfer age independent of the suite-wide tick counter.
+        for now in [1_000_000, 1_700_000, 2_400_000] {
+            r.jobs.tick(now).await;
+        }
+        assert!(only_job(&r).added_by_maglev);
+        r.jobs.with(&id, |j, _| {
+            j.folder = "/storage/emulated/0/Download/Maglev".into();
+            j.phase = phase;
+            j.waiting_since_ms = 1;
+        });
+        r
+    }
+
+    async fn pm_remove(r: &Rig, account: &str, expected_files: usize, expected_transfers: usize) {
+        r.net.on("premiumize.account", account);
+        r.net.on("premiumize.transfer_list", r#"{"status":"success","transfers":[{"id":"t","status":"finished","file_id":"x"}]}"#);
+        r.net.on("premiumize.item_delete", r#"{"status":"success"}"#);
+        r.net.on("premiumize.transfer_delete", r#"{"status":"success"}"#);
+        r.jobs.tick(STALL_MS + 2).await;
+        assert_eq!(r.net.count("premiumize.item_delete"), expected_files);
+        assert_eq!(r.net.count("premiumize.transfer_delete"), expected_transfers);
+        if expected_transfers == 0 {
+            assert_eq!(only_job(r).service_id.as_deref(), Some("t"));
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_media_listing_checks_the_transfer_file_id() {
+        let r = pm_owned("pm-media-list", Phase::Ready).await;
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.transfer_list", r#"{"status":"success","transfers":[{"id":"t","status":"finished","file_id":"0"}]}"#);
+        r.net.on("premiumize.item_details", r#"{"status":"success","id":"1","name":"x","size":1,"link":"https://cdn.example/x"}"#);
+        ticks(&r, 1).await;
+        assert_eq!(r.net.count("premiumize.item_details"), 1);
+        assert!(only_job(&r).files.is_empty());
+        assert_eq!(only_job(&r).phase, Phase::Failed);
+    }
+
+    async fn check_media_link(renew: bool, size: u64, reply: &str, valid: bool) {
+        let r = pm_owned("pm-media-link", Phase::Ready).await;
+        r.jobs.with(&only_job(&r).id, |j, _| {
+            j.files = vec![JobFile { size, ..file("x") }];
+            if renew {
+                j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+            }
+        });
+        r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.item_details", reply);
+        ticks(&r, 1).await;
+        assert_eq!(r.net.count("premiumize.item_details"), 1);
+        assert_eq!(r.host.started.lock().len(), usize::from(valid && !renew));
+        assert_eq!(r.host.refreshed.lock().len(), usize::from(valid && renew));
+        if !valid {
+            let job = only_job(&r);
+            assert_eq!(job.phase, Phase::Failed);
+            assert_eq!(job.children.len(), usize::from(renew));
+            assert_eq!(r.net.count("premiumize.transfer_delete"), 0);
+        }
+    }
+
+    const PM_MATCH: &str = r#"{"status":"success","id":"0","name":"x","size":1,"link":"https://cdn.example/new"}"#;
+    const PM_OTHER: &str = r#"{"status":"success","id":"1","name":"x","size":1,"link":"https://cdn.example/new"}"#;
+
+    #[tokio::test]
+    async fn premiumize_media_start_checks_id() {
+        check_media_link(false, 1, PM_OTHER, false).await;
+    }
+
+    #[tokio::test]
+    async fn premiumize_late_media_error_cannot_fail_a_new_session() {
+        for replacement in ["replacement-fixture-key", KEY] {
+            let r = pm_owned("pm-late-media", Phase::Ready).await;
+            r.jobs.with(&only_job(&r).id, |j, _| {
+                j.files = vec![file("x")];
+                j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+            });
+            r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.item_details", PM_OTHER);
+            let jobs = r.jobs.clone();
+            r.net.during.lock().insert("premiumize.item_details", Box::new(move || {
+                jobs.install_token(Service::Premiumize, replacement, true);
+            }));
+            r.jobs.tick(3_100_000).await;
+            r.net.during.lock().clear();
+            assert_eq!(r.net.count("premiumize.item_details"), 1);
+            let job = only_job(&r);
+            assert_eq!(job.phase, Phase::Ready);
+            assert!(job.error.is_none() && job.retry_at_ms.is_none());
+            assert!(r.host.refreshed.lock().is_empty());
+            assert_eq!(job.children.len(), 1);
+
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.item_details", PM_MATCH);
+            r.jobs.tick(3_101_000).await;
+            assert_eq!(r.host.refreshed.lock().len(), 1);
+            assert!(r.host.started.lock().is_empty());
+            assert_eq!(r.net.count("premiumize.transfer_delete"), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_late_media_error_cannot_delay_or_prompt_a_new_session() {
+        let r = pm_owned("pm-late-backoff", Phase::Ready).await;
+        let svc = Service::Premiumize;
+        let id = only_job(&r).id;
+        let old = r.tokens.get(svc).unwrap();
+        r.jobs.set_token(svc, "replacement-fixture-key");
+        let before = only_job(&r);
+        for code in [DebridCode::Unavailable, DebridCode::Confirm, DebridCode::Quota, DebridCode::Limit] {
+            r.jobs.on_error(&id, DebridError::new(svc, code, None, None), 3_100_000, Some(&old));
+            assert!(only_job(&r) == before);
+            assert!(!r.jobs.service_until.lock().contains_key(&svc));
+            assert!(!r.jobs.confirmed.lock().contains(&svc));
+        }
+        let current = r.tokens.get(svc).unwrap();
+        r.jobs.on_error(&id, DebridError::unreachable(svc), 3_100_000, Some(&current));
+        assert!(only_job(&r).retry_at_ms.is_some());
+        assert!(r.jobs.service_until.lock().contains_key(&svc));
+    }
+
+    #[tokio::test]
+    async fn premiumize_late_add_error_preserves_uncertain_submission() {
+        let r = rig("pm-stale-add");
+        let svc = Service::Premiumize;
+        r.jobs.set_token(svc, KEY);
+        let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| {
+            j.phase = Phase::Adding;
+            j.sent = true;
+        });
+        let old = r.tokens.get(svc).unwrap();
+        r.jobs.set_token(svc, "replacement-fixture-key");
+        let before = only_job(&r);
+        for code in [DebridCode::Unknown, DebridCode::Limit] {
+            r.jobs.on_add_error(&id, DebridError::new(svc, code, None, None), 3_100_000, &old);
+            assert!(only_job(&r) == before);
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_paced_create_checks_session_at_dispatch() {
+        for action in ["replace", "same", "disconnect", "cancel", "keep"] {
+            let r = rig("pm-paced");
+            let svc = Service::Premiumize;
+            r.jobs.set_token(svc, KEY);
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.net.on("premiumize.cache_check", PM_MISS);
+            r.jobs.tick(1_000_000).await;
+            r.jobs.tick(1_700_000).await;
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"t"}"#);
+            let waiting = Arc::new(tokio::sync::Notify::new());
+            let signal = waiting.clone();
+            let client = r.jobs.client.clone();
+            r.net.during.lock().insert("premiumize.transfer_list", Box::new(move || {
+                client.delay_next_premiumize_call();
+                signal.notify_one();
+            }));
+            let step = r.jobs.advance(&id, 2_400_000);
+            tokio::pin!(step);
+            // The first future yields at the rate limiter after the list returns.
+            tokio::select! {
+                biased;
+                _ = &mut step => panic!("create did not wait"),
+                _ = waiting.notified() => {}
+            }
+            match action {
+                "replace" => r.jobs.set_token(svc, "replacement"),
+                "same" => r.jobs.set_token(svc, KEY),
+                "disconnect" => r.jobs.set_token(svc, ""),
+                "cancel" => r.jobs.cancel(&id).unwrap(),
+                _ => {}
+            }
+            step.await;
+            r.net.during.lock().clear();
+            assert_eq!(r.net.count("premiumize.transfer_create"), usize::from(action == "keep"), "{action}");
+            assert!(!only_job(&r).sent, "{action}");
+            if action == "keep" {
+                assert_eq!(only_job(&r).service_id.as_deref(), Some("t"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_cancel_during_stall_delete_consumes_receipt_once() {
+        let r = pm_owned("pm-stall-cancel", Phase::Cloud).await;
+        let jobs = r.jobs.clone();
+        let id = only_job(&r).id;
+        r.net.during.lock().insert("premiumize.transfer_delete", Box::new(move || jobs.cancel(&id).unwrap()));
+        pm_remove(&r, PM_A, 0, 1).await;
+        r.net.during.lock().clear();
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.transfer_list", PM_EMPTY);
+        r.net.on("premiumize.transfer_delete", r#"{"status":"success"}"#);
+        r.jobs.tick(STALL_MS + 1000).await;
+        assert_eq!(r.net.count("premiumize.transfer_delete"), 1);
+        let job = only_job(&r);
+        assert_eq!(job.phase, Phase::Cancelled);
+        assert!(job.service_id.is_none() && !job.added_by_maglev && !job.still_on_service);
+        assert!(job.premiumize_account.is_none());
+    }
+
+    #[tokio::test]
+    async fn premiumize_child_refresh_rechecks_session_at_completion() {
+        for code in [Some(ErrorCode::FileChanged), Some(ErrorCode::LinkRefused), None] {
+            let r = pm_owned("pm-child-refresh", Phase::Ready).await;
+            r.jobs.with(&only_job(&r).id, |j, _| {
+                j.files = vec![file("x")];
+                j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+                j.link_refusals = 2;
+            });
+            r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.item_details", PM_MATCH);
+            let jobs = r.jobs.clone();
+            *r.host.refresh_error.lock() = code;
+            *r.host.on_refresh_reply.lock() = Some(Box::new(move || jobs.set_token(Service::Premiumize, KEY)));
+            r.jobs.tick(3_100_000).await;
+            r.host.on_refresh_reply.lock().take();
+            assert_eq!(r.host.refreshed.lock().len(), 1);
+            let j = only_job(&r);
+            assert_eq!(j.phase, Phase::Ready);
+            assert_eq!(j.link_refusals, 2);
+            assert!(j.error.is_none());
+            assert_eq!(r.host.child_state("dl_1"), ChildState::NeedsLink);
+            assert!(!r.jobs.last_refresh.lock().contains_key("dl_1"));
+            assert!(r.host.removed.lock().is_empty());
+            if code.is_some() {
+                *r.host.refresh_error.lock() = None;
+                r.net.on("premiumize.account", PM_A);
+                r.net.on("premiumize.item_details", PM_MATCH);
+                r.jobs.tick(3_101_000).await;
+                assert_eq!(r.host.refreshed.lock().len(), 2);
+                assert_eq!(only_job(&r).link_refusals, 0);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_child_start_ignores_late_error() {
+        let r = pm_owned("pm-child-start", Phase::Ready).await;
+        r.jobs.with(&only_job(&r).id, |j, _| j.files = vec![file("x")]);
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.item_details", PM_MATCH);
+        let jobs = r.jobs.clone();
+        *r.host.start_error.lock() = Some(ErrorCode::FileChanged);
+        *r.host.on_start_child.lock() = Some(Box::new(move || jobs.set_token(Service::Premiumize, "replacement")));
+        r.jobs.tick(3_100_000).await;
+        r.host.on_start_child.lock().take();
+        assert_eq!(r.net.count("premiumize.item_details"), 1);
+        assert_eq!(only_job(&r).phase, Phase::Ready);
+    }
+
+    #[tokio::test]
+    async fn premiumize_late_removal_error_cannot_exhaust_attempts() {
+        for phase in [Phase::Cleaning, Phase::Cancelling, Phase::Dropping, Phase::Cloud] {
+            let r = pm_owned("pm-late-delete", phase).await;
+            r.jobs.with(&only_job(&r).id, |j, _| j.failures = REMOVE_TRIES - 1);
+            let before = only_job(&r);
+            let jobs = r.jobs.clone();
+            r.net.during.lock().insert("premiumize.transfer_delete", Box::new(move || jobs.set_token(Service::Premiumize, "replacement")));
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            r.net.on("premiumize.transfer_delete", "broken");
+            r.jobs.tick(STALL_MS + 2).await;
+            r.net.during.lock().clear();
+            assert_eq!(r.net.count("premiumize.transfer_delete"), 1);
+            assert_eq!(only_job(&r).phase, phase);
+            assert!(only_job(&r) == before);
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_late_create_keeps_proof_without_publishing_metadata() {
+        for key in ["replacement", ""] {
+            let r = rig("pm-late-create");
+            let svc = Service::Premiumize;
+            r.jobs.set_token(svc, KEY);
+            r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.net.on("premiumize.cache_check", PM_MISS);
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"t","name":"old name"}"#);
+            let jobs = r.jobs.clone();
+            r.net.during.lock().insert("premiumize.transfer_create", Box::new(move || jobs.set_token(svc, key)));
+            for now in [1_000_000, 1_700_000, 2_400_000] {
+                r.jobs.tick(now).await;
+            }
+            r.net.during.lock().clear();
+            let job = only_job(&r);
+            assert_eq!(r.net.count("premiumize.transfer_create"), 1);
+            assert!(job.name.is_empty());
+            if key.is_empty() {
+                assert_eq!(job.phase, Phase::Cancelled);
+                assert!(job.still_on_service);
+            } else {
+                assert_eq!(job.service_id.as_deref(), Some("t"));
+                assert_eq!(job.premiumize_account.as_deref(), Some("101"));
+                r.net.on("premiumize.account", PM_B);
+                r.jobs.tick(3_100_000).await;
+                assert_eq!(only_job(&r).phase, Phase::Failed);
+                assert_eq!(r.net.count("premiumize.transfer_list"), 1);
+            }
+            assert_eq!(r.net.count("premiumize.transfer_delete"), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_late_delete_success_is_not_repeated() {
+        for phase in [Phase::Cleaning, Phase::Cloud] {
+            let r = pm_owned("pm-deleted", phase).await;
+            let jobs = r.jobs.clone();
+            r.net.during.lock().insert("premiumize.transfer_delete", Box::new(move || jobs.set_token(Service::Premiumize, KEY)));
+            pm_remove(&r, PM_A, 0, 1).await;
+            r.net.during.lock().clear();
+            assert!(only_job(&r).service_id.is_none());
+            r.jobs.tick(STALL_MS + 1000).await;
+            assert_eq!(r.net.count("premiumize.transfer_delete"), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_current_refresh_refusal_still_fails_on_third_attempt() {
+        let r = pm_owned("pm-third-refusal", Phase::Ready).await;
+        r.jobs.with(&only_job(&r).id, |j, _| {
+            j.files = vec![file("x")];
+            j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+            j.link_refusals = 2;
+        });
+        r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
+        *r.host.refresh_error.lock() = Some(ErrorCode::LinkRefused);
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.item_details", PM_MATCH);
+        r.jobs.tick(3_100_000).await;
+        assert_eq!(only_job(&r).link_refusals, 3);
+        assert_eq!(only_job(&r).phase, Phase::Failed);
+    }
+
+    #[tokio::test]
+    async fn premiumize_late_cache_answer_leaves_lookup_pending() {
+        let r = rig("pm-late-cache");
+        r.jobs.set_token(Service::Premiumize, KEY);
+        r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("premiumize.cache_check", Box::new(move || jobs.set_token(Service::Premiumize, KEY)));
+        r.net.on("premiumize.cache_check", PM_MISS);
+        r.jobs.tick(1_000_000).await;
+        r.net.during.lock().clear();
+        assert_eq!(r.net.count("premiumize.cache_check"), 1);
+        assert_eq!(only_job(&r).phase, Phase::Checking);
+    }
+
+    #[tokio::test]
+    async fn premiumize_media_renewal_checks_id() {
+        check_media_link(true, 1, PM_OTHER, false).await;
+    }
+
+    #[tokio::test]
+    async fn premiumize_media_start_checks_size() {
+        check_media_link(false, 2, PM_MATCH, false).await;
+    }
+
+    #[tokio::test]
+    async fn premiumize_media_renewal_checks_size() {
+        check_media_link(true, 2, PM_MATCH, false).await;
+    }
+
+    #[tokio::test]
+    async fn premiumize_media_requires_complete_metadata_even_for_empty_files() {
+        let no_id = r#"{"status":"success","name":"x","size":1,"link":"https://cdn.example/x"}"#;
+        let no_size = r#"{"status":"success","id":"0","name":"x","link":"https://cdn.example/x"}"#;
+        for renew in [false, true] {
+            check_media_link(renew, 1, no_id, false).await;
+            check_media_link(renew, 0, no_size, false).await;
+            check_media_link(renew, 0, PM_MATCH, false).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_media_matching_start_and_renewal_succeed() {
+        let empty = r#"{"status":"success","id":0,"name":"x","size":0,"link":"https://cdn.example/new"}"#;
+        for renew in [false, true] {
+            check_media_link(renew, 1, PM_MATCH, true).await;
+            check_media_link(renew, 0, empty, true).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_saved_ids_require_the_same_customer() {
+        for (phase, files, renew) in [
+            (Phase::Adding, false, false),
+            (Phase::Cloud, false, false),
+            (Phase::Ready, false, false),
+            (Phase::Ready, true, false),
+            (Phase::Ready, true, true),
+        ] {
+            for restart in [false, true] {
+                let r = pm_owned("pm-read", phase).await;
+                let id = only_job(&r).id;
+                r.jobs.with(&id, |j, _| {
+                    if files {
+                        j.files = vec![file("x")];
+                    }
+                    if renew {
+                        j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+                    }
+                });
+                let r = if restart { rig_in(r.dir, Settings::default()) } else { r };
+                r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
+                r.jobs.set_token(Service::Premiumize, "replacement");
+                r.net.on("premiumize.account", PM_B);
+                r.net.on("premiumize.transfer_list", PM_EMPTY);
+                r.net.on("premiumize.item_details", r#"{"status":"success","id":"0","name":"x","size":1,"link":"https://cdn.example/x"}"#);
+                let before = r.net.count("premiumize.transfer_list");
+                // Exercise account replacement before the separate 48-hour stall policy.
+                r.jobs.tick(3_100_000).await;
+                assert_eq!(r.net.count("premiumize.transfer_list"), before);
+                assert_eq!(r.net.count("premiumize.item_details"), 0);
+                assert!(r.host.started.lock().is_empty() && r.host.refreshed.lock().is_empty());
+                let job = only_job(&r);
+                assert_eq!(job.phase, Phase::Failed, "{phase:?}");
+                assert_eq!(job.error.unwrap().code, "DEBRID_OTHER_ACCOUNT");
+                assert!(job.still_on_service);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_late_identity_cannot_start_a_child() {
+        let r = pm_owned("pm-read-late", Phase::Ready).await;
+        let id = only_job(&r).id;
+        r.jobs.with(&id, |j, _| j.files = vec![file("x")]);
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("premiumize.account", Box::new(move || jobs.set_token(Service::Premiumize, "replacement")));
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.item_details", r#"{"status":"success","id":"0","name":"x","size":1,"link":"https://cdn.example/x"}"#);
+        ticks(&r, 1).await;
+        assert_eq!(r.net.count("premiumize.item_details"), 0);
+        assert!(r.host.started.lock().is_empty());
+        r.net.during.lock().clear();
+        r.net.on("premiumize.account", PM_A);
+        ticks(&r, 1).await;
+        assert_eq!(r.host.started.lock().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn premiumize_shared_file_survives_cleanup() {
+        let r = pm_owned("pm-shared", Phase::Cleaning).await;
+        r.net.on("premiumize.transfer_list", r#"{"status":"success","transfers":[{"id":"u","file_id":"x"},{"id":"t","file_id":"x"}]}"#);
+        pm_remove(&r, PM_A, 0, 1).await;
+    }
+
+    #[tokio::test]
+    async fn premiumize_rotation_before_removal() {
+        for phase in [Phase::Cleaning, Phase::Cancelling, Phase::Cloud, Phase::Dropping] {
+            for restart in [false, true] {
+                let r = pm_owned("pm-rotate", phase).await;
+                let r = if restart { rig_in(r.dir, Settings::default()) } else { r };
+                r.jobs.set_token(Service::Premiumize, "replacement");
+                pm_remove(&r, PM_B, 0, 0).await;
+                assert_ne!(only_job(&r).phase, phase);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_unverified_creator_never_sends_create() {
+        for rotate in [false, true] {
+            let r = rig("pm-create-proof");
+            r.jobs.set_token(Service::Premiumize, KEY);
+            r.jobs.add(MAGNET, Service::Premiumize, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            if rotate {
+                let jobs = r.jobs.clone();
+                r.net.during.lock().insert("premiumize.account", Box::new(move || jobs.set_token(Service::Premiumize, "replacement")));
+            }
+            r.net.on("premiumize.account", if rotate { PM_A } else { r#"{"status":"success","customer_id":" "}"# });
+            r.net.on("premiumize.cache_check", PM_MISS);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            ticks(&r, 3).await;
+            assert_eq!(r.net.count("premiumize.transfer_create"), 0);
+            assert!(!only_job(&r).sent);
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_rotation_during_removal() {
+        for endpoint in ["premiumize.account", "premiumize.transfer_list"] {
+            let r = pm_owned("pm-inflight", Phase::Cancelling).await;
+            let jobs = r.jobs.clone();
+            r.net.during.lock().insert(endpoint, Box::new(move || jobs.set_token(Service::Premiumize, "replacement")));
+            pm_remove(&r, PM_A, 0, 0).await;
+            assert_eq!(only_job(&r).phase, Phase::Cancelling);
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_missing_proof_keeps_remote() {
+        for answer in ["broken", r#"{"status":"success","customer_id":" "}"#, PM_B] {
+            let r = pm_owned("pm-unverified", Phase::Cleaning).await;
+            pm_remove(&r, answer, 0, 0).await;
+        }
+        // A restored legacy job can get an account label after creation. That is not proof.
+        let r = rig("pm-legacy");
+        r.jobs.set_token(Service::Premiumize, KEY);
+        let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| {
+            j.added_by_maglev = true;
+            j.phase = Phase::Cancelling;
+            j.service_id = Some("t".into());
+        });
+        r.jobs.note_account(Service::Premiumize, "202");
+        pm_remove(&r, PM_B, 0, 0).await;
+    }
+
+    #[tokio::test]
+    async fn premiumize_same_customer_new_key_after_restart() {
+        let r = pm_owned("pm-renew", Phase::Cleaning).await;
+        let r = rig_in(r.dir, Settings::default());
+        r.jobs.set_token(Service::Premiumize, "renewed");
+        pm_remove(&r, PM_A, 0, 1).await;
+        assert_eq!(r.net.count("premiumize.account"), 1);
+    }
+
+    #[tokio::test]
+    async fn premiumize_cached_selection_refreshes_without_creating_a_transfer() {
+        let r = rig("pm-hit");
+        for _ in 0..4 {
+            r.net.on("premiumize.account", PM_A);
+        }
+        r.jobs.set_token(Service::Premiumize, KEY);
+        let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+        r.net.on("premiumize.cache_check", r#"{"status":"success","response":[true]}"#);
+        for _ in 0..3 {
+            r.net.on("premiumize.directdl", PM_FILES);
+        }
+        ticks(&r, 5).await;
+        assert_eq!(only_job(&r).files.len(), 2);
+        assert!(r.host.started.lock().is_empty());
+        r.jobs.choose_files(&id, Some(vec!["b".into()])).unwrap();
+        ticks(&r, 2).await;
+        assert_eq!(r.host.started.lock()[0].0, LINK);
+        r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
+        ticks(&r, 2).await;
+        assert_eq!(r.host.refreshed.lock().as_slice(), ["dl_1"]);
+        assert_eq!(r.host.started.lock().len(), 1);
+        assert_eq!(r.net.count("premiumize.transfer_create"), 0);
+        let saved = std::fs::read_to_string(store::path_in(&r.dir)).unwrap();
+        assert!(!saved.contains("secret-link") && !saved.contains(KEY));
+        r.jobs.set_token(Service::Premiumize, "");
+        assert!(!r.tokens.has(Service::Premiumize));
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+        assert!(!only_job(&r).still_on_service);
+    }
+
+    #[tokio::test]
+    async fn premiumize_lost_create_never_adds_again_after_restart() {
+        let r = rig("pm-lost");
+        r.net.on("premiumize.account", PM_A);
+        r.jobs.set_token(Service::Premiumize, KEY);
+        let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+        r.net.on("premiumize.cache_check", PM_MISS);
+        ticks(&r, 3).await;
+        assert_eq!(only_job(&r).phase, Phase::Ask);
+        r.jobs.approve(&id).unwrap();
+        r.net.on("premiumize.transfer_list", PM_EMPTY);
+        r.net.on("premiumize.transfer_create", "broken");
+        ticks(&r, 2).await;
+        assert!(only_job(&r).sent);
+        let resumed = rig_in(r.dir, Settings::default());
+        resumed.jobs.set_token(Service::Premiumize, KEY);
+        ticks(&resumed, 4).await;
+        assert_eq!(resumed.net.count("premiumize.transfer_create"), 0);
+        assert_eq!(only_job(&resumed).phase, Phase::Failed);
+        resumed.jobs.cancel(&id).unwrap();
+        ticks(&resumed, 1).await;
+        assert!(only_job(&resumed).still_on_service);
+    }
+
+    #[tokio::test]
+    async fn premiumize_incomplete_snapshot_stops_before_create() {
+        let r = rig("pm-preflight");
+        r.net.on("premiumize.account", PM_A);
+        r.jobs.set_token(Service::Premiumize, KEY);
+        let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+        r.net.on("premiumize.cache_check", PM_MISS);
+        ticks(&r, 1).await;
+        r.jobs.approve(&id).unwrap();
+        r.net.on("premiumize.transfer_list", r#"{"status":"success","transfers":null}"#);
+        r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"old"}"#);
+        ticks(&r, 2).await;
+        assert_eq!(r.net.count("premiumize.transfer_create"), 0);
+        assert_eq!(only_job(&r).phase, Phase::Failed);
+        assert!(!only_job(&r).sent && !only_job(&r).added_by_maglev);
+        r.jobs.cancel(&id).unwrap();
+        ticks(&r, 1).await;
+        assert_eq!(r.net.count("premiumize.transfer_delete"), 0);
+    }
+
+    #[tokio::test]
+    async fn premiumize_reapproval_cannot_delete_an_existing_file() {
+        let r = rig_in(tmp("pm-reapprove"), Settings { not_cached: NotCached::Fetch, remove_done: true });
+        r.jobs.set_token(Service::Premiumize, KEY);
+        let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+        let tok = r.tokens.get(Service::Premiumize).unwrap();
+        assert!(r.jobs.on_lookup(&id, Cached::No, &tok));
+        r.jobs.begin_add(&id, &tok).unwrap();
+        r.jobs.set_settings(Settings::default());
+        let copy = super::super::client::Copy { id: "new".into(), ready: false, name: String::new(), size: 0 };
+        assert!(r.jobs.on_added(&id, copy, true, Some("101".into()), &tok));
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.account", PM_A);
+        assert_eq!(only_job(&r).phase, Phase::Dropping);
+        r.net.on("premiumize.transfer_list", PM_EMPTY);
+        r.net.on("premiumize.transfer_delete", r#"{"status":"success"}"#);
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).phase, Phase::Ask);
+        r.jobs.approve(&id).unwrap();
+        let existing = r#"{"status":"success","transfers":[{"id":"old","status":"finished","file_id":"x"}]}"#;
+        r.net.on("premiumize.transfer_list", existing);
+        r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"old"}"#);
+        ticks(&r, 2).await;
+        assert_eq!(only_job(&r).service_id.as_deref(), Some("old"));
+        r.jobs.cancel(&id).unwrap();
+        r.net.on("premiumize.transfer_list", existing);
+        r.net.on("premiumize.item_delete", r#"{"status":"success"}"#);
+        ticks(&r, 1).await;
+        assert_eq!(r.net.count("premiumize.item_delete"), 0);
+        assert_eq!(r.net.count("premiumize.transfer_delete"), 1);
+    }
+
+    #[tokio::test]
+    async fn premiumize_cleanup_requires_final_delivery_even_after_restart() {
+        for (folder, direct) in [
+            ("/storage/emulated/0/Android/data/app/files/Download/Staging/.picked/a", false),
+            ("/data/user/0/app/files/Staging", false),
+            ("", false),
+            ("/storage/emulated/0/Download/Maglev", true),
+        ] {
+            for phase in [Phase::Downloading, Phase::Cleaning] {
+                let r = rig("pm-delivery");
+                r.jobs.set_token(Service::Premiumize, KEY);
+                let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+                r.jobs.with(&id, |j, _| {
+                    j.phase = phase;
+                    j.folder = folder.into();
+                    j.premiumize_account = Some("101".into());
+                    j.added_by_maglev = true;
+                    j.service_id = Some("t".into());
+                    j.files = vec![file("x")];
+                    j.children = vec![Child { file_key: "x".into(), download_id: "dl_1".into() }];
+                });
+                let r = if phase == Phase::Cleaning { rig_in(r.dir, Settings::default()) } else { r };
+                r.jobs.set_token(Service::Premiumize, KEY);
+                r.net.on("premiumize.account", PM_A);
+                r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+                r.net.on("premiumize.transfer_list", r#"{"status":"success","transfers":[{"id":"t","status":"finished","file_id":"x"}]}"#);
+                r.net.on("premiumize.item_delete", r#"{"status":"success"}"#);
+                r.net.on("premiumize.transfer_delete", r#"{"status":"success"}"#);
+                ticks(&r, 2).await;
+                assert_eq!(r.net.count("premiumize.item_delete"), 0, "{folder}");
+                assert_eq!(r.net.count("premiumize.transfer_delete"), usize::from(direct));
+                assert_eq!(only_job(&r).phase, Phase::Done);
+                assert_eq!(only_job(&r).still_on_service, !direct);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_duplicate_cloud_paths_stop_before_selection_and_keep_the_transfer() {
+        let r = rig("pm-paths");
+        r.net.on("premiumize.account", PM_A);
+        r.jobs.set_token(Service::Premiumize, KEY);
+        let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| {
+            j.phase = Phase::Cloud;
+            j.premiumize_account = Some("101".into());
+            j.added_by_maglev = true;
+            j.service_id = Some("t".into());
+        });
+        r.net.on("premiumize.transfer_list", r#"{"status":"success","transfers":[{"id":"t","status":"finished","folder_id":"root"}]}"#);
+        r.net.on("premiumize.folder_list", r#"{"status":"success","content":[{"id":"1","name":"x","type":"file","size":1},{"id":"2","name":"x","type":"file","size":2}]}"#);
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).phase, Phase::Failed);
+        assert!(only_job(&r).files.is_empty() && r.host.started.lock().is_empty());
+        r.jobs.cancel(&id).unwrap();
+        ticks(&r, 1).await;
+        assert!(only_job(&r).still_on_service);
+        assert_eq!(r.net.count("premiumize.transfer_list"), 1);
+    }
+
+    #[tokio::test]
+    async fn premiumize_saved_duplicate_keys_cannot_share_a_finished_child() {
+        let r = rig("pm-duplicate");
+        r.jobs.set_token(Service::Premiumize, KEY);
+        let id = r.jobs.add(MAGNET, Service::Premiumize, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| {
+            j.phase = Phase::Downloading;
+            j.added_by_maglev = true;
+            j.service_id = Some("t".into());
+            j.files = vec![file("x"), JobFile { service_id: "2".into(), ..file("x") }];
+            j.chosen = Some(vec!["x".into()]);
+            j.children = vec![Child { file_key: "x".into(), download_id: "dl_1".into() }];
+        });
+        let r = rig_in(r.dir, Settings::default());
+        r.jobs.set_token(Service::Premiumize, KEY);
+        r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+        ticks(&r, 3).await;
+        assert_eq!(only_job(&r).phase, Phase::Failed);
+        r.jobs.cancel(&id).unwrap();
+        ticks(&r, 1).await;
+        assert!(only_job(&r).still_on_service);
+        assert_eq!(r.net.count("premiumize.transfer_list"), 0);
+    }
+
+    #[tokio::test]
+    async fn premiumize_deep_tree_cannot_turn_into_a_single_file() {
+        let r = rig("pm-depth");
+        r.jobs.set_token(Service::Premiumize, KEY);
+        r.net.on("premiumize.transfer_list", r#"{"status":"success","transfers":[{"id":"t","status":"finished","folder_id":"root"}]}"#);
+        r.net.on("premiumize.folder_list", r#"{"status":"success","content":[{"id":"x","name":"one","type":"file","size":2},{"id":"a","name":"a","type":"folder"}]}"#);
+        for id in 1..=8 {
+            let body = json!({"status":"success","content":[{"id":id,"name":"sub","type":"folder"}]});
+            r.net.on("premiumize.folder_list", &body.to_string());
+        }
+        let key = r.jobs.token(Service::Premiumize).unwrap();
+        assert!(r.jobs.client.status(Service::Premiumize, &key, "t").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn premiumize_cleanup_never_deletes_the_file_or_parent() {
+        let r = rig("pm-clean");
+        r.net.on("premiumize.account", PM_A);
+        r.jobs.set_token(Service::Premiumize, KEY);
+        r.net.on("premiumize.transfer_list", r#"{"status":"success","transfers":[{"id":"t","status":"finished","folder_id":"parent","file_id":"x"}]}"#);
+        for endpoint in ["premiumize.item_delete", "premiumize.transfer_delete", "premiumize.folder_delete"] {
+            r.net.on(endpoint, r#"{"status":"success"}"#);
+        }
+        r.jobs.client.remove(Service::Premiumize, &r.jobs.token(Service::Premiumize).unwrap(), "t", Some("101"), r.tokens).await.unwrap();
+        assert_eq!(r.net.count("premiumize.folder_delete"), 0);
+        assert_eq!(r.net.count("premiumize.item_delete"), 0);
     }
 
     const TB_NOT_FOUND_LIST: &str = r#"{"success":true,"detail":"x","data":[]}"#;
@@ -2948,6 +3967,73 @@ mod tests {
         }
         ticks(&r, 3).await;
         assert_eq!(only_job(&r).phase, Phase::Failed);
+    }
+
+    #[tokio::test]
+    async fn premiumize_revalidating_same_key_drops_previous_session_plan() {
+        let r = rig("pm-new-session");
+        let svc = Service::Premiumize;
+        r.jobs.set_token(svc, KEY);
+        r.jobs.note_plan(svc, KEY, Plan::Free);
+        r.jobs.set_token(svc, KEY);
+        assert_eq!(r.jobs.plan_of(svc), None);
+    }
+
+    #[tokio::test]
+    async fn premiumize_revalidation_resumes_a_refused_key_but_restore_does_not() {
+        let r = rig("pm-revalidated");
+        let svc = Service::Premiumize;
+        r.jobs.set_token(svc, KEY);
+        let old = r.tokens.get(svc).unwrap();
+        r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        let refuse = || r.jobs.on_error("", DebridError::new(svc, DebridCode::SignIn, None, None), 0, Some(&old));
+        refuse();
+        r.jobs.set_token(svc, KEY);
+        assert!(!r.tokens.has(svc));
+        assert_eq!(only_job(&r).phase, Phase::SignIn);
+        r.jobs.install_token(svc, KEY, true);
+        refuse();
+        assert!(r.tokens.has(svc));
+        assert!(r.jobs.bad_services().is_empty());
+        assert_eq!(only_job(&r).phase, Phase::Checking);
+    }
+
+    #[tokio::test]
+    async fn premiumize_same_key_reconnect_ignores_late_refusal() {
+        let r = rig("pm-same-refusal");
+        let svc = Service::Premiumize;
+        r.jobs.set_token(svc, KEY);
+        let old = r.tokens.get(svc).unwrap();
+        r.jobs.set_token(svc, "");
+        r.jobs.set_token(svc, KEY);
+        r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        r.jobs.on_error("", DebridError::new(svc, DebridCode::SignIn, None, None), 0, Some(&old));
+        assert!(r.tokens.has(svc));
+        assert!(r.jobs.bad_services().is_empty());
+        assert_eq!(only_job(&r).phase, Phase::Checking);
+        let current = r.tokens.get(svc).unwrap();
+        r.jobs.on_error("", DebridError::new(svc, DebridCode::SignIn, None, None), 0, Some(&current));
+        assert!(!r.tokens.has(svc));
+    }
+
+    #[tokio::test]
+    async fn premiumize_same_key_reconnect_ignores_late_identity_and_plan() {
+        let r = rig("pm-same-account");
+        let svc = Service::Premiumize;
+        r.jobs.set_token(svc, KEY);
+        let old = r.tokens.get(svc).unwrap();
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("premiumize.account", Box::new(move || {
+            jobs.set_token(svc, "");
+            jobs.set_token(svc, KEY);
+            jobs.note_plan(svc, KEY, Plan::Paid);
+            jobs.note_account(svc, "202");
+        }));
+        r.net.on("premiumize.account", PM_A);
+        r.jobs.refresh_plan(svc, &old).await;
+        r.jobs.note_account_for(svc, &old, "101");
+        assert_eq!(r.jobs.plan_of(svc), Some(Plan::Paid));
+        assert_eq!(r.jobs.accounts.lock().get(&svc).unwrap(), "202");
     }
 
     // M7: an answer for a key that was replaced since says nothing about the new key.
