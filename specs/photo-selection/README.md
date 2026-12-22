@@ -136,3 +136,44 @@ backgroundPostSpec. CountIdOnly misses unavailable videos with ids.
 BackgroundPostTest starts from raw entries and test-video-sites checks
 the disabled tiles. The model assumes a returned post and synchronous
 parsing. BackgroundPost covers cancellation and restart after parsing.
+
+PhotoReshare follows two distinct marked originals on a repeat share.
+Claim maps to PlaylistQueue.addPhoto and claimWithStore after the selection
+check. Each pick independently has a retained copy on this post (same or
+moved), another post or kind, changed or missing evidence, or a failed or
+removed row. Only a matching photo digest on the same post skips the add.
+BlindPhoto violates NoCopy by admitting an existing photo. SlotPhoto violates
+NoFalseSkip by also trusting a reused slot. Write and Settle separate the
+engine add from saving its result. One Restart returns to runVideo, where an
+exact queue and entry mark recovers our own write before duplicate lookup.
+Stop prevents further writes. Exact partitions a completed selection into
+new and existing photos. Settles assumes reads and successful writes return.
+The model holds other transfers fixed and excludes disk-only name collisions
+and engine failures. BackgroundPostTest covers the per-entry decisions.
+
+PhotoCollision refines one PhotoReshare claim and engine response. Old
+and current Bluesky renditions vary independently for one DID and CID.
+Claim skips a retained copy in either direction. Removing its transfer
+and sharing again allows a new read to choose the original. PhotoUrl
+incorrectly adds another copy when the rendition changes. Add covers
+success and engine collisions. Only a verified live match counts as a
+duplicate. A matching error defers to Start all when paused or takes
+Retry under the add lock. Stop can win before the add. Retry rejection
+is a failure. BlindCollision, RetryOther and HideRetry break these rules.
+The bound is one collision and one immediate retry with a fixed transfer
+snapshot. Settles assumes the engine responds. PhotoReader supplies the
+provider id. PlaylistQueue.addPhoto and PostMediaAdmission handle Add
+and Retry. BackgroundPostTest and test-video-sites check these paths.
+
+SkyPair checks one rendered image against two record slots with independent
+missing or swapped author/CID pairs. Resolve maps to blueskyItems matching
+the full-size CDN identity against the record before probing an upload.
+Show requires that same identity in the thumbnail. Missing record evidence
+leaves the CDN download without a paired preview. SkySlot and SkyAnyThumb
+reject positional originals and unrelated previews. The model assumes the
+lookup returns. BackgroundPostTest exercises both server outcomes.
+
+PhotoCollision varies URL equality independently within each rendition.
+A changed rendition or server URL after an error can succeed as a fresh
+add (same_link in the Rust driver). Only an engine collision can lead to
+settlePhotoCollision. RetryChangedUrl wrongly retries the failed owner.

@@ -730,6 +730,24 @@ fn the_typed_host_is_a_lan_address_and_a_redirect_is_a_redirect() {
 }
 
 #[test]
+fn failed_photo_collides_only_with_the_same_rendition_url_in_its_folder() {
+    let cdn = "https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:abc/A";
+    let blob = "https://pds.example/xrpc/com.atproto.sync.getBlob?did=did%3Aplc%3Aabc&cid=A";
+    for (prior, changed) in [(cdn, blob), (blob, cdn)] {
+        let failed = DlRecord {
+            state: State::Error(DlError::Network),
+            folder: "/photos".into(),
+            url: prior.into(),
+            from_read: true,
+            ..DlRecord::default()
+        };
+        assert!(same_link(&failed, prior, "/photos"));
+        assert!(!same_link(&failed, changed, "/photos"));
+        assert!(!same_link(&failed, prior, "/other"));
+    }
+}
+
+#[test]
 fn a_pasted_signed_link_matches_the_download_that_lost_its_query() {
     let rec = DlRecord {
         id: "dl_a".into(),

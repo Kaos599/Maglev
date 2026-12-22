@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   known. Either stops the queue: every entry left is `no_space`.
  * - Before an entry is marked `adding` it is looked up in Transfers by its page link and kind (sound or picture): there
  *   it ends `duplicate` ("Already in Maglev") and is never added, so adding the same playlist again adds only what is new.
+ *   For marked post entries, the same post, media kind and original digest must match even if the item moved.
  * - After Android closed Maglev, recovery checks the origin mark in Transfers. Legacy playlist entries
  *   without a selection identity can also match an unmarked download by page link.
  * - A read can end on a code every later entry would get too (a rate limit, private browsing, a cookies file that can't be
@@ -572,21 +573,6 @@ object PlaylistQueue {
         change(q, e)
         VideoWork.putMemory(c, q)
         if (settled) checkpoint.noteEntrySettled()
-        true
-    }
-
-    /**
-     * Marks entry [eid] `adding` and writes the queue via atomic `tmp -> rename` (carrying the previous entry's result
-     * and any in-memory title update), syncing only when a periodic checkpoint is due.
-     */
-    private fun updateAdding(c: Context, qid: String, eid: String): Boolean = synchronized(addLock) {
-        val q = VideoWork.load(c, qid) ?: return false
-        if (q.optString("state") != "running") return false
-        val e = entries(q).firstOrNull { it.optString("id") == eid } ?: return false
-        e.put("result", "adding")
-        val sync = checkpoint.shouldSync()
-        VideoWork.save(c, q, sync = sync)
-        if (sync) checkpoint.markSynced()
         true
     }
 
@@ -1434,7 +1420,7 @@ object PlaylistQueue {
         if (isPhoto(q, e)) { addPhoto(c, q, e, info); return }
         // A song (a JioSaavn album's entries) has no picture to pick a height for: it saves as Audio whatever the chip says,
         // as the Quick card does for a sound-only read.
-        val postVideo = if (!batch && e.optString("kind") == "video") PostVideoAdmission(url, eid) else null
+        val postVideo = if (!batch && e.optString("kind") == "video") PostMediaAdmission(url, eid) else null
         val soundOnly = postVideo == null && info != null && info.options.isNotEmpty() && info.options.none { !it.audioOnly }
         val quality = if (soundOnly) "audio" else q.optString("quality", "720p")
         // Audio follows the Audio settings the queue was started with; a queue saved without them uses the current ones.
@@ -1668,7 +1654,12 @@ object PlaylistQueue {
         val given = VideoSiteInfo.cleanTitle(e.optString("title"))
         // A restored photo's title is its saved file name, which already ends in the extension.
         val name = if (given.isNotEmpty()) VideoSiteInfo.withExt(given, photo.ext) else VideoSiteInfo.photoFileName(info, photo)
-        if (!updateAdding(c, qid, eid)) return
+        // Re-read Transfers after resolving the original. A previous queue can own
+        // this photo at another position, even when the CDN link has changed.
+        val selected = PostMediaAdmission(url, eid)
+        val claimSnap = snapshot()
+        val rows = Json.list(claimSnap["downloads"])
+        if (!claim(c, qid, eid, there = { selected.hasCopy(rows) }, snap = claimSnap)) return
         var full = false
         synchronized(addLock) {
             val fresh = VideoWork.load(c, qid) ?: return
@@ -1680,7 +1671,9 @@ object PlaylistQueue {
             val x = entries(fresh).first { it.optString("id") == eid }
             when {
                 res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }
-                res["code"] == "DUPLICATE" -> x.put("result", "duplicate")
+                res["code"] == "DUPLICATE" -> selected.settlePhotoCollision(
+                    x, res, rows, fresh.optBoolean("paused", false), EngineHost::retryDownload,
+                )
                 res["code"] == "DISK_FULL" -> { x.put("result", "no_space"); full = true }
                 else -> x.put("result", "failed").put("code", (res["code"] as? String) ?: "SITE_FAILED")
             }

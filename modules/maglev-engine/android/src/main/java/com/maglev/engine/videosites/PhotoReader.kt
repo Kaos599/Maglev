@@ -126,7 +126,7 @@ object PhotoReader {
                 }
                 val image = JSONObject().put("position", position).put("candidates", cands).put("media_id", item.mediaId)
                 ok.singleOrNull()?.let { original ->
-                    VideoSiteInfo.providerPreview(site, original.url, item.preview)?.let { image.put("preview", it) }
+                    VideoSiteInfo.providerPreview(site, original.url, item.preview, item.mediaId)?.let { image.put("preview", it) }
                 }
                 images.put(image)
             } else {
@@ -400,25 +400,37 @@ object PhotoReader {
         // `fullsize` is a re-encoded copy; the file as uploaded is the blob on the author's own server (PDS).
         // The directory is optional: when it can't be reached the post still has its copies.
         val pds = try { pdsOf(did) } catch (_: Exception) { null }
-        val blobs = blobsOf(post.optJSONObject("record")?.optJSONObject("embed"))
+        val items = blueskyItems(did, images, post.optJSONObject("record")?.optJSONObject("embed"), pds, ::reachable)
+        val handle = post.optJSONObject("author")?.optString("handle", "") ?: ""
+        val text = post.optJSONObject("record")?.optString("text", "")
+        return answer("Bluesky", titleOf(text, if (handle.isNotEmpty()) "Post by @$handle" else "Post on Bluesky"), url, items)
+    }
+
+    /** Resolve each image independently, keeping its place in the post. */
+    internal fun blueskyItems(
+        did: String, images: JSONArray, record: JSONObject?, pds: String?, reachable: (String) -> Boolean,
+    ): List<Item> {
+        // Rendered images can be in a different order from the record. Only
+        // the full-size URL can identify which upload belongs to this slot.
+        val blobs = blobsOf(record).associateBy { (cid, _) -> "https://cdn.bsky.app/img/feed_fullsize/plain/$did/$cid" }
         val items = ArrayList<Item>()
         for (i in 0 until images.length()) {
-            val img = images.optJSONObject(i) ?: continue
+            val img = images.optJSONObject(i) ?: JSONObject()
             val ratio = img.optJSONObject("aspectRatio")
             val w = ratio?.optInt("width", 0) ?: 0
             val h = ratio?.optInt("height", 0) ?: 0
-            val blob = blobs.getOrNull(i)
+            val blob = blobs[img.optString("fullsize").removeSuffix("@jpeg")]
             // The file type travels in the fragment (never sent to the server) so the saved name matches the bytes. The original is
             // offered only when its server answers now, so a server that is down or refuses leaves the copy, which then works.
             val original = if (pds != null && blob != null) "$pds/xrpc/com.atproto.sync.getBlob?did=${enc(did)}&cid=${enc(blob.first)}#format=${blob.second}" else null
             val usable = original?.takeIf { reachable(it.substringBefore('#')) }
-            // A reachable original is the only choice: left beside the copy, the builders' "a jpg wins a tie" rule would pick the
-            // re-encoded jpg over a png or webp original of the same size.
-            items += Item(listOf(Size(usable ?: img.optString("fullsize"), w, h)), preview = img.optString("thumb", ""))
+            val mediaId = blob?.let { (cid, _) -> "Bluesky:$did/$cid" }
+            val preview = mediaId?.let {
+                VideoSiteInfo.providerPreview("Bluesky", img.optString("fullsize"), img.optString("thumb"), it)
+            }
+            items += Item(listOf(Size(usable ?: img.optString("fullsize"), w, h)), mediaId = mediaId, preview = preview)
         }
-        val handle = post.optJSONObject("author")?.optString("handle", "") ?: ""
-        val text = post.optJSONObject("record")?.optString("text", "")
-        return answer("Bluesky", titleOf(text, if (handle.isNotEmpty()) "Post by @$handle" else "Post on Bluesky"), url, items)
+        return items
     }
 
     /** The author's server (`AtprotoPersonalDataServer` in the DID document), https only, or null. */
@@ -439,14 +451,15 @@ object PhotoReader {
         return null
     }
 
-    /** The blob ids and file types of the post's own images, in order (`record.embed.images[].image`). */
+    /** The blob ids and file types of the post's own images (`record.embed.images[].image`). */
     private fun blobsOf(embed: JSONObject?): List<Pair<String, String>> {
         var e = embed ?: return emptyList()
         if (e.optString("\$type").startsWith("app.bsky.embed.recordWithMedia")) e = e.optJSONObject("media") ?: return emptyList()
         val arr = e.optJSONArray("images") ?: return emptyList()
         return (0 until arr.length()).mapNotNull {
             val image = arr.optJSONObject(it)?.optJSONObject("image") ?: return@mapNotNull null
-            val cid = image.optJSONObject("ref")?.optString("\$link")?.takeIf { l -> Regex("^\\w+$").matches(l) } ?: return@mapNotNull null
+            val cid = image.optJSONObject("ref")?.opt("\$link") as? String ?: return@mapNotNull null
+            if (!Regex("^\\w+$").matches(cid)) return@mapNotNull null
             // The blob's own type (`image/png`), so a png or webp original isn't saved under a jpg name.
             val ext = when (image.optString("mimeType").substringAfter('/').lowercase()) { "png" -> "png"; "webp" -> "webp"; else -> "jpg" }
             cid to ext

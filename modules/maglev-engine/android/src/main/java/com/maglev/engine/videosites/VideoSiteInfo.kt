@@ -130,13 +130,18 @@ object VideoSiteInfo {
     }
 
     private val xOriginal = Regex("""https://pbs\.twimg\.com/media/[\w-]+\?format=[a-zA-Z0-9]+&name=orig""")
-    private val skyThumb = Regex("""https://cdn\.bsky\.app/img/feed_thumbnail/plain/did:(?:web|plc):[\w.:%-]+/[\w-]+@jpeg""")
+    private val skyThumb = Regex("""https://cdn\.bsky\.app/img/feed_thumbnail/plain/(did:(?:web|plc):[\w.:%-]+)/([\w-]+)(?:@jpeg)?""")
+    private val skyBlob = Regex("""https://[\w.-]+/xrpc/com\.atproto\.sync\.getBlob\?did=([^&]+)&cid=([\w-]+)(?:#format=\w+)?""")
 
-    /** Only provider renditions can supplement a photo with no smaller download candidate. */
-    internal fun providerPreview(site: String, original: String, hint: String?): String? = when {
-        xOriginal.matches(original) -> original.removeSuffix("orig") + "small"
-        site == "Bluesky" -> hint?.takeIf { skyThumb.matches(it) && it != original.substringBefore('#') }
-        else -> null
+    /** Only provider renditions of this specific original can supplement a missing small size. */
+    internal fun providerPreview(site: String, original: String, hint: String?, mediaId: String? = null): String? {
+        if (site != "Bluesky") return if (xOriginal.matches(original)) original.removeSuffix("orig") + "small" else null
+        val (did, cid) = skyThumb.matchEntire(hint ?: return null)?.destructured ?: return null
+        if (mediaId != null && mediaId != "Bluesky:$did/$cid") return null
+        val full = "https://cdn.bsky.app/img/feed_fullsize/plain/$did/$cid"
+        if (original == full || original == "$full@jpeg") return hint
+        val (author, blob) = skyBlob.matchEntire(original)?.destructured ?: return null
+        return hint.takeIf { blob == cid && author == java.net.URLEncoder.encode(did, "UTF-8") }
     }
 
     private val instagramPreview = Regex("""https://(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)/[^\\\s]+""", RegexOption.IGNORE_CASE)
@@ -187,14 +192,15 @@ object VideoSiteInfo {
             // Keep query-only size variants. Only the fragment is absent from an HTTP request.
             val site = r.optString("extractor_key")
             val smaller = list.filter { c ->
-                c.url.substringBefore('#') != best.url.substringBefore('#') &&
+                site != "Bluesky" && c.url.substringBefore('#') != best.url.substringBefore('#') &&
                     (!site.startsWith("Instagram", ignoreCase = true) || instagramPreview.matches(c.url)) &&
                     ((c.w in 1 until best.w && (best.h == 0 || c.h <= best.h)) ||
                         (c.h in 1 until best.h && c.w <= best.w))
             }.sortedBy { it.w }
+            val mediaId = (img.opt("media_id") as? String)?.trim()
             val preview = smaller.firstOrNull { it.w >= 150 }?.url ?: smaller.lastOrNull()?.url
-                ?: providerPreview(site, best.url, img.opt("preview") as? String)
-            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, (img.opt("media_id") as? String)?.trim())
+                ?: providerPreview(site, best.url, img.opt("preview") as? String, mediaId)
+            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, mediaId)
         }
         return out.sortedBy { it.position }
     }

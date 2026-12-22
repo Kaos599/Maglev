@@ -1366,6 +1366,19 @@ export function photoIdentity(photo: VideoSitePhoto): string {
   return sha256Hex(/^https:\/\/(?:[\w-]+\.)*cdninstagram\.com\/.+\.(?:jpe?g|webp|png|avif)$/i.test(path) ? path : photo.url);
 }
 
+/** The CDN preview must name the same author and blob as the selected rendition. */
+function blueskyPreview(original: string, hint: unknown, mediaId?: string): string | null {
+  if (typeof hint !== 'string') return null;
+  const match = /^https:\/\/cdn\.bsky\.app\/img\/feed_thumbnail\/plain\/(did:(?:web|plc):[\w.:%-]+)\/([\w-]+)(?:@jpeg)?$/.exec(hint);
+  if (!match) return null;
+  const [, did, cid] = match;
+  if (mediaId !== undefined && mediaId !== `Bluesky:${did}/${cid}`) return null;
+  const full = `https://cdn.bsky.app/img/feed_fullsize/plain/${did}/${cid}`;
+  if (original === full || original === full + '@jpeg') return hint;
+  const blob = /^https:\/\/[\w.-]+\/xrpc\/com\.atproto\.sync\.getBlob\?did=([^&]+)&cid=([\w-]+)(?:#format=\w+)?$/.exec(original);
+  return blob && blob[1] === encodeURIComponent(did) && blob[2] === cid ? hint : null;
+}
+
 /**
  * The post's photos from the trimmed read's `images` (Kotlin's `trim` keeps them for Instagram): per photo the largest
  * size (width × height; a jpg wins a tie, since every gallery shows it; with no sizes at all, the last link, which
@@ -1407,11 +1420,11 @@ export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
     const wide = smaller.find((c) => c.w >= 150) ?? smaller[smaller.length - 1];
     // Mirror VideoSiteInfo.providerPreview. Provider thumbnails never enter the candidate list.
     const small = best.url.replace(/^(https:\/\/pbs\.twimg\.com\/media\/[\w-]+\?format=[a-zA-Z0-9]+&name=)orig$/, '$1small');
-    const sky = r.extractor_key === 'Bluesky' && typeof img.preview === 'string' &&
-      /^https:\/\/cdn\.bsky\.app\/img\/feed_thumbnail\/plain\/did:(?:web|plc):[\w.:%-]+\/[\w-]+@jpeg$/.test(img.preview) &&
-      img.preview !== best.url.split('#')[0] ? img.preview : null;
-    const preview = wide?.url ?? (small !== best.url ? small : sky);
-    out.push({ mediaId: typeof img.media_id === 'string' ? img.media_id.trim() : undefined, url: best.url, width: best.w || null, height: best.h || null, ext: photoExtOf(best.url), position, preview });
+    const mediaId = typeof img.media_id === 'string' ? img.media_id.trim() : undefined;
+    const preview = r.extractor_key === 'Bluesky'
+      ? blueskyPreview(best.url, img.preview, mediaId)
+      : wide?.url ?? (small !== best.url ? small : null);
+    out.push({ mediaId, url: best.url, width: best.w || null, height: best.h || null, ext: photoExtOf(best.url), position, preview });
   }
   return out.sort((a, b) => a.position - b.position);
 }

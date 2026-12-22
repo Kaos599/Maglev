@@ -200,9 +200,30 @@ class PostSelectionTest {
         }
     }
 
+    @Test fun blueskySuffixlessThumbnailsReachTheSharePicker() {
+        val thumbs = listOf(
+            "bafkreihstpathglzc5gmamfrgd5kqhylhmx7zj476unhklp2tjhfmpjhnq",
+            "bafkreigp4ctjqmrqz3h53zfsbuteqxg7sutz7gbwgaro3ssevesyvcgx6u",
+            "bafkreibxsvorxvbjujxjyiqvqao4czwcai3j634ijtbozzprtgz5evhlzi",
+            "bafkreihntm263oa6cggjdodxtodsvj4ynfsrnbkzjktnv4eo3egnfzpuzq",
+        ).map { "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:yqfmy2p54vqgekrcz5zzykhl/$it" }
+        val originals = thumbs.map { it.replace("feed_thumbnail", "feed_fullsize") }
+        val items = originals.mapIndexed { i, url ->
+            PhotoReader.Item(listOf(PhotoReader.Size(url, 0, 0)), preview = thumbs[i])
+        }
+        val raw = PhotoReader.answer("Bluesky", "Post", "https://bsky.app/profile/esa.int/post/3n4ugt6qah22q", items)!!
+        val photos = VideoSiteInfo.build(raw).photos
+        assertEquals(originals, photos.map { it.url })
+        assertEquals(thumbs, photos.map { photoPreview(it.url, it.preview) })
+        assertEquals(thumbs.first(), raw.getString("thumbnail"))
+        for (bad in listOf(thumbs.first() + "@other", thumbs.first() + "?size=full", originals.first())) {
+            assertNull(VideoSiteInfo.providerPreview("Bluesky", originals.last(), bad))
+        }
+    }
+
     @Test fun blueskyThumbNeverBecomesAnOriginalOrAnIdentity() {
         val thumb = "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:abc/photo1@jpeg"
-        val original = "https://pds.example/xrpc/com.atproto.sync.getBlob?did=abc&cid=1#format=png"
+        val original = "https://pds.example/xrpc/com.atproto.sync.getBlob?did=did%3Aplc%3Aabc&cid=photo1#format=png"
         fun read(hint: String) = PhotoReader.answer("Bluesky", "Post", "https://bsky.app/profile/example/post/1",
             listOf(PhotoReader.Item(listOf(PhotoReader.Size(original, 0, 0)), preview = hint)))!!
         val answer = read(thumb)
@@ -213,7 +234,7 @@ class PostSelectionTest {
         assertEquals(thumb, photo.preview)
         assertEquals(original, photo.url)
         assertEquals(original, photo.identity)
-        for (bad in listOf(original, thumb.replace("thumbnail", "fullsize"), thumb.replace("app/", "app@127.0.0.1/"), "")) {
+        for (bad in listOf(thumb.replace("photo1", "photo2"), thumb.replace("abc", "xyz"), original, thumb.replace("thumbnail", "fullsize"), thumb.replace("app/", "app@127.0.0.1/"), "")) {
             assertFalse(read(bad).has("thumbnail"))
             raw.put("preview", bad)
             assertNull(VideoSiteInfo.photosOf(answer).single().preview)

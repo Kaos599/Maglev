@@ -619,11 +619,35 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       [{...igFull, url: igSmall.url}, {url: igSmall.url}, {...igSmall, url:'https://127.0.0.1/image.jpg'}]
         .every(c => igPreview(c).preview === null));
     const sky = 'https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:abc/photo1@jpeg';
-    const blob = 'https://pds.example/xrpc/com.atproto.sync.getBlob?did=abc&cid=1#format=png';
+    const blob = 'https://pds.example/xrpc/com.atproto.sync.getBlob?did=did%3Aplc%3Aabc&cid=photo1#format=png';
     const skyRead = (preview, count = 1) => V.photosOf({ extractor_key: 'Bluesky',
       images: Array.from({ length: count }, (_, i) => ({ position: i + 1, preview: preview.replace('photo1', 'photo' + (i + 1)),
         candidates: [{ url: i ? sky.replace('thumbnail', 'fullsize').replace('photo1', 'photo' + (i + 1)) : blob }] })) });
+    const skyItem = (url, cid) => V.photosOf({ extractor_key: 'Bluesky', images: [
+      { position: 1, media_id: 'Bluesky:did:plc:abc/' + cid, candidates: [{ url }] },
+    ] })[0];
+    const rendition = sky.replace('thumbnail', 'fullsize');
+    check('Bluesky: the reader supplies one DID and CID identity for both renditions',
+      read(`${KT}videosites/PhotoReader.kt`).includes('Bluesky:$did/') &&
+      V.photoIdentity(skyItem(blob, 'photo1')) === V.photoIdentity(skyItem(rendition, 'photo1')) &&
+      V.photoIdentity(skyItem(blob, 'photo1')) !== V.photoIdentity(skyItem(rendition.replace('photo1', 'photo2'), 'photo2')));
+    check('Bluesky: swapped or missing author and CID cannot supply a preview',
+      [sky.replace('photo1', 'photo2'), sky.replace('abc', 'other'), sky.replace('/photo1', '/')].every(hint =>
+        skyRead(hint)[0].preview == null) &&
+      [blob.replace('&cid=photo1', ''), rendition.replace('photo1', 'photo2')].every(url =>
+        V.photosOf({extractor_key:'Bluesky', images:[{position:1, preview:sky, candidates:[{url}]}]})[0].preview == null));
+    check('Bluesky: wrong selection marks and unrelated small candidates cannot bypass preview matching',
+      V.photosOf({extractor_key:'Bluesky', images:[{position:1, media_id:'Bluesky:did:plc:abc/other', preview:sky,
+        candidates:[{url:rendition, width:900, height:900}, {url:sky.replace('photo1','other'), width:200, height:200}]}]})[0].preview == null);
     const skyPhotos = skyRead(sky, 4);
+    const plainSky = sky.replace('@jpeg', '');
+    const plainPhotos = skyRead(plainSky, 4);
+    check('Bluesky: suffixless CDN thumbnails reach all four tiles without changing the originals',
+      plainPhotos.length === 4 && DO.postItemTiles(plainPhotos).every((tile, i) =>
+        tile.preview === plainSky.replace('photo1', 'photo' + (i + 1)) && V.photoIdentity(plainPhotos[i]) === V.photoIdentity(skyPhotos[i])));
+    check('Bluesky: suffixless thumbnails still reject queries, unknown formats and full-size paths',
+      [plainSky + '?size=full', plainSky + '@other', plainSky.replace('thumbnail', 'fullsize')]
+        .every(url => skyRead(url)[0].preview == null));
     const skyPicks = DO.postEntries(DO.postItemTiles(skyPhotos, [], [3, 4]), 'https://bsky.app/profile/example/post/1', 'Sky', false);
     check('Bluesky: four distinct thumbnails, two original picks', skyPhotos.length === 4 && skyPicks.length === 2 &&
       DO.postItemTiles(skyPhotos).every((tile, i) => tile.preview === sky.replace('photo1', 'photo' + (i + 1))) &&
@@ -841,8 +865,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('background and card: mixed positions are independent of first video formats',
       flow.includes('private fun isMixed(): Boolean = video?.info?.mixed == true') && !flow.includes('mixed == true && hasVideo()') &&
       read(`${KT}videosites/VideoJobs.kt`).includes('withVideos = info.mixed,'));
+    check('post admission: resolve photo collisions under the add lock before persisting the outcome',
+      /private fun addPhoto[\s\S]*?synchronized\(addLock\)[\s\S]*?videoAddHeld[\s\S]*?EngineHost\.addDownload\(photo.url[\s\S]*?selected\.settlePhotoCollision[\s\S]*?EngineHost::retryDownload[\s\S]*?persistCommitResult/.test(pq));
+    check('post admission: a repeat share checks each marked original before the photo add',
+      /private fun addPhoto[\s\S]*?PostMediaAdmission\(url, eid\)[\s\S]*?val claimSnap = snapshot\(\)\s*val rows = Json\.list\(claimSnap\["downloads"\]\)\s*if \(!claim\(c, qid, eid, there = \{ selected\.hasCopy\(rows\) \}, snap = claimSnap\)\) return[\s\S]*?EngineHost\.addDownload\(photo\.url/.test(pq));
     check('post admission: a page or an unmarked job cannot prove a video duplicate',
-      pq.includes('if (!batch && e.optString("kind") == "video") PostVideoAdmission(url, eid)') &&
+      pq.includes('if (!batch && e.optString("kind") == "video") PostMediaAdmission(url, eid)') &&
       pq.includes('postVideo.checkedAdd(res, Json.list(claimSnap["downloads"]))') && /answer = checked\s*checked/.test(pq));
     check('kotlin card: the switch is only what the post has (All with photos and videos, Photo only with photos)', /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) && /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow));
     check('kotlin card: photos only open on Photo, photos and videos on All, a sound only on Audio', /isMixed\(\) -> setKind\(Kind\.ALL\)\s*!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)/.test(flow) && /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
@@ -1290,7 +1318,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /internal val addLock: Any get\(\) = VideoWork\.lock/.test(queueSrc) &&
       /\): Boolean = synchronized\(addLock\) \{[^}]*optString\("state"\) !in states\) return false/s.test(fnBody(queueSrc, 'private fun update(')) &&
       /\): Boolean = synchronized\(addLock\) \{[^}]*optString\("state"\) !in states\) return false/s.test(fnBody(queueSrc, 'private fun updateMemory(')) &&
-      /\): Boolean = synchronized\(addLock\) \{[^}]*optString\("state"\) != "running"\) return false/s.test(fnBody(queueSrc, 'private fun updateAdding(')) &&
+      /if \(!claim\(c, qid, eid,[^\n]+\) return[\s\S]*?synchronized\(addLock\)[\s\S]*?optString\("state"\) != "running"\) return/.test(fnBody(queueSrc, 'private fun addPhoto(')) &&
       /val RUNNING = setOf\("running"\)/.test(queueSrc) &&
       /commitWithStore\([\s\S]*?lock = addLock/.test(fnBody(queueSrc, 'private fun commit(')) &&
       /synchronized\(lock\) \{[\s\S]*?optString\("state"\) != "running"\) return@synchronized null/.test(fnBody(queueSrc, 'internal fun commitWithStore(')) &&

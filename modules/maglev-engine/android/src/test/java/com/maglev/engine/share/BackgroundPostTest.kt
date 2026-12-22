@@ -1,11 +1,13 @@
 package com.maglev.engine.share
 
-import com.maglev.engine.videosites.PostVideoAdmission
+import com.maglev.engine.videosites.PostMediaAdmission
 import com.maglev.engine.videosites.QueueText
 import com.maglev.engine.videosites.VideoSiteInfo
 import com.maglev.engine.videosites.VideoSites
 import com.maglev.engine.videosites.queuePost
 import com.maglev.engine.videosites.VideoSiteInfo.PostVideo
+import com.maglev.engine.videosites.PhotoReader
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -47,10 +49,142 @@ class BackgroundPostTest {
         assertEquals("https://example.test/three.mp4", VideoSiteInfo.pick(later, "best")?.video?.url)
     }
 
+    @Test fun photoCollisionRetriesOnlyTheMatchedFailure() {
+        val page = "https://bsky.app/profile/example.test/post/abc"
+        val mark = VideoSiteInfo.postId(1, true, "original")
+        val selection = PostMediaAdmission(page, mark)
+        val row = mapOf("page_url" to page, "origin" to "old:$mark", "state" to "error", "id" to "saved")
+        val collision = mapOf("ok" to false, "code" to "DUPLICATE", "id" to "saved")
+        val calls = mutableListOf<String>()
+        fun settle(download: Map<String, String>, paused: Boolean = false, ok: Boolean = true): JSONObject {
+            val entry = JSONObject().put("result", "adding")
+            selection.settlePhotoCollision(entry, collision, listOf(download), paused) {
+                calls += it
+                mapOf("ok" to ok, "code" to "SITE_FAILED")
+            }
+            return entry
+        }
+        for (other in listOf(row - "origin", row + ("id" to "another"), row + ("state" to "gone"),
+            row + ("page_url" to "${page}2"), row + ("origin" to VideoSiteInfo.postId(1, true, "changed")))) {
+            assertEquals("failed", settle(other).getString("result"))
+        }
+        assertEquals("duplicate", settle(row + ("state" to "paused")).getString("result"))
+        val deferred = settle(row, paused = true)
+        assertTrue(deferred.getBoolean("retake"))
+        assertEquals("saved", deferred.getString("downloadId"))
+        assertTrue(calls.isEmpty())
+        val retried = settle(row)
+        assertEquals("added", retried.getString("result"))
+        assertTrue(retried.getBoolean("preexisting"))
+        assertEquals("saved", retried.getString("downloadId"))
+        assertEquals(listOf("saved"), calls)
+        assertEquals("failed", settle(row, ok = false).getString("result"))
+        assertEquals(listOf("saved", "saved"), calls)
+    }
+
+    @Test fun blueskyPairsReorderedImagesByAuthorAndCid() {
+        val did = "did:plc:abc"
+        fun cdn(kind: String, cid: String) = "https://cdn.bsky.app/img/feed_$kind/plain/$did/$cid"
+        val record = JSONObject("""{"images":[{"image":{"ref":{"${'$'}link":"A"}}},{"image":{"ref":{"${'$'}link":"B"},"mimeType":"image/png"}}]}""")
+        fun read(full: String, thumb: String, up: Boolean): List<VideoSiteInfo.Photo> {
+            val images = JSONArray().put(JSONObject().put("fullsize", full).put("thumb", thumb))
+                .put(JSONObject().put("fullsize", cdn("fullsize", "A")).put("thumb", cdn("thumbnail", "A")))
+            val items = PhotoReader.blueskyItems(did, images, record, "https://pds.example") { up }
+            for (item in items) item.preview?.let { url ->
+                val key = url.substringAfter("/plain/").removeSuffix("@jpeg")
+                assertEquals("Bluesky:$key", item.mediaId)
+            }
+            return VideoSiteInfo.photosOf(PhotoReader.answer("Bluesky", "Post", "https://bsky.app", items)!!)
+        }
+        val full = cdn("fullsize", "B")
+        val thumb = cdn("thumbnail", "B") + "@jpeg"
+        for (up in listOf(true, false)) {
+            val (b, a) = read(full, thumb, up)
+            assertEquals("Bluesky:$did/B", b.mediaId)
+            assertEquals("Bluesky:$did/A", a.mediaId)
+            assertEquals(thumb, b.preview)
+            assertEquals(cdn("thumbnail", "A"), a.preview)
+            if (up) {
+                assertTrue(b.url.endsWith("cid=B#format=png"))
+                assertTrue(a.url.endsWith("cid=A#format=jpg"))
+            } else assertEquals(full, b.url)
+            for (bad in listOf("", cdn("thumbnail", "A"), thumb.replace(did, "did:plc:other"))) {
+                assertNull(read(full, bad, up).first().preview)
+            }
+            val absent = read(cdn("fullsize", "C"), cdn("thumbnail", "C"), up).first()
+            assertNull(absent.mediaId)
+            assertNull(absent.preview)
+            assertEquals(cdn("fullsize", "C"), absent.url)
+            assertEquals(2, read("", thumb, up).single().position)
+        }
+    }
+
+    @Test fun changedPhotoUrlCanAddAfterFailure() {
+        val page = "https://bsky.app/profile/example.test/post/abc"
+        val mark = VideoSiteInfo.postId(1, true, "media:Bluesky:did:plc:abc/A")
+        val selected = PostMediaAdmission(page, mark)
+        val failed = mapOf("page_url" to page, "origin" to "old:$mark", "state" to "error", "id" to "old")
+        assertFalse(selected.hasCopy(listOf(failed)))
+        val fresh = mapOf("ok" to true, "id" to "new")
+        assertEquals(fresh, selected.checkedAdd(fresh, listOf(failed)))
+    }
+
+    @Test fun blueskyIdentitySurvivesServerOutageWithoutShiftingMissingBlobs() {
+        val did = "did:plc:abc"
+        val cdn = "https://cdn.bsky.app/img/feed_fullsize/plain/$did/"
+        fun read(up: Boolean, cid: String = "blob2", missing: Boolean = false, viewCid: String = cid, suffix: String = "@jpeg"): List<VideoSiteInfo.Photo> {
+            val images = JSONArray().put(JSONObject().put("fullsize", cdn + "first@jpeg"))
+                .put(JSONObject().put("fullsize", "$cdn$viewCid$suffix"))
+            val record = JSONObject("""{"images":[{"image":{"ref":{"${'$'}link":"first"}}},{"image":{"ref":{"${'$'}link":"$cid"},"mimeType":"image/png"}}]}""")
+            if (missing) record.getJSONArray("images").put(0, JSONObject())
+            val items = PhotoReader.blueskyItems(did, images, record, "https://pds.example") { up }
+            return VideoSiteInfo.photosOf(PhotoReader.answer("Bluesky", "Post", "https://bsky.app", items)!!)
+        }
+        val (first, original) = read(true)
+        val fallback = read(false)[1]
+        assertTrue(first.url.contains("cid=first"))
+        assertTrue(original.url.endsWith("cid=blob2#format=png"))
+        assertEquals(cdn + "blob2@jpeg", fallback.url)
+        assertEquals("media:Bluesky:$did/blob2", original.identity)
+        assertEquals(original.identity, fallback.identity)
+        assertEquals(original.identity, read(false, suffix = "")[1].identity)
+        assertNull(read(false, suffix = "@other")[1].mediaId)
+        assertNotEquals(original.identity, read(false, "new")[1].identity)
+        assertNull(read(false, viewCid = "different")[1].mediaId)
+        val partial = read(true, missing = true)
+        assertNull(partial.first().mediaId)
+        assertEquals(cdn + "first@jpeg", partial.first().url)
+        assertEquals(original.identity, partial[1].identity)
+    }
+
+    @Test fun repeatShareSkipsOnlyRetainedPhotosFromThisPost() {
+        val page = "https://bsky.app/profile/example.test/post/abc"
+        fun photo(slot: Int, original: String) = VideoSiteInfo.postId(slot, true, original)
+        fun pick(slot: Int, original: String) =
+            PostMediaAdmission("$page?img_index=$slot", photo(slot, original))
+        val one = mapOf("page_url" to "$page?img_index=1", "origin" to "old:" + photo(1, "one"), "state" to "done")
+        val two = one + mapOf("page_url" to "$page?img_index=2", "origin" to photo(2, "two"))
+        val saved = listOf(one, two)
+        val picks = listOf(pick(1, "one"), pick(2, "two"))
+        assertEquals(0, picks.count { !it.hasCopy(saved) })
+        assertEquals(listOf(false, true), picks.map { it.hasCopy(listOf(two)) })
+        assertTrue(pick(3, "one").hasCopy(saved))
+        assertFalse(pick(1, "replacement").hasCopy(saved))
+        val first = picks.first()
+        for (state in listOf("downloading", "paused", "needs_link", "queued")) {
+            assertTrue(first.hasCopy(listOf(one + ("state" to state))))
+        }
+        for (other in listOf(one - "origin", one + ("page_url" to "${page}2"),
+            one + ("origin" to VideoSiteInfo.postId(1, false, "one")),
+            one + ("state" to "error"), one + ("state" to "gone"))) {
+            assertFalse(first.hasCopy(listOf(other)))
+        }
+    }
+
     @Test fun markedAdmissionDistinguishesReplacementsFromMoves() {
         val page = "https://www.instagram.com/p/example/?img_index=3"
         val id = VideoSiteInfo.postId(3, false, "three")
-        val selected = PostVideoAdmission(page, id)
+        val selected = PostMediaAdmission(page, id)
         val same = mapOf("origin" to "another:$id", "page_url" to page, "state" to "done", "id" to "d")
         val old = same + ("origin" to VideoSiteInfo.postId(3, false, "old"))
         assertFalse(selected.hasCopy(listOf(old)))
