@@ -344,5 +344,11 @@
   "compare.faq.title": "비교에 관한 질문",
   "compare.cta.title": "Maglev 써 보기",
   "compare.cta.text": "무료 오픈소스, 광고 없음. Android 7 이상.",
-  "compare.cta.install": "설치 방법"
+  "compare.cta.install": "설치 방법",
+  "compare.alt.answer.seal": "Maglev와 Seal은 모두 광고가 없는 무료 GPL-3.0 Android 앱이며, 동영상 사이트에 yt-dlp를 씁니다. 둘 다 재생 목록을 읽고 MP3로 저장할 수 있습니다. Seal은 SponsorBlock, 전체 메타데이터 삽입, 사용자 명령을 더 제공합니다. Maglev는 토렌트, 여러 조각으로 받는 웹 파일, 스트림을 잡아내는 브라우저를 더합니다.",
+  "compare.alt.answer.ytdlnis": "Maglev와 YTDLnis는 모두 광고가 없고 휴대폰에서 yt-dlp를 실행하는 무료 GPL-3.0 Android 7 이상 앱입니다. 둘 다 재생 목록을 읽고 MP3로 저장할 수 있습니다. YTDLnis는 동영상 자르기, 화면 자르기, SponsorBlock, 동기화 가사, bash 터미널을 더 제공합니다. Maglev는 동영상 링크, 웹 파일, 브라우저, 토렌트를 한 앱에서 함께 쓰려는 사람을 위한 앱입니다.",
+  "compare.alt.answer.libretorrent": "Maglev와 LibreTorrent는 모두 광고가 없는 무료 GPL-3.0 Android 토렌트 클라이언트이며, 파일 선택, 다운로드 중 파일 이동, RSS 피드를 지원합니다. LibreTorrent는 BitTorrent 2.0, WebTorrent, .torrent 만들기, Android TV를 갖춘 순수 BitTorrent 클라이언트입니다. Maglev는 여러 조각으로 받는 웹 다운로드, yt-dlp 동영상 링크, 광고를 막는 브라우저, 40개 이상의 소스 검색을 더합니다.",
+  "compare.alt.answer.flud": "Maglev와 Flud는 모두 마그넷 링크, 파일 선택, 다운로드 중 파일 이동, IP 차단 목록, VPN 보호, RSS 피드로 토렌트를 실행합니다. Flud는 태블릿 화면을 갖추고 광고가 있는(인앱 구매로 제거 가능) 전용 Play 스토어 토렌트 클라이언트입니다. Maglev는 GPL-3.0 오픈소스이며 광고가 없고, 웹 파일, 동영상 링크, 브라우저, 토렌트 검색을 더합니다.",
+  "compare.alt.answer.1dm": "Maglev와 1DM+는 모두 광고를 막는 브라우저와 함께 여러 조각으로 웹 링크와 토렌트를 받으며, 광고가 없습니다. 1DM+는 유료 비공개 소스 Play 스토어 앱으로, 최대 32조각 다운로드, .txt 링크 가져오기, 사용자 스크립트, PiP 플레이어를 제공합니다. Maglev는 무료이고 GPL-3.0 오픈소스이며, yt-dlp 동영상 링크, DASH/AES-128 스트림, 토렌트 검색, 자막을 더합니다.",
+  "compare.alt.answer.adm": "Maglev와 ADM은 모두 브라우저, 예약 기능, 저배터리 자동 중지 기능으로 여러 조각 웹 링크와 토렌트를 받습니다. ADM은 16조각 가속, .txt 링크 가져오기, 연결 프로필, 홈 화면 위젯을 지원하며 광고와 인앱 구매가 있습니다. Maglev는 GPL-3.0 오픈소스이며 광고가 없고, 브라우저 광고 차단, HLS/DASH 캡처, yt-dlp 동영상, 토렌트 검색을 더합니다."
 }

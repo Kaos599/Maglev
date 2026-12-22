@@ -68,6 +68,7 @@ function expectedFromData() {
     out[`compare.sections.${i}.heading`] = s.heading;
     s.body.forEach((b, j) => { out[`compare.sections.${i}.body.${j}`] = b; });
   });
+  for (const x of d.alternatives || []) out[`compare.alt.answer.${x.app}`] = x.answer;
   d.page.faq.forEach((f, i) => {
     out[`compare.faq.${i}.q`] = f.q;
     out[`compare.faq.${i}.a`] = f.a;

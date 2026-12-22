@@ -772,7 +772,7 @@ function comparePage(d, { meta = null, strings = COMPARE_EN, ui = EN } = {}) {
     <h2 id="alt-title" class="h2">${esc(s('compare.alt.title'))}</h2>
     <p>${esc(s('compare.alt.intro'))}</p>
     <ul class="alt-list">
-${d.alternatives.map((x) => `      <li><a href="${BASE_PATH}/${esc(x.slug)}">${esc(s('compare.alt.link', { APP: appName(x.app) }))}</a>. ${md(x.answer)}</li>`).join('\n')}
+${d.alternatives.map((x) => `      <li><a href="${BASE_PATH}/${esc(x.slug)}">${esc(s('compare.alt.link', { APP: appName(x.app) }))}</a>. ${md(s(`compare.alt.answer.${x.app}`))}</li>`).join('\n')}
     </ul>
   </div>
 </section>` : '';

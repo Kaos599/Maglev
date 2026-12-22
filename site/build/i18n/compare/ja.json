@@ -344,5 +344,11 @@
   "compare.faq.title": "比較についての質問",
   "compare.cta.title": "Maglevを試す",
   "compare.cta.text": "無料のオープンソースで、広告なし。Android 7以降に対応。",
-  "compare.cta.install": "インストール方法"
+  "compare.cta.install": "インストール方法",
+  "compare.alt.answer.seal": "MaglevとSealはどちらも無料のGPL-3.0のAndroidアプリで、広告がなく、動画サイトにyt-dlpを使います。どちらもプレイリストを読み込み、MP3を保存できます。Sealは、SponsorBlock、詳しいメタデータの埋め込み、カスタムコマンドにも対応しています。Maglevは、トレント、複数パートに分けたWebファイル、ストリームを取得するブラウザを加えています。",
+  "compare.alt.answer.ytdlnis": "MaglevとYTDLnisはどちらも無料のGPL-3.0のAndroid 7以降のアプリで、広告がなく、端末上でyt-dlpを動かします。どちらもプレイリストを読み込み、MP3を保存できます。YTDLnisは、切り取り、トリミング、SponsorBlock、同期する歌詞、bashのターミナルにも対応しています。Maglevは、動画リンク、Webファイル、ブラウザ、トレントを1つのアプリで使いたい人向けです。",
+  "compare.alt.answer.libretorrent": "MaglevとLibreTorrentはどちらも無料のGPL-3.0のAndroidトレントクライアントで、広告がなく、ファイルの選択、ダウンロード途中でのファイル移動、RSSフィードに対応しています。LibreTorrentは純粋なBitTorrentクライアントで、BitTorrent 2.0、WebTorrent、.torrentファイルの作成、Android TVにも対応しています。Maglevは、複数パートに分けたWebダウンロード、yt-dlpの動画リンク、広告をブロックするブラウザ、40以上の情報源の検索を加えています。",
+  "compare.alt.answer.flud": "MaglevとFludはどちらも、マグネットリンク、ファイルの選択、ダウンロード途中でのファイル移動、IPブロックリスト、VPN保護、RSSフィードでトレントを扱えます。Fludは、タブレット向けの画面を持つ、Play ストア専用のトレントクライアントで、広告があります（アプリ内購入で削除可能）。Maglevは、GPL-3.0のオープンソースで広告がなく、Webファイル、動画リンク、ブラウザ、トレント検索を加えています。",
+  "compare.alt.answer.1dm": "Maglevと1DM+はどちらも、広告をブロックするブラウザと並んで、複数パートに分けたWebリンクとトレントをダウンロードでき、広告はありません。1DM+は有料のクローズドソースのPlay ストアアプリで、32分割のダウンロード、.txtのリンク読み込み、ユーザースクリプト、PiPプレーヤーに対応しています。Maglevは無料のGPL-3.0オープンソースで、yt-dlpの動画リンク、DASH/AES-128ストリーム、トレント検索、字幕を加えています。",
+  "compare.alt.answer.adm": "MaglevとADMはどちらも、ブラウザ、スケジュール設定、低バッテリー時の停止機能と一緒に、複数パートに分けたWebリンクとトレントをダウンロードできます。ADMは16分割での高速化、.txtのリンク読み込み、接続プロファイル、ホーム画面のウィジェットに対応しており、広告とアプリ内購入があります。MaglevはGPL-3.0のオープンソースで広告がなく、ブラウザの広告ブロック、HLS/DASHのストリーム取得、yt-dlpの動画、トレント検索を加えています。"
 }

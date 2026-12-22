@@ -344,5 +344,11 @@
   "compare.faq.title": "Questions about the comparison",
   "compare.cta.title": "Try Maglev",
   "compare.cta.text": "Free, open source and without ads. Android 7 and up.",
-  "compare.cta.install": "How to install"
+  "compare.cta.install": "How to install",
+  "compare.alt.answer.seal": "Both Maglev and Seal are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Both read playlists and save MP3. Seal goes further with SponsorBlock, full metadata embedding and custom commands. Maglev adds torrents, multi-part web files and a stream-capturing browser.",
+  "compare.alt.answer.ytdlnis": "Both Maglev and YTDLnis are free, GPL-3.0 Android 7+ apps with no ads that run yt-dlp on your phone. Both read playlists and save MP3. YTDLnis goes further with cutting, cropping, SponsorBlock, synced lyrics and a bash terminal. Maglev is for people who want video links alongside web files, a browser and torrents in one app.",
+  "compare.alt.answer.libretorrent": "Both Maglev and LibreTorrent are free, GPL-3.0 Android torrent clients with no ads, file selection, moving files mid-download and RSS feeds. LibreTorrent is a pure BitTorrent client with BitTorrent 2.0, WebTorrent, .torrent creation and Android TV. Maglev adds multi-part web downloads, yt-dlp video links, an ad-blocking browser and 40+ source search.",
+  "compare.alt.answer.flud": "Both Maglev and Flud run torrents with magnet links, file selection, moving files mid-download, IP blocklists, VPN protection and RSS feeds. Flud is a dedicated Play Store torrent client with a tablet layout and ads (removable via IAP). Maglev is GPL-3.0 open source with no ads and adds web files, video links, a browser and torrent search.",
+  "compare.alt.answer.1dm": "Both Maglev and 1DM+ download multi-part web links and torrents alongside an ad-blocking browser, with no ads. 1DM+ is a paid closed-source Play Store app with up to 32-part downloads, .txt link import, userscripts and a PiP player. Maglev is free, GPL-3.0 open source and adds yt-dlp video links, DASH/AES-128 streams, torrent search and subtitles.",
+  "compare.alt.answer.adm": "Both Maglev and ADM download multi-part web links and torrents with a browser, scheduling and a low-battery cut-off. ADM supports 16-part acceleration, .txt link import, connection profiles and a home-screen widget, with ads and in-app purchases. Maglev is GPL-3.0 open source with no ads and adds browser ad blocking, HLS/DASH capture, yt-dlp videos and torrent search."
 }
