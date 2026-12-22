@@ -1664,6 +1664,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tallyHost = null
     }
 
+    private fun clearPlayingMedia() {
+        playingByFrame.clear()
+        frameStreams.clear()
+        lastPlayingUrls = emptyList()
+        onPlayingMedia(mapOf("urls" to emptyList<String>()))
+    }
+
     private fun resetPageState() {
         // A private tally is cleared, never logged.
         if (tallyPrivate) clearBlockedTally() else logBlockedHosts()
@@ -1671,10 +1678,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tracker.clear()
         sniffGate.clear()
         synchronized(sniffed) { sniffed.clear() }
-        playingByFrame.clear()
-        frameStreams.clear()
-        lastPlayingUrls = emptyList()
-        onPlayingMedia(mapOf("urls" to emptyList<String>()))
+        clearPlayingMedia()
         sniffBlobNoted = false
         streamFound = false
         blockedPage.set(0)
@@ -2561,9 +2565,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // scan, its own requests), so what it found is forgotten and nothing more is taken until the next load.
             tracker.clear()
             synchronized(sniffed) { sniffed.clear() }
-            playingByFrame.clear()
-            frameStreams.clear()
-            emitPlayingMedia(forceClear = true)
+            clearPlayingMedia()
             mainHandler.removeCallbacks(scanRunnable)
             scanAfterLoad = false
             newNonce()
