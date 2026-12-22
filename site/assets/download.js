@@ -89,7 +89,10 @@
 
   // The visible label never changes; the version and size live in the title and aria-label, which start with the visible words so voice control can say them.
   // Localized pages ship their own label, so keep it instead of replacing it with English.
-  function buttonLabel(a) { return (a && a.querySelector('[data-dl-label]') && a.querySelector('[data-dl-label]').textContent.trim()) || 'Download latest'; }
+  function buttonLabel(a) {
+    var label = a && a.querySelector && a.querySelector('[data-dl-label]');
+    return (label && label.textContent.trim()) || 'Download latest';
+  }
 
   function buttonTitle(release, asset) {
     var size = formatSize(asset && asset.size);

@@ -1,6 +1,6 @@
 ---
 title: "Maglev 설정 참조"
-description: "Android용 Maglev의 39개 Settings 화면과 245개 옵션을 쉬운 설명과 기본값과 함께 모두 정리한 전체 색인입니다."
+description: "Android용 Maglev의 39개 Settings 화면과 245개 옵션을 쉬운 설명과 기본값과 함께 모두 정리한 전체 색인입니다. 찾는 설정을 바로 찾을 수 있습니다."
 sidebar:
   order: 1
   label: "모든 설정"

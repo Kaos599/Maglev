@@ -1,6 +1,6 @@
 # Aparência, temas e abas
 
-_Personalize o tema, a cor de destaque, o estilo de fonte, o visual do cartão de download, as abas visíveis, a ordem das abas e o ícone na tela inicial em Settings._
+_Personalize tema, cor de destaque, estilo de fonte, cartão de download, abas visíveis, a ordem delas e o ícone do Maglev em Settings._
 
 **Resposta rápida:** **Settings → Appearance** muda o tema, a cor de destaque, a fonte, o visual da página de download, as abas e o ícone do app, tudo na hora.
 

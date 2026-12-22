@@ -1,6 +1,6 @@
 # Darstellung, Designs und Tabs
 
-_Passe Design, Akzentfarbe, Schriftstil, Downloadkarten-Layout, sichtbare Tabs, Tab-Reihenfolge und das Android-Launcher-Symbol von Maglev in den Einstellungen an._
+_Passe in den Einstellungen Design, Akzentfarbe, Schrift, Downloadkarten, sichtbare Tabs, ihre Reihenfolge und das Launcher-Symbol von Maglev an._
 
 **Kurze Antwort:** **Einstellungen → Darstellung** ändert Design, Akzent, Schrift, Aussehen der Download-Seite, Tabs und App-Symbol, und zwar sofort.
 

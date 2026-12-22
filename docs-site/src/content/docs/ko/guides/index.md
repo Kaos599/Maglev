@@ -1,6 +1,6 @@
 ---
 title: "Maglev 사용자 안내서 전체 목록"
-description: "동영상과 파일 저장, 토렌트, 전송 관리, 브라우징, 앱 설정으로 나눈 Android용 Maglev 사용자 안내서를 모두 살펴보세요."
+description: "동영상과 파일 저장, 토렌트, 전송 관리, 브라우징, 앱 설정으로 나눈 Android용 Maglev 사용자 안내서를 모두 살펴보세요. 처음이라면 여기서부터 읽으면 됩니다."
 sidebar:
   order: 0
   label: "안내서 전체"

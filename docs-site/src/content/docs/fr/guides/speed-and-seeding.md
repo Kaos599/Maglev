@@ -1,6 +1,6 @@
 ---
 title: "Vitesse, file d’attente et partage"
-description: "Définissez les limites de vitesse de téléchargement et d’envoi, les connexions par torrent, le nombre de transferts actifs et quand les torrents arrêtent de partager."
+description: "Réglez les limites de vitesse, les connexions par torrent, les transferts actifs et le moment où un torrent arrête de partager."
 sidebar:
   order: 15
 ---

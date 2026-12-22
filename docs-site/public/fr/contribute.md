@@ -1,6 +1,6 @@
 # Contribuer à la documentation
 
-_Signalez une erreur dans la documentation Maglev, modifiez une page Markdown ou MDX, lancez les générateurs et le contrôle de voix, et construisez le site de docs._
+_Signalez une erreur, modifiez une page Markdown ou MDX, lancez les générateurs et le contrôle de voix, puis construisez le site de docs._
 
 La documentation de Maglev se trouve dans `docs-site/` du [dépôt Maglev](https://github.com/Kaos599/Maglev). Elle est écrite en Markdown et MDX, construite avec Astro et Starlight, et publiée sur [harshdayal.dev/maglev/docs](https://harshdayal.dev/maglev/docs).
 

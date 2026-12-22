@@ -1,6 +1,6 @@
 # Données mobiles, Boost et règles de pause
 
-_Contrôlez les téléchargements Wi-Fi uniquement, les plafonds Boost en données mobiles, le VPN uniquement, la batterie, la charge et les programmations dans Maglev._
+_Contrôlez les téléchargements Wi-Fi uniquement, les plafonds Boost en données mobiles, le VPN uniquement, la batterie, la charge et les horaires._
 
 Maglev vous donne des règles explicites pour savoir quand les téléchargements et le partage de torrents peuvent tourner, pour que vous ne consommiez pas vos données mobiles ni votre batterie sans prévenir.
 

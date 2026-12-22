@@ -1,6 +1,6 @@
 # Copia de seguridad y restauración de ajustes
 
-_Exporta tus ajustes de Maglev, marcadores, carpetas guardadas, feeds y listas de fuentes a un archivo de copia, y elige qué restaurar en un teléfono Android nuevo._
+_Exporta ajustes, marcadores, carpetas guardadas, feeds y listas de fuentes de Maglev a un archivo de copia y elige qué restaurar en un teléfono nuevo._
 
 **Respuesta rápida:** **Ajustes → Copia de seguridad y restauración → Exportar copia de seguridad** guarda tu configuración en un archivo. Al restaurar eliges qué quieres recuperar.
 

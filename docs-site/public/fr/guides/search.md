@@ -1,6 +1,6 @@
 # Rechercher dans les sources de torrents
 
-_Recherchez dans les sources de torrents activées dans Maglev, triez et filtrez les résultats par taille ou seeders, et connectez votre propre serveur Jackett ou Prowlarr._
+_Recherchez dans les sources de torrents activées, triez et filtrez les résultats par taille ou seeders, et connectez votre serveur Jackett ou Prowlarr._
 
 **Réponse rapide :** Tapez un titre dans l’onglet **Recherche**. Maglev interroge chaque source activée et fusionne les résultats.
 

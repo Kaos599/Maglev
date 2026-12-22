@@ -1,6 +1,6 @@
 ---
 title: "Gestionar transferencias y colas"
-description: "Entiende qué muestra cada tarjeta de Transferencias de Maglev y cómo filtrar, ordenar, pausar, reanudar, reintentar, reordenar, poner en cola y quitar descargas en Android."
+description: "Entiende qué muestra cada tarjeta de Transferencias y cómo filtrar, ordenar, pausar, reanudar, reintentar, reordenar, poner en cola o quitar descargas."
 sidebar:
   order: 18
 ---

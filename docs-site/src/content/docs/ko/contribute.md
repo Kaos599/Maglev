@@ -1,5 +1,5 @@
 ---
-title: "문서에 기여하기"
+title: "Maglev 문서에 기여하기"
 description: "Maglev Docs의 오류를 신고하고, Markdown 또는 MDX 페이지를 편집하고, 생성기와 문체 검사를 실행하고, 문서 사이트를 로컬에서 빌드하는 방법입니다."
 sidebar:
   order: 2

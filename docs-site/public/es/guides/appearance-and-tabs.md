@@ -1,6 +1,6 @@
 # Apariencia, temas y pestañas
 
-_Personaliza el tema, el color de acento, el estilo de letra, el diseño de la tarjeta de descarga, las pestañas visibles, su orden y el icono de Maglev en Ajustes._
+_Cambia en Ajustes el tema, el color de acento, el estilo de letra, la tarjeta de descarga, las pestañas visibles, su orden y el icono de Maglev._
 
 **Respuesta rápida:** **Ajustes → Apariencia** cambia el tema, el acento, la fuente, el aspecto de la página de descarga, las pestañas y el icono de la app, todo al instante.
 

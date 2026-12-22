@@ -1,6 +1,6 @@
 # Gérer les transferts et les files d’attente
 
-_Comprenez chaque carte Transferts de Maglev, et filtrez, triez, mettez en pause, reprenez, réessayez, réorganisez, mettez en file ou supprimez vos téléchargements Android._
+_Comprenez chaque carte Transferts et filtrez, triez, mettez en pause, reprenez, réessayez ou supprimez vos téléchargements sur Android._
 
 **Réponse rapide :** L’onglet **Transferts** liste chaque téléchargement et torrent. Filtrez, triez, balayez, sélectionnez, mettez tout en pause ou mettez en file ce qui doit démarrer plus tard.
 

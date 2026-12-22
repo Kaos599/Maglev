@@ -1,6 +1,6 @@
 # Sauvegarder et restaurer les réglages
 
-_Exportez vos réglages Maglev, favoris, dossiers enregistrés, flux et listes de sources dans un fichier, et choisissez quoi restaurer sur un nouveau téléphone Android._
+_Exportez réglages, favoris, dossiers, flux et listes de sources Maglev dans un fichier, puis choisissez quoi restaurer sur un nouveau téléphone Android._
 
 **Réponse rapide :** **Réglages → Sauvegarde et restauration → Exporter la sauvegarde** enregistre votre configuration dans un seul fichier. La restauration vous laisse choisir ce que vous ramenez.
 

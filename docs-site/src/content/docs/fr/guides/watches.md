@@ -1,6 +1,6 @@
 ---
 title: "Recherches surveillées dans Maglev"
-description: "Enregistrez une recherche comme Surveillance dans Maglev et recevez une notification Android dès qu’une nouvelle copie ou sortie correspondante apparaît dans vos sources activées."
+description: "Enregistrez une recherche comme Surveillance dans Maglev et recevez une notification dès qu’une copie ou sortie correspondante apparaît dans vos sources."
 sidebar:
   order: 13
 ---

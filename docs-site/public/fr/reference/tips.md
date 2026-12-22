@@ -1,6 +1,6 @@
 # Astuces et raccourcis pour Maglev
 
-_Toutes les astuces affichées dans Maglev sur Android, par thème : enregistrer des liens, options vidéo et audio, listes de lecture, torrents, stockage et raccourcis._
+_Toutes les astuces de Maglev sur Android, par thème : enregistrer des liens, options vidéo et audio, listes, torrents, stockage et raccourcis._
 
 Toutes les astuces affichées dans Maglev, par thème.
 

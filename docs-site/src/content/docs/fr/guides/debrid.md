@@ -1,6 +1,6 @@
 ---
 title: "Services debrid avec Maglev"
-description: "Connectez votre propre compte TorBox, AllDebrid, Real-Debrid ou Offcloud pour transformer les torrents en téléchargements directs dans Maglev, sans partage entre pairs."
+description: "Connectez votre compte TorBox, AllDebrid, Real-Debrid ou Offcloud pour obtenir des téléchargements directs depuis les torrents, sans pair-à-pair."
 sidebar:
   order: 16
 ---

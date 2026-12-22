@@ -1,6 +1,6 @@
 # Consejos y atajos de Maglev
 
-_Todos los consejos de Maglev para Android, agrupados por tema: guardar enlaces, opciones de video y audio, listas de reproducción, torrents, almacenamiento y atajos._
+_Todos los consejos de Maglev para Android por temas: guardar enlaces, opciones de video y audio, listas, torrents, almacenamiento y atajos._
 
 Cada consejo que aparece dentro de Maglev, agrupado por tema.
 

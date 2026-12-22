@@ -1,6 +1,6 @@
 # Statistiques et historique des téléchargements
 
-_Consultez ce que vous avez téléchargé dans Maglev, les données économisées, la répartition par source et les records, et choisissez combien de temps garder l’historique._
+_Consultez vos téléchargements, les données économisées, la répartition par source et les records, et choisissez combien de temps garder l’historique._
 
 **Réponse rapide :** Statistiques additionne ce que vous avez téléchargé sur ce téléphone : octets, temps, sources, vitesses, publicités bloquées et records. Rien ne quitte le téléphone.
 

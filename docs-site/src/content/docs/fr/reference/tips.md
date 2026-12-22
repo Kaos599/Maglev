@@ -1,6 +1,6 @@
 ---
 title: "Astuces et raccourcis pour Maglev"
-description: "Toutes les astuces affichées dans Maglev sur Android, par thème : enregistrer des liens, options vidéo et audio, listes de lecture, torrents, stockage et raccourcis."
+description: "Toutes les astuces de Maglev sur Android, par thème : enregistrer des liens, options vidéo et audio, listes, torrents, stockage et raccourcis."
 sidebar:
   order: 2
 tableOfContents:

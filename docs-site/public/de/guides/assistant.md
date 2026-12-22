@@ -1,6 +1,6 @@
 # Den optionalen KI-Assistenten nutzen
 
-_Schalte den optionalen Assistenten in Maglev ein, verbinde deinen eigenen KI-Anbieter samt API-Schlüssel und prüfe oder bestätige die vorgeschlagenen Änderungen._
+_Schalte den optionalen Assistenten in Maglev ein, verbinde deinen eigenen KI-Anbieter mit API-Schlüssel und prüfe oder bestätige vorgeschlagene Änderungen._
 
 **Kurze Antwort:** Schalte ihn unter **Einstellungen → Assistent** ein, verbinde deinen eigenen Anbieter und Schlüssel und bestätige jede vorgeschlagene Aktion.
 

@@ -1,6 +1,6 @@
 # Estadísticas e historial de descargas
 
-_Consulta lo que descargaste en Maglev, los datos totales ahorrados, el desglose por fuente y los récords, y elige cuánto tiempo conserva Maglev el historial local._
+_Consulta lo descargado, los datos ahorrados, el desglose por fuente y los récords, y elige cuánto tiempo guarda Maglev el historial local._
 
 **Respuesta rápida:** Estadísticas suma lo que descargaste en este teléfono: bytes, tiempo, fuentes, velocidades, anuncios bloqueados y récords. Nada sale del teléfono.
 

@@ -1,6 +1,6 @@
 ---
 title: "Feeds e download automático"
-description: "Assine feeds RSS no Maglev para Android, filtre itens com regras de título e enfileire automaticamente episódios ou lançamentos correspondentes quando aparecerem."
+description: "Assine feeds RSS no Maglev para Android, filtre itens por regras de título e enfileire automaticamente episódios ou lançamentos que combinarem."
 sidebar:
   order: 14
 ---

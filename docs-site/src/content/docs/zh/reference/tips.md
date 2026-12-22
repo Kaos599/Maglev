@@ -1,6 +1,6 @@
 ---
 title: "Maglev 的提示与快捷操作"
-description: "Maglev Android 版应用内的全部提示，按主题分组：保存链接、视频和音频选项、播放列表、种子、存储和快捷操作。"
+description: "Maglev Android 版应用内的全部提示，按主题分组：保存链接、视频和音频选项、播放列表、种子、存储、快捷操作和常见问题，每项都附有简要说明。"
 sidebar:
   order: 2
 tableOfContents:

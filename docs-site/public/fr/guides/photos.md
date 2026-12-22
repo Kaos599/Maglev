@@ -1,6 +1,6 @@
 # Enregistrer les photos des publications
 
-_Enregistrez des photos et galeries en pleine taille depuis les publications publiques d’Instagram, X (Twitter), Bluesky, Pinterest, Tumblr et Flickr sur Android avec Maglev._
+_Enregistrez photos et galeries en pleine taille depuis les publications publiques d’Instagram, X, Bluesky, Pinterest, Tumblr et Flickr sur Android._
 
 Maglev enregistre les images d’une publication publique en plus de ses vidéos : partagez ou collez le lien de la publication, puis choisissez ce qu’il faut garder.
 

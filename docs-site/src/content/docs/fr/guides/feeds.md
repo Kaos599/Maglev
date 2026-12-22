@@ -1,6 +1,6 @@
 ---
 title: "Flux RSS et téléchargement automatique"
-description: "Abonnez-vous à des flux RSS dans Maglev sur Android, filtrez les éléments avec des règles de titre et mettez en file automatiquement épisodes et sorties correspondants."
+description: "Abonnez-vous à des flux RSS dans Maglev, filtrez les éléments par règle de titre et mettez en file les épisodes ou sorties qui correspondent."
 sidebar:
   order: 14
 ---

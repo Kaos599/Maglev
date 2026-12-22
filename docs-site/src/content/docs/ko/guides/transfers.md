@@ -1,6 +1,6 @@
 ---
 title: "전송과 대기열 관리하기"
-description: "Android에서 Maglev Transfers 카드에 표시되는 모든 내용과 다운로드를 필터링, 정렬, 일시정지, 이어받기, 재시도, 순서 변경, 대기열 추가, 제거하는 방법을 알아보세요."
+description: "Android에서 Maglev Transfers 카드의 내용을 이해하고, 다운로드를 필터링·정렬·일시정지·재개·재시도·순서 변경·대기열 추가·삭제하는 방법을 알아보세요."
 sidebar:
   order: 18
 ---

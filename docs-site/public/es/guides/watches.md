@@ -1,6 +1,6 @@
 # Búsquedas guardadas en Maglev
 
-_Guarda una consulta de búsqueda como Vigilancia en Maglev y recibe una notificación de Android cuando aparezca una nueva copia o lanzamiento que coincida en tus fuentes activas._
+_Guarda una búsqueda como Vigilancia y recibe una notificación de Android cuando aparezca una copia o lanzamiento nuevo en tus fuentes activas._
 
 Una **vigilancia** guarda una búsqueda y la comprueba de nuevo según un horario, para que te enteres de un lanzamiento nuevo sin buscarlo.
 

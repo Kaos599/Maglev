@@ -1,6 +1,6 @@
 # Viele Links auf einmal hinzufügen
 
-_Füge eine Liste von Links ein oder importiere eine .txt-Datei in Maglev, prüfe jedes erkannte Video, jede Datei oder jeden Magnet-Link und füge nur die gewünschten Einträge hinzu._
+_Füge Links ein oder importiere eine .txt-Datei, prüfe jedes erkannte Video, jede Datei und jeden Magnet-Link und füge nur die gewünschten hinzu._
 
 Eine Liste von Links von einer Seite, aus einem Chat oder aus einer Textdatei kann gemeinsam hinein.
 

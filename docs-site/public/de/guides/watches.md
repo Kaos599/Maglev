@@ -1,6 +1,6 @@
 # Gespeicherte Such-Beobachtungen in Maglev
 
-_Speichere eine Suchanfrage als Beobachtung in Maglev und erhalte eine Android-Benachrichtigung, sobald eine passende neue Kopie oder ein Release in deinen aktivierten Quellen erscheint._
+_Speichere eine Suche als Beobachtung in Maglev und erhalte eine Android-Benachrichtigung, wenn eine passende Kopie in deinen aktiven Quellen erscheint._
 
 Eine **Beobachtung** speichert eine Suche und prüft sie wieder nach einem Zeitplan, damit du von einem neuen Release erfährst, ohne selbst danach zu suchen.
 

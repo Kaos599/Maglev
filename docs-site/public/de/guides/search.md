@@ -1,6 +1,6 @@
 # Torrent-Quellen durchsuchen
 
-_Durchsuche Torrent-Quellen, die du in Maglev einschaltest, sortiere und filtere Ergebnisse nach Größe oder Seedern und verbinde optional deinen eigenen Jackett- oder Prowlarr-Server._
+_Durchsuche die Torrent-Quellen, die du einschaltest, sortiere nach Größe oder Seedern und verbinde optional deinen Jackett- oder Prowlarr-Server._
 
 **Kurze Antwort:** Gib einen Titel im Tab **Suche** ein. Maglev fragt jede Quelle, die du eingeschaltet hast, und führt die Ergebnisse zusammen.
 

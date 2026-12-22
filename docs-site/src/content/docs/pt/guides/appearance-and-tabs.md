@@ -1,6 +1,6 @@
 ---
 title: "Aparência, temas e abas"
-description: "Personalize o tema, a cor de destaque, o estilo de fonte, o visual do cartão de download, as abas visíveis, a ordem das abas e o ícone na tela inicial em Settings."
+description: "Personalize tema, cor de destaque, estilo de fonte, cartão de download, abas visíveis, a ordem delas e o ícone do Maglev em Settings."
 sidebar:
   order: 27
 ---

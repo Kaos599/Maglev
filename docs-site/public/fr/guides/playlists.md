@@ -1,6 +1,6 @@
 # Télécharger des playlists et des albums
 
-_Choisissez exactement les vidéos ou chansons à télécharger d’une playlist, d’une chaîne ou d’un album dans Maglev, gardez-les numérotées dans l’ordre et enregistrez-les en lot._
+_Choisissez les vidéos ou chansons à télécharger d’une playlist, d’une chaîne ou d’un album, gardez leur numérotation et enregistrez-les en lot._
 
 Un lien de playlist, de chaîne ou d’album ouvre **Choisir les vidéos** au lieu de tout télécharger d’un coup.
 

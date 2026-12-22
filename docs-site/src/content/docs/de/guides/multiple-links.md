@@ -1,6 +1,6 @@
 ---
 title: "Viele Links auf einmal hinzufügen"
-description: "Füge eine Liste von Links ein oder importiere eine .txt-Datei in Maglev, prüfe jedes erkannte Video, jede Datei oder jeden Magnet-Link und füge nur die gewünschten Einträge hinzu."
+description: "Füge Links ein oder importiere eine .txt-Datei, prüfe jedes erkannte Video, jede Datei und jeden Magnet-Link und füge nur die gewünschten hinzu."
 sidebar:
   order: 6
 ---

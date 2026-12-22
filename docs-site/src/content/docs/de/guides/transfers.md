@@ -1,6 +1,6 @@
 ---
 title: "Übertragungen und Warteschlangen verwalten"
-description: "Verstehe, was jede Übertragungskarte in Maglev zeigt, und wie du Downloads unter Android filterst, sortierst, pausierst, fortsetzt, erneut versuchst, umsortierst, einreihst und entfernst."
+description: "Verstehe jede Übertragungskarte in Maglev und filtere, sortiere, pausiere, setze fort, wiederhole, ordne um, reihe ein und entferne Downloads."
 sidebar:
   order: 18
 ---

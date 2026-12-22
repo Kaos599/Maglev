@@ -1,6 +1,6 @@
 ---
 title: "Bloqueio de anúncios e privacidade do navegador"
-description: "Gerencie listas de filtros, regras de pop-ups e redirecionamentos, cookies e dados de sites no navegador integrado do Maglev no Android para navegar com mais limpeza."
+description: "Gerencie listas de filtros, regras de pop-ups e redirecionamentos, cookies e dados de sites no navegador do Maglev no Android."
 sidebar:
   order: 22
 ---

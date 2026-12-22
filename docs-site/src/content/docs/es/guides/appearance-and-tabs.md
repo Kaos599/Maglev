@@ -1,6 +1,6 @@
 ---
 title: "Apariencia, temas y pestañas"
-description: "Personaliza el tema, el color de acento, el estilo de letra, el diseño de la tarjeta de descarga, las pestañas visibles, su orden y el icono de Maglev en Ajustes."
+description: "Cambia en Ajustes el tema, el color de acento, el estilo de letra, la tarjeta de descarga, las pestañas visibles, su orden y el icono de Maglev."
 sidebar:
   order: 27
 ---

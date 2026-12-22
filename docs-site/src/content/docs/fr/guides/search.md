@@ -1,6 +1,6 @@
 ---
 title: "Rechercher dans les sources de torrents"
-description: "Recherchez dans les sources de torrents activées dans Maglev, triez et filtrez les résultats par taille ou seeders, et connectez votre propre serveur Jackett ou Prowlarr."
+description: "Recherchez dans les sources de torrents activées, triez et filtrez les résultats par taille ou seeders, et connectez votre serveur Jackett ou Prowlarr."
 sidebar:
   order: 12
 ---

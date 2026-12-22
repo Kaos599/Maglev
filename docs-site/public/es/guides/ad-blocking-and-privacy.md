@@ -1,6 +1,6 @@
 # Bloqueo de anuncios y privacidad del navegador
 
-_Gestiona las listas de filtros de bloqueo de anuncios, las reglas de ventanas emergentes y redirecciones, las cookies y los datos de sitios en el navegador integrado de Maglev._
+_Gestiona listas de filtros de bloqueo de anuncios, reglas de ventanas emergentes y redirecciones, cookies y datos de sitios en el navegador de Maglev._
 
 El navegador de Maglev bloquea anuncios, rastreadores y ventanas emergentes con el motor de bloqueo de Brave (adblock-rust) y listas completamente compatibles con uBlock Origin.
 

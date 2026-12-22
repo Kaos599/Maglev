@@ -1,6 +1,6 @@
 # Guardar fotos de publicaciones
 
-_Guarda fotos a tamaño completo y galerías de publicaciones públicas en Instagram, X (Twitter), Bluesky, Pinterest, Tumblr y Flickr directamente en Android con Maglev._
+_Guarda fotos a tamaño completo y galerías de publicaciones públicas de Instagram, X, Bluesky, Pinterest, Tumblr y Flickr directamente en Android._
 
 Maglev guarda las imágenes de una publicación pública además de sus videos: comparte o pega el enlace de la publicación y luego elige qué conservar.
 

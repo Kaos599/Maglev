@@ -1,6 +1,6 @@
 # Vitesse, file d’attente et partage
 
-_Définissez les limites de vitesse de téléchargement et d’envoi, les connexions par torrent, le nombre de transferts actifs et quand les torrents arrêtent de partager._
+_Réglez les limites de vitesse, les connexions par torrent, les transferts actifs et le moment où un torrent arrête de partager._
 
 **Réponse rapide :** **Réglages → Vitesse et partage** définit les limites de vitesse, combien de transferts tournent à la fois et quand un torrent arrête de partager.
 

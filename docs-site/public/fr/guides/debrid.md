@@ -1,6 +1,6 @@
 # Services debrid avec Maglev
 
-_Connectez votre propre compte TorBox, AllDebrid, Real-Debrid ou Offcloud pour transformer les torrents en téléchargements directs dans Maglev, sans partage entre pairs._
+_Connectez votre compte TorBox, AllDebrid, Real-Debrid ou Offcloud pour obtenir des téléchargements directs depuis les torrents, sans pair-à-pair._
 
 **Réponse rapide :** Connectez votre compte dans **Réglages → Services debrid**, puis choisissez **Debrid** quand vous ajoutez un torrent.
 

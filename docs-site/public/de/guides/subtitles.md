@@ -1,6 +1,6 @@
 # Untertitel finden und speichern
 
-_Suche und lade Untertitel für Videos in Maglev herunter, wähle Sprachen und Quellen und erfahre, welche Informationen eine Untertitel-Suche über das Netzwerk sendet._
+_Suche und lade Untertitel in Maglev herunter, wähle Sprachen und Quellen und erfahre, welche Daten eine Untertitel-Suche ins Netz sendet._
 
 Maglev kann Untertitel für ein Video finden, aus kostenlosen Quellen oder deinem eigenen OpenSubtitles-Konto, und sie neben dem Video speichern, sodass die meisten Player sie automatisch übernehmen.
 

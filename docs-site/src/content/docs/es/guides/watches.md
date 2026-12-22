@@ -1,6 +1,6 @@
 ---
 title: "Búsquedas guardadas en Maglev"
-description: "Guarda una consulta de búsqueda como Vigilancia en Maglev y recibe una notificación de Android cuando aparezca una nueva copia o lanzamiento que coincida en tus fuentes activas."
+description: "Guarda una búsqueda como Vigilancia y recibe una notificación de Android cuando aparezca una copia o lanzamiento nuevo en tus fuentes activas."
 sidebar:
   order: 13
 ---

@@ -1,6 +1,6 @@
 ---
 title: "Benachrichtigungen und Betrieb im Hintergrund"
-description: "Lass Downloads mit ausgeschaltetem Bildschirm weiterlaufen, wähle das Aussehen von Benachrichtigungen und nutze die Steuerung in Benachrichtigung und Schnelleinstellungen."
+description: "Lass Downloads bei ausgeschaltetem Bildschirm laufen, wähle das Aussehen der Benachrichtigungen und steuere sie direkt in der Benachrichtigung."
 sidebar:
   order: 20
 ---

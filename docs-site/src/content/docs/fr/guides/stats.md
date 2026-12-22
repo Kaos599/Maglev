@@ -1,6 +1,6 @@
 ---
 title: "Statistiques et historique des téléchargements"
-description: "Consultez ce que vous avez téléchargé dans Maglev, les données économisées, la répartition par source et les records, et choisissez combien de temps garder l’historique."
+description: "Consultez vos téléchargements, les données économisées, la répartition par source et les records, et choisissez combien de temps garder l’historique."
 sidebar:
   order: 28
 ---

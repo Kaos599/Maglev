@@ -1,6 +1,6 @@
 ---
 title: "Copia de seguridad y restauración de ajustes"
-description: "Exporta tus ajustes de Maglev, marcadores, carpetas guardadas, feeds y listas de fuentes a un archivo de copia, y elige qué restaurar en un teléfono Android nuevo."
+description: "Exporta ajustes, marcadores, carpetas guardadas, feeds y listas de fuentes de Maglev a un archivo de copia y elige qué restaurar en un teléfono nuevo."
 sidebar:
   order: 26
 ---

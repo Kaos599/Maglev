@@ -1,5 +1,5 @@
 ---
-title: "Maglev用語集"
+title: "Maglev用語集：ダウンロードの用語解説"
 description: "マグネットリンク、シーダー、ピア、HLSストリーム、SAF、Debridなど、Maglevとドキュメントで使われる言葉を分かりやすく説明します。"
 sidebar:
   order: 2

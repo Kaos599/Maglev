@@ -1,6 +1,6 @@
 ---
 title: "Datos móviles, Boost y reglas de pausa"
-description: "Controla las descargas solo por Wi-Fi, los límites de datos móviles de Boost, la protección solo con VPN, los límites de batería, las reglas de solo carga y los horarios en Maglev."
+description: "Controla descargas solo por Wi-Fi, límites de datos móviles de Boost, protección solo con VPN, límites de batería, reglas de solo carga y horarios."
 sidebar:
   order: 19
 ---

@@ -1,6 +1,6 @@
 # Buscar fuentes de torrents
 
-_Busca en las fuentes de torrents que actives en Maglev, ordena y filtra resultados por tamaño o semillas, y conecta opcionalmente tu propio servidor Jackett o Prowlarr._
+_Busca en las fuentes de torrents que actives, ordena y filtra resultados por tamaño o semillas y conecta opcionalmente tu servidor Jackett o Prowlarr._
 
 **Respuesta rápida:** Escribe un título en la pestaña **Buscar**. Maglev consulta todas las fuentes que activaste y combina los resultados.
 

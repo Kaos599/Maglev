@@ -1,6 +1,6 @@
 # Playlists und Alben herunterladen
 
-_Wähle genau aus, welche Videos oder Songs du aus einer Playlist, einem Kanal oder Album in Maglev herunterlädst, behalte ihre Nummerierung und speichere sie als Stapel._
+_Wähle aus einer Playlist, einem Kanal oder Album genau die Videos oder Songs, behalte ihre Nummerierung und lade sie in Maglev als Stapel._
 
 Ein Playlist-, Kanal- oder Album-Link öffnet **Videos auswählen**, statt alles auf einmal herunterzuladen.
 

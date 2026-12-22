@@ -1,6 +1,6 @@
 # Benachrichtigungen und Betrieb im Hintergrund
 
-_Lass Downloads mit ausgeschaltetem Bildschirm weiterlaufen, wähle das Aussehen von Benachrichtigungen und nutze die Steuerung in Benachrichtigung und Schnelleinstellungen._
+_Lass Downloads bei ausgeschaltetem Bildschirm laufen, wähle das Aussehen der Benachrichtigungen und steuere sie direkt in der Benachrichtigung._
 
 Maglev führt Downloads in einem Vordergrunddienst mit einer dauerhaften Benachrichtigung aus. Android verlangt diese Benachrichtigung, damit die Arbeit weiterläuft, wenn du die App verlässt oder den Bildschirm ausschaltest.
 

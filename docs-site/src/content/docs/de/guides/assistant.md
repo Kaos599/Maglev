@@ -1,6 +1,6 @@
 ---
 title: "Den optionalen KI-Assistenten nutzen"
-description: "Schalte den optionalen Assistenten in Maglev ein, verbinde deinen eigenen KI-Anbieter samt API-Schlüssel und prüfe oder bestätige die vorgeschlagenen Änderungen."
+description: "Schalte den optionalen Assistenten in Maglev ein, verbinde deinen eigenen KI-Anbieter mit API-Schlüssel und prüfe oder bestätige vorgeschlagene Änderungen."
 sidebar:
   order: 29
 ---

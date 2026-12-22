@@ -1,6 +1,6 @@
 # Recherches surveillées dans Maglev
 
-_Enregistrez une recherche comme Surveillance dans Maglev et recevez une notification Android dès qu’une nouvelle copie ou sortie correspondante apparaît dans vos sources activées._
+_Enregistrez une recherche comme Surveillance dans Maglev et recevez une notification dès qu’une copie ou sortie correspondante apparaît dans vos sources._
 
 Une **surveillance** enregistre une recherche et la vérifie selon un calendrier, pour que vous soyez prévenu d’une nouvelle sortie sans avoir à la chercher.
 

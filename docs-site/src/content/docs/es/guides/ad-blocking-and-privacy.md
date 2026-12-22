@@ -1,6 +1,6 @@
 ---
 title: "Bloqueo de anuncios y privacidad del navegador"
-description: "Gestiona las listas de filtros de bloqueo de anuncios, las reglas de ventanas emergentes y redirecciones, las cookies y los datos de sitios en el navegador integrado de Maglev."
+description: "Gestiona listas de filtros de bloqueo de anuncios, reglas de ventanas emergentes y redirecciones, cookies y datos de sitios en el navegador de Maglev."
 sidebar:
   order: 22
 ---

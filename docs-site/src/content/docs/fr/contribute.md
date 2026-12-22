@@ -1,6 +1,6 @@
 ---
 title: "Contribuer à la documentation"
-description: "Signalez une erreur dans la documentation Maglev, modifiez une page Markdown ou MDX, lancez les générateurs et le contrôle de voix, et construisez le site de docs."
+description: "Signalez une erreur, modifiez une page Markdown ou MDX, lancez les générateurs et le contrôle de voix, puis construisez le site de docs."
 sidebar:
   order: 2
 ---

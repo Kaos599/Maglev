@@ -1,6 +1,6 @@
 # Datos móviles, Boost y reglas de pausa
 
-_Controla las descargas solo por Wi-Fi, los límites de datos móviles de Boost, la protección solo con VPN, los límites de batería, las reglas de solo carga y los horarios en Maglev._
+_Controla descargas solo por Wi-Fi, límites de datos móviles de Boost, protección solo con VPN, límites de batería, reglas de solo carga y horarios._
 
 Maglev te da reglas explícitas sobre cuándo pueden ejecutarse las descargas y el uso compartido de torrents, para que no gastes datos móviles ni agotes la batería sin esperarlo.
 

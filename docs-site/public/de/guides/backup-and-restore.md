@@ -1,6 +1,6 @@
 # Einstellungen sichern und wiederherstellen
 
-_Exportiere deine Maglev-Einstellungen, Lesezeichen, gespeicherten Ordner, Feeds und Quellenlisten in eine Backup-Datei und wähle, was du auf einem neuen Handy wiederherstellst._
+_Exportiere Maglev-Einstellungen, Lesezeichen, Ordner, Feeds und Quellenlisten in eine Backup-Datei und wähle, was auf einem neuen Handy zurückkommt._
 
 **Kurze Antwort:** **Einstellungen → Backup und Wiederherstellung → Backup exportieren** speichert deine Einrichtung in einer Datei. Beim Wiederherstellen wählst du, was zurückkommt.
 

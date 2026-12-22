@@ -1,6 +1,6 @@
 ---
-title: "Maglev 용어집"
-description: "마그넷 링크, 시더, 피어, HLS 스트림, SAF, debrid 등 Maglev와 문서 전반에서 쓰는 용어를 쉬운 말로 풀어 설명합니다."
+title: "Maglev 용어집: 자주 쓰는 말 풀이"
+description: "마그넷 링크, 시더, 피어, HLS 스트림, SAF, debrid 등 Maglev와 문서 전반에서 쓰는 용어를 쉬운 말로 풀어 설명합니다. 필요할 때 찾아보세요."
 sidebar:
   order: 2
 ---

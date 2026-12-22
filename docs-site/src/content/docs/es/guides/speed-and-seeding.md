@@ -1,6 +1,6 @@
 ---
 title: "Velocidad, cola y uso compartido"
-description: "Define los límites de velocidad de descarga y subida, las conexiones por torrent, las transferencias activas y las reglas automáticas para cuando los torrents dejan de compartir en Maglev."
+description: "Define límites de velocidad de descarga y subida, conexiones por torrent, transferencias activas y cuándo deja de compartir un torrent."
 sidebar:
   order: 15
 ---

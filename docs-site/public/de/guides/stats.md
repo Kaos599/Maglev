@@ -1,6 +1,6 @@
 # Download-Statistiken und Verlauf
 
-_Sieh dir an, was du in Maglev heruntergeladen hast, gesparte Daten insgesamt, Quellenaufteilung und Rekorde, und wähle, wie lange Maglev den lokalen Download-Verlauf behält._
+_Sieh, was du heruntergeladen hast, die gesparten Daten, die Aufteilung nach Quelle und Rekorde, und wähle, wie lange der lokale Verlauf bleibt._
 
 **Kurze Antwort:** Statistiken zählen zusammen, was du auf diesem Handy heruntergeladen hast: Bytes, Zeit, Quellen, Geschwindigkeiten, blockierte Werbung und Rekorde. Nichts verlässt das Handy.
 

@@ -1,6 +1,6 @@
 # Übertragungen und Warteschlangen verwalten
 
-_Verstehe, was jede Übertragungskarte in Maglev zeigt, und wie du Downloads unter Android filterst, sortierst, pausierst, fortsetzt, erneut versuchst, umsortierst, einreihst und entfernst._
+_Verstehe jede Übertragungskarte in Maglev und filtere, sortiere, pausiere, setze fort, wiederhole, ordne um, reihe ein und entferne Downloads._
 
 **Kurze Antwort:** Der Tab **Übertragungen** listet jeden Download und Torrent. Filtere, sortiere, wische, wähle aus, pausiere alle oder reihe ein, was später starten soll.
 

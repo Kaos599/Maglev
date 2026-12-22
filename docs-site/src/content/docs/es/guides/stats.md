@@ -1,6 +1,6 @@
 ---
 title: "Estadísticas e historial de descargas"
-description: "Consulta lo que descargaste en Maglev, los datos totales ahorrados, el desglose por fuente y los récords, y elige cuánto tiempo conserva Maglev el historial local."
+description: "Consulta lo descargado, los datos ahorrados, el desglose por fuente y los récords, y elige cuánto tiempo guarda Maglev el historial local."
 sidebar:
   order: 28
 ---

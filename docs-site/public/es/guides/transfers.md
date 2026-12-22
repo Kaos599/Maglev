@@ -1,6 +1,6 @@
 # Gestionar transferencias y colas
 
-_Entiende qué muestra cada tarjeta de Transferencias de Maglev y cómo filtrar, ordenar, pausar, reanudar, reintentar, reordenar, poner en cola y quitar descargas en Android._
+_Entiende qué muestra cada tarjeta de Transferencias y cómo filtrar, ordenar, pausar, reanudar, reintentar, reordenar, poner en cola o quitar descargas._
 
 **Respuesta rápida:** La pestaña **Transferencias** enumera cada descarga y torrent. Filtra, ordena, desliza, selecciona, pausa todo o pon en cola lo que deba empezar más tarde.
 

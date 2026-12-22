@@ -1,6 +1,6 @@
 # Bloqueio de anúncios e privacidade do navegador
 
-_Gerencie listas de filtros, regras de pop-ups e redirecionamentos, cookies e dados de sites no navegador integrado do Maglev no Android para navegar com mais limpeza._
+_Gerencie listas de filtros, regras de pop-ups e redirecionamentos, cookies e dados de sites no navegador do Maglev no Android._
 
 O navegador do Maglev bloqueia anúncios, rastreadores e pop-ups com o motor de bloqueio do Brave (adblock-rust) e listas completas compatíveis com o uBlock Origin.
 

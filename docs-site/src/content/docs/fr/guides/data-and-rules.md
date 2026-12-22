@@ -1,6 +1,6 @@
 ---
 title: "Données mobiles, Boost et règles de pause"
-description: "Contrôlez les téléchargements Wi-Fi uniquement, les plafonds Boost en données mobiles, le VPN uniquement, la batterie, la charge et les programmations dans Maglev."
+description: "Contrôlez les téléchargements Wi-Fi uniquement, les plafonds Boost en données mobiles, le VPN uniquement, la batterie, la charge et les horaires."
 sidebar:
   order: 19
 ---

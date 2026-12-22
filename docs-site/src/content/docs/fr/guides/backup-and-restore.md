@@ -1,6 +1,6 @@
 ---
 title: "Sauvegarder et restaurer les réglages"
-description: "Exportez vos réglages Maglev, favoris, dossiers enregistrés, flux et listes de sources dans un fichier, et choisissez quoi restaurer sur un nouveau téléphone Android."
+description: "Exportez réglages, favoris, dossiers, flux et listes de sources Maglev dans un fichier, puis choisissez quoi restaurer sur un nouveau téléphone Android."
 sidebar:
   order: 26
 ---

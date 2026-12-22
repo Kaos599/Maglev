@@ -1,6 +1,6 @@
 ---
 title: "Gespeicherte Such-Beobachtungen in Maglev"
-description: "Speichere eine Suchanfrage als Beobachtung in Maglev und erhalte eine Android-Benachrichtigung, sobald eine passende neue Kopie oder ein Release in deinen aktivierten Quellen erscheint."
+description: "Speichere eine Suche als Beobachtung in Maglev und erhalte eine Android-Benachrichtigung, wenn eine passende Kopie in deinen aktiven Quellen erscheint."
 sidebar:
   order: 13
 ---

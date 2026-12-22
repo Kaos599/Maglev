@@ -1,6 +1,6 @@
 # Velocidad, cola y uso compartido
 
-_Define los límites de velocidad de descarga y subida, las conexiones por torrent, las transferencias activas y las reglas automáticas para cuando los torrents dejan de compartir en Maglev._
+_Define límites de velocidad de descarga y subida, conexiones por torrent, transferencias activas y cuándo deja de compartir un torrent._
 
 **Respuesta rápida:** **Ajustes → Velocidad y uso compartido** define los límites de velocidad, cuántas transferencias se ejecutan a la vez y cuándo deja de compartir un torrent.
 

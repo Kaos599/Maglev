@@ -1,6 +1,6 @@
 ---
 title: "Darstellung, Designs und Tabs"
-description: "Passe Design, Akzentfarbe, Schriftstil, Downloadkarten-Layout, sichtbare Tabs, Tab-Reihenfolge und das Android-Launcher-Symbol von Maglev in den Einstellungen an."
+description: "Passe in den Einstellungen Design, Akzentfarbe, Schrift, Downloadkarten, sichtbare Tabs, ihre Reihenfolge und das Launcher-Symbol von Maglev an."
 sidebar:
   order: 27
 ---

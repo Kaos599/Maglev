@@ -1,6 +1,6 @@
 # Feeds e download automático
 
-_Assine feeds RSS no Maglev para Android, filtre itens com regras de título e enfileire automaticamente episódios ou lançamentos correspondentes quando aparecerem._
+_Assine feeds RSS no Maglev para Android, filtre itens por regras de título e enfileire automaticamente episódios ou lançamentos que combinarem._
 
 **Feeds** acompanha endereços RSS ou Atom, como o feed de lançamentos de uma série, e adiciona o que corresponde às suas regras. Ele continua funcionando depois que você fecha o app.
 

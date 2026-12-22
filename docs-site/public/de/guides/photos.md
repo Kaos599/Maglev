@@ -1,6 +1,6 @@
 # Fotos aus Beiträgen speichern
 
-_Speichere Fotos in voller Größe und Galerien aus öffentlichen Beiträgen auf Instagram, X (Twitter), Bluesky, Pinterest, Tumblr und Flickr direkt auf Android mit Maglev._
+_Speichere Fotos in voller Größe und Galerien aus öffentlichen Beiträgen von Instagram, X, Bluesky, Pinterest, Tumblr und Flickr direkt auf Android._
 
 Maglev speichert die Bilder eines öffentlichen Beitrags ebenso wie seine Videos: Teile oder füge den Beitragslink ein und wähle dann, was du behalten willst.
 

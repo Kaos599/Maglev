@@ -1,6 +1,6 @@
 ---
 title: "Maglev設定リファレンス"
-description: "Android版Maglevの全39画面・245個の設定項目を、分かりやすい説明とデフォルト値付きで完全にまとめた索引です。"
+description: "Android版Maglevの全39画面・245個の設定項目を、分かりやすい説明とデフォルト値付きで一覧できる索引です。各項目の意味と初期値を確認できます。"
 sidebar:
   order: 1
   label: "すべての設定"

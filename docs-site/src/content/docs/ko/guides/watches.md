@@ -1,6 +1,6 @@
 ---
 title: "Maglev의 저장된 검색 워치"
-description: "검색어를 Maglev의 Watch로 저장하고, 켠 소스에서 일치하는 새 사본이나 릴리즈가 나타나면 Android 알림을 받는 방법입니다."
+description: "검색어를 Maglev의 Watch로 저장하고, 켠 소스에서 일치하는 새 사본이나 릴리즈가 나타나면 Android 알림을 받는 방법입니다. 알림 조건도 설명합니다."
 sidebar:
   order: 13
 ---

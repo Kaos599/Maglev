@@ -1,6 +1,6 @@
 ---
 title: "Einstellungen sichern und wiederherstellen"
-description: "Exportiere deine Maglev-Einstellungen, Lesezeichen, gespeicherten Ordner, Feeds und Quellenlisten in eine Backup-Datei und wähle, was du auf einem neuen Handy wiederherstellst."
+description: "Exportiere Maglev-Einstellungen, Lesezeichen, Ordner, Feeds und Quellenlisten in eine Backup-Datei und wähle, was auf einem neuen Handy zurückkommt."
 sidebar:
   order: 26
 ---

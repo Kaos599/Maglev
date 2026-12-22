@@ -1,6 +1,6 @@
 ---
 title: "Download-Statistiken und Verlauf"
-description: "Sieh dir an, was du in Maglev heruntergeladen hast, gesparte Daten insgesamt, Quellenaufteilung und Rekorde, und wähle, wie lange Maglev den lokalen Download-Verlauf behält."
+description: "Sieh, was du heruntergeladen hast, die gesparten Daten, die Aufteilung nach Quelle und Rekorde, und wähle, wie lange der lokale Verlauf bleibt."
 sidebar:
   order: 28
 ---

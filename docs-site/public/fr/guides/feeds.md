@@ -1,6 +1,6 @@
 # Flux RSS et téléchargement automatique
 
-_Abonnez-vous à des flux RSS dans Maglev sur Android, filtrez les éléments avec des règles de titre et mettez en file automatiquement épisodes et sorties correspondants._
+_Abonnez-vous à des flux RSS dans Maglev, filtrez les éléments par règle de titre et mettez en file les épisodes ou sorties qui correspondent._
 
 **Flux RSS** suit des adresses RSS ou Atom, comme le flux de sortie d’une série, et ajoute ce qui correspond à vos règles. Il continue de fonctionner après la fermeture de l’app.
 
