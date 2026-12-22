@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lookup, fillVars, readLocale } from './i18n-lib.mjs';
+import { I18N_DIR, lookup, fillVars, readLocale, readJson } from './i18n-lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SITE = path.resolve(HERE, '..');
@@ -78,6 +78,15 @@ function pageLocale(code) {
   const file = path.join(HERE, 'i18n', 'pages', `${code}.json`);
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
 }
+/** English compare-page strings: the template every compare translation must match (i18n/compare/en.json). */
+const COMPARE_EN = readJson(path.join(I18N_DIR, 'compare', 'en.json'));
+/** One translated compare page's strings, or null when that language has none yet (the English page stays). */
+function compareLocale(code) {
+  const file = path.join(I18N_DIR, 'compare', `${code}.json`);
+  return fs.existsSync(file) ? readJson(file) : null;
+}
+/** The compare page path in one language ('' is English), for links and the language menu. */
+const comparePath = (code = '') => (code ? `${BASE_PATH}/${code}/compare` : COMPARE);
 
 /** On a translated page, a link to a guide that exists in that language stays in it. */
 function localizeGuideLinks(html, code) {
@@ -99,12 +108,12 @@ const humanIn = (iso, hreflang) => {
     return human(iso);
   }
 };
-/** Alternate links for one page path ('' is the home page), shared by English and every translation. */
-const hreflangTagsFor = (slug = '') => {
+/** Alternate links for one page path ('' is the home page), shared by English and every translation. `exists` says which translations of that path are built. */
+const hreflangTagsFor = (slug = '', exists = (l) => !slug || pageLocale(l.code)) => {
   const at = (code = '') => abs([code, slug].filter(Boolean).join('/'));
   return [
     `<link rel="alternate" hreflang="en" href="${at()}">`,
-    ...I18N.languages.filter((l) => !slug || pageLocale(l.code)).map((l) => `<link rel="alternate" hreflang="${l.hreflang}" href="${at(l.code)}">`),
+    ...I18N.languages.filter(exists).map((l) => `<link rel="alternate" hreflang="${l.hreflang}" href="${at(l.code)}">`),
     `<link rel="alternate" hreflang="x-default" href="${at()}">`,
   ].join('\n');
 };
@@ -230,14 +239,14 @@ const MARK = {
 };
 const renderCell = (c) => (c.kind === 'text' ? `<span class="cv t">${esc(c.text)}</span>` : `<span class="cv ${c.kind}">${MARK[c.kind]}${c.text}</span>`);
 
-/** The table, used in full on compare/ and trimmed on the home page. */
-function compareTable(d, apps, rows, { notes = false, grouped = false, caption, words = CELL, featureHeader = 'Feature', rowLabel = (r) => r.label } = {}) {
+/** The table, used in full on compare/ and trimmed on the home page. Every word can be overridden for a translated page. */
+function compareTable(d, apps, rows, { notes = false, grouped = false, caption, words = CELL, featureHeader = 'Feature', rowLabel = (r) => r.label, rowHelp = (r) => r.help, groupLabel = (g) => g, noteText = (r, a) => r.notes[a.id], noteRefLabel = (n) => `Note ${n}`, kindLabel = (a) => a.kind } = {}) {
   const foot = [];
   const noteRef = (row, a) => {
     const n = row.notes && row.notes[a.id];
     if (!notes || !n) return '';
-    foot.push({ n: foot.length + 1, app: a.name, row: row.label, text: n });
-    return `<sup><a href="#note-${foot.length}" id="ref-${foot.length}" aria-label="Note ${foot.length}">${foot.length}</a></sup>`;
+    foot.push({ n: foot.length + 1, app: a.name, row: rowLabel(row), text: noteText(row, a) });
+    return `<sup><a href="#note-${foot.length}" id="ref-${foot.length}" aria-label="${esc(noteRefLabel(foot.length))}">${foot.length}</a></sup>`;
   };
   let lastGroup = null;
   const body = rows
@@ -245,9 +254,9 @@ function compareTable(d, apps, rows, { notes = false, grouped = false, caption, 
       let g = '';
       if (grouped && r.group && r.group !== lastGroup) {
         lastGroup = r.group;
-        g = `          <tr class="grp"><th scope="colgroup" colspan="${apps.length + 1}">${esc(r.group)}</th></tr>\n`;
+        g = `          <tr class="grp"><th scope="colgroup" colspan="${apps.length + 1}">${esc(groupLabel(r.group))}</th></tr>\n`;
       }
-      const help = grouped && r.help ? `<span class="help">${esc(r.help)}</span>` : '';
+      const help = grouped && r.help ? `<span class="help">${esc(rowHelp(r))}</span>` : '';
       return `${g}          <tr><th scope="row"><span class="rl">${esc(rowLabel(r))}</span>${help}</th>${apps
         .map((a) => `<td${a.id === 'maglev' ? ' class="me"' : ''}>${renderCell(cellValue(r, a.id, words))}${noteRef(r, a)}</td>`)
         .join('')}</tr>`;
@@ -256,7 +265,7 @@ function compareTable(d, apps, rows, { notes = false, grouped = false, caption, 
   const html = `<div class="table-scroll" role="region" aria-label="${esc(caption)}" tabindex="0">
       <table class="cmp">
         <caption class="vh">${esc(caption)}</caption>
-        <thead><tr><th scope="col"><span class="vh">${esc(featureHeader)}</span></th>${apps.map((a) => `<th scope="col"${a.id === 'maglev' ? ' class="me"' : ''}><a href="${esc(a.url)}" rel="noopener">${esc(a.name).replace(/([a-z])([A-Z])/g, '$1&shy;$2')}</a>${a.kind ? `<span class="kind">${esc(a.kind)}</span>` : ''}</th>`).join('')}</tr></thead>
+        <thead><tr><th scope="col"><span class="vh">${esc(featureHeader)}</span></th>${apps.map((a) => `<th scope="col"${a.id === 'maglev' ? ' class="me"' : ''}><a href="${esc(a.url)}" rel="noopener">${esc(a.name).replace(/([a-z])([A-Z])/g, '$1&shy;$2')}</a>${a.kind ? `<span class="kind">${esc(kindLabel(a))}</span>` : ''}</th>`).join('')}</tr></thead>
         <tbody>
 ${body}
         </tbody>
@@ -304,11 +313,11 @@ const ogTags = ({ title, desc, url, ogLocale = 'en_US' }) => `<meta property="og
 <meta name="twitter:image" content="${abs('assets/og.png')}">
 <meta name="twitter:image:alt" content="${esc(OG_ALT)}">`;
 
-const header = (base, home, { compare = true, current = '', lang = 'en', strings = EN, langHref = (l) => `${BASE_PATH}/${l.code}` } = {}) => {
+const header = (base, home, { compare = true, compareHref = COMPARE, current = '', lang = 'en', strings = EN, langHref = (l) => `${BASE_PATH}/${l.code}` } = {}) => {
   const links = [
     [t(strings, 'chrome.nav.features'), `${home}#features`],
     [t(strings, 'chrome.nav.docs'), `${base}docs`, current === 'docs'],
-    ...(compare ? [[t(strings, 'chrome.nav.compare'), COMPARE, current === 'compare']] : []),
+    ...(compare ? [[t(strings, 'chrome.nav.compare'), compareHref, current === 'compare']] : []),
     [t(strings, 'chrome.nav.install'), `${home}#install`],
     [t(strings, 'chrome.nav.faq'), `${home}#faq`],
     [t(strings, 'chrome.nav.sponsor'), SPONSOR, current === 'sponsor'],
@@ -347,13 +356,13 @@ const header = (base, home, { compare = true, current = '', lang = 'en', strings
 </header>`;
 };
 
-const footer = (home, { compare = true, strings = EN } = {}) => `<footer class="foot">
+const footer = (home, { compare = true, compareHref = COMPARE, strings = EN } = {}) => `<footer class="foot">
   <div class="wrap foot-in">
     <p class="made">${esc(t(strings, 'chrome.footer.madeBy'))} <a href="${MAKER.url}" rel="author">${MAKER.name}</a></p>
     <ul class="foot-links">
       <li><a href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${esc(t(strings, 'home.download.title', { VERSION }))} APK">${esc(t(strings, 'chrome.footer.download'))}</a></li>
       <li><a href="${BASE_PATH}/docs">${esc(t(strings, 'chrome.footer.docs'))}</a></li>
-      <li><a href="${REPO}" rel="noopener">${esc(t(strings, 'chrome.footer.source'))}</a></li>${compare ? `\n      <li><a href="${COMPARE}">${esc(t(strings, 'chrome.footer.compare'))}</a></li>` : ''}
+      <li><a href="${REPO}" rel="noopener">${esc(t(strings, 'chrome.footer.source'))}</a></li>${compare ? `\n      <li><a href="${compareHref}">${esc(t(strings, 'chrome.footer.compare'))}</a></li>` : ''}
       <li><a href="${home}#faq">${esc(t(strings, 'chrome.footer.faq'))}</a></li>
       <li><a href="${ISSUES}" rel="noopener">${esc(t(strings, 'chrome.footer.bug'))}</a></li>
       <li><a href="${REDDIT_URL}" rel="noopener">${esc(t(strings, 'chrome.footer.reddit'))}</a></li>
@@ -522,7 +531,7 @@ function makerSection(strings) {
  * The home-page sections, shared by the English page and every localized one.
  * strings: flat i18n map; content: features, faq, howItWorks and screenAlt already in that language.
  */
-function landingMain({ strings, content, cmp, home, lang = 'en-GB' }) {
+function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref = COMPARE }) {
   const s = (k, vars) => t(strings, k, vars);
   const date = humanIn(UPDATED, lang);
   return `<main id="main">
@@ -588,7 +597,7 @@ ${cmp ? `
     <h2 id="compare-title" class="h2">${esc(s('home.compare.title'))}</h2>
     <p class="section-lede">${esc(s('home.compare.lede', { DATE: humanIn(cmp.checkedOn, lang) }))}</p>
     ${teaser(cmp, strings)}
-    <p class="more-link"><a class="btn" href="${COMPARE}">${icon('chevron-right')}<span>${esc(s('home.compare.full'))}</span></a></p>${(cmp.alternatives || []).length ? `
+    <p class="more-link"><a class="btn" href="${compareHref}">${icon('chevron-right')}<span>${esc(s('home.compare.full'))}</span></a></p>${(cmp.alternatives || []).length ? `
     <p class="switch-links">${esc(s('home.compare.switching'))} ${cmp.alternatives.map((x) => `<a href="${BASE_PATH}/${esc(x.slug)}">Maglev vs ${esc((cmp.apps.find((a) => a.id === x.app) || {}).name || x.app)}</a>`).join(' · ')}</p>` : ''}
   </div>
 </section>
@@ -661,33 +670,69 @@ ${footer(HOME, { compare: !!cmp })}
 // ---------------------------------------------------------------- compare/index.html
 
 /** "Where each answer comes from": one item per app, with its sources and summary. */
-function sourceItems(apps) {
+function sourceItems(apps, strings = COMPARE_EN) {
+  const s = (k, vars) => t(strings, k, vars);
+  const kind = (a) => (a.kind === 'Open source' ? s('compare.kind.openSource') : a.kind === 'Closed source' ? s('compare.kind.closedSource') : a.kind);
   return apps
-    .map((a) => `      <li><b>${esc(a.name)}</b>${a.kind ? ` <span class="kind">${esc(a.kind)}</span>` : ''}: ${(a.sources && a.sources.length ? a.sources : [a.url]).map((s, i) => `<a href="${esc(s)}" rel="noopener">${i ? `source ${i + 1}` : new URL(s).hostname.replace(/^www\./, '')}</a>`).join(', ')}${a.summary ? `. ${esc(a.summary)}` : ''}</li>`)
+    .map((a) => `      <li><b>${esc(a.name)}</b>${a.kind ? ` <span class="kind">${esc(kind(a))}</span>` : ''}: ${(a.sources && a.sources.length ? a.sources : [a.url]).map((src, i) => `<a href="${esc(src)}" rel="noopener">${i ? esc(s('compare.sources.source', { N: i + 1 })) : new URL(src).hostname.replace(/^www\./, '')}</a>`).join(', ')}${a.summary ? `. ${esc(a.summary)}` : ''}</li>`)
     .join('\n');
 }
 
 /** Collapsible sources and footnotes under a comparison table so visitors aren't forced past long link lists. */
-function sourcesDrawer(foot, apps) {
+function sourcesDrawer(foot, apps, strings = COMPARE_EN) {
+  const s = (k, vars) => t(strings, k, vars);
   const parts = [];
-  if (foot.length) parts.push(`${foot.length} ${foot.length === 1 ? 'note' : 'notes'}`);
-  parts.push(`${apps.length} ${apps.length === 1 ? 'app' : 'apps'}`);
+  if (foot.length) parts.push(foot.length === 1 ? s('compare.sources.notes.one', { N: foot.length }) : s('compare.sources.notes.other', { N: foot.length }));
+  parts.push(apps.length === 1 ? s('compare.sources.apps.one', { N: apps.length }) : s('compare.sources.apps.other', { N: apps.length }));
   return `    <details class="more src-toggle" id="sources">
-      <summary>Sources and notes (${parts.join(', ')})</summary>
+      <summary>${esc(s('compare.sources.summary', { PARTS: parts.join(', ') }))}</summary>
       <div class="more-body">
-${foot.length ? `        <ol class="notes">\n${foot.map((f) => `          <li id="note-${f.n}"><b>${esc(f.app)}, ${esc(f.row)}:</b> ${md(f.text)} <a href="#ref-${f.n}" aria-label="Back to the table">↩</a></li>`).join('\n')}\n        </ol>\n` : ''}        <h3 class="src-h">Where each answer comes from</h3>
+${foot.length ? `        <ol class="notes">\n${foot.map((f) => `          <li id="note-${f.n}"><b>${esc(f.app)}, ${esc(f.row)}:</b> ${md(f.text)} <a href="#ref-${f.n}" aria-label="${esc(s('compare.sources.back'))}">↩</a></li>`).join('\n')}\n        </ol>\n` : ''}        <h3 class="src-h">${esc(s('compare.sources.where'))}</h3>
         <ul class="sources">
-${sourceItems(apps)}
+${sourceItems(apps, strings)}
         </ul>
       </div>
     </details>`;
 }
 
-function comparePage(d) {
-  const url = abs('compare');
+/** The group key for a compare group heading: "Video downloading" -> "video-downloading". */
+const groupKey = (g) => g.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/**
+ * compare/index.html. Without a locale it is the English page; with one it is
+ * that language's page, with every word from i18n/compare/<code>.json
+ * (the English template is i18n/compare/en.json).
+ */
+function comparePage(d, { meta = null, strings = COMPARE_EN, ui = EN } = {}) {
+  const code = meta ? meta.code : 'en';
+  const url = meta ? abs(`${code}/compare`) : abs('compare');
+  const home = meta ? `${BASE_PATH}/${code}` : HOME;
+  const s = (k, vars) => t(strings, k, vars);
+  const date = meta ? humanIn(d.checkedOn, meta.hreflang) : human(d.checkedOn);
   const p = d.page;
-  const faq = (p.faq || []).map((x) => [x.q, x.a]);
-  const { html: table, foot } = compareTable(d, d.apps, d.rows, { notes: true, grouped: true, caption: 'Maglev compared with other Android download apps' });
+  const faq = (p.faq || []).map((_, i) => [s(`compare.faq.${i}.q`), s(`compare.faq.${i}.a`)]);
+  // The legend icons are markup, so its {{ICON_*}} placeholders are filled after escaping, not by t().
+  const legend = esc(lookup(strings, 'compare.table.legend'))
+    .replaceAll('{{ICON_YES}}', MARK.yes.replace('class="px s"', 'class="px s inl"'))
+    .replaceAll('{{ICON_PARTIAL}}', MARK.partial.replace('class="px s"', 'class="px s inl"'))
+    .replaceAll('{{ICON_NO}}', MARK.no.replace('class="px s"', 'class="px s inl"'))
+    .replaceAll('{{ICON_NOT_YET}}', MARK.soon.replace('class="px s"', 'class="px s inl"'));
+  const { html: table, foot } = compareTable(d, d.apps, d.rows, {
+    notes: true,
+    grouped: true,
+    caption: s('compare.table.caption'),
+    words: { yes: s('compare.yes'), no: s('compare.no'), partial: s('compare.partial'), 'not yet': s('compare.notYet') },
+    featureHeader: s('compare.table.feature'),
+    rowLabel: (r) => s(`compare.rows.${r.id}`),
+    rowHelp: (r) => s(`compare.help.${r.id}`),
+    groupLabel: (g) => s(`compare.groups.${groupKey(g)}`),
+    noteText: (r, a) => s(`compare.footnote.${r.id}.${a.id}`),
+    noteRefLabel: (n) => s('compare.note.ref', { N: n }),
+    kindLabel: (a) => (a.kind === 'Open source' ? s('compare.kind.openSource') : a.kind === 'Closed source' ? s('compare.kind.closedSource') : a.kind),
+  });
+  // hreflang alternates list only the compare pages that exist. The English page
+  // keeps its current bytes until the first compare translation lands.
+  const alternates = meta || I18N.languages.some((l) => compareLocale(l.code)) ? hreflangTagsFor('compare', (l) => !!compareLocale(l.code)) : '';
   const ld = {
     '@context': 'https://schema.org',
     '@graph': [
@@ -696,57 +741,67 @@ function comparePage(d) {
         '@type': 'WebPage',
         '@id': `${url}#webpage`,
         url,
-        name: p.title,
-        description: p.description,
+        name: s('compare.title'),
+        description: s('compare.description'),
         isPartOf: { '@id': `${SITE_URL}#website` },
         about: { '@id': `${SITE_URL}#app` },
         datePublished: PUBLISHED,
         dateModified: d.checkedOn > UPDATED ? d.checkedOn : UPDATED,
         author: PERSON_REF,
         breadcrumb: { '@id': `${url}#breadcrumb` },
-        inLanguage: 'en',
+        inLanguage: meta ? meta.hreflang : 'en',
       },
       {
         '@type': 'BreadcrumbList',
         '@id': `${url}#breadcrumb`,
         itemListElement: [
           { '@type': 'ListItem', position: 1, name: 'Maglev', item: SITE_URL },
-          { '@type': 'ListItem', position: 2, name: p.title, item: url },
+          { '@type': 'ListItem', position: 2, name: s('compare.title'), item: url },
         ],
       },
       PERSON,
     ],
   };
+  // The FAQ text in the markup carries the page's language too.
+  const faqData = meta ? { ...faqLd(faq), inLanguage: meta.hreflang } : faqLd(faq);
   // Switching guides: one page per app people replace with Maglev, listed near the top so visitors see them.
   const appName = (id) => (d.apps.find((a) => a.id === id) || {}).name || id;
   const altList = (d.alternatives || []).length ? `
 <section class="prose-sec" aria-labelledby="alt-title">
   <div class="wrap narrow prose">
-    <h2 id="alt-title" class="h2">Switching from another app?</h2>
-    <p>Side-by-side guides for the apps people most often replace with Maglev: what is the same, what is different, and when the other app is the better pick.</p>
+    <h2 id="alt-title" class="h2">${esc(s('compare.alt.title'))}</h2>
+    <p>${esc(s('compare.alt.intro'))}</p>
     <ul class="alt-list">
-${d.alternatives.map((x) => `      <li><a href="${BASE_PATH}/${esc(x.slug)}">Maglev vs ${esc(appName(x.app))}</a>. ${md(x.answer)}</li>`).join('\n')}
+${d.alternatives.map((x) => `      <li><a href="${BASE_PATH}/${esc(x.slug)}">${esc(s('compare.alt.link', { APP: appName(x.app) }))}</a>. ${md(x.answer)}</li>`).join('\n')}
     </ul>
   </div>
 </section>` : '';
+  const sections = (p.sections || []).length ? `
+<section class="prose-sec" aria-label="${esc(s('compare.sections.label'))}">
+  <div class="wrap narrow prose">
+${p.sections.map((section, i) => `    <h2 class="h2">${esc(s(`compare.sections.${i}.heading`))}</h2>\n${(section.body || []).map((_, j) => `    <p>${md(s(`compare.sections.${i}.body.${j}`))}</p>`).join('\n')}`).join('\n')}
+  </div>
+</section>` : '';
 
-  return `${head({ title: p.title, desc: p.description, base: A, canonical: url })}
-${ogTags({ title: p.title, desc: p.description, url })}
+  return `${head({ title: s('compare.title'), desc: s('compare.description'), base: A, canonical: url, ...(meta ? { lang: meta.hreflang, dir: meta.dir } : {}), alternates })}
+${ogTags({ title: s('compare.title'), desc: s('compare.description'), url, ogLocale: meta ? OG_LOCALE[meta.code] : 'en_US' })}
 ${ldBlock(ld)}
-${faq.length ? ldBlock(faqLd(faq)) : ''}
+${faq.length ? ldBlock(faqData) : ''}
 </head>
 <body>
-${header(A, HOME, { current: 'compare' })}
+${meta
+    ? header(A, home, { current: 'compare', lang: code, strings: ui, compareHref: comparePath(code), langHref: (l) => (compareLocale(l.code) ? comparePath(l.code) : `${BASE_PATH}/${l.code}`) })
+    : header(A, HOME, { current: 'compare' })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
 <main id="main">
 <section class="page-head" aria-labelledby="page-title">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap">
-    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${HOME}">Maglev</a></li><li aria-current="page">${esc(p.title)}</li></ol></nav>
-    <h1 id="page-title">${esc(p.title)}</h1>
-    ${p.intro ? `<p class="lede">${md(p.intro)}</p>` : ''}
-    <p class="meta">Checked ${esc(human(d.checkedOn))} · ${esc(d.method)}</p>
+    <nav class="crumbs" aria-label="${esc(s('compare.breadcrumb'))}"><ol><li><a href="${home}">Maglev</a></li><li aria-current="page">${esc(s('compare.title'))}</li></ol></nav>
+    <h1 id="page-title">${esc(s('compare.title'))}</h1>
+    <p class="lede">${md(s('compare.intro'))}</p>
+    <p class="meta">${esc(s('compare.checked', { DATE: date }))} · ${esc(s('compare.method'))}</p>
   </div>
 </section>
 
@@ -754,22 +809,17 @@ ${altList}
 
 <section class="cmp-full" aria-labelledby="table-title">
   <div class="wrap">
-    <h2 id="table-title" class="h2">Feature by feature</h2>
-    <p class="section-lede">${MARK.yes.replace('class="px s"', 'class="px s inl"')} Yes, ${MARK.partial.replace('class="px s"', 'class="px s inl"')} Partial, ${MARK.no.replace('class="px s"', 'class="px s inl"')} No, ${MARK.soon.replace('class="px s"', 'class="px s inl"')} Not yet (Maglev doesn't do this today; it may come in a later version). Anything an app's own pages don't list counts as No. The table scrolls sideways on small screens.</p>
+    <h2 id="table-title" class="h2">${esc(s('compare.table.title'))}</h2>
+    <p class="section-lede">${legend}</p>
     ${table}
-${sourcesDrawer(foot, d.apps)}
+${sourcesDrawer(foot, d.apps, strings)}
   </div>
 </section>
-${(p.sections || []).length ? `
-<section class="prose-sec" aria-label="More about the differences">
-  <div class="wrap narrow prose">
-${p.sections.map((s) => `    <h2 class="h2">${esc(s.heading)}</h2>\n${(s.body || []).map((b) => `    <p>${md(b)}</p>`).join('\n')}`).join('\n')}
-  </div>
-</section>` : ''}
+${sections}
 ${faq.length ? `
 <section id="faq" class="faq" aria-labelledby="faq-title">
   <div class="wrap narrow">
-    <h2 id="faq-title" class="h2">Questions about the comparison</h2>
+    <h2 id="faq-title" class="h2">${esc(s('compare.faq.title'))}</h2>
 ${faqList(faq)}
   </div>
 </section>` : ''}
@@ -777,14 +827,14 @@ ${faqList(faq)}
 <section class="maker">
   <div class="wrap narrow">
     <div class="card cta-card">
-      <h2 class="h3">Try Maglev</h2>
-      <p>Free, open source and without ads. Android 7 and up.</p>
-      <div class="ctas">${dlButton()}<a class="btn" href="${HOME}#install">How to install</a></div>
+      <h2 class="h3">${esc(s('compare.cta.title'))}</h2>
+      <p>${esc(s('compare.cta.text'))}</p>
+      <div class="ctas">${dlButton(ui)}<a class="btn" href="${home}#install">${esc(s('compare.cta.install'))}</a></div>
     </div>
   </div>
 </section>
 </main>
-${footer(HOME)}
+${meta ? footer(home, { strings: ui, compareHref: comparePath(code) }) : footer(HOME)}
 </body>
 </html>
 `;
@@ -1324,6 +1374,8 @@ function localizedGuidePage(meta, pl, g, cmp) {
   const s = (k, vars) => t(strings, k, vars);
   const url = abs(`${meta.code}/${g.slug}`);
   const home = `${BASE_PATH}/${meta.code}`;
+  /** The compare page for this language when it exists, the English one otherwise. */
+  const cmpPath = cmp && compareLocale(meta.code) ? comparePath(meta.code) : COMPARE;
   const faq = g.faq.map((_, i) => [s(`guide.${g.slug}.faq.${i}.q`), s(`guide.${g.slug}.faq.${i}.a`)]);
   const title = s(`guide.${g.slug}.title`);
   const description = s(`guide.${g.slug}.description`);
@@ -1372,7 +1424,7 @@ ${ldBlock(howTo)}
 ${ldBlock(faqLd(faq))}
 </head>
 <body>
-${header(A, home, { compare: !!cmp, lang: meta.code, strings: ui, langHref: (l) => (pageLocale(l.code) ? `${BASE_PATH}/${l.code}/${g.slug}` : `${BASE_PATH}/${l.code}`) })}
+${header(A, home, { compare: !!cmp, compareHref: cmpPath, lang: meta.code, strings: ui, langHref: (l) => (pageLocale(l.code) ? `${BASE_PATH}/${l.code}/${g.slug}` : `${BASE_PATH}/${l.code}`) })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
 <main id="main">
@@ -1417,7 +1469,7 @@ ${faqList(faq)}
 </section>
 ${makerSection(ui)}
 </main>
-${footer(home, { compare: !!cmp, strings: ui })}
+${footer(home, { compare: !!cmp, compareHref: cmpPath, strings: ui })}
 </body>
 </html>
 `;
@@ -1429,6 +1481,8 @@ function localizedPage(meta, cmp) {
   const s = (k, vars) => t(strings, k, vars);
   const url = abs(meta.code);
   const home = `${BASE_PATH}/${meta.code}`;
+  /** The compare page for this language when it exists, the English one otherwise. */
+  const cmpPath = cmp && compareLocale(meta.code) ? comparePath(meta.code) : COMPARE;
   const content = {
     features: C.features.map((f) => ({
       id: f.id,
@@ -1496,11 +1550,11 @@ ${ldBlock(ld)}
 ${ldBlock(faqLd(content.faq))}
 </head>
 <body>
-${header(A, home, { compare: !!cmp, lang: meta.code, strings })}
+${header(A, home, { compare: !!cmp, compareHref: cmpPath, lang: meta.code, strings })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
-${landingMain({ strings, content, cmp, home, lang: meta.hreflang })}
-${footer(home, { compare: !!cmp, strings })}
+${landingMain({ strings, content, cmp, home, lang: meta.hreflang, compareHref: cmpPath })}
+${footer(home, { compare: !!cmp, compareHref: cmpPath, strings })}
 </body>
 </html>
 `;
@@ -1525,7 +1579,11 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
   <url>
     <loc>${abs('compare')}</loc>
     <lastmod>${cmp.checkedOn > UPDATED ? cmp.checkedOn : UPDATED}</lastmod>
-  </url>` : ''}${cmp ? (cmp.alternatives || []).map((x) => `
+  </url>` : ''}${cmp ? I18N.languages.filter((l) => compareLocale(l.code)).map((l) => `
+  <url>
+    <loc>${abs(`${l.code}/compare`)}</loc>
+    <lastmod>${cmp.checkedOn > UPDATED ? cmp.checkedOn : UPDATED}</lastmod>
+  </url>`).join('') : ''}${cmp ? (cmp.alternatives || []).map((x) => `
   <url>
     <loc>${abs(x.slug)}</loc>
     <lastmod>${cmp.checkedOn > UPDATED ? cmp.checkedOn : UPDATED}</lastmod>
@@ -1645,6 +1703,13 @@ for (const loc of LANGS) files[`${loc.code}/index.html`] = localizeGuideLinks(lo
 for (const loc of LANGS) {
   const pl = pageLocale(loc.code);
   if (pl) for (const g of G.guides) files[`${loc.code}/${g.slug}/index.html`] = localizeGuideLinks(localizedGuidePage(loc, pl, g, cmp), loc.code);
+}
+// A translated compare page exists only for languages with i18n/compare/<code>.json.
+// A removed translation also removes its built page, so the English page shows again.
+if (cmp) for (const loc of LANGS) {
+  const strings = compareLocale(loc.code);
+  if (strings) files[`${loc.code}/compare/index.html`] = comparePage(cmp, { meta: loc, strings, ui: localeStrings(loc.code) });
+  else fs.rmSync(path.join(SITE, loc.code, 'compare'), { recursive: true, force: true });
 }
 files['brand/index.html'] = brandPage(cmp);
 if (C.sponsor) files['sponsor/index.html'] = sponsorPage(C.sponsor, cmp);
