@@ -1,0 +1,27 @@
+---
+title: "故障排查诊断清单"
+description: "当 Maglev 中的下载无法开始、提前停止、卡在“等待中”或因错误信息失败时，按顺序完成这七项快速检查，通常就能找到原因并恢复下载。"
+sidebar:
+  order: 1
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+当 Maglev 出现问题时，请按顺序完成以下检查：
+
+<Steps>
+1. **更新 Maglev。** 打开**设置 → 更新 → 检查更新**，安装任何更新的版本。
+2. **更新视频支持。** 打开**设置 → 视频网站**，点按**立即检查**或**立即更新**。网站经常变化，较新的 yt-dlp 能修复许多失效链接。
+3. **尝试其他画质或“仅音频”。** 有时网站提供的某种格式有问题，而其他格式正常。
+4. **检查暂停规则。** 打开**设置 → 网络**、**设置 → 电源**和**设置 → 计划任务**，确认“仅使用 Wi-Fi”“仅在 VPN 下下载”、电量限制或计划任务没有拦住任务。
+5. **尝试其他网络或关闭 VPN。** 有些网站会限制或屏蔽 VPN 地址。
+6. **在 Maglev 的浏览器中打开页面。** 点按浏览器标签页，看看页面是否要求登录、验证，或者只播放直播流或受保护的流。
+7. **报告 bug。** 如果仍然失败，请打开**设置 → 关于 → 报告 bug**。参见[报告 bug](/maglev/docs/troubleshooting/report-a-bug)。
+</Steps>
+
+## 更多帮助
+
+- [常见问题](/maglev/docs/troubleshooting/common-problems)
+- [下载在后台停止时怎么办](/maglev/docs/troubleshooting/background)
+- [下载器未能启动](/maglev/docs/troubleshooting/app-wont-start)
+- [错误信息参考](/maglev/docs/errors)
