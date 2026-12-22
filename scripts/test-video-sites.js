@@ -618,12 +618,18 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const ktHosts = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
     check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(c, url)') && ktHosts.includes('fun isSongList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
     check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /soundOnly[\s\S]{0,120}if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
-    // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a missing clip never becomes a site outage.
+    // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a broken reader says so.
     check('snapchat: Spotlight, short links, stories and profiles are on the list; the home page is not', ['https://www.snapchat.com/spotlight/W7_abc', 'https://www.snapchat.com/@someone/spotlight/W7_abc', 'https://snapchat.com/t/AbCd1234', 'https://story.snapchat.com/p/x', 'https://www.snapchat.com/add/someone', 'https://www.snapchat.com/@someone'].every((u) => V.isVideoLink(u) && V.videoSiteName(u) === 'Snapchat') && !V.isVideoLink('https://www.snapchat.com/'));
     check('snapchat: only complete clip and share paths match',
       ['HtTpS://Snapchat.COM/t/AbC/?x=1', 'https://www.snapchat.com/@user/spotlight/W7_a-b/'].every((u) => V.isVideoLink(u))
       && ['t/id/more', 'spotlight/id/more', '@user/spotlight/id/more', 'spotlight/id.jpg', 't/id.jpg'].every((p) => !V.isVideoLink('https://snapchat.com/' + p)));
-    check('snapchat: only HTTP responses can report a removed clip', !kt.includes('snapchatFailure(404)'));
+    // Preserve the response code. A successful page with no clip is a different failure.
+    const spotlightRead = /private fun fetchSpotlight\([\s\S]*?\r?\n    \}/.exec(kt)?.[0] ?? '';
+    check('snapchat: only HTTP responses can report a removed clip',
+      !kt.includes('snapchatFailure(404)') && !kt.includes('snapchatFailure(410)')
+      && spotlightRead.includes('val status = conn.responseCode')
+      && spotlightRead.includes('if (status != 200) throw snapchatFailure(status)')
+      && /SnapchatSpotlight\.parse\(page, html\)\s*\?: throw VideoSitesException\(NO_VIDEO,/.test(spotlightRead));
     check('snapchat: both codes end on Close with their own words', ['SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY'].every((c) => V.videoSiteErrorAction(c).primary === 'close' && V.videoSiteErrorAction(c).secondary === null) && M.SITE_SNAPCHAT_DOWN === "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later." && M.SITE_SNAPCHAT_STORY === "Snapchat stories and profiles can't be saved.");
     check('snapchat: public reads use the matching Spotlight page, with guarded redirects and cancellation',
       kt.includes('SnapchatSpotlight.parse(') && kt.includes('VideoHosts.isSnapchatStory(')
