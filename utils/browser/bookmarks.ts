@@ -13,12 +13,21 @@ export interface Bookmark {
   title: string;
   host: string;
   addedAt: number;
+  /**
+   * The folder's name. A name that isn't in the folder list shows the bookmark at the top level, so a damaged or
+   * half-written list never hides a page.
+   */
+  folder?: string;
 }
 
 export const BOOKMARKS_KEY = 'maglev.browser.bookmarks.v1';
 /** Desktop browser libraries often hold a few thousand pages, so an import must not cut them at a few hundred. */
 export const BOOKMARK_CAP = 5000;
 const TITLE_MAX = 200;
+/** Folder names, one level deep, kept apart from the bookmarks so an empty folder survives. */
+export const FOLDERS_KEY = 'maglev.browser.bookmarkFolders.v1';
+export const FOLDER_NAME_MAX = 60;
+export const FOLDER_CAP = 500;
 
 /** The host of an http(s) link without credentials or port, lower case, or ''. */
 function hostFrom(url: string): string {
@@ -39,6 +48,19 @@ export function normalizeUrl(url: string): string {
 }
 
 const cleanTitle = (title: string, fallback: string) => ((title ?? '').replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX) || fallback);
+
+/** A folder name as it is stored: one line, trimmed and capped. '' means no folder. */
+export const cleanFolderName = (name: unknown): string =>
+  typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, FOLDER_NAME_MAX).trim() : '';
+
+/** Folder names are one and the same when they differ only in case. */
+const folderKey = (name: string) => name.toLowerCase();
+
+const withFolder = (b: Bookmark, folder: string): Bookmark => {
+  if (folder) return { ...b, folder };
+  const { folder: _dropped, ...rest } = b;
+  return rest;
+};
 
 /** Reads whatever was stored and keeps only well-formed rows, in stored order. Corrupt JSON gives []. */
 export function parseBookmarks(raw: string | null | undefined): Bookmark[] {
@@ -66,6 +88,7 @@ export function parseBookmarks(raw: string | null | undefined): Bookmark[] {
       title: cleanTitle(typeof o.title === 'string' ? o.title : '', host),
       host,
       addedAt: typeof o.addedAt === 'number' && Number.isFinite(o.addedAt) ? o.addedAt : 0,
+      ...(cleanFolderName(o.folder) ? { folder: cleanFolderName(o.folder) } : {}),
     });
     if (out.length >= BOOKMARK_CAP) break;
   }
@@ -93,13 +116,13 @@ function indexOf(list: readonly Bookmark[]): Map<string, Bookmark> {
 }
 
 /** Adds a page at the end of the list. A page already saved (same normalised address) or a non-web address is refused. */
-export function addTo(list: readonly Bookmark[], url: string, title: string, now: number, id: string): AddResult {
+export function addTo(list: readonly Bookmark[], url: string, title: string, now: number, id: string, folder: string = ''): AddResult {
   const key = normalizeUrl(url);
   if (!key) return { list: [...list], added: null, reason: 'invalid' };
   if (indexOf(list).has(key)) return { list: [...list], added: null, reason: 'exists' };
   if (list.length >= BOOKMARK_CAP) return { list: [...list], added: null, reason: 'full' };
   const host = hostFrom(url);
-  const added: Bookmark = { id, url: url.trim(), title: cleanTitle(title, host), host, addedAt: now };
+  const added = withFolder({ id, url: url.trim(), title: cleanTitle(title, host), host, addedAt: now }, cleanFolderName(folder));
   return { list: [...list, added], added, reason: 'added' };
 }
 
@@ -175,15 +198,157 @@ export const findBookmark = (list: readonly Bookmark[], url: string): Bookmark |
   return (key && indexOf(list).get(key)) || null;
 };
 
+// ---- folders ----
+
+/** Reads the stored folder list: clean names, no repeats. Corrupt JSON gives []. */
+export function parseFolders(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  return mergeFolders([], data);
+}
+
+/** `existing` as it is, then each incoming name that isn't there yet, up to FOLDER_CAP. */
+export function mergeFolders(existing: readonly string[], incoming: unknown): string[] {
+  const out = [...existing];
+  if (!Array.isArray(incoming)) return out;
+  const keys = new Set(out.map(folderKey));
+  for (const raw of incoming) {
+    if (out.length >= FOLDER_CAP) break;
+    const name = cleanFolderName(raw);
+    if (!name || keys.has(folderKey(name))) continue;
+    keys.add(folderKey(name));
+    out.push(name);
+  }
+  return out;
+}
+
+/** The listed spelling of a name, or '' when no folder has it. */
+export function findFolder(folders: readonly string[], name: string | null | undefined): string {
+  const key = folderKey(cleanFolderName(name));
+  return (key && folders.find((f) => folderKey(f) === key)) || '';
+}
+
+/** The folder a bookmark shows in; '' is the top level. */
+export const folderOf = (b: Bookmark, folders: readonly string[]): string => findFolder(folders, b.folder);
+
+/** The bookmarks of one folder ('' for the top level), in stored order. */
+export const bookmarksIn = (list: readonly Bookmark[], folders: readonly string[], folder: string): Bookmark[] => {
+  const want = findFolder(folders, folder);
+  return list.filter((b) => folderOf(b, folders) === want);
+};
+
+/** How many bookmarks each listed folder holds. */
+export function folderCounts(list: readonly Bookmark[], folders: readonly string[]): Map<string, number> {
+  const byKey = new Map(folders.map((f) => [folderKey(f), f]));
+  const counts = new Map(folders.map((f) => [f, 0]));
+  for (const b of list) {
+    const name = b.folder ? byKey.get(folderKey(b.folder)) : undefined;
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export type FolderReason = 'ok' | 'empty' | 'exists' | 'full';
+export interface FolderState {
+  folders: string[];
+  list: Bookmark[];
+}
+
+/**
+ * A new, empty folder. Bookmarks still naming a folder that had gone (top level until now) are cleared of it, so the
+ * new folder doesn't pull them in.
+ */
+export function addFolderTo(state: FolderState, name: string): FolderState & { reason: FolderReason; name: string } {
+  const clean = cleanFolderName(name);
+  const same = { folders: state.folders, list: state.list, name: clean };
+  if (!clean) return { ...same, reason: 'empty' };
+  if (findFolder(state.folders, clean)) return { ...same, reason: 'exists', name: findFolder(state.folders, clean) };
+  if (state.folders.length >= FOLDER_CAP) return { ...same, reason: 'full' };
+  const list = state.list.map((b) => (b.folder && folderKey(b.folder) === folderKey(clean) ? withFolder(b, '') : b));
+  return { folders: [...state.folders, clean], list, reason: 'ok', name: clean };
+}
+
+/** Renames a folder and keeps its bookmarks in it. Changing only the case is allowed; taking another folder's name isn't. */
+export function renameFolderIn(state: FolderState, from: string, to: string): FolderState & { reason: FolderReason; name: string } {
+  const old = findFolder(state.folders, from);
+  const clean = cleanFolderName(to);
+  const same = { folders: state.folders, list: state.list, name: old };
+  if (!old || !clean) return { ...same, reason: 'empty' };
+  const taken = findFolder(state.folders, clean);
+  if (taken && taken !== old) return { ...same, reason: 'exists' };
+  const folders = state.folders.map((f) => (f === old ? clean : f));
+  const list = state.list.map((b) => {
+    if (!b.folder) return b;
+    if (folderKey(b.folder) === folderKey(old)) return withFolder(b, clean);
+    // A stale reference to the new name (top level until now) must not join the renamed folder.
+    return !taken && folderKey(b.folder) === folderKey(clean) ? withFolder(b, '') : b;
+  });
+  return { folders, list, reason: 'ok', name: clean };
+}
+
+export interface RemovedFolder {
+  name: string;
+  index: number;
+  /** The bookmarks that were in it, for Undo. */
+  ids: string[];
+}
+
+/** Deletes a folder. Its bookmarks move to the top level and are never deleted. */
+export function deleteFolderIn(state: FolderState, name: string): FolderState & { removed: RemovedFolder | null } {
+  const old = findFolder(state.folders, name);
+  if (!old) return { ...state, removed: null };
+  const ids: string[] = [];
+  const list = state.list.map((b) => {
+    if (!b.folder || folderKey(b.folder) !== folderKey(old)) return b;
+    ids.push(b.id);
+    return withFolder(b, '');
+  });
+  return { folders: state.folders.filter((f) => f !== old), list, removed: { name: old, index: state.folders.indexOf(old), ids } };
+}
+
+/**
+ * Undo of a delete: the folder comes back where it was, and takes back the bookmarks that are still at the top level
+ * (one moved somewhere else since then stays there). A folder made under the same name meanwhile receives them.
+ */
+export function restoreFolderIn(state: FolderState, removed: RemovedFolder): FolderState {
+  let folders = state.folders;
+  let name = findFolder(folders, removed.name);
+  if (!name) {
+    if (folders.length >= FOLDER_CAP) return state;
+    name = removed.name;
+    folders = [...folders];
+    folders.splice(Math.max(0, Math.min(folders.length, removed.index)), 0, name);
+  }
+  const ids = new Set(removed.ids);
+  const list = state.list.map((b) => (ids.has(b.id) && !folderOf(b, state.folders) ? withFolder(b, name) : b));
+  return { folders, list };
+}
+
+/** Moves bookmarks into a listed folder, or to the top level for ''. An unknown folder changes nothing. */
+export function moveToFolderIn(list: readonly Bookmark[], folders: readonly string[], ids: readonly string[], folder: string): Bookmark[] {
+  const target = findFolder(folders, folder);
+  if (folder && !target) return [...list];
+  const set = new Set(ids);
+  return list.map((b) => (set.has(b.id) && (b.folder ?? '') !== target ? withFolder(b, target) : b));
+}
+
 export interface ImportedLink {
   url: string;
   title: string;
   /** Milliseconds, or null to use the import time. */
   addedAt: number | null;
+  /** The innermost folder the link sat in, if any. */
+  folder?: string;
 }
 
 export interface ImportMerge {
   list: Bookmark[];
+  folders: string[];
   /** New bookmarks that made it in. */
   added: number;
   /** Links already saved, or repeated inside the file. */
@@ -196,8 +361,27 @@ export interface ImportMerge {
  * File import: keeps `existing` as it is, then appends each link whose address isn't saved yet, in file order, until
  * BOOKMARK_CAP. Links are trusted only as far as normalizeUrl goes: a non-web address is dropped without a count.
  */
-export function mergeImported(existing: readonly Bookmark[], links: readonly ImportedLink[], now: number, makeId: () => string): ImportMerge {
+export function mergeImported(
+  existing: readonly Bookmark[],
+  links: readonly ImportedLink[],
+  now: number,
+  makeId: () => string,
+  existingFolders: readonly string[] = [],
+): ImportMerge {
   const out = [...existing];
+  // A folder is created only when a new link goes into it, so a file full of saved pages adds no empty folders.
+  const folders = [...existingFolders];
+  const byKey = new Map(folders.map((f) => [folderKey(f), f]));
+  const folderFor = (raw: string | undefined): string => {
+    const name = cleanFolderName(raw);
+    if (!name) return '';
+    const known = byKey.get(folderKey(name));
+    if (known) return known;
+    if (folders.length >= FOLDER_CAP) return '';
+    folders.push(name);
+    byKey.set(folderKey(name), name);
+    return name;
+  };
   const keys = new Set(indexOf(existing).keys());
   let added = 0;
   let duplicates = 0;
@@ -215,15 +399,16 @@ export function mergeImported(existing: readonly Bookmark[], links: readonly Imp
       continue;
     }
     const host = hostFrom(l.url);
-    out.push({ id: makeId(), url: l.url.trim(), title: cleanTitle(l.title, host), host, addedAt: l.addedAt ?? now });
+    out.push(withFolder({ id: makeId(), url: l.url.trim(), title: cleanTitle(l.title, host), host, addedAt: l.addedAt ?? now }, folderFor(l.folder)));
     added++;
   }
-  return { list: out, added, duplicates, overCap };
+  return { list: out, folders, added, duplicates, overCap };
 }
 
 // ---- store ----
 
 let cache: Bookmark[] | null = null;
+let folderCache: string[] | null = null;
 let counter = 0;
 const listeners = new Set<() => void>();
 
@@ -239,20 +424,89 @@ export function listBookmarks(): Bookmark[] {
   return cache;
 }
 
-function commit(next: Bookmark[]): void {
-  cache = next;
+export function listFolders(): string[] {
+  if (folderCache) return folderCache;
+  let raw: string | null = null;
   try {
-    kvSet(BOOKMARKS_KEY, JSON.stringify(next));
+    raw = kvGet(FOLDERS_KEY);
+  } catch {
+    // Unreadable: the bookmarks show at the top level for this session.
+  }
+  folderCache = parseFolders(raw);
+  return folderCache;
+}
+
+function persist(key: string, value: unknown): void {
+  try {
+    kvSet(key, JSON.stringify(value));
   } catch {
     // Kept in memory only.
+  }
+}
+
+/** Writes what changed and refreshes the screens once. Folders are written first: a bookmark never points ahead of them. */
+function commit(next: Bookmark[], folders: string[] = listFolders()): void {
+  if (folders !== listFolders()) {
+    folderCache = folders;
+    persist(FOLDERS_KEY, folders);
+  }
+  if (next !== listBookmarks()) {
+    cache = next;
+    persist(BOOKMARKS_KEY, next);
   }
   listeners.forEach((l) => l());
 }
 
+const folderState = (): FolderState => ({ folders: listFolders(), list: listBookmarks() });
+
+/** Creates a folder. `name` is the stored spelling, also when it already existed. */
+export function createFolder(name: string): { reason: FolderReason; name: string } {
+  const r = addFolderTo(folderState(), name);
+  if (r.reason === 'ok') commit(r.list.some((b, i) => b !== listBookmarks()[i]) ? r.list : listBookmarks(), r.folders);
+  return { reason: r.reason, name: r.name };
+}
+
+export function renameFolder(from: string, to: string): { reason: FolderReason; name: string } {
+  const r = renameFolderIn(folderState(), from, to);
+  if (r.reason === 'ok') commit(r.list, r.folders);
+  return { reason: r.reason, name: r.name };
+}
+
+export function deleteFolder(name: string): RemovedFolder | null {
+  const r = deleteFolderIn(folderState(), name);
+  if (r.removed) commit(r.list, r.folders);
+  return r.removed;
+}
+
+export function restoreFolder(removed: RemovedFolder): void {
+  const r = restoreFolderIn(folderState(), removed);
+  commit(r.list, r.folders);
+}
+
+export function moveToFolder(ids: readonly string[], folder: string): void {
+  commit(moveToFolderIn(listBookmarks(), listFolders(), ids, folder));
+}
+
+/** Removes several at once and returns each with its position, for one Undo. */
+export function removeBookmarks(ids: readonly string[]): { bookmark: Bookmark; index: number }[] {
+  const set = new Set(ids);
+  const list = listBookmarks();
+  const removed = list.map((bookmark, index) => ({ bookmark, index })).filter((r) => set.has(r.bookmark.id));
+  if (removed.length) commit(list.filter((b) => !set.has(b.id)));
+  return removed;
+}
+
+/** Puts them back, lowest position first, so each lands where it was. */
+export function restoreBookmarks(removed: readonly { bookmark: Bookmark; index: number }[]): void {
+  let next = listBookmarks();
+  for (const r of removed) next = restoreIn(next, r.bookmark, r.index);
+  commit(next);
+}
+
 const newId = (now: number) => `bm-${now.toString(36)}-${(counter++).toString(36)}`;
 
-export function addBookmark(url: string, title: string, now: number = Date.now()): AddResult {
-  const r = addTo(listBookmarks(), url, title, now, newId(now));
+export function addBookmark(url: string, title: string, now: number = Date.now(), folder: string = ''): AddResult {
+  const r = addTo(listBookmarks(), url, title, now, newId(now), findFolder(listFolders(), folder));
   if (r.added) commit(r.list);
   return r;
 }
@@ -297,14 +551,22 @@ export function importBookmarks(incoming: unknown): number {
   return next.length - before.length;
 }
 
+/** Merges a backup's folder list into this phone's. */
+export function importFolders(incoming: unknown): void {
+  const before = listFolders();
+  const next = mergeFolders(before, incoming);
+  if (next.length !== before.length) commit(listBookmarks(), next);
+}
+
 /** Adds links read from a bookmarks file after the saved ones. One write and one refresh, however many. */
 export function importBookmarkLinks(
   links: readonly ImportedLink[],
   now: number = Date.now(),
 ): Omit<ImportMerge, 'list'> & { undo: (() => number) | null } {
   const before = listBookmarks();
-  const r = mergeImported(before, links, now, () => newId(now));
-  if (r.added > 0) commit(r.list);
+  const foldersBefore = listFolders();
+  const r = mergeImported(before, links, now, () => newId(now), foldersBefore);
+  if (r.added > 0) commit(r.list, r.folders.length === foldersBefore.length ? foldersBefore : r.folders);
   return {
     added: r.added,
     duplicates: r.duplicates,
@@ -318,7 +580,11 @@ export function importBookmarkLinks(
             const now = listBookmarks();
             const next = now.filter((b) => !ids.has(b.id));
             if (next.length === now.length) return 0;
-            commit(next);
+            // Folders the import made go too, unless something is in them now.
+            const made = new Set(r.folders.slice(foldersBefore.length));
+            const counts = folderCounts(next, listFolders());
+            const folders = listFolders().filter((f) => !made.has(f) || (counts.get(f) ?? 0) > 0);
+            commit(next, folders.length === listFolders().length ? listFolders() : folders);
             return now.length - next.length;
           }
         : null,
@@ -336,7 +602,12 @@ export function useBookmarks(): Bookmark[] {
   return useSyncExternalStore(subscribeBookmarks, listBookmarks, listBookmarks);
 }
 
+export function useFolders(): string[] {
+  return useSyncExternalStore(subscribeBookmarks, listFolders, listFolders);
+}
+
 /** Test hook: forget the in-memory copy so the next read goes to the kv store. */
 export function resetBookmarksCache(): void {
   cache = null;
+  folderCache = null;
 }
