@@ -201,3 +201,14 @@ PostSelectionTest covers mixed X data, interrupted positional entries and
 500 items. scripts/test-video-sites.js checks URL shapes, retry routing,
 refresh refusal and the picker bindings. On device, tick items 1 and 500,
 return to the first page and verify the count and both original filenames.
+
+## Photo names at the first probe
+
+PhotoSuffix follows a queue-generated name through the initial response,
+existing-file inspection and reservation. A CDN may serve JPEG at a PNG
+address or the reverse. The post queue supplies the stem and the extension
+flag. The first probe uses an explicit JPEG or PNG type for these suffixes.
+An unknown type, unmarked name or old record keeps its extension. Resumes
+keep the name already tied to their partial file. The model checks that both
+inspection and reservation use the same proposal, including a dotted stem
+and the post position. The transfer tests check the HTTP response and saved bytes.

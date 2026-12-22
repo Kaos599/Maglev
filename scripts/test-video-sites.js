@@ -962,6 +962,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const C = (await import('../constants/copy.ts')).photoCopy;
     check('kotlin card: the All words are the app\'s', qt.includes(`ALL = "${C.allLabel}"`) && qt.includes(`"${C.allOneByOne('best')}"`) && qt.includes(`"${C.allOneByOne('720p').replace('720p', '$quality')}"`) && C.youllGetItems(3, 2) === "You'll get 3 photos and 2 videos" && C.youllGetItems(1, 1) === "You'll get 1 photo and 1 video" && C.youllGetItems(0, 2) === "You'll get 2 videos");
     check('kotlin card: the photo words are the app\'s', qt.includes(`PHOTO = "${C.label}"`) && qt.includes(`"${C.youllGetOne(1080, 1350).replace('1080 × 1350', '$width × $height')}"`) && qt.includes(`"${C.picked(3, 6).replace('3', '$n').replace('6', '$total')}"`) && [C.pickAll, C.clearAll, C.noPreview].every(label => qt.includes(`"${label}"`)) && qt.includes(`"${C.oneByOne}"`));
+    check('post photos mark their generated suffix for the transfer finishing the file',
+      /fun photoAddOptions\([\s\S]*?opts\["photoSuffix"\] = true/.test(kInfo)
+      && read(`${KT}videosites/PlaylistQueue.kt`).includes('VideoSiteInfo.photoAddOptions(photo, url, name, folder'));
     check('kotlin info: both builders pick photos the same way', read(`${KT}videosites/VideoSiteInfo.kt`).includes('fun photosOf') && read(`${KT}videosites/VideoSiteInfo.kt`).includes('photosOf(r),'));
     const opts = read('app/download-options.tsx');
     check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: all \? allQueueQuality\(videoPrefs\.streamQuality\) : 'photo'/.test(opts));

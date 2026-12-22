@@ -175,6 +175,7 @@ class PostSelectionTest {
             val name = VideoSiteInfo.withExt(VideoSiteInfo.cleanTitle(entry.getValue("title")), photo.ext)
             val options = VideoSiteInfo.photoAddOptions(photo, link, name, null)
             assertEquals(true, options["fromRead"])
+            assertEquals(true, options["photoSuffix"])
             rows.add(mapOf("page_url" to options["pageUrl"], "origin" to BatchRules.mark("garden", id), "state" to "queued"))
             assertTrue(selected.hasCopy(rows))
             photo.url to options["name"]

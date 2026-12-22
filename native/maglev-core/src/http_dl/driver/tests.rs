@@ -2146,3 +2146,25 @@ fn the_start_sweeps_stale_sidecar_temp_files_from_download_folders() {
     assert!(users.exists(), "only staged sidecars are Maglev's to delete");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn post_photo_preserves_unmarked_names_and_unknown_types() {
+    let mut rec: DlRecord = serde_json::from_value(json!({
+        "id":"dl_original", "requested_name":"My.photo 3.png", "from_read":true, "page_url":"https://site.test/post"
+    })).unwrap();
+    let proposed = |r: &DlRecord, mime| transfer::proposed_name(r, "server.png", mime);
+    assert!(!rec.photo_suffix);
+    assert_eq!(proposed(&rec, Some("image/jpeg")), "My.photo 3.png");
+    rec.photo_suffix = true;
+    for mime in [None, Some("image/png"), Some("application/octet-stream"), Some("application/pdf")] {
+        assert_eq!(proposed(&rec, mime), "My.photo 3.png");
+    }
+    assert_eq!(proposed(&rec, Some("IMAGE/JPEG; charset=binary")), "My.photo 3.jpg");
+    rec.requested_name = Some("Garden.jpeg".to_string());
+    assert_eq!(proposed(&rec, Some("image/png")), "Garden.png");
+    rec.from_read = false;
+    assert_eq!(proposed(&rec, Some("image/png")), "Garden.jpeg");
+    rec.from_read = true;
+    rec.page_url = None;
+    assert_eq!(proposed(&rec, Some("image/png")), "Garden.jpeg");
+}

@@ -234,6 +234,8 @@ object VideoSiteInfo {
         if (noSite) opts["stats"] = mapOf("via" to "video", "noSite" to true)
         opts["pageUrl"] = pageUrl
         opts["fromRead"] = true
+        // The post queue supplies the suffix. A CDN can encode a different image format at that URL.
+        opts["photoSuffix"] = true
         opts["name"] = name
         if (folder != null) opts["folder"] = folder
         return opts
