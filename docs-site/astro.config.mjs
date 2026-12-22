@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
+import { sidebarLabels } from './src/components/sidebarLabels.ts';
 
 /** Non-English docs languages. English is the root locale, so it has no folder. */
 const LOCALES = {
@@ -31,7 +32,7 @@ const cleanExtensionlessUrls = {
   name: 'maglev:clean-extensionless-urls',
   hooks: {
     'astro:build:done': async ({ dir }) => {
-      const { readdir, readFile, writeFile } = await import('node:fs/promises');
+      const { readdir, readFile, stat, writeFile } = await import('node:fs/promises');
       const path = await import('node:path');
       const { fileURLToPath } = await import('node:url');
       const distDir = fileURLToPath(dir);
@@ -143,7 +144,47 @@ const cleanExtensionlessUrls = {
           .replace(/[ \t]*<xhtml:link[^>]*href="([^"]+)"[^>]*\/>\r?\n?/g, (line, href) => (isFallback(href) ? '' : line))
           .replace(/href="https:\/\/harshdayal\.dev\/maglev\/docs\/"/g, 'href="https://harshdayal.dev/maglev/docs"')
           .replace(/[ \t]*<url>\s*<loc>([^<]+)<\/loc>[\s\S]*?<\/url>\r?\n?/g, (block, loc) => (isFallback(loc) ? '' : block));
-        await writeFile(sitemapFile, cleanedXml);
+
+        // <lastmod> is the newest mtime of the .md/.mdx file that produced the page.
+        // The sitemap is one long line of <url> blocks, so each block is handled on its own.
+        const sourceFiles = (loc) => {
+          const rel = loc === DOCS_URL ? '' : loc.startsWith(`${DOCS_URL}/`) ? loc.slice(DOCS_URL.length + 1) : null;
+          if (rel === null) return [];
+          const base = rel ? path.join(docsRoot, rel) : docsRoot;
+          return rel
+            ? [`${base}.md`, `${base}.mdx`, path.join(base, 'index.md'), path.join(base, 'index.mdx')]
+            : [path.join(base, 'index.md'), path.join(base, 'index.mdx')];
+        };
+        const mtimeOf = async (file) => {
+          try {
+            return (await stat(file)).mtimeMs;
+          } catch {
+            return 0;
+          }
+        };
+        const lastmods = new Map();
+        const lastmodOf = (loc) => {
+          if (!lastmods.has(loc)) {
+            lastmods.set(
+              loc,
+              Promise.all(sourceFiles(loc).map(mtimeOf)).then((times) => Math.max(0, ...times)),
+            );
+          }
+          return lastmods.get(loc);
+        };
+        const datedXml = (
+          await Promise.all(
+            cleanedXml.split(/(?=<url>)/).map(async (part) => {
+              const loc = part.startsWith('<url>') ? part.match(/<loc>([^<]+)<\/loc>/)?.[1] : undefined;
+              if (!loc) return part;
+              const mtime = await lastmodOf(loc);
+              // No source file, no date: never guess one. The day is the file's mtime in UTC.
+              if (!mtime) return part;
+              return part.replace('</loc>', `</loc><lastmod>${new Date(mtime).toISOString().slice(0, 10)}</lastmod>`);
+            }),
+          )
+        ).join('');
+        await writeFile(sitemapFile, datedXml);
       } catch {
         // no site configured, so no sitemap
       }
@@ -188,43 +229,52 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Start here',
+          translations: sidebarLabels['Start here'],
           items: [{ autogenerate: { directory: 'start' } }],
         },
         {
           label: 'Guides',
+          translations: sidebarLabels.Guides,
           collapsed: true,
           items: [{ autogenerate: { directory: 'guides' } }],
         },
         {
           label: 'Troubleshooting',
+          translations: sidebarLabels.Troubleshooting,
           items: [{ autogenerate: { directory: 'troubleshooting' } }],
         },
         {
           label: 'Error messages',
+          translations: sidebarLabels['Error messages'],
           collapsed: true,
           items: [{ autogenerate: { directory: 'errors' } }],
         },
         {
           label: 'FAQ',
+          translations: sidebarLabels.FAQ,
           items: [{ autogenerate: { directory: 'faq' } }],
         },
         {
           label: 'Reference',
+          translations: sidebarLabels.Reference,
           items: [
             { autogenerate: { directory: 'reference' } },
-            { label: 'All settings', link: '/settings' },
+            { label: 'All settings', translations: sidebarLabels['All settings'], link: '/settings' },
           ],
         },
         {
           label: 'Release notes',
+          translations: sidebarLabels['Release notes'],
           link: '/changelog',
         },
         {
           label: 'For AI assistants',
+          translations: sidebarLabels['For AI assistants'],
           link: '/for-ai',
         },
         {
           label: 'Contribute',
+          translations: sidebarLabels.Contribute,
           link: '/contribute',
         },
       ],
