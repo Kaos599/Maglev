@@ -345,7 +345,7 @@ impl Downloads {
             auth,
             origin_host: host.clone(),
         };
-        stream::probe(&ctx, clean.as_str()).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
+        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
     }
 
     /// Kotlin finished (or failed) joining parts or extracting the audio track into `<name>`.

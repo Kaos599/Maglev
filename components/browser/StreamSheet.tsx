@@ -21,7 +21,7 @@ import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
-import { audioLabel, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
+import { audioLabel, audioTracksFor, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
@@ -115,7 +115,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       const outcome = await probeStreamWithAgents(
         {
           headersFor: streamHeaders,
-          probeStream: (link, options) => probeStream(link, { ...options, mediaDiagnostics }),
+          probeStream: (link, options) => probeStream(link, { ...options, mediaDiagnostics, listStreamQualities: true }),
           resolveFreshStreamLink,
           cookieFor: getCookies,
         },
@@ -127,8 +127,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       if (res.ok) {
         accepted.current = { url: outcome.url, userAgent: outcome.userAgent };
         setProbe(res);
-        setVariantId(pickStreamVariant(res.variants, getBrowserPrefs().streamQuality)?.id ?? null);
-        setAudioId(defaultAudio(res.audioTracks));
+        const initial = pickStreamVariant(res.variants, getBrowserPrefs().streamQuality);
+        setVariantId(initial?.id ?? null);
+        setAudioId(defaultAudio(audioTracksFor(initial, res.audioTracks)));
         if (!editedRef.current) {
           const next = preferredStreamName({
             pageTitle,
@@ -188,11 +189,14 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   if (!it) return null;
   const adding = phase === 'adding';
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
+  const tracks = probe ? audioTracksFor(variant, probe.audioTracks) : [];
+  const selection = probe && variant ? buildSelection(probe.kind, probe, variant, audioId) : null;
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
   // `queued` adds the stream paused ("Add to queue"): it waits on Transfers under Not started.
   const start = async (queued = false) => {
     if (phase !== 'ready' || !probe || !variant) return;
+    if (!selection) return;
     if (startedRef.current) return;
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
@@ -214,7 +218,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
         ...(clean ? { name: clean } : {}),
         ...saveOptions(save.target),
-        stream: buildSelection(probe.kind, probe, variant, audioId),
+        stream: selection,
         ...(queued ? { paused: true, queued: true } : {}),
       });
       if (mine !== token.current) return;
@@ -273,6 +277,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                   onPress={() => {
                     haptic('select');
                     setVariantId(v.id);
+                    setAudioId((current) => defaultAudio(audioTracksFor(v, probe.audioTracks), current));
                   }}
                 />
               ))}
@@ -281,10 +286,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               <>
                 <Text style={styles.label}>{streamSheet.audio}</Text>
                 <View style={styles.cards} accessibilityRole="radiogroup">
-                  {probe.audioTracks.map((t, i) => (
+                  {tracks.map((t) => (
                     <RadioCard
                       key={t.id}
-                      title={audioLabel(t, i)}
+                      title={audioLabel(t, probe.audioTracks.indexOf(t))}
                       description=""
                       icon="play"
                       selected={t.id === audioId}
@@ -296,6 +301,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                   ))}
                 </View>
               </>
+            ) : variant?.audio === 'separate' && variant.audioTrackIds && tracks.length === 1 && probe.audioTracks.length > 1 ? (
+              <NoteRow text={`${streamSheet.audio} · ${audioLabel(tracks[0], probe.audioTracks.indexOf(tracks[0]))}`} />
             ) : null}
             <TextField
               onSurface
@@ -329,7 +336,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               size="lg"
               fullWidth
               loading={adding && queuedAdd}
-              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || !variant || save.blocked}
+              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || !variant || !selection || save.blocked}
               onPress={() => void start(true)}
             />
           )}
@@ -347,7 +354,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={onClose} />
             ) : (
               <View style={styles.startCell}>
-                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || doesntFit || save.blocked} onPress={() => void start()} />
+                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked} onPress={() => void start()} />
               </View>
             )}
           </View>

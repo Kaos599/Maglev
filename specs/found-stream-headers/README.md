@@ -76,6 +76,8 @@ Each `.cfg` uses three User-Agents, keeps up to two per found item, and lets TLC
 | `YouStart` | `StreamSheet.tsx` `start`: passes the link and User-Agent that got the 2xx to `downloadHeaders` and `startDownload`, instead of `it.url` and `it.userAgent`. |
 | `Downloading` | The download runs in the engine (`driver.rs` sends the given User-Agent on the playlist, key and segment requests). No sheet code runs. |
 | Every probe's headers | `components/browser/FoundDownload.tsx` `downloadHeaders`: Referer, Origin and cookies come from the item for every candidate; only the User-Agent changes between tries. |
+| [Interactive HLS probing](VariantProbe.md) | `StreamSheet.tsx` and the typed stream check in `app/add-download.tsx` request the list. `driver/options.rs` and `driver/stream_run.rs` pass the opt-in to `stream/mod.rs` where `probe_master` tries at most three advertised child URLs in one round. HTTP 403, 404 and 410 discard failed rows including fragment aliases. Terminal errors stop the round. |
+| [Quality and audio choice](VariantChoice.md) | `stream/plan.rs` preserves original variant IDs and lists each variant's available audio IDs. `streamChoice.ts` and `StreamSheet.tsx` limit choices to that set. `select_hls` resolves the chosen quality without retrying a different rendition. |
 
 ## On a phone
 
