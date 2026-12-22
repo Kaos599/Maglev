@@ -103,7 +103,7 @@ export function isPhotoName(name: string): boolean {
 
 /** A queue mark survives a rename. Never refresh its video from a different item at the same slot. */
 export function hasVideoOrigin(origin?: string | null): boolean {
-  return /(?:^|:)video-\d+@/.test(origin ?? '');
+  return /(?:^|:)video-\d+(?:@|$)/.test(origin ?? '');
 }
 
 export function matchesMarkedVideo(origin: string | null | undefined, id: string): boolean {
@@ -114,7 +114,7 @@ export function matchesMarkedVideo(origin: string | null | undefined, id: string
 
 /** New direct and queue adds carry the selected image even after a rename. */
 export function hasPhotoOrigin(origin?: string | null): boolean {
-  return /(?:^|:)photo-\d+@/.test(origin ?? '');
+  return /(?:^|:)photo-\d+(?:@|$)/.test(origin ?? '');
 }
 
 /** Older imports only recorded a page. A marked add must resolve to exactly one original. */

@@ -58,7 +58,7 @@ PostSelectionTest exercises the six-item selection, adjacent indices, changed or
 
 ## What the models leave out
 
-Selection is per open form. An initial single photo on its own has no checkbox. The refresh model covers the waiting tap separately and abstracts a changed mode as changed keys. The chooser models an ordered queue. Refresh models two slots on a representative read, checked independently. An unchanged URL serving different bytes is indistinguishable. Photo identity uses provider ids where supplied, otherwise the original URL. For Instagram CDN image files the path identifies the original across query renewals. Other URL changes without an id require review. Legacy downloads without a selection mark use the saved place. Backup imports have no picker snapshot and keep their existing restore path. The [queue model](../video-sites-quick/) covers reads, jobs, retries and recovery after submission.
+Selection is per open form. An initial single photo on its own has no checkbox. The refresh model covers the waiting tap separately and abstracts a changed mode as changed keys. The chooser models an ordered queue. Refresh models two slots on a representative read, checked independently. An unchanged URL serving different bytes is indistinguishable. Photo identity uses provider ids where supplied, otherwise the original URL. For Instagram CDN image files the path identifies the original across query renewals. Other URL changes without an id require review. Legacy post origins containing only a position cannot refresh automatically. Downloads with no origin at all retain the existing page lookup. Backup imports have no picker snapshot and keep their existing restore path. The [queue model](../video-sites-quick/) covers reads, jobs, retries and recovery after submission.
 
 ## Source and device checks
 
@@ -177,3 +177,27 @@ PhotoCollision varies URL equality independently within each rendition.
 A changed rendition or server URL after an error can succeed as a fresh
 add (same_link in the Rust driver). Only an engine collision can lead to
 settlePhotoCollision. RetryChangedUrl wrongly retries the failed owner.
+
+## Mixed posts, old queues and large boards
+
+PostReview models one decision and a two-page board with a short final page.
+Decide assumes a matching reread for verified media. Identity and MarkedVideo
+separately check replacements. Responds assumes a fair decision even while
+the user pages through the board.
+
+- PhotoReader.xMediaId checks explicit identifiers and the video CDN paths
+  used by the [yt-dlp X reader](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/twitter.py).
+  Missing or conflicting evidence leaves the video unavailable. The drop
+  and first designs lose a verified variant or accept conflicting variants.
+- PlaylistQueue.runVideo and findAdd can recover an exact queue receipt.
+  An unresolved positional entry requires Choose again in queue details.
+  reselectPost opens a fresh read with the original privacy and sign-in
+  exclusions. The position design incorrectly assumes the old slot is safe.
+- Turn maps to PostPicker.showPage. Each page holds at most eight cells
+  (two in the model). Selection remains on the entire post. The eager design
+  retains cells across pages. PreviewWindow covers late callbacks and eviction.
+
+PostSelectionTest covers mixed X data, interrupted positional entries and
+500 items. scripts/test-video-sites.js checks URL shapes, retry routing,
+refresh refusal and the picker bindings. On device, tick items 1 and 500,
+return to the first page and verify the count and both original filenames.

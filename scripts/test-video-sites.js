@@ -356,6 +356,20 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check("Choose videos' read error takes its buttons from videoSiteErrorAction and its title from videoReadErrorTitle",
       /videoSiteErrorAction\(errorCode/.test(errBlock) && /openBrowser\(router/.test(errBlock) && /videoReadErrorTitle\(errorCode\)/.test(errBlock) && /primary=\{button\(steps\.primary\)\}/.test(errBlock) && !/primary=\{\{ label: C\.tryAgain/.test(errBlock));
     const PLb = await import('../utils/videoPlaylist.ts');
+    const oldPost = { quality: 'photo', pageUrl: 'https://x.com/a/status/123456', noSite: true, signIn: 'off',
+      entries: [{ id: 'photo-3', result: 'failed' }] };
+    const reopen = PLb.reselectPost?.(oldPost);
+    check('an old post opens a fresh private chooser instead of retrying a position',
+      reopen?.url === oldPost.pageUrl && reopen.private === '1' && reopen.fresh === '1' && reopen.account === 'off' &&
+      choose.includes('reselectPost(queue)') && choose.includes("pathname: '/download-options'"));
+    for (const result of ['stopped', 'no_space', 'timeout', 'listStopped']) {
+      check('legacy mixed video needs reselection after ' + result, !!PLb.reselectPost?.({
+        ...oldPost, quality: '720p', entries: [{ id: 'video-2', kind: 'video', result }],
+      }));
+    }
+    check('ordinary retries, backups, batches and completed entries stay separate', typeof PLb.reselectPost === 'function' &&
+      [{ batch: true }, { quality: '720p' }, ...['restore-1', 'photo-3@abc'].map(id => ({ entries: [{ id, result: 'failed' }] })),
+        ...['added', 'duplicate'].map(result => ({ entries: [{ id: 'photo-3', result }] }))].every(change => !PLb.reselectPost({ ...oldPost, ...change })));
     const blockedQueue = [{ result: 'failed', code: 'SITE_BLOCKS_READER' }, { result: 'failed', code: 'SITE_FAILED' }, { result: 'timeout' }];
     check('a song or video the site blocked is never offered Try again in a list, one by one or all failed', PLb.retryableEntries(blockedQueue, 'done').length === 2 && PLb.retryableEntries(blockedQueue, 'stopped').length === 2 && /!blocksRetry\(item\.code\)/.test(choose));
     check('a list whose songs the site blocked still says they couldn\'t be downloaded', PLb.notAddedCount(blockedQueue) === 3 && /const requested = q\.total \+ \(q\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(q\.entries\)(, already)?\)/.test(read('components/transfers/WorkRows.tsx')) && /const requested = queue\.total \+ \(queue\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(queue\.entries\)(, already)?\)/.test(choose));
@@ -589,6 +603,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
       const vs2 = read(`${KT2}videosites/VideoSites.kt`);
       const pr = read(`${KT2}videosites/PhotoReader.kt`);
+      const pattern = pr.match(/X_VARIANT = Regex\("""([^"]+)"""\)/)?.[1];
+      const variant = pattern ? new RegExp(pattern) : null;
+      const cdn = 'https://video.twimg.com/';
+      check('X variant paths supply a media id only from the video CDN', !!variant &&
+        ['ext_tw', 'amplify'].every(kind => variant.exec(cdn + kind + '_video/123456/vid/a.mp4?x=2')?.[1] === '123456') &&
+        ['https://example.org/ext_tw_video/123456/a', cdn + 'x?path=ext_tw_video/123456/a', cdn + 'ext_tw_video/123456a/a',
+          cdn + 'ext_tw_video_thumb/123456/a'].every(url => !variant.test(url)) &&
+        pr.includes('xMediaId(m)') && pr.includes('ids.singleOrNull()'));
       check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
       check('kotlin: only a tweet mixes its photos into a video read, and not when one item is picked', /if \(!PhotoReader\.mixes\(read\.url\) \|\| VideoHosts\.photoPosition\(read\.url\) != null\) return answer/.test(vs2) && /fun mixes\(url: String\): Boolean = siteOf\(url\) == "X"/.test(pr));
       check('kotlin: Pinterest gives its photo pins\' sizes through yt-dlp', /startsWith\("Pinterest", ignoreCase = true\)/.test(vs2) && /VideoHosts\.isInstagram\(url\) \|\| VideoHosts\.isPinterest\(url\)/.test(vs2));
@@ -884,6 +906,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     }
     check('direct photo and malformed marks', RF.pickSamePhoto({photos:shifted},entries[0].url,entries[0].id)?.position === 1 &&
       RF.pickSamePhoto(six,entries[0].url,'q:photo-2@bad') === null);
+    check('an old positional origin cannot silently refresh from a new occupant',
+      RF.pickSamePhoto(six, entries[0].url, 'q:photo-2') === null && !RF.matchesMarkedVideo('q:video-3', 'different'));
     check('all queue recovery paths check selection marks', queueCode.includes('BatchRules.recoveredAdd(downloads,'));
     // Kotlin: the read, the trim, the queue and the card.
     const vs = read(`${KT}videosites/VideoSites.kt`);
@@ -913,6 +937,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin card: user picks reach the queue, empty picks cannot start it', flow.includes('val picked = selection.picked(postTiles(v.info, withVideos))') &&
       flow.includes('if (picked.isEmpty()) return') && flow.includes('itemsSpec(v.info, link, withVideos, quality, picked)') && flow.includes('postEntries(picked, count, base, withVideos)'));
     const picker = read(`${KT}share/PostPicker.kt`);
+    check('large boards build only one page of cells and reset preview bindings before paging',
+      !picker.includes('for (tile in post.tiles)') && picker.includes('postPage(') &&
+      /post.previews.show\(emptyList\(\)\)[\s\S]*strip.removeAllViews\(\)/.test(picker) && picker.includes('pictures.clear()'));
+    const runVideo = pq.slice(pq.indexOf('private fun runVideo('));
+    check('legacy post recovery requires an exact mark before another read',
+      pq.split('if (legacyPost(q, e)) return@recoveredAdd null').length === 3 &&
+      runVideo.indexOf('if (legacyPost(q, e)) {') > runVideo.indexOf('BatchRules.recoveredAdd(list, qid, eid, batch)') &&
+      runVideo.indexOf('if (legacyPost(q, e)) {') < runVideo.indexOf('val holder = "queue-$qid-$eid"'));
     check('both pickers disable unidentified videos and count only available choices',
       gridSrc.includes('disabled={disabled || !tile.selectable}') && gridSrc.includes('itemCount === available') &&
       gridSrc.includes("itemTiles.filter(t => t.kind === 'video' && t.checked)") &&

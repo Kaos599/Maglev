@@ -17,7 +17,7 @@ import { isMusicLink, isVideoSiteErrorCode, videoSiteErrorAction, videoSiteError
 import { openBrowser } from '../utils/browser/openBrowser';
 import {
   PLAYLIST_QUALITIES, addedCount, alreadyCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
-  blocksRetry, notAddedCount, playlistNumber, rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
+  blocksRetry, notAddedCount, reselectPost, playlistNumber, rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
 import { batchDone, listStoppedLine } from '../components/transfers/useVideoWork';
 
@@ -622,7 +622,8 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const sites = Object.keys(queue.stoppedSites ?? {});
   const stoppedLine = isBatch ? (sites.length ? sites.map((site) => BC.siteStopped(site)).join(' ') : null) : listStoppedLine(queue);
   // A batch's Try again would start a playlist queue, so only a playlist queue offers it.
-  const retryable = isBatch ? 0 : retryableEntries(queue.entries, queue.state).length;
+  const reopen = settled ? reselectPost(queue) : null;
+  const retryable = isBatch || reopen ? 0 : retryableEntries(queue.entries, queue.state).length;
   const batchFailed = (queue.counts?.failed ?? 0) + (queue.counts?.timeout ?? 0);
   const requested = queue.total + (queue.omittedVideos ?? 0);
   const headline = isBatch
@@ -649,6 +650,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.count} accessibilityLiveRegion="polite">{headline}</Text>
+            {reopen ? <Text style={styles.meta}>{C.oldSelection}</Text> : null}
             {queue.omittedVideos ? <Text style={styles.meta}>{C.omittedVideos(queue.omittedVideos)}</Text> : null}
             {stoppedLine ? <Text style={styles.meta}>{stoppedLine}</Text> : null}
             {needAccount > 0 && !running ? <Text style={styles.meta}>{signInCopy.queueNeedAccount(needAccount)}</Text> : null}
@@ -660,7 +662,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         renderItem={({ item, index }) => {
           const failed = item.result === 'failed';
           // One failed video can run again by itself once the list has ended.
-          const canRetryOne = !isBatch && settled && queue.state === 'done' && (failed || item.result === 'timeout') && !blocksRetry(item.code);
+          const canRetryOne = !reopen && !isBatch && settled && queue.state === 'done' && (failed || item.result === 'timeout') && !blocksRetry(item.code);
           return (
             <View style={[styles.resultRow, canRetryOne && styles.resultRowInline]}>
               <View style={styles.resultText}>
@@ -674,7 +676,8 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       />
       {settled ? (
         <View style={styles.bottom}>
-          {canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
+          {reopen ? <Button label={C.chooseAgain} size="lg" fullWidth disabled={busy} onPress={() => router.push({ pathname: '/download-options', params: reopen })} /> : null}
+          {!reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
           {retryable > 0 ? <Button label={queue.state === 'done' ? C.tryAgainFailed(retryable) : C.tryAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
           <Button label={C.done} size="lg" fullWidth disabled={busy} onPress={() => void done()} />
         </View>

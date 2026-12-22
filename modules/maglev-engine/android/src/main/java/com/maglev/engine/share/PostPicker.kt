@@ -33,7 +33,13 @@ class PostPicker(
     private val available = post.tiles.count { it.selectable }
     private val count = TextView(context)
     private val bulk = TextView(context)
-    private val checks = mutableListOf<CheckBox>()
+    private val checks = mutableMapOf<PostTile, CheckBox>()
+    private val strip = LinearLayout(context)
+    private val viewport = HorizontalScrollView(context)
+    private val range = TextView(context)
+    private val previous = pageButton(QuickShareText.PREVIOUS_ITEMS)
+    private val next = pageButton(QuickShareText.NEXT_ITEMS)
+    private var first = 0
     private val pictures = mutableMapOf<View, PreviewCell<Bitmap>>()
     private val scroll = ViewTreeObserver.OnScrollChangedListener { loadVisible() }
     private var dialog: AlertDialog? = null
@@ -52,11 +58,49 @@ class PostPicker(
             refresh()
         }
         addView(bulk)
-        val strip = LinearLayout(context)
+        viewport.addView(strip)
+        addView(viewport)
+        if (post.tiles.size > POST_PAGE_SIZE) {
+            range.setTextColor(palette.text)
+            range.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+            addView(range)
+            previous.setOnClickListener { showPage(first - POST_PAGE_SIZE) }
+            next.setOnClickListener { showPage(first + POST_PAGE_SIZE) }
+            addView(LinearLayout(context).apply {
+                addView(previous, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(next, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            })
+        }
+        showPage(0)
+    }
+
+    private fun pageButton(label: String) = TextView(context).apply {
+        text = label
+        gravity = Gravity.CENTER
+        minHeight = dp(48)
+        setTextColor(palette.accent)
+        isFocusable = true
+    }
+
+    private fun showPage(start: Int) {
+        if (start !in post.tiles.indices) return
+        first = start
+        post.previews.show(emptyList())
+        pictures.clear()
+        checks.clear()
+        strip.removeAllViews()
+        viewport.scrollTo(0, 0)
+        val page = postPage(start, post.tiles.size)
+        range.text = QuickShareText.itemRange(start + 1, page.last + 1, post.tiles.size)
+        previous.isEnabled = post.enabled && start > 0
+        next.isEnabled = post.enabled && page.last < post.tiles.lastIndex
+        previous.alpha = if (previous.isEnabled) 1f else 0.5f
+        next.alpha = if (next.isEnabled) 1f else 0.5f
         val photos = post.tiles.count { it.photo }
-        var photo = 0
-        var video = 0
-        for (tile in post.tiles) {
+        var photo = post.tiles.subList(0, start).count { it.photo }
+        var video = start - photo
+        for (index in page) {
+            val tile = post.tiles[index]
             val name = if (tile.photo) QuickShareText.tileName(true, ++photo, photos)
                 else QuickShareText.tileName(false, ++video, post.tiles.size - photos)
             val cell = LinearLayout(context).apply { orientation = VERTICAL }
@@ -72,11 +116,10 @@ class PostPicker(
                     refresh()
                 }
             }
-            checks.add(check)
+            checks[tile] = check
             cell.addView(check)
             strip.addView(cell, LayoutParams(dp(144), LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
         }
-        addView(HorizontalScrollView(context).apply { addView(strip) })
         refresh()
     }
 
@@ -84,7 +127,7 @@ class PostPicker(
         val n = post.selection.picked(post.tiles).size
         count.text = QuickShareText.picked(n, available)
         bulk.text = if (n == available) QuickShareText.CLEAR_ALL else QuickShareText.SELECT_ALL
-        checks.forEachIndexed { i, check -> check.isChecked = post.selection.checked(post.tiles[i]) }
+        checks.forEach { (tile, check) -> check.isChecked = post.selection.checked(tile) }
         canDownload(post.enabled && n > 0)
     }
 

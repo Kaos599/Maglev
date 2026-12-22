@@ -2,6 +2,10 @@ package com.maglev.engine.share
 
 import com.maglev.engine.videosites.VideoSiteInfo
 
+/** Bound Android view creation independently of the number of selected items. */
+internal const val POST_PAGE_SIZE = 8
+internal fun postPage(start: Int, total: Int): IntRange = start until minOf(start + POST_PAGE_SIZE, total)
+
 /** The chooser only displays preview. Identity binds the original to its queue entry. */
 data class PostTile(val position: Int, val photo: Boolean, val preview: String?, val identity: String? = null) {
     val selectable: Boolean get() = photo || !identity.isNullOrBlank()

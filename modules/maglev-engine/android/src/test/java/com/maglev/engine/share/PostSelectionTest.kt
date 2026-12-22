@@ -330,6 +330,53 @@ class PostSelectionTest {
         }
     }
 
+    @Test fun mixedXPostUsesOnlyConsistentMediaEvidence() {
+        val video = JSONObject("""{"type":"video","video_info":{"variants":[
+            {"url":"https://video.twimg.com/ext_tw_video/123456789/vid/file.mp4"},
+            {"url":"https://video.twimg.com/ext_tw_video/123456789/pl/list.m3u8"}
+        ]}}""")
+        val page = "https://x.com/example/status/987654321"
+        val photo = JSONObject("""{"type":"photo","media_url_https":"https://pbs.twimg.com/media/photo.jpg"}""")
+        val post = JSONObject().put("mediaDetails", JSONArray().put(photo).put(video))
+        fun read() = VideoSiteInfo.build(PhotoReader.xPost(page, post)!!)
+        val info = read()
+        assertEquals("123456789", info.videoItems.single().mediaId)
+        val entry = QuickVideoFlow.itemsSpec(info, page, true, "best")["entries"] as List<*>
+        val key = (entry.last() as Map<*, *>)["id"] as String
+        assertTrue(VideoSiteInfo.matchesPostEntry(key, 2, false, "123456789"))
+        assertFalse(VideoSiteInfo.matchesPostEntry(key, 2, false, "987654321"))
+        video.put("media_key", "7_987654321")
+        assertNull(read().videoItems.single().mediaId)
+        video.remove("media_key")
+        video.getJSONObject("video_info").getJSONArray("variants").put(JSONObject().put("url", "https://video.twimg.com/amplify_video/123456780/vid/b.mp4"))
+        assertNull(read().videoItems.single().mediaId)
+        video.remove("video_info")
+        assertNull(read().videoItems.single().mediaId)
+        video.put("id_str", "123456789")
+        assertEquals("123456789", read().videoItems.single().mediaId)
+    }
+
+    @Test fun positionalQueueRecoveryRequiresItsOwnReceipt() {
+        val q = JSONObject("""{"id":"q","quality":"photo"}""")
+        val e = JSONObject("""{"id":"photo-3","url":"https://example.org/post?img_index=3"}""")
+        val other = mapOf("id" to "wrong", "page_url" to e.getString("url"))
+        val ours = other + mapOf("id" to "right", "origin" to "q:photo-3")
+        assertNull(PlaylistQueue.findAdd(q, e, mapOf("downloads" to listOf(other))))
+        assertEquals("right", PlaylistQueue.findAdd(q, e, mapOf("downloads" to listOf(other, ours))))
+        assertFalse(VideoSiteInfo.matchesPostEntry("photo-3", 3, true, "replacement"))
+    }
+
+    @Test fun pageThroughFiveHundredWithoutChangingSelection() {
+        val tiles = List(500) { PostTile(it + 1, true, null, "image-$it") }
+        val selection = PostSelection()
+        selection.set(tiles, false)
+        val pages = tiles.indices.step(POST_PAGE_SIZE).map { postPage(it, tiles.size) }
+        assertTrue(pages.all { it.count() <= 8 })
+        assertEquals(tiles.indices.toList(), pages.flatMap { it.toList() })
+        for (i in listOf(pages.first().first, pages.last().last)) selection.set(listOf(tiles[i]), true)
+        assertEquals(listOf(1, 500), selection.picked(tiles).map { it.position })
+    }
+
     @Test fun xPreviewLeavesTheOriginalAndItsIdentityAlone() {
         val original = "https://pbs.twimg.com/media/Photo?format=png&name=orig"
         val answer = PhotoReader.answer("X", "Post", "https://x.com/a/status/12345",

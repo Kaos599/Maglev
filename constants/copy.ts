@@ -2042,6 +2042,8 @@ export const customSizeCopy = {
 
 /** Playlists: the Choose videos screen, its result list and the lines on Transfers. */
 export const PLAYLIST_COPY = {
+  chooseAgain: 'Choose again',
+  oldSelection: 'This older list saved only item positions. Open the post and choose what to download again.',
   omittedVideos: (n: number) => `Maglev skipped ${n === 1 ? '1 unavailable video' : n + ' unavailable videos'}.`,
   title: 'Choose videos',
   reading: 'Reading the playlist…',

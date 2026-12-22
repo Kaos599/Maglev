@@ -355,7 +355,28 @@ object PhotoReader {
     private fun x(url: String): JSONObject? {
         val id = Regex("/status(?:es)?/(\\d{5,25})").find(VideoHosts.pathOf(url))?.groupValues?.get(1) ?: return null
         val body = get("https://cdn.syndication.twimg.com/tweet-result?id=$id&token=${xToken(id)}&lang=en") ?: return null
-        val t = JSONObject(body)
+        return xPost(url, JSONObject(body))
+    }
+
+    // X syndication can omit id_str. The video CDN embeds the media id in
+    // the variant path. A tweet id or a thumbnail is not proof of identity.
+    private val X_VARIANT = Regex("""^https://video\.twimg\.com/(?:ext_tw|amplify)_video/([1-9][0-9]*)/""")
+    private val X_ID = Regex("""[1-9][0-9]*""")
+    private val X_KEY = Regex("""[0-9]+_([1-9][0-9]*)""")
+
+    private fun xMediaId(media: JSONObject): String? {
+        val ids = mutableSetOf<String>()
+        media.optString("id_str", "").takeIf { X_ID.matches(it) }?.let { ids.add(it) }
+        X_KEY.matchEntire(media.optString("media_key", ""))?.let { ids.add(it.groupValues[1]) }
+        val variants = media.optJSONObject("video_info")?.optJSONArray("variants")
+        if (variants != null) for (i in 0 until variants.length()) {
+            val url = variants.optJSONObject(i)?.optString("url", "") ?: continue
+            X_VARIANT.find(url)?.let { ids.add(it.groupValues[1]) }
+        }
+        return ids.singleOrNull()
+    }
+
+    internal fun xPost(url: String, t: JSONObject): JSONObject? {
         val media = t.optJSONArray("mediaDetails") ?: return null
         val items = ArrayList<Item>()
         for (i in 0 until media.length()) {
@@ -369,7 +390,7 @@ object PhotoReader {
                     val base = link.substringBeforeLast('.')
                     items += Item(listOf(Size("$base?format=$ext&name=orig", info?.optInt("width", 0) ?: 0, info?.optInt("height", 0) ?: 0)))
                 }
-                else -> items += Item(null, link, m.optJSONObject("video_info")?.optDouble("duration_millis", 0.0)?.let { it / 1000.0 }, m.optString("id_str", "").ifEmpty { m.optString("media_key", "").substringAfterLast('_') })
+                else -> items += Item(null, link, m.optJSONObject("video_info")?.optDouble("duration_millis", 0.0)?.let { it / 1000.0 }, xMediaId(m))
             }
         }
         val user = t.optJSONObject("user")?.optString("screen_name", "") ?: ""

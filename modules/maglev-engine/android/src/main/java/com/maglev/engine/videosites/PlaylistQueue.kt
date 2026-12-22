@@ -367,6 +367,7 @@ object PlaylistQueue {
                     val r = x.optString("result")
                     // A site that blocks the reader blocks the next read too: a retry can't fix it, so it never runs again here.
                     if (x.optString("code") == VideoSites.BLOCKS_READER) return@filter false
+                    if (legacyPost(q, x)) return@filter false
                     val needsAccount = r == "failed" && x.optString("code") in NEEDS_ACCOUNT
                     if (entryId != null) x.optString("id") == entryId && (r == "failed" || r == "timeout")
                     else if (r == "failed" || r == "timeout") withAccount || !needsAccount
@@ -653,6 +654,7 @@ object PlaylistQueue {
             val sites = q.optJSONObject("stoppedSites")
             for (x in entries(q)) {
                 val r = x.optString("result")
+                if (legacyPost(q, x)) continue
                 // A batch's entry was stopped for its own site's reason; a playlist's for the one reason of the whole list.
                 val listStoppedForAccount = if (q.optBoolean("batch")) sites?.optString(BatchRules.siteOf(x.optString("url"))) == SIGN_MISSING else stoppedForAccount
                 if ((r == "failed" && x.optString("code") in NEEDS_ACCOUNT) || (r == "listStopped" && listStoppedForAccount)) {
@@ -695,6 +697,7 @@ object PlaylistQueue {
         val out = LinkedHashSet<String>()
         var any = false
         for (x in entries(q)) {
+            if (legacyPost(q, x)) continue
             val r = x.optString("result")
             if (r == "failed" && x.optString("code") in NEEDS_ACCOUNT) {
                 any = true
@@ -769,6 +772,7 @@ object PlaylistQueue {
         if (!q.optBoolean("batch")) {
             val downloads = Json.list(snap["downloads"])
             val found = BatchRules.recoveredAdd(downloads, q.optString("id"), e.optString("id"), false) {
+                if (legacyPost(q, e)) return@recoveredAdd null
                 downloads.firstOrNull { it["origin"] == null && VideoWork.pageLinkMatches(it["page_url"] as? String, e.optString("url")) }
             }
             return found?.get("id") as? String
@@ -1361,6 +1365,7 @@ object PlaylistQueue {
             // A playlist entry written at `adding` by an older build has no mark on its add: it is found by page link, of the
             // kind the entry was going to save (sound or picture) when the entry says, and only a copy still in Maglev.
             val found = BatchRules.recoveredAdd(list, qid, eid, batch) {
+                if (legacyPost(q, e)) return@recoveredAdd null
                 val link = VideoWork.PageLink(url)
                 val sound = if (e.has("sound")) e.optBoolean("sound") else null
                 list.firstOrNull { d -> d["origin"] == null && (sound == null || VideoJobs.isSound(d) == sound) && copyInMaglev(listOf(d), link, VideoJobs.isSound(d)) }
@@ -1369,6 +1374,12 @@ object PlaylistQueue {
                 updateMemory(c, qid, eid, settled = true) { _, x -> x.put("result", "added"); (found["id"] as? String)?.let { x.put("downloadId", it) } }
                 return
             }
+        }
+        // A position saved before media marks cannot identify today's occupant.
+        // The details screen offers to choose again from a fresh read.
+        if (legacyPost(q, e)) {
+            update(c, qid, eid, settled = true) { _, y -> markEntryFailed(y, VideoSites.VIDEO_UNAVAILABLE, null, null) }
+            return
         }
         // Transient `reading` state stays in memory only (process death resets `reading` to `waiting`).
         val live = if (batch) isRunning(c, qid) else updateMemory(c, qid, eid) { _, x -> x.put("result", "reading") }
@@ -1631,6 +1642,11 @@ object PlaylistQueue {
 
     /** The add option that keeps a restored queue's download paused, read from the queue as just loaded under the lock. */
     private fun holdOf(q: JSONObject): Map<String, Any?> = if (q.optBoolean("paused", false)) mapOf("paused" to true) else emptyMap()
+
+    private val oldPosition = Regex("""(?:photo|video)-\d+""")
+    private fun legacyPost(q: JSONObject, e: JSONObject): Boolean =
+        !q.optBoolean("batch") && (isPhoto(q, e) || e.optString("kind") == "video") &&
+            oldPosition.matches(e.optString("id"))
 
     /** A photo entry: every entry of a Photo queue, or one marked `photo` in a queue of a post's photos and videos. */
     private fun isPhoto(q: JSONObject, e: JSONObject): Boolean = q.optString("quality") == "photo" || e.optString("kind") == "photo"

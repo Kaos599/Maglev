@@ -6,7 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
-import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
+import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, reselectPost, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
 import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
@@ -115,10 +115,12 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         failedCount = q.entries.filter((e) => (e.result === 'failed' || e.result === 'timeout') && !blocksRetry(e.code)).length;
       }
       // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.
-      const canRetryFailed = !q.batch && q.state === 'done' && failedCount > 0;
+      const reopen = reselectPost(q);
+      if (reopen) extra.push(C.oldSelection);
+      const canRetryFailed = !reopen && !q.batch && q.state === 'done' && failedCount > 0;
       const buttons: RowButton[] = [];
       if (canRetryFailed) buttons.push({ label: C.tryAgainFailed(failedCount), variant: 'secondary', onPress: () => void work.retryFailed(q.id) });
-      if (canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
+      if (!reopen && canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
       if (buttons.length === 0) buttons.push({ label: C.showDetails, variant: 'secondary', onPress: () => openQueue(q.id) });
       // Remove would forget the saved batch that Undo needs, so it waits for the window to end.
       if (!canUndo) buttons.push({ label: workRowCopy.remove, variant: 'ghost', onPress: () => void work.dismiss(q.id) });

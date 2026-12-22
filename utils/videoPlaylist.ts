@@ -204,6 +204,19 @@ export interface QueueEntryLike {
   kind?: string | null;
 }
 
+/** Old post queues know positions only. Reopen the post without replaying those positions. */
+export function reselectPost(queue: VideoQueue) {
+  if (queue.batch || !queue.entries.some(e =>
+    e.result !== 'added' && e.result !== 'duplicate' &&
+    (queue.quality === 'photo' || e.kind === 'photo' || e.kind === 'video') &&
+    /^(?:photo|video)-\d+$/.test(e.id))) return null;
+  return {
+    url: queue.pageUrl, from: 'add-link', fresh: '1',
+    ...(queue.noSite ? { private: '1' } : {}),
+    ...(queue.signIn === 'off' ? { account: 'off' } : {}),
+  };
+}
+
 /**
  * What a queue entry's result says: "Added", "Already in Maglev", the read's error, and so on. [failedByKind] gives a
  * batch's words for a link that isn't a video page: its failure carries a download or engine code, or none, and a

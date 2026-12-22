@@ -20,3 +20,5 @@ components/transfers/useVideoWork.ts
 components/transfers/WorkRows.tsx
 app/choose-videos.tsx
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PostAdmission.kt
+utils/videoPlaylist.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt
