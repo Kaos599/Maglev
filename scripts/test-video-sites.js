@@ -620,6 +620,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('jiosaavn: a song is Audio only, from the 320 kbps file', song.options.length > 0 && song.options.every((o) => o.audioOnly) && song.audioSources.some((x) => x.kbps === 320 && x.codec === 'aac'), song.options.map((o) => o.id));
     const labels = (await import('../utils/downloadOptions.ts')).OPTIONS_COPY;
     const musicUrl = 'https://michips.bandcamp.com/track/bgm-pack-i-nano';
+    check('The page prompt identifies the host and media and offers a tap to read',
+      labels.readPrompt(musicUrl, 'michips.bandcamp.com').title === 'Read this song from michips.bandcamp.com'
+        && labels.readPrompt(musicUrl, 'michips.bandcamp.com').icon === 'file-audio'
+        && labels.readPrompt('https://youtu.be/aqz-KE-bpKQ', 'youtu.be').icon === 'file-video'
+        && labels.readPrompt(musicUrl, 'michips.bandcamp.com').label === 'Read this song'
+        && labels.readPrompt('https://youtu.be/aqz-KE-bpKQ', 'youtu.be').title === 'Read this video from youtu.be'
+        && read('app/download-options.tsx').includes('onPress: () => void startRead(false, null)'));
     check('Download options names a song during the first read and retry, leaving videos unchanged',
       labels.readingFor?.(musicUrl, false) === 'Reading the song…'
         && labels.readingFor(musicUrl, true) === 'Checking the song again…'

@@ -168,10 +168,13 @@ export const OPTIONS_COPY = {
     if (isMusicLink(url)) return again ? 'Checking the song again…' : 'Reading the song…';
     return again ? 'Checking the video again…' : 'Reading the video…';
   },
-  readThis: 'Read this video',
+  /** Show the host before the user chooses to read a link. */
+  readPrompt(url: string, host: string) {
+    const song = isMusicLink(url);
+    const label = song ? 'Read this song' : 'Read this video';
+    return { label, title: `${label} from ${host}`, icon: song ? 'file-audio' : 'file-video' } as const;
+  },
   readThisBody: 'Maglev reads the page to find the sizes you can pick.',
-  /** The site's address is on the card, so the one tap reads a link you have seen. */
-  readThisFrom: (host: string) => `Read this video from ${host}`,
   pickLanguage: 'Pick a subtitle language, or turn Save subtitles off.',
   updated: 'Updated. Tap Download again.',
   video: 'Video',

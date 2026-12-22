@@ -679,9 +679,10 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
 
   // ---------- Waiting for a tap ----------
   if (phase === 'ask') {
+    const prompt = C.readPrompt(url, hostOf(url) || url);
     return (
       <Screen title={C.title} onBack={close}>
-        <EmptyBlock icon="file-video" title={C.readThisFrom(hostOf(url) || url)} body={C.readThisBody} primary={{ label: C.readThis, onPress: () => void startRead(false, null) }} />
+        <EmptyBlock icon={prompt.icon} title={prompt.title} body={C.readThisBody} primary={{ label: prompt.label, onPress: () => void startRead(false, null) }} />
       </Screen>
     );
   }
