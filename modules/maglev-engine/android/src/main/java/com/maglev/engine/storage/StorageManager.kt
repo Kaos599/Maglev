@@ -125,13 +125,15 @@ object StorageManager {
         return DownloadTarget(dir.absolutePath, fallback, null, "default")
     }
 
-    fun saveCustomFolder(context: Context, uri: String, path: String?, mode: String, name: String) {
+    internal val destinationStatus = DestinationStatus<Map<String, Any?>>()
+
+    fun saveCustomFolder(context: Context, uri: String, path: String?, mode: String, name: String) = destinationStatus.change {
         prefs(context).edit()
             .putString(KEY_URI, uri).putString(KEY_PATH, path).putString(KEY_MODE, mode).putString(KEY_NAME, name)
             .apply()
     }
 
-    fun clearCustomFolder(context: Context) {
+    fun clearCustomFolder(context: Context) = destinationStatus.change {
         prefs(context).edit().remove(KEY_URI).remove(KEY_PATH).remove(KEY_MODE).remove(KEY_NAME).apply()
     }
 

@@ -44,6 +44,7 @@ import com.maglev.engine.service.Notifications
 import com.maglev.engine.service.TransferSummary
 import com.maglev.engine.storage.FileActions
 import com.maglev.engine.storage.GalleryHide
+import com.maglev.engine.storage.DownloadTarget
 import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.MediaScanPaths
 import com.maglev.engine.storage.StorageManager
@@ -255,8 +256,6 @@ object EngineHost {
     private val batchDoneLock = Any()
     /** Memory copy of [KEY_PAUSED_BY_ALL]; null until first read. */
     @Volatile private var pausedByAllKeys: Set<String>? = null
-    @Volatile private var cachedTypeFolders: List<Map<String, Any?>> = emptyList()
-    @Volatile private var typeFoldersProbed = false
     private var lastTileModel: TileModel? = null
     private var lastTileAt = 0L
     private var autoExitFired = false
@@ -422,12 +421,12 @@ object EngineHost {
             lastPushedLimits = null
             evaluateGovernance(force = false)
             startPolling()
-            emit("onStorageStatus", storageStatus(probeTypes = true))
+            val storage = storageStatus(probeTypes = true, notify = true)
             val out = LinkedHashMap<String, Any?>(applied)
             out["ok"] = true
             out["alreadyRunning"] = true
             startWarning?.let { out["config_warning"] = it }
-            out["storage"] = storageStatus(probeTypes = false)
+            out["storage"] = storage
             return out
         }
         return startEngine(configJson)
@@ -469,7 +468,7 @@ object EngineHost {
         // Boost pushes its limit and handle again: the session is new.
         boost?.engineStarted()
         // "Hide from gallery": make sure the .nomedia in the active folder matches the setting.
-        ioScope.launch { GalleryHide.apply(c) }
+        GalleryHide.apply(c)
         liftFgsTimeoutBlock(c)
         synchronized(prevFinished) { prevFinished.clear(); sawDownloadingById.clear() }
         lastSummary = null
@@ -492,8 +491,7 @@ object EngineHost {
         else call { NativeCore.nativeSetTransfersAllowed(true, REASON_STARTUP) }
         startPolling()
         pollNow()
-        val st = storageStatus(probeTypes = true)
-        emit("onStorageStatus", st)
+        val st = storageStatus(probeTypes = true, notify = true)
         // A playlist queue or a background video job left on disk carries on now that the engine runs, unless Stop
         // Maglev holds them (VideoWork.resume asks).
         dropStaleVideoHolds(c)
@@ -1061,7 +1059,7 @@ object EngineHost {
             }
         }
         if (initialized) {
-            ioScope.launch { checkSafPermission()?.let { emitStorageStatus(probeTypes = true) } }
+            ioScope.launch { if (StorageManager.customUri(c) != null) emitStorageStatus(probeTypes = true) }
         }
     }
 
@@ -4176,25 +4174,9 @@ object EngineHost {
 
     // region storage
 
-    private fun checkSafPermission(): Boolean? {
-        val c = ctx ?: return null
-        val uri = StorageManager.customUri(c) ?: return null
-        val tree = android.net.Uri.parse(uri)
-        // A folder deleted in a file manager keeps its permission, so also ask whether the folder itself is still there.
-        return !SafStorageManager.hasPersistedPermission(c, tree) || !SafStorageManager.isRootWritable(c, tree)
-    }
+    @Volatile private var cachedTypeFolders: Triple<Any, DownloadTarget, List<Map<String, Any?>>>? = null
 
-    private fun probeTypeFolders(c: Context, rootPath: String, safLost: Boolean): List<Map<String, Any?>> {
-        if (safLost) return emptyList()
-        val treeUri = StorageManager.customUri(c)?.let { android.net.Uri.parse(it) }
-        val rootDir = File(rootPath)
-        // If the root folder itself is broken or read-only, don't blame any individual type folder.
-        if (treeUri == null && (!rootDir.exists() || !rootDir.isDirectory || !rootDir.canWrite())) {
-            return emptyList()
-        }
-        if (treeUri != null && !SafStorageManager.isRootWritable(c, treeUri)) {
-            return emptyList()
-        }
+    private fun configuredTypeFolders(): List<Pair<String, String>> {
         val defaults = listOf(
             "videos" to "Videos",
             "music" to "Music",
@@ -4210,39 +4192,51 @@ object EngineHost {
         } else {
             null
         }
-        val resolved = defaults.map { (id, def) ->
+        return defaults.map { (id, def) ->
             id to ((configured?.get(id) as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: def)
         }
-        val safUsable = if (treeUri != null) {
-            SafStorageManager.probeTypeFoldersUsable(c, treeUri, resolved.map { it.second }) ?: return emptyList()
-        } else {
-            null
+    }
+
+    /** Null means the tree could not be verified. Only the caller publishes or caches a result. */
+    private fun probeTypeFolders(c: Context, target: DownloadTarget, refresh: Boolean, owner: Any): List<Map<String, Any?>>? {
+        val cached = cachedTypeFolders?.takeIf { !refresh && it.first === owner && it.second == target }?.third
+        val tree = target.treeUri
+        if (tree == null && cached != null) return cached
+        val resolved = if (cached == null) configuredTypeFolders() else emptyList()
+        if (tree != null) {
+            val uri = android.net.Uri.parse(tree)
+            return SafStorageManager.statusProbe.folders(
+                tree = tree,
+                cached = cached,
+                hasGrant = { SafStorageManager.hasPersistedPermission(c, uri) },
+                rootWritable = { SafStorageManager.isRootWritable(c, uri) },
+                list = {
+                    val usable = SafStorageManager.probeTypeFoldersUsable(c, uri, resolved.map { it.second })
+                    usable?.let { byName ->
+                        resolved.map { (id, name) ->
+                            linkedMapOf("id" to id, "name" to name, "usable" to (byName[name] ?: true))
+                        }
+                    }
+                },
+            )
         }
-        val posixChildren = if (treeUri == null) rootDir.listFiles() else null
+        val rootDir = File(target.path)
+        if (!rootDir.exists() || !rootDir.isDirectory || !rootDir.canWrite()) return emptyList()
+        val children = rootDir.listFiles()
         return resolved.map { (id, name) ->
-            val usable = if (safUsable != null) {
-                safUsable[name] ?: true
-            } else {
-                val sub = posixChildren?.firstOrNull { it.name.equals(name, ignoreCase = true) }
-                    ?: File(rootDir, name)
-                !sub.exists() || (sub.isDirectory && sub.canWrite())
-            }
+            val sub = children?.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: File(rootDir, name)
+            val usable = !sub.exists() || (sub.isDirectory && sub.canWrite())
             linkedMapOf("id" to id, "name" to name, "usable" to usable)
         }
     }
 
-    fun storageStatus(probeTypes: Boolean = true): Map<String, Any?> {
+    fun storageStatus(probeTypes: Boolean = true, notify: Boolean = false): Map<String, Any?> {
         val c = ctx ?: return linkedMapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE")
+        val status = StorageManager.destinationStatus
+        val owner = status.begin()
         val t = StorageManager.activeTarget(c)
-        val safLost = checkSafPermission() == true
-        val typeFolders = if (probeTypes || !typeFoldersProbed) {
-            probeTypeFolders(c, t.path, safLost).also {
-                cachedTypeFolders = it
-                typeFoldersProbed = true
-            }
-        } else {
-            cachedTypeFolders
-        }
+        val folders = probeTypeFolders(c, t, probeTypes, owner.generation)
+        val safLost = t.treeUri != null && folders == null
         val m = linkedMapOf<String, Any?>(
             "ok" to true,
             "path" to t.path,
@@ -4251,13 +4245,18 @@ object EngineHost {
             "mode" to t.mode,
             "uri" to t.treeUri,
             "displayName" to StorageManager.customName(c),
-            "typeFolders" to typeFolders,
+            "typeFolders" to folders.orEmpty(),
         )
         lastCopyError?.let { m["copyError"] = it }
-        return m
+        return status.publish(owner, m) {
+            cachedTypeFolders = folders?.let { Triple(owner.generation, t, it) }
+            if (notify) emit("onStorageStatus", m)
+        } ?: linkedMapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE")
     }
 
-    fun emitStorageStatus(probeTypes: Boolean = false) = emit("onStorageStatus", storageStatus(probeTypes))
+    fun emitStorageStatus(probeTypes: Boolean = false) {
+        storageStatus(probeTypes, notify = true)
+    }
 
     /**
      * Once per process, removes the temp documents an interrupted SAF copy left behind. It deletes only the URIs Maglev

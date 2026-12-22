@@ -796,6 +796,10 @@ fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, I
         let Ok(bytes) = std::fs::read(session_dir.join(format!("{id}.torrent"))) else { continue };
         let bitfield = std::fs::read(session_dir.join(format!("{id}.bitv"))).unwrap_or_default();
         let Ok(t) = librqbit::torrent_from_bytes(&bytes) else { continue };
+        // A swapped sidecar cannot tell us which of this row's files went missing.
+        if t.info_hash != hash {
+            continue;
+        }
         let Ok(info) = t.info.data.validate() else { continue };
         let num_pieces = info.iter_file_details_ext().map(|fd| fd.pieces.end).max().unwrap_or(0);
         let bitfield_ok = bitfield_complete(&bitfield, num_pieces);
@@ -1088,6 +1092,13 @@ impl MaglevEngine {
                     "The video streaming helper couldn't start",
                 )
             })?;
+
+        if session.has_deferred_restores() {
+            config_warning = Some(join_warnings(
+                config_warning.take(),
+                "Some torrents couldn’t load. Tap Retry or open the original .torrent file.".into(),
+            ));
+        }
 
         let downloads = Downloads::new(
             handle.clone(),

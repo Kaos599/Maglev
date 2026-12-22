@@ -513,8 +513,13 @@ object SafStorageManager {
         }
     }
 
+    // Picker metadata and status share the same per-tree slot and two-worker limit.
+    internal val statusProbe = SafStatusProbe()
+
     fun displayName(context: Context, treeUri: Uri): String =
-        DocumentFile.fromTreeUri(context, treeUri)?.name ?: treeUri.lastPathSegment ?: "Selected folder"
+        statusProbe.pickerName(treeUri.toString(), treeUri.lastPathSegment) {
+            DocumentFile.fromTreeUri(context, treeUri)?.name
+        }
 
     /** Shown when the picked folder can't be opened at all. The export maps this one to "pick the folder again". */
     const val FOLDER_GONE = "Folder is no longer available"

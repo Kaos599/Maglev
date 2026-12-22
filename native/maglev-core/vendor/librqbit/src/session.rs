@@ -25,7 +25,7 @@ use crate::{
     merge_streams::merge_streams,
     peer_connection::PeerConnectionOptions,
     read_buf::ReadBuf,
-    session_persistence::{SessionPersistenceStore, json::JsonSessionPersistenceStore},
+    session_persistence::{SerializedTorrent, SessionPersistenceStore, json::JsonSessionPersistenceStore},
     session_stats::SessionStats,
     spawn_utils::BlockingSpawner,
     storage::{
@@ -105,10 +105,19 @@ impl SessionDatabase {
     }
 }
 
+#[derive(Clone)]
+struct DeferredRestore {
+    id: TorrentId,
+    folder: PathBuf,
+    held: bool,
+}
+
 pub struct Session {
     // Core state and services
     pub(crate) db: RwLock<SessionDatabase>,
     next_id: AtomicUsize,
+    // MAGLEV PATCH: saved rows without a live handle still own their hash and settings.
+    deferred_restores: RwLock<HashMap<String, DeferredRestore>>,
     pub(crate) bitv_factory: Arc<dyn BitVFactory>,
     spawner: BlockingSpawner,
 
@@ -300,6 +309,12 @@ pub struct AddTorrentOptions {
 
     /// This is used to restore the session from serialized state.
     pub preferred_id: Option<usize>,
+
+    /// Shared across startup lookups only. Never cancel storage creation or a session write.
+    #[serde(skip)]
+    pub restore_deadline: Option<tokio::time::Instant>,
+    #[serde(skip)]
+    pub restore_hash: Option<Id20>,
 
     #[serde(skip)]
     pub storage_factory: Option<BoxStorageFactory>,
@@ -862,6 +877,7 @@ impl Session {
                 spawner: spawner.clone(),
                 output_folder: default_output_folder,
                 next_id: AtomicUsize::new(0),
+                deferred_restores: RwLock::default(),
                 db: RwLock::new(Default::default()),
                 _cancellation_token_drop_guard: token.clone().drop_guard(),
                 cancellation_token: token,
@@ -942,6 +958,7 @@ impl Session {
                 info!("will use {persistence:?} for session persistence");
 
                 let mut ps = persistence.stream_all().await?;
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
                 let mut added_all = false;
                 let mut futs = FuturesUnordered::new();
 
@@ -962,14 +979,7 @@ impl Session {
                                     let (id, st) = st?;
                                     let span = add_torrent_span(st.info_hash());
                                     let held = hold_on_restore.contains(st.info_hash()); // MAGLEV PATCH (hunk 27)
-                                    let (add_torrent, mut opts) = st.into_add_torrent()?;
-                                    opts.preferred_id = Some(id);
-                                    if held {
-                                        // MAGLEV PATCH (hunk 27): stopped, and its deleted files are not made again.
-                                        opts.paused = true;
-                                        opts.keep_missing_files = true;
-                                    }
-                                    let fut = session.add_torrent(add_torrent, Some(opts));
+                                    let fut = session.restore_saved(id, st, held, deadline, None, false);
                                     let fut = fut.instrument(span);
                                     futs.push(fut);
                                 },
@@ -1204,6 +1214,69 @@ impl Session {
         callback(&mut self.db.read().torrents.iter().map(|(id, t)| (*id, t)))
     }
 
+    // Reserve the saved identity before decoding. Even a valid sidecar may belong to
+    // a different row. Never use that file's hash to decide which row to release.
+    async fn restore_saved(
+        self: &Arc<Self>,
+        id: TorrentId,
+        st: SerializedTorrent,
+        held: bool,
+        deadline: tokio::time::Instant,
+        replacement: Option<Bytes>,
+        manual: bool,
+    ) -> anyhow::Result<()> {
+        let hash = *st.info_hash();
+        let key = hash.as_string();
+        self.deferred_restores.write().insert(key.clone(), DeferredRestore {
+            id, folder: st.output_folder.clone(), held,
+        });
+        let (add, mut opts) = st.into_add_torrent()?;
+        opts.preferred_id = Some(id);
+        opts.restore_deadline = Some(deadline);
+        opts.restore_hash = Some(hash);
+        // A manual retry must pass the engine's ordinary resume admission first.
+        opts.paused |= held || manual;
+        opts.keep_missing_files = held;
+        let add = replacement.map(AddTorrent::TorrentFileBytes).unwrap_or(add);
+        self.add_torrent(add, Some(opts)).await?;
+        self.deferred_restores.write().remove(&key);
+        Ok(())
+    }
+
+    pub fn deferred_folders(&self) -> Vec<(String, PathBuf)> {
+        self.deferred_restores.read().iter()
+            .map(|(key, row)| (key.clone(), row.folder.clone())).collect()
+    }
+
+    /// Callers serialize retries and removal. Always reread the original options.
+    pub async fn retry_restore(self: &Arc<Self>, hash: Id20, replacement: Option<Bytes>) -> anyhow::Result<()> {
+        let row = self.deferred_restores.read().get(&hash.as_string()).cloned().context("not deferred")?;
+        let st = self.persistence.as_ref().context("no persistence")?.get(row.id).await?;
+        anyhow::ensure!(st.info_hash() == &hash, "saved torrent changed");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        self.restore_saved(row.id, st, row.held, deadline, replacement, true).await
+    }
+
+    /// Remove only the saved session entry and private resume metadata.
+    pub async fn forget_deferred(&self, hash: Id20) -> anyhow::Result<()> {
+        let key = hash.as_string();
+        let row = self.deferred_restores.read().get(&key).cloned().context("not deferred")?;
+        let store = self.persistence.as_ref().context("no persistence")?;
+        anyhow::ensure!(store.get(row.id).await?.info_hash() == &hash, "saved torrent changed");
+        store.delete(row.id).await?;
+        self.deferred_restores.write().remove(&key);
+        Ok(())
+    }
+
+    /// A missing sidecar can be retried from the original saved row at the next startup.
+    pub fn is_restore_deferred(&self, id: &str) -> bool {
+        self.deferred_restores.read().contains_key(id)
+    }
+
+    pub fn has_deferred_restores(&self) -> bool {
+        !self.deferred_restores.read().is_empty()
+    }
+
     /// Add a torrent to the session.
     #[inline(never)]
     pub fn add_torrent<'a>(
@@ -1292,6 +1365,9 @@ impl Session {
                 }
             };
 
+            if let Some(expected) = opts.restore_hash {
+                anyhow::ensure!(expected == add_res.info_hash, "saved torrent metadata does not match");
+            }
             self.add_torrent_internal(add_res, opts).await
         }
         .instrument(debug_span!(parent: self.rs(), "add_torrent"))
@@ -1381,12 +1457,24 @@ impl Session {
                     (metadata, peer_rx)
                 }
                 None => {
-                    let peer_rx = make_peer_rx().context(
-                        "no known way to resolve peers (no DHT, no trackers, no initial_peers)",
-                    )?;
-                    let resolved_magnet = self
-                        .resolve_magnet(info_hash, peer_rx, &trackers, opts.peer_opts)
-                        .await?;
+                    // MAGLEV PATCH: a missing .torrent becomes a magnet even for paused rows.
+                    // Only discovery can time out, before any file or database mutation.
+                    let lookup = async {
+                        if opts.restore_deadline.is_some_and(|end| tokio::time::Instant::now() >= end) {
+                            bail!("restore deadline expired before discovery");
+                        }
+                        let peer_rx = make_peer_rx().context(
+                            "no known way to resolve peers (no DHT, no trackers, no initial_peers)",
+                        )?;
+                        self.resolve_magnet(info_hash, peer_rx, &trackers, opts.peer_opts)
+                            .await
+                    };
+                    let resolved_magnet = match opts.restore_deadline {
+                        Some(deadline) => tokio::time::timeout_at(deadline, lookup)
+                            .await
+                            .context("restore metadata lookup timed out")??,
+                        None => lookup.await?,
+                    };
 
                     // Add back seen_peers into the peer stream, as we consumed some peers
                     // while resolving the magnet.
@@ -1452,6 +1540,30 @@ impl Session {
 
         let _permit = self.spawner.semaphore().acquire_owned().await?;
 
+        // Even a paused handle sizes its included files during initialization.
+        // Check the saved destination before opening storage, including on the next boot.
+        if opts.restore_hash.is_some() {
+            self.spawner.block_in_place(|| -> std::io::Result<()> {
+                for (idx, file) in metadata.file_infos.iter().enumerate() {
+                    if file.attrs.padding || only_files.as_ref().is_some_and(|ids| !ids.contains(&idx)) {
+                        continue;
+                    }
+                    match std::fs::metadata(output_folder.join(&file.relative_filename)) {
+                        Ok(m) if m.is_file() && m.len() > file.len => {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::FileTooLarge,
+                                "saved file exceeds torrent length",
+                            ));
+                        }
+                        Ok(_) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(())
+            })?;
+        }
+
         let (managed_torrent, metadata) = {
             let mut g = self.db.write();
             if let Some((id, handle)) = g.torrents.iter().find_map(|(eid, t)| {
@@ -1461,6 +1573,9 @@ impl Session {
                     None
                 }
             }) {
+                if let Some(expected) = opts.restore_hash {
+                    anyhow::ensure!(handle.info_hash() == expected, "saved torrent ID already in use");
+                }
                 return Ok(AddTorrentResponse::AlreadyManaged(id, handle));
             }
 
@@ -1533,9 +1648,12 @@ impl Session {
 
         let _e = managed_torrent.shared.span.clone().entered();
 
-        managed_torrent
-            .start(peer_rx, opts.paused)
-            .context("error starting torrent")?;
+        if let Err(err) = managed_torrent.start(peer_rx, opts.paused) {
+            if opts.restore_hash.is_some() {
+                self.db.write().torrents.remove(&id);
+            }
+            return Err(err).context("error starting torrent");
+        }
 
         if let Some(name) = metadata.info.name() {
             info!(?name, "added torrent");

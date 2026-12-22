@@ -2180,3 +2180,370 @@ fn torrent_snapshots_expose_boost_mobile_bytes_separately_from_regular_mobile() 
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn startup_restore_missing_metadata_does_not_wait_for_a_peer() {
+    let dir = std::env::temp_dir().join(format!("maglev-startup-restore-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let tracker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let hash = "1111111111111111111111111111111111111111";
+    let db = serde_json::json!({"torrents":{"7":{
+        "info_hash": hash, "trackers":[format!("http://{}/announce", tracker.local_addr().unwrap())],
+        "output_folder": dir.join("files"), "only_files":[0], "is_paused":true
+    }}});
+    std::fs::write(dir.join("session.json"), db.to_string()).unwrap();
+    tracker.set_nonblocking(true).unwrap();
+    let bitfield = dir.join(format!("{hash}.bitv"));
+    std::fs::write(&bitfield, [0x80]).unwrap();
+    for _ in 0..2 {
+        let options = SessionOptions {
+            dht: None,
+            disable_local_service_discovery: true,
+            persistence: Some(SessionPersistenceConfig::Json { folder: Some(dir.clone()) }),
+            ..Default::default()
+        };
+        let result = tokio::time::timeout(Duration::from_secs(3), Session::new_with_opts(dir.clone(), options)).await;
+        let contacted = tracker.accept().is_ok();
+        let session = result
+            .unwrap_or_else(|_| panic!("restore still waiting after 3 seconds, tracker contacted: {contacted}"))
+            .unwrap();
+        assert!(contacted, "expected a fresh tracker lookup on each boot");
+        assert!(session.is_restore_deferred(hash));
+        session.stop().await;
+        let saved = std::fs::read(dir.join("session.json")).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&saved).unwrap(), db);
+        assert_eq!(std::fs::read(&bitfield).unwrap(), [0x80]);
+        assert!(!dir.join("files").exists());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn startup_restore_preserves_missing_row_until_metadata_returns() {
+    let dir = std::env::temp_dir().join(format!("maglev-restore-retry-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let dl = dir.join("files");
+    std::fs::create_dir(&dl).unwrap();
+    let payload = vec![42; 16_384];
+    std::fs::write(dl.join("one.bin"), &payload).unwrap();
+    let bytes = single_file_torrent(&payload);
+    let hash = librqbit::torrent_from_bytes(&bytes).unwrap().info_hash;
+    let id = hash.as_string();
+    let row = serde_json::json!({
+        "info_hash": id, "trackers":[], "output_folder": dl, "only_files":[0], "is_paused":true
+    });
+    // A healthy neighbour forces the whole database to be flushed during restore.
+    let other = single_file_torrent(&[11; 16_384]);
+    let other_hash = librqbit::torrent_from_bytes(&other).unwrap().info_hash;
+    let mut healthy = row.clone();
+    healthy["info_hash"] = other_hash.as_string().into();
+    healthy["output_folder"] = serde_json::json!(dir.join("other"));
+    std::fs::write(dir.join(format!("{}.torrent", other_hash.as_string())), other).unwrap();
+    let db = dir.join("session.json");
+    std::fs::write(&db, serde_json::json!({"torrents":{"7":row, "8":healthy}}).to_string()).unwrap();
+    let mut meta = MetaStore::load(&dir);
+    meta.insert(&id, TorrentMeta { added_at: 1, paused_by: Some(PAUSED_BY_USER.into()), ..Default::default() });
+    meta.save().unwrap();
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let start = || MaglevEngine::new(cfg, dir.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+    let sidecar = dir.join(format!("{id}.torrent"));
+    for _ in 0..2 {
+        let engine = start();
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert!(engine.find(hash).is_none());
+        assert_eq!(engine.find(other_hash).unwrap().id(), 8);
+        assert!(engine.session.is_restore_deferred(&id));
+        assert!(engine.init_result().config_warning.unwrap().contains("Retry"));
+        let magnet = format!("magnet:?xt=urn:btih:{id}");
+        let error = engine.add_torrent(&magnet, "{}").err().expect("duplicate accepted");
+        assert_eq!(error.code, ErrorCode::Duplicate);
+        assert!(engine.meta.lock().contains(&id), "lost settings during cleanup");
+        assert!(engine.is_known(&id, hash));
+        assert!(engine.delete(&id, true).is_err());
+        engine.shutdown().unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&db).unwrap()).unwrap();
+        assert_eq!(saved["torrents"]["7"], row);
+        assert_eq!(std::fs::read(dl.join("one.bin")).unwrap(), payload);
+        std::fs::write(&sidecar, []).unwrap();
+    }
+    std::fs::write(&sidecar, bytes).unwrap();
+    for _ in 0..2 {
+        let engine = start();
+        assert!(!engine.session.has_deferred_restores());
+        let h = engine.find(hash).unwrap();
+        assert_eq!(h.id(), 7);
+        engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        assert!(h.is_paused());
+        assert_eq!(h.only_files(), Some(vec![0]));
+        assert_eq!(engine.meta.lock().get(&id).unwrap().paused_by.as_deref(), Some(PAUSED_BY_USER));
+        engine.shutdown().unwrap();
+        assert_eq!(std::fs::read(dl.join("one.bin")).unwrap(), payload);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_failed_rows_are_visible_and_recoverable() {
+    for cause in ["corrupt", "wrong", "storage", "forget", "replace"] {
+        let dir = std::env::temp_dir().join(format!("maglev-restore-{cause}-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let dl = dir.join("files");
+        let payload = vec![9; 16_384];
+        let bytes = single_file_torrent(&payload);
+        let hash = librqbit::torrent_from_bytes(&bytes).unwrap().info_hash;
+        let id = hash.as_string();
+        let wrong = single_file_torrent(&[10; 16_384]);
+        let other = librqbit::torrent_from_bytes(&wrong).unwrap().info_hash;
+        let sidecar = dir.join(format!("{id}.torrent"));
+        if cause == "storage" {
+            std::fs::write(&dl, b"occupied").unwrap();
+            std::fs::write(&sidecar, &bytes).unwrap();
+        } else {
+            std::fs::create_dir(&dl).unwrap();
+            std::fs::write(dl.join("one.bin"), &payload).unwrap();
+            std::fs::write(&sidecar, if cause == "wrong" { wrong.as_slice() } else { b"bad" }).unwrap();
+        }
+        let row = serde_json::json!({
+            "info_hash": id, "trackers":[], "output_folder": dl, "only_files":[0], "is_paused":true
+        });
+        let db = dir.join("session.json");
+        std::fs::write(&db, serde_json::json!({"torrents":{"7":row}}).to_string()).unwrap();
+        let mut meta = MetaStore::load(&dir);
+        meta.insert(&id, TorrentMeta { added_at: 1, paused_by: Some(PAUSED_BY_USER.into()), ..Default::default() });
+        meta.save().unwrap();
+        if cause == "forget" {
+            std::fs::remove_file(dir.join(crate::meta::META_FILE)).unwrap();
+        }
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let start = || MaglevEngine::new(cfg, dir.to_str().unwrap(), dir.to_str().unwrap()).unwrap();
+        let engine = start();
+        assert!(engine.session.is_restore_deferred(&id), "{cause} lost ownership");
+        assert!(engine.find(other).is_none());
+        assert_eq!(engine.meta.lock().contains(&id), cause != "forget");
+        let list = engine.list().unwrap();
+        assert_eq!(list["torrents"][0]["id"], id);
+        assert_eq!(list["torrents"][0]["state"], "ERROR");
+        assert_eq!(engine.detail(&id).unwrap().snapshot.output_folder, dl.to_string_lossy());
+        assert!(engine.resume(&id).is_err());
+        assert!(engine.session.is_restore_deferred(&id));
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&db).unwrap()).unwrap();
+        assert_eq!(saved["torrents"]["7"], row);
+        if cause == "forget" {
+            assert!(engine.delete(&id, true).is_err());
+            let blocked = dir.join("session.json.tmp");
+            std::fs::create_dir(&blocked).unwrap();
+            assert!(engine.delete(&id, false).is_err());
+            assert!(engine.detail(&id).is_ok());
+            assert!(sidecar.exists());
+            std::fs::remove_dir(&blocked).unwrap();
+            engine.delete(&id, false).unwrap();
+            assert!(engine.list().unwrap()["torrents"].as_array().unwrap().is_empty());
+        } else {
+            if cause == "storage" {
+                assert_eq!(std::fs::read(&dl).unwrap(), b"occupied");
+                std::fs::remove_file(&dl).unwrap();
+                std::fs::create_dir(&dl).unwrap();
+                std::fs::write(dl.join("one.bin"), &payload).unwrap();
+            }
+            if cause == "replace" {
+                let path = dir.join("replacement.torrent");
+                std::fs::write(&path, &bytes).unwrap();
+                assert_eq!(engine.add_torrent(&path.to_string_lossy(), "{}").unwrap().id, id);
+            } else {
+                std::fs::write(&sidecar, &bytes).unwrap();
+                engine.resume(&id).unwrap();
+            }
+            let h = engine.find(hash).unwrap();
+            engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+            assert_eq!(h.id(), 7);
+            assert_eq!(h.only_files(), Some(vec![0]));
+            assert_eq!(engine.list().unwrap()["torrents"].as_array().unwrap().len(), 1);
+        }
+        engine.shutdown().unwrap();
+        let again = start();
+        assert_eq!(again.find(hash).is_some(), cause != "forget");
+        assert!(!again.session.has_deferred_restores());
+        again.shutdown().unwrap();
+        assert_eq!(std::fs::read(dl.join("one.bin")).unwrap(), payload);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn startup_restore_late_rows_skip_discovery() {
+    let opts = SessionOptions { dht: None, disable_local_service_discovery: true, ..Default::default() };
+    let session = Session::new_with_opts(std::env::temp_dir(), opts).await.unwrap();
+    let deadline = tokio::time::Instant::now();
+    for n in 1..=3 {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        let add = AddTorrent::from_url(format!("magnet:?xt=urn:btih:{n:040x}"));
+        let opts = AddTorrentOptions { restore_deadline: Some(deadline), ..Default::default() };
+        let err = session.add_torrent(add, Some(opts)).await.err().unwrap();
+        assert!(err.to_string().contains("expired before discovery"), "{err:#}");
+    }
+}
+
+#[test]
+fn startup_restore_wrong_sidecar_cannot_mark_unrelated_files_missing() {
+    let dir = std::env::temp_dir().join(format!("maglev-restore-check-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let bytes = single_file_torrent(&[1; 16_384]);
+    let id = librqbit::torrent_from_bytes(&bytes).unwrap().info_hash.as_string();
+    let row = serde_json::json!({"info_hash":id, "output_folder":dir, "only_files":[0]});
+    std::fs::write(dir.join("session.json"), serde_json::json!({"torrents":{"7":row}}).to_string()).unwrap();
+    std::fs::write(dir.join(format!("{id}.bitv")), [0x80]).unwrap();
+    let mut meta = MetaStore::load(&dir);
+    meta.insert(&id, TorrentMeta { max_progress_bytes: 16_384, ..Default::default() });
+    let path = dir.join(format!("{id}.torrent"));
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(lost_while_closed_all(&dir, &meta).len(), 1);
+    std::fs::write(&path, single_file_torrent(&[2; 16_384])).unwrap();
+    let wrong = lost_while_closed_all(&dir, &meta);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(wrong.is_empty());
+}
+
+fn deferred_fixture(label: &str) -> (Arc<MaglevEngine>, PathBuf, Id20, Vec<u8>) {
+    let dir = std::env::temp_dir().join(format!("maglev-retry-{label}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let dl = dir.join("files");
+    std::fs::create_dir(&dl).unwrap();
+    let bytes = single_file_torrent(&[9; 16_384]);
+    let hash = librqbit::torrent_from_bytes(&bytes).unwrap().info_hash;
+    let id = hash.as_string();
+    let row = serde_json::json!({
+        "info_hash":id, "trackers":[], "output_folder":dl, "only_files":[0], "is_paused":true
+    });
+    std::fs::write(dir.join("session.json"), serde_json::json!({"torrents":{"0":row}}).to_string()).unwrap();
+    std::fs::write(dir.join(format!("{id}.torrent")), b"bad").unwrap();
+    let mut meta = MetaStore::load(&dir);
+    meta.insert(&id, TorrentMeta { added_at: 1, paused_by: Some(PAUSED_BY_USER.into()), ..Default::default() });
+    meta.save().unwrap();
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new(cfg, dir.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+    assert!(engine.session.is_restore_deferred(&id));
+    (engine, dir, hash, bytes)
+}
+
+#[test]
+fn startup_restore_retry_preserves_longer_replacement() {
+    let (engine, dir, hash, bytes) = deferred_fixture("longer");
+    let id = hash.as_string();
+    let path = dir.join("files/one.bin");
+    let replacement = vec![5; 32_768];
+    std::fs::write(&path, &replacement).unwrap();
+    std::fs::write(dir.join(format!("{id}.torrent")), bytes).unwrap();
+    let result = engine.resume(&id);
+    if let Some(h) = engine.find(hash) {
+        engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+    }
+    let actual = std::fs::read(&path).unwrap();
+    assert_eq!(actual.len(), replacement.len());
+    assert_eq!(actual, replacement);
+    assert_eq!(result.unwrap_err().code, ErrorCode::Permission);
+    assert!(engine.session.is_restore_deferred(&id));
+    assert!(engine.find(hash).is_none());
+    engine.shutdown().unwrap();
+
+    // The repaired sidecar now exists. A cold start must respect the same conflict.
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new(cfg, dir.to_str().unwrap(), dir.join("files").to_str().unwrap()).unwrap();
+    assert!(engine.session.is_restore_deferred(&id));
+    assert_eq!(std::fs::read(&path).unwrap(), replacement);
+    std::fs::write(&path, [9; 16_384]).unwrap();
+    engine.resume(&id).unwrap();
+    assert!(engine.find(hash).is_some());
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_tick_before_retry_keeps_settings() {
+    let (engine, dir, hash, bytes) = deferred_fixture("sweep");
+    let id = hash.as_string();
+    let guard = engine.run(OP_TIMEOUT, engine.tick_lock.lock()).unwrap();
+    let before = engine.handles();
+    assert!(before.is_empty());
+    engine.retry_saved(&id, hash, Some(bytes.into())).unwrap();
+    assert!(engine.find(hash).is_some());
+    assert!(!engine.session.is_restore_deferred(&id));
+    engine.run(OP_TIMEOUT, engine.tick_from_snapshot(before, Duration::ZERO)).unwrap();
+    assert_eq!(engine.meta.lock().get(&id).map(|m| m.added_at), Some(1));
+    drop(guard);
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_late_update_cannot_replace_reused_id() {
+    let (engine, dir, hash, bytes) = deferred_fixture("reuse");
+    let id = hash.as_string();
+    engine.retry_saved(&id, hash, Some(bytes.into())).unwrap();
+    let old = engine.find(hash).unwrap();
+    engine.run(OP_TIMEOUT, old.wait_until_initialized()).unwrap().unwrap();
+    engine.delete(&id, false).unwrap();
+    // A stale write before reuse must not resurrect the removed row either.
+    let saved = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(dir.join("session.json")).unwrap()).unwrap()
+    };
+    engine.run(OP_TIMEOUT, engine.session.add_web_seed(&old, "https://example.invalid/gone")).unwrap().unwrap();
+    assert!(saved()["torrents"]["0"].is_null());
+    let opts = AddTorrentOptions {
+        paused: true,
+        output_folder: Some(dir.join("other").to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let add = AddTorrent::TorrentFileBytes(single_file_torrent(&[3; 16_384]).into());
+    let new = engine.run(OP_TIMEOUT, engine.session.add_torrent(add, Some(opts))).unwrap().unwrap().into_handle().unwrap();
+    assert_eq!(old.id(), new.id());
+    assert_ne!(old.info_hash(), new.info_hash());
+    engine.run(OP_TIMEOUT, new.wait_until_initialized()).unwrap().unwrap();
+    let url = "https://example.invalid/current";
+    engine.run(OP_TIMEOUT, engine.session.add_web_seed(&new, url)).unwrap().unwrap();
+    let current = saved();
+    assert_eq!(current["torrents"]["0"]["info_hash"], new.info_hash().as_string());
+    assert_eq!(current["torrents"]["0"]["web_seeds"][0], url);
+    engine.run(OP_TIMEOUT, engine.session.add_web_seed(&old, "https://example.invalid/late")).unwrap().unwrap();
+    assert_eq!(saved(), current);
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_same_hash_move_rejects_old_handle() {
+    let (engine, dir, hash, bytes) = deferred_fixture("same-hash");
+    let id = hash.as_string();
+    let bytes = Bytes::from(bytes);
+    engine.retry_saved(&id, hash, Some(bytes.clone())).unwrap();
+    let old = engine.find(hash).unwrap();
+    engine.run(OP_TIMEOUT, old.wait_until_initialized()).unwrap().unwrap();
+    assert_eq!(old.only_files(), Some(vec![0]));
+
+    // Use the same delete and re-add as a folder move, keeping the old handle alive.
+    let folder = dir.join("moved").to_string_lossy().into_owned();
+    engine.run(OP_TIMEOUT, async {
+        let _tick = engine.tick_lock.lock().await;
+        engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
+        engine.readd_at(&id, bytes, Some(vec![]), folder.clone()).await.unwrap();
+    }).unwrap();
+    let new = engine.find(hash).unwrap();
+    assert_eq!(old.id(), new.id());
+    assert_eq!(old.info_hash(), new.info_hash());
+    assert!(!Arc::ptr_eq(&old, &new));
+    engine.run(OP_TIMEOUT, new.wait_until_initialized()).unwrap().unwrap();
+
+    let saved = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(dir.join("session.json")).unwrap()).unwrap()
+    };
+    let url = "https://example.invalid/moved";
+    engine.run(OP_TIMEOUT, engine.session.add_web_seed(&new, url)).unwrap().unwrap();
+    let current = saved();
+    let row = &current["torrents"]["0"];
+    assert_eq!(row["output_folder"], folder);
+    assert_eq!(row["only_files"], serde_json::json!([]));
+    assert_eq!(row["web_seeds"][0], url);
+    engine.run(OP_TIMEOUT, engine.session.add_web_seed(&old, "https://example.invalid/late")).unwrap().unwrap();
+    assert_eq!(saved(), current);
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

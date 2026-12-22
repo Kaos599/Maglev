@@ -4,6 +4,13 @@ use super::*;
 pub use crate::http_dl::rules::Admitted;
 use crate::http_dl::driver::need_on_volume;
 
+fn longer_saved_file_error() -> EngineError {
+    EngineError::new(
+        ErrorCode::Permission,
+        "A file in this torrent's folder is bigger than the torrent's file of the same name. Maglev left it alone.",
+    )
+}
+
 impl MaglevEngine {
     // ---- user actions ---------------------------------------------------------------------------
 
@@ -54,8 +61,36 @@ impl MaglevEngine {
         self.resume_with(id, true)
     }
 
+    // Serialize deferred actions with each other and runtime shutdown. The peer lookup
+    // has its own deadline. Dropping a future halfway through persistence is unsafe.
+    pub(super) fn retry_saved(&self, id: &str, hash: Id20, replacement: Option<Bytes>) -> Result<(), EngineError> {
+        let runtime = self.runtime.try_lock().ok_or_else(|| EngineError::internal("Try again in a moment."))?;
+        if self.shutting_down.load(Ordering::SeqCst) || runtime.is_none() {
+            return Err(EngineError::not_initialized());
+        }
+        self.handle.block_on(self.session.retry_restore(hash, replacement)).map_err(|err| {
+            if err.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::FileTooLarge) {
+                return longer_saved_file_error();
+            }
+            EngineError::new(ErrorCode::MetadataTimeout, "Couldn’t load this torrent. Retry or open its .torrent file.")
+        })?;
+        let h = self.find(hash).ok_or_else(EngineError::not_found)?;
+        self.apply_saved_order(id, &h);
+        self.apply_saved_limits(id, &h);
+        self.apply_saved_trackers(id, &h);
+        self.meta.lock().update(id, |m| {
+            m.pending = None;
+            m.resolving_since_ms = None;
+        });
+        self.save_meta();
+        Ok(())
+    }
+
     fn resume_with(&self, id: &str, allow: bool) -> Result<Admitted, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
+        if self.session.is_restore_deferred(&id) {
+            self.retry_saved(&id, hash, None)?;
+        }
         self.reject_if_moving(&id)?;
         let h = self.find(hash);
         // A torrent in librqbit's error state is restarted below. Hold the tick lock from clearing
@@ -344,6 +379,12 @@ impl MaglevEngine {
     /// call this again after the lock is taken: a check made before the wait can be stale by then, and an
     /// unpause or re-add during the copy would start the torrent writing to files that are being moved.
     pub(super) fn reject_if_moving(&self, id: &str) -> Result<(), EngineError> {
+        if self.session.is_restore_deferred(id) {
+            return Err(EngineError::new(
+                ErrorCode::MetadataTimeout,
+                "Retry this torrent or remove it and keep the files.",
+            ));
+        }
         if self.moves.lock().contains_key(id) {
             return Err(EngineError::new(
                 ErrorCode::Unsupported,
@@ -362,6 +403,9 @@ impl MaglevEngine {
     /// a folder's files into staging: only the user's answers missing files and lets a held torrent go.
     pub fn recheck(&self, id: &str, user: bool) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
+        if user && self.session.is_restore_deferred(&id) {
+            self.retry_saved(&id, hash, None)?;
+        }
         self.reject_if_moving(&id)?;
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;
         self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, None, user))??;
@@ -406,10 +450,7 @@ impl MaglevEngine {
             return Err(if picked {
                 longer_folder_error()
             } else {
-                EngineError::new(
-                    ErrorCode::Permission,
-                    "A file in this torrent's folder is bigger than the torrent's file of the same name. Maglev left it alone.",
-                )
+                longer_saved_file_error()
             });
         }
         let added = {
@@ -474,11 +515,26 @@ impl MaglevEngine {
 
     pub fn delete(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
-        self.reject_if_moving(&id)?;
+        let deferred = self.session.is_restore_deferred(&id);
+        let _guard = if deferred {
+            if delete_files {
+                return Err(EngineError::new(ErrorCode::Unsupported, "Choose Keep files until the torrent can load."));
+            }
+            let guard = self.runtime.try_lock().ok_or_else(|| EngineError::internal("Try again in a moment."))?;
+            if self.shutting_down.load(Ordering::SeqCst) || guard.is_none() {
+                return Err(EngineError::not_initialized());
+            }
+            self.handle.block_on(self.session.forget_deferred(hash))
+                .map_err(|_| EngineError::internal("Couldn’t remove this torrent. Try again."))?;
+            Some(guard)
+        } else {
+            self.reject_if_moving(&id)?;
+            None
+        };
         if let Some(t) = self.pending_tasks.lock().remove(&id) {
             t.abort();
         }
-        let had_handle = self.find(hash).is_some();
+        let had_handle = !deferred && self.find(hash).is_some();
         if had_handle {
             self.run(DELETE_TIMEOUT, async {
                 self.session
@@ -508,7 +564,7 @@ impl MaglevEngine {
         self.reannounce_limiter.lock().release(&id);
         self.peer_cache.lock().retain(|k, _| !k.starts_with(&format!("{id}|")));
         self.save_meta();
-        if !had_handle && !in_meta {
+        if !deferred && !had_handle && !in_meta {
             return Err(EngineError::not_found());
         }
         Ok(())

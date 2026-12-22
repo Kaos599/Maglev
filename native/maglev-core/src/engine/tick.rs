@@ -320,7 +320,11 @@ impl MaglevEngine {
             *last = Instant::now();
             d
         };
-        let handles = self.handles();
+        self.tick_from_snapshot(self.handles(), elapsed).await;
+    }
+
+    /// The caller holds tick_lock. Session membership can change after the snapshot.
+    pub(super) async fn tick_from_snapshot(&self, handles: Vec<Handle20>, elapsed: Duration) {
         // Torrents whose check hasn't ended yet and that hold files of Maglev's own: judged first, and left out of
         // the plan until they are.
         let gated = self.run_gates(&handles).await;
@@ -533,9 +537,13 @@ impl MaglevEngine {
                 .iter()
                 .filter(|(id, m)| {
                     !by_id.contains_key(*id)
+                        && !self.session.is_restore_deferred(id)
                         && !moving.contains(*id)
                         && m.pending.is_none()
                         && now - m.added_at > ORPHAN_GRACE_SECS
+                        // Retry publishes its handle before releasing deferred ownership.
+                        // Recheck only orphan candidates missed by this tick's snapshot.
+                        && !Id20::from_str(id).is_ok_and(|hash| self.find(hash).is_some())
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
@@ -552,6 +560,7 @@ impl MaglevEngine {
             for (id, m) in meta.data.torrents.iter_mut() {
                 let looking = m.pending.as_ref().map(|p| p.error.is_none()).unwrap_or(false);
                 if !looking
+                    || self.session.is_restore_deferred(id)
                     || m.health.is_some()
                     || m.paused_by.as_deref() == Some(PAUSED_BY_USER)
                     || by_id.contains_key(id)

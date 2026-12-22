@@ -84,9 +84,8 @@ impl JsonSessionPersistenceStore {
         }
     }
 
-    async fn flush(&self) -> anyhow::Result<()> {
-        // we don't need the write lock technically, but we need to stop concurrent modifications
-        let db_content = self.db_content.write().await;
+    // The caller keeps the database locked through rename and any rollback.
+    async fn flush(&self, db_content: &SerializedSessionDatabase) -> anyhow::Result<()> {
         let tmp_filename = format!("{}.tmp", self.db_filename.to_str().unwrap());
         let mut tmp = tokio::fs::OpenOptions::new()
             .create(true)
@@ -98,7 +97,7 @@ impl JsonSessionPersistenceStore {
         trace!(?tmp_filename, "opened temp file");
 
         let mut buf = Vec::new();
-        serde_json::to_writer(&mut buf, &*db_content).context("error serializing")?;
+        serde_json::to_writer(&mut buf, db_content).context("error serializing")?;
 
         trace!(?tmp_filename, "serialized DB as JSON");
         tmp.write_all(&buf)
@@ -179,8 +178,32 @@ impl JsonSessionPersistenceStore {
             }
         }
 
-        self.db_content.write().await.torrents.insert(id, st);
-        self.flush().await?;
+        let mut db = self.db_content.write().await;
+        // A removed handle can finish a metadata update after its ID has been reused.
+        // Only a new store may create a row, and neither write may replace another hash.
+        match db.torrents.get(&id) {
+            Some(current) if current.info_hash != st.info_hash => bail!("torrent ID changed owner"),
+            None if !write_torrent_file => bail!("torrent was removed"),
+            _ => {}
+        }
+        // A move can reuse both ID and hash. Check the live handle under the
+        // JSON lock so a metadata update cannot race past the replacement store.
+        if !write_torrent_file {
+            let current = torrent.shared().session.upgrade()
+                .and_then(|session| session.get(TorrentIdOrHash::Id(id)));
+            if !current.is_some_and(|owner| std::sync::Arc::ptr_eq(&owner, torrent)) {
+                bail!("torrent handle changed owner");
+            }
+        }
+        let previous = db.torrents.insert(id, st);
+        if let Err(err) = self.flush(&db).await {
+            if let Some(old) = previous {
+                db.torrents.insert(id, old);
+            } else {
+                db.torrents.remove(&id);
+            }
+            return Err(err);
+        }
 
         Ok(())
     }
@@ -258,12 +281,13 @@ impl SessionPersistenceStore for JsonSessionPersistenceStore {
 
     async fn delete(&self, id: TorrentId) -> anyhow::Result<()> {
         debug!(?id, "attempting to delete");
-        // BIG NOTE: DO NOT inline this variable. Otherwise Rust doesn't drop the lock and it deadlocks
-        // when calling flush - because let bindings prolong the duration.
-        let removed = self.db_content.write().await.torrents.remove(&id);
-        if let Some(t) = removed {
-            debug!(?id, "deleted from in-memory db, flushing");
-            self.flush().await?;
+        let mut db = self.db_content.write().await;
+        if let Some(t) = db.torrents.remove(&id) {
+            if let Err(err) = self.flush(&db).await {
+                db.torrents.insert(id, t);
+                return Err(err);
+            }
+            drop(db);
             for tf in [
                 self.torrent_bytes_filename(&t.info_hash),
                 self.bitv_filename(&t.info_hash),

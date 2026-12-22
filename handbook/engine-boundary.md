@@ -4,6 +4,22 @@ The exact line between the three layers: what TypeScript can call, what Kotlin p
 
 **Change this page first when the boundary changes.** A new bridge method, a new field in a snapshot, a new error code or a new state goes here in the same PR as the code, before or with the code, never after. Reviewers check the PR against this page.
 
+## When a saved torrent cannot load
+
+Startup gives peer discovery for saved torrents a shared one-second budget.
+This limit applies to discovery only. Session writes and file operations must
+finish safely. A saved row that cannot load keeps its identity and settings.
+List and Detail show the existing `METADATA_TIMEOUT` error. Until the
+metadata is available, Detail has no files, peers or trackers to show.
+
+Retry allows ten seconds for discovery. Opening the matching torrent file
+can supply the metadata directly. Remove with Keep files forgets the saved
+record. Deleting payload files is unavailable while ownership is uncertain.
+
+Android also limits each read-only folder status probe to one second. A
+timeout leaves the selected folder in place. A late reply cannot establish
+access for a different selection. Gallery maintenance runs in the background.
+
 ## The path of one call
 
 ```

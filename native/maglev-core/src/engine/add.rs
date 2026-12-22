@@ -568,7 +568,7 @@ impl MaglevEngine {
     }
 
     pub(crate) fn is_known(&self, id: &str, hash: Id20) -> bool {
-        self.find(hash).is_some() || self.meta.lock().contains(id)
+        self.session.is_restore_deferred(id) || self.find(hash).is_some() || self.meta.lock().contains(id)
     }
 
     /// Add from the app. A torrent a debrid job already fetches is refused: two copies of the same download would
@@ -681,6 +681,18 @@ impl MaglevEngine {
                 let (id, hash) = Self::parse_id(&resolved.info_hash)?;
                 if check_debrid && self.debrid.has_hash(&id) {
                     return Err(EngineError::duplicate_in_debrid(id));
+                }
+                // A local copy can repair a missing or damaged sidecar. Preserve the saved
+                // destination, selection and pause intent instead of applying new add options.
+                if check_debrid && matches!(src, Source::File(_)) && self.session.is_restore_deferred(&id) {
+                    self.retry_saved(&id, hash, Some(resolved.torrent_bytes))?;
+                    return Ok(AddResult {
+                        info_hash: id.clone(),
+                        id,
+                        needs_choice: None,
+                        hold_reason: None,
+                        existing: None,
+                    });
                 }
                 if self.is_known(&id, hash) {
                     let urls = announce_urls_from_torrent(&resolved.torrent_bytes);
@@ -869,6 +881,10 @@ impl MaglevEngine {
                 .collect()
         };
         for (id, mut p) in todo {
+            // A crash can leave both the pending add and its saved session row.
+            if self.session.is_restore_deferred(&id) {
+                continue;
+            }
             let in_session = Self::parse_id(&id)
                 .ok()
                 .and_then(|(_, h)| self.find(h))
