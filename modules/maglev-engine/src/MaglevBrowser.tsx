@@ -628,6 +628,28 @@ export function addFilterStatusListener(listener: (s: FilterStatus) => void): ()
 export const clearBrowserData = (options: BrowserClearOptions = { cookies: true, cache: true }) => call<object>('clearBrowserData', options);
 
 /**
+ * Says which hosts may keep a site icon (bookmarked ones, and those on the start page; `null` means the start page
+ * list is unchanged) and resolves the icon files there are, keyed by host. `{}` without the native module.
+ */
+export async function syncSiteIcons(bookmarkHosts: string[], frequentHosts: string[] | null): Promise<Record<string, string>> {
+  try {
+    if (typeof Native?.syncSiteIcons !== 'function') return {};
+    return (await Native.syncSiteIcons(bookmarkHosts, frequentHosts)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Deletes every saved site icon. Never rejects. */
+export async function clearSiteIcons(): Promise<void> {
+  try {
+    if (typeof Native?.clearSiteIcons === 'function') await Native.clearSiteIcons();
+  } catch {
+    // Nothing saved to delete.
+  }
+}
+
+/**
  * Keeps the saved page states of these tabs only (every tab that still exists) and forgets the rest, so a
  * closed tab's state goes. Resolves quietly where there is no native module.
  */
