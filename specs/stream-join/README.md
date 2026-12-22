@@ -131,3 +131,26 @@ For a short local fixture, run
 `python3 scripts/device/check-hls-frames.py original.mp4 index.m3u8 saved.mp4`.
 It requires strict decoding, identical ordered picture hashes, one video sample per
 picture and matching video duration within 1 ms. Use a constant frame rate fixture.
+
+### Check the saved file on Android
+
+Use a short, unencrypted local HLS video with H.264 and AAC in MPEG-TS segments.
+Serve a page with a video element pointing to its master playlist. Give the page
+a distinct title. In Maglev PR, play it, open Files, select the master and choose
+a video quality. Check the suggested name and wait for the transfer to finish.
+Use a fresh master URL for each run. An entry marked In Transfers reopens its
+existing transfer even if the page title changed.
+
+Copy the saved MP4 from the folder shown in transfer details. Pass the selected
+quality's media playlist with local segment paths. The master can resolve to a
+different quality. When the original MP4 is unavailable, a continuous fixture
+with three plain transport segments can use their concatenation as the reference.
+
+```sh
+cat high0.ts high1.ts high2.ts > reference.ts
+python3 scripts/device/check-hls-frames.py reference.ts high.m3u8 saved.mp4
+```
+
+For a six-second, 24 fps sample, expect 144 pictures including the last frame.
+The AAC packet count must match the reference. A completed transfer and the
+correct duration alone can still hide extra header-only video samples.
