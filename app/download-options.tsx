@@ -691,7 +691,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     return (
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, !!raw)}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, fresh || !!errorCode || !!raw)}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -965,7 +965,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         </View>
 
         {accountControls}
-        {refresh === 'checking' ? <Banner tone="info" title={signInCopy.checkingAgain} /> : null}
+        {refresh === 'checking' ? <Banner tone="info" title={C.readingFor(url, true)} /> : null}
 
         {switchControl}
 

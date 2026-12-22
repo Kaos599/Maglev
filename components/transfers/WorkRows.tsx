@@ -6,7 +6,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
-import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
+import { OPTIONS_COPY } from '../../utils/downloadOptions';
+import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
 import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
@@ -189,7 +190,9 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
       key: 'j:' + j.id,
       working: true,
       name,
-      line: j.state === 'reading' ? C.jobReading : j.state === 'adding' ? C.jobAdding : C.jobWaiting,
+      line: j.state === 'reading'
+        ? isPlaylistUrl(j.url) ? C.reading : OPTIONS_COPY.readingFor(j.url, false)
+        : j.state === 'adding' ? C.jobAdding : C.jobWaiting,
       tone: 'muted',
       progress: 0,
       indeterminate: true,

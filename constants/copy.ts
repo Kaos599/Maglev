@@ -2100,7 +2100,6 @@ export const PLAYLIST_COPY = {
   dismiss: 'Dismiss',
   openJob: 'Open',
   jobWaiting: 'Waiting to start…',
-  jobReading: 'Reading the video…',
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
   /** On a job's banner while it waits, reads or adds: stops it. */
@@ -2147,7 +2146,6 @@ export const signInCopy = {
   optionsRow: 'Your account',
   optionsDontUse: "Don't use",
   optionsUse: 'Use my account',
-  checkingAgain: 'Checking the video again…',
   tabBar: 'Signed in? Back to the video',
   tabNotPrivate: "This tab isn't private, so you stay signed in. Your private tabs stay private.",
   privateSignInTitle: 'Private browsing is on',

@@ -621,7 +621,15 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       labels.readingFor?.(musicUrl, false) === 'Reading the song…'
         && labels.readingFor(musicUrl, true) === 'Checking the song again…'
         && labels.readingFor('https://youtu.be/aqz-KE-bpKQ', false) === 'Reading the video…'
-        && read('app/download-options.tsx').includes('C.readingFor(url, !!raw)'));
+        && /accessibilityLiveRegion="polite">\{C\.readingFor\(url,/.test(read('app/download-options.tsx')));
+    check('A quiet refresh checks the song or video again using the same link as the full screen',
+      labels.readingFor(musicUrl, true) === 'Checking the song again…'
+        && labels.readingFor('https://youtu.be/aqz-KE-bpKQ', true) === 'Checking the video again…'
+        && /refresh === 'checking'\s*\?\s*<Banner\b[^>]*title=\{C\.readingFor\(url, true\)\}/.test(read('app/download-options.tsx')));
+    check('The heading checks Add a link retries, previous errors and earlier answers',
+      read('app/download-options.tsx').includes('C.readingFor(url, fresh || !!errorCode || !!raw)'));
+    check('Transfers uses the job link for a song read and gives playlists priority',
+      /j\.state === 'reading'\s*\?\s*isPlaylistUrl\(j\.url\) \? C\.reading : OPTIONS_COPY\.readingFor\(j\.url, false\)/.test(read('components/transfers/WorkRows.tsx')));
     const readingFlow = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
     check('Quick Share gives playlists priority and calls a music link a song while reading',
       /list -> QuickShareText\.READING_PLAYLIST\s+VideoHosts\.isMusic\(app, url\) -> QuickShareText\.READING_SONG/.test(readingFlow)
