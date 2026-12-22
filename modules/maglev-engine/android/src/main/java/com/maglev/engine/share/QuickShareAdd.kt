@@ -220,10 +220,10 @@ object QuickShareAdd {
      * utils/admissionCopy.ts uses the same rule). The card shows no "free" figure: part of the phone's free space
      * is kept for the phone, so such a figure would disagree with Android's Settings.
      */
-    fun lowSpace(needBytes: Long, largestFile: Long? = needBytes): LowSpace? {
+    fun lowSpace(needBytes: Long, largestFile: Long? = needBytes, folder: String? = null): LowSpace? {
         // Judged against what the storage rule keeps free (StorageGuard), or the card offers Download for a transfer
         // that is paused as Storage full the moment it starts; staged to an SD card, the card is judged on its own.
-        val (out, pending, tooBig) = EngineHost.admitNew(needBytes, largestFile) ?: return null
+        val (out, pending, tooBig) = EngineHost.admitNew(needBytes, largestFile, folder) ?: return null
         // A FAT32 card can't hold it at all: freeing space would not help, so the card says why instead.
         if (tooBig) return LowSpace(0L, false, tooBigForCard = true)
         if (out.result != Admission.Result.DoesntFit) return null

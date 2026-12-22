@@ -288,7 +288,7 @@ object VideoErrorSteps {
     fun jobAction(code: String?): String = when (code) {
         "SITE_UPCOMING" -> "try_again"
         "SITE_PROTECTED", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE", "SITE_RATE_LIMITED" -> "show"
-        "PERMISSION", "DISK_FULL" -> "storage"
+        "PERMISSION", "DISK_FULL", "FILE_TOO_LARGE" -> "storage"
         else -> {
             val (main, second) = of(code)
             when (if (main != ErrorStep.CLOSE) main else second ?: ErrorStep.CLOSE) {

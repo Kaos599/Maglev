@@ -170,7 +170,8 @@ object StorageHealthDriver {
             lastFreePollAt = now
         }
         EngineHost.ioScope.launch {
-            val fs = EngineHost.freeSpace()
+            val fs = EngineHost.refreshTargetSpace()
+            if (fs["ok"] != true) return@launch
             val ids = StorageHealth.recoveryTargets(torrents, reserveBlocked, targetFree = { id, folder -> targetFor(id, folder, fs) }) { spaceOf(it) }
             if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }
         }

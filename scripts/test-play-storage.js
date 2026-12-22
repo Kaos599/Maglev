@@ -164,6 +164,10 @@ async function main() {
     const saf = fs.readFileSync(path.join(kdir, 'storage/SafStorageManager.kt'), 'utf8');
     const sm = fs.readFileSync(path.join(kdir, 'storage/StorageManager.kt'), 'utf8');
     const host = fs.readFileSync(path.join(kdir, 'EngineHost.kt'), 'utf8');
+    const driver = fs.readFileSync(path.join(kdir, 'service/StorageHealthDriver.kt'), 'utf8');
+    const poll = driver.split('private fun pollFreeSpace(')[1].split('\n    }')[0];
+    check('storage recovery publishes the sample before clearing holds and stops on publication failure',
+      /val fs = EngineHost\.refreshTargetSpace\(\)\s*if \(fs\["ok"\] != true\) return@launch\s*val ids = StorageHealth\.recoveryTargets[^\n]*targetFor\(id, folder, fs\)[\s\S]*EngineHost\.setHealth\(it, ""\)/.test(poll));
     const fa = fs.readFileSync(path.join(kdir, 'storage/FileActions.kt'), 'utf8');
     const copyOne = host.slice(host.indexOf('private fun copyOne('), host.indexOf('private fun copyStagedDownloads'));
     check('torrent copy goes through copyTorrentFileIntoTree, not the replacing copyFileIntoTree', /copyTorrentFileIntoTree\(/.test(copyOne) && !/copyFileIntoTree\(/.test(copyOne));

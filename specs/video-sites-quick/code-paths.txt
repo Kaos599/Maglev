@@ -4,6 +4,7 @@ app/add-download.tsx
 app/browser.tsx
 app/download-options.tsx
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt
@@ -11,3 +12,5 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSi
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt
 plugins/withShareIntents.js
 utils/browser/mediaHit.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoStreams.kt

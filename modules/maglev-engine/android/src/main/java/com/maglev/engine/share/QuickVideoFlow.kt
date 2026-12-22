@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Handler
 import android.util.Log
 import com.maglev.engine.CodecProbe
+import com.maglev.engine.EngineHost
+import com.maglev.engine.storage.Admission
 import com.maglev.engine.browser.LocalHost
 import com.maglev.engine.videosites.AudioAdd
 import com.maglev.engine.videosites.AudioLadder
@@ -65,7 +67,7 @@ class QuickVideoFlow(
         class Video(
             val json: String, val info: VideoSiteInfo.Info, val trimmed: JSONObject,
             /** The space check for the video row and for the audio row: the card's switch picks which one counts. */
-            val lowVideo: QuickShareAdd.LowSpace?, val lowAudio: QuickShareAdd.LowSpace?,
+            val lowVideo: QuickShareAdd.LowSpace?, val lowAudio: QuickShareAdd.LowSpace?, val askFat: Boolean,
             /** The Audio the settings ask for, when the read has sound-only files to choose from; null saves the Audio only row. */
             val plan: AudioLadder.Plan?,
             /** The site to ask "Use your account automatically next time?" about, when a read with your account just worked. */
@@ -325,12 +327,21 @@ class QuickVideoFlow(
         return options.withIndex().filter { !hasSwitch() || !it.value.audioOnly }.filter { !(plays && it.value.wontPlay) }.map { it.index }
     }
 
+    private fun selectedSpace(): QuickShareAdd.LowSpace? {
+        val v = video ?: return null
+        if (!asks) return if (audio) v.lowAudio else v.lowVideo
+        if (picked == null) return null
+        val row = VideoSiteInfo.pick(v.info, jobQuality()) ?: return null
+        return if (Admission.tooBigForCard(row.outputBytes, v.askFat)) QuickShareAdd.LowSpace(0L, false, tooBigForCard = true) else null
+    }
+
     private fun downloadEnabled(): Boolean {
         if (leaving) return false
         if (phase !in ACTION_PHASES) return false
         if (photo) return phase == Phase.VIDEO && hasPhoto()
         if (all) return phase == Phase.VIDEO && isMixed()
         if (audio && phase == Phase.VIDEO && !hasAudio()) return false
+        if (phase == Phase.VIDEO && selectedSpace()?.tooBigForCard == true) return false
         return !asks || (phase == Phase.VIDEO && picked != null)
     }
 
@@ -535,14 +546,17 @@ class QuickVideoFlow(
         // A page no site-specific reader knows: no formats at all is just a page, not a video Maglev can't save.
         if (via == "page" && (trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && info.photos.isEmpty()) return Result.Failed(VideoSites.NOT_SUPPORTED)
         if (info.options.isEmpty() && info.photos.isEmpty()) return Result.Failed("SITE_NO_FORMAT")
-        fun low(bytes: Long?): QuickShareAdd.LowSpace? =
-            bytes?.let { try { QuickShareAdd.lowSpace(it) } catch (t: Throwable) { null } }
+        fun low(bytes: Long?, output: Long?): QuickShareAdd.LowSpace? =
+            bytes?.let { try { QuickShareAdd.lowSpace(it, output) } catch (t: Throwable) { null } }
+        // Read the destination once on the worker. Chip changes must not query storage on the UI thread.
+        val askFat = q == "ask" && runCatching { EngineHost.freeSpace()["fatCard"] == true }.getOrDefault(false)
+        val row = if (q == "ask") null else VideoSiteInfo.pick(info, q)
         // A read with your account worked: ask about the site once, unless it is listed or you already said No.
         val askSite = if (answer.signIn.used) answer.signIn.site.takeIf { it.isNotEmpty() && !SignInStore.isListed(app, it) && !SignInStore.isDeclined(app, it) } else null
         // The Audio the settings ask for, chosen once here so the card's line and its space check agree.
         val audioChoice = AudioAdd.choose(info, audioPrefs)
         return Result.Video(
-            json, info, trimmed, low(if (q == "ask") null else VideoSiteInfo.pick(info, q)?.estBytes), low(audioChoice?.needBytes),
+            json, info, trimmed, low(row?.estBytes, row?.outputBytes), low(audioChoice?.needBytes, audioChoice?.outputBytes), askFat,
             audioChoice?.plan, askSite,
         )
     }
@@ -805,8 +819,11 @@ class QuickVideoFlow(
                     if (pick.wontPlay) lines += QuickShareText.WONT_PLAY else if (skipped) lines += QuickShareText.TALLER_WONT_PLAY
                 }
                 lines += shareLines()
-                val low = if (ask) null else if (audio) v.lowAudio else v.lowVideo
-                val row = if (low != null) {
+                val low = selectedSpace()
+                val tooBig = low?.tooBigForCard == true
+                val row = if (tooBig) {
+                    listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = true, enabled = !leaving))
+                } else if (low != null) {
                     listOf(
                         VButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE, primary = false),
                         VButton(CardAction.DOWNLOAD_ANYWAY, addLabel(CardAction.DOWNLOAD_ANYWAY, QuickShareText.DOWNLOAD_ANYWAY), primary = true, enabled = !leaving),
@@ -817,7 +834,7 @@ class QuickVideoFlow(
                 val warning = when {
                     addFailed -> QuickShareText.COULD_NOT_ADD
                     audio && pick == null && v.plan == null -> QuickShareText.NO_AUDIO
-                    low != null && low.tooBigForCard -> QuickShareText.TOO_BIG_FOR_CARD
+                    tooBig -> QuickShareText.TOO_BIG_FOR_CARD
                     low != null -> QuickShareText.notEnoughSpace(VideoSiteInfo.bytes(low.shortfallBytes), low.othersPending)
                     else -> null
                 }
@@ -827,7 +844,7 @@ class QuickVideoFlow(
                     if (ask) null else if (audio && v.plan != null) QuickShareText.youllGetLine(v.plan.line) else pick?.let { QuickShareText.youllGet(if (it.audioOnly) (if (audioPrefs.format == "mp3") QuickShareText.MP3_AUDIO else QuickShareText.M4A_AUDIO) else (it.height?.let { h -> "${h}p video" } ?: "video") + (info.soundName?.let { n -> ", $n sound" } ?: ""), it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
                     if (ask) askIndexes().map { i -> VChip(chipLabel(info.options[i]), picked == i) } else emptyList(),
                     warning, folder, row,
-                    if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) + queueButton() else queueButton() + changeButton(),
+                    if (tooBig) emptyList() else if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) + queueButton() else queueButton() + changeButton(),
                     if (playlistOf(url) != null) VButton(CardAction.GET_PLAYLIST, QuickShareText.GET_PLAYLIST, primary = false) else null,
                     // One choice isn't a switch: a read with only pictures or only audio leaves it out.
                     if (hasSwitch()) segment() else emptyList(),

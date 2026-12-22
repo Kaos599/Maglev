@@ -3667,10 +3667,10 @@ object EngineHost {
      * copied there (`Admission.cardOwedFromList`, `Admission.spaceFor`). The outcome and the pending need it used, or
      * null when free space can't be read.
      */
-    fun admitNew(selection: Long, largestFile: Long? = selection): NewAdmission? {
+    fun admitNew(selection: Long, largestFile: Long? = selection, folder: String? = null): NewAdmission? {
         // Only credit progress already observed when the free-space measurement starts.
         val list = listTorrents()
-        val space = freeSpace()
+        val space = freeSpace(folder)
         if (!isOk(space)) return null
         // A FAT32 card can never hold a file over 4 GB: refused here, not after 4 GB were written or copied.
         if (Admission.tooBigForCard(largestFile, space["fatCard"] == true)) {

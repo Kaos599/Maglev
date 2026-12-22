@@ -157,7 +157,7 @@ async function main() {
   const activity = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt'), 'utf8');
   check('quick share keeps the torrent total separate from its largest file',
     share.includes('Admission.largestFile(files)') && activity.includes('QuickShareAdd.lowSpace(it, got.largestFile)') &&
-    share.includes('EngineHost.admitNew(needBytes, largestFile)'));
+    share.includes('EngineHost.admitNew(needBytes, largestFile, folder)'));
   // Feed matches and the share card ask the same rule as the app: EngineHost.admitNew, which judges a staged-to-card
   // folder's card against what is still to be copied there, from the list with Kotlin's copy flags.
   check('EngineHost.admitNew: staging factor, card share and copy flags', /Admission\.stagingFactorOf\(space\)/.test(feed) && /Admission\.cardOwedFromList\(/.test(feed) && /Admission\.spaceFor\(/.test(feed) && /val list = listTorrents\(\)/.test(feed));
@@ -191,7 +191,8 @@ async function main() {
     /const sample = rows.current;[\s\S]*await maglevEngine.getFreeSpace[\s\S]*free: res, sample/.test(hook));
   const admitNew = feed.slice(feed.indexOf('fun admitNew('), feed.indexOf('data class NewAdmission('));
   check('background admission reads progress before free space',
-    /val list = listTorrents\(\)[\s\S]*val space = freeSpace\(\)/.test(admitNew));
+    /val list = listTorrents\(\)[\s\S]*val space = freeSpace\(folder\)/.test(admitNew) &&
+    admitNew.includes('folder: String? = null'));
   const assistant = fs.readFileSync(path.join(__dirname, '..', 'utils/assistant/toolRunner.ts'), 'utf8');
   check('assistant observes progress before measuring free bytes',
     /async function readSpace\(\)[^{]*\{[^;]*await callEngine[^;]*?/.test(assistant) &&
