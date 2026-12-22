@@ -113,7 +113,7 @@ test-lists|engine|Self-updating lists: schema, serial rule, mirrors, gates, trac
 test-subtitles|subtitles|File name reading, grouping, zip choice, decoding, naming, settings.
 test-opensubtitles|subtitles|OpenSubtitles.com key/token/quota state machine, query params, matching, and error recovery.
 test-lists-native|engine|Signed lists: Kotlin signature check, conditional ad-list requests, TS binding.
-test-star-prompt|ui|Star prompt gates, outcomes, prefs and copy.
+test-star-prompt|ui|Optional reminders, consent, settings and retirement of the automatic star prompt.
 test-settings-search|settings|Every settings page has index entries, ids are unique, search finds rows.
 test-router-hook|ui|The global router is not used before the first render.
 test-about-updates|updates,ui|About stays calm; update controls live on the Updates page.

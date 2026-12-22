@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 39 Settings screens and 245 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 39 Settings screens and 246 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 245 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 246 options across 39 screens.
 
 ## About
 
@@ -267,6 +267,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Reminders | General | Offers occasional tips, release notes and ways to support Maglev. Download alerts stay the same. Default: Off. Choosing Not now twice in a row stops reminders for this installation. |
 | Finished-download alerts | General | Opens Android's settings for finished-download alerts, where you choose their sound and banners. |
 | Live progress in status bar | General | Shows download progress at the top of your screen on Android 16 and later. The row opens Android's live update settings for Maglev. |
 | How downloads look in notifications | General | Chooses whether downloads share one summary notification or get one each, up to five. Default: One summary. |
