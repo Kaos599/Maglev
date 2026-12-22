@@ -73,7 +73,7 @@ object News {
     private fun installed(c: Context): Pair<String, Long>? = runCatching {
         val info = c.packageManager.getPackageInfo(c.packageName, 0)
         val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-        requireNotNull(info.versionName) to code
+        reminderVersion(requireNotNull(info.versionName)) to code
     }.getOrNull()
 
     private fun available(c: Context, kind: String) = when (kind) {

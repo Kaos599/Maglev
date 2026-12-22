@@ -16,6 +16,14 @@ class NewsPolicyTest {
         count = n
     }
 
+    @Test fun installedBuildLabelsUseTheBundledReleaseKey() {
+        assertEquals("1.7", reminderVersion("1.7-pr.3904"))
+        assertEquals("1.7.2", reminderVersion("1.7.2-dev.23"))
+        for (name in listOf("1.7", "1.7.2", "1.7-beta.4", "1.7-pr.x", "1.7-dev.3-extra", "1.7-pr.1-pr.2")) {
+            assertEquals(name, reminderVersion(name))
+        }
+    }
+
     @Test fun nativeVideoSubmissionPrecedesReadingEvenForPlaylistsAndRestarts() {
         val root = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
             .map { File(it, "modules/maglev-engine/android/src/main/java/com/maglev/engine") }

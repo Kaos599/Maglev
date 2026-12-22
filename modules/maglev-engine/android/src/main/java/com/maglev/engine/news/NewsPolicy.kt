@@ -2,6 +2,12 @@ package com.maglev.engine.news
 
 import org.json.JSONObject
 
+// withAbiSplits labels Android builds. Expo and the bundled notes use the release name.
+private val labelledBuild = Regex("""([0-9]+[.][0-9]+(?:[.][0-9]+)?)-(?:pr|dev)[.][0-9]+""")
+
+internal fun reminderVersion(installed: String): String =
+    labelledBuild.matchEntire(installed)?.groupValues?.get(1) ?: installed
+
 internal data class NewsTime(val wall: Long, val elapsed: Long, val boot: Int, val hour: Int, val automatic: Boolean)
 internal data class NewsRelease(
     val version: String, val code: Long, val hasNotes: Boolean, val known: Boolean, val used: List<String>,
