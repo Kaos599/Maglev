@@ -1,0 +1,108 @@
+---
+title: "Android ভিডিও, ফাইল ও টরেন্ট গাইড"
+description: "Maglev, ফ্রি Android ভিডিও, ফাইল ও টরেন্ট ডাউনলোডারের জন্য গাইড, সমস্যা সমাধান, ত্রুটির বার্তা আর সেটিংস রেফারেন্স।"
+template: splash
+hero:
+  title: "Maglev Docs"
+  tagline: "Android-এ ভিডিও, ফাইল, ম্যাগনেট লিঙ্ক ও টরেন্ট ডাউনলোড করুন। সহজ গাইড আর দ্রুত উত্তর।"
+  image:
+    file: ../../../assets/brand/mark.svg
+    alt: "Maglev-এর পিক্সেল ট্রেন লোগো"
+  actions:
+    - text: "Maglev ইনস্টল করুন"
+      link: /maglev/docs/start/install
+      icon: right-arrow
+    - text: "প্রথম ডাউনলোড"
+      link: /maglev/docs/start/first-download
+      variant: minimal
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import PixelIcon from '../../../components/PixelIcon.astro';
+
+<div class="maglev-release-line">
+  <span>সর্বশেষ: <strong>1.7</strong>। কপি করা লিঙ্কের বার, শেষ হওয়া টরেন্ট খোলা, আরও ভালো ফাইলের নাম।</span>
+  <a href="/maglev/docs/changelog#v1-7">রিলিজ নোট পড়ুন</a>
+</div>
+
+<nav class="maglev-quick-links" aria-label="দ্রুত রেফারেন্স">
+  <span class="maglev-quick-label">দ্রুত রেফারেন্স</span>
+  <a href="/maglev/docs/reference/supported-sites">সমর্থিত সাইট</a>
+  <a href="/maglev/docs/errors">ত্রুটির বার্তা</a>
+  <a href="/maglev/docs/guides/storage-and-folders">ফাইল কোথায় যায়</a>
+  <a href="/maglev/docs/reference/glossary">শব্দকোষ</a>
+  <a href="/maglev/docs/faq/general">সাধারণ প্রশ্ন</a>
+  <a href="/maglev/docs/changelog">চেঞ্জলগ</a>
+</nav>
+
+## শুরু করুন
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/start/permissions">
+    <span class="icon-tile"><PixelIcon name="about" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">প্রথম চালু</span><span class="icon-desc">নোটিফিকেশন, ডাউনলোড ফোল্ডার ও ব্যাটারি, আর পরে সেগুলো কীভাবে বদলাবেন।</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/start/first-download">
+    <span class="icon-tile"><PixelIcon name="download" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">একটি ভিডিও বা ফাইল সেভ করুন</span><span class="icon-desc">Maglev-এ একটি লিঙ্ক শেয়ার করুন, কোয়ালিটি বা Audio only বাছুন, আর দেখুন তা কোথায় নামে।</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/torrents">
+    <span class="icon-tile"><PixelIcon name="magnet" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">একটি টরেন্ট ডাউনলোড করুন</span><span class="icon-desc">ম্যাগনেট লিঙ্ক ও টরেন্ট কী, ফাইল কীভাবে বাছবেন, আর শেয়ার করা কীভাবে থামাবেন।</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/browser">
+    <span class="icon-tile"><PixelIcon name="browser" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">ব্রাউজার ব্যবহার করুন</span><span class="icon-desc">যেকোনো পেজ খুলুন, বিজ্ঞাপন ব্লক করুন আর ভিডিও, স্ট্রিম ও ফাইল সেভ করুন।</span></span>
+  </a>
+</CardGrid>
+
+## সামলান ও ঠিক করুন
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/guides/transfers">
+    <span class="icon-tile"><PixelIcon name="transfers" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">আপনার ডাউনলোড সামলান</span><span class="icon-desc">Transfers-এ সবকিছু বাছুন, সাজান, পজ করুন, সরান আর সারিতে রাখুন।</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/troubleshooting">
+    <span class="icon-tile"><PixelIcon name="warning" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">একটি সমস্যা ঠিক করুন</span><span class="icon-desc">আটকে থাকা ডাউনলোড, ব্যাকগ্রাউন্ডে থেমে যাওয়া আর ত্রুটির বার্তার ছোট চেকলিস্ট।</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/updates">
+    <span class="icon-tile"><PixelIcon name="retry" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Maglev আপডেট করুন</span><span class="icon-desc">অ্যাপ আপডেট, ভিডিও সমর্থন আর সাইটগুলো কাজ করতে রাখা তালিকা।</span></span>
+  </a>
+</CardGrid>
+
+## জিজ্ঞেস করুন ও শিখুন
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/for-ai">
+    <span class="icon-tile"><PixelIcon name="assistant" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">AI সহায়ক ব্যবহার করুন</span><span class="icon-desc">একটি তৈরি প্রম্পট কপি করুন আর আপনার সহায়ককে Maglev দিয়ে পথ দেখাতে দিন।</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/settings">
+    <span class="icon-tile"><PixelIcon name="settings" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">সব সেটিংস</span><span class="icon-desc">প্রতিটি Settings স্ক্রিন ও অপশন, ব্যাখ্যাসহ, এক পেজে।</span></span>
+  </a>
+</CardGrid>
+
+## কমিউনিটি
+
+<CardGrid>
+  <a class="icon-card" href="https://www.reddit.com/r/MaglevDownloader/">
+    <span class="icon-tile"><PixelIcon name="network" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Reddit</span><span class="icon-desc">r/MaglevDownloader-এ অন্য Maglev ব্যবহারকারীদের সঙ্গে প্রশ্ন ও আলাপ।</span></span>
+  </a>
+  <a class="icon-card" href="https://github.com/Kaos599/Maglev">
+    <span class="icon-tile"><PixelIcon name="github" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">GitHub</span><span class="icon-desc">সোর্স কোড, ইস্যু আর প্রতিটি রিলিজ।</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/contribute">
+    <span class="icon-tile"><PixelIcon name="pencil" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">নথিতে অবদান রাখুন</span><span class="icon-desc">একটি পেজ ঠিক করুন, বা অ্যাপে পরিবর্তন পাঠান।</span></span>
+  </a>
+  <a class="icon-card" href="https://harshdayal.dev/maglev/sponsor">
+    <span class="icon-tile"><PixelIcon name="heart" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Maglev-কে সমর্থন করুন</span><span class="icon-desc">স্পনসর করুন, বা রক্ষণাবেক্ষণকারীকে এক কাপ কফি কিনে দিন।</span></span>
+  </a>
+</CardGrid>
