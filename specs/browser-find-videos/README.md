@@ -76,3 +76,55 @@ violation (uncommitted or stale). TimerBeforeCommit,
 TimerByAddress and ReuseTimer each drop one guard. EarlyRead in video-sites-quick
 checks delay, quota and cancellation. The browser UI fixture runs the screen's
 memo and effect with delayed callbacks.
+
+StreamRescan follows one playlist still in the bounded tracker. Init covers
+a network request, a frame declaration, both or neither. The player can
+disappear before Scan again. ScanAgain maps to the screen clearing Files
+and resetFound requeuing observed playlists. ScanDom maps to scan and
+bindFrameScanners. Without isolated injection only the parent can rescan.
+Flush maps to drain and onFound. Leave covers failure or a new document,
+including same-address replacement. Exact rejects ForgetRequest and
+ReplayFrame, which respectively lose a request or replay a withdrawn
+declaration. Isolated rejects LeakRequest. Settles assumes scans and flushes
+run unless the page changes. Repeated scans require no new request.
+FoundClassifierTest covers duplicate observations, eviction and headers.
+
+RequestReset checks one delayed request crossing a main-frame failure.
+Deliver maps to shouldInterceptRequest after filtering. Both request paths
+check ownership, currentView and loadFailed under the tracker lock
+before noteNetwork can store a playlist or its headers. Invalidate maps to
+onReceivedError rotating the nonce, clearing the tracker and recentHeaders
+and setting loadFailed under that same lock. The sniffed list is cleared
+on the main thread before reporting the error. Ordinary navigation and
+history replacement use resetPageState. tearDown retires the request view
+before a replacement can start. A forgotten page rejects further reports.
+
+Isolated forbids retained rows and headers after failure. Settled assumes
+the callback and failure handler eventually run. SplitReset uses Finish to
+reopen the old gap between clearing and invalidation. KeepHeaders omits
+header cleanup and LateRequest accepts a delayed callback. The lifecycle
+script checks the lock boundaries and callback ownership. StreamRescan
+covers the later tray flush. The model does not simulate WebView scheduling.
+
+MainRequest covers one approved main navigation and one filtered callback.
+Init starts on a healthy or failed page. expectMain gives the navigation a new
+owner even on reload. Filter maps to MainRequests.filtered under the tracker
+lock. Only a matching main request can carry its URL and discovery headers
+across Start. A failed page cannot show them. Start maps to onPageStarted
+and resetPageState, which consumes the saved observation once after clearing
+the old tracker. A healthy page can show a direct download that never starts
+a page. Child requests always need their original nonce.
+
+Retire covers a later navigation, failure, Stop or history replacement.
+Current requires the matching main result on either side of Start. Isolated
+rejects late callbacks even when another navigation reuses the URL. DropEarlyMain,
+StrictNonce and AddressOnly each break a rule in two steps. Settles assumes
+filtering ends and the navigation starts or is retired. FoundClassifierTest
+checks both orders, header selection, another query and repeated loads.
+
+MainRequest varies the filtered request and page start independently against
+the approved URL. Each can match literally, differ in host case or default
+port, or carry another query. Matches maps to the navigation address used
+by expect, filtered and start. LiteralAddress loses a matching request in
+two steps. The JVM fixtures check the concrete HTTP and HTTPS spellings,
+including raw query differences that file deduplication would discard.

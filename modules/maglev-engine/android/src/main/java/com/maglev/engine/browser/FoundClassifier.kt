@@ -71,8 +71,14 @@ object FoundClassifier {
      * parameters (other query parameters stay, in order). Null for anything that isn't http or https
      * (so `blob:` and `data:` are skipped).
      */
-    fun normalize(url: String?): String? {
-        val m = urlRe.matchEntire(url?.trim() ?: return null) ?: return null
+    fun normalize(url: String?): String? = address(url?.trim(), navigation = false)
+
+    /** WebView can rewrite the authority. Navigation still needs the exact path and query. */
+    internal fun navigationAddress(url: String): String =
+        address(url, navigation = true) ?: url.substringBefore('#')
+
+    private fun address(url: String?, navigation: Boolean): String? {
+        val m = urlRe.matchEntire(url ?: return null) ?: return null
         val scheme = m.groupValues[1].lowercase()
         val authority = m.groupValues[2]
         if (authority.isEmpty()) return null
@@ -81,6 +87,10 @@ object FoundClassifier {
         val hostPort = authority.substring(at + 1).lowercase()
         if (hostPort.isEmpty()) return null
         val path = m.groupValues[3].ifEmpty { "/" }
+        if (navigation) {
+            val host = hostPort.removeSuffix(if (scheme == "https") ":443" else ":80")
+            return "$scheme://$userinfo$host$path${m.groupValues[4]}"
+        }
         val query = m.groupValues[4].removePrefix("?")
         val kept = if (query.isEmpty()) emptyList() else query.split('&').filter { part ->
             part.isNotEmpty() && part.substringBefore('=').lowercase() !in dropParams
@@ -275,6 +285,9 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     private val pending = ArrayList<FoundItem>()
     // An id has owners here only while frames are its sole evidence. A network or main page hit is durable.
     private val frameOwners = mutableMapOf<String, MutableMap<Pair<Any, Int>, String?>>()
+    // The first hit may have been a DOM declaration. Remember independent network
+    // evidence even when a later request adds no headers and needs no new row.
+    private val requestedStreams = mutableSetOf<String>()
     private val removed = mutableSetOf<String>()
     // UAs seen on each item's own requests, in arrival order. The item's candidate list is built from these.
     private val requestUas = HashMap<String, List<String>>()
@@ -310,6 +323,7 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
      */
     @Synchronized
     fun add(item: FoundItem, frame: Any? = null, slot: Int = 0): Boolean {
+        if (item.source == "network" && item.stream != null) requestedStreams.add(item.id)
         val prev = items[item.id]
         val owners = frameOwners[item.id]
         if (frame == null) frameOwners.remove(item.id)
@@ -347,6 +361,7 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
         while (items.size > cap) {
             val oldest = items.keys.iterator().next()
             items.remove(oldest)
+            requestedStreams.remove(oldest)
             frameOwners.remove(oldest)
             requestUas.remove(oldest)
             pending.removeAll { it.id == oldest }
@@ -405,17 +420,26 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     @Synchronized
     fun snapshot(): List<FoundItem> = items.values.toList()
 
+    /** Return true when Scan again needs a flush even if no script reports anything. */
     @Synchronized
-    fun clear(keepPageAgents: Boolean = false) {
-        if (!keepPageAgents) {
+    fun clear(forRescan: Boolean = false): Boolean {
+        if (forRescan) {
+            // Players need not fetch their playlists twice. Keep only requests
+            // still in this document's bounded tracker, with their original UAs.
+            items.keys.retainAll(requestedStreams)
+            requestUas.keys.retainAll(requestedStreams)
+        } else {
+            items.clear()
+            requestUas.clear()
+            requestedStreams.clear()
             frameUa = null
             settingsUa = null
         }
-        items.clear()
         frameOwners.clear()
         removed.clear()
         pending.clear()
-        requestUas.clear()
+        pending.addAll(items.values)
+        return pending.isNotEmpty()
     }
 }
 
@@ -475,5 +499,47 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
 
     companion object {
         const val MAX_PER_HOST = 8
+    }
+}
+
+/** One approved main navigation. The view holds its tracker lock for every operation. */
+internal class MainRequests {
+    class Navigation(val address: String) {
+        var started = false
+        var early: Hit? = null
+    }
+
+    data class Hit(val url: String, val headers: Map<String, String>)
+
+    var current: Navigation? = null
+        private set
+
+    /** Even two consecutive loads of the same address have different owners. */
+    fun expect(url: String?) {
+        current = url?.let { Navigation(FoundClassifier.navigationAddress(it)) }
+    }
+
+    /** A main request may finish filtering before its page starts, or during the reset. */
+    fun filtered(owner: Navigation?, url: String, headers: Map<String, String>?, samePage: Boolean, failed: Boolean): Boolean {
+        if (owner !== current) return false
+        if (owner == null || owner.address != FoundClassifier.navigationAddress(url)) return samePage && !failed
+        if (owner.started) return !failed
+        // A direct download may never start a page. Publish normally on a healthy
+        // document, and retain only discovery headers for the matching start.
+        owner.early = Hit(url, headers.orEmpty().filterKeys {
+            it.equals("Referer", true) || it.equals("User-Agent", true) || it.equals("Accept", true) || it.equals("Range", true)
+        })
+        return samePage && !failed
+    }
+
+    /** Return a filtered request once, after the old document and headers are gone. */
+    fun start(url: String?): Hit? {
+        val owner = current ?: return null
+        if (owner.started || url == null || owner.address != FoundClassifier.navigationAddress(url)) {
+            current = null
+            return null
+        }
+        owner.started = true
+        return owner.early.also { owner.early = null }
     }
 }

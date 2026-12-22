@@ -50,12 +50,12 @@ check('a stale callback cannot inject into a different document or loopback port
   /view === webView/.test(view) && /sameDocument\(view.url, docUrl\)/.test(view) && /x.port == y.port/.test(sd) &&
   /canScan\(view\)/.test(block(view, /private fun injectScripts\(/)) && /canScan\(webView\)/.test(block(view, /fun scan\(/)));
 check('manual rescan keeps page UA while a new document resets it',
-  /tracker\.clear\(keepPageAgents = true\)/.test(block(view, /fun resetFound\(/)) &&
+  /tracker\.clear\(forRescan = true\)/.test(block(view, /fun resetFound\(/)) &&
   /tracker\.clear\(\)/.test(block(view, /private fun resetPageState\(/)));
 check('the bridge rechecks the generation at publication after parsing',
   /val page = nonce[\s\S]*PageScan.parse[\s\S]*synchronized\(tracker\)[\s\S]*page != nonce[\s\S]*tracker.add/.test(block(view, /private fun onScanReport\(/)));
 check('a request delayed by filtering cannot enter the next tracker or supply its headers',
-  /val pageNonce = nonce[\s\S]*blockedAnswer[\s\S]*synchronized\(tracker\)[\s\S]*pageNonce == nonce[\s\S]*noteNetwork/.test(block(view, /override fun shouldInterceptRequest\(/)) &&
+  /pageNonce = nonce[\s\S]*blockedAnswer[\s\S]*synchronized\(tracker\)[\s\S]*pageNonce == nonce[\s\S]*noteNetwork/.test(block(view, /override fun shouldInterceptRequest\(/)) &&
   /synchronized\(tracker\)[\s\S]*newNonce\(\)[\s\S]*recentHeaders.clear\(\)/.test(block(view, /private fun resetPageState\(/)));
 check('both sniff listeners require the current reply channel and document',
   (view.match(/onSniffMessage\(sender, m.data, origin, main, reply\)/g) ?? []).length === 2 &&
@@ -73,7 +73,47 @@ check('destroy cancels the scheduled scan', /mainHandler\.removeCallbacksAndMess
 
 console.log('a failed load (view)');
 {
-  const err = view.slice(view.indexOf('// The page that failed has no files.'), view.indexOf('// The bar must end on an error'));
+  const err = view.slice(view.indexOf('// The page that failed has no files.'), view.indexOf('onLoadError(', view.indexOf('// The page that failed has no files.')));
+  // Try a delayed playlist and an unclassified request at every boundary of the
+  // actual failure sequence. The tracker lock excludes both until the block ends.
+  const critical = block(err, /synchronized\(tracker\)/);
+  const actions = /tracker\.clear\(\)|recentHeaders\.clear\(\)|newNonce\(\)|loadFailed = true/g;
+  const steps = err.replace(critical || /$^/, 'LOCK').match(new RegExp(actions.source + '|LOCK', 'g')) ?? [];
+  const outcomes = steps.map((_, at) => {
+    let pending = true, headers = true, current = true, failed = false;
+    for (let i = 0; i < steps.length; i++) {
+      if (at === i && current && !failed) pending = headers = true;
+      for (const op of steps[i] === 'LOCK' ? critical.match(actions) ?? [] : [steps[i]]) {
+        if (op === 'tracker.clear()') pending = false;
+        if (op === 'recentHeaders.clear()') headers = false;
+        if (op === 'newNonce()') current = false;
+        if (op === 'loadFailed = true') failed = true;
+      }
+    }
+    return !pending && !headers && !current && failed;
+  });
+  check('failure invalidates rows, headers and generation in one critical section',
+    (critical.match(actions) ?? []).length === 4 && outcomes.length > 0 && outcomes.every(Boolean));
+  const intercept = block(view, /override fun shouldInterceptRequest\(/);
+  const reset = block(view, /private fun resetPageState\(/);
+  check('incoming main requests can cross only their own page start',
+    /expectMain\(url\)[\s\S]*webView\.loadUrl/.test(block(view, /private fun loadMain\(/)) &&
+    started.includes('resetPageState(url') &&
+    /synchronized\(tracker\)[\s\S]*newNonce\(\)[\s\S]*tracker\.clear\(\)[\s\S]*recentHeaders.clear\(\)[\s\S]*mainRequests\.start\([\s\S]*noteNetwork\(/.test(reset));
+  check('failed and stopped loads retire the pending main request',
+    critical.includes('mainRequests.expect(null)') && block(view, /fun stop\(\)/).includes('mainRequests.expect(null)'));
+  check('main and child requests recheck ownership under the tracker lock after filtering',
+    /synchronized\(tracker\)[\s\S]*pageNonce = nonce[\s\S]*navigation = mainRequests.current[\s\S]*if \(request.isForMainFrame\)[\s\S]*FilterStore.awaitPage/.test(intercept) &&
+    (intercept.match(/noteNetwork\(/g) ?? []).length === 1 &&
+    /} else \{\s*val page = pageHost[\s\S]*blockedAnswer[\s\S]*}\s*}\s*synchronized\(tracker\)\s*\{\s*if \(!currentView\(view\)\) return null[\s\S]*if \(request.isForMainFrame\)[\s\S]*mainRequests.filtered\(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed\)[\s\S]*else pageNonce == nonce && !loadFailed[\s\S]*if \(accepted\) noteNetwork\(url, request.requestHeaders, mainFrame = request.isForMainFrame\)/.test(intercept));
+  check('callbacks from a replaced view cannot invalidate or authorize the current document',
+    [started, committed, finished, dh, block(view, /override fun onReceivedError\(/)].every(body =>
+      /if \(!currentView\(view\)\) return/.test(body)) &&
+    /fun currentView\(view: WebView\) = view === requestView && !destroyed && !pageForgotten/.test(view));
+  check('a replacement or forgotten WebView cannot publish late network headers',
+    /requestView = w/.test(block(view, /private fun configureWebView\(/)) &&
+    /requestView = null/.test(block(view, /private fun tearDown\(/)) &&
+    /pageForgotten = true/.test(block(view, /fun forgetPage\(/)));
   check('a failed load forgets what the last page found and refuses its late reports', /tracker\.clear\(\)/.test(err) && /sniffed\.clear\(\)/.test(err) && /removeCallbacks\(scanRunnable\)/.test(err) && /newNonce\(\)/.test(err) && /loadFailed = true/.test(err));
   check('nothing is added while the error page shows: scan reports, sniffed streams, the last page\'s requests', /PageScan\.parse\(json, page, docUrl\) \?: return\s+\/\/[^\n]*\n\s+if \(loadFailed\) return/.test(view) && /stream found by type[^\n]*\n\s+if \(loadFailed\) return/.test(view) && /if \(loadFailed && !mainFrame\) return/.test(view));
   check('the flag is read from bridge threads, so it is volatile', /@Volatile private var loadFailed/.test(view));
@@ -83,7 +123,9 @@ console.log('resetFound (view)');
 const rf = block(view, /fun resetFound\(/);
 check('view has resetFound', rf.length > 0);
 check('rejects a destroyed view with VIEW_GONE', /VIEW_GONE/.test(view) && /destroyed/.test(rf));
-check('empties the tracker', /tracker\.clear\(keepPageAgents = true\)/.test(rf));
+check('flushes retained network playlists even without sniffed or DOM hits',
+  /if \(tracker\.clear\(forRescan = true\)\) scheduleFlush\(\)/.test(rf) &&
+  /bindFrameScanners\(rescan = true\)/.test(rf));
 check('runs the page scan', /scan\(\)|scanNow\(\)/.test(rf));
 check('a loading page is scanned after the load ends', /scanAfterLoad/.test(rf) && /scanAfterLoad/.test(block(view, /override fun onPageFinished\(/)));
 

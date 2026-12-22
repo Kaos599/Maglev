@@ -111,8 +111,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tracker = FoundTracker()
+    private val mainRequests = MainRequests()
     // Headers of recent page requests, for playlists found later by their response type (StreamSniff).
     private val recentHeaders = RecentRequestHeaders()
+    // The WebView field still points at the retired renderer while its replacement is built.
+    @Volatile private var requestView: WebView? = null
     // Per page load: which playlists found by type become items, and whether a player frame's blob: video was noted.
     private val sniffGate = StreamSniffGate()
     @Volatile private var sniffBlobNoted = false
@@ -319,7 +322,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // is destroyed and restored instead of the first load when the tab wakes. restoreTried: only before the first load.
     private var tabId = ""
     private var restoreTried = false
-    private var pageForgotten = false
+    @Volatile private var pageForgotten = false
 
     // Fullscreen video.
     private var customView: View? = null
@@ -548,13 +551,19 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
+    /** Bind discovery before WebView can dispatch a request on its background thread. */
+    private fun expectMain(url: String?) {
+        navigationUrl = url
+        synchronized(tracker) { mainRequests.expect(url) }
+    }
+
     /**
      * Every main-frame load goes through here so the Sec-GPC header goes out where Maglev controls the request. Links
      * the page itself follows are not Maglev's requests; the page script covers what those pages can read. The old DNT
      * header is not sent: it is deprecated and only adds a fingerprinting signal.
      */
     private fun loadMain(url: String, typed: Boolean = true) {
-        navigationUrl = url
+        expectMain(url)
         val headers = linkedMapOf<String, String>()
         if (globalPrivacyControl) headers += "Sec-GPC" to "1"
         if (typed) {
@@ -759,7 +768,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (address.isNotBlank() && !address.equals("about:blank", ignoreCase = true)) loadRequested(address)
             return
         }
-        navigationUrl = restored.currentItem?.url
+        expectMain(restored.currentItem?.url)
         history.restore(flags)
         emitPage()
     }
@@ -903,7 +912,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             null
         }
         if (list == null || list.size == 0) return false
-        navigationUrl = list.currentItem?.url
+        expectMain(list.currentItem?.url)
         typedUrl = saved.typedUrl
         typedHost = saved.typedHost
         history.restore(saved.history)
@@ -946,6 +955,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     fun forgetPage() {
         pageForgotten = true
+        synchronized(tracker) { mainRequests.expect(null) }
     }
 
     /** Is there a page to go back to? The error page of a failed https try is not one. */
@@ -970,7 +980,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Back steps over entries the page added without a tap, to the last one the user made.
         val backForward = webView.copyBackForwardList()
         val steps = BackRules.steps(history.flags(), backForward.currentIndex)
-        navigationUrl = backForward.getItemAtIndex(backForward.currentIndex - steps)?.url
+        expectMain(backForward.getItemAtIndex(backForward.currentIndex - steps)?.url)
         if (steps > 1) webView.goBackOrForward(-steps) else webView.goBack()
     }
 
@@ -980,7 +990,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         clearTypedLoad()
         cancelUpgrade()
         val backForward = webView.copyBackForwardList()
-        navigationUrl = backForward.getItemAtIndex(backForward.currentIndex + 1)?.url
+        expectMain(backForward.getItemAtIndex(backForward.currentIndex + 1)?.url)
         webView.goForward()
     }
 
@@ -1027,7 +1037,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun reloadMainFrame() {
         clearTypedLoad()
-        navigationUrl = webView.url
+        expectMain(webView.url)
         webView.reload()
     }
 
@@ -1035,6 +1045,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (destroyed) return
         startToken++
         navigationUrl = null
+        synchronized(tracker) { mainRequests.expect(null) }
         clearTypedLoad()
         webView.stopLoading()
         // stopLoading does not always end with onPageFinished; the bar must not stay on Stop.
@@ -1250,7 +1261,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
         }
-        tracker.clear(keepPageAgents = true)
+        if (tracker.clear(forRescan = true)) scheduleFlush()
         val again = synchronized(sniffed) { ArrayList(sniffed) }
         if (again.isNotEmpty()) {
             for (item in again) tracker.add(item)
@@ -1467,6 +1478,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         installFrameScan(w)
         applyGpcScript(w)
         installFileHook(w)
+        requestView = w
         w.webViewClient = browserClient()
         // After applyPrivate: a private tab's service workers live in its own profile and need the check there too.
         watchServiceWorkers(w)
@@ -1497,6 +1509,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     private fun tearDown(w: WebView) {
+        requestView = null
         frameScanners.clear()
         sniffers.clear()
         try {
@@ -1679,7 +1692,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tallyHost = null
     }
 
-    private fun resetPageState() {
+    private fun resetPageState(startingUrl: String? = null, freshLoad: Boolean = false) {
         // A private tally is cleared, never logged.
         if (tallyPrivate) clearBlockedTally() else logBlockedHosts()
         tallyPrivate = privateMode
@@ -1687,15 +1700,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             newNonce()
             tracker.clear()
             recentHeaders.clear()
+            streamFound = false
+            hlsSeen = false
+            if (freshLoad) loadFailed = false
+            val early = mainRequests.start(startingUrl)
+            if (early != null && !loadFailed) noteNetwork(early.url, early.headers, mainFrame = true)
         }
         sniffGate.clear()
         synchronized(sniffed) { sniffed.clear() }
         sniffBlobNoted = false
-        streamFound = false
         blockedPage.set(0)
         blockedHosts.clear()
         tallyHost = pageHost
-        hlsSeen = false
         lastSentPage = 0
         onBlockedCount(mapOf("page" to 0, "total" to blockedTotal.get(), "view" to viewId))
         lastSentTotal = blockedTotal.get()
@@ -1912,7 +1928,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val title = curTitle
         val items = report.entries.mapNotNull { if (blockedEmbed(it)) null else PageScan.toItem(it, url, title) }
         synchronized(tracker) {
-            if (page != nonce || loadFailed || destroyed) return
+            if (page != nonce || loadFailed || destroyed || pageForgotten) return
             var added = false
             if (report.userAgent != null && tracker.setPageUserAgents(report.userAgent, currentUserAgent)) added = true
             for (item in items) if (tracker.add(item)) added = true
@@ -2352,10 +2368,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     // region Clients
 
+    private fun currentView(view: WebView) = view === requestView && !destroyed && !pageForgotten
+
     private fun browserClient() = object : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            // Background thread. Touches only thread-safe state.
-            if (destroyed) return null
+            // Snapshot before filtering, which can outlive the document even for a main request.
+            val pageNonce: String
+            val navigation: MainRequests.Navigation?
+            synchronized(tracker) {
+                if (!currentView(view)) return null
+                pageNonce = nonce
+                navigation = mainRequests.current
+            }
             val uri = request.url ?: return null
             val scheme = uri.scheme?.lowercase()
             if (scheme != "http" && scheme != "https") return null
@@ -2380,28 +2404,31 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         }
                     }
                 }
-                noteNetwork(url, request.requestHeaders, mainFrame = true)
-                return null
-            }
-            val pageNonce = nonce
-            val page = pageHost
-            val source = docUrl ?: page?.let { "https://$it/" } ?: url
-            val frame = frameSource(request.requestHeaders, page)
-            val blocked = blockedAnswer(url, host, page, source, request.requestHeaders, request.method ?: "GET", blockingOn(page), frame)
-            if (blocked != null) {
-                blockedPage.incrementAndGet()
-                blockedTotal.incrementAndGet()
-                noteBlockedHost(host)
-                scheduleFlush()
-                return blocked
+            } else {
+                val page = pageHost
+                val source = docUrl ?: page?.let { "https://$it/" } ?: url
+                val frame = frameSource(request.requestHeaders, page)
+                val blocked = blockedAnswer(url, host, page, source, request.requestHeaders, request.method ?: "GET", blockingOn(page), frame)
+                if (blocked != null) {
+                    blockedPage.incrementAndGet()
+                    blockedTotal.incrementAndGet()
+                    noteBlockedHost(host)
+                    scheduleFlush()
+                    return blocked
+                }
             }
             synchronized(tracker) {
-                if (pageNonce == nonce) noteNetwork(url, request.requestHeaders)
+                if (!currentView(view)) return null
+                val accepted = if (request.isForMainFrame) {
+                    mainRequests.filtered(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed)
+                } else pageNonce == nonce && !loadFailed
+                if (accepted) noteNetwork(url, request.requestHeaders, mainFrame = request.isForMainFrame)
             }
             return null
         }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (!currentView(view)) return true
             val uri = request.url ?: return true
             val scheme = uri.scheme?.lowercase()
             if (scheme == "magnet") {
@@ -2473,7 +2500,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     PopupRules.OPEN -> {
                         // The page goes elsewhere, so a pending https try is replaced and its timer must not fire.
                         cancelUpgrade()
-                        navigationUrl = uri.toString()
+                        expectMain(uri.toString())
                         return false
                     }
                     PopupRules.ASK -> emitRequest(uri.toString(), "redirect")
@@ -2523,7 +2550,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         mainHandler.post { if (!destroyed) loadMain(rewritten, typed = false) }
                         return true
                     }
-                    navigationUrl = url
+                    expectMain(url)
                     return false
                 }
                 // Only GET is ever upgraded. A new http navigation starts its own try and replaces any pending one.
@@ -2551,13 +2578,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 mainHandler.post { if (!destroyed) loadMain(clean, typed = false) }
                 return true
             }
-            navigationUrl = url
+            expectMain(url)
             return false
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             // Every sub-resource the lists block fails on purpose (ERR_FAILED) and lands here: it is never a page failure.
             if (!request.isForMainFrame) return
+            if (!currentView(view)) return
             val failed = request.url?.toString()
             val lookup = error.errorCode == WebViewClient.ERROR_HOST_LOOKUP
             val pending = upgrade
@@ -2593,21 +2621,25 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             // The page that failed has no files. The last page can keep reporting until something replaces it (its
             // scan, its own requests), so what it found is forgotten and nothing more is taken until the next load.
-            tracker.clear()
+            synchronized(tracker) {
+                newNonce()
+                tracker.clear()
+                recentHeaders.clear()
+                mainRequests.expect(null)
+                loadFailed = true
+                // The bar must end on an error: nothing more arrives for a load that never got a page.
+                loading = false
+                progress = 100
+            }
             synchronized(sniffed) { sniffed.clear() }
             mainHandler.removeCallbacks(scanRunnable)
             scanAfterLoad = false
-            newNonce()
-            loadFailed = true
-            // The bar must end on an error: nothing more arrives for a load that never got a page.
-            loading = false
-            progress = 100
             onLoadError(mapOf("url" to failed, "kind" to kind))
             emitPage()
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            if (destroyed) return
+            if (!currentView(view)) return
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
             if (url != null) mainRequestUrl = url
             // The address WebView itself reports for the typed load (after its own rewriting and any redirects) is the typed
@@ -2615,7 +2647,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (typedLoad && url != null) typedUrls += typedKey(url)
             // A new load ends the last refusal; its own certificate error, if any, comes after this.
             sslRefusedUrl = null
-            if (!redirectInFlight) loadFailed = false
+            val freshLoad = !redirectInFlight
             if (url == null || HttpsFirst.historyKey(url) != failedTryKey) failedTryKey = null
             pageCommitted = false
             frameScanners.clear()
@@ -2641,7 +2673,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             mainHandler.removeCallbacks(scanRunnable)
             scanAfterLoad = false
             titleStale = true
-            resetPageState()
+            resetPageState(url, freshLoad)
             loading = true
             progress = 0
             emitPage()
@@ -2650,7 +2682,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
-            if (destroyed) return
+            if (!currentView(view)) return
             // The error page WebView draws can commit too, but loadFailed is already set by then.
             if (!loadFailed) pageCommitted = true
             // A load that shows a page is no longer a typed file: its later downloads carry the page as Referer.
@@ -2665,7 +2697,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            if (destroyed) return
+            if (!currentView(view)) return
             titleStale = false
             loading = false
             progress = 100
@@ -2688,7 +2720,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            if (destroyed) return
+            if (!currentView(view)) return
             if (url != null && !isReload) recordHistory(url)
             pageHost = url?.let { Uri.parse(it).host?.lowercase() } ?: pageHost
             // A redirect or the load committing can change the host while the tally is still empty; keep the label current.

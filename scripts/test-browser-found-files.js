@@ -533,6 +533,25 @@ async function main() {
       };
       new Function('window', 'document', 'MutationObserver', 'setTimeout', mainJs)(win, doc, class { observe() {} }, () => 0);
       check('the main-frame scan reports through its nonce bridge', reports.length === 1 && reports[0].n === 'n1' && reports[0].items[0].u === 'https://cdn.test/main.mp4');
+      // Without isolated injection the parent can rediscover only its own media.
+      const root = 'http://127.0.0.1:8080/';
+      doc.baseURI = root;
+      const parent = {
+        'iframe[src],embed[src]': [el('iframe', { src: 'player.html' })],
+        'a[href]': [el('a', { href: 'media.pho' })],
+        'video,audio': [video({ src: 'media.pho' })],
+      };
+      doc.querySelectorAll = s => parent[s] ?? [];
+      reports.length = 0;
+      win.__maglevScanNow(true);
+      check('the parent alone rescans the direct video without loading the iframe playlist',
+        items({ sent: reports }).map(i => i.u).join() === root + 'media.pho');
+      const child = frameWith(root + 'master.m3u8');
+      child.sent.length = 0;
+      child.bind('rescan:docA');
+      check('an isolated player can independently redeclare the same playlist',
+        items(child).map(i => i.u).join() === root + 'master.m3u8');
+      doc.baseURI = 'https://site.test/a';
       const only = el('script', { type: 'application/ld+json' }, '{"@type":"VideoObject","contentUrl":"/declared.mp4"}');
       doc.querySelectorAll = s => s === 'script' ? [only] : [];
       win.__maglevScanNow(false);

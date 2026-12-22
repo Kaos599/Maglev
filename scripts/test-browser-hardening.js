@@ -218,12 +218,20 @@ check('kotlin: the fallback runs before the SSL refusal and only for the upgrade
 check('kotlin: main-frame errors fall back only for the pending upgrade', /override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\)/.test(view) && /if \(!request\.isForMainFrame\) return[\s\S]{0,400}pending\.owns\(failed\)/.test(view));
 check('kotlin: a host that does not exist is reported plainly, never as a certificate problem, and a redirect hop never falls back to http', (() => {
   const i = view.indexOf('override fun onReceivedError');
-  const body = view.slice(i, i + 1800);
+  const body = view.slice(i, view.indexOf('override fun onPageStarted', i));
   return /ERROR_HOST_LOOKUP/.test(body) && /!lookup \|\| \(!viaRedirect && HttpsFirst\.isUpgradeFailure\(pending\.host, failed\)\)/.test(body) && /onLoadError\(mapOf\("url" to failed, "kind" to kind\)\)/.test(body) && /lookup -> HttpsFirst\.notFoundReason\(viaRedirect\)/.test(body) && !/"ssl"/.test(body) && /redirectTarget = if \(request\.isRedirect\) uri\.toString\(\) else null/.test(view) &&
     /private fun beginLoad[\s\S]{0,400}redirectTarget = null/.test(view) && /redirectTarget = https\b/.test(view) && /redirectTarget = clean\b/.test(view);
 })());
 check('screen: a certificate refusal still shows the security banner and the dead not-found notices are gone', /e\.reason === 'ssl' \|\| e\.reason === 'local'/.test(read('app/browser.tsx')) && /sslRefused: \{ title: "Couldn't open this page securely"/.test(read('constants/copy.ts')) && !/notices\.browser\.notFound|notices\.browser\.redirectNotFound|d\.missing/.test(read('app/browser.tsx')) && !/redirectNotFound: "This site sent you/.test(read('constants/copy.ts')));
-check('screen: a failed load is never recorded in History, and its error page clears when the next load starts', /skipRecord = [^;]*e\.loadFailed === true;/.test(read('app/browser.tsx')) && /e\.loadFailed === false && \(!d\.loadRetrying \|\| e\.committed === true \|\| !e\.loading\)\) \{\s+d\.loadError = null;/.test(read('app/browser.tsx')) && /if \(!redirectInFlight\) loadFailed = false/.test(read(KOTLIN_VIEW)) && /loadFailed = true\s+\/\/ The bar must end on an error/.test(read(KOTLIN_VIEW)));
+check('screen: a failed load is never recorded in History, and its error page clears when the next load starts', (() => {
+  const start = view.slice(view.indexOf('override fun onPageStarted'), view.indexOf('override fun onPageCommitVisible'));
+  const reset = /private fun resetPageState\([\s\S]*?\n    \}/.exec(view)?.[0] ?? '';
+  return /skipRecord = [^;]*e\.loadFailed === true;/.test(read('app/browser.tsx')) &&
+    /e\.loadFailed === false && \(!d\.loadRetrying \|\| e\.committed === true \|\| !e\.loading\)\) \{\s+d\.loadError = null;/.test(read('app/browser.tsx')) &&
+    /val freshLoad = !redirectInFlight[\s\S]*redirectInFlight = false[\s\S]*resetPageState\(url, freshLoad\)/.test(start) &&
+    /synchronized\(tracker\)[\s\S]*newNonce\(\)[\s\S]*if \(freshLoad\) loadFailed = false[\s\S]*mainRequests\.start/.test(reset) &&
+    /mainRequests\.expect\(null\)\s+loadFailed = true\s+loading = false\s+progress = 100/.test(view);
+})());
 check('view: "committed" reports pageCommitted, only a load that has not failed commits, and the https fallback frees the Referer', (() => { const v = read(KOTLIN_VIEW); return /"committed" to pageCommitted/.test(v) && /if \(!loadFailed\) pageCommitted = true/.test(v) && /fun fallBackToHttp[\s\S]+?referrerSent = false\s+loadMain\(up\.httpUrl\)/.test(v); })());
 check('screen: a retry that ends with no page and no error re-enables Try again', /e\.state === 'end' && getData\(id\)\.loadRetrying\) patch\(id, \(d\) => void \(d\.loadRetrying = false\)\)/.test(read('app/browser.tsx')));
 check('view: offline maps to the offline kind for lookups, connects and IO, and a certificate or Safe Browsing failure keeps its own page (Safe Browsing as -16: WebViewClient.ERROR_UNSAFE_RESOURCE needs API 26)', (() => { const v = read(KOTLIN_VIEW); return /lookup && isOffline\(\) -> "offline"/.test(v) && /ERROR_CONNECT \|\| error\.errorCode == WebViewClient\.ERROR_IO ->\s+if \(isOffline\(\)\) "offline" else "refused"/.test(v) && /ERROR_FAILED_SSL_HANDSHAKE \|\| error\.errorCode == -16\) return/.test(v) && !/\bERROR_UNSAFE_RESOURCE\b/.test(v.replace(/\/\/.*$/gm, '')); })());
