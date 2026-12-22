@@ -129,6 +129,28 @@ mobile-starlight-toc nav {
   border-bottom: 1px solid var(--sl-color-hairline);
 }
 
+/* The mobile sidebar toggle is the only filled circle in the header. Starlight
+   paints it --sl-color-white (near-white here) with a dark hamburger icon, so
+   on a phone it reads as a white blob. Give it the same dark chrome as the
+   rest of the header; the palette flips it back for the light theme. */
+button.sl-menu-button {
+  background-color: var(--maglev-surface) !important;
+  color: var(--sl-color-white) !important;
+  border: 1px solid var(--sl-color-hairline);
+}
+
+button.sl-menu-button:has(~ :popover-open) {
+  background-color: var(--maglev-surface-hover) !important;
+}
+
+/* Keep the visible circle at 2rem but grow the tap target to 44px with an
+   invisible pseudo-element, the same trick the heading anchors use. */
+button.sl-menu-button::after {
+  content: '';
+  position: absolute;
+  inset: -0.375rem;
+}
+
 /* Brand wordmark in header (Silkscreen used only here) */
 .maglev-site-title {
   display: inline-flex;
@@ -411,6 +433,21 @@ h1#_top {
   width: 1rem !important;
   height: 1rem !important;
   color: var(--sl-color-gray-3) !important;
+}
+
+/* On a phone Starlight's 18rem minimum forces one pagination card per row.
+   Two smaller columns fit instead, and auto-fit still lets a lone link span
+   the full width. Titles wrap; the tighter padding keeps them readable. */
+@media (max-width: 30rem) {
+  .pagination-links {
+    grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)) !important;
+    gap: 0.75rem !important;
+  }
+
+  .pagination-links a {
+    min-width: 0;
+    padding: 0.55rem 0.7rem !important;
+  }
 }
 
 /* Home splash keeps full container width for the 2x2 card grid */
@@ -876,6 +913,29 @@ h1#_top {
   height: auto;
   border-radius: 14px;
   border: 1px solid var(--sl-color-hairline);
+}
+
+@media (max-width: 30rem) {
+  /* A standalone shot is capped at 320px, so it hugs the left edge unless it
+     is centered. Grid shots are already stretched to their track. */
+  .maglev-shot {
+    margin-inline: auto;
+  }
+
+  /* An odd last shot in the 2-column grid sits alone in the left column:
+     let it span the row and center instead. */
+  .maglev-shots .maglev-shot:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: min(100%, 320px);
+  }
+
+  /* Any content image narrower than the column is centered on a phone. */
+  .sl-markdown-content p > img:only-child,
+  .sl-markdown-content p > a:only-child > img:only-child {
+    display: block;
+    margin-inline: auto;
+  }
 }
 
 /* Numbered <Steps> timeline */
