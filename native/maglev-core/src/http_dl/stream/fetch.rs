@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
-use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, COOKIE, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT};
 use crate::http_dl::client::Client;
 
 use super::{StreamError, MAX_PLAYLIST_BYTES};
@@ -45,6 +45,8 @@ pub enum FetchFail {
     Status(u16, Option<Duration>),
     /// The request could not be sent (DNS, connect, TLS, redirect policy). The caller reads the cause.
     Send(SendError),
+    /// The server labeled the response as a web page.
+    Page,
     /// The body broke off.
     Body(reqwest::Error),
     /// The body ended before the promised length.
@@ -167,6 +169,14 @@ fn range_206_matches(resp: &reqwest::Response, offset: u64, length: u64) -> bool
     )
 }
 
+/// Check the declared media type before buffering or streaming. Binary data can start with markup.
+pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
+    resp.headers().get_all(CONTENT_TYPE).iter().any(|value| {
+        let mime = value.as_bytes().split(|b| *b == b';').next().unwrap_or_default().trim_ascii();
+        mime.eq_ignore_ascii_case(b"text/html") || mime.eq_ignore_ascii_case(b"application/xhtml+xml")
+    })
+}
+
 /// Sends the request and checks the status. `Ok` means 200 for a request without `Range`, or a 206 that is the whole
 /// file (issue #168), or a 206 for exactly the range asked. Anything else that is a 200 or 206 is `RangeIgnored`.
 async fn open(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>) -> Result<reqwest::Response, FetchFail> {
@@ -208,6 +218,9 @@ async fn fetch_vec_in(
     budget: Option<(&super::ByteBudget, usize)>,
 ) -> Result<Vec<u8>, FetchFail> {
     let mut resp = open(ctx, url, range).await?;
+    if is_page_response(&resp) {
+        return Err(FetchFail::Page);
+    }
     let promised = range.map(|(_, l)| l).or_else(|| resp.content_length());
     if promised.map(|p| p > cap).unwrap_or(false) {
         return Err(FetchFail::TooBig);
