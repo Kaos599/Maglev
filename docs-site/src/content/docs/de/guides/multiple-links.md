@@ -24,7 +24,7 @@ Jeder Link, den Maglev gefunden hat, ist eine Zeile:
 
 - **Magnet-Link**, **Torrent-Datei**, **Videoseite**, **Stream**, **Datei** oder **Link**, gefolgt von der Seite.
 - **Schon in Übertragungen** ist ausgegraut, damit nichts doppelt hinzugefügt wird.
-- **Info-Hash** kann angehakt werden, um ihn als Torrent hinzuzufügen.
+- **Torrent-Code** kann angehakt werden, um ihn als Torrent hinzuzufügen.
 - Eine **Playlist**, ein Link **in deinem eigenen Netzwerk** oder ein Link für deinen gespeicherten Debrid-Dienst ist so markiert, dass er einzeln hinzugefügt wird, weil er eigene Auswahlen braucht.
 - **Über dem Limit für ein Hinzufügen** bedeutet, dass er nach dem ersten Stapel kommt.
 
