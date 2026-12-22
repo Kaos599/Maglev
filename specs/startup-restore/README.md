@@ -54,3 +54,59 @@ longer file, prune a recovered row or overwrite the new owner. The Rust checks u
 | Preserve settings when Retry finishes between Snapshot and Sweep. | `startup_restore_tick_before_retry_keeps_settings` |
 | Ignore removed handles before and after ID reuse. B can still save its own changes. | `startup_restore_late_update_cannot_replace_reused_id` |
 | Reject A after a move even when its ID and hash match B. Preserve B’s folder, selection and web seeds. | `startup_restore_same_hash_move_rejects_old_handle` |
+
+## Admission after deferred recovery
+
+Admission models one incomplete staged torrent, an active or user-paused record,
+zero, one or four units above the reserve, and either Retry or replacement metadata from an add
+request for another tree. The target reading stays fixed for this handoff. Recovery
+is assumed successful and local work eventually finishes. Settled requires a held,
+paused or admitted result. Failed attempts and later user actions are separate.
+
+| Action | Production and check |
+| --- | --- |
+| Recover, Tick | Session::retry_restore installs a paused handle. MaglevEngine::tick_from_snapshot excludes it until recovery releases ownership. The early design starts it during installation. See `startup_restore_tick_cannot_start_installing_handle`. |
+| Admit, Resume | retry_saved checks an active row under admission before release. resume_with checks paused rows on explicit Retry. The skip design trusts a missing pause reason. See `startup_restore_retry_admits_incomplete_active_row` and `startup_restore_repair_keeps_saved_tree_and_pause_intent`. |
+| Host | add_torrent_with returns repaired for replacement metadata. EngineHost.addLocalTorrent skips queue marks, staging import and automatic resume. The fresh design applies a new tree and pause intent. `scripts/test-play-storage.js` checks that only a fresh add receives those actions or the feed’s space hold. |
+| Verify | During initialization, librqbit's scanned bytes can include invalid pieces. `torrent_remaining` charges the full selection until verification finishes. `startup_restore_checking_bytes_are_not_verified` uses an intermediate scan and positive spare space. |
+
+Four units are selected. Three have been scanned when admission races verification.
+Verify can confirm those three or reject them. With only one unit spare, the scanned
+design releases an unverified transfer. Safe requires enough space for all four until
+the result is known, and allows credit for the three valid units after verification.
+
+## Interactive repair
+
+Interactive follows one resolved source on Add torrent or the share card. The matching
+row is live, deferred or absent. A file can supply metadata. A magnet cannot. Inspect
+maps to resolve_metadata, the Add torrent resolve handler and QuickShareAdd.inspect
+and findExisting. Only a deferred match may bypass the duplicate screen for repair.
+EarlyQueue models a tap before Quick Share finishes inspection. Both the button
+and the callback check Info.allowsTorrentAction. Only RESTORE or the explicit
+Add screen Restore button can submit a bound repair. Ordinary models a separate
+unconfirmed request before or after inspection. Even with room for a previously
+active torrent, add_torrent_with must return a duplicate without touching the
+saved row. The early and implicit designs respectively dispatch a premature
+queue request and start a transfer without confirmation. QuickShareRepairTest
+and startup_restore_unconfirmed_queue_cannot_restart_an_active_torrent cover these
+actions. One such attempt may interleave with the normal confirmation below.
+
+Drift permits removal, recovery elsewhere or changed file contents between preview
+and confirmation. Commit carries the preview hash through doAdd or QuickShareAdd.add
+to add_torrent_with. An unchanged eligible row can be repaired. A stale confirmation
+must fail without a new row, tracker merge, stats or queue mark. The unbound design
+adds a new torrent after removal. This models one confirmation and one change,
+assuming readable metadata and no unrelated engine failure.
+Rust checks the current row again in add_torrent_with. Only its repaired result
+selects the repair confirmation in doAdd or finishAdd. Fresh effects include folder
+preferences, queue notices, staging import and subtitle requests. The rejected designs
+block either entry, open every duplicate or apply fresh effects to a repair.
+The startup_restore Rust tests and the add-flow and quick-share scripts cover these paths.
+
+## Recheck callers
+
+See [Recheck](Recheck.md) for the admission model. FinishCheck includes caller
+cleanup after resolve_files and the automatic ClearMissing path in engine/health.rs.
+Neither may clear a storage hold after file_health.rs preserves it. The clear design
+also represents this caller error. The startup_restore Recheck tests exercise
+the explicit action and cleanup with another owner present.

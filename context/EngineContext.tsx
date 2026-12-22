@@ -197,7 +197,7 @@ interface EngineContextType {
     selectedFileIndices?: number[]
   ) => Promise<string>;
   /** Raw native call: never throws, returns the Result envelope. */
-  addTorrent: (source: string, options?: AddTorrentOptions) => Promise<EngineResult<{ id: string; infoHash: string }>>;
+  addTorrent: (source: string, options?: AddTorrentOptions) => Promise<EngineResult<{ id: string; infoHash: string; repaired?: true }>>;
   resolveMetadata: (source: string, timeoutMs?: number) => Promise<EngineResult<Metadata>>;
   setFilePriority: (id: string, fileIndex: number, priority: 0 | 1 | 2) => Promise<boolean>;
   setFilePriorities: (id: string, priorities: FilePriorityEntry[]) => Promise<EngineResult>;

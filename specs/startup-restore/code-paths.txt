@@ -6,3 +6,14 @@ native/maglev-core/src/engine/add.rs
 native/maglev-core/src/engine/control.rs
 native/maglev-core/src/engine/tick.rs
 native/maglev-core/src/engine/snapshot.rs
+modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
+native/maglev-core/src/types.rs
+app/add-torrent.tsx
+context/EngineContext.tsx
+modules/maglev-engine/src/MaglevEngine.types.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt
+native/maglev-core/src/file_health.rs
+native/maglev-core/src/engine/health.rs
+modules/maglev-engine/src/MaglevNativeBridge.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareCard.kt

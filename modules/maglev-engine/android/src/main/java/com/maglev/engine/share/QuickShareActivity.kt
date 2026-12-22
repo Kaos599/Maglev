@@ -669,6 +669,10 @@ class QuickShareActivity : Activity() {
                 when {
                     engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, close, open)
                     e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open, null)
+                    info.canRepair -> CardState(
+                        glyph, title, QuickShareText.REPAIR_NOTE, null, if (addError) QuickShareText.COULD_NOT_ADD else null,
+                        addButton(CardAction.RESTORE, QuickShareText.REPAIR, queued = false), close,
+                    )
                     // Add to queue downloads nothing, so a full phone still allows it.
                     low != null -> CardState(
                         Glyph.WARNING, title, detail, folderName(), QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
@@ -689,7 +693,8 @@ class QuickShareActivity : Activity() {
 
     /** Download or Add to queue ([queued]). While an add runs both are off, and the one that was tapped says "Adding…". */
     private fun addButton(action: CardAction, label: String, queued: Boolean) =
-        CardButton(action, if (adding && addedQueued == queued) QuickShareText.ADDING else label, !adding)
+        CardButton(action, if (adding && addedQueued == queued) QuickShareText.ADDING else label,
+            !adding && (cls.kind != ShareKind.TORRENT_FILE || info.allowsTorrentAction(loaded, action == CardAction.RESTORE, queued)))
 
     // endregion
 
@@ -719,7 +724,7 @@ class QuickShareActivity : Activity() {
     private fun settle(c: ShareClass, got: QuickShareAdd.Info) {
         info = got
         existing = QuickShareAdd.findExisting(c, got)
-        lowSpace = if (existing == null) got.sizeBytes?.let { QuickShareAdd.lowSpace(it) } else null
+        lowSpace = if (existing == null && !got.canRepair) got.sizeBytes?.let { QuickShareAdd.lowSpace(it) } else null
         loaded = true
     }
 
@@ -826,7 +831,7 @@ class QuickShareActivity : Activity() {
                 CardAction.ASK_NO -> v.answerNextTime(false)
                 CardAction.CHANGE_SETTINGS -> v.changeSettings()
                 CardAction.FREE_UP_SPACE -> openMaglev(Uri.parse("maglev://free-space"))
-                CardAction.OPEN_IN_MAGLEV, CardAction.COPY_DETAILS, CardAction.PASTE_ANOTHER -> Unit
+                CardAction.OPEN_IN_MAGLEV, CardAction.COPY_DETAILS, CardAction.PASTE_ANOTHER, CardAction.RESTORE -> Unit
             }
             return
         }
@@ -839,6 +844,7 @@ class QuickShareActivity : Activity() {
             CardAction.FIND_VIDEOS -> openMaglev(Uri.parse("maglev://browser?url=" + Uri.encode(cls.source ?: "")))
             CardAction.DOWNLOAD, CardAction.DOWNLOAD_ANYWAY -> download()
             CardAction.ADD_TO_QUEUE -> download(queued = true)
+            CardAction.RESTORE -> download(restore = true)
             CardAction.COPY_DETAILS -> copyDetails()
             CardAction.MORE_OPTIONS, CardAction.OPEN_BROWSER, CardAction.CHOOSE_VIDEOS, CardAction.GET_PLAYLIST,
             CardAction.READ_VIDEO, CardAction.UPDATE, CardAction.SIGN_IN, CardAction.TRY_ACCOUNT, CardAction.OPEN_OPTIONS,
@@ -858,8 +864,10 @@ class QuickShareActivity : Activity() {
     }
 
     /** Add to queue ([queued]) adds the same source paused: nothing downloads until it is started on Transfers. */
-    private fun download(queued: Boolean = false) {
+    private fun download(queued: Boolean = false, restore: Boolean = false) {
         if (adding) return
+        if (cls.kind == ShareKind.TORRENT_FILE && !info.allowsTorrentAction(loaded, restore, queued)) return
+        val repairHash = if (restore) info.infoHash ?: return else null
         adding = true
         addedQueued = queued
         addError = false
@@ -872,7 +880,7 @@ class QuickShareActivity : Activity() {
                 localTorrent = QuickShareAdd.localize(app, cls.source!!)
             }
             // Only the user's own tap on Download attaches the browser's sign-in; a share alone never does.
-            val out = QuickShareAdd.add(app, cls, localTorrent, signedIn = true, paused = queued)
+            val out = QuickShareAdd.add(app, cls, localTorrent, signedIn = true, paused = queued, repairHash = repairHash)
             ui.post { finishAdd(out) }
         }
     }
@@ -910,6 +918,7 @@ class QuickShareActivity : Activity() {
     private fun finishAdd(out: QuickShareAdd.Outcome) {
         adding = false
         when {
+            out.repaired -> { toast(QuickShareText.REPAIRED); finish() }
             out.ok -> {
                 toast(if (addedQueued) QuickShareText.ADDED_TO_QUEUE else if (out.serviceBlocked) QuickShareText.ADDED_SERVICE_LATER else QuickShareText.ADDED)
                 finish()

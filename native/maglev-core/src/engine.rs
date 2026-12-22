@@ -405,6 +405,9 @@ enum AddOutcome {
 
 #[derive(Serialize)]
 pub struct AddResult {
+    /// Matching metadata repaired an existing row. Its saved folder and pause intent win.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub repaired: bool,
     pub id: String,
     pub info_hash: String,
     /// `files_foreign` when the torrent's folder holds its files from an earlier install: it waits for the

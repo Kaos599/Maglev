@@ -166,7 +166,64 @@ async function recognised() {
   check('Back during the button settle is not followed by a jump to Transfers', /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/add-download.tsx')) && /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/download-options.tsx')));
 }
 
-finder().then(recognised).then(() => {
+// Run the screen's resolve and add handlers with controlled native answers.
+async function repairFlow() {
+  const preview = addTorrent.slice(addTorrent.indexOf('const adding = phase'), addTorrent.indexOf('const boxState ='));
+  check('repair offers the same engine restart action as a new add',
+    preview.includes('startEngineAndRetry()') && preview.includes('{addFailureBanner}'));
+  check('the Restore button passes the preview hash explicitly',
+    preview.includes('doAdd(true, false, meta.infoHash)'));
+  const { stripTypeScriptTypes } = require('node:module');
+  const handlers = addTorrent.slice(addTorrent.indexOf('  const resolve = useCallback('), addTorrent.indexOf('  const runDebrid ='))
+    + addTorrent.slice(addTorrent.indexOf('  const doAdd = async'), addTorrent.indexOf('  const startNow = async'));
+  const code = stripTypeScriptTypes(handlers);
+  const noop = () => {};
+  for (const mode of ['duplicate', 'repair', 'queuedRepair', 'fresh']) {
+    const events = [];
+    const repaired = mode === 'repair' || mode === 'queuedRepair';
+    const meta = { ok: true, infoHash: 'match', files: [{ index: 0 }], canRepair: repaired };
+    const inputs = {
+      useCallback: f => f, token: { current: 0 }, sourceRef: {}, setMessage: noop, setAddStopped: noop,
+      setFileUnreadable: noop, setAddError: noop, setQueuedAdd: noop, setPhase: phase => events.push(phase),
+      takePrefetchedMetadata: () => null, RESOLVE_TIMEOUT_MS: 10, maglevEngine: { resolveMetadata: async () => meta },
+      telemetry: { torrents: mode === 'fresh' ? [] : [{ id: 'match' }] }, showDuplicate: () => events.push('duplicate'),
+      latestAdd: { current: { doAdd: (_, __, hash) => events.push(hash) } }, setMeta: noop, setSelected: noop, setFirsts: noop, resetBrowser: noop, lastAdd: {}, selected: new Set([0]),
+      firsts: new Set(), meta, saveOptions: () => ({}), shareStats: () => ({}), save: { remember: () => events.push('remember') },
+      addTorrent: async (_, options) => {
+        if (repaired) check(mode + ' binds only the preview hash', JSON.stringify(options) === '{"repairInfoHash":"match"}');
+        return { ok: true, id: 'match', repaired };
+      }, videoFiles: [0], subs: { show: true, on: true },
+      buildAsk: noop, askSubtitles: () => events.push('subtitles'), settleMorph: noop, leftRef: { current: false },
+      haptic: noop, finishAdded: () => events.push('detail'), queuedNotice: () => ({ message: 'queued' }),
+      notices: { addTorrent: { repaired: 'repaired' } }, showNotice: n => events.push(n.message), router: { replace: noop },
+    };
+    const screen = new Function(...Object.keys(inputs), code + '\nreturn { resolve, doAdd };')(...Object.values(inputs));
+    await screen.resolve('/cache/match.torrent');
+    if (mode === 'duplicate') {
+      check('an ordinary duplicate opens the existing row', events.includes('duplicate'));
+      continue;
+    }
+    check(mode + ' reaches confirmation', events.includes('preview') && !events.includes('duplicate'));
+    if (repaired) {
+      await screen.doAdd(false, mode === 'queuedRepair');
+      await screen.doAdd(true, true, meta.infoHash);
+      await screen.doAdd(true, false, 'stale');
+      check(mode + ' cannot silently promote an ordinary add or queue tap to Restore',
+        !events.includes('adding') && !events.includes('repaired'));
+      events.length = 0;
+    }
+    await screen.doAdd(repaired, false, repaired ? meta.infoHash : undefined);
+    if (repaired) {
+      inputs.lastAdd.current();
+      check(mode + ' retries with the original hash', events.includes('match'));
+    }
+    check(mode + ' applies only its own success effects', repaired
+      ? events.includes('repaired') && !events.some(e => ['remember', 'queued', 'subtitles'].includes(e))
+      : ['remember', 'subtitles', 'detail'].every(e => events.includes(e)));
+  }
+}
+
+finder().then(recognised).then(repairFlow).then(() => {
   if (failed) {
     console.log(`\n${failed} failed`);
     process.exit(1);

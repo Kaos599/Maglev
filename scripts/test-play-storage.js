@@ -173,6 +173,15 @@ async function main() {
     check('the written path is recorded before the rename', place.indexOf('onTarget?.invoke(target)') > 0 && place.indexOf('onTarget?.invoke(target)') < place.indexOf('renameDocument'));
     const tcopy = saf.slice(saf.indexOf('fun copyTorrentFileIntoTree('), saf.indexOf('data class CopyOutcome'));
     check('a file is skipped only when its bytes match, never on an equal size alone', /ownEntry != null && sameBytes\(context, ownEntry\.node, source\)/.test(tcopy) && /sameBytes\(context, sameEntry\.node, source\)/.test(tcopy) && !/\.length\(\) == source\.length\(\)/.test(tcopy) && /MessageDigest\.getInstance\("SHA-256"\)/.test(saf) && /fun copyMatches[\s\S]*?sameBytes\(/.test(saf));
+    const local = host.slice(host.indexOf('private fun addLocalTorrent('), host.indexOf('private fun takeQueued('));
+    check('bound repair sends only its hash before queue, folder or stats handling',
+      /if \(opts.containsKey\("repair_info_hash"\)\)[\s\S]*?mapOf\("repair_info_hash" to expected\)[\s\S]*?return result[\s\S]*?takeQueued/.test(local));
+    check('repairs keep their queue marks and skip the requested staging tree and its automatic resume',
+      /fun freshTorrentAdd\(result: Map<String, Any\?>\) = isOk\(result\) && result\["repaired"\] != true/.test(host) &&
+      /if \(c != null && freshTorrentAdd\(added\) && addedId != null\) \{\s*NotStarted\.onAdded/.test(local) &&
+      /if \(tree != null && c != null && freshTorrentAdd\(res\)[^\n]*\{\s*ioScope\.launch \{ readTreeFilesIn/.test(local));
+    check('feed space checks for a new destination do not override a repaired torrent',
+      /if \(!fits && freshTorrentAdd\(r\)\)[^\n]*setHealth\(it, "storage_full"\)/.test(host));
     check('the engine reads a staging folder\'s files in before the torrent starts, never over a staged file', /readTreeFilesIn\(/.test(host) && /if \(dest\.exists\(\)\) return false/.test(saf) && /opts\["paused"\] = true/.test(host));
     check('the record lives with the other copy markers and goes with them', /fun copiedFiles\(/.test(sm) && /fun recordCopiedFile\(/.test(sm) && /KEY_COPIED_FILES \+ id\)\) \{ ed\.remove/.test(sm));
     check('copyOne records where each file landed', /recordCopiedFile\(c, id, rel/.test(copyOne) && /copiedRels\.add\(written\)/.test(copyOne));

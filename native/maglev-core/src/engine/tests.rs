@@ -2348,7 +2348,8 @@ fn startup_restore_failed_rows_are_visible_and_recoverable() {
             if cause == "replace" {
                 let path = dir.join("replacement.torrent");
                 std::fs::write(&path, &bytes).unwrap();
-                assert_eq!(engine.add_torrent(&path.to_string_lossy(), "{}").unwrap().id, id);
+                let confirm = serde_json::json!({"repair_info_hash": id}).to_string();
+                assert_eq!(engine.add_torrent(&path.to_string_lossy(), &confirm).unwrap().id, id);
             } else {
                 std::fs::write(&sidecar, &bytes).unwrap();
                 engine.resume(&id).unwrap();
@@ -2404,6 +2405,10 @@ fn startup_restore_wrong_sidecar_cannot_mark_unrelated_files_missing() {
 }
 
 fn deferred_fixture(label: &str) -> (Arc<MaglevEngine>, PathBuf, Id20, Vec<u8>) {
+    deferred_with_pause(label, true)
+}
+
+fn deferred_with_pause(label: &str, paused: bool) -> (Arc<MaglevEngine>, PathBuf, Id20, Vec<u8>) {
     let dir = std::env::temp_dir().join(format!("maglev-retry-{label}-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let dl = dir.join("files");
@@ -2412,12 +2417,12 @@ fn deferred_fixture(label: &str) -> (Arc<MaglevEngine>, PathBuf, Id20, Vec<u8>) 
     let hash = librqbit::torrent_from_bytes(&bytes).unwrap().info_hash;
     let id = hash.as_string();
     let row = serde_json::json!({
-        "info_hash":id, "trackers":[], "output_folder":dl, "only_files":[0], "is_paused":true
+        "info_hash":id, "trackers":[], "output_folder":dl, "only_files":[0], "is_paused":paused
     });
     std::fs::write(dir.join("session.json"), serde_json::json!({"torrents":{"0":row}}).to_string()).unwrap();
     std::fs::write(dir.join(format!("{id}.torrent")), b"bad").unwrap();
     let mut meta = MetaStore::load(&dir);
-    meta.insert(&id, TorrentMeta { added_at: 1, paused_by: Some(PAUSED_BY_USER.into()), ..Default::default() });
+    meta.insert(&id, TorrentMeta { added_at: 1, paused_by: paused.then(|| PAUSED_BY_USER.into()), ..Default::default() });
     meta.save().unwrap();
     let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
     let engine = MaglevEngine::new(cfg, dir.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
@@ -2544,6 +2549,236 @@ fn startup_restore_same_hash_move_rejects_old_handle() {
     assert_eq!(row["web_seeds"][0], url);
     engine.run(OP_TIMEOUT, engine.session.add_web_seed(&old, "https://example.invalid/late")).unwrap().unwrap();
     assert_eq!(saved(), current);
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_retry_admits_incomplete_active_row() {
+    let (engine, dir, hash, bytes) = deferred_with_pause("admit", false);
+    let id = hash.as_string();
+    engine.set_target_free(0);
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    assert!(engine.meta.lock().get(&id).unwrap().paused_by.is_none());
+    std::fs::write(dir.join(format!("{id}.torrent")), bytes).unwrap();
+    let admission = engine.resume(&id).unwrap();
+    let h = engine.find(hash).unwrap();
+    engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+    engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+    assert!(admission.held, "Retry bypassed the full staged destination");
+    assert!(h.is_paused());
+    assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_STORAGE_FULL));
+    engine.set_target_free(80_i64 << 30);
+    assert!(!engine.resume(&id).unwrap().held);
+    assert!(engine.meta.lock().get(&id).unwrap().health.is_none());
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_repair_keeps_saved_tree_and_pause_intent() {
+    for (paused, missing_meta) in [(true, false), (false, false), (true, true), (false, true)] {
+        let (engine, dir, hash, bytes) = deferred_with_pause(&format!("repair-{paused}-{missing_meta}"), paused);
+        let id = hash.as_string();
+        if missing_meta {
+            engine.meta.lock().remove(&id);
+            engine.save_meta();
+        }
+        engine.set_target_free(0);
+        engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+        let path = dir.join("metadata.torrent");
+        std::fs::write(&path, bytes).unwrap();
+        let other = dir.join("another-tree");
+        let opts = serde_json::json!({"repair_info_hash":id, "output_folder":other, "paused":false, "only_files":[]});
+        let add = engine.add_torrent(path.to_str().unwrap(), &opts.to_string()).unwrap();
+        let h = engine.find(hash).unwrap();
+        engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert_eq!(h.output_folder(), dir.join("files"));
+        assert_eq!(h.only_files(), Some(vec![0]));
+        assert!(!other.exists());
+        assert_eq!(serde_json::to_value(add).unwrap()["repaired"], true);
+        assert!(h.is_paused());
+        let m = engine.meta.lock().get(&id).unwrap().clone();
+        if paused {
+            assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_USER));
+            assert!(m.health.is_none());
+        } else {
+            assert_eq!(m.health.as_deref(), Some(HEALTH_STORAGE_FULL));
+        }
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn startup_restore_tick_cannot_start_installing_handle() {
+    let (engine, dir, hash, bytes) = deferred_with_pause("installing", false);
+    let id = hash.as_string();
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    engine.set_target_free(0);
+    // Stop after librqbit has installed the paused handle, before the engine admits it.
+    engine.handle.block_on(engine.session.retry_restore(hash, Some(bytes.into()))).unwrap();
+    let h = engine.find(hash).unwrap();
+    engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+    engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+    assert!(h.is_paused(), "tick started the handle before admission");
+    assert!(engine.session.is_restore_deferred(&id));
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_checking_bytes_are_not_verified() {
+    use crate::http_dl::rules::{resume_room, Space};
+    let (engine, dir, hash, bytes) = deferred_fixture("checking");
+    std::fs::write(dir.join("files/one.bin"), [5; 16_384]).unwrap();
+    engine.retry_saved(&hash.as_string(), hash, Some(bytes.into())).unwrap();
+    let h = engine.find(hash).unwrap();
+    engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+    let mut stats = h.stats();
+    let total = 64_u64 << 30;
+    let space = Space { total, free: crate::storage_guard::reserve_bytes(total) + 4096 };
+    let admit = |stats: &TorrentStats| {
+        let need = control::torrent_remaining(&h, stats);
+        resume_room(Some(need), 0, 0, Some(space), false)
+    };
+    // The local payload failed verification. Recreate the earlier scan snapshot
+    // deterministically, without racing a disk read or allocating a large file.
+    assert_eq!(stats.progress_bytes, 0);
+    assert!(admit(&stats).held);
+    stats.file_progress.clear();
+    for paused in [true, false] {
+        stats.state = TorrentStatsState::Initializing { paused };
+        stats.progress_bytes = 12_288;
+        assert!(admit(&stats).held, "scan progress credited as verified bytes");
+        stats.progress_bytes = 16_384;
+        assert!(admit(&stats).held, "the last piece has not been verified yet");
+    }
+    // Equal progress after verification really does fit in the positive headroom.
+    stats.state = TorrentStatsState::Paused;
+    stats.progress_bytes = 12_288;
+    stats.file_progress = vec![12_288];
+    assert!(!admit(&stats).held);
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_unconfirmed_queue_cannot_restart_an_active_torrent() {
+    let (engine, dir, hash, bytes) = deferred_with_pause("early-queue", false);
+    let id = hash.as_string();
+    engine.set_target_free(80_i64 << 30);
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let file = dir.join("shared.torrent");
+    std::fs::write(&file, bytes).unwrap();
+    let source = file.to_str().unwrap();
+    let sidecar = dir.join(format!("{id}.torrent"));
+    let session = std::fs::read(dir.join("session.json")).unwrap();
+    // Quick Share before inspection, an ordinary add, and a handover without a preview.
+    let magnet = format!("magnet:?xt=urn:btih:{id}");
+    for (src, opts, handover) in [
+        (source, r#"{"paused":true,"stats":{"via":"share"}}"#, false),
+        (source, "{}", false),
+        (source, "{}", true),
+        (magnet.as_str(), "{}", false),
+    ] {
+        let result = if handover {
+            engine.add_torrent_unchecked(src, opts)
+        } else {
+            engine.add_torrent(src, opts)
+        };
+        assert_eq!(result.err().map(|e| e.code), Some(ErrorCode::Duplicate));
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert!(engine.find(hash).is_none());
+        assert!(engine.session.is_restore_deferred(&id));
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"bad");
+        assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), session);
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert!(m.paused_by.is_none() && m.stats.is_none());
+    }
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_interactive_metadata_only_offers_deferred_matches() {
+    let (engine, dir, hash, bytes) = deferred_fixture("interactive");
+    let original = dir.join("original.torrent");
+    std::fs::write(&original, bytes).unwrap();
+    let other = dir.join("other.torrent");
+    std::fs::write(&other, single_file_torrent(&[2; 16_384])).unwrap();
+    let metadata = |file: &Path| {
+        serde_json::to_value(engine.resolve_metadata(file.to_str().unwrap(), 2000).unwrap()).unwrap()
+    };
+    assert!(metadata(&other).get("can_repair").is_none());
+    assert_eq!(metadata(&original)["can_repair"], true);
+    let source = original.to_str().unwrap();
+    let confirm = serde_json::json!({"repair_info_hash": hash.as_string()}).to_string();
+    let repaired = engine.add_torrent(source, &confirm).unwrap();
+    assert_eq!(engine.add_torrent(source, &confirm).err().unwrap().code, ErrorCode::InvalidState);
+    assert!(repaired.repaired);
+    assert_eq!(repaired.id, hash.as_string());
+    assert!(metadata(&original).get("can_repair").is_none());
+    assert_eq!(engine.add_torrent(source, "{}").err().unwrap().code, ErrorCode::Duplicate);
+    assert!(engine.find(hash).unwrap().is_paused());
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_confirm_changed_source_or_removed_row_never_adds() {
+    let (engine, dir, hash, bytes) = deferred_fixture("confirm");
+    let id = hash.as_string();
+    let file = dir.join("preview.torrent");
+    let source = file.to_str().unwrap();
+    std::fs::write(&file, &bytes).unwrap();
+    let preview = engine.resolve_metadata(source, 2000).unwrap();
+    let opts = serde_json::json!({
+        "repair_info_hash": preview.info_hash, "stats": {"via":"share"},
+        "paused":true, "queued":true, "output_folder":dir.join("wrong")
+    }).to_string();
+    let reject = |src: &str| {
+        assert_eq!(engine.add_torrent(src, &opts).err().map(|e| e.code), Some(ErrorCode::InvalidState));
+        assert!(!dir.join("wrong").exists());
+    };
+    assert!(engine.add_torrent(source, r#"{"repair_info_hash":null}"#).is_err());
+    assert!(engine.session.is_restore_deferred(&id));
+    let other = single_file_torrent(&[2; 16_384]);
+    let changed = librqbit::torrent_from_bytes(&other).unwrap().info_hash;
+    std::fs::write(&file, other).unwrap();
+    reject(source);
+    reject(&format!("magnet:?xt=urn:btih:{}", changed.as_string()));
+    assert!(engine.find(changed).is_none());
+    assert!(!engine.meta.lock().contains(&changed.as_string()));
+    assert!(engine.session.is_restore_deferred(&id));
+    std::fs::write(&file, bytes).unwrap();
+    engine.delete(&id, false).unwrap();
+    reject(source);
+    assert!(engine.find(hash).is_none());
+    assert!(!engine.meta.lock().contains(&id));
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn startup_restore_confirm_recheck_cleanup_respects_storage() {
+    let (engine, dir, hash, bytes) = deferred_with_pause("check-held", false);
+    let id = hash.as_string();
+    engine.set_target_free(0);
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    std::fs::write(dir.join(format!("{id}.torrent")), bytes).unwrap();
+    assert!(engine.resume(&id).unwrap().held);
+    let h = engine.find(hash).unwrap();
+    engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+    engine.resolve_files(&id, "recheck", "[]", "").unwrap();
+    assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_STORAGE_FULL));
+    // A late ClearMissing callback uses the same metadata update.
+    engine.set_meta_health(&id, None);
+    engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+    assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_STORAGE_FULL));
+    assert!(engine.find(hash).unwrap().is_paused());
     engine.shutdown().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

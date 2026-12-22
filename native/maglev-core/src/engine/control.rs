@@ -68,7 +68,7 @@ impl MaglevEngine {
         if self.shutting_down.load(Ordering::SeqCst) || runtime.is_none() {
             return Err(EngineError::not_initialized());
         }
-        self.handle.block_on(self.session.retry_restore(hash, replacement)).map_err(|err| {
+        let saved_pause = self.handle.block_on(self.session.retry_restore(hash, replacement)).map_err(|err| {
             if err.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::FileTooLarge) {
                 return longer_saved_file_error();
             }
@@ -78,10 +78,27 @@ impl MaglevEngine {
         self.apply_saved_order(id, &h);
         self.apply_saved_limits(id, &h);
         self.apply_saved_trackers(id, &h);
-        self.meta.lock().update(id, |m| {
-            m.pending = None;
-            m.resolving_since_ms = None;
-        });
+        // A previously active row can be scheduled as soon as deferred ownership
+        // ends, even when the caller only supplied metadata and never taps Resume.
+        let admission = self.downloads.admission();
+        let can_start = {
+            let mut meta = self.meta.lock();
+            if !meta.contains(id) {
+                let mut restored = default_meta(&h, now_secs());
+                restored.paused_by = saved_pause.then(|| PAUSED_BY_USER.to_string());
+                meta.insert(id, restored);
+            }
+            meta.update(id, |m| {
+                m.pending = None;
+                m.resolving_since_ms = None;
+                needs_install_admission(m)
+            }).unwrap_or(false)
+        };
+        if can_start && self.torrent_resume_room(id, &h).held {
+            self.meta.lock().update(id, hold_for_room);
+        }
+        self.session.finish_retry(hash);
+        drop(admission);
         self.save_meta();
         Ok(())
     }
@@ -92,19 +109,12 @@ impl MaglevEngine {
             self.retry_saved(&id, hash, None)?;
         }
         self.reject_if_moving(&id)?;
+        // Recheck replaces the handle under the tick lock. Wait for the current
+        // handle before checking space, and keep the lock through an error restart
+        // so the planner cannot put the old disk error back between those steps.
+        let resume_lock = self.run(OP_TIMEOUT, self.tick_lock.lock())?;
+        self.reject_if_moving(&id)?;
         let h = self.find(hash);
-        // A torrent in librqbit's error state is restarted below. Hold the tick lock from clearing
-        // its health until the restart: a tick in between still sees the disk-full error, tags it
-        // storage_full again and then pauses it, so the user would have to resume twice.
-        let restart_lock = match &h {
-            Some(hh) if rq_state(&hh.stats()) == RqState::Error => {
-                Some(self.run(OP_TIMEOUT, self.tick_lock.lock())?)
-            }
-            _ => None,
-        };
-        if restart_lock.is_some() {
-            self.reject_if_moving(&id)?;
-        }
         // A health tag keeps a torrent stopped. Resume does not override it, except a
         // full disk: it goes below once the room check passes, and a new write error puts the tag back.
         let health = self.meta.lock().get(&id).and_then(|m| m.health.clone());
@@ -171,7 +181,16 @@ impl MaglevEngine {
         // their own, must leave the storage guard's reserve free. The check and the meta change it allows are one step
         // under the admission lock, so another resume or the free-space poll can't pass against the same reading.
         let admission = self.downloads.admission();
-        let room = h.as_ref().map(|hh| self.torrent_resume_room(&id, hh)).unwrap_or(Admitted::GO);
+        let room = match &h {
+            Some(hh) => self.torrent_resume_room(&id, hh),
+            // A failed re-add gives us no way to measure the remaining bytes.
+            // Keep the refusal intact, including on Resume anyway.
+            None if self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_FULL)) => {
+                return Ok(Admitted { held: true, for_others: false });
+            }
+            // A pending magnet can be queued before its metadata arrives.
+            None => Admitted::GO,
+        };
         {
             let mut meta = self.meta.lock();
             if let Some(hh) = &h {
@@ -234,7 +253,7 @@ impl MaglevEngine {
         if room.held {
             // Held, not started: no restart, nothing written. Kotlin's free-space poll clears the tag once the room is
             // back (StorageHealth.hasRoom, the same rule) and the planner starts it then.
-            drop(restart_lock);
+            drop(resume_lock);
             if let Some(hh) = &h {
                 self.run(OP_TIMEOUT, self.ensure_paused(hh))?;
             }
@@ -255,7 +274,7 @@ impl MaglevEngine {
                 Ok(())
             })??;
             // tick_soon takes the tick lock itself.
-            drop(restart_lock);
+            drop(resume_lock);
             self.run(OP_TIMEOUT, self.tick_soon())?;
         }
         Ok(Admitted::GO)
@@ -275,9 +294,16 @@ impl MaglevEngine {
             .get(id)
             .map(|m| m.paused_by.is_some() || m.health.as_deref() == Some(HEALTH_STORAGE_FULL))
             .unwrap_or(false);
-        if !stopped {
+        // A deferred handle is stopped even when its saved row was active.
+        if !stopped && !self.session.is_restore_deferred(id) {
             return Admitted::GO;
         }
+        self.torrent_write_room(id, h)
+    }
+
+    /// Check the current handle even when the previous one was already allowed to run.
+    /// The caller holds admission until the decision is applied.
+    fn torrent_write_room(&self, id: &str, h: &Handle20) -> Admitted {
         let stats = h.stats();
         if real_finished(h, &stats) {
             return Admitted::GO;
@@ -453,7 +479,7 @@ impl MaglevEngine {
                 longer_saved_file_error()
             });
         }
-        let added = {
+        let (added, replacement, provisional) = {
             // Holding the tick lock keeps the governance pass (and its stale-entry sweep) away from
             // this torrent between the delete and the re-add, so its Maglev metadata survives.
             let _tick = self.tick_lock.lock().await;
@@ -466,36 +492,47 @@ impl MaglevEngine {
                     EngineError::new(code, message)
                 })?;
             let added = self.readd_at(id, bytes, only_files, folder).await;
-            // added_at, paused_by, uploaded totals and seeding time are kept; only error state resets.
             let readded = added.is_ok();
-            self.meta.lock().update(id, |m| {
+            let replacement = if readded { self.find(hash) } else { None };
+            let _admission = self.downloads.admission();
+            let candidate = self.meta.lock().update(id, |m| {
                 m.last_error = None;
                 m.max_progress_bytes = 0;
                 if asked && readded {
                     start_missing_recheck(m);
                 }
                 m.queued = m.paused_by.is_none();
-            });
-            added
+                needs_install_admission(m)
+            }).unwrap_or(false);
+            // A poll or Resume may have admitted the previous handle using pieces
+            // this check will reject. Count all selected bytes until verification.
+            let mut provisional = None;
+            if let Some(current) = replacement.as_ref().filter(|_| candidate) {
+                if self.torrent_write_room(id, current).held {
+                    self.meta.lock().update(id, |m| {
+                        if needs_install_admission(m) {
+                            hold_for_room(m);
+                            provisional = Some(m.user_gen);
+                        }
+                    });
+                }
+            }
+            (added, replacement, provisional)
         };
         // Saved before the wait for the check below (up to `RECHECK_SETTLE`): Android closing Maglev during it must not
         // bring the old tag and count back on the next start.
         self.save_meta();
         self.forget_file_snapshot(id);
-        if added.is_ok() {
-            self.settle_after_check(id, hash).await;
+        if let Some(current) = replacement {
+            self.settle_after_check(id, &current, provisional).await;
         }
         self.save_meta();
         added
     }
 
-    /// The end of a Recheck. The health tag still holds the torrent paused, so the planner
-    /// cannot start it yet. Wait for librqbit to check every piece; when they are all valid take the file
-    /// snapshot now, then clear the health tag and the pause it left behind. If the check takes longer than
-    /// `RECHECK_SETTLE` the callers clear the tag as before, and the tick takes the snapshot once the
-    /// torrent has finished.
-    async fn settle_after_check(&self, id: &str, hash: Id20) {
-        let Some(h) = self.find(hash) else { return };
+    /// Wait without the tick or admission lock. A timeout leaves a provisional
+    /// storage hold for the normal free-space poll to check again.
+    async fn settle_after_check(&self, id: &str, h: &Handle20, provisional: Option<u64>) {
         match tokio::time::timeout(RECHECK_SETTLE, h.wait_until_initialized()).await {
             Ok(Ok(())) => {}
             _ => return,
@@ -504,11 +541,25 @@ impl MaglevEngine {
         if !matches!(rq_state(&stats), RqState::Live | RqState::Paused) {
             return;
         }
-        let finished = real_finished(&h, &stats);
+        let finished = real_finished(h, &stats);
         if finished {
-            self.snapshot_files(id, &h);
+            self.snapshot_files(id, h);
         }
+        let _tick = self.tick_lock.lock().await;
+        if !self.find(h.info_hash()).is_some_and(|current| Arc::ptr_eq(&current, h)) {
+            return;
+        }
+        let _admission = provisional.map(|_| self.downloads.admission());
+        let fits = provisional.is_some() && !self.torrent_write_room(id, h).held;
         self.meta.lock().update(id, |m| {
+            // Only release the hold installed by this replacement. A later Resume,
+            // pause or different health owner keeps its own decision.
+            if fits && provisional == Some(m.user_gen)
+                && m.health.as_deref() == Some(HEALTH_STORAGE_FULL)
+                && m.paused_by.as_deref() == Some(HEALTH_STORAGE_FULL)
+            {
+                m.health = None;
+            }
             settle_recheck(m, finished);
         });
     }
@@ -815,9 +866,20 @@ impl MaglevEngine {
 }
 
 
-/// What a torrent's included files still need, counted per file as its snapshot counts them; librqbit's totals when
-/// the per-file progress isn't there yet.
+/// A restored or replaced handle that can start without a later Resume
+/// or rule-lift admission must be checked before the planner sees it.
+fn needs_install_admission(m: &TorrentMeta) -> bool {
+    m.health.is_none()
+        && matches!(m.paused_by.as_deref(), None | Some(super::STARTUP_HOLD | crate::scheduler::TAG_STORAGE_FULL))
+}
+
+/// What the included files still need for admission and other writers' reservations.
 pub(super) fn torrent_remaining(h: &Handle20, stats: &TorrentStats) -> u64 {
+    // During the initial check librqbit counts each piece before it reads or
+    // verifies it. Even a complete scan can leave every selected byte missing.
+    if matches!(stats.state, TorrentStatsState::Initializing { .. }) {
+        return included_bytes(h);
+    }
     let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
     let exact = if stats.file_progress.is_empty() {
         None
@@ -870,4 +932,130 @@ pub(super) fn hold_for_room(m: &mut TorrentMeta) {
     m.last_error = None;
     m.queued = false;
     m.user_gen = m.user_gen.wrapping_add(1);
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+
+    fn local_engine(name: &str) -> (Arc<MaglevEngine>, PathBuf) {
+        let base = std::env::temp_dir().join(format!("maglev-resume-{name}-{}-{}", std::process::id(), now_ms()));
+        let session = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, session.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        (engine, base)
+    }
+
+    #[test]
+    fn manual_resume_cannot_release_a_recheck_hold_without_a_handle() {
+        let (engine, base) = local_engine("recheck");
+        let bytes = b"d4:infod6:lengthi16384e4:name5:a.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee";
+        let path = base.join("local.torrent");
+        std::fs::write(&path, bytes).unwrap();
+        let id = engine.add_torrent(&path.to_string_lossy(), r#"{"paused":true}"#).unwrap().id;
+        let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+        engine.set_target_free(0);
+        // Freeze Recheck after removal, as when the re-add fails. Neither action
+        // can use the missing handle as evidence that the remaining bytes fit.
+        engine.run(OP_TIMEOUT, async {
+            let _tick = engine.tick_lock.lock().await;
+            engine.meta.lock().update(&id, hold_for_room).unwrap();
+            engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
+        }).unwrap();
+        assert!(engine.find(hash).is_none());
+        let normal = engine.resume(&id).unwrap();
+        let exempt = engine.resume_anyway(&id).unwrap();
+        let state = engine.meta.lock().get(&id).map(|m| {
+            (m.health.clone(), m.paused_by.clone(), m.queued, m.allowed_anyway)
+        });
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+        assert!(normal.held && exempt.held);
+        assert_eq!(state, Some((Some(HEALTH_STORAGE_FULL.into()), Some(HEALTH_STORAGE_FULL.into()), false, false)));
+    }
+
+    fn recheck_after_poll(invalidate: bool) {
+        use sha1w::ISha1;
+        const PIECE: usize = 16_384;
+        let (engine, base) = local_engine(if invalidate { "changed" } else { "verified" });
+        let mut bytes = b"d4:infod6:lengthi65536e4:name5:a.bin12:piece lengthi16384e6:pieces80:".to_vec();
+        let mut digest = sha1w::Sha1::new();
+        digest.update(&vec![1; PIECE]);
+        bytes.extend_from_slice(&digest.finish().repeat(4));
+        bytes.extend_from_slice(b"ee");
+        let path = base.join("local.torrent");
+        std::fs::write(&path, bytes).unwrap();
+        let id = engine.add_torrent(&path.to_string_lossy(), r#"{"paused":true,"sort":false}"#).unwrap().id;
+        let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+        let h = engine.find(hash).unwrap();
+        engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        let file = h.output_folder().join("a.bin");
+        let mut data = vec![1; 4 * PIECE];
+        data[3 * PIECE..].fill(0);
+        std::fs::write(&file, data).unwrap();
+        engine.recheck(&id, true).unwrap();
+        let old = engine.find(hash).unwrap();
+        assert_eq!(torrent_remaining(&old, &old.stats()), PIECE as u64);
+        let space = engine.downloads.admission_space(old.output_folder()).unwrap();
+        engine.set_target_free((crate::storage_guard::reserve_bytes(space.total) + PIECE as u64) as i64);
+        engine.meta.lock().update(&id, hold_for_room).unwrap();
+        if invalidate {
+            std::fs::write(&file, vec![0; 4 * PIECE]).unwrap();
+        }
+        // The poll can still count the old handle's three verified pieces.
+        assert!(!engine.set_health(&id, "").unwrap().held);
+        engine.recheck(&id, true).unwrap();
+        let replacement = engine.find(hash).unwrap();
+        let remaining = torrent_remaining(&replacement, &replacement.stats());
+        let health = engine.meta.lock().get(&id).unwrap().health.clone();
+        let paused = replacement.is_paused();
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+        if invalidate {
+            assert_eq!(remaining, (4 * PIECE) as u64);
+            assert_eq!(health.as_deref(), Some(HEALTH_STORAGE_FULL));
+            assert!(paused);
+        } else {
+            assert_eq!(remaining, PIECE as u64);
+            assert_eq!(health, None);
+        }
+    }
+
+    #[test]
+    fn recheck_after_poll_readmits_invalidated_pieces() {
+        recheck_after_poll(true);
+    }
+
+    #[test]
+    fn recheck_after_poll_releases_verified_pieces_that_fit() {
+        recheck_after_poll(false);
+    }
+
+    #[test]
+    fn manual_resume_keeps_pending_magnets_usable_without_a_handle() {
+        let (engine, base) = local_engine("pending");
+        let id = "1111111111111111111111111111111111111111";
+        let pending: PendingAdd = serde_json::from_value(serde_json::json!({
+            "source": format!("magnet:?xt=urn:btih:{id}"), "sequential": false
+        })).unwrap();
+        engine.meta.lock().insert(id, TorrentMeta {
+            added_at: now_secs(),
+            pending: Some(pending),
+            paused_by: Some(PAUSED_BY_USER.into()),
+            ..Default::default()
+        });
+        assert!(!engine.resume(id).unwrap().held);
+        engine.pause(id).unwrap();
+        assert!(!engine.resume_anyway(id).unwrap().held);
+        {
+            let meta = engine.meta.lock();
+            let row = meta.get(id).unwrap();
+            assert!(row.pending.is_some() && row.paused_by.is_none() && row.queued && row.allowed_anyway);
+        }
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }

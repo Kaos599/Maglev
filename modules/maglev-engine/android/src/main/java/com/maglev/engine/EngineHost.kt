@@ -400,6 +400,10 @@ object EngineHost {
 
     private fun isOk(m: Map<String, Any?>) = m["ok"] == true
 
+    // Replacement metadata belongs to an existing row. Its queue mark, staging tree
+    // and pause state must survive the options supplied with this request.
+    private fun freshTorrentAdd(result: Map<String, Any?>) = isOk(result) && result["repaired"] != true
+
     // endregion
 
     // region lifecycle
@@ -2372,6 +2376,16 @@ object EngineHost {
     private fun addLocalTorrent(src: String, options: Map<String, Any?>, pausesBefore: Long): Map<String, Any?> {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        // Restore has no new destination, queue mark or share stats. Never
+        // reinterpret a malformed confirmation as a normal add.
+        if (opts.containsKey("repair_info_hash")) {
+            val expected = opts["repair_info_hash"] as? String ?: return Json.failure("INVALID_STATE", "Open the original .torrent file again.")
+            val result = NotStarted.held {
+                call { NativeCore.nativeAddTorrent(src, Json.toJson(mapOf("repair_info_hash" to expected))) }
+            }
+            pollNow()
+            return result
+        }
         val queued = takeQueued(opts)
         val explicitFolder = (opts["output_folder"] as? String)?.trim()?.isNotEmpty() == true
         if (!explicitFolder && c != null) {
@@ -2402,7 +2416,7 @@ object EngineHost {
                 call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
             }
             val addedId = added["id"] as? String
-            if (c != null && isOk(added) && addedId != null) {
+            if (c != null && freshTorrentAdd(added) && addedId != null) {
                 NotStarted.onAdded(c, DownloadNoticeModel.keyOfTorrent(addedId), queued)
                 // A Pause all that came while the .torrent was fetched ran before this torrent was there to pause.
                 if (!queued && !userPaused && pauseAlls.get() != pausesBefore) {
@@ -2413,7 +2427,7 @@ object EngineHost {
         }
         val newId = res["id"] as? String
         if (pausedForAll && newId != null) savePausedByAll(pausedByAll() + DownloadNoticeModel.keyOfTorrent(newId))
-        if (tree != null && c != null && isOk(res) && newId != null && res["needs_choice"] == null) {
+        if (tree != null && c != null && freshTorrentAdd(res) && newId != null && res["needs_choice"] == null) {
             ioScope.launch { readTreeFilesIn(c, newId, android.net.Uri.parse(tree), userPaused || pausedForAll) }
         }
         pollNow()
@@ -3490,7 +3504,7 @@ object EngineHost {
                         } else {
                             addLocalTorrent(src, mapOf("paused" to (p.startPaused || !fits)), pausesBefore).also { r ->
                                 // A match that does not fit is kept, paused, and marked as out of space.
-                                if (!fits && isOk(r)) (r["id"] as? String)?.let { setHealth(it, "storage_full") }
+                                if (!fits && freshTorrentAdd(r)) (r["id"] as? String)?.let { setHealth(it, "storage_full") }
                             }
                         }
                     }

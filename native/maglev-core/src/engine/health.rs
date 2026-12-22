@@ -150,6 +150,11 @@ impl MaglevEngine {
 
     pub(super) fn set_meta_health(&self, id: &str, tag: Option<&str>) {
         self.meta.lock().update(id, |m| {
+            // A different hold may have arrived during the recheck. File
+            // cleanup, including ClearMissing, cannot release that owner.
+            if !scan_owns(m.health.as_deref()) {
+                return;
+            }
             m.health = tag.map(str::to_string);
             if tag != Some(HEALTH_FILES_MISSING) {
                 m.lost_files.clear();
@@ -372,8 +377,19 @@ impl MaglevEngine {
                 "That isn't a known health state",
             ));
         }
+        // Recheck removes and replaces the handle under the tick lock. Look it up only
+        // after that handoff, and keep the lock through any disk-error restart so a tick
+        // cannot restore the old error. Lock order is tick, admission, then metadata.
+        let clear_lock = if tag.is_empty() {
+            let tick = self.run(OP_TIMEOUT, self.tick_lock.lock())?;
+            self.reject_if_moving(&id)?;
+            Some(tick)
+        } else {
+            None
+        };
         let h = self.find(hash);
-        {
+        let admission = (tag.is_empty() || tag == HEALTH_STORAGE_FULL).then(|| self.downloads.admission());
+        let clearing_full = {
             let mut meta = self.meta.lock();
             if !meta.contains(&id) {
                 match &h {
@@ -381,28 +397,17 @@ impl MaglevEngine {
                     None => return Err(EngineError::not_found()),
                 }
             }
-        }
-        // Clearing a full disk restarts a torrent in librqbit's error state. Hold the tick lock from
-        // clearing the tag until that restart: a tick in between still sees the disk-full error and
-        // tags the torrent storage_full again, and the restart would be undone.
-        let restart_lock = match &h {
-            Some(hh) if tag.is_empty() && rq_state(&hh.stats()) == RqState::Error => {
-                Some(self.run(OP_TIMEOUT, self.tick_lock.lock())?)
-            }
-            _ => None,
+            tag.is_empty() && meta.get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_FULL))
         };
-        if restart_lock.is_some() {
-            self.reject_if_moving(&id)?;
-        }
-        let clearing_full = tag.is_empty()
-            && self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_FULL));
-        let admission = clearing_full.then(|| self.downloads.admission());
         if clearing_full {
-            if let Some(hh) = &h {
-                let room = self.torrent_resume_room(&id, hh);
-                if room.held {
-                    return Ok(room);
-                }
+            // A failed re-add can leave the row without a handle. No destination or
+            // remaining byte count is available to justify lifting its hold.
+            let Some(hh) = &h else {
+                return Ok(Admitted { held: true, for_others: false });
+            };
+            let room = self.torrent_resume_room(&id, hh);
+            if room.held {
+                return Ok(room);
             }
         }
         let previous: Option<String> = self
@@ -453,7 +458,7 @@ impl MaglevEngine {
         }
         self.save_meta();
         // tick_soon takes the tick lock itself.
-        drop(restart_lock);
+        drop(clear_lock);
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
         Ok(Admitted::GO)
     }
@@ -544,5 +549,44 @@ impl MaglevEngine {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_poll_cannot_release_a_recheck_without_a_handle() {
+        let base = std::env::temp_dir().join(format!("maglev-health-recheck-{}-{}", std::process::id(), now_ms()));
+        let session = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, session.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        let path = base.join("local.torrent");
+        std::fs::write(
+            &path,
+            b"d4:infod6:lengthi16384e4:name5:a.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee",
+        )
+        .unwrap();
+        let id = engine.add_torrent(&path.to_string_lossy(), r#"{"paused":true}"#).unwrap().id;
+        let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+        // Stop at Recheck's delete boundary. A failed re-add leaves exactly this state
+        // when the delayed poll acquires the tick lock, without relying on thread timing.
+        engine.run(OP_TIMEOUT, async {
+            let _tick = engine.tick_lock.lock().await;
+            engine.meta.lock().update(&id, control::hold_for_room).unwrap();
+            engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
+        }).unwrap();
+        assert!(engine.find(hash).is_none());
+        let room = engine.set_health(&id, "").unwrap();
+        let held = engine.meta.lock().get(&id).map(|m| (m.health.clone(), m.paused_by.clone(), m.queued));
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(room.held);
+        assert!(!room.for_others);
+        assert_eq!(held, Some((Some(HEALTH_STORAGE_FULL.into()), Some(HEALTH_STORAGE_FULL.into()), false)));
     }
 }

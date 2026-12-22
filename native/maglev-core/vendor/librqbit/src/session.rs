@@ -1224,7 +1224,7 @@ impl Session {
         deadline: tokio::time::Instant,
         replacement: Option<Bytes>,
         manual: bool,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let hash = *st.info_hash();
         let key = hash.as_string();
         self.deferred_restores.write().insert(key.clone(), DeferredRestore {
@@ -1235,12 +1235,15 @@ impl Session {
         opts.restore_deadline = Some(deadline);
         opts.restore_hash = Some(hash);
         // A manual retry must pass the engine's ordinary resume admission first.
+        let saved_pause = opts.paused;
         opts.paused |= held || manual;
         opts.keep_missing_files = held;
         let add = replacement.map(AddTorrent::TorrentFileBytes).unwrap_or(add);
         self.add_torrent(add, Some(opts)).await?;
-        self.deferred_restores.write().remove(&key);
-        Ok(())
+        if !manual {
+            self.deferred_restores.write().remove(&key);
+        }
+        Ok(saved_pause)
     }
 
     pub fn deferred_folders(&self) -> Vec<(String, PathBuf)> {
@@ -1249,12 +1252,19 @@ impl Session {
     }
 
     /// Callers serialize retries and removal. Always reread the original options.
-    pub async fn retry_restore(self: &Arc<Self>, hash: Id20, replacement: Option<Bytes>) -> anyhow::Result<()> {
+    /// Returns the saved pause intent for rows without engine metadata. The caller
+    /// must finish admission before publishing the installed handle to the scheduler.
+    pub async fn retry_restore(self: &Arc<Self>, hash: Id20, replacement: Option<Bytes>) -> anyhow::Result<bool> {
         let row = self.deferred_restores.read().get(&hash.as_string()).cloned().context("not deferred")?;
         let st = self.persistence.as_ref().context("no persistence")?.get(row.id).await?;
         anyhow::ensure!(st.info_hash() == &hash, "saved torrent changed");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         self.restore_saved(row.id, st, row.held, deadline, replacement, true).await
+    }
+
+    /// Release a successful manual restore after the engine has installed any hold.
+    pub fn finish_retry(&self, hash: Id20) {
+        self.deferred_restores.write().remove(&hash.as_string());
     }
 
     /// Remove only the saved session entry and private resume metadata.

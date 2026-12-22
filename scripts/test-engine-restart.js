@@ -33,8 +33,8 @@ const native = {
   },
   setGovernance: async () => ({ ok: true }),
   setGlobalLimits: async () => ({ ok: true }),
-  addTorrent: async () => {
-    calls.push({ m: 'addTorrent' });
+  addTorrent: async (source, options) => {
+    calls.push({ m: 'addTorrent', source, options });
     return running ? { ok: true, id: 'a', info_hash: 'h' } : { ok: false, code: 'NOT_INITIALIZED', message: "The download engine isn't running yet." };
   },
   listTorrents: async () => {
@@ -81,6 +81,15 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     check('a: init ran once with the last config', inits().length === 1 && JSON.stringify(inits()[0].cfg) === JSON.stringify(cfg), inits());
     check('a: add was tried twice (original, retry)', count('addTorrent') === 2, count('addTorrent'));
     check('a: later calls do not restart again', (await b.listTorrents()).ok && inits().length === 1);
+  }
+
+  {
+    const b = await fresh();
+    running = false;
+    await b.addTorrent('content://fixture', { repairInfoHash: 'saved' });
+    const attempts = calls.filter(c => c.m === 'addTorrent');
+    check('a repair stays bound to the preview hash across a native restart', attempts.length === 2 &&
+      attempts.every(c => c.source === 'content://fixture' && JSON.stringify(c.options) === '{"repair_info_hash":"saved"}'), attempts);
   }
 
   // (b) concurrent calls: one init

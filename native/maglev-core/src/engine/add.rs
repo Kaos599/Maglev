@@ -299,7 +299,14 @@ impl MaglevEngine {
             }
         })??;
         drop(guard);
+        // A magnet cannot supply replacement bytes. A retry already installing
+        // a live handle is also a duplicate, even before admission finishes.
+        let can_repair = matches!(src, Source::File(_))
+            && self.session.is_restore_deferred(&r.info_hash)
+            && self.find(Self::parse_id(&r.info_hash)?.1).is_none()
+            && !self.debrid.has_hash(&r.info_hash);
         Ok(Metadata {
+            can_repair,
             info_hash: r.info_hash,
             name: r.name,
             total_bytes: r.total_bytes,
@@ -611,6 +618,13 @@ impl MaglevEngine {
         }
         opts.stats = opts.stats.take().and_then(|t| t.cleaned());
         let src = parse_source(source)?;
+        let stale_repair = || EngineError::new(
+            ErrorCode::InvalidState,
+            "The torrent or its file changed. Open the original .torrent file again.",
+        );
+        if opts.repair_info_hash.is_some() && (!check_debrid || !matches!(src, Source::File(_))) {
+            return Err(stale_repair());
+        }
         let now = now_secs();
 
         let initial_meta = |pending: Option<PendingAdd>| TorrentMeta {
@@ -633,6 +647,9 @@ impl MaglevEngine {
         match &src {
             Source::Magnet(m) => {
                 let (id, hash) = Self::parse_id(&m.info_hash)?;
+                if self.session.is_restore_deferred(&id) {
+                    return Err(EngineError::duplicate(id));
+                }
                 if self.is_known(&id, hash) {
                     let merged = self.merge_duplicate_trackers(&id, &m.trackers);
                     return Err(EngineError::duplicate_merged(id, merged));
@@ -666,6 +683,7 @@ impl MaglevEngine {
                 }
                 self.spawn_pending(id.clone(), pending);
                 Ok(AddResult {
+                    repaired: false,
                     info_hash: id.clone(),
                     id,
                     needs_choice: None,
@@ -679,20 +697,30 @@ impl MaglevEngine {
                     self.resolve_source(&src, source, Some(Duration::from_secs(45))),
                 )??;
                 let (id, hash) = Self::parse_id(&resolved.info_hash)?;
-                if check_debrid && self.debrid.has_hash(&id) {
-                    return Err(EngineError::duplicate_in_debrid(id));
-                }
-                // A local copy can repair a missing or damaged sidecar. Preserve the saved
-                // destination, selection and pause intent instead of applying new add options.
-                if check_debrid && matches!(src, Source::File(_)) && self.session.is_restore_deferred(&id) {
+                let deferred = self.session.is_restore_deferred(&id);
+                // Only Restore submits the preview hash. If removal wins after
+                // validation, retry_saved fails under the runtime lock.
+                if let Some(expected) = &opts.repair_info_hash {
+                    if expected != &id || !deferred || self.find(hash).is_some() || self.debrid.has_hash(&id) {
+                        return Err(stale_repair());
+                    }
                     self.retry_saved(&id, hash, Some(resolved.torrent_bytes))?;
                     return Ok(AddResult {
+                        repaired: true,
                         info_hash: id.clone(),
                         id,
                         needs_choice: None,
                         hold_reason: None,
                         existing: None,
                     });
+                }
+                // Queue, automatic shares and background adds have no authority
+                // to restore a previously active transfer or change its trackers.
+                if deferred {
+                    return Err(EngineError::duplicate(id));
+                }
+                if check_debrid && self.debrid.has_hash(&id) {
+                    return Err(EngineError::duplicate_in_debrid(id));
                 }
                 if self.is_known(&id, hash) {
                     let urls = announce_urls_from_torrent(&resolved.torrent_bytes);
@@ -728,6 +756,7 @@ impl MaglevEngine {
                     (None, None)
                 };
                 Ok(AddResult {
+                    repaired: false,
                     info_hash: id.clone(),
                     id,
                     needs_choice: held.then(|| HEALTH_FILES_FOREIGN.to_string()),
@@ -774,6 +803,7 @@ impl MaglevEngine {
             // No time limit: DHT and trackers keep looking until the user deletes the entry.
             let resolved = self.resolve_source(&src, &pending.source, None).await?;
             let opts = AddOptions {
+                repair_info_hash: None,
                 only_files: pending.only_files.clone(),
                 paused: false,
                 output_folder: pending.output_folder.clone(),
@@ -1151,7 +1181,9 @@ impl MaglevEngine {
                     let old = current.to_string_lossy().into_owned();
                     self.meta.lock().update(&id, |m| {
                         m.old_folder = Some(old);
-                        m.health = None;
+                        if is_mismatch && m.health.as_deref() == Some(HEALTH_FILES_MISMATCH) {
+                            m.health = None;
+                        }
                         m.mismatch.clear();
                         m.kept_aside.clear();
                         m.ready = None;

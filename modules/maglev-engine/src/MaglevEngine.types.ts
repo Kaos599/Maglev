@@ -504,6 +504,8 @@ export interface MetadataFile {
 }
 
 export interface Metadata {
+  /** Matching local metadata can restore an existing deferred torrent. */
+  canRepair?: true;
   infoHash: string;
   name: string;
   totalBytes: number;
@@ -717,6 +719,8 @@ export interface Detail {
 }
 
 export interface AddTorrentOptions {
+  /** Restore only this deferred row. A changed file or missing row must fail. */
+  repairInfoHash?: string;
   onlyFiles?: number[] | null;
   paused?: boolean;
   /** Add to queue: adds it paused and marks it `notStarted` until it is started. Kotlin reads it, Rust never sees it. */
@@ -1432,7 +1436,7 @@ export interface MaglevEngineApi {
    * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
    * or created, and the torrent waits in Needs your choice.
    */
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer'; existing?: ExistingFiles }>>;
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; repaired?: true; needsChoice?: 'files_foreign'; holdReason?: 'longer'; existing?: ExistingFiles }>>;
   listTorrents(): Promise<
     EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
   >;
