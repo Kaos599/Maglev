@@ -225,6 +225,32 @@ including rejected-key marks. Cold, Replaced and LateKey break Verified,
 Owned and Current. Progress assumes eventual account verification and replies.
 The bound is one transfer, two successive keys and one outstanding read.
 
+[Cleanup](selection/Cleanup.tla) starts after a restart with one finished
+job, a restored key and no account cache. Ask and Reply map to advance and
+note_account_for. Change replaces the key or disconnects during verification
+or pacing. Keep disables automatic removal. Finish maps to the initial
+step_remove check. Dispatch maps to Client.call_if after the rate limiter.
+The job checks the current phase, policy, creation proof, transfer, owner
+and key again before transport. Refused models one authentication retry
+through oc_call_if or rd_if. Both attempts use the same live check.
+Revocation stops unsent attempts. An already dispatched request may finish.
+
+Owned protects existing and unproven copies. EarlyDelete and RetryDelete
+violate Owned after five and six steps. NoLostCleanup rejects skipping
+an eligible job just because the cache is cold (SkipCold, one step).
+See paced_cleanup_rechecks_policy_and_connection_before_send and
+provider_retries_recheck_removal_after_authentication. Stall cleanup also
+uses removal_token. Real-Debrid rollback after a failed pick checks the
+pending add instead (refused_pick_after_disconnect_cannot_delete).
+These two paths are outside the finished-job model.
+
+Progress assumes a key, eventual service replies and fair polling. The
+startup grace and failure delays are tested separately. See
+default_cleanup_recovers_owner_after_restart_and_retries,
+cold_cleanup_without_a_key_eventually_reports_the_kept_copy,
+cold_cleanup_rejects_replacement_and_changed_setting and
+cold_cleanup_cannot_infer_missing_creation_or_owner.
+
 Batch starts after admission to the card. Bind resolves both the root and
 one nested directory, each with two possible names. Admitted checks that
 Settings changes before the first child cannot move the batch. Together
@@ -260,7 +286,14 @@ and directory resolution are inputs covered separately by Identity and Batch.
 The original Debrid model assumes an add that lost its response created
 the only remote copy. Recovery controls removal when that assumption fails.
 
-Before Answer, the response parsers reject incomplete account inventories.
+Before Answer, creation by comparing service IDs requires a complete inventory.
+TorBox lookup_page skips file details only for a different known hash and
+counts all rows for pagination. AllDebrid inventory keeps every ID even when
+a different hash has unreadable status. Offcloud history_match can return
+a positive match among malformed siblings. Missing IDs still prevent a
+negative lookup or an upload based on incomplete history. See
+unrelated_inventory_details_do_not_block_lookup_or_hide_an_existing_id and
+inventory_tolerance_never_hides_an_ambiguous_target.
 Before Relist, the returned transfer ID must match the request. See
 recovery_incomplete_inventory_cannot_establish_creation and
 recovery_status_must_belong_to_requested_transfer. These checks assume the

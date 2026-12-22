@@ -1078,27 +1078,43 @@ impl DebridJobs {
             return;
         }
         // The token survives a restart, its verified identity does not. Check once per
-        // service, with backoff, before sending any new job or resuming a retained one.
+        // service, with backoff, before adding, extending or cleaning up an owned copy.
         let initial = matches!(job.phase, Phase::Checking | Phase::Adding) && !job.sent && job.service_id.is_none();
         let saved = job.phase == Phase::Done && job.account_id.is_some() && job.has_remaining();
+        let remove_done = self.policy().remove_done;
+        let cleanup = job.phase == Phase::Cleaning && remove_done && Self::has_removal_proof(&job);
         let needs_owner = (job.retained_selection && job.phase == Phase::Ready)
-            || initial || (!self.policy().remove_done && saved);
+            || initial || (!remove_done && saved) || cleanup;
         if needs_owner && !self.accounts.lock().contains_key(&job.service) {
-            let Some(tok) = self.token(job.service) else { return };
+            let Some(tok) = self.token(job.service) else {
+                // Give the encrypted key store the same startup grace as a new add.
+                if cleanup && now_ms - self.first_tick_ms.load(Ordering::SeqCst) >= NO_KEY_GRACE_MS {
+                    self.apply(id, Event::RemoveSkipped);
+                }
+                return;
+            };
             if self.next_identity.lock().get(&job.service).is_some_and(|t| *t > now_ms)
                 || self.service_until.lock().get(&job.service).is_some_and(|t| *t > now_ms) {
                 return;
             }
             self.next_identity.lock().insert(job.service, now_ms + 60_000);
-            match self.client.account(job.service, &tok).await {
-                Ok(a) if a.account_id.trim().is_empty() => {
-                    return self.on_error(id, DebridError::unreadable(job.service, None), now_ms, Some(&tok));
-                }
+            let answer = self.client.account(job.service, &tok).await;
+            if self.token(job.service).as_ref() != Some(&tok) {
+                return;
+            }
+            let error = match answer {
+                Ok(a) if a.account_id.trim().is_empty() => DebridError::unreadable(job.service, None),
                 Ok(a) => {
                     self.note_plan(job.service, tok.expose(), a.plan);
                     self.note_account_for(job.service, &tok, &a.account_id);
+                    return;
                 }
-                Err(e) => return self.on_error(id, e, now_ms, Some(&tok)),
+                Err(e) => e,
+            };
+            if cleanup {
+                self.on_remove_error(&job, error, now_ms, &tok);
+            } else {
+                self.on_error(id, error, now_ms, Some(&tok));
             }
             return;
         }
@@ -1219,7 +1235,17 @@ impl DebridJobs {
             Err(e) => return self.on_add_error(&job.id, e, now, &tok),
         };
         let only_if_cached = starts_with_lookup(svc) && !(j.approved || self.policy().always_wait);
-        match self.client.add(svc, &tok, &source, &j.infohash, only_if_cached).await {
+        // Real-Debrid can reject file selection after it created the copy.
+        // Roll back only the active add that issued this request.
+        let can_rollback = || {
+            let inner = self.inner.lock();
+            inner.jobs.get(&j.id).is_some_and(|live| {
+                live.phase == Phase::Adding && live.sent && live.service_id.is_none()
+                    && live.service == svc && live.account_id == j.account_id
+                    && self.same_account(live) && self.token(svc).as_ref() == Some(&tok)
+            })
+        };
+        match self.client.add(svc, &tok, &source, &j.infohash, only_if_cached, &can_rollback).await {
             Ok(AddOutcome::Added(c)) => {
                 self.ok_call(&job.id);
                 self.on_added(&job.id, c, true);
@@ -1344,8 +1370,8 @@ impl DebridJobs {
         }
         let svc = job.service;
         let ours = job.added_by_maglev;
-        let removed = ours && self.removal_token(job).as_ref() == Some(tok)
-            && self.client.remove(svc, tok, copy_id).await.is_ok();
+        let current = || self.removal_token(job).as_ref() == Some(tok);
+        let removed = ours && current() && self.client.remove(svc, tok, copy_id, &current).await.is_ok();
         let e = job_error(&DebridError::new(svc, DebridCode::Failed, None, None));
         self.with(&job.id, |j, pol| {
             if j.apply(Event::Fail(e), pol) {
@@ -1705,14 +1731,21 @@ impl DebridJobs {
         }
     }
 
+    /// A fresh account check cannot establish who created a pre-existing copy.
+    fn has_removal_proof(job: &Job) -> bool {
+        job.added_by_maglev && !job.sent && !job.retained_selection
+            && job.service_id.as_deref().is_some_and(|s| !s.trim().is_empty())
+            && job.account_id.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+
     /// Read identity and key under the same lock as set_token. An old poll must never
     /// send its transfer ID with a replacement account's key.
     fn removal_token(&self, job: &Job) -> Option<Token> {
         let inner = self.inner.lock();
         let live = inner.jobs.get(&job.id)?;
-        if live.phase != job.phase || live.service_id != job.service_id || live.account_id != job.account_id
-            || !live.added_by_maglev || live.sent || live.service_id.as_deref().is_none_or(|s| s.trim().is_empty())
-            || live.retained_selection || !self.same_account(live) {
+        if live.phase != job.phase || live.service != job.service || live.service_id != job.service_id
+            || live.account_id != job.account_id || !Self::has_removal_proof(live)
+            || (live.phase == Phase::Cleaning && !self.policy().remove_done) || !self.same_account(live) {
             return None;
         }
         self.token(live.service)
@@ -1737,11 +1770,15 @@ impl DebridJobs {
             self.apply(&job.id, Event::RemoveSkipped);
             return;
         };
-        match self.client.remove(job.service, &tok, copy_id).await {
+        let current = || self.removal_token(job).as_ref() == Some(&tok);
+        match self.client.remove(job.service, &tok, copy_id, &current).await {
             Ok(()) => {
                 self.ok_call(&job.id);
                 self.apply(&job.id, Event::Removed);
             }
+            // The old request lost permission. Let the next poll use the live
+            // phase and policy without charging a failure to a replacement.
+            Err(e) if e.code == DebridCode::OtherAccount => {}
             Err(e) => self.on_remove_error(job, e, now, &tok),
         }
     }
@@ -2938,6 +2975,189 @@ mod tests {
         assert_eq!(r.net.count("torbox.controltorrent"), 1);
     }
 
+    fn pending_cleanup(name: &str, svc: Service, key: &str) -> (Rig, String) {
+        let r = rig(name);
+        r.jobs.verified_key(svc, key, "owner");
+        r.jobs.set_token(svc, key);
+        let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        set_downloading(&r, &id, &["movie"], &[("movie", "dl_1")]);
+        r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+        r.jobs.step_children(&only_job(&r));
+        assert_eq!(only_job(&r).phase, Phase::Cleaning);
+        (r, id)
+    }
+
+    #[tokio::test]
+    async fn paced_cleanup_rechecks_policy_and_connection_before_send() {
+        let svc = Service::AllDebrid;
+        for change in ["keep", "disconnect", "replace", "unchanged"] {
+            let (r, id) = pending_cleanup("paced-cleanup", svc, KEY);
+            for _ in 0..5 {
+                r.net.on("alldebrid.magnet_status", AD_EMPTY);
+                r.jobs.client.call(&super::super::alldebrid::status_all(KEY)).await.unwrap();
+            }
+            r.net.on("alldebrid.magnet_delete", AD_OK);
+            // Poll advance first until it yields inside the full limiter.
+            tokio::join!(biased;
+                r.jobs.advance(&id, 100),
+                async {
+                    assert_eq!(r.net.count("alldebrid.magnet_delete"), 0);
+                    match change {
+                        "keep" => r.jobs.set_settings(Settings { remove_done: false, ..Settings::default() }),
+                        "disconnect" => r.jobs.set_token(svc, ""),
+                        "replace" => {
+                            r.jobs.verified_key(svc, "replacement", "another");
+                            r.jobs.set_token(svc, "replacement");
+                        }
+                        _ => {}
+                    }
+                }
+            );
+            ticks(&r, 1).await;
+            assert_eq!(r.net.count("alldebrid.magnet_delete"), usize::from(change == "unchanged"), "{change}");
+            assert_eq!(only_job(&r).still_on_service, change != "unchanged", "{change}");
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_retries_recheck_removal_after_authentication() {
+        let (r, id) = pending_cleanup("oc-retry-keep", Service::Offcloud, KEY);
+        rd_reply(&r, "offcloud.remove", 401, "");
+        r.net.on("offcloud.remove", "");
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("offcloud.remove", Box::new(move || {
+            jobs.set_settings(Settings { remove_done: false, ..Settings::default() });
+        }));
+        r.jobs.advance(&id, 100).await;
+        r.net.during.lock().clear();
+        ticks(&r, 1).await;
+        assert_eq!(r.net.count("offcloud.remove"), 1);
+        assert!(only_job(&r).still_on_service);
+
+        let svc = Service::RealDebrid;
+        let key = "rdoauth1:CID-FIXTURE:SECRET-FIXTURE:REFRESH-FIXTURE";
+        let (r, id) = pending_cleanup("rd-retry-disconnect", svc, key);
+        r.jobs.client.rd_remember("REFRESH-FIXTURE", "ACCESS-1", 3600);
+        rd_reply(&r, "realdebrid.delete", 401, r#"{"error":"bad_token","error_code":8}"#);
+        r.net.on("realdebrid.token", r#"{"access_token":"ACCESS-2","expires_in":3600,"refresh_token":"REFRESH-FIXTURE"}"#);
+        rd_reply(&r, "realdebrid.delete", 204, "");
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("realdebrid.token", Box::new(move || jobs.set_token(svc, "")));
+        r.jobs.advance(&id, 100).await;
+        r.net.during.lock().clear();
+        assert_eq!(r.net.count("realdebrid.token"), 1);
+        assert_eq!(r.net.count("realdebrid.delete"), 1);
+        assert_eq!(r.jobs.client.rd_tokens_held(), 0);
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+        assert!(only_job(&r).still_on_service);
+    }
+
+    #[tokio::test]
+    async fn refused_pick_after_disconnect_cannot_delete() {
+        let svc = Service::RealDebrid;
+        let r = rig("rd-refused-disconnect");
+        r.jobs.set_token(svc, KEY);
+        r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        rd_reply(&r, "realdebrid.torrents", 204, "");
+        rd_reply(&r, "realdebrid.add_magnet", 201, r#"{"id":"RDID1"}"#);
+        r.net.on("realdebrid.info", r#"{"id":"RDID1","status":"waiting_files_selection","files":[],"links":[]}"#);
+        rd_reply(&r, "realdebrid.select_files", 403, r#"{"error":"too_big","error_code":29}"#);
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("realdebrid.select_files", Box::new(move || jobs.set_token(svc, "")));
+        ticks(&r, 2).await;
+        r.net.during.lock().clear();
+        assert_eq!(r.net.count("realdebrid.select_files"), 1);
+        assert_eq!(r.net.count("realdebrid.delete"), 0);
+        assert!(only_job(&r).still_on_service);
+    }
+
+    fn restart_cleaning(name: &str) -> Rig {
+        let r = rig_in(tmp(name), Settings::default());
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.note_account(Service::TorBox, "u1");
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        set_downloading(&r, &id, &["movie"], &[("movie", "dl_1")]);
+        r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+        r.jobs.step_children(&only_job(&r));
+        assert_eq!(only_job(&r).phase, Phase::Cleaning);
+        let cold = rig_in(r.dir.clone(), Settings::default());
+        assert_eq!(only_job(&cold).phase, Phase::Cleaning);
+        cold
+    }
+
+    #[tokio::test]
+    async fn default_cleanup_recovers_owner_after_restart_and_retries() {
+        let r = restart_cleaning("clean-restart");
+        r.jobs.tick(1_000).await;
+        assert_eq!(only_job(&r).phase, Phase::Cleaning);
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.net.fail("torbox.user_me", DebridError::unreachable(Service::TorBox));
+        r.net.on("torbox.user_me", TB_ME_PAID);
+        r.net.on("torbox.controltorrent", TB_OK);
+        r.jobs.tick(2_000).await;
+        r.jobs.tick(3_000).await;
+        assert_eq!(r.net.count("torbox.user_me"), 1);
+        assert_eq!(r.net.count("torbox.controltorrent"), 0);
+        ticks(&r, 3).await;
+        assert_eq!(r.net.count("torbox.user_me"), 2);
+        assert_eq!(r.net.count("torbox.controltorrent"), 1);
+        assert_eq!(only_job(&r).phase, Phase::Done);
+        assert!(!only_job(&r).still_on_service);
+    }
+
+    #[tokio::test]
+    async fn cold_cleanup_without_a_key_eventually_reports_the_kept_copy() {
+        let r = restart_cleaning("clean-missing-key");
+        r.jobs.tick(1_000).await;
+        r.jobs.tick(1_000 + NO_KEY_GRACE_MS).await;
+        let job = only_job(&r);
+        assert_eq!(job.phase, Phase::Done);
+        assert!(job.still_on_service);
+        assert!(r.net.log.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cold_cleanup_rejects_replacement_and_changed_setting() {
+        for replace in [false, true] {
+            let r = restart_cleaning("clean-replaced");
+            r.jobs.set_token(Service::TorBox, KEY);
+            let jobs = r.jobs.clone();
+            r.net.during.lock().insert("torbox.user_me", Box::new(move || {
+                if replace {
+                    jobs.set_token(Service::TorBox, "replacement");
+                } else {
+                    jobs.set_settings(Settings { remove_done: false, ..Settings::default() });
+                }
+            }));
+            r.net.on("torbox.user_me", TB_ME_PAID);
+            r.net.on("torbox.user_me", r#"{"success":true,"data":{"auth_id":"other","plan":1}}"#);
+            ticks(&r, 1).await;
+            r.net.during.lock().clear();
+            ticks(&r, 2).await;
+            assert_eq!(r.net.count("torbox.user_me"), if replace { 2 } else { 1 });
+            assert_eq!(r.net.count("torbox.controltorrent"), 0);
+            assert!(only_job(&r).still_on_service);
+        }
+    }
+
+    #[tokio::test]
+    async fn cold_cleanup_cannot_infer_missing_creation_or_owner() {
+        for case in 0..4 {
+            let r = restart_cleaning("clean-missing");
+            let id = only_job(&r).id;
+            r.jobs.with(&id, |j, _| match case {
+                0 => j.account_id = None,
+                1 => j.added_by_maglev = false,
+                2 => j.sent = true,
+                _ => j.retained_selection = true,
+            });
+            r.jobs.set_token(Service::TorBox, KEY);
+            ticks(&r, 1).await;
+            assert!(r.net.log.lock().is_empty());
+            assert!(only_job(&r).still_on_service);
+        }
+    }
+
     #[test]
     fn duplicate_remote_ids_cannot_extend_a_partial_job() {
         let (r, id) = partial("duplicate-id", true);
@@ -3130,14 +3350,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unrelated_inventory_details_do_not_block_lookup_or_hide_an_existing_id() {
+        let r = rig("inventory-details");
+        let key = Token::new(KEY);
+        let other = "abcdef0123456789abcdef0123456789abcdef01";
+        let odd = json!({"id":3, "hash":other, "files":[
+            {"id":1,"name":"a","infected":null},{"id":2,"name":"a"}]});
+        r.net.on("torbox.mylist", &json!({"success":true,"data":[odd]}).to_string());
+        assert!(r.jobs.client.find_copy(Service::TorBox, &key, HASH).await.unwrap().is_none());
+
+        let ad = json!({"status":"success","data":{"magnets":[{"id":77,"hash":other,"statusCode":null}]}});
+        r.net.on("alldebrid.magnet_status", &ad.to_string());
+        r.net.on("alldebrid.magnet_status", &ad.to_string());
+        r.net.on("alldebrid.magnet_upload", AD_UP_READY);
+        assert!(r.jobs.client.find_copy(Service::AllDebrid, &key, HASH).await.unwrap().is_none());
+        let added = r.jobs.client.add(Service::AllDebrid, &key, &Source::Magnet(MAGNET.into()), HASH, false, &|| true).await.unwrap();
+        assert!(matches!(added, AddOutcome::Existing(_)));
+
+        let oc = json!([{"requestId":null},{"requestId":"kept","originalLink":MAGNET,"status":"downloaded"}]);
+        r.net.on("offcloud.history", &oc.to_string());
+        let found = r.jobs.client.find_copy(Service::Offcloud, &key, HASH).await.unwrap().unwrap();
+        assert_eq!(found.id, "kept");
+        r.net.on("offcloud.history", &oc.to_string());
+        assert!(r.jobs.client.add(Service::Offcloud, &key, &Source::Magnet(MAGNET.into()), HASH, false, &|| true).await.is_err());
+        assert_eq!(r.net.count("offcloud.cloud"), 0);
+    }
+
+    #[tokio::test]
+    async fn inventory_tolerance_never_hides_an_ambiguous_target() {
+        let r = rig("inventory-ambiguous");
+        let key = Token::new(KEY);
+        let client = &r.jobs.client;
+        let bad = json!({"id":42,"hash":HASH,"files":[{"id":1,"name":"a"},{"id":2,"name":"a"}]});
+        r.net.on("torbox.mylist", &json!({"success":true,"data":[bad]}).to_string());
+        assert!(client.find_copy(Service::TorBox, &key, HASH).await.is_err());
+        let bad = json!({"status":"success","data":{"magnets":[{"id":77,"hash":HASH,"statusCode":null}]}});
+        r.net.on("alldebrid.magnet_status", &bad.to_string());
+        assert!(client.find_copy(Service::AllDebrid, &key, HASH).await.is_err());
+        r.net.on("offcloud.history", r#"[{"requestId":" "},{"requestId":"other"}]"#);
+        assert!(client.find_copy(Service::Offcloud, &key, HASH).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn alldebrid_unmatched_rows_still_prove_existing_ids_without_status() {
+        for (row, existing) in [
+            (json!({"id":77,"statusCode":null}), true),
+            (json!({"id":77}), true),
+            (json!({"id":77,"hash":null,"statusCode":null}), true),
+            (json!({"id":77,"hash":"older-format","statusCode":4}), true),
+            (json!({"id":78,"statusCode":null}), false),
+        ] {
+            let r = rig("ad-hashless");
+            let key = Token::new(KEY);
+            let list = json!({"status":"success","data":{"magnets":[row]}}).to_string();
+            r.net.on("alldebrid.magnet_status", &list);
+            r.net.on("alldebrid.magnet_status", &list);
+            r.net.on("alldebrid.magnet_upload", AD_UP_READY);
+            let client = &r.jobs.client;
+            assert!(client.find_copy(Service::AllDebrid, &key, HASH).await.unwrap().is_none());
+            let source = Source::Magnet(MAGNET.into());
+            let outcome = client.add(Service::AllDebrid, &key, &source, HASH, false, &|| true).await.unwrap();
+            assert!(matches!((existing, outcome), (true, AddOutcome::Existing(_)) | (false, AddOutcome::Added(_))));
+            assert_eq!(r.net.count("alldebrid.magnet_upload"), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn alldebrid_ambiguous_matches_cannot_reach_upload() {
+        for rows in [
+            json!([{"id":77,"hash":HASH,"statusCode":null}]),
+            json!([{"id":77,"hash":HASH,"statusCode":4},{"id":78,"hash":HASH,"statusCode":4}]),
+            json!([{"id":77,"hash":HASH,"statusCode":4},{"statusCode":null}]),
+        ] {
+            let r = rig("ad-ambiguous");
+            let key = Token::new(KEY);
+            let list = json!({"status":"success","data":{"magnets":rows}}).to_string();
+            r.net.on("alldebrid.magnet_status", &list);
+            r.net.on("alldebrid.magnet_status", &list);
+            r.net.on("alldebrid.magnet_upload", AD_UP_READY);
+            let client = &r.jobs.client;
+            assert!(client.find_copy(Service::AllDebrid, &key, HASH).await.is_err());
+            let source = Source::Magnet(MAGNET.into());
+            assert!(client.add(Service::AllDebrid, &key, &source, HASH, false, &|| true).await.is_err());
+            assert_eq!(r.net.count("alldebrid.magnet_upload"), 0);
+        }
+    }
+
+    #[tokio::test]
     async fn recovery_incomplete_inventory_cannot_establish_creation() {
         let r = rig("partial-inventory");
         let key = Token::new(KEY);
-        r.net.on("alldebrid.magnet_status", r#"{"status":"success","data":{"magnets":[{"id":77}]}}"#);
+        r.net.on("alldebrid.magnet_status", r#"{"status":"success","data":{"magnets":[{"statusCode":4}]}}"#);
         r.net.on("alldebrid.magnet_upload", AD_UP_READY);
         r.net.on("offcloud.history", r#"[{"requestId":42}]"#);
         let source = Source::Magnet(MAGNET.into());
-        let ad = r.jobs.client.add(Service::AllDebrid, &key, &source, HASH, false).await;
+        let ad = r.jobs.client.add(Service::AllDebrid, &key, &source, HASH, false, &|| true).await;
         let oc = r.jobs.client.find_copy(Service::Offcloud, &key, HASH).await;
         assert_eq!((ad.is_err(), oc.is_err(), r.net.count("alldebrid.magnet_upload")), (true, true, 0));
     }

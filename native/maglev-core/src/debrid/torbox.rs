@@ -406,6 +406,30 @@ pub fn parse_torrent_list(reply: &HttpReply) -> Result<Vec<TorrentInfo>, DebridE
     }
 }
 
+/// Account lookup needs file details only for a possible match. Count every
+/// row for pagination and keep ambiguous rows subject to full validation.
+pub(super) fn lookup_page(reply: &HttpReply, hash: &str) -> Result<(usize, Option<TorrentInfo>), DebridError> {
+    let data = envelope(reply)?;
+    if data.is_null() {
+        return Ok((0, None));
+    }
+    let bad = || DebridError::unreadable(S, Some(reply.status));
+    let rows = data.as_array().ok_or_else(bad)?;
+    let mut found = None;
+    for row in rows {
+        row.get("id").and_then(Value::as_i64).ok_or_else(bad)?;
+        let listed = row.get("hash").and_then(Value::as_str).and_then(crate::source::normalize_btih);
+        if listed.as_deref().is_some_and(|h| !h.eq_ignore_ascii_case(hash)) {
+            continue;
+        }
+        let torrent = parse_torrent(row).ok_or_else(bad)?;
+        if listed.as_deref().unwrap_or(&torrent.hash).eq_ignore_ascii_case(hash) && found.is_none() {
+            found = Some(torrent);
+        }
+    }
+    Ok((rows.len(), found))
+}
+
 /// Find a torrent on the account by info-hash (case-insensitive).
 pub fn find_by_hash<'a>(list: &'a [TorrentInfo], hash: &str) -> Option<&'a TorrentInfo> {
     list.iter().find(|t| t.hash.eq_ignore_ascii_case(hash))

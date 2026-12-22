@@ -337,15 +337,52 @@ pub fn parse_status_one(reply: &HttpReply) -> Result<MagnetStatus, DebridError> 
     m.as_ref().and_then(parse_magnet).ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))
 }
 
-pub fn parse_status_all(reply: &HttpReply) -> Result<Vec<MagnetStatus>, DebridError> {
-    let d = envelope(reply)?;
-    // An omitted ID would make the upload of an existing magnet appear to create it.
-    match d.get("magnets") {
-        Some(Value::Array(a)) => a.iter().map(parse_magnet).collect::<Option<Vec<_>>>(),
-        Some(Value::Object(o)) => o.values().map(parse_magnet).collect::<Option<Vec<_>>>(),
+fn status_rows(data: &Value) -> Option<Vec<&Value>> {
+    match data.get("magnets") {
+        Some(Value::Array(a)) => Some(a.iter().collect()),
+        Some(Value::Object(o)) => Some(o.values().collect()),
         _ => None,
     }
-    .ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))
+}
+
+pub fn parse_status_all(reply: &HttpReply) -> Result<Vec<MagnetStatus>, DebridError> {
+    let d = envelope(reply)?;
+    status_rows(&d).and_then(|rows| rows.into_iter().map(parse_magnet).collect())
+        .ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))
+}
+
+/// Upload ownership depends on every prior ID, including rows without hashes.
+/// Only a unique hash match can supply the status of an existing transfer.
+pub(super) fn inventory(reply: &HttpReply, hash: &str) -> Result<(Vec<i64>, Option<MagnetStatus>), DebridError> {
+    let d = envelope(reply)?;
+    let bad = || DebridError::unreadable(S, Some(reply.status));
+    let rows = status_rows(&d).ok_or_else(bad)?;
+    let ids = rows.iter()
+        .map(|row| row.get("id").and_then(Value::as_i64))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(bad)?;
+
+    let mut found = None;
+    for row in rows {
+        let listed = match row.get("hash") {
+            None | Some(Value::Null) => continue,
+            Some(Value::String(s)) if s.trim().is_empty() => continue,
+            Some(value) => value.as_str().and_then(crate::source::normalize_btih),
+        };
+        let Some(listed) = listed else {
+            // Preserve the old strict check for a malformed, nonempty hash.
+            parse_magnet(row).ok_or_else(bad)?;
+            continue;
+        };
+        if !listed.eq_ignore_ascii_case(hash) {
+            continue;
+        }
+        if found.is_some() {
+            return Err(bad());
+        }
+        found = Some(parse_magnet(row).ok_or_else(bad)?);
+    }
+    Ok((ids, found))
 }
 
 pub fn find_by_hash<'a>(list: &'a [MagnetStatus], hash: &str) -> Option<&'a MagnetStatus> {
