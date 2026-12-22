@@ -59,6 +59,35 @@ async function main() {
       url, name: url.split('?')[0].split('/').pop(), kind: 'video', mime: 'application/vnd.apple.mpegurl', ext: 'm3u8', stream: 'hls',
       source: 'stream-sniff', pageUrl: 'https://animex.test/watch/dandadan-1', pageTitle: 'Dandadan Episode 1 - AnimeX', ...over,
     });
+    const network = sniff('a', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Video Player' });
+    const player = { ...network, source: 'page', playerTitle: 'Orchard reel' };
+    for (const hits of [[network, player], [player, network]]) {
+      const rows = f.mergeFound([], hits);
+      check('one stream keeps its player title regardless of discovery order',
+        rows.length === 1 && rows[0].playerTitle === 'Orchard reel' && rows[0].name === 'master.m3u8');
+    }
+    check('the player identifies the video even on a generic page',
+      d.preferredStreamName({ playerTitle: player.playerTitle, itemPageTitle: 'Video Player' }) === 'Orchard reel');
+    check('a URL or generic player label cannot replace the actual page title',
+      ['Video Player', 'https://cdn.test/secret', 'Play video'].every(playerTitle =>
+        d.preferredStreamName({ playerTitle, itemPageTitle: 'Orchard' }) === 'Orchard'));
+    check('a removed item leaves no stale player title',
+      !f.mergeFound([player], [network], ['a'])[0].playerTitle);
+    const selected = { ...network, selectedTab: 'a', selectedDocument: 'doc1', referer: 'kept' };
+    const refresh = (tab, doc, item = selected) => f.withPlayerTitle?.(item, tab, doc, [player]);
+    check('only the selected document and tab supply a late title',
+      refresh('a', 'doc1')?.playerTitle === 'Orchard reel' && refresh('a', 'doc1')?.referer === 'kept'
+        && refresh('b', 'doc1') === selected && refresh('a', 'doc2') === selected
+        && refresh('a', undefined) === selected && !refresh('a', 'doc1', { ...selected, id: 'other' }).playerTitle);
+    for (const batch of [[], [player]]) {
+      const retired = f.withPlayerTitle(selected, 'a', 'doc1', batch, [selected.id]);
+      check('a replacement frame cannot rename an earlier selection, even within one batch',
+        !retired.playerTitle && !refresh('a', 'doc1', retired).playerTitle && retired.referer === 'kept');
+    }
+    check('a competing name cannot overwrite an accepted title',
+      refresh('a', 'doc1', { ...selected, playerTitle: 'Original' })?.playerTitle === 'Original');
+    check('a placeholder gives way to a later title',
+      f.mergeFound([{ ...network, playerTitle: 'Video Player' }], [player])[0].playerTitle === 'Orchard reel');
     const megaMaster = sniff('mm', 'https://s-91.megavid.test/i/a/b/s/deeznuts.txt');
     const megaVariant = sniff('mv', 'https://s-91.megavid.test/i/a/b/s/1080p/nut-1.txt');
     const opaque = sniff('cx', 'https://cdnx.test/uwu/v1.FuVKDycOKxSMSkIRF6xJFDEISycpGjupGjVOKSgsQxuSKkV');
@@ -438,6 +467,38 @@ async function main() {
     };
     const items = (r) => r.sent.flatMap((m) => m.items);
     const video = (attrs) => el('video', attrs);
+    {
+      for (const title of ['Ep.12', 'S01.E02', 'Part.2', '第十二集']) {
+        const row = run(undefined, { selectors: { 'video,audio': [video({ src: '/a/master.m3u8', title })] } });
+        check('episode titles remain usable: ' + title, items(row)[0].pt === title);
+      }
+      for (const title of ['…', 'Blog', 'www.blog', 'Video Player\u200B', '192.0.2.1/watch', '.Video Player.', 'blog.test', 'blog.test/path', 'Loading...', 'Video Player', 'blob:https://blog.test/id']) {
+        const attrs = { src: '/a/master.m3u8', title };
+        const row = run(undefined, { selectors: { 'video,audio': [video(attrs)] } });
+        attrs.title = 'Episode 12';
+        row.rescan();
+        check('ignored hint does not consume a title slot: ' + title,
+          !items(row)[0].pt && items(row)[1]?.pt === 'Episode 12');
+      }
+      const attrs = { src: '/a/master.m3u8', title: 'Video Player' };
+      const player = video(attrs);
+      const row = run(undefined, { selectors: { 'video,audio': [player] } });
+      attrs.title = 'Orchard reel';
+      row.rescan();
+      attrs.title = 'Competitor';
+      row.rescan();
+      check('a late player title reuses the slot and is sent once',
+        items(row).length === 2 && !items(row)[0].pt && items(row)[1].pt === 'Orchard reel' && items(row)[0].slot === items(row)[1].slot);
+      const source = el('source', { src: '/b/master.m3u8' });
+      source.parentElement = player;
+      player.querySelectorAll = () => [source];
+      row.rescan();
+      check('a source inherits the owning player title', items(row).at(-1).pt === attrs.title);
+      const ld = el('script', { type: 'application/ld+json' }, JSON.stringify({ '@type': 'VideoObject', name: 'Night walk', contentUrl: '/c/index.m3u8' }));
+      const structured = run(undefined, { selectors: { script: [ld] } });
+      check('structured video names stay on their content URL', items(structured)[0]?.pt === 'Night walk');
+    }
+
 
     {
       // A load can start while evaluateJavascript still sees the outgoing DOM.

@@ -68,7 +68,7 @@ import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
-import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage } from '../components/browser/foundFilter';
+import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
 import { useListedCount } from '../components/browser/useFoundSize';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
@@ -407,7 +407,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [clearSiteOpen, setClearSiteOpen] = useState(false);
   const [target, setTarget] = useState<DownloadTarget | null>(null);
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
-  const [streamItem, setStreamItem] = useState<(FoundItem & { diagnosticTab?: string }) | null>(null);
+  const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
   // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass.
   const [hintTab, setHintTab] = useState<string | null>(null);
   const hintShown = hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
@@ -1021,6 +1021,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     onFound: (id, e) => {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) for (const it of e.items) privateSession.note(it.url);
       patch(id, (d) => void (d.found = mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId)));
+      const data = getData(id);
+      if (e.documentId && e.documentId === data.page?.documentId && (e.removedIds?.length || e.items.some(item => item.playerTitle))) {
+        const items = data.found;
+        setStreamItem(selected => withPlayerTitle(selected, id, e.documentId, items, e.removedIds));
+      }
     },
     onBlockedCount: (id, e) => {
       // Private browsing is checked on the pref, not per tab: a block made while it was on is never counted later.
@@ -1306,7 +1311,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
   const pickTrayStream = (item: FoundItem) => {
-    setStreamItem(!prefs.privateBrowsing && !activeSignInSite ? { ...item, diagnosticTab: activeId } : item);
+    setStreamItem({
+      ...item, selectedTab: activeId, selectedDocument: page?.documentId,
+      diagnosticTab: !prefs.privateBrowsing && !activeSignInSite ? activeId : undefined,
+    });
   };
 
   const pickFile = (item: FoundItem) => {

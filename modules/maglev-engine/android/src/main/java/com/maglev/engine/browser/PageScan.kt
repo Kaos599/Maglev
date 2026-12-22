@@ -7,7 +7,7 @@ import org.json.JSONObject
  * One thing the injected page script found. [type] is `video`, `audio`, `image`, `meta-image`, `meta-video` or `link`.
  * [name] is the row's own name when the page gave one (an embed's title), else null.
  */
-data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0)
+data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0, val playerTitle: String? = null)
 
 /** What one report from the page holds. */
 data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null)
@@ -53,7 +53,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     }
   } catch (e) {}
   try { document.addEventListener('encrypted', eme, true); } catch (e) {}
-  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; count = 0; budget = 200000; scriptsSeen = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
+  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; titled = {}; count = 0; budget = 200000; scriptsSeen = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
   scan();
 })();
 """
@@ -69,13 +69,19 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
         return """
   var sent = {}, known = {}, revisit = false, count = 0, MAX = $max, timer = 0, last = 0, blobSeen = false, blobSent = false;
   // Script text rarely changes: one WeakMap keeps a rescan from regexing the same bundles every second.
-  var live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
+  var titled = {}, live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
   var scriptsSeen = new WeakMap(), budget = 200000;
   var FILE = /\.(pdf|epub|mobi|djvu|docx?|xlsx?|pptx?|od[tsp]|txt|rtf|csv|md|zip|rar|7z|tar|gz|bz2|xz|iso|apk|exe|msi|dmg|bat|cmd|scr|torrent|srt|vtt|ass|mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd)([?#]|${'$'})/i;
   $post
   function abs(u){ try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
   function mediaKey(t, u){ return (t === 'meta-video' ? 'video' : t) + ' ' + u; }
-  function push(list, u, t, w, h, nm, embed){
+  // Compare with the document that owns the player, including when it lives in an iframe.
+  var titleHost = '';
+  try { titleHost = new URL(document.URL || document.baseURI).hostname.toLowerCase().replace(/^www\./, ''); } catch (e) {}
+  var titleSite = titleHost.split('.').slice(0, -1).join('.');
+  var titleText = /[a-z0-9\u00c0-\u1fff\u3040-\ud7ff]/i;
+  try { titleText = new RegExp('[\\p{L}\\p{N}]', 'u'); } catch (e) {}
+  function push(list, u, t, w, h, nm, embed, pt){
     if (!u || typeof u !== 'string') return;
     if (/^blob:/i.test(u)) { if (t === 'video' || t === 'audio') blobSeen = true; return; }
     if (/^data:/i.test(u)) return;
@@ -86,17 +92,31 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     var k = mediaKey(t, u);
     // Cache only admitted keys. Reuse them while the same script still declares them.
     if ($frame && collecting && (known[k] || count < MAX)) collecting[k] = true;
-    if (sent[k]) { if ($frame) live[k] = sent[k]; return; }
+    pt = typeof pt === 'string' ? pt.slice(0, 120)
+      .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, '')
+      .replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+${'$'}/g, '') : '';
+    // A player often mounts with a control label before it learns the episode name.
+    var label = pt.toLowerCase().replace(/^www\./, '');
+    if (pt && (label === titleHost || label === titleSite || !titleText.test(pt) || /^(?:[a-z0-9-]+\.)+(?:[a-z0-9-]+[/:?#]|[a-z]{2,}${'$'})/i.test(pt)
+        || /^(?:play(?: video| audio)?|(?:video|audio|media)(?: player)?|player|home|downloads?|untitled|loading|redirecting)[\s.!…]*${'$'}/i.test(pt)
+        || /^(?:https?:|about:|blob:|data:|file:|just a moment|attention required|checking your browser|one moment|please wait)/i.test(pt)
+        || /\.(?:m3u8|mpd)(?:[?#]|${'$'})/i.test(pt))) pt = '';
+    // A title may arrive after src. Allow one enrichment without consuming another URL slot.
+    if (sent[k]) {
+      if ($frame) live[k] = sent[k];
+      if (!pt || titled[k]) return;
+    }
     // Frame retries may repeat a known item but never create a second allowance.
-    if (!$frame || !known[k]) {
+    if (!sent[k] && (!$frame || !known[k])) {
       if (count >= MAX) return;
       if ($frame) known[k] = count + 1;
       count++;
     }
+    if (pt) titled[k] = true;
     sent[k] = $frame ? (live[k] = known[k]) : 1;
     // Stay below both native report limits, even with long addresses and player titles.
     if (list.length >= 50) post({ items: list.splice(0) });
-    list.push({ u: u, slot: known[k], embed: embed, t: t, w: w | 0, h: h | 0, nm: typeof nm === 'string' ? nm.slice(0, 120) : '' });
+    list.push({ u: u, slot: known[k], embed: embed, pt: pt || undefined, t: t, w: w | 0, h: h | 0, nm: typeof nm === 'string' ? nm.slice(0, 120) : '' });
   }
   function best(s){
     var out = '', bw = 0;
@@ -114,7 +134,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     if (Object.prototype.toString.call(o) === '[object Array]') { for (var i = 0; i < o.length; i++) structured(o[i], list, depth + 1); return; }
     var t = o['@type'];
     if (t === 'VideoObject' || (Object.prototype.toString.call(t) === '[object Array]' && t.indexOf('VideoObject') >= 0)) {
-      push(list, asText(o.contentUrl), 'video');
+      push(list, asText(o.contentUrl), 'video', 0, 0, null, undefined, o.name);
       var e = embedPage(asText(o.embedUrl));
       if (e) push(list, e, 'video', 0, 0, o.name, abs(asText(o.embedUrl)));
     }
@@ -142,7 +162,8 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
         /(?:^|\/)(?:ads?|advertisement|preroll|beacon|pixel)(?:[./]|${'$'})/i.test(abs(url).split(/[?#]/, 1)[0]);
       if (ad && (player.hidden || player.offsetWidth < 2 || player.offsetHeight < 2)) return;
     }
-    push(list, url, type);
+    var title = player && (player.tagName === 'VIDEO' || player.tagName === 'AUDIO') ? player.getAttribute('title') : '';
+    push(list, url, type, 0, 0, null, undefined, title);
   }
   // Only the last batch reconciles the frame. A removal without new URLs needs a report too.
   function finishFrame(list){
@@ -247,7 +268,7 @@ $after
   }
   function watch(){
     try {
-      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'hidden', 'data-maglev-hid'] });
+      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'title', 'hidden', 'data-maglev-hid'] });
     } catch (e) {}
   }
   try {
@@ -293,7 +314,10 @@ $after
             val name = (e.opt("nm") as? String)?.trim()?.replace(Regex("\\s+"), " ")?.take(120)?.takeIf { it.isNotEmpty() }
             val embed = e.opt("embed") as? String
             if (embed != null && (embed.length > MAX_URL_CHARS || FoundClassifier.normalize(embed) == null)) continue
-            out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0)), name, embed, e.optInt("slot", 0)))
+            val title = if (type == "video" || type == "audio") {
+                (e.opt("pt") as? String)?.take(120)?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotBlank() }
+            } else null
+            out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0)), name, embed, e.optInt("slot", 0), title))
         }
         return out
     }
@@ -313,7 +337,7 @@ $after
         return FoundClassifier.item(
             e.url, c, "page", pageUrl, pageTitle,
             width = e.width.takeIf { it > 0 }, height = e.height.takeIf { it > 0 },
-            referer = referer, name = e.name,
+            referer = referer, name = e.name, playerTitle = e.playerTitle,
         )
     }
 }

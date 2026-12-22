@@ -29,6 +29,8 @@ export type FoundItem = {
   stream: null | 'hls' | 'dash';
   pageUrl: string;
   pageTitle: string;
+  /** Title of the player declaring this media address, independent of the document title. */
+  playerTitle?: string | null;
   /** Referer header of the intercepted network request (e.g. an embedded player iframe), when captured. */
   referer?: string | null;
   /** A typed file address: a download of it sends no Referer, even though another page was showing. */

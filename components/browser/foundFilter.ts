@@ -5,7 +5,7 @@
 import type { FoundItem, FoundKind } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
-import { foundStreamItemName, stripSiteSuffix, usablePageTitle } from './defaultName.ts';
+import { foundStreamItemName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName.ts';
 
 export type FoundFilter = 'all' | FoundKind;
 
@@ -33,6 +33,20 @@ export function mergeUserAgents(incoming: readonly string[] | undefined, previou
     if (t && !out.includes(t)) out.push(t);
   }
   return out.slice(0, MAX_USER_AGENTS);
+}
+
+export type SelectedStream = FoundItem & { selectedTab?: string; selectedDocument?: string; diagnosticTab?: string };
+
+/** A title can arrive after the sheet opened. Keep its original request and diagnostic consent intact. */
+export function withPlayerTitle(
+  selected: SelectedStream | null, tab: string, documentId: string | undefined, items: readonly FoundItem[], removedIds?: readonly string[],
+): SelectedStream | null {
+  if (!selected || !documentId || selected.selectedTab !== tab || selected.selectedDocument !== documentId) return selected;
+  // Retire before looking at additions. A new frame can declare the same URL in this very batch.
+  if (removedIds?.includes(selected.id)) return { ...selected, selectedDocument: undefined };
+  if (usablePlayerTitle(selected.playerTitle)) return selected;
+  const match = items.find(item => item.id === selected.id && item.url === selected.url);
+  return usablePlayerTitle(match?.playerTitle) ? { ...selected, playerTitle: match?.playerTitle } : selected;
 }
 
 /** Adds new items to the list (newest last), merging header fields on known ids, keeping the newest MAX_FOUND. */
@@ -65,12 +79,14 @@ export function mergeFound(
       const sameUas = (userAgents.length === 0 && !prev.userAgents) || (prev.userAgents?.length === userAgents.length && userAgents.every((u, k) => u === prev.userAgents![k]));
       // The native side turns an entry into a stream once a response proves it is a playlist; take its new type.
       const promote = !!item.stream && !prev.stream;
-      if (promote || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+      const playerTitle = usablePlayerTitle(prev.playerTitle) ? prev.playerTitle : item.playerTitle;
+      if (promote || playerTitle !== prev.playerTitle || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
         const base = promote
           ? { ...prev, kind: item.kind, ext: item.ext, stream: item.stream, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
           : prev;
         next[idx] = {
           ...base,
+          ...(playerTitle ? { playerTitle } : {}),
           ...(noReferer ? { noReferer } : {}),
           ...(referer !== undefined ? { referer } : {}),
           ...(userAgent !== undefined ? { userAgent } : {}),

@@ -104,6 +104,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     resetSave.current();
     const initial = preferredStreamName({
       pageTitle,
+      playerTitle: item.playerTitle,
       itemPageTitle: item.pageTitle,
       itemName: item.name,
       pageUrl,
@@ -133,6 +134,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         if (!editedRef.current) {
           const next = preferredStreamName({
             pageTitle,
+            playerTitle: item.playerTitle,
             itemPageTitle: item.pageTitle,
             probeTitle: res.title,
             itemName: item.name,
@@ -164,6 +166,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     if (!item || editedRef.current) return;
     const next = preferredStreamName({
       pageTitle,
+      playerTitle: item.playerTitle,
       itemPageTitle: item.pageTitle,
       probeTitle: probe?.title,
       itemName: item.name,

@@ -64,6 +64,7 @@ ${PageScan.sources(MAX_PER_FRAME, "", "", frame = true, post = "function post(o)
       // with the current slots even when no declaration survived.
       forceReport = manual;
       sent = {};
+      titled = {};
       revisit = true;
       scan();
     };

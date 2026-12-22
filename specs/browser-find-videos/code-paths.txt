@@ -10,3 +10,6 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FoundClass
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt
 modules/maglev-engine/src/MaglevBrowser.tsx
+components/browser/defaultName.ts
+components/browser/StreamSheet.tsx
+components/browser/FoundTray.tsx

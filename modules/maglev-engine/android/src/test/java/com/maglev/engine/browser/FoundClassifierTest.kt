@@ -283,6 +283,28 @@ class FoundClassifierTest {
         assertEquals(1, t.size())
     }
 
+    @Test fun titleAndRequestJoinByExactUrlInEitherOrder() {
+        val url = "https://cdn.test/file/master.m3u8"
+        val page = "https://site.test/watch"
+        val json = """{"n":"A","documentUrl":"$page","items":[{"u":"$url","t":"video","pt":" Orchard  reel "}]}"""
+        val entry = PageScan.parse(json, "A", page)!!.entries.single()
+        val player = PageScan.toItem(entry, page, "Library")!!
+        val network = player.copy(source = "network", playerTitle = null, userAgent = "Agent")
+        for (order in listOf(listOf(player, network), listOf(network, player))) {
+            val tracker = FoundTracker()
+            order.forEach { tracker.add(it) }
+            val item = tracker.drain().single()
+            assertEquals("Orchard reel", item.toMap()["playerTitle"])
+            assertEquals("master.m3u8", item.name)
+            assertEquals("Library", item.pageTitle)
+            assertEquals("Agent", item.userAgent)
+            assertFalse(tracker.add(player.copy(playerTitle = "Replacement")))
+            tracker.clear()
+            tracker.add(network)
+            assertNull(tracker.drain().single().playerTitle)
+        }
+    }
+
     @Test fun trackerDrainReturnsOnlyNewItemsOnce() {
         val t = FoundTracker()
         t.add(it(1))
