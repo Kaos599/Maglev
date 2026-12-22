@@ -473,6 +473,8 @@ export function videoSiteErrorMessage(code: string | undefined, details?: VideoS
   const known = (code ?? '') as VideoSiteErrorCode;
   const site = details?.site?.trim() || null;
   switch (known) {
+    case 'SITE_NO_VIDEO':
+      return post ? "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser." : VIDEO_SITE_MESSAGES.SITE_NO_VIDEO;
     case 'SITE_NEEDS_LOGIN':
       return `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
     case 'SITE_SIGN_IN_REFUSED':
@@ -1381,8 +1383,8 @@ function blueskyPreview(original: string, hint: unknown, mediaId?: string): stri
 
 /**
  * The post's photos from the trimmed read's `images` (Kotlin's `trim` keeps them for Instagram): per photo the largest
- * size (width × height; a jpg wins a tie, since every gallery shows it; with no sizes at all, the last link, which
- * yt-dlp ranks best). As `VideoSiteInfo.photosOf` in Kotlin.
+ * measured area (a jpg wins a tie). Keep the last link only as a fallback when all dimensions are missing.
+ * As `VideoSiteInfo.photosOf` in Kotlin.
  */
 export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
   const arr = Array.isArray(r.images) ? r.images : [];
@@ -1409,13 +1411,20 @@ export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
       const top = best.w * best.h;
       if (area > top || (area === top && area > 0 && photoExtOf(c.url) === 'jpg' && photoExtOf(best.url) !== 'jpg')) best = c;
     }
+    // Renditions of one photo can omit an axis. Compare only a known dimension, never the URL order.
+    const widest = list.reduce((a, b) => b.w > a.w ? b : a);
+    const tallest = list.reduce((a, b) => b.h > a.h ? b : a);
+    // With no complete sizes, follow yt-dlp's width then height priority.
+    if (!best.w || !best.h) best = widest.w ? widest : tallest.h ? tallest : best;
+    else if (!widest.h && widest.w > best.w) best = widest;
+    else if (!tallest.w && tallest.h > best.h) best = tallest;
     // Instagram sizes can differ only in the signed query. A fragment never changes the requested bytes.
     const instagram = typeof r.extractor_key === 'string' && /^instagram/i.test(r.extractor_key);
     const smaller = list.filter(c => {
       if (c.url.split('#')[0] === best.url.split('#')[0]) return false;
       if (instagram && !/^https:\/\/(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)\/[^\\\s]+$/i.test(c.url)) return false;
       return (c.w > 0 && c.w < best.w && (!best.h || c.h <= best.h)) ||
-        (c.h > 0 && c.h < best.h && c.w <= best.w);
+        (c.h > 0 && c.h < best.h && (!best.w || c.w <= best.w));
     }).sort((a, b) => a.w - b.w);
     const wide = smaller.find((c) => c.w >= 150) ?? smaller[smaller.length - 1];
     // Mirror VideoSiteInfo.providerPreview. Provider thumbnails never enter the candidate list.

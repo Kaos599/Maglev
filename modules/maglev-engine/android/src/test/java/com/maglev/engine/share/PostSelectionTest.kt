@@ -2,13 +2,19 @@ package com.maglev.engine.share
 
 import com.maglev.engine.videosites.BatchRules
 import com.maglev.engine.videosites.PhotoReader
+import com.maglev.engine.videosites.PlaylistQueue
+import com.maglev.engine.videosites.PostMediaAdmission
+import com.maglev.engine.videosites.SyncCheckpoint
+import com.maglev.engine.videosites.WorkStore
 import com.maglev.engine.videosites.VideoSites
 import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoSiteInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class PostSelectionTest {
     private val six = (1..6).map { PostTile(it, true, "https://example.test/small$it") }
@@ -121,8 +127,10 @@ class PostSelectionTest {
         assertTrue(VideoSites.requestedVideoMissing(raw, 2))
     }
 
-    @Test fun publicGalleryUsesPostOrderAndOnlyExplicitOriginals() {
-        val page = "https://www.reddit.com/gallery/abc123"
+    @get:Rule val workTmp = TemporaryFolder()
+    private val galleryPage = "https://www.reddit.com/gallery/abc123"
+
+    private fun gallery(): JSONObject {
         val post = JSONObject().put("id", "abc123").put("title", "Garden")
         val metadata = JSONObject()
         val items = JSONArray()
@@ -131,6 +139,56 @@ class PostSelectionTest {
             metadata.put("p$i", JSONObject("""{"e":"Image","s":{"u":"https://preview.redd.it/$i.jpg?x=a&amp;y=b","x":1600,"y":1600},"p":[{"u":"https://preview.redd.it/$i-small.jpg","x":128,"y":128}]}"""))
         }
         post.put("gallery_data", JSONObject().put("items", items)).put("media_metadata", metadata)
+        return post
+    }
+
+    @Test fun twoOfSixGalleryOriginalsReachQueueAdmission() {
+        val page = galleryPage
+        val html = """<script type="application/json">${gallery()}</script>"""
+        fun read(link: String) = VideoSiteInfo.build(PhotoReader.redditGallery(VideoHosts.postLink(link), html)!!)
+        val info = read(page)
+        val tiles = info.photos.map { PostTile(it.position, true, photoPreview(it.url, it.preview), it.identity) }
+        assertEquals(6, tiles.size)
+        val selection = PostSelection()
+        selection.set(tiles, false)
+        selection.set(listOf(tiles[4], tiles[1]), true)
+        val entries = postEntries(selection.picked(tiles), tiles.size, info.title, false) { pos, _ ->
+            VideoHosts.photoLink(page, pos)
+        }
+        val dir = workTmp.newFolder()
+        val store = WorkStore()
+        val cp = SyncCheckpoint()
+        val lock = Any()
+        val queue = JSONObject().put("id", "garden").put("kind", "queue").put("state", "running")
+            .put("quality", "photo").put("entries", JSONArray(entries.map { JSONObject(it).put("result", "waiting") }))
+        store.save(dir, queue)
+        val rows = mutableListOf<Map<String, Any?>>()
+        val requests = entries.map { entry ->
+            val link = entry.getValue("url")
+            val id = entry.getValue("id")
+            val position = VideoHosts.photoPosition(link)!!
+            val photo = read(link).photos.single { it.position == position }
+            assertTrue(VideoSiteInfo.matchesPostEntry(id, position, true, photo.identity))
+            val selected = PostMediaAdmission(link, id)
+            assertTrue(PlaylistQueue.claimWithStore(store, dir, lock, cp, "garden", id,
+                there = { selected.hasCopy(rows) }, snap = emptyMap()))
+            val name = VideoSiteInfo.withExt(VideoSiteInfo.cleanTitle(entry.getValue("title")), photo.ext)
+            val options = VideoSiteInfo.photoAddOptions(photo, link, name, null)
+            assertEquals(true, options["fromRead"])
+            rows.add(mapOf("page_url" to options["pageUrl"], "origin" to BatchRules.mark("garden", id), "state" to "queued"))
+            assertTrue(selected.hasCopy(rows))
+            photo.url to options["name"]
+        }
+        assertEquals(listOf(
+            "https://preview.redd.it/5.jpg?x=a&y=b" to "Garden 2.jpg",
+            "https://preview.redd.it/2.jpg?x=a&y=b" to "Garden 5.jpg",
+        ), requests)
+    }
+
+    @Test fun publicGalleryUsesPostOrderAndOnlyExplicitOriginals() {
+        val page = galleryPage
+        val post = gallery()
+        val metadata = post.getJSONObject("media_metadata")
         fun read() = PhotoReader.redditGallery(page, """<script type="application/json">$post</script>""")
         val result = read()!!
         assertEquals("Garden", result.getString("title"))
@@ -183,6 +241,37 @@ class PostSelectionTest {
         val nested = "https://www.instagram.com/p/example/?next=a?img_index=3"
         assertEquals(5, VideoHosts.photoPosition(VideoHosts.photoLink(nested, 5)))
         for (n in listOf(2, 5)) assertEquals("https://www.instagram.com/p/example/?x=a%2Bb&img_index=$n", VideoHosts.photoLink(page, n))
+    }
+
+    @Test fun unreadablePostsNamePhotosAndOfferTheBrowser() {
+        assertTrue(VideoHosts.isPostLink(galleryPage))
+        assertEquals("Couldn't read this post", QuickShareText.errorTitle("SITE_NO_VIDEO", post = true))
+        assertEquals("Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser.",
+            QuickShareText.errorBody("SITE_NO_VIDEO", post = true))
+        assertEquals("No video in this post", QuickShareText.errorTitle("SITE_NO_VIDEO"))
+    }
+
+    @Test fun instagramRanksPartialDimensionsButNeverAssumesAnUnknownIsLarger() {
+        val base = "https://scontent.cdninstagram.com/a.jpg"
+        val measured = JSONObject().put("url", "$base?measured").put("width", 240).put("height", 300)
+        fun resolve(pair: List<JSONObject>): VideoSiteInfo.Photo {
+            val raw = JSONObject().put("extractor_key", "Instagram").put("thumbnails", JSONArray(pair))
+            return VideoSiteInfo.photosOf(raw.put("images", VideoSites.imagesOf(raw, null))).single()
+        }
+        val wide = JSONObject().put("url", "$base?wide").put("width", 1600)
+        val short = JSONObject().put("url", "$base?short").put("height", 300)
+        assertEquals("$base?wide", resolve(listOf(wide, short)).url)
+        assertEquals("$base?wide", resolve(listOf(short, wide)).url)
+        for (dimension in listOf("width", "height", null)) {
+            val other = JSONObject().put("url", "$base?other")
+            if (dimension != null) other.put(dimension, 1600)
+            for (pair in listOf(listOf(measured, other), listOf(other, measured))) {
+                val photo = resolve(pair)
+                assertEquals(if (dimension == null) "$base?measured" else "$base?other", photo.url)
+                if (dimension == null) assertNull(photo.preview)
+                else assertEquals("$base?measured", photo.preview)
+            }
+        }
     }
 
     @Test fun instagramKeepsSizedQueryVariantsSeparateFromIdentity() {

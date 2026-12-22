@@ -163,7 +163,7 @@ object VideoSiteInfo {
 
     /**
      * The post's photos from the trimmed read's `images`: per photo the largest size (width × height; a jpg wins a tie,
-     * since every gallery shows it; with no sizes at all, the last link, which yt-dlp ranks best). As `photosOf` in
+     * since every gallery shows it; with no sizes at all, the last link as a fallback). As `photosOf` in
      * utils/videoSites.ts.
      */
     fun photosOf(r: JSONObject): List<Photo> {
@@ -189,13 +189,27 @@ object VideoSiteInfo {
                 val top = best.w.toLong() * best.h
                 if (area > top || (area == top && area > 0 && photoExtOf(c.url) == "jpg" && photoExtOf(best.url) != "jpg")) best = c
             }
+            // Renditions of one photo can omit an axis. Compare only a known dimension, never the URL order.
+            val widest = list.maxBy { it.w }
+            val tallest = list.maxBy { it.h }
+            best = when {
+                // With no complete sizes, follow yt-dlp's width then height priority.
+                best.w == 0 || best.h == 0 -> when {
+                    widest.w > 0 -> widest
+                    tallest.h > 0 -> tallest
+                    else -> best
+                }
+                widest.h == 0 && widest.w > best.w -> widest
+                tallest.w == 0 && tallest.h > best.h -> tallest
+                else -> best
+            }
             // Keep query-only size variants. Only the fragment is absent from an HTTP request.
             val site = r.optString("extractor_key")
             val smaller = list.filter { c ->
                 site != "Bluesky" && c.url.substringBefore('#') != best.url.substringBefore('#') &&
                     (!site.startsWith("Instagram", ignoreCase = true) || instagramPreview.matches(c.url)) &&
                     ((c.w in 1 until best.w && (best.h == 0 || c.h <= best.h)) ||
-                        (c.h in 1 until best.h && c.w <= best.w))
+                        (c.h in 1 until best.h && (best.w == 0 || c.w <= best.w)))
             }.sortedBy { it.w }
             val mediaId = (img.opt("media_id") as? String)?.trim()
             val preview = smaller.firstOrNull { it.w >= 150 }?.url ?: smaller.lastOrNull()?.url

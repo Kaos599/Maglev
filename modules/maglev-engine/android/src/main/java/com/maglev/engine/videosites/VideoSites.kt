@@ -1020,7 +1020,7 @@ object VideoSites {
         ReadTiming.mark(id, host, "trim", trimBegan)
         // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
         if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && keepsPhotos(read.url)) {
-            throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
+            throw VideoSitesException(NO_VIDEO, "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser.")
         }
         checkReadable(trimmed)?.let { throw it }
         // Says the answer came from a read with your account, so nothing from it goes to a lyrics service. Only ever
@@ -1570,7 +1570,7 @@ object VideoSites {
                 sizes += c
             }
             if (sizes.isEmpty()) return
-            // yt-dlp lists the best last: keep the end of a long list.
+            // yt-dlp sorts by preference, width, height, id and URL. A tie needn't mean better quality.
             val image = JSONObject().put("position", position).put("candidates", JSONArray(sizes.takeLast(MAX_IMAGE_SIZES)))
             val id = if (item.isNull("id")) "" else item.optString("id").trim()
             val provider = if (key.startsWith("Pinterest", ignoreCase = true)) "Pinterest" else "Instagram"

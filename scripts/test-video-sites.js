@@ -597,6 +597,21 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const RF = await import('../utils/videoSiteRefresh.ts');
     check('grid: the two entries resolve to their original files, never the small pictures',
       entries.map(e => RF.pickSamePhoto(six, e.url)?.url).join() === [six.photos[1].url, six.photos[4].url].join());
+    {
+      const page = 'https://www.reddit.com/gallery/abc123';
+      const gallery = () => V.buildVideoSiteInfo({ title: 'Garden', formats: [], extractor_key: 'Reddit',
+        images: Array.from({ length: 6 }, (_, i) => ({
+          position: i + 1, media_id: `Reddit:p${6 - i}`, candidates: [
+            { url: `https://preview.redd.it/${6 - i}-small.jpg`, width: 128, height: 128 },
+            { url: `https://preview.redd.it/${6 - i}.jpg?x=a&y=b`, width: 1600, height: 1600 },
+          ],
+        })) });
+      const choices = DO.postEntries(DO.postItemTiles(gallery().photos, [], [1, 3, 4, 6]), page, 'Garden', false);
+      check('Reddit: positions two and five resolve by media identity to originals five and two',
+        choices.map(e => RF.pickSamePhoto(gallery(), e.url, e.id)?.url).join() ===
+          'https://preview.redd.it/5.jpg?x=a&y=b,https://preview.redd.it/2.jpg?x=a&y=b' &&
+        choices.map(e => e.title).join() === 'Garden 2,Garden 5');
+    }
     check('grid: image requests wait until a tile is in view', gridSrc.includes('onViewableItemsChanged=') && gridSrc.includes('visibleItems.has(item.position)'));
     const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
     check('card: actions and mode choices allow tall text', read(`${KT}share/QuickShareCard.kt`).includes('stackActions') && read(`${KT}share/QuickShareCard.kt`).includes('stackModes'));
@@ -609,6 +624,27 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const igSmall = { ...igFull, url: igFull.url.replace('stp=x', 'stp=small'), width: 240, height: 300 };
     const igPreview = (...sizes) => V.photosOf({ extractor_key: 'Instagram',
       images: [{position: 1, candidates: [...sizes, igFull]}] })[0];
+    const photoOf = (...candidates) => V.photosOf({ extractor_key: 'Instagram', images: [{ position: 1, candidates }] })[0];
+    for (const dimension of ['width', 'height']) {
+      const large = { url: igFull.url, [dimension]: 1600 };
+      check('Instagram: larger ' + dimension + ' survives a missing dimension in either order',
+        [[large, igSmall], [igSmall, large]].every(pair => photoOf(...pair).url === large.url));
+      check('Instagram: ' + dimension + '-only originals keep the smaller preview in either order',
+        [[large, igSmall], [igSmall, large]].every(pair => photoOf(...pair).preview === igSmall.url));
+    }
+    const widthOnly = { url: igFull.url, width: 1600 };
+    const heightOnly = { url: igSmall.url, height: 300 };
+    check('Instagram: incomparable partial dimensions consistently follow width before height',
+      photoOf(widthOnly, heightOnly).url === igFull.url && photoOf(heightOnly, widthOnly).url === igFull.url);
+    check('Instagram: a URL without dimensions has no priority over measured sizes',
+      [[{ url: igSmall.url }, igFull], [igFull, { url: igSmall.url }]].every(pair =>
+        photoOf(...pair).url === igFull.url && photoOf(...pair).preview === null));
+    check('unreadable photo posts explain the read failure and keep browser recovery',
+      ['https://www.reddit.com/gallery/abc123', 'https://www.instagram.com/p/example/'].every(url =>
+        V.isPostLink(url) && CP.videoReadErrorTitle('SITE_NO_VIDEO', true) === "Couldn't read this post" &&
+        V.videoSiteErrorMessage('SITE_NO_VIDEO', null, true) === "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser." &&
+        V.videoJobAction('SITE_NO_VIDEO') === 'open_browser') &&
+      CP.videoReadErrorTitle('SITE_NO_VIDEO') === 'No video here');
     check('Instagram: a smaller query rendition survives identity normalization',
       DO.postItemTiles([igPreview(igSmall)])[0].preview === igSmall.url && igPreview(igSmall).url === igFull.url);
     check('Instagram: equal width with less height, or explicit height alone, can identify a smaller picture',
