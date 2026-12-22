@@ -40,10 +40,25 @@ async function main() {
 
   console.log('copy states');
   const fin = (id, extra) => ({ id, state: 'finished', ...extra });
+  const { camelizeKeys } = await import('../modules/maglev-engine/src/snapshotMapping.ts');
+  const reset = camelizeKeys({ id: 'lost', state: 'finished', folder: '/data/Staging', copy_target_path: null, copy_failed: true });
+  const restored = camelizeKeys({ ...reset, id: 'retry', copy_failed: false, copy_pending: true });
+  check('reset and retry stay out of Clear finished until publication',
+    m.finishedTransfers([], [reset, restored, fin('published')]).downloads.join() === 'published');
   const pend = fin('p', { copyPending: true });
   const bad = fin('q', { copyFailed: true });
   check('Finishing (copy pending) shows under downloading only', m.downloadMatchesFilter(pend, 'downloading') && !m.downloadMatchesFilter(pend, 'done') && !m.downloadMatchesFilter(pend, 'errors'));
   check('copy failed shows under errors only', m.downloadMatchesFilter(bad, 'errors') && !m.downloadMatchesFilter(bad, 'done') && !m.downloadMatchesFilter(bad, 'downloading'));
+
+  for (const [state, pausedBy] of [['COMPLETED'], ['SEEDING'], ['PAUSED', 'seed_limit'], ['PAUSED', 'seed_metered']]) {
+    const base = { ...t('saved', state, pausedBy), finished: true, totalSizeBytes: 1024, downloadedBytes: 1024 };
+    const pending = { ...base, id: 'pending', copyPending: true };
+    const failed = { ...base, id: 'failed', copyFailed: true };
+    check(state + ' Clear finished keeps both retry records', m.finishedTransfers([pending, failed, base]).torrents.join() === 'saved');
+    check(state + ' copy statuses stay out of Done', !m.matchesFilter(pending, 'done') && !m.matchesFilter(failed, 'done') &&
+      m.matchesFilter(pending, 'downloading') && m.matchesFilter(failed, 'errors'));
+    check(state + ' card reports Finishing until published', m.torrentStatus(pending, '—').lead === 'Finishing');
+  }
 
   console.log('counts');
   const torrents = [t('x', 'DOWNLOADING'), t('y', 'SEEDING'), t('z', 'COMPLETED')];
@@ -89,6 +104,20 @@ async function main() {
   check('totals use the chosen files and sum the downloads', total.size === 100 && total.downloaded === 50 && total.downBps === 20 && total.eta === 2.5);
 
   const st = (j, kids = []) => m.debridStatus({ job: j, children: kids }, '3 min', {}, { nowMs: 0 });
+  for (const phase of ['done', 'removing']) {
+    const row = (flags) => ({ job: job('group', phase), children: [
+      kid('one', 'group', { state: 'finished' }), kid('two', 'group', { state: 'finished', ...flags }),
+    ] });
+    for (const flag of ['copyPending', 'copyFailed']) {
+      const r = row({ [flag]: true });
+      const failed = flag === 'copyFailed';
+      check(phase + ' retains a group with ' + flag, !m.finishedTransfers([], [], [r]).debrid.length &&
+        m.debridFilterOf(r) === (failed ? 'errors' : 'downloading') &&
+        m.debridBar(r).tone === (failed ? 'error' : 'download') &&
+        (failed ? m.debridStatus(r).tone === 'danger' : m.debridStatus(r).lead === 'Finishing'));
+    }
+    check(phase + ' clears after the last verified copy', m.finishedTransfers([], [], [row({})]).debrid[0] === 'group');
+  }
   check('cloud says fetching with a percent and via', st(job('x', 'cloud', { cloudProgress: 0.42 })).text === 'TorBox is fetching it · 42% · via TorBox');
   check('cloud with no seeds says nobody shares it', st(job('x', 'cloud', { noPeers: true })).lead === "TorBox can't find anyone sharing this yet");
   check('a copy waiting for its owner to pick files says where to pick', st(job('x', 'cloud', { service: 'realdebrid', error: { code: 'DEBRID_CHOOSE_ON_SERVICE', message: '' } })).lead === 'Choose the files on Real-Debrid first');

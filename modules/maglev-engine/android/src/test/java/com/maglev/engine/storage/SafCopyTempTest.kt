@@ -11,6 +11,299 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SafCopyTempTest {
+    @Test fun refusalSurvivesUnrelatedSettingsChangesAndRestart() {
+        val saved = mapOf("picked:p" to "A", "copy_too_big:dl:x" to "A",
+            "expanded_selection:t" to "/stage/sub", "copied_ids" to setOf("t|/stage/sub|A"),
+            "copy_too_big:t" to "A")
+        for (prefs in listOf(saved + ("tree_uri" to "B"), saved)) {
+            val rejected = StorageManager.copySpace("/stage", prefs.toMap()) { 80L }.second
+            assertTrue("dl:x|/stage/.picked/p" in rejected)
+            assertTrue("t|expanded:/stage/sub" in rejected)
+            assertFalse("dl:x|" in rejected)
+        }
+    }
+
+    @Test fun expandedFiguresAndPermanentRefusalsFollowTheOriginalTree() {
+        val prefs = mapOf("copied_ids" to setOf("a|/stage/sub|A"), "expanded_selection:a" to "/stage/sub",
+            "tree_uri" to "B", "picked:p" to "A", "copy_too_big:a" to "A",
+            "copy_too_big:dl:x" to "B", "copy_too_big:y" to "C")
+        val snapshot = StorageManager.copySpace("/stage", prefs) { if (it == "A") 3L else 80L }
+        assertEquals(mapOf("a|/stage/sub" to 3L), snapshot.first)
+        assertEquals(setOf("a|expanded:/stage/sub", "a|/stage/.picked/p", "dl:x|"), snapshot.second)
+        val revoked = StorageManager.copySpace("/stage", prefs - "copy_too_big:a") { null }
+        assertEquals(-2L, revoked.first["a|/stage/sub"])
+        assertEquals(setOf("dl:x|"), revoked.second)
+    }
+
+    @Test fun resumeReceiptsExcludeReopenedSelectionsAndKeepTheirOriginalDrive() {
+        val bindings = mapOf("copied_ids" to setOf("dl:a|/stage/a|A", "b|/stage/b|B", "c|/stage/c|C"),
+            "expanded_selection:b" to "/stage/b", "expanded_selection:c" to "/stage/other")
+        val snapshot = StorageManager.copyReceipts(bindings) { "/storage/$it/folder" }
+        assertEquals(setOf("dl:a|/stage/a", "c|/stage/c"), snapshot.first)
+        assertEquals(mapOf("b|/stage/b" to "b"), snapshot.second)
+    }
+
+    @Test fun onlyConfirmedRevocationWaitsForPermission() {
+        val failures = CopyFailures()
+        assertFalse(failures.revoked { true })
+        assertFalse(failures.revoked { throw IllegalStateException("provider busy") })
+        for (id in listOf("dl:file", "torrent")) {
+            val hold = failures.revoked { false }
+            failures.note(id, 60000, if (hold) "B" else null, oneOff = true)
+            assertFalse(failures.hasTimedRetry(1))
+            failures.picked("A")
+            assertTrue(failures.waiting(id, 60001))
+            failures.picked("B")
+            assertFalse(failures.waiting(id, 60001))
+        }
+    }
+
+    @Test fun onlyTimedRetriesHoldTheServiceUntilTheNextEligiblePoll() {
+        val failures = CopyFailures()
+        failures.restore("lost")
+        failures.note("picker", 60001, "tree")
+        assertFalse(failures.hasTimedRetry(1))
+        failures.note("dl:file", 60001, null)
+        assertTrue(failures.hasTimedRetry(60000))
+        assertFalse(failures.waiting("dl:file", 60001))
+        assertFalse(failures.hasTimedRetry(60001))
+        failures.note("torrent", 120001, null)
+        assertTrue(failures.hasTimedRetry(60001))
+        failures.forget("torrent")
+        assertFalse(failures.hasTimedRetry(60001))
+    }
+
+    @Test fun destinationDriveSurvivesDifferentRootsAndTheDefault() {
+        val prefs = mapOf("picked:a" to "/storage/AB-CD/A", "picked:b" to "/storage/ab-cd/B",
+            "picked:c" to "/storage/emulated/0/C", "tree_uri" to "/storage/AB-CD/default")
+        val drives = StorageManager.targetDrives("/stage", prefs) { it }
+        assertEquals(mapOf("" to "ab-cd", "/stage/.picked/a" to "ab-cd", "/stage/.picked/b" to "ab-cd",
+            "/stage/.picked/c" to "internal"), drives)
+    }
+
+    @Test fun restartRebuildsSeparatePickedFiguresWithoutReadingTheDefault() {
+        val prefs = mapOf("picked:a" to "A", "picked:b" to "B", "picked:c" to "lost", "tree_uri" to "A")
+        val figures = StorageManager.pickedSpaces("/phone/Staging", prefs) { tree ->
+            when (tree) {
+                "A" -> 80L
+                "B" -> 0L
+                else -> null
+            }
+        }
+        assertEquals(mapOf("/phone/Staging/.picked/a" to 80L, "/phone/Staging/.picked/b" to 0L), figures)
+    }
+
+    @Test fun linkNoticeRequiresPublicationAndSurvivesLossOfThePreviousState() {
+        assertFalse(StorageManager.linkCompleted(null, false))
+        assertTrue(StorageManager.linkCompleted(null, true))
+        assertTrue(StorageManager.linkCompleted("copying", false))
+        assertFalse(StorageManager.linkCompleted("finished", true))
+        assertTrue(StorageManager.linkCompleted("downloading", false))
+    }
+
+    @Test fun expandingTheSelectionReopensEvenAnEqualSizeSwap() {
+        val files = listOf(mapOf("index" to 0L, "included" to true), mapOf("index" to 1L, "included" to false))
+        fun priorities(first: String, second: String) =
+            listOf(mapOf("index" to 0, "priority" to first), mapOf("index" to 1, "priority" to second))
+        assertFalse(StorageManager.expandsSelection(files, priorities("first", "skip")))
+        assertTrue(StorageManager.expandsSelection(files, priorities("normal", "normal")))
+        assertTrue(StorageManager.expandsSelection(files, priorities("skip", "normal")))
+        assertTrue(StorageManager.expandsSelection(files, emptyList()))
+    }
+
+    @Test fun bothSelectionApisRecheckOnlyASmallerLargestFile() {
+        val files = listOf(5L, 1L, 6L).mapIndexed { i, size ->
+            mapOf("index" to i, "length" to (size shl 30), "included" to (i != 2))
+        }
+        fun skip(vararg ids: Int) = ids.map { mapOf("index" to it, "priority" to "skip") }
+        assertTrue(StorageManager.selectionShrinks(files, skip(0, 2), null))
+        assertTrue(StorageManager.selectionShrinks(files, emptyList(), setOf(1)))
+        assertFalse(StorageManager.selectionShrinks(files, skip(0), null)) // omitted 6 GiB file becomes normal
+        assertFalse(StorageManager.selectionShrinks(files, skip(1, 2), null))
+        assertFalse(StorageManager.selectionShrinks(files, emptyList(), setOf(1, 2)))
+        assertFalse(StorageManager.selectionShrinks(files, skip(2), null))
+    }
+
+    @Test fun shrinkingTheSelectionRetiresOnlyAnObsoleteSizeRefusal() {
+        val files = listOf(5L, 1L, 6L).mapIndexed { i, size ->
+            mapOf("index" to i, "length" to (size shl 30), "included" to (i != 2))
+        }
+        assertTrue(StorageManager.removedLargest(files, setOf(0)))
+        val skippedUnknown = files.take(2) + listOf(files[2] - "length")
+        assertTrue(StorageManager.removedLargest(skippedUnknown, setOf(0)))
+        assertFalse(StorageManager.selectionShrinks(skippedUnknown, emptyList(), setOf(1, 2)))
+        assertFalse(StorageManager.removedLargest(files, setOf(1)))
+        assertFalse(StorageManager.removedLargest(files, setOf(2)))
+        assertFalse(StorageManager.removedLargest(files + files[0].plus("index" to 3), setOf(0)))
+        assertTrue(StorageManager.expandsSelection(files, emptyList(), setOf(0, 2)))
+        assertFalse(StorageManager.expandsSelection(files, emptyList(), setOf(0)))
+    }
+
+    @Test fun oldReceiptPinsTheTreeButCannotPublishAnExpandedSelection() {
+        val saved = setOf("t|/stage|A")
+        val original = StorageManager.receiptIndex(saved)["t|/stage"]
+        assertEquals("A", original)
+        assertFalse(StorageManager.coversSelection(original, "A", "/stage", "/stage"))
+        assertFalse(StorageManager.coversSelection(original, "B", "/stage", null))
+        assertTrue(StorageManager.coversSelection(original, "A", "/stage", null))
+    }
+
+    @Test fun publicationSurvivesRestartAndDoesNotFollowTheNextPick() {
+        val saved = setOf("dl:1|/stage|A", "torrent|/stage/Show|B")
+        for (next in listOf("C", null)) {
+            fun target(id: String, folder: String) = StorageManager.receiptIndex(saved.toSet())["$id|$folder"] ?: next
+            assertEquals("A", target("dl:1", "/stage"))
+            assertEquals("B", target("torrent", "/stage/Show"))
+            assertEquals(next, target("torrent", "/stage"))
+            assertEquals(next, target("dl:10", "/stage"))
+        }
+    }
+
+    @Test fun clearingDefaultCannotPublishAnUncopiedFile() {
+        val receipts = StorageManager.publishedPaths(setOf("dl:1|/stage|A", "torrent|/stage/Show|B"))
+        for (id in listOf("dl:2", "other")) {
+            assertTrue(StorageManager.destinationLost(id, "/stage", null, receipts))
+            assertFalse(StorageManager.destinationLost(id, "/stage", "A", receipts))
+        }
+        assertFalse(StorageManager.destinationLost("dl:1", "/stage", null, receipts))
+        assertFalse(StorageManager.destinationLost("torrent", "/stage/Show", null, receipts))
+        assertTrue(StorageManager.destinationLost("torrent", "/stage", null, receipts))
+    }
+
+    @Test fun resetNoticeDoesNotReleaseAnExistingHold() {
+        val failures = CopyFailures()
+        assertTrue(failures.restore("fresh"))
+        assertFalse(failures.restore("fresh"))
+        assertFalse(failures.waiting("fresh", 0))
+        failures.note("held", 100, "A")
+        assertFalse(failures.restore("held"))
+        assertTrue(failures.waiting("held", 101))
+    }
+
+    @Test fun pickingTreeReopensOnlyItsShortCopies() {
+        val failures = CopyFailures()
+        failures.note("dl:1", 100, "A")
+        failures.note("torrent", 100, "A")
+        failures.note("dl:2", 100, "B")
+        failures.note("dl:3", 100, null)
+        assertTrue(failures.waiting("dl:1", 101))
+        failures.note("default", 100, "A", oneOff = false)
+        failures.picked("C")
+        assertTrue(failures.waiting("default", 101))
+        failures.picked()
+        assertFalse(failures.waiting("default", 10))
+        assertTrue(failures.waiting("dl:1", 101))
+        assertTrue(failures.waiting("torrent", 101))
+        failures.picked("A")
+        assertFalse(failures.waiting("dl:1", 10))
+        assertFalse(failures.waiting("torrent", 10))
+        assertTrue(failures.waiting("dl:2", 101))
+        assertTrue(failures.waiting("dl:3", 10))
+    }
+
+    @Test fun retryHidesStaleFailureWithoutLosingNotificationHistory() {
+        val failures = CopyFailures()
+        assertTrue(failures.note("dl:1", 100, null))
+        assertTrue(failures.showFailure("dl:1", running = false))
+        assertFalse(failures.waiting("dl:1", 100))
+        assertFalse(failures.showFailure("dl:1", running = true))
+        assertFalse(failures.note("dl:1", 200, null))
+        assertTrue(failures.showFailure("dl:1", running = false))
+        assertTrue(failures.forget("dl:1"))
+        assertFalse(failures.showFailure("dl:1", running = false))
+    }
+
+    @Test fun restartBetweenPublicationAndCleanupCanResolveRecordedPath() {
+        val dir = java.nio.file.Files.createTempDirectory("restart").toFile()
+        try {
+            val src = java.io.File(dir, "source").apply { writeText("whole") }
+            val dest = StorageManager.reservePhoneFile(dir, "phone")
+            var receipt: Pair<String, Long>? = null
+            StorageManager.moveRecorded(src, dest, { path, size ->
+                receipt = path to size
+                true
+            }, rename = { _, _ -> false }, removeSource = {
+                val (path, size) = requireNotNull(receipt)
+                assertTrue(src.isFile)
+                assertTrue(StorageManager.publishedMove(java.io.File(path), size))
+                false
+            })
+            assertTrue(dest.isFile)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun phoneMoveRequiresRecordAndHidesPartialCopies() {
+        val dir = java.nio.file.Files.createTempDirectory("recover").toFile()
+        try {
+            val src = java.io.File(dir, "source").apply { writeText("whole") }
+            val dest = StorageManager.reservePhoneFile(dir, "phone")
+            assertFalse(StorageManager.moveRecorded(src, dest, { _, _ -> false }))
+            assertEquals("whole", src.readText())
+            assertFalse(dest.exists())
+            val next = StorageManager.reservePhoneFile(dir, "phone")
+            var recorded = false
+            assertTrue(StorageManager.moveRecorded(src, next, { path, size ->
+                assertEquals(next.absolutePath, path)
+                assertTrue(src.isFile)
+                assertFalse(StorageManager.publishedMove(next, size))
+                recorded = true
+                true
+            }))
+            assertTrue(recorded)
+            assertTrue(StorageManager.publishedMove(next, 5L))
+            assertEquals("whole", next.readText())
+            assertFalse(src.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun failedCleanupLeavesBothCompleteAndReportsIt() {
+        val dir = java.nio.file.Files.createTempDirectory("cleanup").toFile()
+        try {
+            val src = java.io.File(dir, "source").apply { writeText("whole") }
+            val dest = StorageManager.reservePhoneFile(dir, "phone")
+            var warned = false
+            assertTrue(StorageManager.moveRecorded(src, dest, { _, _ -> true },
+                rename = { _, _ -> false }, removeSource = { false }, cleanupFailed = { warned = true }))
+            assertTrue(warned)
+            assertEquals("whole", src.readText())
+            assertEquals("whole", dest.readText())
+            assertFalse(StorageManager.publishedMove(dest, 6L))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `staged picks survive a new default and missing bindings never redirect`() {
+        val root = "/private/Staging"
+        val saved = mapOf("a" to "card/Movies", "b" to "card/Music")
+        fun resolve(path: String) = StorageManager.resolveTree(root, path, "new default", saved::get)
+        assertEquals("card/Movies", resolve("$root/.picked/a/film"))
+        assertEquals("card/Music", resolve("$root/.picked/b"))
+        assertNull(resolve("$root/.picked/gone"))
+        assertEquals("new default", resolve("$root/normal"))
+    }
+
+    @Test
+    fun `concurrent moves reserve different names and preserve earlier files`() {
+        val dir = java.nio.file.Files.createTempDirectory("move").toFile()
+        val original = java.io.File(dir, "movie.mp4")
+        original.writeText("original")
+        try {
+            val first = StorageManager.reservePhoneFile(dir, original.name)
+            val second = StorageManager.reservePhoneFile(dir, original.name)
+            assertTrue(first.exists() && second.exists())
+            assertNotEquals(first, second)
+            assertEquals("original", original.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun `temp names carry the marker and a tag, and a provider extension after it is still recognised`() {
         val tagged = SafCopyTemp.tempName("movie.mp4", "ab12cd34")
@@ -20,6 +313,17 @@ class SafCopyTempTest {
         assertTrue(SafCopyTemp.isTempName("$tagged.mp4"))
         assertFalse(SafCopyTemp.isTempName("movie.mp4"))
         assertFalse(SafCopyTemp.isTempName(null))
+    }
+
+    @Test
+    fun `a copy the card can't hold or has no room for gets plain words, other failures none`() {
+        assertEquals(SafCopyTemp.TOO_BIG, SafCopyTemp.driveFailure("write failed: EFBIG (File too large)", null))
+        assertEquals(SafCopyTemp.TOO_BIG, SafCopyTemp.driveFailure(null, SafCopyTemp.EFBIG))
+        assertEquals(SafCopyTemp.NO_SPACE, SafCopyTemp.driveFailure("write failed: ENOSPC (No space left on device)", null))
+        assertEquals(SafCopyTemp.NO_SPACE, SafCopyTemp.driveFailure("Something", SafCopyTemp.ENOSPC))
+        assertNull(SafCopyTemp.driveFailure("open failed: EACCES (Permission denied)", 13))
+        assertNull(SafCopyTemp.driveFailure(null, null))
+        assertEquals("Your SD card is full.", SafCopyTemp.NO_SPACE)
     }
 
     @Test

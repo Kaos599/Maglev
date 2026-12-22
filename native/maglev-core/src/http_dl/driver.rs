@@ -41,7 +41,7 @@ use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, M
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    resume_fits_space, resume_room, Admitted, Space, StallClock, SPEED_QUIET,
+    resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
@@ -463,6 +463,26 @@ fn refusal_event(r: Refusal) -> Event {
     }
 }
 
+/// Is `folder` on a removable card formatted FAT32 (`rules::card_is_fat`)? Reads the mount table; false when it
+/// can't be read, so a card whose format is unknown is never refused.
+pub fn card_fat(folder: &Path) -> bool {
+    if !on_removable_card(folder) {
+        return false;
+    }
+    let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts") else {
+        return false;
+    };
+    match card_fs_type(folder, &mounts) {
+        Some(kind) => {
+            if !is_known_card_type(kind) {
+                warn!("card file system not known: {kind}");
+            }
+            is_fat_type(kind)
+        }
+        None => false,
+    }
+}
+
 /// Free bytes for a normal app on the file system holding `path` (the nearest existing parent when the folder is
 /// not created yet). `None` when it can't be read; callers then let the download go on.
 pub fn free_space(path: &Path) -> Option<u64> {
@@ -524,12 +544,31 @@ pub fn same_volume(_a: &Path, _b: &Path) -> bool {
     true
 }
 
-/// What the rows `(folder, bytes still to write)` on `folder`'s volume add up to. Each row costs a stat, so callers
-/// build their rows once per pass.
-pub fn need_on_volume(rows: &[(PathBuf, u64)], folder: &Path) -> u64 {
-    rows.iter()
-        .filter(|(f, n)| *n > 0 && same_volume(f, folder))
-        .fold(0u64, |a, (_, n)| a.saturating_add(*n))
+/// Snapshot keyed by private staging root. The empty drive key describes the default destination.
+#[derive(Default, PartialEq, Eq, serde::Deserialize)]
+pub struct TargetSpaces {
+    free: HashMap<String, i64>,
+    drives: HashMap<String, String>,
+    #[serde(default)]
+    staging: Option<PathBuf>,
+    #[serde(default)]
+    published: std::collections::HashSet<String>,
+    #[serde(default)]
+    reopened: HashMap<String, String>,
+    #[serde(default)]
+    reopened_free: HashMap<String, i64>,
+    #[serde(default)]
+    rejected: std::collections::HashSet<String>,
+}
+
+/// A writer owes only the remaining bytes locally and the entire selection on publication.
+#[derive(Clone)]
+pub(crate) struct Writer {
+    /// A completed or reopened selection with a fixed copy destination. Empty means the drive is unknown.
+    pub pending_drive: Option<String>,
+    pub folder: PathBuf,
+    pub remaining: u64,
+    pub total: u64,
 }
 
 pub fn state_name(s: State) -> &'static str {
@@ -1694,11 +1733,13 @@ pub struct Downloads {
     admission: Mutex<()>,
     /// Free bytes of the SAF target in staging mode, as Kotlin's storage guard last read them (`nativeSetTargetFree`);
     /// `TARGET_NOT_STAGING` when not staging, `TARGET_UNKNOWN` until Kotlin says. Staged files are copied there on
-    /// completion, so the smaller free space is what a resume can count on, the same the guard reads.
+    /// completion, so this volume needs space for the entire file.
     target_free: std::sync::atomic::AtomicI64,
-    /// The torrents that will write soon, as `(folder, bytes still to write)` (the engine's `torrent_writer_rows`). Set
+    /// Private one-off staging roots, independent of the current download directory.
+    targets: Mutex<TargetSpaces>,
+    /// The torrents that will write soon, with both debts (the engine's `torrent_writer_rows`). Set
     /// by the engine once it exists; unset (unit tests) counts nothing.
-    torrent_writers: std::sync::OnceLock<Box<dyn Fn() -> Vec<(PathBuf, u64)> + Send + Sync>>,
+    torrent_writers: std::sync::OnceLock<Box<dyn Fn() -> Vec<Writer> + Send + Sync>>,
     /// Moves when a save finds the set of whole links to keep changed (`kept_links_since`).
     kept_gen: AtomicU64,
     /// The fingerprint of that set at the last save.

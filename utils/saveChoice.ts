@@ -15,7 +15,7 @@ export type SaveChoice =
   | { kind: 'default' }
   | { kind: 'auto' }
   | { kind: 'type'; id: SortCategoryId }
-  | { kind: 'folder'; path: string };
+  | { kind: 'folder'; path: string; stagedLabel?: string };
 
 /** What goes to `startDownload` and `addTorrent` (a torrent reads `folder` as `outputFolder`). */
 export interface SaveTarget {
@@ -136,6 +136,7 @@ export function saveCardPreview(i: SaveCardPreviewInput): { destination: string;
     case 'default':
       return { destination: root, note: saveToCard.noteDefault };
     case 'folder':
+      if (i.choice.stagedLabel) return { destination: i.choice.stagedLabel, note: saveToCard.noteStaged };
       return { destination: friendlySavePath(i.choice.path), note: saveToCard.noteOnlyThis };
     case 'type': {
       const p = buildSavePreview({

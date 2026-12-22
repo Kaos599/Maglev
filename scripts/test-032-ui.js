@@ -26,8 +26,36 @@ async function main() {
   check('cancelled pick', (await F.pickFolderForThisDownload(async () => ({ cancelled: true }))).kind === 'cancelled');
   const direct = await F.pickFolderForThisDownload(async () => ({ ok: true, uri: 'content://x', displayName: 'Movies', mode: 'direct', path: '/storage/emulated/0/Movies' }));
   check('direct folder gives its path and name', direct.kind === 'ok' && direct.path === '/storage/emulated/0/Movies' && direct.label === 'Movies');
+  const picked = {ok:true, uri:'content://com.android.externalstorage.documents/tree/ABCD-1234%3AMovies', displayName:'Movies', mode:'staging', path:null, permissionPersisted:true, stagingPath:'/private/Staging/.picked/abc'};
+  const card = await F.pickFolderForThisDownload(async () => picked);
+  check('Android 14 card outside Download keeps its own staging path and label', card.kind === 'staging' && card.path === picked.stagingPath && card.label === 'Movies');
+  check('lost grant cannot use a staging path', (await F.pickFolderForThisDownload(async () => ({...picked, permissionPersisted:false}))).kind === 'unsupported');
+  const settingsPage = read('app/settings/storage.tsx');
+  const moduleSource = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+  const pickResult = moduleSource.slice(moduleSource.indexOf('private fun handlePickResult'));
+  const save = pickResult.indexOf('StorageManager.saveCustomFolder');
+  const refusal = pickResult.slice(0, save);
+  check('Settings refuses a temporary tree before saving or releasing retries', save > 0 &&
+    /saves && !direct && !persisted/.test(refusal) && /"permissionPersisted" to false/.test(refusal) &&
+    /return@launch/.test(refusal));
+  check('Settings explains lost access before updating the default', settingsPage.indexOf('defaultFolderAccessFailed(res)') >= 0 &&
+    settingsPage.indexOf('defaultFolderAccessFailed(res)') < settingsPage.indexOf('updateSettings({ downloadFolder:') &&
+    settingsPage.includes('notices.inline.folderNotDirect'));
+  check('only a durable staging pick can replace the default', typeof F.defaultFolderAccessFailed === 'function' &&
+    F.defaultFolderAccessFailed({ cancelled: true, permissionPersisted: false }) &&
+    F.defaultFolderAccessFailed({ ...picked, permissionPersisted: false }) &&
+    F.defaultFolderAccessFailed({ ...picked, permissionPersisted: undefined }) &&
+    !F.defaultFolderAccessFailed({ cancelled: true }) && !F.defaultFolderAccessFailed(picked) &&
+    !F.defaultFolderAccessFailed({ ...picked, mode: 'direct', permissionPersisted: false }));
+  const choices = await import('../utils/saveChoice.ts');
+  const choice = { kind: 'folder', path: card.path, stagedLabel: card.label };
+  const preview = choices.saveCardPreview({ choice, rootDisplay: 'Download/Maglev' });
+  check('the card explains staging without showing a private path',
+    preview.destination === 'Movies' && /space on your phone/.test(preview.note));
+  check('a one-off staged folder reaches the add with sorting off',
+    choices.saveTarget(choice, null).folder === picked.stagingPath && !choices.saveTarget(choice, null).sort);
   const staged = await F.pickFolderForThisDownload(async () => ({ ok: true, uri: 'content://x', displayName: 'SD card', mode: 'staging', path: null }));
-  check('a folder with no direct path is unsupported, not silently the default', staged.kind === 'unsupported');
+  check('a folder with neither path is unsupported, not silently the default', staged.kind === 'unsupported');
   void fail;
 
   const addDownload = read('app/add-download.tsx');

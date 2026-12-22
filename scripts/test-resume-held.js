@@ -131,7 +131,24 @@ const row = (o = {}) => ({
   const pa = kt.slice(paAt, paEnd < 0 ? undefined : paAt + 1 + paEnd);
   const rn = kt.slice(kt.indexOf('fun resumeAllFromNotification()'), kt.indexOf('fun resumeAllFromNotification()') + 1600);
   check('Pause all saves what it stopped; the notification\'s Resume all starts only that', /savePausedByAll\(pausedByAll\(\) \+ stopped\)/.test(pa) && /resumeAll\(onlyPausedByAll = true\)/.test(rn) && /!in only\)+ continue/.test(ra) && /savePausedByAll\(emptySet\(\)\)/.test(ra));
-  check('a resume by hand takes the download out of Pause all\'s set, but only when the resume worked', /fun resumeTorrent\(id: String\)[\s\S]{0,320}if \(isOk\(it\)\) dropPausedByAll/.test(kt) && /fun resumeDownload\(id: String\)[\s\S]{0,360}if \(isOk\(it\)\) dropPausedByAll/.test(kt) && /fun resumeExempt\(key: String[\s\S]{0,200}if \(isOk\(res\)\) \{\s*forgetPausedByAll\(key\)/.test(kt));
+  // Limit each assertion to its method. A neighbouring success guard must never satisfy it.
+  function resumeBody(signature) {
+    const start = kt.indexOf('fun ' + signature);
+    const end = kt.indexOf('\n    }', start);
+    return start < 0 || end < 0 ? '' : kt.slice(start, end);
+  }
+  function manualResume(signature, nativeCall) {
+    const body = resumeBody(signature);
+    return body.includes('return clearedFirst(key) { call { NativeCore.' + nativeCall + '(id) } }.also {') &&
+      /^\s*if \(isOk\(it\)\) dropPausedByAll\(key\)\s*$/m.test(body) &&
+      (body.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1;
+  }
+  const exempt = resumeBody('resumeExempt(key: String, block: () -> String)');
+  check('a resume by hand takes the download out of Pause all\'s set, but only when the resume worked',
+    manualResume('resumeTorrent(id: String)', 'nativeResume') &&
+    manualResume('resumeDownload(id: String)', 'nativeResumeDownload') &&
+    /val res = call\(block\)\s*if \(isOk\(res\)\) \{\s*forgetPausedByAll\(key\)/.test(exempt) &&
+    (exempt.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1);
   // Files deleted while Maglev stays on screen (split screen, a file manager on top) show up within a minute.
   const fg = kt.slice(kt.indexOf('fun onForeground()'), kt.indexOf('fun onForeground()') + 900);
   const bg = kt.slice(kt.indexOf('fun onBackground()'), kt.indexOf('fun onBackground()') + 200);

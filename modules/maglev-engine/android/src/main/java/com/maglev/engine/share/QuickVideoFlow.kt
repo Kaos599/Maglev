@@ -817,6 +817,7 @@ class QuickVideoFlow(
                 val warning = when {
                     addFailed -> QuickShareText.COULD_NOT_ADD
                     audio && pick == null && v.plan == null -> QuickShareText.NO_AUDIO
+                    low != null && low.tooBigForCard -> QuickShareText.TOO_BIG_FOR_CARD
                     low != null -> QuickShareText.notEnoughSpace(VideoSiteInfo.bytes(low.shortfallBytes), low.othersPending)
                     else -> null
                 }

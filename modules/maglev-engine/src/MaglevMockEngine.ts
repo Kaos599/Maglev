@@ -1359,6 +1359,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public async shareDownload(id: string): Promise<EngineResult> {
     return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
   }
+  public async moveToPhoneStorage(id: string): Promise<EngineResult<{ folder: string; name?: string }>> {
+    return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true, folder: 'Download/Maglev' } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
+  }
   public async getNetworkState(): Promise<EngineResult<NetworkState>> {
     return { ok: true, metered: false, connected: true };
   }
@@ -1962,7 +1965,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   public async pickDownloadFolder(): Promise<PickFolderResult> {
-    return { uri: 'content://simulator/tree/Downloads', displayName: 'Downloads (simulated)', mode: 'staging' };
+    return { uri: 'content://simulator/tree/Downloads', displayName: 'Downloads (simulated)', mode: 'staging', permissionPersisted: true };
   }
 
   public async useDefaultDownloadFolder(): Promise<void> {}

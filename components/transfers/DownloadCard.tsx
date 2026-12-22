@@ -117,7 +117,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
         delayLongPress={SELECT_HOLD_MS}
         scaleTo={0.99}
         accessibilityRole="button"
-        accessibilityLabel={`${d.name}, ${status.text}, ${downloadProgressLabel(d)}${selectionMode && selected ? ', selected' : ''}`}
+        accessibilityLabel={`${d.name}, ${status.text}${d.copyFailed ? '' : `, ${downloadProgressLabel(d)}`}${selectionMode && selected ? ', selected' : ''}`}
         accessibilityActions={[
           { name: 'activate', label: selectionMode ? (selected ? 'Deselect' : 'Select') : 'Open' },
           ...(action && !selectionMode ? [{ name: action.kind, label: action.label }] : []),
@@ -205,7 +205,9 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     !!x.audioConvert === !!y.audioConvert &&
     x.fileMissing === y.fileMissing &&
     x.copyFailed === y.copyFailed &&
+    x.copyFailedReason === y.copyFailedReason &&
     x.copyPending === y.copyPending &&
+    x.copyProgress === y.copyProgress &&
     x.activeSecs === y.activeSecs &&
     x.finishedAt === y.finishedAt &&
     // What decides a waiting row's words and buttons (Paused and Resume while a pause is kept, Update or Paste new link,
