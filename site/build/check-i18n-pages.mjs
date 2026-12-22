@@ -1,16 +1,27 @@
 #!/usr/bin/env node
-// Checks the translated intent guide pages against pages/_template.json.
-//   node site/build/check-i18n-pages.mjs [code...]
+// Checks the translated guide pages (i18n/pages/) and the app, privacy, sponsor and brand pages with the download
+// pop-up (i18n/more/) against their _template.json.
+//   node site/build/check-i18n-pages.mjs                    both sets, every language
+//   node site/build/check-i18n-pages.mjs more es            one set, one language
+//   node site/build/check-i18n-pages.mjs --write-template   rewrites more/_template.json from the English sources
 // Same rules as check-i18n.mjs: key parity, placeholders, link targets,
 // untranslated brand tokens, title/description width, bidi and ZWNJ warnings.
 import fs from 'node:fs';
 import path from 'node:path';
-import { I18N_DIR, languages, readJson } from './i18n-lib.mjs';
+import { createRequire } from 'node:module';
+import { I18N_DIR, languages, moreTemplate, readJson } from './i18n-lib.mjs';
 
-const DIR = path.join(I18N_DIR, 'pages');
-const T = readJson(path.join(DIR, '_template.json'));
-const KEYS = Object.keys(T).sort();
+const args = process.argv.slice(2);
 const METAS = languages();
+const build = path.join(I18N_DIR, '..');
+const MORE = moreTemplate(readJson(path.join(build, 'content.json')), readJson(path.join(build, 'compare.json')), createRequire(import.meta.url)('../assets/download.js').STRINGS);
+const MORE_FILE = path.join(I18N_DIR, 'more', '_template.json');
+if (args.includes('--write-template')) {
+  fs.mkdirSync(path.dirname(MORE_FILE), { recursive: true });
+  fs.writeFileSync(MORE_FILE, `${JSON.stringify(MORE, null, 2)}\n`);
+}
+const sets = ['pages', 'more'].filter((x) => !args.some((a) => a === 'pages' || a === 'more') || args.includes(x));
+const only = args.filter((a) => METAS.some((m) => m.code === a));
 
 const errors = [];
 const warnings = [];
@@ -25,12 +36,25 @@ const placeholders = (s) => [...String(s).matchAll(/\{\{([A-Z0-9_]+)\}\}/g)].map
 const ANCHORS = ['Maglev', 'GitHub', 'Obtainium', 'yt-dlp', 'GPL-3.0', 'VLC', 'SHA-256', 'HLS', 'DASH'];
 const RTL = new Set(['fa', 'ur', 'ar']);
 
-for (const meta of METAS) {
+/** Names an English sentence keeps in every language, so finding them all does not mean the text was left in English. */
+const latin = (s) => (String(s).replace(/\]\([^)]*\)/g, ']').match(/[A-Za-z]{2,}/g) || []).length;
+
+for (const set of sets) for (const meta of METAS) {
+  if (only.length && !only.includes(meta.code)) continue;
+  const DIR = path.join(I18N_DIR, set);
+  const T = readJson(path.join(DIR, '_template.json'));
+  const KEYS = Object.keys(T).sort();
   const file = path.join(DIR, `${meta.code}.json`);
-  if (!fs.existsSync(file)) continue;
-  const loc = readJson(file);
-  const code = meta.code;
-  if (loc.code !== code || loc.hreflang !== meta.hreflang || loc.dir !== meta.dir || loc.label !== meta.label) err(code, 'metadata does not match i18n.json');
+  if (!fs.existsSync(file)) { err(meta.code, `no i18n/${set}/${meta.code}.json`); continue; }
+  const loc = set === 'more' ? { strings: readJson(file) } : readJson(file);
+  const code = `${set}/${meta.code}`;
+  if (set === 'more') for (const k of KEYS) {
+    if (loc.strings[k] === T[k] && latin(T[k]) > 4) err(code, `still in English: ${k}`);
+    // These three pages add " | Maglev" to their title.
+    const v = loc.strings[k] || '';
+    if (/^(privacy|sponsor|brand)\.title$/.test(k) && width(v) > 61) err(code, `title width ${width(v)} outside 30-61 in ${k}`);
+  }
+  if (set === 'pages') if (loc.code !== meta.code || loc.hreflang !== meta.hreflang || loc.dir !== meta.dir || loc.label !== meta.label) err(code, 'metadata does not match i18n.json');
   const S = loc.strings || {};
   for (const k of KEYS) if (!(k in S)) err(code, `missing key ${k}`);
   for (const k of Object.keys(S)) if (!(k in T)) err(code, `extra key ${k}`);
@@ -39,7 +63,7 @@ for (const meta of METAS) {
     if (typeof v !== 'string' || !v.trim()) { err(code, `empty value ${k}`); continue; }
     if (/\b(TODO|TBD|FIXME)\b|\uFFFD/.test(v)) err(code, `placeholder left in ${k}`);
     if (placeholders(T[k]).join() !== placeholders(v).join()) err(code, `placeholders differ in ${k}`);
-    if (/\.title$/.test(k) && (width(v) < 30 || width(v) > 70)) err(code, `title width ${width(v)} outside 30-70 in ${k}`);
+    if (/^(guide|alt|privacy|sponsor|brand)(\.[a-z0-9-]+)?\.title$/.test(k) && !/^(privacy|sponsor|brand)\..+\.title$/.test(k) && !k.startsWith('alt.cta') && (width(v) < (/^(privacy|sponsor|brand)/.test(k) ? 21 : 30) || width(v) > 70)) err(code, `title width ${width(v)} outside 30-70 in ${k}`);
     if (/\.description$/.test(k) && (width(v) < 120 || width(v) > 160)) err(code, `description width ${width(v)} outside 120-160 in ${k}`);
     if (links(T[k]).join() !== links(v).join()) err(code, `markdown link targets differ in ${k}: ${links(T[k]).join()} vs ${links(v).join()}`);
     if (urls(T[k]).join() !== urls(v).join()) err(code, `URLs differ in ${k}`);
@@ -48,7 +72,7 @@ for (const meta of METAS) {
     if (RTL.has(meta.hreflang.split('-')[0])) {
       const isolated = (s) => /\u2066[^\u2069]*\u2069/u.test(s);
       const visible = v.replace(/\]\([^)]*\)/g, ']');
-      for (const m of visible.matchAll(/\(([^)]*)\)/g)) if (/[A-Za-z]/.test(m[1]) && !isolated(m[1])) warn(code, `RTL parenthesis not isolated in ${k}: ${m[0].slice(0, 50)}`);
+      for (const m of visible.matchAll(/\(([^)]*)\)/g)) if (/[A-Za-z]/.test(m[1]) && !/[\u{600}-\u{6ff}]/u.test(m[1]) && !isolated(m[1])) warn(code, `RTL parenthesis not isolated in ${k}: ${m[0].slice(0, 50)}`);
     }
   }
   console.log(`${code}: ${KEYS.length - KEYS.filter((k) => !(k in S)).length}/${KEYS.length} keys checked`);
@@ -64,4 +88,8 @@ if (errors.length) {
   for (const e of [...new Set(errors)].slice(0, 120)) console.error(`  x ${e}`);
   process.exit(1);
 }
-console.log('\nOK: guide page locales match the template.');
+if (sets.includes('more') && (!fs.existsSync(MORE_FILE) || JSON.stringify(readJson(MORE_FILE)) !== JSON.stringify(MORE))) {
+  console.error('i18n/more/_template.json is stale: run with --write-template, then update the translations');
+  process.exit(1);
+}
+console.log('\nOK: page locales match their templates.');

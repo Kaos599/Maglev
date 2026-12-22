@@ -88,6 +88,105 @@ export function guideTemplate(G) {
   return out;
 }
 
+/**
+ * English strings for the pages in i18n/more/<code>.json: one page per app people switch from, privacy, sponsor, brand
+ * and the download pop-up (assets/download.js, which holds its own English words).
+ */
+export function moreTemplate(C, cmp, dlStrings) {
+  const out = {
+    'alt.breadcrumb': 'Compare apps',
+    'alt.caption': 'Maglev compared with {{APP}}',
+    'alt.meta': "Checked {{DATE}} against {{APP}}'s own pages and store listing. Anything those pages don't list counts as No.",
+    'alt.tableTitle': 'Side by side',
+    'alt.tableIntro.home': "{{APP}}'s main area comes first, followed by where the two apps differ. The [full comparison](compare) has every row.",
+    'alt.tableIntro.diff': 'Only the rows where the two apps differ. The [full comparison](compare) has every row.',
+    'alt.moreAbout': 'More about {{APP}} and Maglev',
+    'alt.faqTitle': 'Questions about switching',
+    'alt.cta.title': 'Try Maglev',
+    'alt.cta.text': 'Free, open source and without ads. Android 7 and up.',
+    'alt.cta.compare': 'Compare all apps',
+  };
+  // The app descriptions in the sources list under each comparison table, and the cell text for an unknown version.
+  for (const a of (cmp && cmp.apps) || []) if (a.summary) out[`apps.${a.id}`] = a.summary;
+  out['apps.notListed'] = 'Not listed';
+  const prose = (key, p) => {
+    p.sections.forEach((s, i) => {
+      out[`${key}.sections.${i}.heading`] = s.heading;
+      s.body.forEach((b, j) => { out[`${key}.sections.${i}.body.${j}`] = b; });
+    });
+  };
+  // The short answer on each page is compare.alt.answer.<app> in i18n/compare/, so it is not repeated here.
+  for (const a of (cmp && cmp.alternatives) || []) {
+    const k = `alt.${a.app}`;
+    out[`${k}.title`] = a.title;
+    out[`${k}.description`] = a.description;
+    prose(k, a);
+    a.faq.forEach((f, i) => {
+      out[`${k}.faq.${i}.q`] = f.q;
+      out[`${k}.faq.${i}.a`] = f.a;
+    });
+  }
+  if (C.privacy) {
+    const p = C.privacy;
+    out['privacy.title'] = p.title;
+    out['privacy.description'] = p.description;
+    out['privacy.intro'] = p.intro;
+    out['privacy.updated'] = 'Updated {{DATE}}';
+    out['privacy.translated'] = 'This page is a translation. If it differs from the [English privacy policy](https://harshdayal.dev/maglev/privacy), the English one applies.';
+    prose('privacy', p);
+  }
+  if (C.sponsor) {
+    const p = C.sponsor;
+    out['sponsor.title'] = p.title;
+    out['sponsor.description'] = p.description;
+    out['sponsor.intro'] = p.intro;
+    out['sponsor.ways'] = 'Ways to support Maglev';
+    out['sponsor.copy'] = 'Copy';
+    for (const [card, words] of Object.entries(p.cards)) for (const [k, v] of Object.entries(words)) out[`sponsor.cards.${card}.${k}`] = v;
+    out['sponsor.paysForTitle'] = p.paysForTitle;
+    p.paysFor.forEach((b, i) => { out[`sponsor.paysFor.${i}`] = b; });
+  }
+  Object.assign(out, BRAND_WORDS);
+  for (const [k, v] of Object.entries(dlStrings || {})) out[`dl.${k}`] = v;
+  return out;
+}
+
+/** The brand page's words. Files, sizes and colour values stay in build-site.mjs. */
+const BRAND_WORDS = {
+  'brand.title': 'Maglev brand assets: logo, icon and colours',
+  'brand.description': 'Download the official Maglev app icon, pixel train mark, wordmark SVG, and social preview image, along with the exact brand colour palette.',
+  'brand.breadcrumb': 'Brand',
+  'brand.intro': 'Maglev is a free, open source Android app that downloads almost any link: videos, files, magnets and torrents. Use these files when you write about it or link to it.',
+  'brand.source': 'Source code on GitHub',
+  'brand.releases': 'Releases',
+  'brand.filesTitle': 'Logo files',
+  'brand.download': 'Download {{FORMAT}}',
+  'brand.size.px': '{{W}} by {{H}} px',
+  'brand.size.any': 'scales to any size',
+  'brand.files.icon.title': 'App icon',
+  'brand.files.icon.alt': 'The Maglev app icon: a pixel maglev train with lime and cyan lines on a deep teal square',
+  'brand.files.icon.note': 'The icon as it appears on the home screen.',
+  'brand.files.mark.title': 'Mark',
+  'brand.files.mark.alt': 'The Maglev mark, a pixel maglev train in lime with cyan speed lines',
+  'brand.files.mark.note': 'The train on its own, without the tile.',
+  'brand.files.wordmark.title': 'Wordmark',
+  'brand.files.wordmark.alt': 'The word MAGLEV in light pixel letters',
+  'brand.files.wordmark.note': 'The name in pixel letters. It is light grey, so use it on a dark background.',
+  'brand.files.social.title': 'Social preview',
+  'brand.files.social.alt': 'The Maglev pixel train logo next to the words: Download almost any link. One small app.',
+  'brand.files.social.note': 'The picture shown when a Maglev link is shared.',
+  'brand.coloursTitle': 'Colours',
+  'brand.colours.0': 'App icon tile',
+  'brand.colours.1': 'Train body',
+  'brand.colours.2': 'Speed lines and rails',
+  'brand.colours.3': 'App accent',
+  'brand.colours.4': 'App background',
+  'brand.machinesTitle': 'For machines',
+  'brand.machines': 'The same names, sizes and absolute links are in [brand.json](brand.json).',
+  'brand.usingTitle': 'Using the logo',
+  'brand.using': "The Maglev code is open source under the [GPL-3.0 licence](https://github.com/Kaos599/Maglev/blob/main/LICENSE). That licence covers the code. The project does not give the logo a licence of its own. Please don't change the logo, and don't use it to suggest that Maglev backs something it doesn't.",
+};
+
 /** One translated string. Throws instead of silently shipping English. */
 export function lookup(strings, key) {
   const v = strings && strings[key];

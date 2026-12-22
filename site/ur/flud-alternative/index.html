@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="ur" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maglev بمقابلہ Flud: Android ٹورنٹ کلائنٹ کا دیانت دارانہ موازنہ</title>
+<meta name="description" content="Maglev بمقابلہ Flud: VPN بائنڈنگ، IP بلاک لسٹس اور RSS والے Android ٹورنٹ کلائنٹس۔ Flud میں اشتہارات ہیں؛ Maglev اوپن سورس اور اشتہارات سے پاک ہے۔">
+<link rel="canonical" href="https://harshdayal.dev/maglev/ur/flud-alternative">
+<link rel="alternate" hreflang="en" href="https://harshdayal.dev/maglev/flud-alternative">
+<link rel="alternate" hreflang="fa" href="https://harshdayal.dev/maglev/fa/flud-alternative">
+<link rel="alternate" hreflang="hi" href="https://harshdayal.dev/maglev/hi/flud-alternative">
+<link rel="alternate" hreflang="ur" href="https://harshdayal.dev/maglev/ur/flud-alternative">
+<link rel="alternate" hreflang="bn" href="https://harshdayal.dev/maglev/bn/flud-alternative">
+<link rel="alternate" hreflang="ar" href="https://harshdayal.dev/maglev/ar/flud-alternative">
+<link rel="alternate" hreflang="pt-BR" href="https://harshdayal.dev/maglev/pt/flud-alternative">
+<link rel="alternate" hreflang="es" href="https://harshdayal.dev/maglev/es/flud-alternative">
+<link rel="alternate" hreflang="fr" href="https://harshdayal.dev/maglev/fr/flud-alternative">
+<link rel="alternate" hreflang="zh-Hans" href="https://harshdayal.dev/maglev/zh/flud-alternative">
+<link rel="alternate" hreflang="ja" href="https://harshdayal.dev/maglev/ja/flud-alternative">
+<link rel="alternate" hreflang="de" href="https://harshdayal.dev/maglev/de/flud-alternative">
+<link rel="alternate" hreflang="ko" href="https://harshdayal.dev/maglev/ko/flud-alternative">
+<link rel="alternate" hreflang="ru" href="https://harshdayal.dev/maglev/ru/flud-alternative">
+<link rel="alternate" hreflang="x-default" href="https://harshdayal.dev/maglev/flud-alternative">
+<meta name="theme-color" content="#05070A">
+<meta name="color-scheme" content="dark">
+<meta name="author" content="Harsh Dayal">
+<link rel="author" href="https://harshdayal.dev">
+<link rel="icon" href="/maglev/favicon.ico" sizes="48x48">
+<link rel="icon" href="/maglev/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/maglev/apple-touch-icon.png">
+<link rel="preload" href="/maglev/assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/maglev/assets/site.css">
+<link rel="alternate" type="text/plain" title="llms.txt" href="/maglev/llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Maglev">
+<meta property="og:title" content="Maglev بمقابلہ Flud: Android ٹورنٹ کلائنٹ کا دیانت دارانہ موازنہ">
+<meta property="og:description" content="Maglev بمقابلہ Flud: VPN بائنڈنگ، IP بلاک لسٹس اور RSS والے Android ٹورنٹ کلائنٹس۔ Flud میں اشتہارات ہیں؛ Maglev اوپن سورس اور اشتہارات سے پاک ہے۔">
+<meta property="og:url" content="https://harshdayal.dev/maglev/ur/flud-alternative">
+<meta property="og:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Maglev پکسل ٹرین کا لوگو ان الفاظ کے ساتھ: تقریباً ہر لنک ڈاؤن لوڈ کریں۔ ایک چھوٹی ایپ۔">
+<meta property="og:locale" content="ur_PK">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Maglev بمقابلہ Flud: Android ٹورنٹ کلائنٹ کا دیانت دارانہ موازنہ">
+<meta name="twitter:description" content="Maglev بمقابلہ Flud: VPN بائنڈنگ، IP بلاک لسٹس اور RSS والے Android ٹورنٹ کلائنٹس۔ Flud میں اشتہارات ہیں؛ Maglev اوپن سورس اور اشتہارات سے پاک ہے۔">
+<meta name="twitter:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta name="twitter:image:alt" content="Maglev پکسل ٹرین کا لوگو ان الفاظ کے ساتھ: تقریباً ہر لنک ڈاؤن لوڈ کریں۔ ایک چھوٹی ایپ۔">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://harshdayal.dev/maglev#website",
+      "url": "https://harshdayal.dev/maglev",
+      "name": "Maglev",
+      "publisher": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": [
+        "SoftwareApplication",
+        "MobileApplication"
+      ],
+      "@id": "https://harshdayal.dev/maglev#app",
+      "name": "Maglev",
+      "url": "https://harshdayal.dev/maglev",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Android 7.0 or later",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "isAccessibleForFree": true,
+      "license": "https://github.com/Kaos599/Maglev/blob/main/LICENSE",
+      "downloadUrl": "https://github.com/Kaos599/Maglev/releases/latest",
+      "installUrl": "https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev",
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://harshdayal.dev/maglev/ur/flud-alternative#webpage",
+      "url": "https://harshdayal.dev/maglev/ur/flud-alternative",
+      "isPartOf": {
+        "@id": "https://harshdayal.dev/maglev#website"
+      },
+      "about": {
+        "@id": "https://harshdayal.dev/maglev#app"
+      },
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "breadcrumb": {
+        "@id": "https://harshdayal.dev/maglev/ur/flud-alternative#breadcrumb"
+      },
+      "inLanguage": "ur",
+      "name": "Maglev بمقابلہ Flud: Android ٹورنٹ کلائنٹ کا دیانت دارانہ موازنہ",
+      "description": "Maglev بمقابلہ Flud: VPN بائنڈنگ، IP بلاک لسٹس اور RSS والے Android ٹورنٹ کلائنٹس۔ Flud میں اشتہارات ہیں؛ Maglev اوپن سورس اور اشتہارات سے پاک ہے۔",
+      "mentions": [
+        {
+          "@type": "SoftwareApplication",
+          "name": "Flud",
+          "url": "https://play.google.com/store/apps/details?id=com.delphicoder.flud",
+          "applicationCategory": "UtilitiesApplication",
+          "operatingSystem": "Android"
+        }
+      ],
+      "datePublished": "2026-11-12",
+      "dateModified": "2026-12-22"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://harshdayal.dev/maglev/ur/flud-alternative#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Maglev",
+          "item": "https://harshdayal.dev/maglev/ur"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "ایپس کا موازنہ",
+          "item": "https://harshdayal.dev/maglev/ur/compare"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Maglev بمقابلہ Flud: Android ٹورنٹ کلائنٹ کا دیانت دارانہ موازنہ",
+          "item": "https://harshdayal.dev/maglev/ur/flud-alternative"
+        }
+      ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://harshdayal.dev/#person",
+      "name": "Harsh Dayal",
+      "url": "https://harshdayal.dev",
+      "sameAs": [
+        "https://github.com/Kaos599"
+      ]
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "کیا Flud کی طرح Maglev میں بھی اشتہارات ہیں؟",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "نہیں۔ Maglev GPL-3.0 کے تحت اوپن سورس ہے، اس میں اشتہارات اور ان ایپ خریداری نہیں۔ Flud کے مفت Google Play ورژن میں اشتہارات ہیں اور انہیں ہٹانے کے لیے ان ایپ خریداری ہے۔"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "کیا Flud کی طرح Maglev بھی VPN منقطع ہونے پر رک جاتا ہے؟",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "جی ہاں۔ اگر آپ کا VPN منقطع ہو جائے تو دونوں ایپس ٹرانسفرز روک دیتی ہیں (Flud VPN انٹرفیس سے بائنڈ ہوتا ہے؛ Maglev کا Only download over a VPN سوئچ ہے)۔"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "کیا Flud میں ایسی کوئی چیز ہے جو Maglev میں نہیں؟",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Flud میں دو پین والا ٹیبلٹ UI، ہر کنکشن کے لیے tracker/peer پراکسی سیٹنگز، اور Google Play کے ذریعے تقسیم ہے۔"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "کیا Maglev میں RSS فیڈز اور صرف Wi-Fi کے قواعد ہیں؟",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "جی ہاں۔ دونوں ایپس RSS خودکار ڈاؤن لوڈ قواعد اور صرف Wi-Fi ڈاؤن لوڈنگ کو سپورٹ کرتی ہیں۔"
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">مواد پر جائیں</a>
+<a class="maker-link strip dither" href="https://harshdayal.dev" rel="author"><span class="wrap strip-in"><span class="plate"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>ہرش کی دیگر تخلیقات</span><span class="strip-url">harshdayal.dev</span></span></span></a>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="/maglev/ur"><img src="/maglev/assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
+    <nav class="links" aria-label="مرکزی مینو">
+      <a href="/maglev/ur#features">خصوصیات</a>
+      <a href="/maglev/docs/ur">دستاویزات</a>
+      <a href="/maglev/ur/compare" aria-current="page">موازنہ</a>
+      <a href="/maglev/ur#install">انسٹال کریں</a>
+      <a href="/maglev/ur#faq">عام سوالات</a>
+      <a href="/maglev/ur/sponsor">اسپانسر کریں</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="مینو"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg><span>مینو</span></summary>
+      <nav aria-label="مینو">
+        <a href="/maglev/ur#features">خصوصیات</a>
+        <a href="/maglev/docs/ur">دستاویزات</a>
+        <a href="/maglev/ur/compare" aria-current="page">موازنہ</a>
+        <a href="/maglev/ur#install">انسٹال کریں</a>
+        <a href="/maglev/ur#faq">عام سوالات</a>
+        <a href="/maglev/ur/sponsor">اسپانسر کریں</a>
+        <a href="/maglev/ur/privacy">رازداری</a>
+      </nav>
+    </details>
+    <details class="lang-menu">
+      <summary aria-label="UR: زبان">UR<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <nav aria-label="زبان">
+        <a href="/maglev/flud-alternative" hreflang="en" lang="en">English</a>
+        <a href="/maglev/fa/flud-alternative" hreflang="fa" lang="fa">فارسی</a>
+        <a href="/maglev/hi/flud-alternative" hreflang="hi" lang="hi">हिन्दी</a>
+        <a href="/maglev/ur/flud-alternative" hreflang="ur" lang="ur" aria-current="page">اردو</a>
+        <a href="/maglev/bn/flud-alternative" hreflang="bn" lang="bn">বাংলা</a>
+        <a href="/maglev/ar/flud-alternative" hreflang="ar" lang="ar">العربية</a>
+        <a href="/maglev/pt/flud-alternative" hreflang="pt-BR" lang="pt-BR">Português</a>
+        <a href="/maglev/es/flud-alternative" hreflang="es" lang="es">Español</a>
+        <a href="/maglev/fr/flud-alternative" hreflang="fr" lang="fr">Français</a>
+        <a href="/maglev/zh/flud-alternative" hreflang="zh-Hans" lang="zh-Hans">中文</a>
+        <a href="/maglev/ja/flud-alternative" hreflang="ja" lang="ja">日本語</a>
+        <a href="/maglev/de/flud-alternative" hreflang="de" lang="de">Deutsch</a>
+        <a href="/maglev/ko/flud-alternative" hreflang="ko" lang="ko">한국어</a>
+        <a href="/maglev/ru/flud-alternative" hreflang="ru" lang="ru">Русский</a>
+      </nav>
+    </details>
+    <a class="gh" href="https://github.com/Kaos599/Maglev" rel="noopener" aria-label="GitHub"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHub</span></a>
+    <a class="btn primary dl" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7 ڈاؤن لوڈ کریں"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>ڈاؤن لوڈ</span></a>
+  </div>
+</header>
+<script src="/maglev/assets/site.js" defer></script>
+<script type="application/json" id="dl-strings">{"use.arm64":"زیادہ تر فونز کے لیے","use.universal":"کسی بھی ڈیوائس کے لیے","use.x86_64":"Chromebooks اور ایمولیٹرز کے لیے","file.arm64-v8a":"پچھلے چھ سال کے زیادہ تر فون","file.armeabi-v7a":"پرانے 32 بٹ فون","file.x86_64":"Chromebooks اور ایمولیٹرز","file.universal":"کسی بھی ڈیوائس کے لیے، اگر آپ کو یقین نہ ہو","button":"تازہ ترین ڈاؤن لوڈ کریں","buttonTitle":"Maglev {{VERSION}} ڈاؤن لوڈ کریں","recommended":"تجویز کردہ","picked":"آپ کے فون کے لیے منتخب","heading":"Maglev {{VERSION}} ڈاؤن لوڈ ہو رہا ہے","headingDesktop":"اپنے فون پر Maglev حاصل کریں","latest":"تازہ ترین: Maglev {{VERSION}}","released":"جاری ہوا: {{DATE}}","next":"اگلا قدم: انسٹال کرنے کے لیے فائل پر ٹیپ کریں۔ نیچے مرحلہ 2 بتاتا ہے کہ یہ کیسے کرنا ہے۔","pickTitle":"کوئی اور فائل چنیں","pickTitleDesktop":"یا کوئی فائل ڈاؤن لوڈ کریں","olderTitle":"پرانے ورژنز","qrTitle":"اپنے Android فون سے اسکین کریں","qrText":"Maglev ایک Android ایپ ہے۔ اسے حاصل کرنے کے لیے اپنے فون سے یہ اسکین کریں۔","qrAlt":"QR کوڈ جو فون پر یہ صفحہ کھولتا ہے","close":"بند کریں","didntStart":"شروع نہیں ہوا؟","again":"دوبارہ ڈاؤن لوڈ کریں","allReleases":"GitHub پر تمام ریلیزز"}</script>
+<script src="/maglev/assets/download.js" defer></script>
+<main id="main">
+<section class="page-head" aria-labelledby="page-title">
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="crumbs" aria-label="بریڈ کرمب"><ol><li><a href="/maglev/ur">Maglev</a></li><li><a href="/maglev/ur/compare">ایپس کا موازنہ</a></li><li aria-current="page">Maglev بمقابلہ Flud: Android ٹورنٹ کلائنٹ کا دیانت دارانہ موازنہ</li></ol></nav>
+    <h1 id="page-title">Maglev بمقابلہ Flud: Android ٹورنٹ کلائنٹ کا دیانت دارانہ موازنہ</h1>
+    <p class="lede">Maglev اور Flud دونوں magnet لنکس، فائل کا انتخاب، ڈاؤن لوڈ کے دوران فائلیں منتقل کرنا، IP بلاک لسٹس، VPN تحفظ اور RSS فیڈز کے ساتھ ٹورنٹس چلاتے ہیں۔ Flud ایک مخصوص Play Store ٹورنٹ کلائنٹ ہے جس میں ٹیبلٹ لے آؤٹ اور اشتہارات ہیں (IAP سے ہٹائے جا سکتے ہیں)۔ Maglev GPL-3.0 اوپن سورس ہے، اس میں اشتہار نہیں، اور اس میں ویب فائلیں، ویڈیو لنکس، براؤزر اور ٹورنٹ تلاش شامل ہیں۔</p>
+    <p class="meta">2 دسمبر، 2026 کو Flud کے اپنے صفحات اور اسٹور لسٹنگ سے جانچا گیا۔ جو بات وہ صفحات درج نہیں کرتے، وہ «نہیں» شمار ہوتی ہے۔</p>
+  </div>
+</section>
+
+<section class="cmp-full" aria-labelledby="table-title">
+  <div class="wrap">
+    <h2 id="table-title" class="h2">ساتھ ساتھ</h2>
+    <p class="section-lede">Flud کا بنیادی خاکہ پہلے آتا ہے، اس کے بعد وہ جگہیں جہاں دونوں ایپس مختلف ہیں۔ <a href="/maglev/ur/compare" rel="noopener">مکمل موازنہ</a> میں ہر قطار موجود ہے۔</p>
+    <div class="table-scroll" role="region" aria-label="Maglev کا Flud سے موازنہ" tabindex="0">
+      <table class="cmp">
+        <caption class="vh">Maglev کا Flud سے موازنہ</caption>
+        <thead><tr><th scope="col"><span class="vh">خصوصیت</span></th><th scope="col" class="me"><a href="https://github.com/Kaos599/Maglev" rel="noopener">Maglev</a><span class="kind">اوپن سورس</span></th><th scope="col"><a href="https://play.google.com/store/apps/details?id=com.delphicoder.flud" rel="noopener">Flud</a><span class="kind">کلوزڈ سورس</span></th></tr></thead>
+        <tbody>
+          <tr class="grp"><th scope="colgroup" colspan="3">ٹورنٹ کلائنٹ</th></tr>
+          <tr><th scope="row"><span class="rl">ٹورنٹس</span><span class="help">BitTorrent کے ذریعے شیئر ہونے والی فائلیں ⁦.torrent⁩ فائل یا میگنیٹ لنک سے ڈاؤن لوڈ کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td></tr>
+          <tr><th scope="row"><span class="rl">میگنیٹ لنکس</span><span class="help">⁦magnet:⁩ لنک سے براہ راست ٹورنٹ شروع کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td></tr>
+          <tr><th scope="row"><span class="rl">ٹورنٹ کے اندر سے فائلیں چنیں</span><span class="help">چنیں کہ کون سی فائلیں ڈاؤن لوڈ ہوں اور ایک کو پہلے ڈاؤن لوڈ کے لیے نشان زد کریں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td></tr>
+          <tr><th scope="row"><span class="rl">ترتیب وار ڈاؤن لوڈ / ڈاؤن لوڈ کے دوران چلائیں</span><span class="help">حصے ترتیب سے لاتا ہے تاکہ ویڈیو مکمل ہونے سے پہلے دیکھنا شروع کر سکیں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>جزوی</span><sup><a href="#note-1" id="ref-1" aria-label="نوٹ 1">1</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">ڈاؤن لوڈ کے دوران فائلیں منتقل کریں</span><span class="help">ڈاؤن لوڈ کے درمیان ٹورنٹ کا منزل فولڈر بدلتا ہے، پیش رفت کھوئے بغیر۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-2" id="ref-2" aria-label="نوٹ 2">2</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">⁦.torrent⁩ فائلیں بنائیں</span><span class="help">فون کی فائلوں یا فولڈرز سے نیا ⁦.torrent⁩ فائل بناتا ہے۔</span></th><td class="me"><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">BitTorrent v2 (BEP 52)</span><span class="help">صرف BitTorrent v2 والے ٹورنٹس اور v2 میٹا ڈیٹا سپورٹ کرتا ہے۔</span></th><td class="me"><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span><sup><a href="#note-3" id="ref-3" aria-label="نوٹ 3">3</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">IP بلاک لسٹ / فلٹرنگ</span><span class="help">IP بلاک لسٹ فائل لوڈ کرتا ہے تاکہ درج پیئر پتوں سے کنکشن سے انکار ہو۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-4" id="ref-4" aria-label="نوٹ 4">4</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-5" id="ref-5" aria-label="نوٹ 5">5</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">پراکسی کی سپورٹ</span><span class="help">پیئر، ٹریکر یا ڈاؤن لوڈ ٹریفک کو پراکسی سرور کے ذریعے بھیجتا ہے۔</span></th><td class="me"><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>جزوی</span><sup><a href="#note-6" id="ref-6" aria-label="نوٹ 6">6</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-7" id="ref-7" aria-label="نوٹ 7">7</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">خودکار ڈاؤن لوڈ قواعد کے ساتھ RSS فیڈز</span><span class="help">فیڈ کی پیروی کرتا ہے اور میل کھاتے ریلیز خود بخود شامل کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td></tr>
+          <tr><th scope="row"><span class="rl">بہت سے ٹورنٹ ذرائع میں تلاش</span><span class="help">ایک تلاش کا خانہ جو ایک ساتھ 40+ عوامی ٹورنٹ ذرائع سے پوچھتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">ضم شدہ نتائج اور جعلی اپ لوڈ کی تنبیہات</span><span class="help">ذرائع کے درمیان ڈپلیکیٹ ٹورنٹس ضم کرتا ہے اور جعلی اپ لوڈز کے لیے مشہور ذرائع پر تنبیہ کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">تلاش کے نتائج کو سائز سے فلٹر کریں</span><span class="help">تلاش کے نتائج کو سلائیڈر یا بالکل KB/MB/GB/TB رینج سے فلٹر کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">اپنا Jackett یا Prowlarr انڈیکسر شامل کریں</span><span class="help">اپنے انڈیکسر کو اس کی API کلید کے ساتھ محفوظ اسٹوریج میں رکھتے ہوئے تلاش سے جوڑتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">کسی شو کی پیروی کریں یا تلاش پر نظر رکھیں</span><span class="help">کسی شو یا تلاش کے استفسار کی پس منظر میں پیروی کرتا ہے اور نئی مماثلتیں دکھاتا یا ڈاؤن لوڈ کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">کنٹرول</th></tr>
+          <tr><th scope="row"><span class="rl">رفتار کی حدیں</span><span class="help">ڈاؤن لوڈ یا اپ لوڈ کی رفتار کی حد مقرر کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span><sup><a href="#note-8" id="ref-8" aria-label="نوٹ 8">8</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">ڈاؤن لوڈ شیڈولنگ</span><span class="help">ڈاؤن لوڈز کب چلیں یا سست ہوں، اس کا شیڈول مقرر کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">کم بیٹری پر روک دیتا ہے</span><span class="help">بیٹری کم ہونے پر ڈاؤن لوڈز روک دیتا ہے (Maglev میں صرف چارجنگ کا اختیار بھی ہے)۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">کوئیک سیٹنگز ٹائل</span><span class="help">Android کے کوئیک سیٹنگز پینل میں ایک ٹوگل ٹائل۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">ٹیبلٹ یا Android TV کا لے آؤٹ</span><span class="help">ٹیبلٹس کے لیے مخصوص کثیر پین UI یا Android TV کا Leanback انٹرفیس۔</span></th><td class="me"><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span><sup><a href="#note-9" id="ref-9" aria-label="نوٹ 9">9</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-10" id="ref-10" aria-label="نوٹ 10">10</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">اختیاری AI اسسٹنٹ</span><span class="help">ایک چیٹ مددگار جو تلاش کرتا ہے، اسٹوریج جانچتا ہے اور آپ کی تصدیق کا انتظار کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-11" id="ref-11" aria-label="نوٹ 11">11</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">اسٹور کے باہر خود اپ ڈیٹ ہوتا ہے</span><span class="help">نیا ورژن ڈھونڈتا ہے اور GitHub سے انسٹال ہونے پر اپ ڈیٹس ڈاؤن لوڈ کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-12" id="ref-12" aria-label="نوٹ 12">12</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">بیک اپ اور بحالی</span><span class="help">ترتیبات اور ڈاؤن لوڈ فہرستیں ایک فائل میں برآمد کرتا ہے جسے آپ دوسرے فون پر بحال کر سکیں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-13" id="ref-13" aria-label="نوٹ 13">13</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">کم از کم Android ورژن</span><span class="help">وہ قدیم ترین Android ورژن جسے ایپ سپورٹ کرتی ہے۔</span></th><td class="me"><span class="cv t">Android 7</span></td><td><span class="cv t">درج نہیں</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">قیمت اور رازداری</th></tr>
+          <tr><th scope="row"><span class="rl">اوپن سورس</span><span class="help">سورس کوڈ عوامی ہے، اس لیے کوئی بھی اسے پڑھ یا بلڈ کر سکتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">بغیر اشتہارات</span><span class="help">ایپ کوئی اشتہار نہیں دکھاتی۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span><sup><a href="#note-14" id="ref-14" aria-label="نوٹ 14">14</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">بغیر تجزیات یا ٹریکنگ</span><span class="help">کوئی تجزیات یا ٹریکنگ SDK نہیں؛ صرف ان سائٹس اور ذرائع سے رابطہ جو آپ استعمال کریں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span><sup><a href="#note-15" id="ref-15" aria-label="نوٹ 15">15</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">بغیر ان ایپ خریداری</span><span class="help">ایپ کے اندر کچھ بھی خریداری کے پیچھے بند نہیں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">لنک ڈاؤن لوڈنگ</th></tr>
+          <tr><th scope="row"><span class="rl">سادہ فائل لنکس (http/https)</span><span class="help">کسی بھی فائل کو براہ راست HTTP یا HTTPS ویب پتے سے ڈاؤن لوڈ کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">کثیر حصوں والے لنک کی رفتار بڑھانا</span><span class="help">تیز ڈاؤن لوڈ کے لیے فائل کو بیک وقت متعدد کنکشنز میں تقسیم کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-16" id="ref-16" aria-label="نوٹ 16">16</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">لنکس کو روکیں، جاری رکھیں اور دوبارہ کوشش کریں</span><span class="help">ڈاؤن لوڈ روکتا ہے اور بعد میں، ری اسٹارٹ کے بعد بھی، خودکار دوبارہ کوششوں کے ساتھ وہیں سے جاری رکھتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-17" id="ref-17" aria-label="نوٹ 17">17</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">میعاد ختم شدہ ڈاؤن لوڈ لنک تازہ کریں</span><span class="help">وقت سے باہر ہو چکا سرور URL بدلتا ہے اور صفر سے شروع کیے بغیر جاری رکھتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-18" id="ref-18" aria-label="نوٹ 18">18</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">نوٹیفکیشن کے ساتھ پس منظر میں ڈاؤن لوڈز</span><span class="help">ایپ سے باہر جانے پر بھی ڈاؤن لوڈز جاری رہتے ہیں، پیش رفت کے نوٹیفکیشن کے ساتھ۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-19" id="ref-19" aria-label="نوٹ 19">19</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">ڈاؤن لوڈ کا فولڈر کھولیں</span><span class="help">مکمل شدہ ڈاؤن لوڈ سے سیدھا آپ کے فائل مینیجر میں اس کے فولڈر پر جاتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-20" id="ref-20" aria-label="نوٹ 20">20</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">موبائل ڈیٹا پر بڑے اضافے سے پہلے پوچھتا ہے</span><span class="help">فائل کا سائز دکھاتا ہے اور موبائل ڈیٹا پر شامل کرنے سے پہلے تصدیق کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-21" id="ref-21" aria-label="نوٹ 21">21</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">ویڈیو ڈاؤن لوڈنگ</th></tr>
+          <tr><th scope="row"><span class="rl">یوٹیوب، انسٹاگرام، ایکس، ٹک ٹاک اور بہت سی دیگر سائٹس سے ویڈیو صفحات</span><span class="help">صفحے کے لنک سے براہ راست یوٹیوب اور دیگر ویڈیو پلیٹ فارمز کی ویڈیوز محفوظ کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-22" id="ref-22" aria-label="نوٹ 22">22</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">ویڈیو کوالٹی یا صرف آڈیو چنیں</span><span class="help">شروع کرنے سے پہلے ریزولوشن چنیں یا صرف آڈیو ٹریک ڈاؤن لوڈ کریں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-23" id="ref-23" aria-label="نوٹ 23">23</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">آڈیو (جیسے MP3) میں تبدیل کریں اور بٹ ریٹ کے اختیارات</span><span class="help">نکالے گئے آڈیو کو MP3 یا M4A میں دوبارہ انکوڈ کرتا ہے، یا پسندیدہ آڈیو کوڈیکس اور بٹ ریٹ چنتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-24" id="ref-24" aria-label="نوٹ 24">24</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">مکمل پلے لسٹس ڈاؤن لوڈ کریں</span><span class="help">پوری پلے لسٹ یا چینل لاتا ہے اور آپ کو آئٹم چننے یا بیچ میں تبدیل کرنے دیتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-25" id="ref-25" aria-label="نوٹ 25">25</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">میٹا ڈیٹا، ابواب اور کور آرٹ شامل کریں</span><span class="help">عنوان، فنکار، ابواب اور تھمب نیل کا کور آرٹ محفوظ فائل میں لکھتا ہے۔</span></th><td class="me"><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>جزوی</span><sup><a href="#note-26" id="ref-26" aria-label="نوٹ 26">26</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">ویڈیو سائٹ سے کیپشنز شامل کریں یا محفوظ کریں</span><span class="help">یوٹیوب یا ویڈیو سائٹ کے کیپشنز ڈاؤن لوڈ کرتا ہے اور ویڈیو کے ساتھ شامل یا محفوظ کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-27" id="ref-27" aria-label="نوٹ 27">27</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">نجی yt-dlp ویڈیوز کے لیے کوکیز اور سائن اِن</span><span class="help">ایپ کے اندر سائن اِن کرتا ہے یا ⁦cookies.txt⁩ درآمد کرتا ہے تاکہ yt-dlp نجی یا عمر کی پابندی والی ویڈیوز لا سکے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-28" id="ref-28" aria-label="نوٹ 28">28</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">محفوظ ویڈیوز کے لیے سب ٹائٹلز ڈھونڈتا ہے</span><span class="help">پہلے سے ڈاؤن لوڈ شدہ ویڈیو یا ٹورنٹ کے اندر کی ویڈیو کے لیے 22 بیرونی سب ٹائٹل ذرائع میں تلاش کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-29" id="ref-29" aria-label="نوٹ 29">29</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">براؤزر اور اسٹریمز</th></tr>
+          <tr><th scope="row"><span class="rl">بلٹ اِن براؤزر</span><span class="help">بک مارکس اور ہسٹری کے ساتھ ایپ کے اندر عام ویب سائٹس براؤز کریں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-30" id="ref-30" aria-label="نوٹ 30">30</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">براؤزر میں اشتہارات روکنا</span><span class="help">بلٹ اِن براؤزر میں اشتہارات اور ٹریکرز کو لوڈ ہونے سے پہلے روکتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-31" id="ref-31" aria-label="نوٹ 31">31</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">براؤزر ٹیبز</span><span class="help">ایک وقت میں کئی صفحات کھلا رکھتا ہے اور ان کے درمیان بدلتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">پاپ اپ اور ری ڈائریکٹ کا کنٹرول</span><span class="help">وہ پاپ اپس اور ری ڈائریکٹس روکے رکھتا ہے جن پر آپ نے ٹیپ نہیں کیا، جب تک آپ اجازت یا بلاک نہ کریں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">کرپٹو مائننگ اسکرپٹس روکتا ہے اور HTTPS پر اپ گریڈ کرتا ہے</span><span class="help">مشہور مائننگ ڈومینز بلاک کرتا ہے اور HTTP پر واپس جانے سے پہلے HTTPS آزمانے کی کوشش کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">اشتہاروں کی فہرست خود اپ ڈیٹ ہوتی ہے</span><span class="help">Wi-Fi پر روزانہ بلاک لسٹیں تازہ کرتا ہے، ایپ اپ ڈیٹ کے بغیر۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-32" id="ref-32" aria-label="نوٹ 32">32</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">صفحے میں تلاش</span><span class="help">بلٹ اِن براؤزر میں کھلے صفحے پر الفاظ تلاش کرتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">ویب صفحے پر ویڈیوز اور فائلیں ڈھونڈتا ہے</span><span class="help">صفحہ جو ویڈیوز اور فائلیں چلاتا یا لنک کرتا ہے انہیں دکھاتا ہے، تاکہ آپ صفحے کی کوکیز کے ساتھ محفوظ کر سکیں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span><sup><a href="#note-33" id="ref-33" aria-label="نوٹ 33">33</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">HLS (m3u8) اسٹریمز محفوظ کرتا ہے</span><span class="help">ویب صفحات سے کثیر حصوں والی ⁦.m3u8⁩ اسٹریمز ڈاؤن لوڈ کر کے ایک فائل میں جوڑتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">DASH اسٹریمز محفوظ کرتا ہے</span><span class="help">ویب صفحات سے کثیر حصوں والی ⁦.mpd⁩ اسٹریمز ڈاؤن لوڈ کر کے ویڈیو اور آڈیو جوڑتا ہے۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">AES-128 انکرپٹڈ HLS محفوظ کرتا ہے</span><span class="help">معیاری AES-128 سے انکرپٹ اسٹریمز محفوظ کرتا ہے (کبھی DRM نہیں)۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">اسٹریم کی کوالٹی اور آڈیو زبان چنتا ہے</span><span class="help">براؤزر کے HLS/DASH اسٹریمز پر ویڈیو ریزولوشن اور آڈیو ٹریک کی زبان چنیں۔</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>ہاں</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+          <tr><th scope="row"><span class="rl">لائیو اسٹریمز محفوظ کرتا ہے</span><span class="help">نشرات کو چلتے ہوئے محفوظ کرتا ہے۔</span></th><td class="me"><span class="cv soon"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6 2h12v2H6zM2 6h2v12H2zm18 0h2v12h-2zm-2-2h2v2h-2zM4 4h2v2H4zm2 18h12v-2H6zm12-2h2v-2h-2zM4 20h2v-2H4zm7-14h2v7h-2zm2 7h2v2h-2zm2 2h2v2h-2z"/></svg>ابھی نہیں</span><sup><a href="#note-34" id="ref-34" aria-label="نوٹ 34">34</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>نہیں</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <details class="more src-toggle" id="sources">
+      <summary>ذرائع اور نوٹس (34 نوٹس, 2 ایپس)</summary>
+      <div class="more-body">
+        <ol class="notes">
+          <li id="note-1"><b>Flud, ترتیب وار ڈاؤن لوڈ / ڈاؤن لوڈ کے دوران چلائیں:</b> ترتیب وار ڈاؤن لوڈنگ کا ذکر کرتا ہے (شروع سے ترتیب میں حصے لانا)، بلٹ اِن ویڈیو پلے بیک کا نہیں۔ <a href="#ref-1" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-2"><b>Flud, ڈاؤن لوڈ کے دوران فائلیں منتقل کریں:</b> سرکاری ویب سائٹ (delphisoftwares.com) ڈاؤن لوڈ کے دوران فائلیں منتقل کرنے کا ذکر کرتی ہے۔ <a href="#ref-2" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-3"><b>Maglev, BitTorrent v2 (BEP 52):</b> librqbit کے ذریعے BitTorrent v1 اور ہائبرڈ ٹورنٹس سپورٹ کرتا ہے؛ صرف v2 والے میگنیٹس مسترد ہوتے ہیں۔ <a href="#ref-3" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-4"><b>Maglev, IP بلاک لسٹ / فلٹرنگ:</b> ترتیبات ← نیٹ ورک ← اعلیٰ درجے میں بلاک لسٹ فائل قبول کی جاتی ہے۔ <a href="#ref-4" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-5"><b>Flud, IP بلاک لسٹ / فلٹرنگ:</b> سرکاری ویب سائٹ پیئر کنکشنز سے انکار کے لیے بلاک لسٹ لوڈ کرنے کا ذکر کرتی ہے۔ <a href="#ref-5" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-6"><b>Maglev, پراکسی کی سپورٹ:</b> ترتیبات ← نیٹ ورک ← اعلیٰ درجے میں SOCKS5 پراکسی (صرف پیئر اور ویب ٹریفک) سپورٹ کرتا ہے؛ HTTP پراکسی سپورٹ نہیں۔ <a href="#ref-6" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-7"><b>Flud, پراکسی کی سپورٹ:</b> سرکاری ویب سائٹ ہر کنکشن قسم کے لیے ٹریکرز اور پیئرز کے لیے پراکسی سپورٹ کا ذکر کرتی ہے۔ <a href="#ref-7" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-8"><b>Flud, رفتار کی حدیں:</b> Flud کی سرکاری سائٹ اس بات پر زور دیتی ہے کہ ڈاؤن لوڈ یا اپ لوڈ پر رفتار کی کوئی حد نہیں۔ <a href="#ref-8" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-9"><b>Maglev, ٹیبلٹ یا Android TV کا لے آؤٹ:</b> صرف فون کا پورٹریٹ UI؛ ٹیبلٹس اور Chromebooks پر چلتا ہے لیکن تقسیم شدہ پین یا TV لے آؤٹ کے بغیر۔ <a href="#ref-9" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-10"><b>Flud, ٹیبلٹ یا Android TV کا لے آؤٹ:</b> سرکاری ویب سائٹ ٹیبلٹس کے لیے بنایا گیا دو پین والا لے آؤٹ درج کرتی ہے۔ <a href="#ref-10" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-11"><b>Maglev, اختیاری AI اسسٹنٹ:</b> اختیاری اور بطور ڈیفالٹ بند۔ OpenRouter، OpenAI، Anthropic، Groq، Google Gemini، یا مقامی/اپنی مرضی کے سرور کے لیے آپ کی اپنی کلید استعمال کرتا ہے۔ <a href="#ref-11" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-12"><b>Maglev, اسٹور کے باہر خود اپ ڈیٹ ہوتا ہے:</b> دستخط شدہ ریلیز معلومات کے ساتھ روزانہ پس منظر میں جانچ، ہیش کی تصدیق، دوبارہ شروع ہونے والے ڈاؤن لوڈز اور github.com فال بیک۔ <a href="#ref-12" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-13"><b>Maglev, بیک اپ اور بحالی:</b> ترتیبات، تلاش کے ذرائع، فیڈز، بک مارکس، ٹورنٹس، ڈاؤن لوڈز اور اختیاری اعداد و شمار برآمد کرتا ہے (API کلیدیں کبھی نہیں)۔ <a href="#ref-13" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-14"><b>Flud, بغیر اشتہارات:</b> مفت ورژن میں اشتہارات ہیں؛ ایک بار کی ان ایپ خریداری انہیں ہٹا دیتی ہے۔ <a href="#ref-14" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-15"><b>Flud, بغیر تجزیات یا ٹریکنگ:</b> پلے ڈیٹا سیفٹی ایپ کی سرگرمی، ایپ کی معلومات اور ڈیوائس IDs درج کرتی ہے۔ <a href="#ref-15" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-16"><b>Maglev, کثیر حصوں والے لنک کی رفتار بڑھانا:</b> ہر HTTP/HTTPS ڈاؤن لوڈ کے لیے 1 سے 32 بیک وقت حصے، سرور کے حصوں کو محدود کرنے پر خود بخود کم ہو جاتے ہیں۔ <a href="#ref-16" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-17"><b>Maglev, لنکس کو روکیں، جاری رکھیں اور دوبارہ کوشش کریں:</b> روکنا، جاری رکھنا اور قابل ترتیب خودکار دوبارہ کوشش (1، 5، 15 یا 60 منٹ) ایپ یا فون کے ری اسٹارٹ کے بعد بھی برقرار رہتی ہے۔ <a href="#ref-17" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-18"><b>Maglev, میعاد ختم شدہ ڈاؤن لوڈ لنک تازہ کریں:</b> ڈاؤن لوڈ کے صفحے پر «لنک تبدیل کریں» ہر وقت کام کرتا ہے، چلتے یا سست ہوتے وقت بھی۔ اسی فائل یا مرر کا نیا لنک موجودہ پیش رفت رکھتا ہے؛ مختلف فائل پر پہلے آپ سے پوچھا جاتا ہے۔ <a href="#ref-18" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-19"><b>Maglev, نوٹیفکیشن کے ساتھ پس منظر میں ڈاؤن لوڈز:</b> فور گراؤنڈ سروس، «سب روکیں»، «سب جاری رکھیں» اور «بند کریں» کے اقدامات کے ساتھ، نیز Android 16 اور بعد کے ورژن پر لائیو حالت چپ۔ <a href="#ref-19" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-20"><b>Maglev, ڈاؤن لوڈ کا فولڈر کھولیں:</b> مکمل شدہ آئٹمز «کھولیں»، «شیئر کریں» اور «فولڈر کھولیں» پیش کرتے ہیں۔ <a href="#ref-20" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-21"><b>Maglev, موبائل ڈیٹا پر بڑے اضافے سے پہلے پوچھتا ہے:</b> شامل کریں کی اسکرینیں، تلاش اور فیڈز فائل کے سائز دکھاتی ہیں اور موبائل ڈیٹا پر شروع کرنے سے پہلے پوچھتی ہیں۔ <a href="#ref-21" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-22"><b>Maglev, یوٹیوب، انسٹاگرام، ایکس، ٹک ٹاک اور بہت سی دیگر سائٹس سے ویڈیو صفحات:</b> فون پر yt-dlp استعمال کرتا ہے۔ لنک شیئر کریں تو کارڈ فوراً کھل جاتا ہے، اسی ایپ کے اوپر جس میں آپ تھے۔ یوٹیوب، انسٹاگرام، ایکس، ٹک ٹاک، SoundCloud، Twitch کلپس، Bilibili اور مزید کام کرتے ہیں، اور yt-dlp جو بھی دوسری سائٹ پڑھ سکتا ہے، اس کا لنک بھی آزمایا جاتا ہے۔ براؤزر میں ڈاؤن لوڈ کو دیر تک دبانا بھی کام کرتا ہے۔ <a href="#ref-22" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-23"><b>Maglev, ویڈیو کوالٹی یا صرف آڈیو چنیں:</b> 4K تک، 8 ویڈیو کوالٹیز تک دکھاتا ہے، اور صرف آڈیو بھی۔ جب ویڈیو میں ڈب ہوں تو آواز کی زبان چننے دیتا ہے، اور ویڈیو اور آواز کے حصے خود بخود جوڑ دیتا ہے۔ <a href="#ref-23" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-24"><b>Maglev, آڈیو (جیسے MP3) میں تبدیل کریں اور بٹ ریٹ کے اختیارات:</b> صرف آڈیو سائٹ کی آواز کی فائلیں بٹ ریٹ کے حساب سے ان کے سائز کے ساتھ دکھاتا ہے اور بہترین کو ویسے ہی محفوظ کرتا ہے (Opus کو ٹیگ شدہ ⁦.opus⁩، AAC کو ⁦.m4a⁩)، Opus یا M4A کے طور پر، یا فون پر اسے MP3 میں تبدیل کرتا ہے، عنوان، فنکار اور کور کے ساتھ۔ MP3 متغیر بٹ ریٹ یا 96 سے 320 kbps ہو سکتا ہے۔ <a href="#ref-24" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-25"><b>Maglev, مکمل پلے لسٹس ڈاؤن لوڈ کریں:</b> پلے لسٹ لنک «ویڈیوز چنیں» کھولتا ہے جس میں ہر ویڈیو نشان زد ہوتی ہے، ایک بار میں 100 پڑھتا ہے اور نشان زدہ ویڈیوز پس منظر میں شامل کرتا ہے، ہر ایک کے نتیجے کی اطلاع کے ساتھ۔ <a href="#ref-25" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-26"><b>Maglev, میٹا ڈیٹا، ابواب اور کور آرٹ شامل کریں:</b> MP3 یا Opus فائل کو عنوان، اپ لوڈر اور کور آرٹ ٹیگ کے طور پر ملتے ہیں۔ ویڈیو فائلیں اور M4A آڈیو بغیر شامل شدہ میٹا ڈیٹا محفوظ ہوتے ہیں، اور کوئی ابواب نہیں لکھے جاتے۔ <a href="#ref-26" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-27"><b>Maglev, ویڈیو سائٹ سے کیپشنز شامل کریں یا محفوظ کریں:</b> ڈاؤن لوڈ کے اختیارات سائٹ کے اپنے سب ٹائٹلز محفوظ کر سکتے ہیں، ہر زبان ویڈیو کے ساتھ اپنی الگ فائل میں۔ یہ محفوظ ویڈیوز اور ٹورنٹس کے لیے 21 مفت سب ٹائٹل ذرائع، نیز اپنی مفت کلید کے ساتھ OpenSubtitles.com بھی ڈھونڈتا ہے۔ <a href="#ref-27" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-28"><b>Maglev, نجی yt-dlp ویڈیوز کے لیے کوکیز اور سائن اِن:</b> Maglev کے براؤزر میں کسی سائٹ پر سائن اِن کریں تو Maglev وہ سائن اِن ان ویڈیوز کے لیے استعمال کرتا ہے جنہیں اس کی ضرورت ہو، صرف ان سائٹس پر جنہیں آپ فہرست میں شامل کریں۔ کمپیوٹر سے لیا گیا ⁦cookies.txt⁩ فائل بھی کام کرتا ہے، جو فون پر انکرپٹڈ رکھا جاتا ہے۔ <a href="#ref-28" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-29"><b>Maglev, محفوظ ویڈیوز کے لیے سب ٹائٹلز ڈھونڈتا ہے:</b> 21 مفت ذرائع بغیر اکاؤنٹ کے ڈھونڈتا ہے (Gestdown اور Subf2m بطور ڈیفالٹ آن، 19 علاقائی سوئچز) نیز اپنی مفت API کلید کے ساتھ OpenSubtitles.com، Subtis، Napisy24 اور OpenSubtitles پر فائل فنگر پرنٹ سے مماثلت رکھتا ہے، سیزن کے لیے ایک ٹیپ مماثلت سپورٹ کرتا ہے، اور نئی ویڈیوز کے لیے خودکار چل سکتا ہے۔ <a href="#ref-29" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-30"><b>Maglev, بلٹ اِن براؤزر:</b> مکمل کثیر ٹیب WebView براؤزر، بک مارکس، تلاش کے قابل ہسٹری، نجی براؤزنگ، ڈارک صفحات اور اسٹارٹ صفحے کے ساتھ۔ <a href="#ref-30" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-31"><b>Maglev, براؤزر میں اشتہارات روکنا:</b> مکمل فلٹر لسٹوں (EasyList، EasyPrivacy اور uBlock Origin لسٹیں)، نیز uBlock Origin کی ہر لسٹ، آپ کی زبان کی لسٹیں، اپنی مرضی کی لسٹیں اور فی سائٹ استثنات کے ساتھ اشتہارات اور ٹریکرز روکتا ہے۔ <a href="#ref-31" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-32"><b>Maglev, اشتہاروں کی فہرست خود اپ ڈیٹ ہوتی ہے:</b> روزانہ Wi-Fi پر، ہر لسٹ اپنی سائٹ سے تازہ ہوتی ہے، اور لسٹوں کی فہرست CDN سے۔ <a href="#ref-32" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-33"><b>Maglev, ویب صفحے پر ویڈیوز اور فائلیں ڈھونڈتا ہے:</b> فائل ٹرے میں پائی گئی فائلیں اور ایمبیڈڈ پلیئر اسٹریمز دکھاتا ہے، کوکیز، Referer، Origin اور User-Agent ساتھ لے کر۔ <a href="#ref-33" aria-label="جدول پر واپس">↩</a></li>
+          <li id="note-34"><b>Maglev, لائیو اسٹریمز محفوظ کرتا ہے:</b> Maglev آج لائیو اسٹریمز سے انکار کرتا ہے اور وجہ بتاتا ہے۔ <a href="#ref-34" aria-label="جدول پر واپس">↩</a></li>
+        </ol>
+        <h3 class="src-h">ہر جواب کہاں سے آیا</h3>
+        <ul class="sources">
+      <li><b>Maglev</b> <span class="kind">اوپن سورس</span>: <a href="https://github.com/Kaos599/Maglev" rel="noopener">github.com</a>. yt-dlp کے ذریعے ویڈیو لنکس، ملٹی پارٹ ویب فائلیں، براؤزر کے HLS/DASH اسٹریمز اور ٹورنٹس ایک مفت، GPL-3.0 اینڈرائیڈ ایپ میں ڈاؤن لوڈ کرتا ہے، جس میں 40+ ذرائع میں تلاش، RSS/واچز، 22 ذرائع سے سب ٹائٹلز اور کوئی اشتہار نہیں ہے۔</li>
+      <li><b>Flud</b> <span class="kind">کلوزڈ سورس</span>: <a href="https://play.google.com/store/apps/details?id=com.delphicoder.flud&amp;hl=en_US" rel="noopener">play.google.com</a>, <a href="https://delphisoftwares.com/" rel="noopener">ذریعہ 2</a>. ایک مخصوص اینڈرائیڈ ٹورنٹ کلائنٹ، جس میں ترتیب وار ڈاؤن لوڈ، VPN انٹرفیس بائنڈنگ، پراکسی اور IP فلٹرنگ، RSS فیڈز، فائل کا انتخاب اور ٹیبلیٹ لے آؤٹ ہے۔ اس میں اشتہارات ہیں، جنہیں ایک بار کی ان ایپ خریداری سے ہٹایا جا سکتا ہے۔</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+</section>
+
+<section class="prose-sec" aria-label="Flud اور Maglev کے بارے میں مزید">
+  <div class="wrap narrow prose">
+    <h2 class="h2">Flud کہاں زیادہ مضبوط ہے</h2>
+    <p>Flud ایک مخصوص BitTorrent کلائنٹ ہے جس میں ٹیبلٹ کے لیے دو پین والا لے آؤٹ، ہر کنکشن کی قسم کے لیے trackers اور peers کی مکمل پراکسی سپورٹ، اور VPN انٹرفیس بائنڈنگ ہے جو ٹنل گرنے پر کِل سوئچ کا کام کرتی ہے۔</p>
+    <p>Flud Google Play کے ذریعے انسٹال اور اپ ڈیٹ بھی ہوتا ہے، جبکہ Maglev ابھی Google Play پر نہیں ہے۔</p>
+    <h2 class="h2">کیا مشترک ہے</h2>
+    <p>دونوں ایپس میگنیٹ لنکس اور .torrent فائلیں سنبھالتی ہیں، ٹورنٹ کے اندر فائلیں چننے دیتی ہیں، ڈاؤن لوڈ کے دوران فائلیں منتقل کرنے دیتی ہیں، ٹکڑے ترتیب وار حاصل کرتی ہیں، IP بلاک لسٹس لوڈ کرتی ہیں، VPN منقطع ہونے پر رک جاتی ہیں، قواعد کے ساتھ RSS فیڈز فالو کرتی ہیں، اور صرف Wi-Fi ڈاؤن لوڈز اور ڈارک/لائٹ تھیمز پیش کرتی ہیں۔</p>
+    <h2 class="h2">Maglev کیا شامل کرتا ہے</h2>
+    <p>Maglev GPL-3.0 کے تحت اوپن سورس ہے، اس میں اشتہارات، ان ایپ خریداری اور اینالیٹکس نہیں۔ Flud کی Play لسٹنگ اشتہارات، ان ایپ خریداری اور ڈیٹا سیفٹی کے تحت ڈیٹا جمع کرنے کا ذکر کرتی ہے۔</p>
+    <p>Maglev رفتار کی حدیں اور شیڈولز شامل کرتا ہے (Flud جان بوجھ کر بغیر رفتار کی حد کے چلتا ہے)، کم بیٹری اور صرف چارجنگ کے قواعد، اور مکمل بیک اپ اور بحالی۔</p>
+    <p>Maglev سادہ HTTP/HTTPS ویب فائلیں 32 حصوں تک میں ڈاؤن لوڈ کرتا ہے، yt-dlp سے ویڈیو لنکس پڑھتا ہے، ایک اشتہار بلاک کرنے والا براؤزر رکھتا ہے جو HLS اور DASH اسٹریمز محفوظ کرتا ہے، 40+ ٹورنٹ ذرائع میں تلاش کرتا ہے، اور 22 ذرائع سے سب ٹائٹلز تلاش کرتا ہے (21 مفت اور OpenSubtitles.com)۔</p>
+    <h2 class="h2">کیسے منتقل ہوں</h2>
+    <p>Maglev کو <a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHub Releases</a>، <a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a> یا Orion Store سے ڈاؤن لوڈ کریں۔ میگنیٹس یا .torrent فائلیں براہ راست کھولیں اور Download/Maglev میں محفوظ کریں۔</p>
+  </div>
+</section>
+
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="wrap narrow">
+    <h2 id="faq-title" class="h2">منتقل ہونے کے بارے میں سوالات</h2>
+    <details>
+      <summary><span class="q">کیا Flud کی طرح Maglev میں بھی اشتہارات ہیں؟</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>نہیں۔ Maglev GPL-3.0 کے تحت اوپن سورس ہے، اس میں اشتہارات اور ان ایپ خریداری نہیں۔ Flud کے مفت Google Play ورژن میں اشتہارات ہیں اور انہیں ہٹانے کے لیے ان ایپ خریداری ہے۔</p></div>
+    </details>
+    <details>
+      <summary><span class="q">کیا Flud کی طرح Maglev بھی VPN منقطع ہونے پر رک جاتا ہے؟</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>جی ہاں۔ اگر آپ کا VPN منقطع ہو جائے تو دونوں ایپس ٹرانسفرز روک دیتی ہیں (Flud VPN انٹرفیس سے بائنڈ ہوتا ہے؛ Maglev کا Only download over a VPN سوئچ ہے)۔</p></div>
+    </details>
+    <details>
+      <summary><span class="q">کیا Flud میں ایسی کوئی چیز ہے جو Maglev میں نہیں؟</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Flud میں دو پین والا ٹیبلٹ UI، ہر کنکشن کے لیے tracker/peer پراکسی سیٹنگز، اور Google Play کے ذریعے تقسیم ہے۔</p></div>
+    </details>
+    <details>
+      <summary><span class="q">کیا Maglev میں RSS فیڈز اور صرف Wi-Fi کے قواعد ہیں؟</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>جی ہاں۔ دونوں ایپس RSS خودکار ڈاؤن لوڈ قواعد اور صرف Wi-Fi ڈاؤن لوڈنگ کو سپورٹ کرتی ہیں۔</p></div>
+    </details>
+  </div>
+</section>
+
+<section class="maker">
+  <div class="wrap narrow">
+    <div class="card cta-card">
+      <h2 class="h3">Maglev آزما کر دیکھیں</h2>
+      <p>مفت، اوپن سورس اور اشتہارات کے بغیر۔ Android 7 اور اس کے بعد کے ورژنز پر۔</p>
+      <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="main" title="Maglev 1.7 ڈاؤن لوڈ کریں" aria-label="تازہ ترین ڈاؤن لوڈ کریں، Maglev 1.7" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>تازہ ترین ڈاؤن لوڈ کریں</span></a><a class="btn" href="/maglev/ur/compare">تمام ایپس کا موازنہ</a></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p class="made">تیار کردہ <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+    <ul class="foot-links">
+      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7 ڈاؤن لوڈ کریں APK">ڈاؤن لوڈ</a></li>
+      <li><a href="/maglev/docs/ur">دستاویزات</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">سورس کوڈ</a></li>
+      <li><a href="/maglev/ur/compare">ایپس کا موازنہ</a></li>
+      <li><a href="/maglev/ur#faq">عام سوالات</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">بگ کی اطلاع دیں</a></li>
+      <li><a href="https://www.reddit.com/r/MaglevDownloader/" rel="noopener">ریڈٹ</a></li>
+      <li><a href="/maglev/ur/sponsor">اسپانسر کریں</a></li>
+      <li><a href="/maglev/ur/privacy">رازداری</a></li>
+      <li><a href="/maglev/ur/brand">برانڈ</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0 لائسنس</a></li>
+    </ul>
+    <p class="fine" dir="ltr">زبانیں: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
+    <p class="fine">آئیکنز Gerrit Halfmann کے بنائے ہوئے <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> (⁦MIT⁩) ہیں۔ فونٹس Inter اور Silkscreen (⁦SIL Open Font License⁩) ہیں، جو اسی سائٹ سے لوڈ ہوتے ہیں۔ Maglev ⁦v1.7⁩، صفحہ 22 دسمبر، 2026 کو اپ ڈیٹ ہوا۔</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -4,7 +4,7 @@
 
 Made by Harsh Dayal (https://harshdayal.dev, GitHub: https://github.com/Kaos599). License: GPL-3.0.
 
-The home page and the four download guides are also translated: فارسی (https://harshdayal.dev/maglev/fa), हिन्दी (https://harshdayal.dev/maglev/hi), اردو (https://harshdayal.dev/maglev/ur), বাংলা (https://harshdayal.dev/maglev/bn), العربية (https://harshdayal.dev/maglev/ar), Português (https://harshdayal.dev/maglev/pt), Español (https://harshdayal.dev/maglev/es), Français (https://harshdayal.dev/maglev/fr), 中文 (https://harshdayal.dev/maglev/zh), 日本語 (https://harshdayal.dev/maglev/ja), Deutsch (https://harshdayal.dev/maglev/de), 한국어 (https://harshdayal.dev/maglev/ko), Русский (https://harshdayal.dev/maglev/ru).
+The home page, the download guides, the comparison pages, the privacy, sponsor and brand pages and the user docs are also translated: فارسی (https://harshdayal.dev/maglev/fa), हिन्दी (https://harshdayal.dev/maglev/hi), اردو (https://harshdayal.dev/maglev/ur), বাংলা (https://harshdayal.dev/maglev/bn), العربية (https://harshdayal.dev/maglev/ar), Português (https://harshdayal.dev/maglev/pt), Español (https://harshdayal.dev/maglev/es), Français (https://harshdayal.dev/maglev/fr), 中文 (https://harshdayal.dev/maglev/zh), 日本語 (https://harshdayal.dev/maglev/ja), Deutsch (https://harshdayal.dev/maglev/de), 한국어 (https://harshdayal.dev/maglev/ko), Русский (https://harshdayal.dev/maglev/ru).
 
 ## Video sites
 

@@ -5,8 +5,9 @@
 // GitHub Pages serves it as is. site/assets/site.css and site/assets/site.js are hand-written.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { I18N_DIR, lookup, fillVars, readLocale, readJson } from './i18n-lib.mjs';
+import { I18N_DIR, lookup, fillVars, moreTemplate, readLocale, readJson } from './i18n-lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SITE = path.resolve(HERE, '..');
@@ -88,11 +89,60 @@ function compareLocale(code) {
 /** The compare page path in one language ('' is English), for links and the language menu. */
 const comparePath = (code = '') => (code ? `${BASE_PATH}/${code}/compare` : COMPARE);
 
-/** On a translated page, a link to a guide that exists in that language stays in it. */
-function localizeGuideLinks(html, code) {
-  if (!pageLocale(code)) return html;
-  return html.replace(/href="\/maglev\/([a-z0-9-]+)(#[^"]*)?"/g, (m, slug, hash = '') =>
-    (G.guides.some((g) => g.slug === slug) ? `href="/maglev/${code}/${slug}${hash}"` : m));
+/** English words of the app, privacy, sponsor and brand pages and the download pop-up, and each language's (i18n/more/<code>.json). */
+const MORE_EN = moreTemplate(C, readJson(path.join(HERE, 'compare.json')), createRequire(import.meta.url)(path.join(SITE, 'assets/download.js')).STRINGS);
+/** The pages i18n/more/ covers. */
+const MORE_SLUGS = [...(readJson(path.join(HERE, 'compare.json')).alternatives || []).map((a) => a.slug), ...(C.privacy ? ['privacy'] : []), ...(C.sponsor ? ['sponsor'] : []), 'brand'];
+const CMP_APPS = readJson(path.join(HERE, 'compare.json')).apps;
+const moreCache = new Map();
+function moreLocale(code) {
+  if (!moreCache.has(code)) {
+    const file = path.join(I18N_DIR, 'more', `${code}.json`);
+    moreCache.set(code, fs.existsSync(file) ? readJson(file) : null);
+  }
+  return moreCache.get(code);
+}
+const DOCS_SRC = path.join(ROOT, 'docs-site/src/content/docs');
+/** The translated docs page for a docs path ('' is the docs home), when that language has one. */
+function docsLocalePath(code, rel) {
+  const at = path.join(DOCS_SRC, code, rel);
+  const files = rel ? [`${at}.md`, `${at}.mdx`, path.join(at, 'index.md'), path.join(at, 'index.mdx')] : [path.join(at, 'index.md'), path.join(at, 'index.mdx')];
+  return files.some((f) => fs.existsSync(f)) ? `${BASE_PATH}/docs/${code}${rel ? `/${rel}` : ''}` : '';
+}
+/**
+ * The last step for a translated page: a link to a page or docs page that exists in that language stays in it, the
+ * download pop-up gets that language's words, and the few pieces the shared templates write in English (credits line,
+ * guide names, app kinds and descriptions) are swapped. The language menu's own links carry hreflang and are left alone.
+ */
+function finishLocale(html, code) {
+  const more = moreLocale(code);
+  const translated = (slug) =>
+    G.guides.some((g) => g.slug === slug) ? !!pageLocale(code)
+    : slug === 'compare' ? !!compareLocale(code)
+    : !!more && MORE_SLUGS.includes(slug);
+  const linked = html
+    .replace(/href="\/maglev\/docs(?:\/([a-z0-9/-]+))?(#[^"]*)?"(?! hreflang)/g, (m, rel = '', hash = '') => {
+      const to = I18N.languages.some((l) => rel === l.code || rel.startsWith(`${l.code}/`)) ? '' : docsLocalePath(code, rel);
+      return to ? `href="${to}${hash}"` : m;
+    })
+    .replace(/href="\/maglev\/([a-z0-9-]+)(#[^"]*)?"(?! hreflang)/g, (m, slug, hash = '') => (translated(slug) ? `href="/maglev/${code}/${slug}${hash}"` : m));
+  if (!more) return linked;
+  const cw = compareLocale(code);
+  const pages = pageLocale(code);
+  const swaps = [
+    [fineLine(), fineLine(I18N.languages.find((l) => l.code === code))],
+    ...(pages ? G.guides.map((g) => [`lang="en">${esc(g.h1)}</a>`, `>${esc(lookup(pages.strings || pages, `guide.${g.slug}.h1`))}</a>`]) : []),
+    ...(cw ? [['Open source', 'openSource'], ['Closed source', 'closedSource']].map(([en, k]) => [`<span class="kind">${en}</span>`, `<span class="kind">${esc(lookup(cw, `compare.kind.${k}`))}</span>`]) : []),
+    ...CMP_APPS.filter((a) => a.summary).map((a) => [`. ${esc(a.summary)}</li>`, `. ${esc(lookup(more, `apps.${a.id}`))}</li>`]),
+    ['>Not listed<', `>${esc(lookup(more, 'apps.notListed'))}<`],
+  ];
+  const named = swaps.reduce((h, [en, own]) => h.replaceAll(en, () => own), linked)
+    .replaceAll(`content="${esc(OG_ALT)}"`, () => `content="${esc(lookup(more, 'brand.files.social.alt'))}"`)
+    .replaceAll('class="crumbs" aria-label="Breadcrumb"', () => `class="crumbs" aria-label="${esc(lookup(compareLocale(code) || COMPARE_EN, 'compare.breadcrumb'))}"`);
+  const words = Object.fromEntries(Object.keys(more).filter((k) => k.startsWith('dl.')).map((k) => [k.slice(3), more[k]]));
+  const tag = `<script src="${A}assets/download.js" defer></script>`;
+  if (!named.includes(tag)) throw new Error(`${code}: a translated page without download.js`);
+  return named.replace(tag, () => `<script type="application/json" id="dl-strings">${JSON.stringify(words).replace(/</g, '\\u' + '003c')}</script>\n${tag}`);
 }
 /** Locale string from a strings map, with {{PLACEHOLDER}} values filled in. */
 const t = (strings, key, vars) => fillVars(lookup(strings, key), { FINGERPRINT, ...vars });
@@ -313,7 +363,7 @@ const ogTags = ({ title, desc, url, ogLocale = 'en_US' }) => `<meta property="og
 <meta name="twitter:image" content="${abs('assets/og.png')}">
 <meta name="twitter:image:alt" content="${esc(OG_ALT)}">`;
 
-const header = (base, home, { compare = true, compareHref = COMPARE, current = '', lang = 'en', strings = EN, langHref = (l) => `${BASE_PATH}/${l.code}` } = {}) => {
+const header = (base, home, { compare = true, compareHref = COMPARE, current = '', lang = 'en', strings = EN, langHref = (l) => `${BASE_PATH}/${l.code}`, enHref = HOME } = {}) => {
   const links = [
     [t(strings, 'chrome.nav.features'), `${home}#features`],
     [t(strings, 'chrome.nav.docs'), `${base}docs`, current === 'docs'],
@@ -327,7 +377,7 @@ const header = (base, home, { compare = true, compareHref = COMPARE, current = '
   const a = ([label, href, cur]) => `<a href="${href}"${cur ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
   const langLabel = lang.toUpperCase();
   const langLinks = [
-    `<a href="${HOME}" hreflang="en" lang="en"${lang === 'en' ? ' aria-current="page"' : ''}>English</a>`,
+    `<a href="${enHref}" hreflang="en" lang="en"${lang === 'en' ? ' aria-current="page"' : ''}>English</a>`,
     ...I18N.languages.map((l) => `<a href="${langHref(l)}" hreflang="${l.hreflang}" lang="${l.hreflang}"${lang === l.code ? ' aria-current="page"' : ''}>${esc(l.label)}</a>`),
   ];
   return `<a class="skip" href="#main">${esc(t(strings, 'chrome.skip'))}</a>
@@ -356,6 +406,9 @@ const header = (base, home, { compare = true, compareHref = COMPARE, current = '
 </header>`;
 };
 
+/** The credits line at the foot of every page. finishLocale swaps the English one for the page's language. */
+const fineLine = (meta = null) => `<p class="fine"${meta && meta.dir === 'rtl' ? '' : ' dir="ltr"'}>${esc(t(meta ? localeStrings(meta.code) : EN, 'chrome.footer.fine', { VERSION, DATE: meta ? humanIn(UPDATED, meta.hreflang) : UPDATED_HUMAN })).replace('Pixelarticons', `<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>`)}</p>`;
+
 const footer = (home, { compare = true, compareHref = COMPARE, strings = EN } = {}) => `<footer class="foot">
   <div class="wrap foot-in">
     <p class="made">${esc(t(strings, 'chrome.footer.madeBy'))} <a href="${MAKER.url}" rel="author">${MAKER.name}</a></p>
@@ -372,7 +425,7 @@ const footer = (home, { compare = true, compareHref = COMPARE, strings = EN } = 
       <li><a href="${LICENSE_URL}" rel="noopener">${esc(t(strings, 'chrome.footer.license'))}</a></li>
     </ul>
     <p class="fine" dir="ltr">${esc(t(strings, 'chrome.footer.languages'))}: <a href="${HOME}" hreflang="en" lang="en">English</a>${I18N.languages.map((l) => ` · <a href="${BASE_PATH}/${l.code}" hreflang="${l.hreflang}" lang="${l.hreflang}">${esc(l.label)}</a>`).join('')}</p>
-    <p class="fine" dir="ltr">${esc(t(EN, 'chrome.footer.fine', { VERSION, DATE: UPDATED_HUMAN })).replace('Pixelarticons', `<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>`)}</p>
+    ${fineLine()}
   </div>
 </footer>`;
 
@@ -698,6 +751,24 @@ ${sourceItems(apps, strings)}
 /** The group key for a compare group heading: "Video downloading" -> "video-downloading". */
 const groupKey = (g) => g.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
+/** compareTable options with every word from one language's compare strings. */
+function compareWords(strings, caption) {
+  const s = (k, vars) => t(strings, k, vars);
+  return {
+    notes: true,
+    grouped: true,
+    caption,
+    words: { yes: s('compare.yes'), no: s('compare.no'), partial: s('compare.partial'), 'not yet': s('compare.notYet') },
+    featureHeader: s('compare.table.feature'),
+    rowLabel: (r) => s(`compare.rows.${r.id}`),
+    rowHelp: (r) => s(`compare.help.${r.id}`),
+    groupLabel: (g) => s(`compare.groups.${groupKey(g)}`),
+    noteText: (r, a) => s(`compare.footnote.${r.id}.${a.id}`),
+    noteRefLabel: (n) => s('compare.note.ref', { N: n }),
+    kindLabel: (a) => (a.kind === 'Open source' ? s('compare.kind.openSource') : a.kind === 'Closed source' ? s('compare.kind.closedSource') : a.kind),
+  };
+}
+
 /**
  * compare/index.html. Without a locale it is the English page; with one it is
  * that language's page, with every word from i18n/compare/<code>.json
@@ -717,19 +788,7 @@ function comparePage(d, { meta = null, strings = COMPARE_EN, ui = EN } = {}) {
     .replaceAll('{{ICON_PARTIAL}}', MARK.partial.replace('class="px s"', 'class="px s inl"'))
     .replaceAll('{{ICON_NO}}', MARK.no.replace('class="px s"', 'class="px s inl"'))
     .replaceAll('{{ICON_NOT_YET}}', MARK.soon.replace('class="px s"', 'class="px s inl"'));
-  const { html: table, foot } = compareTable(d, d.apps, d.rows, {
-    notes: true,
-    grouped: true,
-    caption: s('compare.table.caption'),
-    words: { yes: s('compare.yes'), no: s('compare.no'), partial: s('compare.partial'), 'not yet': s('compare.notYet') },
-    featureHeader: s('compare.table.feature'),
-    rowLabel: (r) => s(`compare.rows.${r.id}`),
-    rowHelp: (r) => s(`compare.help.${r.id}`),
-    groupLabel: (g) => s(`compare.groups.${groupKey(g)}`),
-    noteText: (r, a) => s(`compare.footnote.${r.id}.${a.id}`),
-    noteRefLabel: (n) => s('compare.note.ref', { N: n }),
-    kindLabel: (a) => (a.kind === 'Open source' ? s('compare.kind.openSource') : a.kind === 'Closed source' ? s('compare.kind.closedSource') : a.kind),
-  });
+  const { html: table, foot } = compareTable(d, d.apps, d.rows, compareWords(strings, s('compare.table.caption')));
   // hreflang alternates list only the compare pages that exist. The English page
   // keeps its current bytes until the first compare translation lands.
   const alternates = meta || I18N.languages.some((l) => compareLocale(l.code)) ? hreflangTagsFor('compare', (l) => !!compareLocale(l.code)) : '';
@@ -790,7 +849,7 @@ ${faq.length ? ldBlock(faqData) : ''}
 </head>
 <body>
 ${meta
-    ? header(A, home, { current: 'compare', lang: code, strings: ui, compareHref: comparePath(code), langHref: (l) => (compareLocale(l.code) ? comparePath(l.code) : `${BASE_PATH}/${l.code}`) })
+    ? header(A, home, { current: 'compare', lang: code, strings: ui, enHref: COMPARE, compareHref: comparePath(code), langHref: (l) => (compareLocale(l.code) ? comparePath(l.code) : `${BASE_PATH}/${l.code}`) })
     : header(A, HOME, { current: 'compare' })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
@@ -860,91 +919,120 @@ function alternativeRows(d, alt) {
     .map((x) => x.r);
 }
 
-/** One page for one app that people replace with Maglev. Content comes from compare.json `alternatives`. */
-function alternativePage(d, alt) {
-  const url = abs(alt.slug);
+/**
+ * What the app, privacy, sponsor and brand pages share. Without a language it is the English page; with one, every word
+ * comes from that language's files and the page links to its translations.
+ */
+function morePage(slug, meta) {
+  const code = meta ? meta.code : 'en';
+  const strings = meta ? moreLocale(code) : MORE_EN;
+  const ui = localeStrings(code);
+  const home = meta ? `${BASE_PATH}/${code}` : HOME;
+  const homeUrl = meta ? abs(code) : SITE_URL;
+  const url = abs(meta ? `${code}/${slug}` : slug);
+  const hasPage = (l) => !!moreLocale(l.code);
+  const cmpHref = meta && compareLocale(code) ? comparePath(code) : COMPARE;
+  const breadcrumb = (...trail) => ({
+    '@type': 'BreadcrumbList',
+    '@id': `${url}#breadcrumb`,
+    itemListElement: [['Maglev', homeUrl], ...trail].map(([name, item], i) => ({ '@type': 'ListItem', position: i + 1, name, item })),
+  });
+  const webPage = (extra) => ({
+    '@type': 'WebPage',
+    '@id': `${url}#webpage`,
+    url,
+    isPartOf: { '@id': `${SITE_URL}#website` },
+    about: { '@id': `${SITE_URL}#app` },
+    author: PERSON_REF,
+    breadcrumb: { '@id': `${url}#breadcrumb` },
+    inLanguage: meta ? meta.hreflang : 'en',
+    ...extra,
+  });
+  return {
+    s: (k, vars) => t(strings, k, vars),
+    ui,
+    home,
+    url,
+    cmpHref,
+    cmpUrl: `${new URL(SITE_URL).origin}${cmpHref}`,
+    crumbLabel: esc(t(meta && compareLocale(code) ? compareLocale(code) : COMPARE_EN, 'compare.breadcrumb')),
+    date: (iso) => (meta ? humanIn(iso, meta.hreflang) : human(iso)),
+    breadcrumb,
+    webPage,
+    top: ({ title, desc, current = '', blocks }) => `${head({ title, desc, base: A, canonical: url, ...(meta ? { lang: meta.hreflang, dir: meta.dir } : {}), alternates: I18N.languages.some(hasPage) ? hreflangTagsFor(slug, hasPage) : '' })}
+${ogTags({ title, desc, url, ogLocale: OG_LOCALE[code] })}
+${blocks.map(ldBlock).join('\n')}
+</head>
+<body>
+${header(A, home, { compare: !!cmp, compareHref: cmpHref, current, lang: code, strings: ui, enHref: `${BASE_PATH}/${slug}`, langHref: (l) => `${BASE_PATH}/${l.code}${hasPage(l) ? `/${slug}` : ''}` })}
+<script src="${A}assets/site.js" defer></script>
+<script src="${A}assets/download.js" defer></script>
+<main id="main">`,
+    bottom: () => `</main>
+${footer(home, { compare: !!cmp, compareHref: cmpHref, strings: ui })}
+</body>
+</html>
+`,
+  };
+}
+
+/** One page for one app that people replace with Maglev. Its shape comes from compare.json `alternatives`, its words from morePage's strings. */
+function alternativePage(d, alt, meta = null) {
+  const pg = morePage(alt.slug, meta);
+  const { s, home, url, cmpHref } = pg;
+  const c = (meta && compareLocale(meta.code)) || COMPARE_EN;
   const maglev = d.apps.find((a) => a.id === 'maglev');
   const other = d.apps.find((a) => a.id === alt.app);
   if (!other) throw new Error(`compare.json: alternative ${alt.slug} names unknown app ${alt.app}`);
-  const faq = alt.faq.map((x) => [x.q, x.a]);
-  const rows = alternativeRows(d, alt);
-  const caption = (alt.homeGroups || []).length
-    ? `Maglev compared with ${other.name}, ${alt.homeGroups.join(' and ')} first, then other differences`
-    : `Maglev compared with ${other.name}, only the rows where they differ`;
-  const { html: table, foot } = compareTable(d, [maglev, other], rows, {
-    notes: true,
-    grouped: true,
-    caption,
-  });
+  const k = `alt.${alt.app}`;
+  const APP = other.name;
+  const title = s(`${k}.title`);
+  const faq = alt.faq.map((_, i) => [s(`${k}.faq.${i}.q`), s(`${k}.faq.${i}.a`)]);
+  const { html: table, foot } = compareTable(d, [maglev, other], alternativeRows(d, alt), compareWords(c, s('alt.caption', { APP })));
   const ld = {
     '@context': 'https://schema.org',
     '@graph': [
-    ...SHARED_NODES,
-      {
-        '@type': 'WebPage',
-        '@id': `${url}#webpage`,
-        url,
-        name: alt.title,
-        description: alt.description,
-        isPartOf: { '@id': `${SITE_URL}#website` },
-        about: { '@id': `${SITE_URL}#app` },
+      ...SHARED_NODES,
+      pg.webPage({
+        name: title,
+        description: s(`${k}.description`),
         mentions: [{ '@type': 'SoftwareApplication', name: other.name, url: other.url, applicationCategory: 'UtilitiesApplication', operatingSystem: 'Android' }],
         datePublished: PUBLISHED,
         dateModified: d.checkedOn > UPDATED ? d.checkedOn : UPDATED,
-        author: PERSON_REF,
-        breadcrumb: { '@id': `${url}#breadcrumb` },
-        inLanguage: 'en',
-      },
-      {
-        '@type': 'BreadcrumbList',
-        '@id': `${url}#breadcrumb`,
-        itemListElement: [
-          { '@type': 'ListItem', position: 1, name: 'Maglev', item: SITE_URL },
-          { '@type': 'ListItem', position: 2, name: 'Compare apps', item: abs('compare') },
-          { '@type': 'ListItem', position: 3, name: alt.title, item: url },
-        ],
-      },
+      }),
+      pg.breadcrumb([s('alt.breadcrumb'), pg.cmpUrl], [title, url]),
       PERSON,
     ],
   };
-  return `${head({ title: alt.title, desc: alt.description, base: A, canonical: url })}
-${ogTags({ title: alt.title, desc: alt.description, url })}
-${ldBlock(ld)}
-${ldBlock(faqLd(faq))}
-</head>
-<body>
-${header(A, HOME, { current: 'compare' })}
-<script src="${A}assets/site.js" defer></script>
-<script src="${A}assets/download.js" defer></script>
-<main id="main">
+  return `${pg.top({ title, desc: s(`${k}.description`), current: 'compare', blocks: [ld, faqLd(faq)] })}
 <section class="page-head" aria-labelledby="page-title">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap">
-    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${HOME}">Maglev</a></li><li><a href="${COMPARE}">Compare apps</a></li><li aria-current="page">${esc(alt.title)}</li></ol></nav>
-    <h1 id="page-title">${esc(alt.title)}</h1>
-    <p class="lede">${md(alt.answer)}</p>
-    <p class="meta">Checked ${esc(human(d.checkedOn))} against ${esc(other.name)}'s own pages and store listing. Anything those pages don't list counts as No.</p>
+    <nav class="crumbs" aria-label="${pg.crumbLabel}"><ol><li><a href="${home}">Maglev</a></li><li><a href="${cmpHref}">${esc(s('alt.breadcrumb'))}</a></li><li aria-current="page">${esc(title)}</li></ol></nav>
+    <h1 id="page-title">${esc(title)}</h1>
+    <p class="lede">${md(t(c, `compare.alt.answer.${alt.app}`))}</p>
+    <p class="meta">${esc(s('alt.meta', { DATE: pg.date(d.checkedOn), APP }))}</p>
   </div>
 </section>
 
 <section class="cmp-full" aria-labelledby="table-title">
   <div class="wrap">
-    <h2 id="table-title" class="h2">Side by side</h2>
-    <p class="section-lede">${(alt.homeGroups || []).length ? `${esc(other.name)}'s main area comes first, followed by where the two apps differ.` : 'Only the rows where the two apps differ.'} The <a href="${COMPARE}">full comparison</a> has every row.</p>
+    <h2 id="table-title" class="h2">${esc(s('alt.tableTitle'))}</h2>
+    <p class="section-lede">${md(s((alt.homeGroups || []).length ? 'alt.tableIntro.home' : 'alt.tableIntro.diff', { APP }))}</p>
     ${table}
-${sourcesDrawer(foot, [maglev, other])}
+${sourcesDrawer(foot, [maglev, other], c)}
   </div>
 </section>
 
-<section class="prose-sec" aria-label="More about ${esc(other.name)} and Maglev">
+<section class="prose-sec" aria-label="${esc(s('alt.moreAbout', { APP }))}">
   <div class="wrap narrow prose">
-${alt.sections.map((s) => `    <h2 class="h2">${esc(s.heading)}</h2>\n${s.body.map((b) => `    <p>${md(b)}</p>`).join('\n')}`).join('\n')}
+${proseSections(s, k, alt.sections)}
   </div>
 </section>
 
 <section id="faq" class="faq" aria-labelledby="faq-title">
   <div class="wrap narrow">
-    <h2 id="faq-title" class="h2">Questions about switching</h2>
+    <h2 id="faq-title" class="h2">${esc(s('alt.faqTitle'))}</h2>
 ${faqList(faq)}
   </div>
 </section>
@@ -952,18 +1040,18 @@ ${faqList(faq)}
 <section class="maker">
   <div class="wrap narrow">
     <div class="card cta-card">
-      <h2 class="h3">Try Maglev</h2>
-      <p>Free, open source and without ads. Android 7 and up.</p>
-      <div class="ctas">${dlButton()}<a class="btn" href="${COMPARE}">Compare all apps</a></div>
+      <h2 class="h3">${esc(s('alt.cta.title'))}</h2>
+      <p>${esc(s('alt.cta.text'))}</p>
+      <div class="ctas">${dlButton(pg.ui)}<a class="btn" href="${cmpHref}">${esc(s('alt.cta.compare'))}</a></div>
     </div>
   </div>
 </section>
-</main>
-${footer(HOME)}
-</body>
-</html>
-`;
+${pg.bottom()}`;
 }
+
+/** Headed paragraphs of a page, from <key>.sections.<i> strings. */
+const proseSections = (s, key, sections) =>
+  sections.map((x, i) => `    <h2 class="h2">${esc(s(`${key}.sections.${i}.heading`))}</h2>\n${x.body.map((_, j) => `    <p>${md(s(`${key}.sections.${i}.body.${j}`))}</p>`).join('\n')}`).join('\n');
 
 // ---------------------------------------------------------------- video-site guide pages
 
@@ -1082,141 +1170,83 @@ ${footer(HOME)}
 
 // ---------------------------------------------------------------- privacy/index.html
 
-function privacyPage(p, cmp) {
-  const url = abs('privacy');
+function privacyPage(p, meta = null) {
+  const pg = morePage('privacy', meta);
+  const { s, home, url } = pg;
+  const title = s('privacy.title');
   const ld = {
     '@context': 'https://schema.org',
-    '@graph': [
-    ...SHARED_NODES,
-      {
-        '@type': 'WebPage',
-        '@id': `${url}#webpage`,
-        url,
-        name: p.title,
-        description: p.description,
-        isPartOf: { '@id': `${SITE_URL}#website` },
-        about: { '@id': `${SITE_URL}#app` },
-        dateModified: p.updated,
-        author: PERSON_REF,
-        inLanguage: 'en',
-      },
-      PERSON,
-    ],
+    '@graph': [...SHARED_NODES, pg.webPage({ name: title, description: s('privacy.description'), dateModified: p.updated }), pg.breadcrumb([title, url]), PERSON],
   };
-  return `${head({ title: `${p.title} | Maglev`, desc: p.description, base: A, canonical: url })}
-${ogTags({ title: `${p.title} | Maglev`, desc: p.description, url })}
-${ldBlock(ld)}
-</head>
-<body>
-${header(A, HOME, { compare: !!cmp, current: 'privacy' })}
-<script src="${A}assets/site.js" defer></script>
-<script src="${A}assets/download.js" defer></script>
-<main id="main">
+  return `${pg.top({ title: `${title} | Maglev`, desc: s('privacy.description'), current: 'privacy', blocks: [ld] })}
 <section class="page-head" aria-labelledby="page-title">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap">
-    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${HOME}">Maglev</a></li><li aria-current="page">${esc(p.title)}</li></ol></nav>
-    <h1 id="page-title">${esc(p.title)}</h1>
-    <p class="lede">${md(p.intro)}</p>
-    <p class="meta">Updated ${esc(human(p.updated))}</p>
+    <nav class="crumbs" aria-label="${pg.crumbLabel}"><ol><li><a href="${home}">Maglev</a></li><li aria-current="page">${esc(title)}</li></ol></nav>
+    <h1 id="page-title">${esc(title)}</h1>
+    <p class="lede">${md(s('privacy.intro'))}</p>
+    <p class="meta">${esc(s('privacy.updated', { DATE: pg.date(p.updated) }))}</p>${meta ? `
+    <p class="meta">${md(s('privacy.translated'))}</p>` : ''}
   </div>
 </section>
-<section class="prose-sec" aria-label="${esc(p.title)}">
+<section class="prose-sec" aria-label="${esc(title)}">
   <div class="wrap narrow prose">
-${p.sections.map((x) => `    <h2 class="h2">${esc(x.heading)}</h2>\n${x.body.map((b) => `    <p>${md(b)}</p>`).join('\n')}`).join('\n')}
+${proseSections(s, 'privacy', p.sections)}
   </div>
 </section>
-</main>
-${footer(HOME, { compare: !!cmp })}
-</body>
-</html>
-`;
+${pg.bottom()}`;
 }
 
-function sponsorPage(p, cmp) {
-  const url = abs('sponsor');
+function sponsorPage(p, meta = null) {
+  const pg = morePage('sponsor', meta);
+  const { s, home, url } = pg;
+  const title = s('sponsor.title');
   const ld = {
     '@context': 'https://schema.org',
-    '@graph': [
-    ...SHARED_NODES,
-      {
-        '@type': 'WebPage',
-        '@id': `${url}#webpage`,
-        url,
-        name: `${p.title} | Maglev`,
-        description: p.description,
-        isPartOf: { '@id': `${SITE_URL}#website` },
-        about: { '@id': `${SITE_URL}#app` },
-        author: PERSON_REF,
-        inLanguage: 'en',
-        breadcrumb: { '@id': `${url}#breadcrumb` },
-      },
-      {
-        '@type': 'BreadcrumbList',
-        '@id': `${url}#breadcrumb`,
-        itemListElement: [
-          { '@type': 'ListItem', position: 1, name: 'Maglev', item: SITE_URL },
-          { '@type': 'ListItem', position: 2, name: p.title, item: url },
-        ],
-      },
-      PERSON,
-    ],
+    '@graph': [...SHARED_NODES, pg.webPage({ name: `${title} | Maglev`, description: s('sponsor.description') }), pg.breadcrumb([title, url]), PERSON],
   };
-  const c = p.cards;
   const qr = (file, alt) => `<div class="dlg-qr"><img src="${A}assets/${file}" width="176" height="176" alt="${esc(alt)}"></div>`;
-  return `${head({ title: `${p.title} | Maglev`, desc: p.description, base: A, canonical: url })}
-${ogTags({ title: `${p.title} | Maglev`, desc: p.description, url })}
-${ldBlock(ld)}
-</head>
-<body>
-${header(A, HOME, { compare: !!cmp, current: 'sponsor' })}
-<script src="${A}assets/site.js" defer></script>
-<script src="${A}assets/download.js" defer></script>
-<main id="main">
+  return `${pg.top({ title: `${title} | Maglev`, desc: s('sponsor.description'), current: 'sponsor', blocks: [ld] })}
 <section class="page-head" aria-labelledby="page-title">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap">
-    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${HOME}">Maglev</a></li><li aria-current="page">${esc(p.title)}</li></ol></nav>
-    <h1 id="page-title">${esc(p.title)}</h1>
-    <p class="lede">${md(p.intro)}</p>
+    <nav class="crumbs" aria-label="${pg.crumbLabel}"><ol><li><a href="${home}">Maglev</a></li><li aria-current="page">${esc(title)}</li></ol></nav>
+    <h1 id="page-title">${esc(title)}</h1>
+    <p class="lede">${md(s('sponsor.intro'))}</p>
   </div>
 </section>
-<section class="support" aria-label="Ways to support Maglev">
+<section class="support" aria-label="${esc(s('sponsor.ways'))}">
   <div class="wrap">
     <div class="support-grid">
       <div class="card support-card">
-        <h2 class="h3">${icon('github')}<span>${esc(c.sponsors.title)}</span></h2>
-        <p>${esc(c.sponsors.text)}</p>
-        <div class="ctas"><a class="btn primary" href="${esc(SPONSORS_URL)}" rel="noopener">${icon('heart')}<span>${esc(c.sponsors.button)}</span></a></div>
+        <h2 class="h3">${icon('github')}<span>${esc(s('sponsor.cards.sponsors.title'))}</span></h2>
+        <p>${esc(s('sponsor.cards.sponsors.text'))}</p>
+        <div class="ctas"><a class="btn primary" href="${esc(SPONSORS_URL)}" rel="noopener">${icon('heart')}<span>${esc(s('sponsor.cards.sponsors.button'))}</span></a></div>
       </div>
       <div class="card support-card">
-        <h2 class="h3">${icon('coffee')}<span>${esc(c.kofi.title)}</span></h2>
-        <p>${esc(c.kofi.text)}</p>
-        ${qr('qr-kofi.svg', c.kofi.qrAlt)}
-        <div class="ctas"><a class="btn" href="${esc(KOFI_URL)}" rel="noopener">${icon('external')}<span>${esc(c.kofi.button)}</span></a></div>
+        <h2 class="h3">${icon('coffee')}<span>${esc(s('sponsor.cards.kofi.title'))}</span></h2>
+        <p>${esc(s('sponsor.cards.kofi.text'))}</p>
+        ${qr('qr-kofi.svg', s('sponsor.cards.kofi.qrAlt'))}
+        <div class="ctas"><a class="btn" href="${esc(KOFI_URL)}" rel="noopener">${icon('external')}<span>${esc(s('sponsor.cards.kofi.button'))}</span></a></div>
       </div>
       <div class="card support-card">
-        <h2 class="h3">${icon('upi')}<span>${esc(c.upi.title)}</span></h2>
-        <p>${esc(c.upi.text)}</p>
-        ${qr('qr-upi.svg', c.upi.qrAlt)}
-        <div class="fp"><code id="upi-id">${esc(UPI_ID)}</code><button type="button" class="btn small copy" data-copy="upi-id" hidden>${icon('copy')}<span>Copy</span></button></div>
-        <div class="ctas"><a class="btn" href="${esc(UPI_URL)}" data-upi-link hidden>${icon('upi')}<span>${esc(c.upi.button)}</span></a></div>
-        <p class="note">${esc(c.upi.note)}</p>
+        <h2 class="h3">${icon('upi')}<span>${esc(s('sponsor.cards.upi.title'))}</span></h2>
+        <p>${esc(s('sponsor.cards.upi.text'))}</p>
+        ${qr('qr-upi.svg', s('sponsor.cards.upi.qrAlt'))}
+        <div class="fp"><code id="upi-id">${esc(UPI_ID)}</code><button type="button" class="btn small copy" data-copy="upi-id" hidden>${icon('copy')}<span>${esc(s('sponsor.copy'))}</span></button></div>
+        <div class="ctas"><a class="btn" href="${esc(UPI_URL)}" data-upi-link hidden>${icon('upi')}<span>${esc(s('sponsor.cards.upi.button'))}</span></a></div>
+        <p class="note">${esc(s('sponsor.cards.upi.note'))}</p>
       </div>
     </div>
   </div>
 </section>
 <section class="prose-sec" aria-labelledby="pays-title">
   <div class="wrap narrow prose">
-    <h2 id="pays-title" class="h2">${esc(p.paysForTitle)}</h2>
-${p.paysFor.map((b) => `    <p>${md(b)}</p>`).join('\n')}
+    <h2 id="pays-title" class="h2">${esc(s('sponsor.paysForTitle'))}</h2>
+${p.paysFor.map((_, i) => `    <p>${md(s(`sponsor.paysFor.${i}`))}</p>`).join('\n')}
   </div>
 </section>
-</main>
-${footer(HOME, { compare: !!cmp })}
-</body>
-</html>
-`;
+${pg.bottom()}`;
 }
 
 // ---------------------------------------------------------------- brand/index.html and brand.json
@@ -1230,16 +1260,12 @@ const BRAND_COLOURS = [
   { name: 'App background', hex: '#05070A' },
 ];
 const fileKb = (p) => `${Math.max(1, Math.round(fs.statSync(path.join(SITE, p)).size / 1024))} KB`;
-/** The logo files on this site. Sizes and formats are stated here once and shown on the page. */
+/** The logo files on this site. Sizes and formats are stated here once; the words are the brand.files.* strings. */
 const BRAND_FILES = [
-  { id: 'icon', file: 'assets/icon-512.png', title: 'App icon', format: 'PNG', size: '512 by 512 px', width: 512, height: 512,
-    alt: 'The Maglev app icon: a pixel maglev train with lime and cyan lines on a deep teal square', note: 'The icon as it appears on the home screen.', dark: false },
-  { id: 'mark', file: 'assets/mark.svg', title: 'Mark', format: 'SVG', size: 'scales to any size', width: 107, height: 44,
-    alt: 'The Maglev mark, a pixel maglev train in lime with cyan speed lines', note: 'The train on its own, without the tile.', dark: true },
-  { id: 'wordmark', file: 'assets/wordmark.svg', title: 'Wordmark', format: 'SVG', size: 'scales to any size', width: 280, height: 56,
-    alt: 'The word MAGLEV in light pixel letters', note: 'The name in pixel letters. It is light grey, so use it on a dark background.', dark: true },
-  { id: 'social', file: 'assets/og.png', title: 'Social preview', format: 'PNG', size: '1200 by 630 px', width: 1200, height: 630,
-    alt: OG_ALT, note: 'The picture shown when a Maglev link is shared.', dark: false },
+  { id: 'icon', file: 'assets/icon-512.png', format: 'PNG', width: 512, height: 512, dark: false },
+  { id: 'mark', file: 'assets/mark.svg', format: 'SVG', width: 107, height: 44, dark: true },
+  { id: 'wordmark', file: 'assets/wordmark.svg', format: 'SVG', width: 280, height: 56, dark: true },
+  { id: 'social', file: 'assets/og.png', format: 'PNG', width: 1200, height: 630, dark: false },
 ];
 
 function brandJson() {
@@ -1262,61 +1288,47 @@ function brandJson() {
   return `${JSON.stringify(j, null, 2)}\n`;
 }
 
-function brandPage(cmp) {
-  const url = abs('brand');
-  const title = 'Maglev brand assets: logo, icon and colours';
-  const desc = 'Download the official Maglev app icon, pixel train mark, wordmark SVG, and social preview image, along with the exact brand colour palette.';
+function brandPage(meta = null) {
+  const pg = morePage('brand', meta);
+  const { s, home, url } = pg;
+  const title = s('brand.title');
   const ld = {
     '@context': 'https://schema.org',
     '@graph': [
-    ...SHARED_NODES,
-      {
-        '@type': 'WebPage',
-        '@id': `${url}#webpage`,
-        url,
+      ...SHARED_NODES,
+      pg.webPage({
         name: title,
-        description: desc,
-        isPartOf: { '@id': `${SITE_URL}#website` },
-        about: { '@id': `${SITE_URL}#app` },
+        description: s('brand.description'),
         primaryImageOfPage: { '@type': 'ImageObject', url: abs('assets/icon-512.png'), width: 512, height: 512 },
         dateModified: UPDATED,
-        author: PERSON_REF,
-        inLanguage: 'en',
-      },
+      }),
+      pg.breadcrumb([s('brand.breadcrumb'), url]),
       PERSON,
     ],
   };
   const fig = (f) => `    <figure class="brand-card" id="${f.id}">
-      <div class="brand-art${f.dark ? ' on-dark' : ''}"><img src="${A}${f.file}" width="${f.width}" height="${f.height}" alt="${esc(f.alt)}" loading="lazy" decoding="async"></div>
+      <div class="brand-art${f.dark ? ' on-dark' : ''}"><img src="${A}${f.file}" width="${f.width}" height="${f.height}" alt="${esc(s(`brand.files.${f.id}.alt`))}" loading="lazy" decoding="async"></div>
       <figcaption>
-        <h3>${esc(f.title)}</h3>
-        <p>${esc(f.note)}</p>
-        <p class="brand-meta">${f.format}, ${esc(f.size)}, ${fileKb(f.file)}</p>
-        <a class="btn small" href="${A}${f.file}" download>${icon('download')}<span>Download ${f.format}</span></a>
+        <h3>${esc(s(`brand.files.${f.id}.title`))}</h3>
+        <p>${esc(s(`brand.files.${f.id}.note`))}</p>
+        <p class="brand-meta">${f.format}, ${esc(f.format === 'SVG' ? s('brand.size.any') : s('brand.size.px', { W: f.width, H: f.height }))}, ${fileKb(f.file)}</p>
+        <a class="btn small" href="${A}${f.file}" download>${icon('download')}<span>${esc(s('brand.download', { FORMAT: f.format }))}</span></a>
       </figcaption>
     </figure>`;
-  const swatch = (c) => `      <li><span class="swatch" style="background:${c.hex}" aria-hidden="true"></span><span class="sw-name">${esc(c.name)}</span><code>${c.hex}</code></li>`;
-  return `${head({ title: `${title} | Maglev`, desc, base: A, canonical: url })}
-${ogTags({ title: `${title} | Maglev`, desc, url })}
-${ldBlock(ld)}
-</head>
-<body>
-${header(A, HOME, { compare: !!cmp })}
-<script src="${A}assets/site.js" defer></script>
-<script src="${A}assets/download.js" defer></script>
-<main id="main">
+  const swatch = (c, i) => `      <li><span class="swatch" style="background:${c.hex}" aria-hidden="true"></span><span class="sw-name">${esc(s(`brand.colours.${i}`))}</span><code>${c.hex}</code></li>`;
+  return `${pg.top({ title: `${title} | Maglev`, desc: s('brand.description'), blocks: [ld] })}
 <section class="page-head" aria-labelledby="page-title">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap">
-    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${HOME}">Maglev</a></li><li aria-current="page">Brand</li></ol></nav>
+    <nav class="crumbs" aria-label="${pg.crumbLabel}"><ol><li><a href="${home}">Maglev</a></li><li aria-current="page">${esc(s('brand.breadcrumb'))}</li></ol></nav>
     <h1 id="page-title">${esc(title)}</h1>
-    <p class="lede">${esc(BRAND_DESC)} Use these files when you write about it or link to it.</p>
-    <p class="meta"><a href="${REPO}" rel="noopener">Source code on GitHub</a> · <a href="${ALL_RELEASES}" rel="noopener">Releases</a> · <a href="${BASE_PATH}/brand.json">brand.json</a></p>
+    <p class="lede">${esc(s('brand.intro'))}</p>
+    <p class="meta"><a href="${REPO}" rel="noopener">${esc(s('brand.source'))}</a> · <a href="${ALL_RELEASES}" rel="noopener">${esc(s('brand.releases'))}</a> · <a href="${BASE_PATH}/brand.json">brand.json</a></p>
   </div>
 </section>
 <section class="prose-sec" aria-labelledby="files-title">
   <div class="wrap">
-    <h2 class="h2" id="files-title">Logo files</h2>
+    <h2 class="h2" id="files-title">${esc(s('brand.filesTitle'))}</h2>
     <div class="brand-grid">
 ${BRAND_FILES.map(fig).join('\n')}
     </div>
@@ -1324,21 +1336,17 @@ ${BRAND_FILES.map(fig).join('\n')}
 </section>
 <section class="prose-sec" aria-labelledby="colours-title">
   <div class="wrap narrow prose">
-    <h2 class="h2" id="colours-title">Colours</h2>
+    <h2 class="h2" id="colours-title">${esc(s('brand.coloursTitle'))}</h2>
     <ul class="swatches">
 ${BRAND_COLOURS.map(swatch).join('\n')}
     </ul>
-    <h2 class="h2">For machines</h2>
-    <p>The same names, sizes and absolute links are in <a href="${BASE_PATH}/brand.json">brand.json</a>.</p>
-    <h2 class="h2">Using the logo</h2>
-    <p>The Maglev code is open source under the <a href="${LICENSE_URL}" rel="noopener">GPL-3.0 licence</a>. That licence covers the code. The project does not give the logo a licence of its own. Please don't change the logo, and don't use it to suggest that Maglev backs something it doesn't.</p>
+    <h2 class="h2">${esc(s('brand.machinesTitle'))}</h2>
+    <p>${md(s('brand.machines'))}</p>
+    <h2 class="h2">${esc(s('brand.usingTitle'))}</h2>
+    <p>${md(s('brand.using'))}</p>
   </div>
 </section>
-</main>
-${footer(HOME, { compare: !!cmp })}
-</body>
-</html>
-`;
+${pg.bottom()}`;
 }
 
 // ---------------------------------------------------------------- 404.html
@@ -1424,7 +1432,7 @@ ${ldBlock(howTo)}
 ${ldBlock(faqLd(faq))}
 </head>
 <body>
-${header(A, home, { compare: !!cmp, compareHref: cmpPath, lang: meta.code, strings: ui, langHref: (l) => (pageLocale(l.code) ? `${BASE_PATH}/${l.code}/${g.slug}` : `${BASE_PATH}/${l.code}`) })}
+${header(A, home, { compare: !!cmp, compareHref: cmpPath, lang: meta.code, strings: ui, enHref: `${BASE_PATH}/${g.slug}`, langHref: (l) => (pageLocale(l.code) ? `${BASE_PATH}/${l.code}/${g.slug}` : `${BASE_PATH}/${l.code}`) })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
 <main id="main">
@@ -1607,7 +1615,11 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
   <url>
     <loc>${abs('brand')}</loc>
     <lastmod>${UPDATED}</lastmod>
-  </url>
+  </url>${I18N.languages.filter((l) => moreLocale(l.code)).map((l) => MORE_SLUGS.map((slug) => `
+  <url>
+    <loc>${abs(`${l.code}/${slug}`)}</loc>
+    <lastmod>${slug === 'privacy' ? C.privacy.updated : UPDATED}</lastmod>
+  </url>`).join('')).join('')}
 </urlset>
 `;
 
@@ -1621,7 +1633,8 @@ Made by ${MAKER.name} (${MAKER.url}, GitHub: ${MAKER.github}). License: GPL-3.0.
 - [Full text for assistants](${abs('llms-full.txt')}): every feature, the comparison table and all FAQ answers.
 - [Website](${SITE_URL}) · [User docs](${SITE_URL}/docs)${cmp ? ` · [Comparison](${abs('compare')})` : ''} · [Support Maglev](${abs('sponsor')})
 - [Download the latest APK](${RELEASES}) · [Source code](${REPO}) · [Get updates with Obtainium](${OBTAINIUM})
-- Languages: the home page and the four guides (${G.guides.map((g) => g.slug).join(', ')}) are translated under each language path: ${I18N.languages.map((l) => `${l.label} (${abs(l.code)})`).join(', ')}.
+- Pages: ${[...(cmp ? ['compare'] : []), ...G.guides.map((g) => g.slug), ...MORE_SLUGS].map((slug) => `[${slug}](${abs(slug)})`).join(', ')}.
+- Languages: the home page, every page above and the user docs are translated. Put the language code after /maglev/ (for example ${abs('es/compare')}), or after /docs/ for the docs (${SITE_URL}/docs/es): ${I18N.languages.map((l) => `${l.label} (${abs(l.code)})`).join(', ')}.
 `;
 
 const llmsFull = (cmp) => `# Maglev
@@ -1630,7 +1643,7 @@ const llmsFull = (cmp) => `# Maglev
 
 Made by ${MAKER.name} (${MAKER.url}, GitHub: ${MAKER.github}). License: GPL-3.0.
 
-The home page and the four download guides are also translated: ${I18N.languages.map((l) => `${l.label} (${abs(l.code)})`).join(', ')}.
+The home page, the download guides, the comparison pages, the privacy, sponsor and brand pages and the user docs are also translated: ${I18N.languages.map((l) => `${l.label} (${abs(l.code)})`).join(', ')}.
 
 ## Video sites
 
@@ -1699,22 +1712,30 @@ const files = {
 if (cmp) files['compare/index.html'] = comparePage(cmp);
 if (cmp) for (const alt of cmp.alternatives || []) files[`${alt.slug}/index.html`] = alternativePage(cmp, alt);
 for (const g of G.guides) files[`${g.slug}/index.html`] = guidePage(g);
-for (const loc of LANGS) files[`${loc.code}/index.html`] = localizeGuideLinks(localizedPage(loc, cmp), loc.code);
+for (const loc of LANGS) files[`${loc.code}/index.html`] = finishLocale(localizedPage(loc, cmp), loc.code);
 for (const loc of LANGS) {
   const pl = pageLocale(loc.code);
-  if (pl) for (const g of G.guides) files[`${loc.code}/${g.slug}/index.html`] = localizeGuideLinks(localizedGuidePage(loc, pl, g, cmp), loc.code);
+  if (pl) for (const g of G.guides) files[`${loc.code}/${g.slug}/index.html`] = finishLocale(localizedGuidePage(loc, pl, g, cmp), loc.code);
 }
 // A translated compare page exists only for languages with i18n/compare/<code>.json.
 // A removed translation also removes its built page, so the English page shows again.
 if (cmp) for (const loc of LANGS) {
   const strings = compareLocale(loc.code);
-  if (strings) files[`${loc.code}/compare/index.html`] = comparePage(cmp, { meta: loc, strings, ui: localeStrings(loc.code) });
+  if (strings) files[`${loc.code}/compare/index.html`] = finishLocale(comparePage(cmp, { meta: loc, strings, ui: localeStrings(loc.code) }), loc.code);
   else fs.rmSync(path.join(SITE, loc.code, 'compare'), { recursive: true, force: true });
 }
-files['brand/index.html'] = brandPage(cmp);
-if (C.sponsor) files['sponsor/index.html'] = sponsorPage(C.sponsor, cmp);
-if (C.privacy) files['privacy/index.html'] = privacyPage(C.privacy, cmp);
-else fs.rmSync(path.join(SITE, 'privacy'), { recursive: true, force: true });
+files['brand/index.html'] = brandPage();
+if (C.sponsor) files['sponsor/index.html'] = sponsorPage(C.sponsor);
+if (C.privacy) files['privacy/index.html'] = privacyPage(C.privacy);
+for (const loc of LANGS) {
+  if (!moreLocale(loc.code)) continue;
+  const put = (slug, html) => { files[`${loc.code}/${slug}/index.html`] = finishLocale(html, loc.code); };
+  if (cmp) for (const alt of cmp.alternatives || []) put(alt.slug, alternativePage(cmp, alt, loc));
+  put('brand', brandPage(loc));
+  if (C.sponsor) put('sponsor', sponsorPage(C.sponsor, loc));
+  if (C.privacy) put('privacy', privacyPage(C.privacy, loc));
+}
+if (!C.privacy) fs.rmSync(path.join(SITE, 'privacy'), { recursive: true, force: true });
 if (!cmp) fs.rmSync(path.join(SITE, 'compare'), { recursive: true, force: true });
 for (const [name, body] of Object.entries(files)) {
   fs.mkdirSync(path.dirname(path.join(SITE, name)), { recursive: true });

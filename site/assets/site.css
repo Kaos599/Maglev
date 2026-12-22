@@ -118,16 +118,25 @@ code { font: 0.9em/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; colo
 .btn.dl { position: relative; flex-shrink: 0; min-height: 40px; padding: 0 14px; margin-left: 6px; gap: 8px; font-size: 0.875rem; border-radius: 10px; }
 .btn.dl::before { content: ''; position: absolute; inset: -2px 0; }
 .btn.dl .px { width: 20px; height: 20px; }
-@media (max-width: 359px) { .top .gh { display: none; } }
+/* The narrowest phones drop the GitHub mark, which the footer also links, so the header stays on one row. */
+@media (max-width: 399px) { .top .gh { display: none; } }
 /* The wordmark leaves the screen but stays the link's name: the mark beside it has an empty alt. */
 @media (max-width: 519px) { .top .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
 /* In em, not px, so it follows the browser text size: at a large size the links fold into the menu instead of
-   wrapping the sticky header onto more rows. 51.25em is 820px at the default 16px. */
-@media (min-width: 51.25em) {
+   wrapping the sticky header onto more rows. 60em is 960px at the default 16px. Translated labels run longer, so
+   those pages wait for 72em and leave the GitHub mark without its word. */
+@media (min-width: 60em) {
+  :lang(en) .links { display: flex; }
+  :lang(en) .menu { display: none; }
+  :lang(en) .top .gh span { display: inline; }
+}
+@media (min-width: 72em) {
   .links { display: flex; }
   .menu { display: none; }
-  .top .gh span { display: inline; }
+  :lang(ru) .links a { padding: 0 6px; }
 }
+/* On a phone the menu button is its icon; the word stays its accessible name (aria-label). */
+@media (max-width: 519px) { .top .menu summary span { display: none; } }
 
 /* Shared */
 .h2 { font-size: clamp(1.5rem, 1.1rem + 1.2vw, 2rem); line-height: 1.2; }

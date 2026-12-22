@@ -97,6 +97,9 @@ function altSlugs() {
   return (JSON.parse(fs.readFileSync(file, 'utf8')).alternatives || []).map((a) => a.slug);
 }
 
+/** The pages translated in i18n/more/: one per app people switch from, privacy, sponsor and brand. */
+const moreSlugs = () => [...altSlugs(), 'privacy', 'sponsor', 'brand'];
+
 /** The video-site intent pages (guides.json). */
 function guideList() {
   const file = path.join(HERE, 'guides.json');
@@ -123,6 +126,20 @@ function checkLocale(l) {
   const pagesFile = path.join(HERE, 'i18n', 'pages', `${l.code}.json`);
   if (!fs.existsSync(pagesFile)) return fail(`${name}: no i18n/pages/${l.code}.json`);
   const pl = JSON.parse(fs.readFileSync(pagesFile, 'utf8')).strings;
+  // The pages of i18n/more/ and the compare page: same address rules, and the breadcrumb in the markup.
+  for (const slug of ['compare', ...moreSlugs()]) {
+    const pageName = `${l.code}/${slug}/index.html`;
+    if (!fs.existsSync(path.join(SITE, pageName))) { fail(`${pageName} missing`); continue; }
+    const ph = fs.readFileSync(path.join(SITE, pageName), 'utf8');
+    const pcanon = `https://harshdayal.dev/maglev/${l.code}/${slug}`;
+    if ((ph.match(/<link rel="canonical" href="([^"]+)"/) || [])[1] !== pcanon) fail(`${pageName}: canonical is not ${pcanon}`);
+    if ((ph.match(/<html lang="([^"]+)"/) || [])[1] !== l.hreflang) fail(`${pageName}: html lang does not match ${l.hreflang}`);
+    if ((l.dir === 'rtl') !== /<html[^>]*\bdir="rtl"/.test(ph)) fail(`${pageName}: wrong dir`);
+    checkAlternates(l, pageName, ph, pcanon, slug);
+    if (!ph.includes('"BreadcrumbList"')) fail(`${pageName}: no BreadcrumbList JSON-LD`);
+    if (!ph.includes(`"inLanguage": "${l.hreflang}"`)) fail(`${pageName}: JSON-LD inLanguage is not ${l.hreflang}`);
+    if (!ph.includes('id="dl-strings"')) fail(`${pageName}: the download pop-up has no ${l.code} words`);
+  }
   for (const g of guideList()) {
     const guideName = `${l.code}/${g.slug}/index.html`;
     if (!fs.existsSync(path.join(SITE, guideName))) { fail(`${guideName} missing`); continue; }
@@ -224,7 +241,7 @@ function checkSponsor() {
 }
 
 function staticChecks() {
-  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => guideList().map((g) => `${l.code}/${g.slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
+  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()].map((slug) => `${l.code}/${slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
   if (!pages.includes('sponsor/index.html')) fail('sponsor/index.html missing (content.json needs a sponsor section)');
@@ -262,6 +279,7 @@ function staticChecks() {
   for (const s of altSlugs()) if (pages.includes(`${s}/index.html`) && !sm.includes(`/maglev/${s}</loc>`)) fail(`sitemap.xml lacks /maglev/${s}`);
   for (const g of guideList()) if (!sm.includes(`/maglev/${g.slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${g.slug}`);
   for (const l of i18nList()) if (!sm.includes(`/maglev/${l.code}</loc>`)) fail(`sitemap.xml lacks /maglev/${l.code}`);
+  for (const l of i18nList()) for (const slug of ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()]) if (!sm.includes(`/maglev/${l.code}/${slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${l.code}/${slug}`);
   if (/<loc>[^<]*\/<\/loc>/.test(sm)) fail('sitemap.xml has a URL with a trailing slash');
 }
 
