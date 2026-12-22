@@ -863,7 +863,8 @@ class QuickVideoFlow(
                 "SITE_PROTECTED", "SITE_UNAVAILABLE" -> Icon.LOCK
                 else -> Icon.WARNING
             }
-            notice = Notice(icon, QuickShareText.errorTitle(code, errSource, post), QuickShareText.errorBody(code, errSite, errSource, post = post), shown, error = true)
+            val title = QuickShareText.errorTitle(code, errSource, post, song = !isPlaylistLink && VideoHosts.isMusic(app, url))
+            notice = Notice(icon, title, QuickShareText.errorBody(code, errSite, errSource, post = post), shown, error = true)
             stack = listOfNotNull(stepButton(main, true), second?.let { stepButton(it, false) })
         }
         return VideoCardState(

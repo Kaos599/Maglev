@@ -383,7 +383,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.map((x) => x.host);
     const postHosts = hosts.filter((h) => V.isPostLink(`https://${h}/x`));
     check('Kotlin names every post site host', postHosts.length > 0 && postHosts.every((h) => hostsKt.includes(`"${h}"`)), postHosts.join(' '));
-    check('QuickShareText says post for a post link', quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false)') && quickText.includes('Couldn\'t read this post. Try again.') && quickText.includes('if (post) "Couldn\'t read this post" else "Couldn\'t read this video"'));
+    check('QuickShareText distinguishes failed songs, posts and videos',
+      quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false)')
+        && quickText.includes("Couldn't read this post. Try again.")
+        && /song -> "Couldn't read this song"\s+post -> "Couldn't read this post"\s+else -> "Couldn't read this video"/.test(quickText));
   }
   const Q = await import('../constants/copy.ts');
   const titles = Q.quickShareCopy.video.errorTitles;
@@ -631,6 +634,20 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('Transfers uses the job link for a song read and gives playlists priority',
       /j\.state === 'reading'\s*\?\s*isPlaylistUrl\(j\.url\) \? C\.reading : OPTIONS_COPY\.readingFor\(j\.url, false\)/.test(read('components/transfers/WorkRows.tsx')));
     const readingFlow = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
+    const failureTitle = (await import('../constants/copy.ts')).videoReadErrorTitle;
+    check('A failed song read names the song and preserves specific errors and other media',
+      failureTitle('SITE_FAILED', false, true) === "Couldn't read this song"
+        && V.videoSiteErrorMessage('SITE_FAILED', null, false, true) === "Couldn't read this song. Try again."
+        && failureTitle('SITE_FAILED', true) === "Couldn't read this post"
+        && failureTitle('SITE_FAILED') === "Couldn't read this video"
+        && failureTitle('NETWORK', false, true) === failureTitle('NETWORK')
+        && V.videoSiteErrorMessage('SITE_BLOCKS_READER', null, false, true) === V.videoSiteErrorMessage('SITE_BLOCKS_READER'));
+    const songForm = read('app/download-options.tsx');
+    check('The error uses the link type on both the form and the share card, excluding playlists',
+      songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))')
+        && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url))')
+        && readingFlow.includes('song = !isPlaylistLink && VideoHosts.isMusic(app, url)')
+        && quickText.includes("Couldn't read this song"));
     check('Quick Share gives playlists priority and calls a music link a song while reading',
       /list -> QuickShareText\.READING_PLAYLIST\s+VideoHosts\.isMusic\(app, url\) -> QuickShareText\.READING_SONG/.test(readingFlow)
         && read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt').includes('READING_SONG = "Reading the song…"'));

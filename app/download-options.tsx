@@ -318,7 +318,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         }
         setRefresh(null);
         setErrorCode(code);
-        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url)));
+        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url)));
         setErrorDetails(details ?? null);
         setPhase('error');
       };
@@ -726,8 +726,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         <EmptyBlock
           icon="warning"
           error
-          title={url ? videoReadErrorTitle(errorCode, isPostLink(url)) : empty.addDownload.badLink.title}
-          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url))}
+          title={url ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : empty.addDownload.badLink.title}
+          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
           primary={
             canRetry
               ? { label: C.tryAgain, onPress: () => void startRead(true, null) }

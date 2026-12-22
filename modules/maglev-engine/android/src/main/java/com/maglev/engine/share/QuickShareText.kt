@@ -176,7 +176,7 @@ object QuickShareText {
      * Error titles (banner style) per read error code. An unknown code is "Couldn't read this video". [source] only
      * matters for a missing sign-in: the cookies file has nothing for the site, or the browser isn't signed in.
      */
-    fun errorTitle(code: String?, source: String? = null, post: Boolean = false): String = when (code) {
+    fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false): String = when (code) {
         "SITE_NOT_SUPPORTED" -> "No video Maglev can read here"
         "SITE_STREAM_ONLY" -> "Save this one from Maglev's browser"
         "SITE_NO_FORMAT" -> "Maglev can't save this video"
@@ -197,6 +197,7 @@ object QuickShareText {
         "STREAM_LIVE" -> "This is a live stream"
         "SITE_UPCOMING" -> "This video hasn't started yet"
         "NETWORK" -> "You're offline"
+        "READ_TIMEOUT" -> "The site took too long"
         "VIDEO_SITES_OUTDATED" -> "Video support needs an update"
         "SITE_JS_ENGINE_FAILED" -> "Can't read YouTube on this phone"
         "SITE_BLOCKS_READER" -> "This site is blocking Maglev"
@@ -204,7 +205,11 @@ object QuickShareText {
         "PLAYLIST_EMPTY" -> "Nothing to download in this playlist"
         "LAN_ADDRESS" -> "This address is on your own network"
         // A photo post is not a video: the general title names the post instead. As `videoReadErrorTitle` in constants/copy.ts.
-        else -> if (post) "Couldn't read this post" else "Couldn't read this video"
+        else -> when {
+            song -> "Couldn't read this song"
+            post -> "Couldn't read this post"
+            else -> "Couldn't read this video"
+        }
     }
 
     /**

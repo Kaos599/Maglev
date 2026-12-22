@@ -2253,7 +2253,7 @@ export const signInCopy = {
  * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
  * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
  */
-export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
+export function videoReadErrorTitle(code: string | null | undefined, post = false, song = false): string {
   switch (code) {
     case 'NETWORK':
       return "You're offline";
@@ -2300,7 +2300,7 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
     case 'LAN_ADDRESS':
       return empty.addDownload.badLink.title;
     default:
-      // A photo post is not a video: the general title names the post instead.
+      if (song) return "Couldn't read this song";
       return post ? "Couldn't read this post" : "Couldn't read this video";
   }
 }

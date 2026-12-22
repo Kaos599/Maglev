@@ -466,7 +466,7 @@ export function isVideoSiteErrorCode(code: string | undefined | null): code is V
  * one. Never the engine's own text; an unknown code reads as a failed read. `details` is `EngineResult.details` (or a
  * job's or queue entry's `site` and `source`). Mirrors `QuickShareText.errorBody`.
  */
-export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null, post = false): string {
+export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null, post = false, song = false): string {
   const known = (code ?? '') as VideoSiteErrorCode;
   const site = details?.site?.trim() || null;
   switch (known) {
@@ -486,7 +486,7 @@ export function videoSiteErrorMessage(code: string | undefined, details?: VideoS
         : VIDEO_SITE_MESSAGES.SITE_RATE_LIMITED;
     default: {
       const text = VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
-      // Only the general failure names the kind of page; every other message already says what is wrong.
+      if (song && text === VIDEO_SITE_MESSAGES.SITE_FAILED) return "Couldn't read this song. Try again.";
       return post && text === VIDEO_SITE_MESSAGES.SITE_FAILED ? POST_FAILED_MESSAGE : text;
     }
   }
