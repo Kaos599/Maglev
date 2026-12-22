@@ -97,25 +97,34 @@ impl MaglevEngine {
 
     /// Takes the size and time of every included file that exists and stores them in the sidecar.
     pub(super) fn snapshot_files(&self, id: &str, h: &Handle20) {
+        let stamps = self.collect_file_stamps(h);
+        self.save_file_snapshot(id, &stamps);
+    }
+
+    /// Recheck reads file metadata before waiting for the tick lock.
+    pub(super) fn collect_file_stamps(&self, h: &Handle20) -> BTreeMap<u32, FileStamp> {
         let folder = h.output_folder().to_path_buf();
         let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
-        let stamps: BTreeMap<u32, FileStamp> = h
-            .with_metadata(|md| {
-                md.file_infos
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, fi)| {
-                        !fi.attrs.padding && only.as_ref().map(|o| o.contains(i)).unwrap_or(true)
-                    })
-                    .filter_map(|(i, fi)| match stat_path(&folder.join(&fi.relative_filename)) {
-                        OnDisk::Present(stamp) => Some((i as u32, stamp)),
-                        _ => None,
-                    })
-                    .collect::<BTreeMap<u32, FileStamp>>()
-            })
-            .unwrap_or_default();
+        h.with_metadata(|md| {
+            md.file_infos
+                .iter()
+                .enumerate()
+                .filter(|(i, fi)| {
+                    !fi.attrs.padding && only.as_ref().map(|o| o.contains(i)).unwrap_or(true)
+                })
+                .filter_map(|(i, fi)| match stat_path(&folder.join(&fi.relative_filename)) {
+                    OnDisk::Present(stamp) => Some((i as u32, stamp)),
+                    _ => None,
+                })
+                .collect::<BTreeMap<u32, FileStamp>>()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Recheck must still own the handle when it publishes these stamps.
+    pub(super) fn save_file_snapshot(&self, id: &str, stamps: &BTreeMap<u32, FileStamp>) {
         let mut store = self.filehealth.lock();
-        store.set(id, &stamps);
+        store.set(id, stamps);
         if let Err(e) = store.save() {
             warn!("could not save the file snapshot: {e}");
         }

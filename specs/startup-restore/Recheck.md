@@ -42,3 +42,23 @@ The control.rs manual_resume tests exercise both actions after real handle
 removal and preserve the separate metadata-only case. A pending magnet
 without a storage hold can still be queued before a handle exists. The
 model covers storage-held rows and leaves magnet lookup to the Rust test.
+
+## Snapshot ownership
+
+RecheckSnapshot models two finished handles, A and B, for the same ID.
+The handles have distinguishable stamps. Collection, replacement and
+settlement can interleave. It assumes successful file reads and saves.
+
+| Action | Engine code |
+| --- | --- |
+| Collect | control.rs settle_after_check collects file stamps in health.rs outside the tick lock. |
+| Replace | control.rs recheck_async drops the previous snapshot before releasing the replacement lock. |
+| Publish | settle_after_check checks pointer identity under the tick lock before committing stamps and settling metadata. A retired handle returns without writing. |
+| DropAfterUnlock | Rejected ordering where A delays its snapshot removal until B has saved. |
+
+OnlyCurrent excludes retired stamps. FreshSurvives requires B's stamps
+after B settles. Settles checks that both calls return under fair scheduling.
+The early design overwrites B in five steps, the reversed guard rejects
+B in three and the delayed removal loses B in four. The inline test
+stale_recheck_cannot_replace_the_current_file_snapshot suspends A at its
+lock wait, replaces the handle, then checks memory and the saved sidecar.

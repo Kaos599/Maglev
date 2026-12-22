@@ -492,6 +492,8 @@ impl MaglevEngine {
                     EngineError::new(code, message)
                 })?;
             let added = self.readd_at(id, bytes, only_files, folder).await;
+            // A later Recheck may publish as soon as we release the tick lock.
+            self.forget_file_snapshot(id);
             let readded = added.is_ok();
             let replacement = if readded { self.find(hash) } else { None };
             let _admission = self.downloads.admission();
@@ -522,7 +524,6 @@ impl MaglevEngine {
         // Saved before the wait for the check below (up to `RECHECK_SETTLE`): Android closing Maglev during it must not
         // bring the old tag and count back on the next start.
         self.save_meta();
-        self.forget_file_snapshot(id);
         if let Some(current) = replacement {
             self.settle_after_check(id, &current, provisional).await;
         }
@@ -542,12 +543,13 @@ impl MaglevEngine {
             return;
         }
         let finished = real_finished(h, &stats);
-        if finished {
-            self.snapshot_files(id, h);
-        }
+        let stamps = finished.then(|| self.collect_file_stamps(h));
         let _tick = self.tick_lock.lock().await;
         if !self.find(h.info_hash()).is_some_and(|current| Arc::ptr_eq(&current, h)) {
             return;
+        }
+        if let Some(stamps) = stamps {
+            self.save_file_snapshot(id, &stamps);
         }
         let _admission = provisional.map(|_| self.downloads.admission());
         let fits = provisional.is_some() && !self.torrent_write_room(id, h).held;
@@ -975,6 +977,65 @@ mod resume_tests {
         std::fs::remove_dir_all(base).unwrap();
         assert!(normal.held && exempt.held);
         assert_eq!(state, Some((Some(HEALTH_STORAGE_FULL.into()), Some(HEALTH_STORAGE_FULL.into()), false, false)));
+    }
+
+    #[test]
+    fn stale_recheck_cannot_replace_the_current_file_snapshot() {
+        use sha1w::ISha1;
+        use std::task::Poll;
+
+        let (engine, base) = local_engine("stale-stamps");
+        let payload = vec![1; 16_384];
+        let mut digest = sha1w::Sha1::new();
+        digest.update(&payload);
+        let mut bytes = b"d4:infod6:lengthi16384e4:name5:a.bin12:piece lengthi16384e6:pieces20:".to_vec();
+        bytes.extend_from_slice(&digest.finish());
+        bytes.extend_from_slice(b"ee");
+        let path = base.join("local.torrent");
+        std::fs::write(&path, &bytes).unwrap();
+        let id = engine.add_torrent(&path.to_string_lossy(), r#"{"paused":true,"sort":false}"#).unwrap().id;
+        let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+        let initial = engine.find(hash).unwrap();
+        engine.run(OP_TIMEOUT, initial.wait_until_initialized()).unwrap().unwrap();
+        std::fs::write(initial.output_folder().join("a.bin"), &payload).unwrap();
+        engine.recheck(&id, true).unwrap();
+        let old = engine.find(hash).unwrap();
+        assert!(real_finished(&old, &old.stats()));
+
+        // Same pieces, distinct stamps without relying on the clock's resolution.
+        let folder = base.join("replacement");
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("a.bin");
+        std::fs::write(&file, payload).unwrap();
+        engine.run(OP_TIMEOUT, async {
+            // B owns the replacement lock. Poll A exactly to its lock wait, then
+            // leave its future suspended while B installs a fresh handle and stamps.
+            let tick = engine.tick_lock.lock().await;
+            engine.forget_file_snapshot(&id);
+            let mut a = Box::pin(engine.settle_after_check(&id, &old, None));
+            let first = std::future::poll_fn(|cx| Poll::Ready(a.as_mut().poll(cx))).await;
+            assert!(first.is_pending());
+            let wrote_early = engine.filehealth.lock().has(&id);
+            engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
+            engine.readd_at(&id, bytes.into(), None, folder.to_string_lossy().into_owned()).await.unwrap();
+            drop(tick);
+            let current = engine.find(hash).unwrap();
+            assert!(!Arc::ptr_eq(&old, &current));
+            current.wait_until_initialized().await.unwrap();
+            assert!(real_finished(&current, &current.stats()));
+            std::fs::File::open(&file).unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000))
+                .unwrap();
+            engine.snapshot_files(&id, &current);
+            let fresh = engine.filehealth.lock().get(&id).unwrap().by_index();
+            assert_eq!(fresh[&0].mtime_ms, 1_600_000_000_000);
+            a.await;
+            assert_eq!(engine.filehealth.lock().get(&id).unwrap().by_index(), fresh);
+            assert_eq!(HealthStore::load(&engine.session_dir).get(&id).unwrap().by_index(), fresh);
+            assert!(!wrote_early, "settlement wrote before it owned the tick lock");
+        }).unwrap();
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     fn recheck_after_poll(invalidate: bool) {

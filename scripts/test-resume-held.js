@@ -150,7 +150,13 @@ const row = (o = {}) => ({
   const eng = readRustModule('native/maglev-core/src/engine.rs');
   check('classify_file compares size only', /Some\(s\) if finished && s\.size != now\.size => FileState::Changed/.test(fh));
   check('judge_files refreshes the snapshot mtimes', /refresh_mtimes\(&probes, stats\.finished, snap\)/.test(eng));
-  check('recheck_async settles before the planner: waits for the check, snapshots, clears', /settle_after_check\(id, hash\)/.test(eng) && /wait_until_initialized/.test(eng) && /settle_recheck\(m, finished\)/.test(eng));
+  const control = read('native/maglev-core/src/engine/control.rs');
+  const recheck = control.slice(control.indexOf('async fn recheck_async('), control.indexOf('async fn settle_after_check('));
+  const settle = control.slice(control.indexOf('async fn settle_after_check('), control.indexOf('pub fn delete('));
+  check('recheck waits for the replacement handle to settle',
+    /if let Some\(current\) = replacement \{\s*self\.settle_after_check\(id, &current, provisional\)\.await;/.test(recheck));
+  check('initialization precedes the finished snapshot and only the current handle settles',
+    /h\.wait_until_initialized\(\)[\s\S]*finished\.then\(\|\| self\.collect_file_stamps\(h\)\)[\s\S]*self\.tick_lock\.lock\(\)\.await;\s*if !self\.find\(h\.info_hash\(\)\)\.is_some_and\(\|current\| Arc::ptr_eq\(&current, h\)\) \{\s*return;\s*\}\s*if let Some\(stamps\) = stamps \{\s*self\.save_file_snapshot\(id, &stamps\);[\s\S]*settle_recheck\(m, finished\)/.test(settle));
   check('Rust unit tests for the changed-file check exist', /fn mtime_only_change_is_not_changed_and_refreshes_the_snapshot/.test(fh) && /fn size_change_is_changed_and_is_not_refreshed/.test(fh) && /fn missing_file_is_missing_not_refreshed/.test(fh) && /fn recheck_with_good_pieces_clears_the_tag_and_asks_for_a_snapshot/.test(fh));
 
   console.log(`\n${passed} passed, ${failed} failed`);
