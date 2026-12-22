@@ -36,4 +36,4 @@ English is the root locale at `/maglev/docs`. A translated page lives under `src
 
 - A page with no translation yet is still served under its locale URL as English fallback content. It is marked `noindex`, gets no hreflang alternates and stays out of the sitemap; only real translations are indexable.
 - A translated file is one folder deeper, so relative imports need one more `../` (for example `../../../../data/install-facts.json` in `start/install.mdx`).
-- `llms.txt` and `llms-full.txt` stay English-only, but every translated page also gets a Markdown copy in `public/`.
+- `llms.txt` lists the English pages and then a section per language with its translated pages; `llms-full.txt` stays English-only. Every indexable translated page also gets a Markdown copy in `public/` (fallback pages get none).
