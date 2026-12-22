@@ -300,6 +300,65 @@ async function main() {
     swapping.length = 0;
     late.rescan();
     check('an empty frame withdraws the last declaration', visible('A2') === '');
+    // Use the actual observers and their filters. Replay one animation tick per timer window.
+    const checkPlayers = (label, script, frame) => {
+      const sent = [], timers = [];
+      const report = m => sent.push(JSON.parse(m));
+      const win = { innerWidth: 640, innerHeight: 360, addEventListener() {}, top: {},
+        MaglevScan: { report }, maglevFrameScan: { postMessage: report } };
+      const poster = Object.assign(video({ src: '/feature.mp4' }), { hidden: true, offsetWidth: 0, offsetHeight: 0 });
+      poster.querySelectorAll = () => [
+        { ...el('source', { src: '/alternate.mp4' }), parentElement: poster },
+        { ...el('source', { src: '/ads/explicit.mp4' }), parentElement: poster },
+      ];
+      const small = Object.assign(video({ src: '/film.mp4' }), { offsetWidth: 1, offsetHeight: 1 });
+      const advert = Object.assign(video({ id: 'ad-player' }), { hidden: true });
+      const child = (parentElement, url) => ({ ...el('source', { 'data-src': url }), parentElement });
+      const players = [poster, small, advert, { ...video({ src: '/pixel-phone.mp4?ad=false' }), hidden: true }];
+      const lazy = [child(poster, '/later.mp4'), child(advert, '/promo.mp4'), child(poster, '/beacon.mp4')];
+      players.push({ ...video({ src: 'spot.mp4' }), hidden: true });
+      lazy.push(child(poster, './lazy.mp4?slot=1'), child(poster, '../shows/main.mp4?part=/ads/'));
+      let scans = 0, mutate;
+      const doc = { URL: 'https://blog.test/', baseURI: 'https://blog.test/ads/', documentElement: {}, images: [],
+        addEventListener() {}, querySelectorAll(selector) {
+          if (selector === 'video,audio') { scans++; return players; }
+          return selector.startsWith('video[data-src]') ? lazy : [];
+        } };
+      class Observer {
+        constructor(cb) { this.cb = cb; }
+        observe(root, opts) {
+          mutate = name => {
+            if (opts.attributes && opts.attributeFilter.includes(name)) this.cb([{ type: 'attributes', attributeName: name }]);
+          };
+        }
+      }
+      new Function('window', 'document', 'MutationObserver', 'setTimeout', script)(
+        win, doc, Observer, fn => timers.push(fn));
+      if (frame) win.maglevFrameScan.onmessage({ data: 'docA' });
+      const urls = () => sent.flatMap(m => m.items ?? []).map(m => new URL(m.u).pathname);
+      check(label + ' finds poster-hidden, source, lazy and tiny video before Play',
+        ['/feature.mp4', '/alternate.mp4', '/later.mp4', '/film.mp4'].every(path => urls().includes(path)));
+      check(label + ' skips a hidden ad player’s lazy source', !urls().includes('/promo.mp4'));
+      check(label + ' a hidden source can be an ad without hiding its siblings',
+        !urls().includes('/ads/explicit.mp4') && !urls().includes('/beacon.mp4') && urls().includes('/alternate.mp4'));
+      check(label + ' skips hidden relative video and lazy ads under the document base',
+        !urls().includes('/ads/spot.mp4') && !urls().includes('/ads/lazy.mp4'));
+      check(label + ' a relative source outside the ad directory survives', urls().includes('/shows/main.mp4'));
+      check(label + ' a title or query mentioning ads is not an ad marker', urls().includes('/pixel-phone.mp4'));
+      timers.length = 0; // Ignore the main frame's initial user agent callback.
+      const before = scans;
+      for (let i = 0; i < 20; i++) {
+        mutate('style'); mutate('class');
+        timers.splice(0).forEach(fn => fn());
+      }
+      check(label + ' decoration churn schedules no scan', scans === before);
+      lazy.push(child(poster, '/attached.mp4'));
+      mutate('data-src'); mutate('src');
+      check(label + ' source changes share one timer', timers.length === 1);
+      timers.splice(0).forEach(fn => fn());
+      check(label + ' a new lazy declaration still arrives', urls().includes('/attached.mp4'));
+    };
+    checkPlayers('subframe', assemble('maglevFrameScan'), true);
     const pixel = Object.assign(video({ src: '/pixel.mp4' }), { offsetWidth: 1, offsetHeight: 1 });
     const masked = video({ src: '/masked.mp4', 'data-maglev-hid': '1' });
     const lazySource = Object.assign(el('source', { 'data-src': '/masked.mp4' }), { parentElement: masked });
@@ -525,6 +584,7 @@ async function main() {
         .replace('$after', '    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });')
         .replace(/\$frame/g, 'false');
       const mainJs = unescape(mainTpl).replace(/\$nonce/g, 'n1').replace(/^\$\{sources\(max = 500.*\)\}$/m, () => mainSources);
+      checkPlayers('main', mainJs, false);
       const reports = [];
       const win = { MaglevScan: { report: (m) => reports.push(JSON.parse(m)) }, addEventListener() {} };
       const doc = {

@@ -6,18 +6,20 @@ A page that says where its video is lists it in Files before play: in the main p
 
 ## Rules
 
+[PlayerScan](PlayerScan.tla) checks one initial scan and one possible source attachment in either scan context. A supplied source on an ordinary player must appear even before Play. The model treats ad evidence as an input. PosterLost rejects size-only filtering, AdPlayer admits a blocked player and Decoration schedules work for class or style churn. The observer still coalesces source mutations. The executable scan fixtures check the actual attributes and ad hints.
+
 - The new subframe scan requires document-start injection in Maglev's isolated world. Private mode skips registration and discards frame messages. Basic discovery needs no quality lookup or permission to contact a provider.
 - An isolated frame asks for its document nonce through the WebView reply channel. The first reply starts discovery after commit. A full navigation drops the previous proxies. A history change rotates the nonce. Surviving frames scan their current DOM again. The cleared tracker needs each live declaration once, even when its URL appeared on an earlier route. They never resend a saved report. Scan again always delivers the final live slots, even for an empty frame. On pagehide the frame releases its channel and its rows. A cached page requests another binding when it returns. The browser retains at most 128 frame proxies per document and rejects a report whose captured nonce has expired. The [transport model](../video-sites-quick/EarlyRead.tla) covers delayed delivery.
 - An item a frame declared carries that frame's origin as its Referer, never the frame's full address.
 - A frame declares media only (video, audio, player meta): its images and file links stay the main page's scan's.
-- A frame too small to show a player withdraws any previous declarations and a resize scans again. The final batch of a changed scan lists live slots. A missing slot removes its row only when no other frame, main document or network hit owns it. Hidden or tiny player elements are skipped. With blocking on, the browser checks the reporting origin and original embed address against subdocument rules. One frame reports at most 100 distinct items in batches of up to 50. The page's tracker caps the whole page as before (500).
+- A frame too small to show a player withdraws any previous declarations and a resize scans again. The final batch of a changed scan lists live slots. A missing slot removes its row only when no other frame, main document or network hit owns it. A poster-hidden or tiny video can declare media before Play. Skip videos marked by the blocker and hidden players with ad or tracking hints. With blocking on, the browser checks the reporting origin and original embed address against subdocument rules. One frame reports at most 100 distinct items in batches of up to 50. The page's tracker caps the whole page as before (500).
 - The page's own statements are read: JSON-LD `VideoObject` (`contentUrl`, `embedUrl`), `twitter:player:stream`, `data-src`/`data-video-src` on media elements, and quoted `.m3u8`/`.mpd`/`.mp4` addresses in inline scripts. Structured data and scripts share one 200,000-character text budget per document. Ordinary scripts contribute up to 20,000 characters each. Scan again resets the main document budget.
 - A known YouTube or Vimeo embed (iframe, or a JSON-LD `embedUrl`) becomes a row for the video's own page, named by the iframe's title when it has one.
 - The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
 
 ## Opening qualities
 
-An explicit Files tap can open qualities on a supported public single-video page even with early reads off. It never grants background permission. Private, sign-in, hidden and ambiguous visits stay manual.
+An explicit Files tap can open qualities on a supported public single-video page even with early reads off. The first read keeps the account off. A login challenge offers an explicit account retry, which starts a fresh read for that link. Neither action grants background permission. Private, sign-in, hidden and ambiguous visits stay manual.
 
 | Model step and rule | Code and check |
 | --- | --- |

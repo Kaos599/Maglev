@@ -45,9 +45,14 @@ async function main() {
       if (expectAdd) check('Files goes to Add', route?.pathname === '/add-download');
       return route?.params ?? {};
     };
-    const open = async params => {
+    const signIn = await import('../utils/signIn.ts');
+    const retry = /onTryWithAccount=\{([^}]+)\}/.exec(add)[1];
+    const open = async (params, needsLogin = false) => {
       const reads = [], fields = [], phases = [], options = [];
-      vm.runInNewContext(addCode, { ...shared, params, privateOpen: params.private === '1',
+      let code, details;
+      const tryWithAccount = vm.runInNewContext(addCode + '\n;(' + retry + ')', { ...shared, params,
+        setSiteCode: v => { code = v; }, setSiteDetails: v => { details = v; },
+        setNoVideo() {}, setNotAFile() {}, setReaderOld() {}, setErrorView() {}, privateOpen: params.private === '1',
         useCallback: f => f, useEffect: f => f(), useRef: current => ({ current }),
         token: { current: 0 }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {},
         setStreamAllowLan() {}, resetState() {}, probeUrl() {}, probeStream() {}, router: {},
@@ -57,10 +62,11 @@ async function main() {
         loadPlaybackSupport: async () => null, readIdRef: {}, streamQualityRef: { current: '720p' },
         maglevEngine: { videoSitesPeek: async () => null, videoSitesResolve: async (...args) => {
           reads.push(args);
+          if (needsLogin && reads.length === 1) return { ok: false, code: 'SITE_NEEDS_LOGIN', details: { site: 'youtube.com' } };
           return { ok: true, json: read('scripts/fixtures/video-sites/youtube.json') };
         } } });
       await new Promise(resolve => setImmediate(resolve));
-      return { reads, fields, phases, options };
+      return { reads, fields, phases, options, code, details, tryWithAccount };
     };
     for (const url of [video, vimeo]) {
       const route = pick(url), { reads, phases, options } = await open(route);
@@ -68,6 +74,17 @@ async function main() {
         reads[0][0] === url && reads[0][2] === false && reads[0][3] === 'off' && phases.at(-1) === 'ready' && options.length > 0);
       check('replaying Files params only fills the field', !(await open(route)).reads.length);
     }
+    const gated = await open(pick(video), true);
+    check('a login challenge never upgrades a Files tap to account use',
+      gated.reads.length === 1 && gated.reads[0][3] === 'off' && gated.phases.at(-1) === 'error' && signIn.isSignInCode(gated.code));
+    const block = signIn.signInBlock({ code: gated.code, details: gated.details,
+      status: { known: true, browser: { available: true }, file: { covers: false } } });
+    check('a sign-in challenge offers an explicit account retry', block.buttons.some(b => b.id === 'tryWithAccount'));
+    gated.tryWithAccount();
+    await new Promise(resolve => setImmediate(resolve));
+    check('the account retry starts one fresh read of the same video and reaches qualities',
+      gated.reads.length === 2 && gated.reads[1][0] === video && gated.reads[1][2] === true &&
+      gated.reads[1][3] === 'on' && gated.phases.at(-1) === 'ready' && gated.options.length > 0);
     const expired = pick(video), now = Date.now;
     try {
       Date.now = () => now() + 31000;

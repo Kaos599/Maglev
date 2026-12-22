@@ -131,10 +131,18 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     if ((m = /^https?:\/\/player\.vimeo\.com\/video\/([0-9]+)(?:[/?#]|${'$'})/i.exec(u))) return 'https://vimeo.com/' + m[1];
     return '';
   }
-  function hiddenVideo(el){
+  // A poster can keep a real video at zero size until Play. Only measure likely ads.
+  function declared(list, el, url, type){
+    if (!url) return;
     var player = el.tagName === 'SOURCE' ? el.parentElement : el;
-    return player && player.tagName === 'VIDEO' && (player.hidden || player.getAttribute('data-maglev-hid') !== null ||
-      player.offsetWidth < 2 || player.offsetHeight < 2);
+    if (player && player.tagName === 'VIDEO') {
+      if (player.getAttribute('data-maglev-hid') !== null) return;
+      var label = (player.getAttribute('id') || '') + ' ' + (player.getAttribute('class') || '');
+      var ad = /\b(ads?|advertisement|preroll|beacon|pixel)\b/i.test(label) ||
+        /(?:^|\/)(?:ads?|advertisement|preroll|beacon|pixel)(?:[./]|${'$'})/i.test(abs(url).split(/[?#]/, 1)[0]);
+      if (ad && (player.hidden || player.offsetWidth < 2 || player.offsetHeight < 2)) return;
+    }
+    push(list, url, type);
   }
   // Only the last batch reconciles the frame. A removal without new URLs needs a report too.
   function finishFrame(list){
@@ -155,10 +163,9 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     for (i = 0; i < els.length; i++) {
       m = els[i]; t = m.tagName.toLowerCase();
 $scanExtra
-      if (hiddenVideo(m)) continue;
-      push(list, m.currentSrc, t); push(list, m.getAttribute('src'), t);
+      declared(list, m, m.currentSrc, t); declared(list, m, m.getAttribute('src'), t);
       ss = m.querySelectorAll('source');
-      for (j = 0; j < ss.length; j++) push(list, ss[j].getAttribute('src'), t);
+      for (j = 0; j < ss.length; j++) declared(list, ss[j], ss[j].getAttribute('src'), t);
     }
     els = document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"]');
     for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-video');
@@ -167,10 +174,9 @@ $scanExtra
     // Lazy players keep the real address in a data attribute until they start.
     els = document.querySelectorAll('video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]');
     for (i = 0; i < els.length && i < 100; i++) {
-      if (hiddenVideo(els[i])) continue;
       t = els[i].tagName.toLowerCase();
-      push(list, els[i].getAttribute('data-src'), t === 'audio' ? 'audio' : 'video');
-      push(list, els[i].getAttribute('data-video-src'), 'video');
+      declared(list, els[i], els[i].getAttribute('data-src'), t === 'audio' ? 'audio' : 'video');
+      declared(list, els[i], els[i].getAttribute('data-video-src'), 'video');
     }
     // Structured data and inline scripts share one text budget per document.
     els = document.querySelectorAll('script');
@@ -241,7 +247,7 @@ $after
   }
   function watch(){
     try {
-      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'hidden', 'data-maglev-hid', 'class', 'style'] });
+      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'hidden', 'data-maglev-hid'] });
     } catch (e) {}
   }
   try {
