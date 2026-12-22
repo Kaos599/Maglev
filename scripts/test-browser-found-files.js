@@ -120,7 +120,8 @@ async function main() {
         const win = { [objName]: channel, addEventListener(k, fn) { events[k] = fn; } };
         const doc = { addEventListener(k, fn) { events[k] = fn; } };
         const fakeTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
-        const body = sniffJs.replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
+        const body = sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
+          .replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
           .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
         new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
           win, doc, Observer, Timing, fetchFake, Abort, fakeTimeout, () => {});
@@ -132,6 +133,193 @@ async function main() {
           blob: () => events.play({ target: { tagName: 'VIDEO', src: 'blob:local' } }), fire: key => events[key]?.({ isTrusted: true, persisted: true }),
           capture: () => observer, started: () => started, peak: () => peak, feed };
       };
+      // Modern resource timing can be present and still describe a playlist as CSS or plain text.
+      const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false) => {
+        const sent = [], calls = [], events = {};
+        let observe;
+        class Observer { constructor(cb) { observe = cb; } observe() {} disconnect() {} }
+        class Timing { get contentType() { return ''; } }
+        const channel = { postMessage: raw => {
+          if (raw.startsWith('confirm:')) {
+            if (raw.startsWith('confirm:two:')) channel.onmessage({ data: raw });
+            return;
+          }
+          sent.push(JSON.parse(raw));
+        } };
+        const win = { navigation: { addEventListener(k, fn) { events[k] = fn; } }, [objName]: channel, addEventListener(k, fn) { events[k] = fn; } };
+        win.top = ['child', 'lateChild'].includes(changePage) ? {} : win;
+        win.location = { href: 'https://site.test/a' };
+        const buffered = [];
+        win.performance = { getEntriesByType: () => buffered };
+        const doc = { addEventListener(k, fn) { events[k] = fn; } };
+        const get = async (url, init) => {
+          calls.push({ url, init });
+          return new Response(response(url), { headers: { 'content-type': 'text/plain' } });
+        };
+        const body = sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
+          .replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
+          .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', body)(
+          win, doc, Observer, legacy ? class {} : Timing, get);
+        const play = () => events.play({ target: { tagName: 'VIDEO', currentSrc: 'blob:player' } });
+        if (changePage === 'early') play();
+        if (['lateChild', 'lateTop'].includes(changePage)) {
+          play();
+          channel.onmessage({ data: changePage === 'lateTop' ? 'history:bind:two:/a' : 'history:two' });
+          observe({ getEntries: () => [{name:'https://cdn.test/old.mpd', contentType:'application/dash+xml', startTime:0}] });
+          observe({ getEntries: () => [{name:'https://cdn.test/new.mpd', contentType:'application/dash+xml', startTime:performance.now()}] });
+          return { sent, hits: sent.filter(m => m.t === 'm') };
+        }
+        if (changePage === 'initial') {
+          channel.onmessage({ data: 'bind:old:/a' });
+          const old = { name: 'https://cdn.test/old.mpd', contentType: 'application/dash+xml', startTime: 0 };
+          win.location.href = 'https://site.test/b';
+          events.currententrychange({ from: { url: 'https://site.test/a' } });
+          win.location.href = 'https://site.test/a';
+          events.currententrychange({ from: { url: 'https://site.test/b' } });
+          buffered.push(old, { ...old, name: 'https://cdn.test/new.mpd', startTime: performance.now() });
+          channel.onmessage({ data: 'confirm:old:0' });
+          observe?.({ getEntries: () => buffered });
+          channel.onmessage({ data: 'bind:two:/a' });
+          observe({ getEntries: () => buffered });
+          return { hits: sent.filter(m => m.t === 'm') };
+        }
+        channel.onmessage({ data: 'one' });
+        const feed = list => observe({ getEntries: () => list.map(([name, contentType, initiatorType = 'xmlhttprequest', startTime]) =>
+          ({ name, contentType, initiatorType, startTime, responseStatus: 200 })) });
+        if (changePage === 'before') channel.onmessage({ data: 'two' });
+        feed(beforePlay);
+        check('only the existing header check can run before a blob appears', calls.length === (legacy ? 1 : 0) && calls.every(c => !c.init.headers.Range && c.init.headers.Accept.startsWith('application/vnd.apple.mpegurl')));
+        if (['route', 'gap', 'rapid', 'child'].includes(changePage)) {
+          const from = { url: win.location.href };
+          win.location.href = 'https://site.test/b';
+          events.currententrychange?.({from});
+          if (changePage === 'rapid') {
+            win.location.href = 'https://site.test/c?q=a%2Fb';
+            events.currententrychange({ from: { url: 'https://site.test/b' } });
+            channel.onmessage({ data: 'bind:old:/c?q=a%2Fb' });
+            win.location.href = 'https://site.test/b';
+            events.currententrychange({ from: { url: 'https://site.test/c?q=a%2Fb' } });
+            win.location.href = 'https://site.test/c?q=a%2Fb';
+            events.currententrychange({ from: { url: 'https://site.test/b' } });
+          }
+          const started = performance.now();
+          if (changePage === 'gap' || changePage === 'rapid') {
+            buffered.push(...afterPlay.map(([name, contentType]) => ({name, contentType, startTime: started, initiatorType: 'fetch'})));
+            observe({ getEntries: () => buffered });
+            afterPlay = [];
+          }
+          await new Promise(r => setTimeout(r, 4));
+          if (changePage === 'rapid') {
+            channel.onmessage({ data: 'confirm:old:2' });
+            channel.onmessage({ data: 'bind:old:/c?q=a%2Fb' });
+            channel.onmessage({ data: 'bind:stale:/b' });
+            channel.onmessage({ data: 'bind:decoded:/c?q=a/b' });
+            channel.onmessage({ data: 'bind:two:/c?q=a%2Fb' });
+          } else channel.onmessage({ data: 'two' });
+          afterPlay = afterPlay.map(([name, type]) => [name, type, 'fetch', started]);
+        }
+        if (changePage !== 'early') play();
+        channel.onmessage({ data: ['before', 'route', 'gap', 'rapid', 'child'].includes(changePage) ? 'inspect:two' : 'inspect:one' });
+        if (changePage === 'hide') channel.onmessage({ data: 'suspend:one' });
+        feed(afterPlay);
+        if (changePage === 'hide') {
+          const hidden = calls.length;
+          channel.onmessage({ data: 'inspect:one' });
+          feed([['https://cdn.test/overflow.txt', 'text/plain']]);
+          await new Promise(r => setTimeout(r, 30));
+          return { hidden, calls, hits: sent.filter(m => m.t === 'm') };
+        }
+        if (changePage === true) channel.onmessage({ data: 'two' });
+        await new Promise(r => setTimeout(r, 25));
+        return { calls, hits: sent.filter(m => m.t === 'm') };
+      };
+      for (const world of ['maglevSniff', '_mgq7Zk3x9']) {
+        const css = ['https://static.test/master.css', 'text/css'];
+        const txt = ['https://static.test/variant.txt', 'text/plain', 'fetch'];
+        const html = ['https://static.test/other', 'text/html'];
+        const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nvariant.txt\n';
+        const checkBody = url => url === css[0] ? master : url === txt[0]
+          ? '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsegment.jpg\n' : '<html>#EXTM3U</html>';
+        const r = await masked(world, [css], [txt, html, css, ['https://static.test/style.css', 'text/css', 'link']], checkBody);
+        check(world + ' discovers masked master before play and variant after play without accepting HTML',
+          r.hits.length === 2 && [css, txt].every(([url]) => r.hits.some(m => m.u === url && m.m === 'application/vnd.apple.mpegurl')));
+        check(world + ' bounded probes omit credentials, redirects, ordinary stylesheets and duplicate requests',
+          r.calls.length === 3 && r.calls.every(({ init }) => init.credentials === 'omit' && init.redirect === 'error' && init.referrerPolicy === 'no-referrer' && init.headers.Range === 'bytes=0-4095' && init.headers.Accept.startsWith('application/vnd.apple.mpegurl') && init.signal));
+        const scripts = Array.from({length: 8}, (_, i) => ['https://cdn.test/s' + i + '.js', 'application/javascript']);
+        const priority = await masked(world, scripts, [css], checkBody);
+        check(world + ' ordinary script requests leave room for later playlists', priority.hits[0]?.u === css[0]);
+        const old = Array.from({length: 8}, (_, i) => ['https://cdn.test/p' + i, 'text/plain']);
+        const next = await masked(world, old, [css, ['https://cdn.test/direct.mpd', 'application/dash+xml']], checkBody, 'route');
+        check(world + ' a new route receives its budget and keeps requests started before native binding',
+          next.calls.length === 1 && next.hits.length === 2 && next.hits.every(m => m.n === 'two'));
+        const direct = await masked(world, [], [['https://cdn.test/direct.m3u8','text/plain']], checkBody);
+        check(world + ' a known manifest suffix needs no extra requests', !direct.calls.length);
+        const pair = [css, ['https://cdn.test/direct.mpd', 'application/dash+xml']];
+        const gap = await masked(world, [], pair, checkBody, 'gap');
+        check(world + ' requests completed during native rebinding belong only to the new page',
+          gap.hits.length === 2 && gap.hits.every(m => m.n === 'two') && gap.calls.length === 1);
+        for (const timing of ['lateChild', 'lateTop']) {
+          const late = await masked(world, [], [], checkBody, timing);
+          check(world + ' discards pre-route blobs and buffered media on ' + timing,
+            !late.sent.some(m => m.t === 'b') && late.hits.length === 1 && late.hits[0].u.endsWith('/new.mpd') && late.hits[0].n === 'two');
+        }
+        const suspended = await masked(world, old.slice(0, 7), [txt], () => master, 'hide');
+        check(world + ' hiding cancels queued and in-flight probes without refunding reservations',
+          suspended.hidden === 3 && suspended.calls.length === 4 && suspended.calls.slice(0, 3).every(c => c.init.signal.aborted) &&
+          suspended.hits.length === 1 && suspended.hits[0].u === txt[0]);
+        const initial = await masked(world, [], [], checkBody, 'initial');
+        check(world + ' a route change during first confirmation retires the initial timing buffer',
+          initial.hits.length === 1 && initial.hits[0].n === 'two' && initial.hits[0].u.endsWith('/new.mpd'));
+        const rapid = await masked(world, [], pair, checkBody, 'rapid');
+        check(world + ' intermediate bindings cannot consume the latest route buffer',
+          rapid.hits.length === 2 && rapid.hits.every(m => m.n === 'two') && rapid.calls.length === 1);
+        for (const suffix of ['css', 'html']) {
+          const emptyTypes = Array.from({length: 8}, (_, i) => ['https://cdn.test/s' + i + '.' + suffix, '']);
+          const later = await masked(world, emptyTypes, [txt], checkBody);
+          check(world + ' leaves room after untyped ' + suffix + ' requests', later.hits.some(m => m.u === txt[0]));
+        }
+        const child = await masked(world, [], pair, checkBody, 'child');
+        check(world + ' a child history change is never a cutoff for an outer document', !child.hits.length && !child.calls.length);
+        for (const type of ['text/html', 'text/css']) {
+          const assets = Array.from({ length: 8 }, (_, i) => ['https://cdn.test/a' + i, type]);
+          const later = await masked(world, assets, [txt], checkBody);
+          check(world + ' leaves room after ' + type + ' bursts', later.hits.some(m => m.u === txt[0]));
+        }
+        const legacyHeaders = await masked(world, [txt], [], checkBody, false, true);
+        check(world + ' legacy checks preserve missing referrers', legacyHeaders.calls[0]?.init.referrerPolicy === 'no-referrer');
+        const early = await masked(world, [css], [], checkBody, 'early');
+        check(world + ' the first document keeps a blob signaled before binding', early.hits.length === 1);
+        for (const badBody of ['#EXTM3U\n#EXT-X-TARGETDURATION:invalid\n', '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" bogus>']) {
+          const malformed = await masked(world, [txt], [], () => badBody);
+          check(world + ' malformed tags cannot prove a playlist', !malformed.hits.length);
+        }
+        const full = await masked(world, Array.from({ length: 50 }, (_, i) => ['https://cdn.test/' + i, 'application/dash+xml']), [css], checkBody);
+        check(world + ' no body reads when the report budget is spent', full.calls.length === 0);
+        const headers = await run(u => u.endsWith('/39') ? 'application/dash+xml' : 'text/plain', false, world);
+        headers.feed(Array.from({ length: 40 }, (_, i) => 'https://cdn.test/' + i));
+        await new Promise(r => setTimeout(r, 20));
+        check(world + ' fallback reservations preserve all forty legacy header checks', headers.started() === 40 && headers.sent.some(m => m.u.endsWith('/39')));
+        const explicit = await masked(world, [css, [css[0], 'application/vnd.apple.mpegurl']], [], checkBody);
+        check(world + ' explicit MIME wins over a pending check', explicit.hits.length === 1 && explicit.calls.length === 0);
+        const oldRequest = await masked(world, [[...css, 'fetch', 0]], [], checkBody, 'before');
+        check(world + ' a request started on the old route is never adopted by the new observer', !oldRequest.calls.length && !oldRequest.hits.length);
+        const reuse = await masked(world, [[...css, 'fetch', 0]], [[...css, 'fetch', performance.now() + 1000]], checkBody, 'before');
+        check(world + ' the same URL fetched on the new route can be discovered', reuse.calls.length === 1 && reuse.hits[0]?.n === 'two');
+        for (const invalid of ['<MPD data-xmlns="urn:mpeg:dash:schema:mpd:2011">', `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011'>`, `<MPD attr=' xmlns="urn:mpeg:dash:schema:mpd:2011"'>`]) {
+          const bad = await masked(world, [txt], [], () => invalid);
+          check(world + ' only a real DASH namespace counts', !bad.hits.length);
+        }
+        const legacy = await masked(world, [txt], [], checkBody, false, true);
+        check(world + ' a WebView missing timing types recognizes a mislabeled text playlist', legacy.hits.length === 1);
+        const stale = await masked(world, [css], [], checkBody, true);
+        check(world + ' old body evidence is discarded on a history change', stale.calls.length === 1 && !stale.hits.length);
+        const many = Array.from({ length: 60 }, (_, i) => ['https://static.test/f' + i, 'text/plain']);
+        const flood = await masked(world, [], many, () => ' '.repeat(5000) + master);
+        check(world + ' caps reads and ignores markers outside the prefix', flood.calls.length > 0 && flood.calls.length <= 8 && !flood.hits.length);
+        const dash = await masked(world, [txt], [], () => '<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period/></MPD>');
+        check(world + ' accepts a DASH root and namespace', dash.hits[0]?.m === 'application/dash+xml');
+      }
       const one = await run((u) => (u.endsWith('.txt') ? 'application/vnd.apple.mpegurl; charset=utf-8' : 'text/plain'), false);
       one.feed(['https://cdnx.test/s/deeznuts.txt', 'https://cdnx.test/s/other.bin']);
       await new Promise((r) => setTimeout(r, 0));
@@ -190,7 +378,24 @@ async function main() {
         && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt)
         && /WEB_MESSAGE_LISTENER/.test(viewKt) && /addWebMessageListener\(w, StreamSniff\.PAGE_OBJECT, rules\)/.test(viewKt)
         && /addDocumentStartJavaScript\(w, StreamSniff\.PAGE_SCRIPT, rules\)/.test(viewKt));
-    check('sniffed items are tagged and logged without their query', /"stream-sniff"/.test(viewKt) && /FoundClassifier\.forLog\(url\)/.test(viewKt));
+    const mediaLogs = viewKt.split('\n').filter(line => line.includes('Log.i("MaglevMedia"'));
+    check('PR reports identify the source and stream type without logging even a partial playback URL',
+      /"stream-sniff"/.test(viewKt) && mediaLogs.some(line => line.includes('stream found by type')) &&
+      mediaLogs.every(line => /prBuild/.test(line) && !/url|origin|referer|header|\.message/i.test(line)) &&
+      /mediaInspection && !privateMode && inspections\.size < 2 && inspections\.add\(reply\)\) \{\s*if \(active\) syncInspections/.test(viewKt) &&
+      /active && mediaInspection && !privateMode\) \{\s*runCatching \{ reply.postMessage\("inspect:\$documentId"\)/.test(viewKt));
+    check('visibility changes suspend pending inspections before delayed WebView pause',
+      /active = value\s*if \(destroyed\) return\s*syncInspections\(\)\s*applyActive/.test(viewKt) &&
+      viewKt.includes('reply.postMessage("suspend:$documentId")') && viewKt.includes('if (historyChanged) "history:$message"'));
+    check('inspection requests do not overwrite the player request or add a missing referrer',
+      /accept == StreamSniff.INSPECTION_ACCEPT/.test(viewKt) && /noReferer = seen != null && referer == null/.test(viewKt));
+    check('only a stream selected from an ordinary tab opts into probe diagnostics',
+      /mediaDiagnostics=\{streamItem\?\.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite\}/.test(read('app/browser.tsx')));
+    const engine = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
+    const probeLog = engine.split('\n').find(line => line.includes('Log.i("MaglevMedia", "probe '));
+    check('PR probe reports contain outcome and numeric status only',
+      /ctx\?\.packageName == "com\.maglev\.pr" && options\["mediaDiagnostics"\] == true/.test(engine) &&
+      !!probeLog && /probe ok=\$ok status=\$status/.test(probeLog) && !/url|message|headers|options/i.test(probeLog));
   }
 
   {

@@ -1176,6 +1176,8 @@ export interface VideoTags {
 }
 
 export interface DownloadOptions {
+  /** Only for stream probes from an ordinary browser tab. Kotlin consumes this before JNI. */
+  mediaDiagnostics?: boolean;
   name?: string | null;
   folder?: string | null;
   paused?: boolean;

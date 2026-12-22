@@ -407,7 +407,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [clearSiteOpen, setClearSiteOpen] = useState(false);
   const [target, setTarget] = useState<DownloadTarget | null>(null);
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
-  const [streamItem, setStreamItem] = useState<FoundItem | null>(null);
+  const [streamItem, setStreamItem] = useState<(FoundItem & { diagnosticTab?: string }) | null>(null);
   // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass.
   const [hintTab, setHintTab] = useState<string | null>(null);
   const hintShown = hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
@@ -1304,12 +1304,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [page?.url, page?.title, page?.userAgent, probeUrl, startDownload, showNotice],
   );
 
+  // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
+  const pickTrayStream = (item: FoundItem) => {
+    setStreamItem(!prefs.privateBrowsing && !activeSignInSite ? { ...item, diagnosticTab: activeId } : item);
+  };
+
   const pickFile = (item: FoundItem) => {
     setTrayOpen(false);
     // A found stream (HLS or DASH) always opens the stream sheet, whatever site the page is on. Sending it back to a read
     // of the page would loop: a site that only streams answers that read with "Save this one from Maglev's browser".
     if (item.stream) {
-      setStreamItem(item);
+      pickTrayStream(item);
       return;
     }
     // A video found on a video site (YouTube, X, Instagram): its address is the page or a stream the site guards, not
@@ -1748,6 +1753,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     desktopMode={desktop}
                     textZoom={prefs.browserTextZoom}
                     privateMode={prefs.privateBrowsing && !signInForTab(t.id)}
+                    mediaInspection={!prefs.privateBrowsing && !signInForTab(t.id)}
                     popupPolicy={prefs.popupPolicy}
                     popupAllowHosts={prefs.popupAllowHosts}
                     popupBlockHosts={prefs.popupBlockHosts}
@@ -1889,11 +1895,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); setStreamItem(item); }} />
+      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued) => void runBatchFor(items, queued)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
+        mediaDiagnostics={streamItem?.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite}
         item={streamItem}
         pageTitle={page?.title}
         pageUrl={page?.url}

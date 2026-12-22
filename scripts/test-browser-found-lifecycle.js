@@ -33,12 +33,17 @@ const dh = block(view, /override fun doUpdateVisitedHistory\(view: WebView, url:
 check('overridden in the browser client', dh.length > 0);
 check('reloads are ignored', /isReload/.test(dh));
 check('compares with the document comparison helper', /sameDocument\(/.test(dh));
+check('a changed route invalidates buffered discoveries even before the first visible commit',
+  dh.indexOf('historyChanged = true') > dh.indexOf('!sameDocument(prev, url)') &&
+  dh.indexOf('historyChanged = true') < dh.indexOf('if (loading && !pageCommitted'));
 check('a new document calls resetPageState', /resetPageState\(\)/.test(dh));
 check('a new document emits onPage', /emitPage\(\)/.test(dh));
 check('the scan is scheduled 600 ms later on the main thread', /mainHandler\.postDelayed\(\s*scanRunnable\s*,\s*600L?\s*\)/.test(dh));
 check('a pending scan from an earlier navigation is cancelled', /mainHandler\.removeCallbacks\(\s*scanRunnable\s*\)/.test(dh));
 const sd = block(view, /fun sameDocument\(/);
-check('comparison covers scheme, host, path and query', /scheme/.test(sd) && /host/.test(sd) && /path/.test(sd) && /query/.test(sd));
+check('comparison covers scheme, host, path and query', /scheme/.test(sd) && /host/.test(sd) && /encodedPath/.test(sd) && /encodedQuery/.test(sd));
+check('native comparison preserves encoded path and query boundaries like the top frame',
+  sd.includes('x.encodedPath') && sd.includes('y.encodedPath') && sd.includes('x.encodedQuery') && sd.includes('y.encodedQuery'));
 check('comparison ignores the fragment', !/fragment/i.test(sd.replace(/\/\/.*$/gm, '')));
 const started = block(view, /override fun onPageStarted\(/);
 const committed = block(view, /override fun onPageCommitVisible\(/);

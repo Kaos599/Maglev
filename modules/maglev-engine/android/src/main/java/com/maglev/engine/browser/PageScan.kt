@@ -326,7 +326,8 @@ data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
  * Maglev the request, never the response, and players on streaming sites hide playlists behind addresses like
  * `/s/deeznuts.txt` or `/uwu/v1.<opaque>`. The page's own Resource Timing entries carry the response type, so this
  * reads them with a `PerformanceObserver` (`buffered`, so a playlist fetched before the script ran still counts).
- * It never wraps `fetch` or `XMLHttpRequest`: the page can't notice it, and a player that checks them still works.
+ * If the type is misleading, a blob player can trigger bounded prefix checks after native approval.
+ * The script leaves the player's fetch and XMLHttpRequest functions intact.
  *
  * It runs at document start in every frame. In Maglev's isolated world the page can neither see [WORLD_OBJECT] nor
  * send through it. A WebView without isolated worlds runs the same code in the page's world as [PAGE_SCRIPT]: the
@@ -334,6 +335,8 @@ data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
  * cannot see inside a cross-origin player frame.
  */
 object StreamSniff {
+    /** Keep a prefix check out of the player's own request history. */
+    const val INSPECTION_ACCEPT = "application/vnd.apple.mpegurl, application/dash+xml, */*;q=0.1"
     /** The web-message object in the isolated world. */
     const val WORLD_OBJECT = "maglevSniff"
     /** The web-message object in the page's world. Not a name a page would look for; the script removes it at once. */
@@ -372,26 +375,114 @@ object StreamSniff {
     var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
     var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt)$/i;
     function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
-    var owner = '', observer = null, detached = false, first = true;
+    var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation){
       if (!generation || generation !== owner) return;
-      if (!TYPES[t] || n >= $MAX_PER_FRAME) return;
+      if (!TYPES[t] || reported[u] || n >= $MAX_PER_FRAME) return;
+      reported[u] = true;
       n++;
       send({ t: 'm', u: u, m: t, n: generation });
     }
     var queue = [], inFlight = 0, active = new Set();
+    // A blob player can fetch a playlist whose address and response type both look like page assets.
+    // Reserve only a handful of small, script-requested resources. Native approval is per document.
+    var candidates = [], reserved = 0, assets = 0, inspect = false, since = 0, reported = {};
+    // A history update reaches this frame before Android can return its next binding.
+    var visit = 0, pending = '';
+    var routeStart = null, styles = 0, pages = 0;
+    function route(url){
+      var address = new URL(url);
+      return address.pathname + address.search;
+    }
+    if (window === window.top && window.navigation && window.navigation.addEventListener) {
+      window.navigation.addEventListener('currententrychange', function(event){
+        if (event.isTrusted === false || detached) return;
+        if (event.from && event.from.url && route(event.from.url) === route(window.location.href)) return;
+        routeStart = performance.now();
+        visit++;
+        release();
+      });
+    }
+    function remember(e, u, t){
+      if (n >= $MAX_PER_FRAME || reserved >= 8 || probes >= $MAX_PROBES || typeof AbortController !== 'function' ||
+          typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
+      if (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest') return;
+      if (e.decodedBodySize > 131072 || (e.responseStatus && e.responseStatus !== 200)) return;
+      if (!/^(?:text\/(?:plain|css|html|javascript)|application\/(?:javascript|octet-stream)|image\/(?:jpeg|png))?$/.test(t)) return;
+      var url;
+      try { url = new URL(u); } catch (_) { return; }
+      if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+          !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) || /\.(?:localhost|local|internal|lan|home|arpa)$/i.test(url.hostname)) return;
+      if (/\.(?:m3u8|mpd|mp4|m4s|ts|aac|webm|vtt|srt|woff2?|ttf|otf)$/i.test(url.pathname)) return;
+      // Leave room for later playlists even when a framework loads many scripts or images via fetch.
+      if (/^(?:image\/|(?:application|text)\/javascript)/.test(t) || /\.(?:m?js|png|jpe?g|webp)$/i.test(url.pathname)) {
+        if (assets >= 2) return;
+        assets++;
+      }
+      if (t === 'text/css' || /\.css$/i.test(url.pathname)) {
+        if (styles >= 2) return;
+        styles++;
+      } else if (t === 'text/html' || /\.html?$/i.test(url.pathname)) {
+        if (pages >= 1) return;
+        pages++;
+      }
+      seen[u] = 1;
+      reserved++;
+      candidates.push({ url: u, body: true });
+      if (inspect) drain();
+    }
+    function drain(){
+      // Waiting for a player must not take a slot from the legacy header path.
+      for (var i = 0; i < candidates.length && probes < $MAX_PROBES && n < $MAX_PER_FRAME; i++) {
+        if (reported[candidates[i].url]) continue;
+        probes++;
+        queue.push(candidates[i]);
+      }
+      candidates = [];
+      pump();
+    }
     function probe(u){
       if (probes >= $MAX_PROBES || typeof fetch !== 'function') return;
       probes++;
-      queue.push(u);
+      queue.push({ url: u, body: false });
       pump();
     }
     function pump(){
       while (inFlight < $PROBE_CONCURRENCY && queue.length) run(queue.shift());
     }
-    function run(u){
+    async function manifest(r){
+      if (!r.ok || !r.body || r.redirected) return '';
+      var reader = r.body.getReader(), prefix = new Uint8Array(4096), used = 0;
+      try {
+        while (used < prefix.length) {
+          var chunk = await reader.read();
+          if (chunk.done || !chunk.value.length) break;
+          var part = chunk.value.subarray(0, prefix.length - used);
+          prefix.set(part, used);
+          used += part.length;
+        }
+        var text = new TextDecoder().decode(prefix.subarray(0, used));
+        if (/^#EXTM3U[ \t]*\r?\n/.test(text) &&
+            /\n#EXT-X-(?:TARGETDURATION:[1-9]\d*|(?:I-FRAME-)?STREAM-INF:(?:[^\r\n]*,)?BANDWIDTH=[1-9]\d*(?:,[^\r\n]*)?)[ \t]*\r?\n/.test(text)) {
+          return 'application/vnd.apple.mpegurl';
+        }
+        // Consume the root's complete attributes. An unrelated data-xmlns or a quoted example isn't evidence.
+        var root = /^\s*(?:<\?xml[^>]*>\s*)?<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*\/?>/.exec(text);
+        if (root) {
+          var attrs = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, attr;
+          while ((attr = attrs.exec(root[1]))) {
+            if (attr[1] === 'xmlns' && (attr[2] || attr[3]) === 'urn:mpeg:dash:schema:mpd:2011') return 'application/dash+xml';
+          }
+        }
+        return '';
+      } finally { reader.cancel().catch(function(){}); }
+    }
+    function run(job){
+      var u = job.url;
       var generation = owner;
+      if (reported[u] || n >= $MAX_PER_FRAME) return;
       inFlight++;
+      finish.body = job.body;
       active.add(finish);
       var c = typeof AbortController === 'function' ? new AbortController() : null, done = false, timer;
       // Frees the slot once, whichever of answer, failure or timeout comes first.
@@ -406,11 +497,22 @@ object StreamSniff {
       }
       timer = setTimeout(finish, $PROBE_TIMEOUT_MS);
       try {
-        fetch(u, c ? { signal: c.signal } : {}).then(function(r){
-          var t = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-          var live = !done;
+        var options = c ? { signal: c.signal } : {};
+        // Both paths are inspections. Neither should replace the player's original request metadata.
+        options.referrerPolicy = 'no-referrer';
+        options.headers = { Accept: '$INSPECTION_ACCEPT' };
+        if (job.body) {
+          options.credentials = 'omit';
+          options.redirect = 'error';
+          options.cache = 'force-cache';
+          options.headers.Range = 'bytes=0-4095';
+        }
+        fetch(u, options).then(function(r){
+          if (done) return '';
+          return job.body ? manifest(r) : String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        }).then(function(t){
+          if (!done) report(u, t, generation);
           finish();
-          if (live) report(u, t, generation);
         }).catch(finish);
       } catch (e) { finish(); }
     }
@@ -418,42 +520,99 @@ object StreamSniff {
       if (owner !== generation) return;
       for (var i = 0; i < list.length; i++) {
         var e = list[i], u = e.name;
-        if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || seen[u]) continue;
-        if (HAS_TYPE) {
-          var t = String(e.contentType || '').split(';')[0].trim().toLowerCase();
-          if (!TYPES[t]) continue;
-          seen[u] = 1;
+        if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || reported[u]) continue;
+        // A previous route's request can finish after the new observer starts.
+        if (since && typeof e.startTime === 'number' && e.startTime < since) continue;
+        var t = String(e.contentType || '').split(';')[0].trim().toLowerCase();
+        if (TYPES[t]) {
           report(u, t, generation);
-        } else if ((e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') && !NOT_LIST.test(u.split(/[?#]/)[0])) {
+          continue;
+        }
+        if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;
+        if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
         }
+        remember(e, u, t);
       }
     }
     function release(){
+      pending = '';
       owner = '';
       queue = [];
+      candidates = [];
+      reserved = 0;
+      assets = styles = pages = 0;
+      inspect = false;
       active.forEach(function(finish){ finish(); });
       if (observer && observer.disconnect) observer.disconnect();
       observer = null;
       seen = {};
+      reported = {};
       blobSent = false;
+      earlyBlob = false;
     }
     h.onmessage = function(event){
       var generation = event.data;
+      if (owner && generation === 'suspend:' + owner) {
+        inspect = false;
+        queue = queue.filter(function(job){ return !job.body; });
+        active.forEach(function(finish){ if (finish.body) finish(); });
+        return;
+      }
+      if (typeof generation === 'string' && generation.indexOf('history:') === 0) {
+        // A surviving child cannot observe the parent's change. Do not trust pre-bind evidence.
+        if (first && routeStart === null) {
+          first = false;
+          earlyBlob = false;
+        }
+        generation = generation.slice(8);
+      }
+      if (typeof generation === 'string' && generation.indexOf('bind:') === 0) {
+        var end = generation.indexOf(':', 5);
+        if (window !== window.top || end < 6 || generation.slice(end + 1) !== route(window.location.href)) return;
+        var proposed = generation.slice(5, end);
+        if (detached || proposed === owner) return;
+        // Addresses repeat. Both Android's document and this frame's visit must still match.
+        pending = 'confirm:' + proposed + ':' + visit;
+        try { post.call(h, pending); } catch (_) { pending = ''; }
+        return;
+      }
+      if (typeof generation === 'string' && generation.indexOf('confirm:') === 0) {
+        if (generation !== pending) return;
+        generation = pending.split(':')[1];
+        pending = '';
+      }
+      if (typeof generation === 'string' && generation.indexOf('inspect:') === 0) {
+        if (owner && blobSent && generation === 'inspect:' + owner) { inspect = true; drain(); }
+        return;
+      }
       if (detached || typeof generation !== 'string' || !generation || generation === owner) return;
+      var pendingBlob = first && earlyBlob;
       release();
       owner = generation;
+      var recover = routeStart !== null;
+      since = recover ? routeStart : (first ? 0 : performance.now());
+      routeStart = null;
       // Resource timing spans SPA routes. Replay the buffer only on the initial binding.
       if (typeof PerformanceObserver === 'function') {
         observer = new PerformanceObserver(function(l){ check(l.getEntries(), generation); });
         observer.observe({ type: 'resource', buffered: first });
       }
       first = false;
+      // Only the top frame knows the route boundary. Recover loads completed before the new binding.
+      if (recover && window.performance && window.performance.getEntriesByType) {
+        check(window.performance.getEntriesByType('resource').filter(function(e){
+          return e.startTime >= since;
+        }), generation);
+      }
+      if (pendingBlob) notifyBlob();
     };
     window.addEventListener('pagehide', function(event){
       if (!event.isTrusted || detached) return;
       detached = true;
+      visit++;
+      routeStart = null;
       release();
       send({ gone: true });
     }, true);
@@ -463,10 +622,16 @@ object StreamSniff {
       send({ ready: true });
     }, true);
     send({ ready: true });
+    function notifyBlob(){
+      blobSent = true;
+      send({ t: 'b', n: owner });
+    }
     function media(ev){
       var v = ev.target;
-      if (!owner || blobSent || !v || v.tagName !== 'VIDEO') return;
-      if (/^blob:/i.test(String(v.currentSrc || v.src || ''))) { blobSent = true; send({ t: 'b', n: owner }); }
+      if (detached || blobSent || !v || v.tagName !== 'VIDEO') return;
+      if (!/^blob:/i.test(String(v.currentSrc || v.src || ''))) return;
+      if (owner) notifyBlob();
+      else if (first) earlyBlob = true;
     }
     document.addEventListener('loadedmetadata', media, true);
     document.addEventListener('play', media, true);

@@ -180,6 +180,7 @@ export type MaglevBrowserProps = {
   textZoom?: number;
   /** Private browsing: the page cache is bypassed while true. */
   privateMode?: boolean;
+  mediaInspection?: boolean;
   /** Pull down at the top of a page to reload it. Default true. */
   pullToRefresh?: boolean;
   /** Refuse third-party cookies ("Block cookies from other sites"). Default true. */
@@ -268,6 +269,7 @@ type NativeProps = {
   desktopMode?: boolean;
   textZoom?: number;
   privateMode?: boolean;
+  mediaInspection?: boolean;
   pullToRefresh?: boolean;
   blockThirdPartyCookies?: boolean;
   httpsFirst?: boolean;

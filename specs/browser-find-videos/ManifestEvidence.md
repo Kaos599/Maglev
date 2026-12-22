@@ -1,0 +1,69 @@
+# Finding manifests behind blob video
+
+This is a design contract for the general frame sniffer in `StreamSniff` in
+`PageScan.kt`. It requires no host list. The existing explicit playlist MIME
+path (`KnownMime`) still reports immediately for a bound owner, even without
+a blob or with no fallback budget left. Its existing message and URL checks
+remain in force. `explicit` records whether that path reported in this generation.
+`shown` holds only reports from the new body check, before downstream tray limits.
+
+## Candidate lifetime
+
+* `Observe(g,u)` admits a distinct eligible HTTPS XHR or fetch URL observed
+  by this frame under owner g. This includes an empty or misleading type even
+  when the WebView exposes the contentType property. Keep existing address,
+  initiator and resource filters. Each approved frame has eight places per
+  binding. CSS and scripts or images each have a two-place limit, HTML one.
+  The shared probe count remains per frame across rebindings. The blob URL itself is never a candidate.
+* Reserve a place when observed. A repeated URL consumes no second place in
+  the generation. `VideoBlob(g)` latches a video blob signal. It enables
+  `Start` for earlier observations and stays set for late arrivals. An admitted
+  URL can start once. Without a signal the bounded queue may wait until release.
+* `Answer` accepts a bounded prefix with positive manifest structure. For HLS
+  require an initial `#EXTM3U` line and an HLS-specific playlist tag. For DASH
+  require an MPD document root, allowing a leading XML declaration. CSS, HTML,
+  embedded marker text, ambiguous or incomplete evidence and read failures
+  produce no report. These are classifier obligations for implementation tests.
+  TLC takes body classes as inputs and checks the decision for each class.
+* A reply, failure or timeout releases the slot once. `Leave(2)` replaces the
+  owner on SPA navigation. `Leave(0)` models pagehide. Both clear the queue,
+  blob latch, active reads and reports. Never replay the old timing buffer on
+  rebind. A delayed callback carries its original generation and URL. `Late`
+  consumes a retired callback without publishing or releasing another slot,
+  even when the same URL is active again. A fresh binding after pagehide is
+  outside this two-owner run.
+
+## Bounds and progress
+
+Three URL identities compete for two total reservations and one concurrent
+read. The reduced limits exercise overflow and waiting behind a hung read.
+Navigation resets the candidate reservations for the next grant. The shared
+count of actual queued requests survives navigation, as checked in InspectionGrant. The current sniffer has limits of 40 probes, three concurrent probes
+and a 4,000 ms timeout. Treat existing probes and fallback work as sharing
+those ceilings. The model counts fallback reservations only. It abstracts
+wall time, byte parsing, cross-frame scheduling and bridge delivery.
+
+`Current`, `Evidence` and `Delivered` check ownership and both directions of
+the body decision. `Triggered`, `Bounded` and `Detached` check gating, limits
+and release. `Settles` checks every admitted candidate after the blob signal
+until it settles or its owner leaves. Weak fairness of the pump and timeout
+is sufficient because fresh admissions are finite and spent places cannot
+be recycled. No network response is assumed. A deadline must cover reading
+the body as well as waiting for headers.
+
+## Checked traces
+
+Pinned TLC 1.7.4, one worker per sequential run. `ManifestEvidence.cfg`
+passed all six invariants and all six generation/URL branches of `Settles`.
+TLC found 5,409 distinct states with none pending.
+
+| Rejected configuration | Shortest observed sequence | Violation |
+| --- | --- | --- |
+| `ManifestMissingEvidence.cfg` | Video blob, observe b, start b, publish CSS | `Evidence` at step 4 |
+| `ManifestStale.cfg` | Video blob, observe b, start b, pagehide, publish generation 1 while detached | `Current` at step 5 |
+| `ManifestBudget.cfg` | Observe b, a and c before playback, spending three reservations | `Bounded` at step 3 |
+| `ManifestLateTimeout.cfg` | Video blob, observe b, start b, timeout, publish delayed reply | `Evidence` at step 5 |
+
+The passing configuration also explores observe-before-blob, SPA replacement,
+same-URL reuse, HTML rejection, both accepted formats and timer-only settlement.
+The failing configurations deliberately weaken one rule each.
