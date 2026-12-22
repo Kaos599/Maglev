@@ -129,6 +129,22 @@ function priorityOf(priority: readonly string[]): (id: string) => number {
   return (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
 }
 
+/** Never splice a tracker or metadata source from another row into an indexer magnet.
+ * Choose privacy first, then a tracked magnet, then the usual seed and provider order. */
+function magnetRank(row: SearchResult): number {
+  const scope = row.trackerPolicy === 'private' ? 3 : row.trackerPolicy === 'unknown' ? 2 : row.trackerPolicy === 'supplied' ? 1 : 0;
+  return scope * 2 + (/(?:^magnet:\?|&)tr=/i.test(row.magnet) ? 1 : 0);
+}
+
+function sourceSeeders(row: SearchResult | MergedResult): number | undefined {
+  return 'winnerSeeders' in row ? row.winnerSeeders ?? undefined : row.seeders;
+}
+
+function compareSources(a: SearchResult, b: SearchResult, prio: (id: string) => number): number {
+  return magnetRank(b) - magnetRank(a) || rank(sourceSeeders(b)) - rank(sourceSeeders(a)) ||
+    prio(a.providerId) - prio(b.providerId);
+}
+
 export function mergeResults(rows: SearchResult[], priority: string[]): MergedResult[] {
   const prio = priorityOf(priority);
   const groups = new Map<string, SearchResult[]>();
@@ -141,7 +157,7 @@ export function mergeResults(rows: SearchResult[], priority: string[]): MergedRe
   }
   const out: MergedResult[] = [];
   for (const g of groups.values()) {
-    const ordered = g.slice().sort((a, b) => rank(b.seeders) - rank(a.seeders) || prio(a.providerId) - prio(b.providerId));
+    const ordered = g.slice().sort((a, b) => compareSources(a, b, prio));
     const best = ordered[0];
     const sources = Array.from(new Set(g.slice().sort((a, b) => prio(a.providerId) - prio(b.providerId)).map((r) => r.providerId)));
     const seeds = g.map((r) => r.seeders).filter((n): n is number => n !== undefined);
@@ -149,12 +165,13 @@ export function mergeResults(rows: SearchResult[], priority: string[]): MergedRe
     const dates = g.map((r) => r.publishedAt).filter((n): n is number => n !== undefined);
     out.push({
       ...best,
+      winnerSeeders: sourceSeeders(best) ?? null,
       seeders: seeds.length ? Math.max(...seeds) : undefined,
       leechers: leech.length ? Math.max(...leech) : undefined,
       publishedAt: dates.length ? Math.min(...dates) : undefined,
       sizeBytes: best.sizeBytes ?? g.find((r) => r.sizeBytes !== undefined)?.sizeBytes,
       // The winning row may lack the .torrent link another source gave for the same hash.
-      torrentUrl: best.torrentUrl ?? ordered.find((r) => r.torrentUrl)?.torrentUrl,
+      torrentUrl: best.trackerPolicy ? best.torrentUrl : best.torrentUrl ?? ordered.find((r) => r.torrentUrl)?.torrentUrl,
       sources,
     });
   }
@@ -168,19 +185,20 @@ export function mergeInto(existing: MergedResult[], rows: SearchResult[], priori
   for (const r of rows) {
     const m = byHash.get(r.infoHash);
     if (!m) {
-      byHash.set(r.infoHash, { ...r, sources: [r.providerId] });
+      byHash.set(r.infoHash, { ...r, winnerSeeders: sourceSeeders(r) ?? null, sources: [r.providerId] });
       continue;
     }
     const pick = (a?: number, b?: number, f: (x: number, y: number) => number = Math.max) => (a === undefined ? b : b === undefined ? a : f(a, b));
     const sources = Array.from(new Set([...m.sources, r.providerId])).sort((a, b) => prio(a) - prio(b));
-    const better = rank(r.seeders) > rank(m.seeders);
+    const best = compareSources(r, m, prio) < 0 ? r : m;
     byHash.set(r.infoHash, {
-      ...(better ? r : m),
+      ...best,
+      winnerSeeders: sourceSeeders(best) ?? null,
       seeders: pick(m.seeders, r.seeders),
       leechers: pick(m.leechers, r.leechers),
       publishedAt: pick(m.publishedAt, r.publishedAt, Math.min),
       sizeBytes: m.sizeBytes ?? r.sizeBytes,
-      torrentUrl: m.torrentUrl ?? r.torrentUrl,
+      torrentUrl: best.trackerPolicy ? best.torrentUrl : m.torrentUrl ?? r.torrentUrl,
       sources,
     });
   }

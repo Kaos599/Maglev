@@ -9,6 +9,8 @@ export interface SearchResult {
   name: string;
   infoHash: string;
   magnet: string;
+  /** Keep indexer magnets isolated during duplicate selection. Public defaults need no override. */
+  trackerPolicy?: 'private' | 'unknown' | 'supplied';
   sizeBytes?: number;
   seeders?: number;
   leechers?: number;
@@ -84,6 +86,8 @@ export interface SourceStatus {
 }
 
 export interface MergedResult extends SearchResult {
+  /** The selected source's count. Null means unknown even when another source supplied the displayed peak. */
+  winnerSeeders?: number | null;
   /** Provider ids that returned this hash, in priority order. */
   sources: string[];
 }

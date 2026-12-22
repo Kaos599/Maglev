@@ -1,7 +1,7 @@
 import { validateTrackerUrl } from '../../../modules/maglev-engine/src/trackerUrl.ts';
 import type { Category, ParseContext, SearchProvider, SearchResult } from '../types.ts';
 import { httpText, ProviderError } from '../http.ts';
-import { bareMagnet, normalizeInfoHash } from '../magnet.ts';
+import { bareMagnet, buildMagnet, normalizeInfoHash } from '../magnet.ts';
 import { extractBlocks, tagFields, tagText, toInt, toMs, torznabAttrs, xmlForTags } from '../text.ts';
 
 export interface TorznabConfig {
@@ -123,6 +123,35 @@ function enclosureSize(rows: Record<string, string>[], source?: string): number 
   return !type || type === 'application/octet-stream' ? toInt(sized[0].length) : undefined;
 }
 
+/** Jackett sends item/type, Prowlarr sends prowlarrindexer/@type.
+ * Only consistent, explicit public metadata permits adding trackers. */
+function indexerPrivacy(item: string, flags: string[]) {
+  const types: string[] = [];
+  // Only direct children describe the indexer. Quoted attributes may contain '>'.
+  let depth = 0;
+  for (const tag of item.matchAll(/<(\/?)([\w:.-]+)(?:[^"'>]|"[^"]*"|'[^']*')*>/g)) {
+    if (tag[1]) {
+      depth--;
+      continue;
+    }
+    const empty = tag[0].endsWith('/>');
+    if (depth === 0) {
+      const name = tag[2].toLowerCase();
+      if (name === 'type') {
+        const text = item.slice(tag.index + tag[0].length);
+        types.push(empty ? '' : /^([^<]*)<\/type\s*>/i.exec(text)?.[1].trim().toLowerCase() ?? '');
+      } else if (name === 'prowlarrindexer') {
+        types.push(tagFields(tag[0], name)[0]?.type?.trim().toLowerCase() ?? '');
+      }
+    }
+    if (!empty) depth++;
+  }
+  if (types.some(type => type === 'private' || type === 'semi-private')) return 'private';
+  if (depth === 0 && types.length && types.every(type => type === 'public') &&
+      flags.every(value => /^(0|false|no)$/i.test(value.trim()))) return 'public';
+  return 'unknown';
+}
+
 export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): SearchResult[] {
   body = xmlForTags(body);
   const err = /<error\s[^>]*description="([^"]*)"/i.exec(body);
@@ -141,7 +170,9 @@ export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): 
     if (!hash || magnets.some(value => value?.hash !== hash)) continue;
     const tracked = magnets.find(value => value?.tracked);
     // A private hash alone cannot tell us how to reach its tracker.
-    if (!tracked && attrs.private?.some(value => /^(1|true|yes)$/i.test(value.trim()))) continue;
+    const flagged = attrs.private?.some(value => /^(1|true|yes)$/i.test(value.trim()));
+    if (flagged && !tracked) continue;
+    const privacy = flagged ? 'private' : indexerPrivacy(item, attrs.private ?? []);
     const selected = tracked ?? magnets[0];
     const seeders = toInt(attrs.seeders?.[0]);
     const peers = toInt(attrs.peers?.[0]);
@@ -154,7 +185,8 @@ export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): 
       providerId,
       name,
       infoHash: hash,
-      magnet: selected?.magnet ?? bareMagnet(hash, name),
+      magnet: selected?.magnet ?? (privacy === 'public' ? buildMagnet(hash, name) : bareMagnet(hash, name)),
+      trackerPolicy: privacy === 'public' ? (tracked ? 'supplied' : undefined) : privacy,
       sizeBytes: toInt(attrs.size?.[0]) ?? toInt(tagText(item, 'size')) ?? enclosureSize(enclosures, selected?.source),
       seeders,
       leechers,

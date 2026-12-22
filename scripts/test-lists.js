@@ -142,6 +142,84 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   check('unclassified indexer hashes receive no public trackers',
     itemMagnet(onlyHash) === `magnet:?xt=urn:btih:${A.toLowerCase()}&dn=Example`);
   const enclosed = `<enclosure url="${privateMagnet.replace('&', '&amp;')}"/>`;
+  // Both indexers can return only a proxy link, even for an ordinary public torrent.
+  const proxy = '<link>https://indexer.example/download/1</link><enclosure type="application/x-bittorrent" url="https://indexer.example/download/1"/>';
+  const prowlarr = type => `<prowlarrindexer id="3" type="${type}">Example</prowlarrindexer>`;
+  const jackett = type => `<jackettindexer id="example">Example</jackettindexer><type>${type}</type>`;
+  const plain = magnet.bareMagnet(A, 'Example');
+  for (const marker of [jackett, prowlarr]) {
+    check(marker.name + ' public proxy uses applied trackers',
+      itemMagnet(marker('public') + proxy + onlyHash) === magnet.buildMagnet(A, 'Example'));
+    for (const type of ['private', 'semi-private', 'other']) {
+      check(marker.name + ' ' + type + ' proxy stays bare', itemMagnet(marker(type) + proxy + onlyHash) === plain);
+    }
+    check(marker.name + ' private enclosure stays intact', itemMagnet(marker('private') + enclosed) === privateMagnet);
+    check(marker.name + ' public tracker is preserved', itemMagnet(marker('public') + enclosed) === privateMagnet);
+  }
+  for (const tags of [jackett('public') + prowlarr('private'), jackett('public') + jackett('private'),
+    prowlarr('public') + jackett('semi-private'), '<title><![CDATA[<type>public</type>]]></title>',
+    '<description><type>public</type></description>', '<extension>' + prowlarr('public') + '</extension>',
+    prowlarr('public') + '<type>private</type >', '<!--<type>public</type>-->', `<prowlarrindexer note="type='public'">X</prowlarrindexer>`]) {
+    check('ambiguous or quoted privacy never grants defaults ' + tags, itemMagnet(tags + onlyHash) === plain);
+  }
+  const parsed = (id, fields, seeds) => torznab.parse(
+    `<rss><channel><item><title>Example</title>${fields}${onlyHash}<torznab:attr name="seeders" value="${seeds}"/></item></channel></rss>`,
+    { limit: 1 }, id)[0];
+  const publicRow = { ...parsed('public', prowlarr('public') + proxy, 100),
+    magnet: magnet.buildMagnet(A, 'Example'), torrentUrl: 'https://public.example/file.torrent' };
+  const priority = ['public', 'bare', 'tracked'];
+  for (const type of ['private', 'unknown', 'public']) {
+    const bare = parsed('bare', type === 'unknown' ? '' : prowlarr(type), 90);
+    const tracked = parsed('tracked', (type === 'unknown' ? '' : jackett(type)) + enclosed, 1);
+    for (const rows of [[bare, tracked], [tracked, bare], [publicRow, tracked], [tracked, publicRow],
+      ...(type === 'public' ? [] : [[bare, publicRow], [publicRow, bare]])]) {
+      const expected = rows.includes(tracked) ? privateMagnet : plain;
+      for (const [path, mergedRow] of [
+        ['batch', agg.mergeResults(rows, priority)[0]],
+        ['late', agg.mergeInto(agg.mergeResults([rows[0]], priority), [rows[1]], priority)[0]],
+      ]) {
+        const added = await agg.resolveResult(mergedRow, new AbortController().signal);
+        check(`${type} ${path} ${rows.map(r => r.providerId)} keeps one safe magnet and peak seeders`,
+          added.magnet === expected && mergedRow.seeders === Math.max(...rows.map(r => r.seeders)) && mergedRow.sources.length === 2);
+      }
+    }
+  }
+  const privateSource = (id, seeders) => ({
+    ...parsed(id, jackett('private') + enclosed.replace('private.example', id + '.example'), 1), seeders,
+  });
+  for (const [label, first, second, winner] of [
+    ['higher own count', 1, 60, 'b'],
+    ['priority breaks a tie', 60, 60, 'b'],
+    ['known zero beats unknown', undefined, 0, 'b'],
+    ['priority breaks an unknown tie', undefined, undefined, 'b'],
+    ['higher count beats priority', 60, 1, 'a'],
+  ]) {
+    const order = ['public', 'b', 'a'];
+    const a = privateSource('a', first);
+    const b = privateSource('b', second);
+    const expected = winner === 'a' ? a : b;
+    for (const [path, result] of [
+      ['batch', agg.mergeResults([publicRow, a, b], order)[0]],
+      ['late', agg.mergeInto(agg.mergeResults([publicRow, a], order), [b], order)[0]],
+      ['sequential', [publicRow, a, b].reduce((acc, row) => agg.mergeInto(acc, [row], order), [])[0]],
+    ]) {
+      const added = await agg.resolveResult(result, new AbortController().signal);
+      check(path + ' private source selection: ' + label, added.providerId === winner &&
+        added.magnet === expected.magnet && !added.torrentUrl && added.seeders === 100 && eq(added.sources, order));
+    }
+  }
+  const tied = [privateSource('a', 2), privateSource('b', 2)];
+  check('late provider priority breaks a tie even without a public peak',
+    agg.mergeInto(agg.mergeResults([tied[0]], ['b', 'a']), [tied[1]], ['b', 'a'])[0].providerId === 'b');
+  const fakeTracker = parsed('bare', `<link>magnet:?xt=urn:btih:${A}&amp;dn=test?tr=none</link>`, 99);
+  const realTracker = parsed('tracked', enclosed, 1);
+  check('tracker-like display names cannot win over an actual tracker',
+    agg.mergeResults([fakeTracker, realTracker], priority)[0].magnet === privateMagnet &&
+    agg.mergeInto(agg.mergeResults([fakeTracker], priority), [realTracker], priority)[0].magnet === privateMagnet);
+  const mixed = [parsed('bare', jackett('private'), 1), parsed('tracked', enclosed, 9), publicRow];
+  const late = mixed.reduce((rows, r) => agg.mergeInto(rows, [r], priority), []);
+  check('neither unknown nor public trackers override private provenance across merges',
+    [agg.mergeResults(mixed, priority)[0], late[0]].every(r => r.magnet === plain && !r.torrentUrl));
   const privateFlag = '<torznab:attr name="private" value="1"/>';
   check('numbered conflicting topics cannot redirect the selected torrent',
     itemMagnet(enclosed.replace('?xt=', `?xt.1=urn:btih:${'b'.repeat(40)}&amp;xt=`)) === undefined);
