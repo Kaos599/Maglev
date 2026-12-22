@@ -4211,8 +4211,8 @@ object EngineHost {
         }
     }
 
-    /** Null means the tree could not be verified. Only the caller publishes or caches a result. */
-    private fun probeTypeFolders(c: Context, target: DownloadTarget, refresh: Boolean, owner: Any): List<Map<String, Any?>>? {
+    /** Null without onUnknown means the access check failed. Only the caller publishes or caches a result. */
+    private fun probeTypeFolders(c: Context, target: DownloadTarget, refresh: Boolean, owner: Any, onUnknown: () -> Unit): List<Map<String, Any?>>? {
         val cached = cachedTypeFolders?.takeIf { !refresh && it.first === owner && it.second == target }?.third
         val tree = target.treeUri
         if (tree == null && cached != null) return cached
@@ -4222,6 +4222,7 @@ object EngineHost {
             return SafStorageManager.statusProbe.folders(
                 tree = tree,
                 cached = cached,
+                onUnknown = onUnknown,
                 hasGrant = { SafStorageManager.hasPersistedPermission(c, uri) },
                 rootWritable = { SafStorageManager.isRootWritable(c, uri) },
                 list = {
@@ -4249,13 +4250,15 @@ object EngineHost {
         val status = StorageManager.destinationStatus
         val owner = status.begin()
         val t = StorageManager.activeTarget(c)
-        val folders = probeTypeFolders(c, t, probeTypes, owner.generation)
-        val safLost = t.treeUri != null && folders == null
+        var unverified = false
+        val folders = probeTypeFolders(c, t, probeTypes, owner.generation) { unverified = true }
+        val safLost = t.treeUri != null && !unverified && folders == null
         val m = linkedMapOf<String, Any?>(
             "ok" to true,
             "path" to t.path,
             "fallback" to t.fallback,
             "safLost" to safLost,
+            "safUnverified" to unverified,
             "mode" to t.mode,
             "uri" to t.treeUri,
             "displayName" to StorageManager.customName(c),
@@ -4263,7 +4266,7 @@ object EngineHost {
         )
         lastCopyError?.let { m["copyError"] = it }
         return status.publish(owner, m) {
-            cachedTypeFolders = folders?.let { Triple(owner.generation, t, it) }
+            if (!unverified) cachedTypeFolders = folders?.let { Triple(owner.generation, t, it) }
             if (notify) emit("onStorageStatus", m)
         } ?: linkedMapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE")
     }

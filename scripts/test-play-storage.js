@@ -164,6 +164,9 @@ async function main() {
     const saf = fs.readFileSync(path.join(kdir, 'storage/SafStorageManager.kt'), 'utf8');
     const sm = fs.readFileSync(path.join(kdir, 'storage/StorageManager.kt'), 'utf8');
     const host = fs.readFileSync(path.join(kdir, 'EngineHost.kt'), 'utf8');
+    check('a slow provider never claims lost access or refreshes the folder cache',
+      host.includes('val safLost = t.treeUri != null && !unverified && folders == null') &&
+      host.includes('"safUnverified" to unverified') && host.includes('if (!unverified) cachedTypeFolders ='));
     const fa = fs.readFileSync(path.join(kdir, 'storage/FileActions.kt'), 'utf8');
     const copyOne = host.slice(host.indexOf('private fun copyOne('), host.indexOf('private fun copyStagedDownloads'));
     check('torrent copy goes through copyTorrentFileIntoTree, not the replacing copyFileIntoTree', /copyTorrentFileIntoTree\(/.test(copyOne) && !/copyFileIntoTree\(/.test(copyOne));

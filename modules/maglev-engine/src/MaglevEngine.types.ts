@@ -1321,6 +1321,8 @@ export interface StorageStatus {
   fallback: boolean;
   /** The chosen folder can't be reached: its permission is gone or the folder itself was deleted. */
   safLost: boolean;
+  /** The folder provider did not answer in time. No access verdict is available. */
+  safUnverified?: boolean;
   /** Why the latest move of a finished file into the chosen folder failed. Absent while nothing is failing. */
   copyError?: string;
   typeFolders?: TypeFolderHealth[];

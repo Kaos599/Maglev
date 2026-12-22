@@ -702,6 +702,7 @@ export const saveToCard = {
   chipByType: 'By type',
   chipMore: 'More',
   noteDefault: 'Straight into your download folder',
+  noteUnverified: 'Couldn’t check this folder. Check that it’s available before you download.',
   noteOnlyThis: 'Only for this download',
   noteBatchByType: 'Each file goes in its type folder',
   sheetSubtitle: 'Only for this download.',

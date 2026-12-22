@@ -60,6 +60,25 @@ class SafStatusProbeTest {
         }
     }
 
+    @Test fun slowListingDoesNotClaimLostAccessAndCannotPublishLate() {
+        val probe = SafStatusProbe(150)
+        val provider = Provider()
+        var unknown = 0
+        fun check(tree: String, grant: Boolean) = probe.folders<String>(
+            tree, null, { grant }, { true }, { provider.read() }, onUnknown = { unknown++ },
+        )
+        try {
+            assertNull(check("slow", true))
+            assertEquals(1, unknown)
+            assertNull(check("slow", true))
+            assertEquals(2, unknown)
+            assertNull(check("denied", false))
+            assertEquals(2, unknown)
+        } finally {
+            provider.release.countDown()
+        }
+    }
+
     @Test fun interruptedCallerLeavesWithoutFreeingTheOccupiedSlot() {
         val probe = SafStatusProbe(2000)
         val provider = Provider()

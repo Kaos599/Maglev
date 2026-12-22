@@ -26,8 +26,8 @@ are outside the model. Process death drops workers and status, never edits
 the stored tree, and a fresh process starts at Init.
 
 The one-second budget applies to a single status request, including waiting
-behind a read of the same tree. The caller uses the existing safLost flag
-for unverified access. This can be temporary. The next request rechecks the
+behind a read of the same tree. A timeout or busy slot sets `safUnverified` and leaves the cache untouched.
+Only a negative reply sets `safLost`. FalseLoss violates Confirmed after a deadline. The next request rechecks the
 grant and root, even on a cache hit. The cache key includes the selected
 tree, mode and write path. Status never authorizes a copy, changes the
 destination, releases a grant or supplies free-space credit.

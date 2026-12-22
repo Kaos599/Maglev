@@ -459,7 +459,7 @@ Planned, not built: this is the contract the build follows (design: [designs/net
 | `onTelemetry` | `{torrents: Snapshot[], downloads: DownloadSnapshot[], serviceBlocked}` | Every poll while the app is in front. At most every 5 s in the background, and once right away on return. |
 | `onTorrentCompleted` | `{id, name}` | On a torrent's `finished` false → true edge. |
 | `onNotificationAction` | `{action}`: `pause_all`, `resume_all`, `shutdown`, or `stopped_by_android` with a `message` | A notification or tile button, or the app opening after Android killed it mid-transfer. |
-| `onStorageStatus` | `{path, fallback, safLost, mode, uri, displayName, copyError?, typeFolders?: [{id, name, usable}]}` | The download folder changed or became unreachable. |
+| `onStorageStatus` | `{path, fallback, safLost, safUnverified?, mode, uri, displayName, copyError?, typeFolders?: [{id, name, usable}]}` | The download folder changed or was checked. A busy or timed-out provider sets only `safUnverified`, with no type folder claims. Only a failed access check sets `safLost`. |
 | `onBlocksChanged` | `{blocks: ActiveBlock[]}` | The set of rules holding transfers changed. |
 | `onUpdateProgress` | `{bytes, total}` | While an update downloads. `total` is 0 when the server didn't say. |
 | `onUpdateResult` | `{ok:true, status:'needs_user'|'installed'}` or `{ok:false, code, message}` | The install session ended. |

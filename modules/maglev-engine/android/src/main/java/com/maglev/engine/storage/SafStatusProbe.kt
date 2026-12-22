@@ -21,6 +21,8 @@ internal class SafStatusProbe(private val timeoutMs: Long = 1000) {
     fun pickerName(tree: String, lastSegment: String?, query: () -> String?): String =
         read(tree, query) ?: lastSegment ?: "Selected folder"
 
+    private class Reply<T>(val folders: T?)
+
     /** The full listing checks the root itself. Cached folder names never prove access. */
     fun <T> folders(
         tree: String,
@@ -28,13 +30,19 @@ internal class SafStatusProbe(private val timeoutMs: Long = 1000) {
         hasGrant: () -> Boolean,
         rootWritable: () -> Boolean,
         list: () -> T?,
-    ): T? = read(tree) {
-        when {
-            !hasGrant() -> null
-            cached == null -> list()
-            rootWritable() -> cached
-            else -> null
+        onUnknown: () -> Unit = {},
+    ): T? {
+        // Only the caller may publish a timeout. A late provider must not change its verdict.
+        val reply = read(tree) {
+            Reply(when {
+                !hasGrant() -> null
+                cached == null -> list()
+                rootWritable() -> cached
+                else -> null
+            })
         }
+        if (reply == null) onUnknown()
+        return reply?.folders
     }
 
     /** A busy tree shares the time budget, never another caller's result. */
