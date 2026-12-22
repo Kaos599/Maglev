@@ -31,6 +31,7 @@ import com.maglev.engine.schedule.ScheduleState
 import com.maglev.engine.news.News
 import com.maglev.engine.service.CopyOwners
 import com.maglev.engine.service.NewsCompletions
+import com.maglev.engine.service.NewsLoad
 import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.DownloadBatch
 import com.maglev.engine.service.DownloadNoticeModel
@@ -245,7 +246,8 @@ object EngineHost {
         return News.admitting(c, block)
     }
 
-    private fun admit(block: () -> String) = admitting { call(block) }
+    /** Invalidate reminder idle reads for native calls that can start or reopen work. */
+    internal fun admit(block: () -> String) = admitting { call(block) }
 
     private fun newsUnknown() {
         ctx?.let { News.activity(it, true) }
@@ -461,7 +463,7 @@ object EngineHost {
         // JS opened the app: a schedule hold from an earlier pause no longer applies once the schedule allows transfers.
         ctx?.let { if (!ScheduleManager.state(it).paused) ScheduleManager.setHeld(it, false) }
         if (initialized) {
-            val applied = call { NativeCore.nativeApplyConfig(configJson) }
+            val applied = admit { NativeCore.nativeApplyConfig(configJson) }
             lastPushedLimits = null
             evaluateGovernance(force = false)
             startPolling()
@@ -533,7 +535,7 @@ object EngineHost {
         // Rust holds every restored transfer ("startup") until this pass has judged the rules; only then do they run.
         evaluateGovernance(force = true)
         if (startupHeldForStop) Log.w(TAG, "the pause Stop Maglev left failed; restored transfers stay held")
-        else call { NativeCore.nativeSetTransfersAllowed(true, REASON_STARTUP) }
+        else admit { NativeCore.nativeSetTransfersAllowed(true, REASON_STARTUP) }
         startPolling()
         pollNow()
         val st = storageStatus(probeTypes = true)
@@ -588,7 +590,7 @@ object EngineHost {
      */
     private fun liftFgsTimeoutBlock(c: Context) {
         if (!prefs(c).getBoolean(KEY_FGS_TIMEOUT, false)) {
-            call { NativeCore.nativeSetTransfersAllowed(true, REASON_FGS_TIMEOUT) }
+            admit { NativeCore.nativeSetTransfersAllowed(true, REASON_FGS_TIMEOUT) }
         }
     }
 
@@ -716,7 +718,7 @@ object EngineHost {
             if (!initialized || !startupHeldForStop) return
             if (!runPendingStop(c)) return
             startupHeldForStop = false
-            call { NativeCore.nativeSetTransfersAllowed(true, REASON_STARTUP) }
+            admit { NativeCore.nativeSetTransfersAllowed(true, REASON_STARTUP) }
         }
         pollNow()
     }
@@ -1078,7 +1080,7 @@ object EngineHost {
         forceEmit = true
         // Cleared first: the poll is queued on another thread and must not see the hold from before the app opened.
         holdForPaused = false
-        if (initialized) pollNow()
+        if (initialized) redrawNow()
         val c = ctx ?: return
         // Opening Maglev starts the closed-app debrid checks again after they gave up on a job that made no progress.
         DebridWait.onAppOpened(c)
@@ -1100,7 +1102,7 @@ object EngineHost {
                 if (!initialized) {
                     // startEngine lifts the block when the flag is clear.
                     p.edit().putBoolean(KEY_FGS_TIMEOUT, false).apply()
-                } else if (isOk(call { NativeCore.nativeSetTransfersAllowed(true, REASON_FGS_TIMEOUT) })) {
+                } else if (isOk(admit { NativeCore.nativeSetTransfersAllowed(true, REASON_FGS_TIMEOUT) })) {
                     p.edit().putBoolean(KEY_FGS_TIMEOUT, false).apply()
                 }
                 pollNow()
@@ -1182,6 +1184,12 @@ object EngineHost {
     fun pollNow() {
         if (!initialized) return
         newsUnknown()
+        redrawNow()
+    }
+
+    /** Refresh visible status without invalidating an in-flight idle sample. */
+    internal fun redrawNow() {
+        if (!initialized) return
         pollScope.launch {
             try {
                 pollOnce()
@@ -1214,7 +1222,9 @@ object EngineHost {
         if (!initialized) return abortNewsPoll()
         copyPoll = copying.snapshot()
         val addsBefore = NotStarted.addsSoFar()
-        val res = transferList()
+        val raw = call { NativeCore.nativeListTorrents() }
+        val newsLoad = NewsLoad.read(raw)
+        val res = flagNotStarted(raw)
         if (!isOk(res)) {
             abortNewsPoll()
             if (res["code"] == "NOT_INITIALIZED") initialized = false
@@ -1285,11 +1295,11 @@ object EngineHost {
         // of the notification edges, even on the last poll before the service stops.
         stagedNews = ctx?.let { c ->
             runCatching {
-                newsCompletions.poll {
-                    !initialized || summary.busy > 0 || copying.isNotEmpty() ||
-                        res["torrents"] !is List<*> || res["downloads"] !is List<*> ||
-                        res["debrid_jobs"] !is List<*> || res["streaming"] !is Boolean ||
-                        torrents.any { it["state"] == "MOVING" } || videoBusy(c)
+                newsCompletions.poll(
+                    transferBusy = newsLoad == NewsLoad.BUSY,
+                    refreshBusy = ::refreshNewsBusy,
+                ) {
+                    !initialized || copying.isNotEmpty() || newsLoad == NewsLoad.UNKNOWN || videoBusy(c)
                 }
             }.getOrElse {
                 abortNewsPoll()
@@ -1339,10 +1349,16 @@ object EngineHost {
     fun listTorrents(): Map<String, Any?> = withFileMissing(transferList())
 
     /** The engine's list with `not_started` on the rows added with Add to queue that nothing has started yet. */
-    private fun transferList(): Map<String, Any?> {
-        val res = call { NativeCore.nativeListTorrents() }
+    private fun transferList() = flagNotStarted(call { NativeCore.nativeListTorrents() })
+
+    private fun flagNotStarted(res: Map<String, Any?>): Map<String, Any?> {
         val c = ctx
         return if (c != null && isOk(res)) NotStarted.flagged(c, res) else res
+    }
+
+    // A small download can finish between the service list and the receipt read.
+    private fun refreshNewsBusy(): Boolean {
+        return NewsLoad.read(call { NativeCore.nativeListTorrents() }) != NewsLoad.IDLE
     }
 
     /** The keys of the rows [transferList] flagged. */
@@ -1664,7 +1680,7 @@ object EngineHost {
                 noticeBatch.refineSize(key, size)
                 noticeBatch.settleOpen()
                 // The batch may be over now: don't wait for the idle poll to say so.
-                pollNow()
+                redrawNow()
             }
         }
     }
@@ -1842,7 +1858,7 @@ object EngineHost {
     fun setFollowed(key: String, on: Boolean) {
         val c = ctx ?: return
         NoticeFollow.set(c, key, on, System.currentTimeMillis())
-        pollNow()
+        redrawNow()
     }
 
     /** Every unfinished download that is followed, the big-download rule included. Empty before the first poll. */
@@ -2314,7 +2330,7 @@ object EngineHost {
                 val storageBack = when (health) {
                     // The card may have come back while no receiver listened: clear the tag, then resume.
                     "storage_unavailable" -> folder != null && StorageHealthDriver.folderMounted(folder) &&
-                        isOk(call { NativeCore.nativeSetHealth(id, "") })
+                        isOk(admit { NativeCore.nativeSetHealth(id, "") })
                     // Resume checks the room itself and holds the torrent as Storage full without it; asking first keeps
                     // that hold on the tag, so it still starts by itself once the space is back.
                     "storage_full" -> StorageHealthDriver.hasRoomFor(
@@ -2343,7 +2359,7 @@ object EngineHost {
                 // the app reads from its page runs it. Not counted: nothing runs until that link comes.
                 val id = d["id"] as? String ?: continue
                 if (only != null && DownloadNoticeModel.keyOfDownload(id) !in only) continue
-                call { NativeCore.nativeResumeDownload(id) }
+                admit { NativeCore.nativeResumeDownload(id) }
             }
         }
         // Pause all's set is used up either way: what it stopped has started, or was handed back to its rule.
@@ -2675,7 +2691,7 @@ object EngineHost {
     /** [priorities] is a list of {index, priority}. Rust validates indices and the empty include set. */
     fun setFilePriorities(id: String, priorities: List<Map<String, Any?>>): Map<String, Any?> {
         val json = Json.toJson(priorities.map { linkedMapOf("index" to it["index"], "priority" to it["priority"]) })
-        val res = call { NativeCore.nativeSetFilePriorities(id, json) }
+        val res = admit { NativeCore.nativeSetFilePriorities(id, json) }
         pollNow()
         return res
     }
@@ -3318,7 +3334,7 @@ object EngineHost {
 
     /** [tag] is `files_missing`, `files_changed`, `storage_full`, `storage_unavailable`, `no_peers`, or "" to clear it. */
     fun setHealth(id: String, tag: String): Map<String, Any?> {
-        val res = call { NativeCore.nativeSetHealth(id, tag) }
+        val res = admit { NativeCore.nativeSetHealth(id, tag) }
         pollNow()
         return res
     }
@@ -3628,7 +3644,7 @@ object EngineHost {
     private fun send(reason: String, allowed: Boolean, force: Boolean) {
         if (!force && lastAllowed[reason] == allowed) return
         lastAllowed[reason] = allowed
-        call { NativeCore.nativeSetTransfersAllowed(allowed, reason) }
+        admit { NativeCore.nativeSetTransfersAllowed(allowed, reason) }
         pollNow()
     }
 

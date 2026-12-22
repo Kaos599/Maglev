@@ -90,20 +90,20 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
                 return@debrid Json.failure("INVALID_ARGUMENT", "Unknown debrid service")
             }
             if (opts["folder"] == null) opts["folder"] = StorageManager.activeTarget(c).path
-            EngineHost.call { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }.also { EngineHost.pollNow() }
+            EngineHost.admit { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }.also { EngineHost.pollNow() }
         }
     }
     AsyncFunction("debridJobAction") { id: String, action: String, promise: Promise ->
-        debrid(promise) { _ -> EngineHost.call { NativeCore.nativeDebridJobAction(id, action) }.also { EngineHost.pollNow() } }
+        debrid(promise) { _ -> EngineHost.admit { NativeCore.nativeDebridJobAction(id, action) }.also { EngineHost.pollNow() } }
     }
     // `filesJson` is `"all"` or a JSON list of file keys.
     AsyncFunction("debridChooseFiles") { id: String, filesJson: String, promise: Promise ->
-        debrid(promise) { _ -> EngineHost.call { NativeCore.nativeDebridChooseFiles(id, filesJson) }.also { EngineHost.pollNow() } }
+        debrid(promise) { _ -> EngineHost.admit { NativeCore.nativeDebridChooseFiles(id, filesJson) }.also { EngineHost.pollNow() } }
     }
     AsyncFunction("debridToTorrent") { id: String, promise: Promise ->
-        debrid(promise) { _ -> EngineHost.call { NativeCore.nativeDebridToTorrent(id) }.also { EngineHost.pollNow() } }
+        debrid(promise) { _ -> EngineHost.admit { NativeCore.nativeDebridToTorrent(id) }.also { EngineHost.pollNow() } }
     }
     AsyncFunction("debridRefreshLink") { id: String, promise: Promise ->
-        debrid(promise) { _ -> EngineHost.call { NativeCore.nativeDebridRefreshLink(id) }.also { EngineHost.pollNow() } }
+        debrid(promise) { _ -> EngineHost.admit { NativeCore.nativeDebridRefreshLink(id) }.also { EngineHost.pollNow() } }
     }
 }

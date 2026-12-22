@@ -222,12 +222,68 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
 {
   const fs = require('fs');
   const path = require('path');
-  const dir = path.join(__dirname, '../modules/maglev-engine/android/src/main/java/com/maglev/engine');
+  const main = path.join(__dirname, '../modules/maglev-engine/android/src/main');
+  const dir = path.join(main, 'java/com/maglev/engine');
   const host = fs.readFileSync(path.join(dir, 'EngineHost.kt'), 'utf8');
   const ok = (name, cond) => {
     if (!cond) { console.error(`  FAIL ${name}`); process.exitCode = 1; } else console.log(`  ok   ${name}`);
   };
   const fnBody = (src, sig) => { const i = src.indexOf(sig); return i < 0 ? '' : src.slice(i, src.indexOf('\n    }\n', i)); };
+
+  // BusyRead.Safe: a start between the last idle read and handoff must interrupt the poll.
+  // NewsPolicyTest checks the epoch itself. Check every direct call, including duplicate entry points.
+  const files = fs.readdirSync(main, { recursive: true }).filter(file => file.endsWith('.kt'));
+  const hostFile = path.relative(main, path.join(dir, 'EngineHost.kt'));
+  ok('native admission invalidates the reminder sample around the engine call',
+    /internal fun admit\(block: \(\) -> String\) = admitting \{ call\(block\) \}/.test(host) &&
+    fnBody(host, 'fun <T> admitting(').includes('News.admitting(c, block)'));
+
+  const admissions = [
+    'Recheck', 'AddDebridTorrent', 'DebridJobAction', 'DebridChooseFiles', 'DebridToTorrent',
+    'DebridRefreshLink', 'SetIncludedFiles', 'SetFilePriorities', 'ResumeDownload', 'SetHealth',
+    'ApplyConfig', 'SetTransfersAllowed', 'AddTorrent', 'Resume', 'ResolveMetadata', 'MoveStorage',
+    'TakeOver', 'TakeOverDownload', 'ResolveFiles', 'RetryDownload', 'ResolveExistingDownload',
+    'ResumeAnyway', 'ResumeDownloadAnyway', 'AddDownload', 'RefreshDownloadUrl',
+  ];
+  const seen = new Set();
+  const bypasses = [];
+  // These helpers guard more than one expression. Accept only their specific native calls.
+  const add = fnBody(host, 'fun addDownload(');
+  const guardedAdd = add.match(/val res = admitting \{[\s\S]*?\n        \}/)?.[0] || '';
+  const waiting = fnBody(host, 'private fun giveWaitingLink(');
+  const refresh = fnBody(host, 'fun refreshDownloadUrl(');
+  const exempt = fnBody(host, 'private fun resumeExempt(');
+  // Match the first call in this exact block, never another call elsewhere in EngineHost.
+  const firstCallIn = (block, call) => block.includes(call[0]) &&
+    host.indexOf(block) + block.indexOf(call[0]) === call.index;
+  let checked = 0;
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(main, file), 'utf8');
+    for (const m of source.matchAll(/\bNativeCore\s*\.\s*native(\w+)\s*\(/g)) {
+      const name = m[1];
+      if (!admissions.includes(name)) continue;
+      const args = source.slice(m.index + m[0].length);
+      if (name === 'SetTransfersAllowed' && /^\s*false\s*,/.test(args)) continue;
+      checked++;
+      seen.add(name);
+      const before = source.slice(0, m.index);
+      if (/\bEngineHost\.admit\s*\{\s*$/.test(before)) continue;
+      if (file === hostFile) {
+        if (/\badmit\s*\{\s*$/.test(before)) continue;
+        if (name.endsWith('Anyway') && /\bresumeExempt\([^\n]+\)\s*\{\s*$/.test(before) &&
+            exempt.includes('admit(block)')) continue;
+        if (name === 'AddDownload' && firstCallIn(guardedAdd, m)) continue;
+        if (name === 'RefreshDownloadUrl') {
+          if (guardedAdd.includes('giveWaitingLink(') && firstCallIn(waiting, m)) continue;
+          if (refresh.includes('admitting { refresh() }') && firstCallIn(refresh, m)) continue;
+        }
+      }
+      bypasses.push(file + ':' + before.split('\n').length + ' native' + name);
+    }
+  }
+  const missing = admissions.filter(name => !seen.has(name));
+  ok(missing.length ? 'missing admissions: ' + missing.join(', ') : 'scanned ' + files.length + ' production Kotlin files', !missing.length);
+  ok(bypasses.length ? 'admission bypass: ' + bypasses.join(', ') : 'guarded ' + checked + ' native admission calls', !bypasses.length);
 
   const head = fnBody(host, 'fun headlessStart(');
   ok('headlessStart runs its body under synchronized(lifecycleLock)', /synchronized\(lifecycleLock\)\s*\{\s*headlessStartLocked\(/.test(head));
@@ -280,7 +336,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     !/engineReadyForAction\("stop"\)/.test(host) &&
     /synchronized\(feedAddGate\) \{\}[\s\S]*?synchronized\(lifecycleLock\)[\s\S]*?StopPolicy\.onStopTap\(initialized, shut\)[\s\S]*?pauseAll\(\)[\s\S]*?putBoolean\(KEY_STOP_PENDING, true\)[\s\S]*?shutdownEngineLocked\(\)/.test(exit) &&
     start.indexOf('runPendingStop(c)') > 0 && start.indexOf('runPendingStop(c)') < start.indexOf('REASON_STARTUP)') &&
-    /if \(startupHeldForStop\)[\s\S]{0,120}else call \{ NativeCore\.nativeSetTransfersAllowed\(true, REASON_STARTUP\) \}/.test(start) &&
+    /if \(startupHeldForStop\)[\s\S]{0,120}else admit \{ NativeCore\.nativeSetTransfersAllowed\(true, REASON_STARTUP\) \}/.test(start) &&
     /repeat\(2\)[\s\S]*?Thread\.sleep\(PENDING_STOP_RETRY_MS\)[\s\S]*?res\["failed"\][\s\S]*?remove\(KEY_STOP_PENDING\)/.test(pending));
   ok('a stop whose pause the engine refused with the engine up leaves stop_pending, and Resume all tries the held start again',
     /val paused = pauseAll\(\)[\s\S]{0,400}paused\["failed"\][\s\S]{0,200}putBoolean\(KEY_STOP_PENDING, true\)/.test(exit) &&
@@ -295,7 +351,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /failed\+\+\s*\} else if \(waiting\) \{[\s\S]{0,300}if \(d\["keeps_pause"\] != true && !NotStarted\.waits\(marks, key, d\)\) stopped\.add\(key\)\s*\} else if/.test(pauseAllSrc) &&
     !/if \(!byYou\)/.test(pauseAllSrc));
   ok('Resume all clears the mark of a download waiting for its link, and only what Pause all stopped from the notification',
-    /\} else if \(keepsPause\(d\)\) \{[\s\S]{0,400}if \(only != null && DownloadNoticeModel\.keyOfDownload\(id\) !in only\) continue\s*\n\s*call \{ NativeCore\.nativeResumeDownload\(id\) \}/.test(fnBody(host, 'fun resumeAll(')) &&
+    /\} else if \(keepsPause\(d\)\) \{[\s\S]{0,400}if \(only != null && DownloadNoticeModel\.keyOfDownload\(id\) !in only\) continue\s*\n\s*admit \{ NativeCore\.nativeResumeDownload\(id\) \}/.test(fnBody(host, 'fun resumeAll(')) &&
     /private fun keepsPause\(d: Map<String, Any\?>\): Boolean = d\["state"\] == "needs_link" && d\["keeps_pause"\] == true/.test(host));
   const stopTap = fnBody(host, 'fun shutdownFromNotification(');
   const resumeTap = fnBody(host, 'fun resumeAllFromNotification(');

@@ -56,3 +56,26 @@ and OverwriteRecheck loses a staged publication. The engine regression
 news_staged_recheck_settles_import_without_credit imports matching local
 pieces and calls the production recheck. The journal regression
 staged_recheck_preserves_owner_and_publication covers stale callbacks.
+
+BusyRead bounds one EngineHost.pollLocked list, one NewsCompletions batch
+and at most one additional list. Consume covers the first live attempt,
+silent replay or native veto. A local veto blocks the read. An interruption
+models the final local check or invalidated News.polling epoch. Current is
+the reread outcome only, unused for an initially idle list. Safe requires
+complete evidence and intact guards. Fresh rejects keeping an obsolete
+busy result, while trusting the receipt alone violates Safe. Consumed assumes
+the probes return or throw. Eligibility still requires the separate reminder
+policy. NewsCompletionsTest exercises the stale list and both veto paths.
+
+BusyRead's interrupted guard includes native admissions after the last idle
+read, even if the call fails or returns before handoff. EngineHost.admit
+uses News.admitting to invalidate the poll on entry and exit. The admission
+checks in scripts/test-engine-restart.js cover user recheck, debrid job
+changes and link refresh, file selection, resume, health recovery, config
+changes and lifting transfer holds. NewsPolicyTest checks that an interrupted
+poll cannot restore idle and a later poll cannot replay the missed reminder.
+
+Foreground redraws, notification preparation, follow changes and
+dismissals request a poll without starting work. BusyRead models these as redraw. Invalidating the idle
+sample on a redraw loses Fresh. An actual admission still interrupts it.
+A malformed row is an incomplete list, including on the second read.

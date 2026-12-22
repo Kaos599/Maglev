@@ -14,3 +14,13 @@ native/maglev-core/vendor/librqbit/src/torrent_state/mod.rs
 native/maglev-core/vendor/librqbit/src/torrent_state/live/mod.rs
 native/maglev-core/src/engine/control.rs
 native/maglev-core/src/engine/storage.rs
+modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/service/NewsCompletions.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridModulePart.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/news/News.kt
+modules/maglev-engine/android/src/test/java/com/maglev/engine/news/NewsPolicyTest.kt
+scripts/test-engine-restart.js
+modules/maglev-engine/android/src/main/java/com/maglev/engine/service/NoticeDismissReceiver.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/ShareDebrid.kt
+modules/maglev-engine/android/src/test/java/com/maglev/engine/service/NewsCompletionsTest.kt

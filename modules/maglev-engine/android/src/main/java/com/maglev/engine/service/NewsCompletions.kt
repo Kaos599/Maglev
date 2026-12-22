@@ -1,5 +1,37 @@
 package com.maglev.engine.service
 
+/** A reminder sample never changes the service's initialization timer. */
+internal enum class NewsLoad {
+    UNKNOWN, BUSY, IDLE;
+
+    companion object {
+        fun read(raw: Map<String, Any?>): NewsLoad {
+            if (raw["ok"] != true) return UNKNOWN
+            var active = raw["streaming"] as? Boolean ?: return UNKNOWN
+            val torrents = raw["torrents"] as? List<*> ?: return UNKNOWN
+            val downloads = raw["downloads"] as? List<*> ?: return UNKNOWN
+            val jobs = raw["debrid_jobs"] as? List<*> ?: return UNKNOWN
+            for (row in torrents) when ((row as? Map<*, *>)?.get("state")) {
+                "PAUSED", "ERROR", "COMPLETED" -> Unit
+                "INITIALIZING", "QUEUED", "DOWNLOADING", "SEEDING", "CHECKING" -> active = true
+                else -> return UNKNOWN // Moving or missing state always vetoes this poll.
+            }
+            for (row in downloads) when ((row as? Map<*, *>)?.get("state")) {
+                "paused", "finished", "needs_link", "error", "gone" -> Unit
+                "resolving", "queued", "downloading", "verifying" -> active = true
+                else -> return UNKNOWN
+            }
+            for (row in jobs) when ((row as? Map<*, *>)?.get("phase")) {
+                "ask", "limit", "failed", "sign_in", "done", "cancelled" -> Unit
+                "checking", "adding", "cloud", "ready", "downloading",
+                "choose", "removing" -> active = true
+                else -> return UNKNOWN
+            }
+            return if (active) BUSY else IDLE
+        }
+    }
+}
+
 /**
  * Bridges the engine's durable success queue to the local news transaction.
  * Only opaque generation keys survive a restart. Transfer IDs are used just
@@ -109,7 +141,11 @@ internal class NewsCompletions(
 
     /** A partial answer cannot establish either the baseline or an idle device. */
     @Synchronized
-    fun poll(localBusy: () -> Boolean): Snapshot? = try {
+    fun poll(
+        transferBusy: Boolean = false,
+        refreshBusy: () -> Boolean = { true },
+        localBusy: () -> Boolean,
+    ): Snapshot? = try {
         val (copies, receipts, nativeBusy) = read()
         // A live key in the first complete batch after a gap may already have
         // missed its moment. Count and acknowledge it without offering a tip.
@@ -125,7 +161,7 @@ internal class NewsCompletions(
             attempted.addAll(receipts.keys)
             activity(true)
             copies
-        } else consume(copies, receipts, nativeBusy, disk + unwritten, localBusy)
+        } else consume(copies, receipts, nativeBusy, disk + unwritten, transferBusy, refreshBusy, localBusy)
     } catch (_: Exception) {
         abortPoll()
         null
@@ -136,11 +172,19 @@ internal class NewsCompletions(
         receipts: Map<String, Boolean>,
         nativeBusy: Boolean,
         published: Set<String>,
+        transferBusy: Boolean,
+        refreshBusy: () -> Boolean,
         localBusy: () -> Boolean,
     ): Snapshot {
         val recovered = published.filterTo(mutableSetOf()) { it !in receipts && delivered(it) }
         fun blocked() = runCatching { localBusy() }.getOrDefault(true)
-        val busy = nativeBusy || blocked()
+        fun candidate(key: String, live: Boolean) =
+            live && key !in attempted && (key !in published || key in freshCopies)
+
+        // Only a first live attempt can use a newer list. A failed read spends
+        // the moment silently, just like an active transfer.
+        val busy = nativeBusy || blocked() || (transferBusy &&
+            (receipts.none { (key, live) -> candidate(key, live) } || runCatching(refreshBusy).getOrDefault(true)))
         activity(busy)
         attempted.retainAll(receipts.keys)
         freshCopies.retainAll(receipts.keys)
@@ -149,8 +193,8 @@ internal class NewsCompletions(
             if (success(key, false, busy)) committed.add(key)
         }
         for ((key, live) in receipts) {
-            val first = attempted.add(key)
-            val now = live && first && (key !in published || key in freshCopies)
+            val now = candidate(key, live)
+            attempted.add(key)
             if (success(key, now, busy || blocked())) committed.add(key)
         }
         if (committed.isNotEmpty() && ack(committed)) {

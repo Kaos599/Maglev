@@ -535,10 +535,98 @@ class NewsCompletionsTest {
         return host.substringAfter("fun $method(", "").substringBefore("\n    }")
     }
 
+    @Test fun busyPollCanReadTransfersAgainWithoutRepeatingPollSideEffects() {
+        val poll = hostBody("pollLocked").substringAfter("newsCompletions.poll")
+        assertTrue(poll.contains("transferBusy = newsLoad == NewsLoad.BUSY"))
+        assertTrue(poll.contains("refreshBusy = ::refreshNewsBusy"))
+        assertTrue(poll.contains("newsLoad == NewsLoad.UNKNOWN"))
+        val fresh = hostBody("refreshNewsBusy")
+        assertTrue(fresh.contains("NewsLoad.read("))
+        assertTrue(fresh.contains("nativeListTorrents()"))
+        assertFalse(fresh.contains("summarize("))
+        for (entry in listOf("onForeground", "announceCompletion", "setFollowed")) {
+            assertTrue(entry, hostBody(entry).contains("redrawNow()"))
+        }
+        assertFalse(hostBody("announceCompletion").contains("pollNow()"))
+        assertFalse(hostBody("setFollowed").contains("pollNow()"))
+        assertFalse(hostBody("redrawNow").contains("newsUnknown()"))
+    }
+
+    @Test fun reminderListRequiresCompleteIdleRows() {
+        val idle = mapOf("ok" to true, "streaming" to false, "debrid_jobs" to emptyList<Any>(),
+            "downloads" to listOf(mapOf("state" to "finished")), "torrents" to emptyList<Any>())
+        assertEquals(NewsLoad.IDLE, NewsLoad.read(idle))
+        assertEquals(NewsLoad.BUSY, NewsLoad.read(idle + ("streaming" to true)))
+        for ((key, field, value) in listOf(Triple("downloads", "state", "downloading"),
+            Triple("torrents", "state", "INITIALIZING"), Triple("debrid_jobs", "phase", "checking"),
+            Triple("debrid_jobs", "phase", "choose"), Triple("debrid_jobs", "phase", "removing"))) {
+            assertEquals(NewsLoad.BUSY, NewsLoad.read(idle + (key to listOf(mapOf(field to value)))))
+            for (bad in listOf(null, "bad", listOf(null), listOf(mapOf(field to "unrecognized")))) {
+                assertEquals(NewsLoad.UNKNOWN, NewsLoad.read(idle + (key to bad)))
+            }
+        }
+        assertEquals(NewsLoad.UNKNOWN, NewsLoad.read(idle - "streaming"))
+        assertEquals(NewsLoad.UNKNOWN, NewsLoad.read(idle + ("ok" to false)))
+    }
+
+    @Test fun liveReceiptsShareOnePostCompletionReadWhenTheListWasBusy() {
+        pending = batch(listOf(receipt("fifth"), receipt("sixth")))
+        val c = consumer()
+        c.poll(transferBusy = true, refreshBusy = { events += "refresh"; false }) { false }
+        assertEquals(listOf("refresh", "busy:false", "commit:fifth:true:false",
+            "commit:sixth:true:false", "ack:fifth, sixth"), events)
+    }
+
+    @Test fun stillBusyFailedOrInterruptedReadConsumesTheMomentOnce() {
+        for (mode in listOf("active", "failed", "interrupted")) {
+            val c = consumer()
+            events.clear()
+            pending = batch(listOf(receipt("fifth")))
+            var interrupted = false
+            var reads = 0
+            c.poll(transferBusy = true, refreshBusy = {
+                reads++
+                if (mode == "failed") error("list unavailable")
+                interrupted = mode == "interrupted"
+                mode == "active"
+            }) { interrupted }
+            assertEquals(mode, 1, reads)
+            assertTrue(mode, "commit:fifth:true:true" in events)
+            assertEquals("ack:fifth", events.last())
+            c.poll { false }
+            assertTrue("commit:fifth:false:false" in events)
+        }
+    }
+
+    @Test fun onlyFreshCandidatesCanTriggerASecondTransferRead() {
+        val c = consumer()
+        var reads = 0
+        fun poll(busy: Boolean = true, veto: Boolean = false) {
+            c.poll(transferBusy = busy, refreshBusy = { reads++; false }) { veto }
+        }
+        poll()
+        pending = batch(listOf(receipt("restored", false)))
+        poll()
+        pending = batch(listOf(receipt("native")), busy = true)
+        poll()
+        pending = batch(listOf(receipt("local")))
+        poll(veto = true)
+        pending = batch(listOf(receipt("idle")))
+        poll(busy = false)
+        poll()
+        c.abortPoll()
+        pending = batch(listOf(receipt("missed")))
+        poll()
+        assertEquals(0, reads)
+        assertTrue("commit:native:true:true" in events)
+        assertTrue("commit:local:true:true" in events)
+        assertTrue("commit:missed:false:true" in events)
+    }
+
     @Test fun pollAndAdmissionUseTheSameActivityGuard() {
         assertTrue(hostBody("pollOnce").contains("News.polling(c) { pollLocked() }"))
         val wake = hostBody("pollNow")
-        assertTrue(wake.indexOf("newsUnknown()") in 0 until wake.indexOf("pollScope.launch"))
+        assertTrue(wake.indexOf("newsUnknown()") in 0 until wake.indexOf("redrawNow()"))
         val link = hostBody("addDownload")
         assertTrue(link.indexOf("admitting {") in 0 until link.indexOf("nativeAddDownload("))
         assertTrue(hostBody("addLocalTorrent").contains("admit { NativeCore.nativeAddTorrent("))
@@ -549,7 +637,7 @@ class NewsCompletionsTest {
 
     @Test fun hostReconcilesSettledCopiesAndPreservesProofBeforeRemoval() {
         val poll = hostBody("pollLocked")
-        assertTrue(poll.indexOf("copyPoll = copying.snapshot()") in 0 until poll.indexOf("transferList()"))
+        assertTrue(poll.indexOf("copyPoll = copying.snapshot()") in 0 until poll.indexOf("nativeListTorrents()"))
         for (entry in listOf("copyStagedTorrents", "copyStagedDownloads")) {
             assertTrue(hostBody(entry).contains("copying.start(copyPoll,"))
         }

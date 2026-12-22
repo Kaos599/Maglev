@@ -446,7 +446,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.resumeAnyway(id) }
         }
         AsyncFunction("recheck") { id: String, promise: Promise ->
-            io(promise) { EngineHost.call { NativeCore.nativeRecheck(id, true) } }
+            io(promise) { EngineHost.admit { NativeCore.nativeRecheck(id, true) } }
         }
         AsyncFunction("pauseAll") { promise: Promise ->
             // Counted on this thread: queued on the engine thread it would wait behind a Start all that is still going.
@@ -472,7 +472,7 @@ class MaglevEngineModule : Module() {
             io(promise) { EngineHost.deleteTorrent(id, deleteFiles) }
         }
         AsyncFunction("setIncludedFiles") { id: String, indices: List<Int>, promise: Promise ->
-            native(promise) { NativeCore.nativeSetIncludedFiles(id, Json.toJson(indices)) }
+            engine(promise) { EngineHost.admit { NativeCore.nativeSetIncludedFiles(id, Json.toJson(indices)) } }
         }
         AsyncFunction("setFilePriorities") { id: String, priorities: List<Map<String, Any?>>, promise: Promise ->
             io(promise) { EngineHost.setFilePriorities(id, priorities) }
@@ -528,7 +528,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.setGlobalLimits(down.toLong(), up.toLong()) }
         }
         AsyncFunction("applyConfig") { config: Map<String, Any?>, promise: Promise ->
-            native(promise) { NativeCore.nativeApplyConfig(Json.toJson(Json.snakeify(config))) }
+            engine(promise) { EngineHost.admit { NativeCore.nativeApplyConfig(Json.toJson(Json.snakeify(config))) } }
         }
         AsyncFunction("getEffectiveConfig") { promise: Promise ->
             native(promise) { NativeCore.nativeGetEffectiveConfig() }
