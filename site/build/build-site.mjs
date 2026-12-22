@@ -140,9 +140,11 @@ function finishLocale(html, code) {
     .replaceAll(`content="${esc(OG_ALT)}"`, () => `content="${esc(lookup(more, 'brand.files.social.alt'))}"`)
     .replaceAll('class="crumbs" aria-label="Breadcrumb"', () => `class="crumbs" aria-label="${esc(lookup(compareLocale(code) || COMPARE_EN, 'compare.breadcrumb'))}"`);
   const words = Object.fromEntries(Object.keys(more).filter((k) => k.startsWith('dl.')).map((k) => [k.slice(3), more[k]]));
+  // In right-to-left text the plus of "1DM+" jumps to its front unless a left-to-right mark follows it.
+  const shown = I18N.languages.find((l) => l.code === code).dir === 'rtl' ? named.replace(/1DM\+(?!\u{200e})/gu, '1DM+\u{200e}') : named;
   const tag = `<script src="${A}assets/download.js" defer></script>`;
-  if (!named.includes(tag)) throw new Error(`${code}: a translated page without download.js`);
-  return named.replace(tag, () => `<script type="application/json" id="dl-strings">${JSON.stringify(words).replace(/</g, '\\u' + '003c')}</script>\n${tag}`);
+  if (!shown.includes(tag)) throw new Error(`${code}: a translated page without download.js`);
+  return shown.replace(tag, () => `<script type="application/json" id="dl-strings">${JSON.stringify(words).replace(/</g, '\\u' + '003c')}</script>\n${tag}`);
 }
 /** Locale string from a strings map, with {{PLACEHOLDER}} values filled in. */
 const t = (strings, key, vars) => fillVars(lookup(strings, key), { FINGERPRINT, ...vars });
@@ -153,7 +155,7 @@ const OG_LOCALE = { en: 'en_US', fa: 'fa_IR', hi: 'hi_IN', ur: 'ur_PK', bn: 'bn_
 /** The build date written the way each language writes it; falls back to the English form. */
 const humanIn = (iso, hreflang) => {
   try {
-    return new Intl.DateTimeFormat(hreflang, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
+    return new Intl.DateTimeFormat(hreflang, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`)).replace(/\sг\.$/, ''); // Russian adds "г." (year), whose full stop doubles at the end of a sentence
   } catch {
     return human(iso);
   }
@@ -313,7 +315,7 @@ function compareTable(d, apps, rows, { notes = false, grouped = false, caption, 
     })
     .join('\n');
   const html = `<div class="table-scroll" role="region" aria-label="${esc(caption)}" tabindex="0">
-      <table class="cmp">
+      <table class="cmp${apps.length === 2 ? ' duo' : ''}">
         <caption class="vh">${esc(caption)}</caption>
         <thead><tr><th scope="col"><span class="vh">${esc(featureHeader)}</span></th>${apps.map((a) => `<th scope="col"${a.id === 'maglev' ? ' class="me"' : ''}><a href="${esc(a.url)}" rel="noopener">${esc(a.name).replace(/([a-z])([A-Z])/g, '$1&shy;$2')}</a>${a.kind ? `<span class="kind">${esc(kindLabel(a))}</span>` : ''}</th>`).join('')}</tr></thead>
         <tbody>
@@ -381,7 +383,7 @@ const header = (base, home, { compare = true, compareHref = COMPARE, current = '
     ...I18N.languages.map((l) => `<a href="${langHref(l)}" hreflang="${l.hreflang}" lang="${l.hreflang}"${lang === l.code ? ' aria-current="page"' : ''}>${esc(l.label)}</a>`),
   ];
   return `<a class="skip" href="#main">${esc(t(strings, 'chrome.skip'))}</a>
-<a class="maker-link strip dither" href="${MAKER.url}" rel="author"><span class="wrap strip-in"><span class="plate">${icon('external')}<span>${esc(t(strings, 'chrome.moreByHarsh'))}</span><span class="strip-url">harshdayal.dev</span></span></span></a>
+<aside aria-label="${esc(t(strings, 'chrome.moreByHarsh'))}"><a class="maker-link strip dither" href="${MAKER.url}" rel="author"><span class="wrap strip-in"><span class="plate">${icon('external')}<span>${esc(t(strings, 'chrome.moreByHarsh'))}</span><span class="strip-url">harshdayal.dev</span></span></span></a></aside>
 <header class="top">
   <div class="wrap top-in">
     <a class="brand" href="${home}"><img src="${base}assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
@@ -1189,7 +1191,7 @@ function privacyPage(p, meta = null) {
     <p class="meta">${md(s('privacy.translated'))}</p>` : ''}
   </div>
 </section>
-<section class="prose-sec" aria-label="${esc(title)}">
+<section class="prose-sec">
   <div class="wrap narrow prose">
 ${proseSections(s, 'privacy', p.sections)}
   </div>
