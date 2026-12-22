@@ -562,7 +562,7 @@ export function importFolders(incoming: unknown): void {
 export function importBookmarkLinks(
   links: readonly ImportedLink[],
   now: number = Date.now(),
-): Omit<ImportMerge, 'list'> & { undo: (() => number) | null } {
+): Omit<ImportMerge, 'list' | 'folders'> & { undo: (() => number) | null } {
   const before = listBookmarks();
   const foldersBefore = listFolders();
   const r = mergeImported(before, links, now, () => newId(now), foldersBefore);
