@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Text, ToastAndroid, View } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
 import type { BrowserHttpAuthEvent, MaglevBrowserRef } from 'maglev-engine';
 import { spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { canRemember, httpAuthStore, type Login } from '../../utils/browser/httpAuth';
+import { canRemember, type Login } from '../../utils/browser/httpAuth';
+import { savedSignIns as logins } from '../../utils/browser/savedSignIns';
 import { Button, ButtonPair, Dialog, ListRow, TextField, Toggle } from '../ui';
 
-const logins = httpAuthStore(SecureStore);
 type Challenge = Exclude<BrowserHttpAuthEvent, { cancelled: true }>;
 
 function Note({ children }: { children: React.ReactNode }) {
@@ -116,12 +115,12 @@ export function HttpAuthDialog({ request, browser, close }: {
       submit={async (login, remember) => {
         const accepted = browser.current?.answerHttpAuth(request.id, login.username, login.password);
         close();
-        if (await accepted && remember && canRemember(request)) {
-          try {
-            await logins.save(login);
-          } catch {
+        if (accepted && remember && canRemember(request)) {
+          await logins.saveIfAccepted(login, accepted).catch(() => {
             ToastAndroid.show("Couldn't save this sign-in.", ToastAndroid.LONG);
-          }
+          });
+        } else {
+          await accepted;
         }
       }}
     />

@@ -15,6 +15,9 @@ Run `npm run models -- specs/browser-http-auth` and `node scripts/test-browser-u
 | Cancel | cancelHttpAuth or a null username | Cancel on dismissal, navigation, a tab change or teardown. Stale IDs cannot answer another request. |
 | Finish | TabWebView | Retire the prompt for that ID. |
 | Manage | SavedSignIns | Edit or forget one entry. An existing WebView session may last until restart. |
+| Clear | ClearHistorySheet or Clear this site's data | Clearing cookies forgets every saved sign-in. Clearing a site in a regular tab forgets every realm at that HTTPS origin. History, cache and private session cleanup leave saved sign-ins alone. |
+
+Forgotten prevents an earlier lookup or a delayed acceptance from reusing or restoring a cleared sign-in. A new submission can opt in again.
 
 The model represents one matching site and realm. Isolated keeps private and cleartext prompts away from storage. Reprompt prohibits automatic retries after rejection. Once limits each handler to one decision. The browser UI tests cover multiple sites, ports and realms.
 
@@ -24,5 +27,6 @@ The model represents one matching site and realm. Isolated keeps private and cle
 2. Enter the correct password with Save sign-in enabled. Stop and reopen the app. Visit the same page and expect it to open. Visit the other realm and expect a prompt.
 3. Open Settings → Browser → Privacy and site data → Saved sign-ins. Edit one sign-in. After restarting, verify the new account. Remove it, restart and verify the prompt returns.
 4. Repeat in a private tab. Check there is no save switch and no new entry in Settings. A plain HTTP challenge should warn about the connection and offer no save switch.
+5. Save sign-ins at two origins. Clear only the cache and check both remain. Clear one site's data and check the other remains. Clear cookies and site data, verify Saved sign-ins is empty, then restart and check both sites prompt again.
 
 These checks cover WebView authentication. The separate download engine does not receive the password.

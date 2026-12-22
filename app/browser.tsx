@@ -72,6 +72,7 @@ import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../comp
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
 import { tabStore } from '../utils/browser/tabStore';
 import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } from '../utils/browser/privateSession';
+import { savedSignIns } from '../utils/browser/savedSignIns';
 import { hostsToWipe } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
@@ -1224,6 +1225,13 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     const url = getData(id).page?.url ?? '';
     const targets = hostsToWipe([url], keepHosts()).map((h) => `https://${h}/`);
     try {
+      await savedSignIns.clearSite(url, getBrowserPrefs().privateBrowsing && !signInForTab(id));
+    } catch {
+      haptic('fail');
+      showNotice({ message: notices.browser.dataClearFailed }, 3000);
+      return;
+    }
+    try {
       if (targets.length > 0) await clearCookies(targets);
     } catch {
       // Best effort: storage and reload still run.
@@ -2079,7 +2087,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           </ButtonPair>
         }
       >
-        <Text style={styles.dialogBody}>{browserTabs.thisPage.clearSiteBody(pageHost)}</Text>
+        <Text style={styles.dialogBody}>
+          {browserTabs.thisPage.clearSiteBody(pageHost)}
+          {(!prefs.privateBrowsing || activeSignInSite) && page?.url.startsWith('https://') ? browserTabs.thisPage.clearSiteSignIns : null}
+        </Text>
       </Dialog>
 
       {switcherOpen && tabsState ? (
