@@ -1138,19 +1138,12 @@ impl Downloads {
             // The body is collected per connection and written in 1 MiB blocks. `segs[idx].pos` (what the sidecar, the
             // progress sum and the contiguous prefix read) moves only to `wb.written()`, after a write returned Ok,
             // so no persisted position is ever ahead of the part file. `pos` below is that written position.
-            let mut prefix = self.update(id, |r, _| BodyPrefix::file(r, pos, &resp)).unwrap_or_default();
             let mut wb = WriteBuf::new(pos);
             let mut write = |b: &[u8], off: u64| tokio::task::block_in_place(|| write_all_at(&shared.file, b, off));
             loop {
-                // The coordinator samples arrivals even while a possible page is held back from disk.
-                let read = prefix.chunk(&mut resp, |n| {
-                    shared.bytes.fetch_add(n, Ordering::Relaxed);
-                });
-                let chunk = match tokio::time::timeout(STALL_TICK, read).await {
+                let chunk = match tokio::time::timeout(STALL_TICK, resp.chunk()).await {
                     Ok(Ok(Some(c))) => c,
-                    Ok(Err(BodyFailure::Page)) if mobile => return SegEnd::MobileRefused,
-                    Ok(Err(BodyFailure::Page)) => return SegEnd::Page,
-                    Ok(Ok(None)) | Ok(Err(BodyFailure::Broken)) => break,
+                    Ok(Ok(None)) | Ok(Err(_)) => break,
                     Err(_) => {
                         // Nothing for a few seconds: the coordinator's stall rule judges the sum. Held bytes go to
                         // disk now, so a quiet link does not sit on them and a pause finds them written.
@@ -1188,6 +1181,8 @@ impl Downloads {
                     }
                     return SegEnd::Fatal(ev);
                 }
+                // Speed and the stall clock count what arrived; progress counts what is written.
+                shared.bytes.fetch_add(len, Ordering::Relaxed);
                 attempts = 0;
                 self.pace_parts(shared, len).await;
             }
@@ -1741,24 +1736,6 @@ mod tests {
     const BIG: usize = 9 * 1024 * 1024 + 123;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn portal_in_split_file_never_reaches_disk() {
-        let dir = tmpdir("portal");
-        let page = b"<!-- guest --><html><form action='/login'></form></html>";
-        let mut data = vec![b' '; BIG];
-        for part in plan_split(BIG as u64, 4) {
-            let start = part.start as usize;
-            data[start..start + page.len()].copy_from_slice(page);
-        }
-        let (port, stats) = serve(Arc::new(data), Mode::Normal).await;
-        let d = manager(&dir);
-        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
-        let snap = wait_for(&d, "error").await;
-        assert_eq!(snap["error"]["code"], "NOT_A_FILE");
-        assert!(!closed_ranges(&stats).is_empty());
-        assert!(!dir.join("big.bin").exists() && !part_path(&dir, "big.bin").exists());
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn four_parts_are_written_at_their_offsets_and_make_the_file() {
         let dir = tmpdir("e2e");
         let data = Arc::new(sample(BIG));
@@ -1773,20 +1750,6 @@ mod tests {
         assert!(!part_path(&dir, "big.bin").exists());
         assert!(!sidecar_path(&dir, "big.bin").exists());
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn portal_check_keeps_xml_and_bytes_after_the_prefix_intact() {
-        let dir = tmpdir("xml-prefix");
-        let mut xml = b"<!-- <html> --><metadata><title>Example</title>".to_vec();
-        xml.resize(96 * 1024, b' ');
-        xml.extend_from_slice(b"</metadata>");
-        let data = Arc::new(xml);
-        let (port, _) = serve(data.clone(), Mode::Normal).await;
-        let d = manager(&dir);
-        d.add(&format!("http://127.0.0.1:{port}/file.xml"), r#"{"segments":1}"#).unwrap();
-        wait_for(&d, "finished").await;
-        assert_eq!(std::fs::read(dir.join("file.xml")).unwrap(), *data);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

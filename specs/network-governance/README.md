@@ -39,68 +39,16 @@ place until a later evaluation. EarlyOffline.cfg rejects releasing before instal
 FailedStartup.cfg rejects releasing after a failed send. Android callbacks, simultaneous
 input changes, process death, HTTP responses and actual traffic are outside these bounds.
 
-### First file bytes
-
-FreshBody models one fresh file response at byte zero (200 or 206). Inspect
-maps to BodyPrefix.inspect before chunk releases buffered bytes. A binary
-target with an unresolved HTML prefix at the inspection bound follows the
-same refusal as a recognized page. Transfer reports NotAFile and discards
-the empty part. Segment zero reports Page through the existing split fallback.
-Write is the first delivery to the writer. Stop represents cancellation before
-delivery. NoPageBytes rejects the LatePage design that trusts a binary label.
-FilesAllowed covers ordinary data, XML and explicitly named HTML files served
-as binary. HTML MIME responses remain subject to the existing probe refusal.
-
-The input classes abstract parsing. The portal tests in link_refused_tests.rs
-exercise late navigation, original bytes and explicit file types. No new
-resume transition is modeled. LinkRefresh.LinkExpires covers existing
-resume refusals. The model assumes a response or cancellation and excludes
-later ranges, network stalls and arbitrary markup outside the classifier.
-
-The classifier reads 8192 bytes after skipping up to 8192 leading whitespace bytes. For fresh binary files, an HTML fragment at
-that bound, or a leading HTML comment that still hides the root, is refused
-without waiting for a later navigation tag. The guard is not applied to the
-middle of an existing file. A .htm, .html or .xhtml file served as
-application/octet-stream needs both an HTML destination and an explicit
-HTML request name or original URL. A server-suggested name alone cannot
-grant the exception. Recognized login forms and redirects are still checked.
-
-Run the Rust filter `portal_` to exercise the fresh 200 and whole-range 206
-refusals, XML and HTML file bytes, interrupted comparisons and split downloads.
-
-FreshBody includes a blank first window followed by a redirect, binary data
-or EOF. BlankPrefix rejects trusting that first window. BodyPrefix.inspect
-retains the padding for replay. The portal_fresh tests compare saved bytes.
-Padding beyond the extra window can still hide markup.
+### First network reading
 
 InitialLink bounds one initial sample and one newer default or loss in either
 order. NetworkGovernanceManager serializes publication for one registration.
 Newest rejects stale publication (StaleInitial). Settles assumes both calls
 return. NetworkRulesTest exercises both orderings, including loss.
 
-FreshBody also covers a buffered HLS segment after a blank window (hlsPage)
-and a whole DASH track with a comment spanning the inspection limit
-(dashComment). Inspect runs before writing each segment in stream_run.rs
-after stream/fetch.rs returns its bytes, or through BodyPrefix::media
-for whole tracks. SegmentPadding and TrackComment reject writing these
-as media. NoPageBytes applies to this response only. Earlier complete
-segments remain in the part file. The bound does not classify arbitrary
-markup or guarantee that an accepted video will decode.
+### Sign-in pages
 
-FreshBody also bounds a closed leading comment followed by one to five
-visible bytes of the opening HTML tag at offsets 8187 through 8191.
-DirectCuts and MediaCuts map to page::classify on a full binary window
-for direct files and media, respectively. Inspect must refuse before Write
-for both 200 and 206. DirectCut and MediaCut violate NoPageBytes in two
-steps. AllRoots violates FilesAllowed by refusing a distinguishable file
-root. The portal_comment_ unit tests cover these cuts, mixed case, fragments,
-declarations, XML, short windows and explicit HTML. The model abstracts
-tag parsing. A lone opening angle bracket at the bound cannot distinguish
-a page from a legitimate file, so the binary guard refuses both there.
-
-DoctypePages covers direct and media responses with repeated or line-breaking
-ASCII whitespace between DOCTYPE and HTML, including cuts within the separator
-or root name. Inspect maps to page::classify. LiteralSpace lets a page reach
-Write in two steps, violating NoPageBytes. FilesAllowed protects a distinct
-doctype such as SVG. The portal_doctype_ tests exercise the byte spellings,
-root delimiters and explicit HTML exception that these input classes abstract.
+The portal hold covers a network Android knows has a sign-in page. A network Android can't confirm may still have one, and
+its server can answer a file request with that page. The existing content type rules (`http_dl/rules.rs`: `is_page` for a
+new download, `not_a_file` for a resume) refuse an answer labelled as a web page. File contents are never inspected: a
+README or a template can start with the same tags as a sign-in page, so guessing would refuse real files.

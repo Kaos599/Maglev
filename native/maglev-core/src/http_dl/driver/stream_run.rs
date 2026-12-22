@@ -18,7 +18,6 @@ use std::collections::VecDeque;
 use tokio::task::JoinError;
 
 use super::*;
-use super::page::starts_with_html;
 use crate::boost;
 use crate::http_dl::redirect::SendError;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
@@ -63,7 +62,6 @@ fn probe_fail_of(r: ResolveFail, typed_host: &str) -> ProbeFail {
     match r {
         ResolveFail::Stream(e) => ProbeFail::Stream(e),
         ResolveFail::Fetch(f) => match f {
-            FetchFail::Page => ProbeFail::Html,
             FetchFail::Status(401, _) => ProbeFail::Auth(401),
             FetchFail::Status(403, _) => ProbeFail::Refused(403),
             FetchFail::Status(s, ra) => ProbeFail::Status(s, ra),
@@ -103,7 +101,6 @@ enum TrackEnd {
 
 fn end_of_fail(f: FetchFail) -> TrackEnd {
     match f {
-        FetchFail::Page => TrackEnd::Fatal(Event::StreamRefused(DlError::NotAFile)),
         FetchFail::Status(s, ra) => TrackEnd::Status(s, ra),
         FetchFail::Send(e) => TrackEnd::Send(e),
         FetchFail::Body(_) | FetchFail::Short | FetchFail::Sink(_) => TrackEnd::Broken,
@@ -169,7 +166,7 @@ fn mobile_miss(r: &Result<Fetched, JoinError>) -> Option<MobileMiss> {
         Ok(Ok(_)) => None,
         Ok(Err(FetchFail::Status(429 | 503, ra))) => Some(MobileMiss::Busy(*ra)),
         Ok(Err(FetchFail::Status(408 | 500 | 502 | 504, _))) => Some(MobileMiss::Lost),
-        Ok(Err(FetchFail::Status(..) | FetchFail::Page | FetchFail::RangeIgnored)) => Some(MobileMiss::Refused),
+        Ok(Err(FetchFail::Status(..) | FetchFail::RangeIgnored)) => Some(MobileMiss::Refused),
         Ok(Err(_)) | Err(_) => Some(MobileMiss::Lost),
     }
 }
@@ -998,7 +995,7 @@ impl Downloads {
                 return TrackEnd::Status(status, ra);
             }
             let prior_bytes: u64 = runs.iter().enumerate().filter(|(i, _)| *i != ti).map(|(_, r)| r.bytes).sum();
-            return match self.stream_body_with_base(c.id, resp, &file, 0, None, clock, prior_bytes, BodyPrefix::media()).await {
+            return match self.stream_body_with_base(c.id, resp, &file, 0, None, clock, prior_bytes).await {
                 Streamed::Done(pos) => {
                     let _ = tokio::task::block_in_place(|| file.set_len(pos));
                     runs[ti].bytes = pos;
@@ -1027,7 +1024,6 @@ impl Downloads {
                     self.update(c.id, |rec, _| rec.held = held);
                     TrackEnd::Stalled
                 }
-                Streamed::Page => end_of_fail(FetchFail::Page),
                 Streamed::Stopped => TrackEnd::Stopped,
             };
         }
@@ -1207,9 +1203,6 @@ impl Downloads {
             };
 
             let slice = if c.tracks[ti].fmp4 { &data[..] } else { strip_ts_prefix(&data) };
-            if starts_with_html(slice) {
-                return end_of_fail(FetchFail::Page);
-            }
             let len = slice.len() as u64;
             clock.on_bytes(Instant::now(), len);
             // The session's limiter is shared with torrents (same code as `stream_body`).
@@ -1678,7 +1671,6 @@ mod tests {
 
     #[derive(Default)]
     struct HlsStats {
-        portal: Option<(&'static str, &'static [u8])>,
         /// Path of every segment request and whether it came through the Boost relay.
         nets: Mutex<Vec<(String, bool)>>,
         refused: AtomicUsize,
@@ -1715,15 +1707,6 @@ mod tests {
         }
         let text = String::from_utf8_lossy(&buf).into_owned();
         let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
-        if path == "/index.mpd" {
-            let mpd = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT30S">
-                <Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="50000" height="480">
-                <BaseURL>movie.mp4</BaseURL><SegmentBase indexRange="100-500"/>
-                </Representation></AdaptationSet></Period></MPD>"#;
-            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/dash+xml\r\nConnection: close\r\n\r\n{mpd}", mpd.len());
-            sock.write_all(reply.as_bytes()).await?;
-            return sock.shutdown().await;
-        }
         if path == "/index.m3u8" {
             let mut m = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
             for i in 0..PIECES {
@@ -1759,12 +1742,6 @@ mod tests {
             _ = tokio::time::sleep(Duration::from_millis(wait)) => {}
             r = sock.read(&mut tmp) => if matches!(r, Ok(0) | Err(_)) { return Ok(()) },
         }
-        if let (true, Some((mime, page))) = (n == 1 || path == "/movie.mp4", st.portal) {
-            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nConnection: close\r\n\r\n", page.len());
-            sock.write_all(head.as_bytes()).await?;
-            sock.write_all(page).await?;
-            return sock.shutdown().await;
-        }
         let body = piece(n);
         let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
         sock.write_all(head.as_bytes()).await?;
@@ -1773,8 +1750,8 @@ mod tests {
         sock.shutdown().await
     }
 
-    async fn serve_hls(refuse_mobile: bool, portal: Option<(&'static str, &'static [u8])>) -> (u16, Arc<HlsStats>) {
-        let st = Arc::new(HlsStats { portal, ..Default::default() });
+    async fn serve_hls(refuse_mobile: bool) -> (u16, Arc<HlsStats>) {
+        let st = Arc::new(HlsStats::default());
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let st2 = st.clone();
@@ -1810,7 +1787,7 @@ mod tests {
         boost_on(tag);
         crate::boost::set_enabled(boost_enabled);
         let d = dir(tag);
-        let (port, stats) = serve_hls(refuse_mobile, None).await;
+        let (port, stats) = serve_hls(refuse_mobile).await;
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
         m.boost_test.store(true, Ordering::Relaxed);
         let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":2}"#;
@@ -1834,103 +1811,6 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(15)).await;
         };
         (m, d, stats, snap, most_mobile)
-    }
-
-    #[test]
-    fn portal_markup_and_file_lookalikes() {
-        assert!(starts_with_html(b"<script>window.location='/login'</script>"));
-        assert!(starts_with_html(b"<form>Sign in</form>"));
-        assert!(starts_with_html(b"<!-- captive -->\n<!-- wifi --><HTML lang='en'>"));
-        assert!(starts_with_html(b"<p>Welcome</p><FORM action='/login'><input type=password></FORM>"));
-        assert!(!starts_with_html(b"<p>Report</p>"));
-        assert!(!starts_with_html(b"<metadata><title>Song</title></metadata>"));
-        assert!(!starts_with_html(b"<header>chapter</header>"));
-        assert!(!starts_with_html(b"<!-- <html><form action='/login'> --><svg/>"));
-    }
-
-    #[test]
-    fn html_in_media_metadata_is_not_a_page() {
-        assert!(!starts_with_html(b"ID3\x04\0\0<html>lyrics</html>"));
-        assert!(!starts_with_html(b"\0\0\0\x18ftypisom<html>"));
-        assert!(starts_with_html(b" \r\n<HTML lang='en'>"));
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn portal_script_on_whole_dash_track_is_rejected() {
-        check_dash_page("dash-redirect", REDIRECT).await;
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn portal_comment_on_whole_dash_track_is_rejected() {
-        static BODY: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
-            let mut body = b"<!--".to_vec();
-            body.resize(super::super::page::LIMIT, b' ');
-            body.extend_from_slice(b"--><html>Sign in</html>");
-            body
-        });
-        check_dash_page("dash-comment", &BODY).await;
-    }
-
-    async fn check_dash_page(tag: &str, page: &'static [u8]) {
-        let _g = crate::boost::test_lock();
-        let d = dir(tag);
-        let (port, stats) = serve_hls(false, Some(("video/mp4", page))).await;
-        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
-        m.add(&format!("http://127.0.0.1:{port}/index.mpd"), r#"{"stream":{"kind":"dash","variantId":"v0.0"}}"#).unwrap();
-        let start = Instant::now();
-        loop {
-            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
-            if cur["state"] == "error" {
-                assert!(stats.nets.lock().iter().any(|(path, _)| path == "/movie.mp4"), "{cur}");
-                assert_eq!(cur["error"]["code"], "NOT_A_FILE");
-                let name = cur["name"].as_str().unwrap();
-                assert!(!d.join(name).exists());
-                assert_eq!(std::fs::metadata(part_path(&d, name)).unwrap().len(), 0);
-                break;
-            }
-            assert!(cur["state"] != "verifying" && cur["state"] != "finished", "DASH accepted a script as media");
-            assert!(start.elapsed() < Duration::from_secs(10), "{cur}");
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        }
-    }
-
-    const REDIRECT: &[u8] = b"<script>window.location='/login'</script>";
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn portal_segment_never_reaches_the_part() {
-        let _g = crate::boost::test_lock();
-        static PADDED: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
-            let mut body = vec![b' '; super::super::page::LIMIT];
-            body.extend_from_slice(b"<html>Sign in</html>");
-            body
-        });
-        for (tag, mime, page) in [
-            ("portal-padding", "video/mp2t", &PADDED[..]),
-            ("portal-script", "video/mp2t", REDIRECT),
-            ("portal-comment", "video/mp2t", &b"<!-- wifi -->\n<html><form>Login</form></html>"[..]),
-            ("portal-form", "application/octet-stream", &b"<p>Welcome</p><form action='/login'><input type=password></form>"[..]),
-            ("portal-type", "Text/HTML; charset=utf-8", &b"<p>Sign in</p>"[..]),
-            ("portal-body", "video/mp2t", &b"\xef\xbb\xbf \n<!DoCtYpE html><html>Sign in</html>"[..]),
-        ] {
-            let d = dir(tag);
-            let (port, _) = serve_hls(false, Some((mime, page))).await;
-            let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
-            m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), r#"{"stream":{"kind":"hls","variantId":"v0"}}"#).unwrap();
-            let start = Instant::now();
-            loop {
-                let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
-                if cur["state"] == "error" {
-                    assert_eq!(cur["error"]["code"], "NOT_A_FILE");
-                    let name = cur["name"].as_str().unwrap();
-                    assert!(!d.join(name).exists());
-                    assert_eq!(std::fs::read(d.join(format!("{name}.part"))).unwrap(), piece(0));
-                    break;
-                }
-                assert!(cur["state"] != "verifying" && cur["state"] != "finished", "{tag} accepted as media");
-                assert!(start.elapsed() < Duration::from_secs(10), "{tag} timed out");
-                tokio::time::sleep(Duration::from_millis(15)).await;
-            }
-        }
     }
 
     fn whole_stream() -> Vec<u8> {

@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
-use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, COOKIE, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT};
 use crate::http_dl::client::Client;
 
 use super::{StreamError, MAX_PLAYLIST_BYTES};
@@ -45,8 +45,6 @@ pub enum FetchFail {
     Status(u16, Option<Duration>),
     /// The request could not be sent (DNS, connect, TLS, redirect policy). The caller reads the cause.
     Send(SendError),
-    /// A web page answered a segment request.
-    Page,
     /// The body broke off.
     Body(reqwest::Error),
     /// The body ended before the promised length.
@@ -210,9 +208,6 @@ async fn fetch_vec_in(
     budget: Option<(&super::ByteBudget, usize)>,
 ) -> Result<Vec<u8>, FetchFail> {
     let mut resp = open(ctx, url, range).await?;
-    if budget.is_some() && super::super::rules::is_page(resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok())) {
-        return Err(FetchFail::Page);
-    }
     let promised = range.map(|(_, l)| l).or_else(|| resp.content_length());
     if promised.map(|p| p > cap).unwrap_or(false) {
         return Err(FetchFail::TooBig);
