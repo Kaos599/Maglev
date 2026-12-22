@@ -74,10 +74,17 @@ object SiteIcons {
     @Synchronized
     fun sync(context: Context, bookmarks: List<String>, frequent: List<String>?): Map<String, String> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val before = prefs.getStringSet(BOOKMARKS, null)?.toSet() ?: emptySet()
         val edit = prefs.edit().putStringSet(BOOKMARKS, bookmarks.mapNotNull { keyOf(it) }.toSet())
         if (frequent != null) edit.putStringSet(FREQUENT, frequent.mapNotNull { keyOf(it) }.toSet())
         edit.apply()
         val wanted = wanted(context)
+        // Undo can bring a removed bookmark back, and after a restart its icon is only in the file about to go.
+        for (key in before - wanted) {
+            if (key in pending) continue
+            val file = fileFor(context, key)
+            if (file.isFile) runCatching { pending[key] = file.readBytes() }
+        }
         prune(context, wanted)
         for ((key, bytes) in pending.entries.map { it.key to it.value }) if (key in wanted) write(context, key, bytes)
         val out = HashMap<String, String>()
