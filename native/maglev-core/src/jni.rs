@@ -52,6 +52,30 @@ fn reply(env: &mut JNIEnv, out: &str) -> jstring {
     }
 }
 
+/// Resolve the same root as StorageManager.isStagingPath, including the
+/// internal fallback. The default download directory can be unrelated.
+/// EngineHost attaches its application context before either startup path.
+/// The app keeps com.maglev.engine.** names in release builds.
+fn staging_root(env: &mut JNIEnv) -> Option<std::path::PathBuf> {
+    let context = env.get_static_field(
+        "com/maglev/engine/EngineHost", "ctx", "Landroid/content/Context;",
+    ).ok()?.l().ok()?;
+    if context.is_null() {
+        return None;
+    }
+    let storage = env.get_static_field(
+        "com/maglev/engine/storage/StorageManager", "INSTANCE",
+        "Lcom/maglev/engine/storage/StorageManager;",
+    ).ok()?.l().ok()?;
+    let dir = env.call_method(
+        storage, "stagingDir", "(Landroid/content/Context;)Ljava/io/File;",
+        &[JValue::Object(&context)],
+    ).ok()?.l().ok()?;
+    let path = env.call_method(dir, "getAbsolutePath", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
+    let root = std::path::PathBuf::from(read_str(env, &JString::from(path))?);
+    (root.is_absolute() && root.parent().is_some()).then_some(root)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeInit(
     mut env: JNIEnv,
@@ -73,7 +97,15 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeInit(
             if let Some(existing) = ENGINE.lock().clone() {
                 return ok_envelope(&existing.init_result());
             }
-            match MaglevEngine::new(&cfg, &dir, &dl) {
+            let staging = match staging_root(&mut env) {
+                Some(root) => crate::news::Staging::Root(root),
+                None => {
+                    // A reminder lookup must never prevent the engine starting.
+                    let _ = env.exception_clear();
+                    crate::news::Staging::Unknown
+                }
+            };
+            match MaglevEngine::new_with_staging(&cfg, &dir, &dl, staging) {
                 Ok(engine) => {
                     let r = ok_envelope(&engine.init_result());
                     *ENGINE.lock() = Some(engine);
@@ -1657,5 +1689,42 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTakeOverDownload<
         }
         None => bad_argument(),
     };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNewsPending(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let out = guarded(|| with_engine(|e| e.news_pending_json()));
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNewsDelivered(
+    mut env: JNIEnv,
+    _class: JClass,
+    key: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &key) {
+        Some(key) => guarded(|| with_engine(|e| result_envelope(e.news_delivered(&key)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNewsAck(
+    mut env: JNIEnv,
+    _class: JClass,
+    keys_json: JString,
+) -> jstring {
+    let out = guarded(|| {
+        match read_str(&mut env, &keys_json).and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()) {
+            Some(keys) => with_engine(|e| result_envelope(e.news_ack(&keys))),
+            None => bad_argument(),
+        }
+    });
     reply(&mut env, &out)
 }

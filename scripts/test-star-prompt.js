@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Star prompt: every gate, the outcomes, prefs, the About row and the copy.
+// Legacy star preferences, voluntary support and opt-in reminders.
 // Needs Node 22.18+ (runs the TypeScript source directly).
 process.removeAllListeners('warning');
 
@@ -19,7 +19,6 @@ function check(name, cond, extra) {
   }
 }
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
-const DAY = 24 * 60 * 60 * 1000;
 
 (async () => {
   Module.registerHooks({
@@ -37,72 +36,114 @@ const DAY = 24 * 60 * 60 * 1000;
   const s = await import('../utils/star.ts');
   const prefs = await import('../utils/prefs/star.ts');
 
-  const NOW = 100 * DAY;
-  const good = { ...s.defaultStarState(), firstSeenAt: NOW - 8 * DAY, completedCount: 3 };
-  const ctx = { onboarding: false, overlayOpen: false, browserLoading: false, shownThisSession: false, foreground: true };
-  const ask = (st, c = ctx, now = NOW) => s.shouldAskForStar(st, now, c);
-
-  console.log('[gates]');
-  check('all gates open: asks', ask(good));
-  check('2 finished transfers: no', !ask({ ...good, completedCount: 2 }));
-  check('3 finished transfers: yes', ask({ ...good, completedCount: 3 }));
-  check('no first-seen stamp: no', !ask({ ...good, firstSeenAt: null }));
-  check('6 days 23 h since first launch: no', !ask({ ...good, firstSeenAt: NOW - 7 * DAY + 1 }));
-  check('exactly 7 days: yes', ask({ ...good, firstSeenAt: NOW - 7 * DAY }));
-  check('starred: no', !ask({ ...good, starred: true }));
-  check('never: no', !ask({ ...good, never: true }));
-  check('onboarding: no', !ask(good, { ...ctx, onboarding: true }));
-  check('another sheet open: no', !ask(good, { ...ctx, overlayOpen: true }));
-  check('browser loading: no', !ask(good, { ...ctx, browserLoading: true }));
-  check('already shown this session: no', !ask(good, { ...ctx, shownThisSession: true }));
-  check('app in background: no', !ask(good, { ...ctx, foreground: false }));
-  check('Not now 29 days ago: no', !ask({ ...good, dismissCount: 1, lastDismissedAt: NOW - 29 * DAY }));
-  check('Not now 30 days ago: yes', ask({ ...good, dismissCount: 1, lastDismissedAt: NOW - 30 * DAY }));
-  check('3 dismissals: no, even after 30 days', !ask({ ...good, dismissCount: 3, lastDismissedAt: NOW - 90 * DAY }));
-  check('2 dismissals long ago: yes', ask({ ...good, dismissCount: 2, lastDismissedAt: NOW - 90 * DAY }));
-
-  console.log('[outcomes]');
-  const a = s.afterNotNow(good, NOW);
-  check('Not now stores the time and counts it', a.lastDismissedAt === NOW && a.dismissCount === 1 && !a.never);
-  const b = s.afterNotNow(s.afterNotNow(a, NOW + 31 * DAY), NOW + 62 * DAY);
-  check('third Not now becomes never', b.dismissCount === 3 && b.never);
-  check("Don't ask again sets never", s.afterNever(good).never === true);
-  check('Star sets starred', s.afterStarred(good).starred === true);
-  check('completed adds one', s.afterCompleted(good).completedCount === 4);
-  check('first-seen is set once', s.withFirstSeen(s.defaultStarState(), 5).firstSeenAt === 5 && s.withFirstSeen({ ...good }, 5).firstSeenAt === good.firstSeenAt);
-  check('reducers do not mutate', good.dismissCount === 0 && !good.never && !good.starred && good.completedCount === 3);
-  check('the card waits 2 s', s.STAR_DELAY_MS === 2000);
+  const old = { ...s.defaultStarState(), firstSeenAt: 1234, completedCount: 3, lastDismissedAt: 4567, dismissCount: 1 };
+  check('voluntary star preserves the legacy answers', JSON.stringify(s.afterStarred(old)) === JSON.stringify({...old, starred: true}) && !old.starred);
+  check('legacy preferences round trip', JSON.stringify(prefs.normalizeStarState(old)) === JSON.stringify(old));
 
   console.log('[prefs]');
   check('junk reads as defaults', JSON.stringify(prefs.normalizeStarState('x')) === JSON.stringify(s.defaultStarState()));
   check('negative and odd values are dropped', prefs.normalizeStarState({ completedCount: -2, firstSeenAt: 'a', starred: 1 }).completedCount === 0);
-  prefs.ensureFirstSeen(1234);
-  prefs.ensureFirstSeen(9999);
-  check('ensureFirstSeen keeps the first stamp', prefs.getStarState().firstSeenAt === 1234);
-  prefs.updateStarState(s.afterCompleted);
-  check('updateStarState saves', prefs.getStarState().completedCount === 1);
+  prefs.updateStarState(s.afterStarred);
+  check('updateStarState saves the voluntary star', prefs.getStarState().starred);
 
   console.log('[wiring]');
   const about = read('app/settings/about.tsx');
   const ticket = read('components/settings/StarTicket.tsx');
-  check('About keeps its star ticket, and starring from it stops the prompt', /<AboutCarousel /.test(about) && /<StarTicket\b/.test(read('components/settings/AboutCarousel.tsx')) && /afterStarred/.test(ticket) && /openURL\(REPO_URL\)/.test(ticket));
+  check('About keeps its star ticket, and starring from it records the choice', /<AboutCarousel /.test(about) && /<StarTicket\b/.test(read('components/settings/AboutCarousel.tsx')) && /afterStarred/.test(ticket) && /openURL\(REPO_URL\)/.test(ticket));
+  check('the obsolete scheduler is retired', !/shouldAskForStar|STAR_DELAY_MS/.test(read('utils/star.ts')));
   const layout = read('app/_layout.tsx');
-  check('the card is mounted once at the app root', (layout.match(/<StarPrompt \/>/g) || []).length === 1);
-  const prompt = read('components/StarPrompt.tsx');
-  check('the card opens the repo and records the outcomes', /Linking\.openURL\(REPO_URL\)/.test(prompt) && /afterNotNow/.test(prompt) && /afterNever/.test(prompt) && /afterStarred/.test(prompt));
-  check('Back and the scrim count as Not now', /onClose=\{notNow\}/.test(prompt));
-  // The star prompt and the shared copy never ask for money. About has its own Support sheet, on purpose.
-  check('no payment links in the app copy', !/buymeacoffee|ko-fi|paypal|patreon|sponsor/i.test(read('constants/copy.ts') + prompt));
-  // The money links live in aboutCopy (and the About screen and support sheet that import it), never in the star prompt or shared copy.
+  check('no automatic star card or completion listener', !/StarPrompt/.test(layout) && /<NewsSync \/>/.test(layout));
+  check('voluntary star suppresses support', ticket.includes("noteNewsUse('support')"));
+  check('community and sponsor taps suppress their requests', about.includes("noteNewsUse('community')") && read('components/settings/SupportSheet.tsx').includes("noteNewsUse('support')"));
+  check('reading the installed notes suppresses that version', read('app/settings/whats-new.tsx').includes("noteNewsUse('notes')"));
+  check('only a successful Watch counts', /if \(r.ok\) \{[^}]*noteNewsUse\('watches'\)/.test(read('utils/watch/store.ts')));
+  check('only ordinary web pages count', /!getBrowserPrefs\(\).privateBrowsing[^\n]*noteNewsUse\('browser'\)/.test(read('app/browser.tsx')));
+  for (const page of ['add-download', 'download-options', 'choose-videos']) {
+    check(page + ' records video submission', read('app/' + page + '.tsx').includes("noteNewsUse('video')"));
+  }
+  check('private playlists never contribute a flag', read('app/choose-videos.tsx').includes("if (!privateOpen) void maglevEngine.noteNewsUse('video')"));
+  for (const screen of ['add-download', 'download-options']) {
+    const links = read('app/' + screen + '.tsx').split('\n').filter(line => line.includes("pathname: '/choose-videos'"));
+    check(screen + ' propagates private mode to playlists', links.length && links.every(line => line.includes('privateOpen')));
+  }
+  const screen = read('app/settings/notifications.tsx');
+  check('one switch with a searchable anchor', screen.includes('accessibilityRole="switch"') && screen.includes("rowKey('Reminders')"));
+  check('blocked channel has a separate action', screen.includes("openNotificationSettings('news')") && screen.includes('Open reminder settings'));
+  check('setup makes opt-in separate from permission', read('app/onboarding.tsx').includes("step === 'news'") && read('app/onboarding.tsx').includes('setNewsEnabled(enabled)') && read('app/onboarding.tsx').includes('saveReminders(true)'));
+  for (const file of ['MaglevEngine.types', 'MaglevNativeBridge', 'MaglevMockEngine']) {
+    const api = read('modules/maglev-engine/src/' + file + '.ts');
+    check(file + ' supports reminder contract', ['newsState', 'setNewsEnabled', 'newsReady', 'noteNewsUse'].every(method => api.includes(method + '(')));
+  }
+  // The star ticket and the shared copy never ask for money. About has its own Support sheet, on purpose.
+  check('no payment links in the app copy', !/buymeacoffee|ko-fi|paypal|patreon|sponsor/i.test(read('constants/copy.ts') + ticket));
+  // The money links live in aboutCopy (and the About screen and support sheet that import it), never in the star ticket or shared copy.
   const moneyLink = /github\.com\/sponsors|upi:\/\/|superyes/i;
-  check('the support links appear only in aboutCopy and what imports it', moneyLink.test(read('constants/aboutCopy.ts')) && !moneyLink.test(read('constants/copy.ts') + prompt));
+  check('the support links appear only in aboutCopy and what imports it', moneyLink.test(read('constants/aboutCopy.ts')) && !moneyLink.test(read('constants/copy.ts') + ticket));
   check('sheets report to the overlay tracker', /useOverlayTracking/.test(read('components/ui/Sheet.tsx')) && /useOverlayTracking/.test(read('components/browser/FloatingSheet.tsx')));
 
   console.log('[copy]');
   const copy = await import('../constants/copy.ts');
-  const c = copy.starCopy;
-  check('title and body', c.title === 'Enjoying Maglev?' && c.body === 'A star on GitHub helps other people find it.');
-  check('buttons', c.star === 'Star on GitHub' && c.notNow === 'Not now' && c.never === "Don't ask again");
+  const c = copy.remindersCopy;
+  check('setup copy', c?.title === 'Want occasional reminders?' && c.enable === 'Turn on reminders' && c.skip === 'Keep off');
+  // Render the actual Android setup actions with an interrupted native opt-in.
+  const ts = require('typescript');
+  const js = ts.transpileModule(read('app/onboarding.tsx') + '\nexport { STEPS };', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
+  }).outputText;
+  async function press(label, write) {
+    const buttons = new Map();
+    let finished = false;
+    const react = {
+      createElement: (_, props) => { if (props?.label) buttons.set(props.label, props.onPress); },
+      useCallback: fn => fn, useEffect() {}, useMemo: () => ({}), useRef: current => ({ current }),
+      useState: initial => [initial === 0 && label !== 'Skip setup' ? exports.STEPS.indexOf('news') : initial, () => {}],
+    };
+    const deps = {
+      react: { ...react, default: react }, 'react-native': { Platform: { OS: 'android', Version: 36 } },
+      'maglev-engine': { maglevEngine: { setNewsEnabled: write } },
+      '../context/SettingsContext': { useSettings: () => ({ settings: {}, updateSettings: () => { finished = true; } }) },
+      '../context/EngineContext': { useEngineState: () => ({}), useEngineActions: () => ({}) },
+      '../context/ThemeContext': { useTheme: () => ({}) }, '../constants/copy': copy,
+      '../constants/haptics': { haptic() {} }, 'expo-constants': { default: {} },
+    };
+    const exports = {};
+    require('vm').runInNewContext(js, { exports, require: key => deps[key] ?? {} });
+    exports.default();
+    await buttons.get(label)();
+    return finished;
+  }
+  for (const label of [c.skip, 'Skip setup']) {
+    let enabled = true;
+    const finished = await press(label, async value => {
+      enabled = value;
+      return { enabled, locked: false };
+    });
+    check(label + ' reverses interrupted consent', finished && enabled === false);
+    check(label + ' waits for confirmed off', !(await press(label, async () => ({ enabled: true, locked: false }))));
+    check(label + ' leaves setup retryable after a failed save', !(await press(label, async () => { throw Error(); })));
+    check(label + ' accepts permanently locked off', await press(label, async () => ({ enabled: false, locked: true })));
+  }
+  check('opt-in saves true before finishing', await press(c.enable, async enabled => ({ enabled, locked: false })));
+  check('locked opt-in cannot finish as enabled', !(await press(c.enable, async () => ({ enabled: false, locked: true }))));
+  const { newsHistory, reminderRow } = await import('../utils/news.ts');
+  const sample = (star, watches = null, browser = false, video = false) =>
+    newsHistory(star, watches, browser, video);
+  for (const star of [{starred:true}, {never:true}, {dismissCount:1}, {lastDismissedAt:0}]) {
+    const h = sample(JSON.stringify(star));
+    check('legacy answer only suppresses support ' + JSON.stringify(star), h.knownHistory && JSON.stringify(h.used) === '["support"]');
+  }
+  check('empty records establish unused history', sample(null).knownHistory && sample(null).used.length === 0);
+  check('prior completions do not suppress', !sample('{"completedCount":3}').used.length);
+  check('private values never leave the phone store', JSON.stringify(sample(null, '[{"query":"secret"}]', true, true).used.sort()) === '["browser","video","watches"]');
+  for (const h of [sample('{'), sample('null'), sample('{"never":"true"}'), sample('{"dismissCount":"0"}'), sample(null,'{}'), sample(null,null,null), sample(null,null,false,null)]) {
+    check('unreadable history fails closed', !h.knownHistory);
+  }
+  const state = {enabled:true, locked:false, channelBlocked:true};
+  check('blocked preserves consent', reminderRow(state).checked && !reminderRow(state).disabled);
+  const locked = reminderRow({...state,locked:true});
+  check('permanent lock wins', !locked.checked && locked.disabled && locked.body.includes('twice'));
+  check('missing state is unavailable', reminderRow(null).disabled && !reminderRow(null).checked);
+  check('ordinary off is reversible', !reminderRow({...state,enabled:false}).disabled);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

@@ -24,12 +24,12 @@ import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests
 import { UiTraceHost } from '../components/debug/UiTraceHost';
 import { DebugActionHost } from '../components/debug/DebugActionHost';
 
-// The star prompt is the only host the first screen does not need, so its code loads after the first frame (see
+// Reminder sync is the only host the first screen does not need, so its code loads after the first frame (see
 // AfterFirstPaint). ShareHandoff and HighlightSheet stay eager: a share left for the running app must be taken
 // even if the activity starts hidden (frames and timers pause there), and HighlightSheet must be listening before
 // ShareHandoff takes a waiting link. (The subtitle and video-site runners stay eager too: the first screen imports
 // the same modules for its cards, so deferring them saves nothing.)
-const StarPrompt = lazyHost(() => import('../components/StarPrompt'), 'StarPrompt');
+const NewsSync = lazyHost(() => import('../components/NewsSync'), 'NewsSync');
 
 // Record uncaught JS errors on this phone, then let React Native handle them as before.
 installGlobalHandler();
@@ -270,7 +270,7 @@ function AppNavigation() {
       {main ? <SubtitleRequestRunner /> : null}
       {main ? (
         <AfterFirstPaint>
-          <StarPrompt />
+          <NewsSync />
         </AfterFirstPaint>
       ) : null}
       {main ? <HighlightSheet /> : null}

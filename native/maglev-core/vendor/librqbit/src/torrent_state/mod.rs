@@ -211,6 +211,9 @@ pub struct ManagedTorrentShared {
     // own planning loop is doing.
     pub(crate) maglev_no_seed: std::sync::atomic::AtomicBool,
 
+    // MAGLEV PATCH: scoped to this admission, including across pause/resume.
+    pub(crate) maglev_verified: Option<crate::session::VerifiedCallbacks>,
+
     /// The web seeds (BEP 19) of the torrent.
     pub(crate) web_seeds: crate::webseed::WebSeeds, // MAGLEV PATCH (webseed backport)
     // MAGLEV PATCH (T1): tracker list edited by the user (see MAGLEV_PATCH.md).
@@ -489,6 +492,14 @@ impl ManagedTorrent {
                                         return Ok(());
                                     }
 
+                                    // MAGLEV PATCH: use the completed check, never progress bytes.
+                                    // No peer writer can race the check decision before _start.
+                                    if let Some(checked) = t.shared().maglev_verified.as_ref()
+                                        .and_then(|hooks| hooks.checked.as_ref())
+                                    {
+                                        let selected = paused.hns();
+                                        checked(selected.total() > 0 && selected.finished());
+                                    }
                                     g.state = ManagedTorrentState::Paused(paused);
                                     t.state_change_notify.notify_waiters();
                                     _start(&t, peer_rx, start_paused, session, Some(g), token)

@@ -1,6 +1,8 @@
 import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
 import type {
   ActiveBlock,
+  NewsState,
+  NewsUse,
   AddDebridOptions,
   AddTorrentOptions,
   DebridAccount,
@@ -656,8 +658,36 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public async openLiveUpdateSettings(): Promise<void> {
     if (this.usingNative) await this.callNative('openLiveUpdateSettings');
   }
-  public async openNotificationSettings(channel: 'completed' | 'problems' = 'completed'): Promise<void> {
-    if (this.usingNative) await this.callNative('openNotificationSettings', channel);
+  // These preferences must work before engine startup and after Stop.
+  private async reminderState(result: Promise<NewsState & { ok?: boolean }>): Promise<NewsState> {
+    const state = await result;
+    if (state?.ok === false || typeof state?.enabled !== 'boolean' || typeof state.locked !== 'boolean' || typeof state.channelBlocked !== 'boolean') {
+      throw new Error("Couldn't check reminders");
+    }
+    return state;
+  }
+
+  public newsState(): Promise<NewsState> {
+    return this.reminderState(this.updateCall('newsState'));
+  }
+
+  public setNewsEnabled(enabled: boolean): Promise<NewsState> {
+    return this.reminderState(this.updateCall('setNewsEnabled', enabled));
+  }
+
+  public async noteNewsUse(kind: NewsUse): Promise<void> {
+    await this.updateCall('noteNewsUse', kind);
+  }
+
+  public async newsReady(version: string, hasNotes: boolean, knownHistory: boolean, used: NewsUse[]): Promise<void> {
+    await this.updateCall('newsReady', version, hasNotes, knownHistory, used);
+  }
+
+  public async openNotificationSettings(channel: 'completed' | 'problems' | 'news' = 'completed'): Promise<void> {
+    if (channel === 'news') {
+      const result = await this.updateCall<{ ok?: boolean } | undefined>('openNotificationSettings', channel);
+      if (result?.ok === false) throw new Error("Couldn't open reminder settings");
+    } else if (this.usingNative) await this.callNative('openNotificationSettings', channel);
   }
   public setGlobalLimits(down: number, up: number): Promise<EngineResult> {
     return this.route('setGlobalLimits', down, up);

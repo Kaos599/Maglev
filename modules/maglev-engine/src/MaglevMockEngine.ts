@@ -1,5 +1,7 @@
 import type {
   ActiveBlock,
+  NewsState,
+  NewsUse,
   ExistingAnswer,
   TakeOverStart,
   SubtitleHashResult,
@@ -1812,7 +1814,22 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   public async openLiveUpdateSettings(): Promise<void> {}
 
-  public async openNotificationSettings(_channel?: 'completed' | 'problems'): Promise<void> {}
+  private remindersEnabled = false;
+
+  public async newsState(): Promise<NewsState> {
+    return { enabled: this.remindersEnabled, locked: false, channelBlocked: false };
+  }
+
+  public async setNewsEnabled(enabled: boolean): Promise<NewsState> {
+    this.remindersEnabled = enabled;
+    return this.newsState();
+  }
+
+  public async noteNewsUse(_kind: NewsUse): Promise<void> {}
+
+  public async newsReady(_version: string, _hasNotes: boolean, _knownHistory: boolean, _used: NewsUse[]): Promise<void> {}
+
+  public async openNotificationSettings(_channel?: 'completed' | 'problems' | 'news'): Promise<void> {}
 
   public async setGlobalLimits(down: number, up: number): Promise<EngineResult> {
     const bw = this.settings.bandwidth;

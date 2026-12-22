@@ -22,6 +22,7 @@ pub mod filters;
 pub mod http_dl;
 pub mod lyrics_tags;
 pub mod meta;
+mod news;
 pub mod mp3;
 pub mod mp4_tags;
 pub mod mp4_text;

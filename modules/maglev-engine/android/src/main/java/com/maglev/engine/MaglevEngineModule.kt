@@ -18,6 +18,7 @@ import com.maglev.engine.browser.WebViewSupport
 import com.maglev.engine.debrid.debridFunctions
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
+import com.maglev.engine.news.News
 import com.maglev.engine.permissions.PermissionHelper
 import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.share.TrustedShare
@@ -739,9 +740,26 @@ class MaglevEngineModule : Module() {
             promise.resolve(off)
         }
 
+        // These calls must also work when the transfer engine has stopped.
+        AsyncFunction("newsState") { promise: Promise ->
+            promise.resolve(context?.let { News.newsState(it) })
+        }
+        AsyncFunction("setNewsEnabled") { enabled: Boolean, promise: Promise ->
+            promise.resolve(context?.let { News.setNewsEnabled(it, enabled) })
+        }
+        AsyncFunction("noteNewsUse") { kind: String, promise: Promise ->
+            context?.let { News.noteNewsUse(it, kind) }
+            promise.resolve(null)
+        }
+        AsyncFunction("newsReady") { version: String, hasNotes: Boolean, knownHistory: Boolean, used: List<String>, promise: Promise ->
+            context?.let { News.newsReady(it, version, hasNotes, knownHistory, used) }
+            promise.resolve(null)
+        }
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
-            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
+            val err = if (c == null) "Module is not attached" else if (channel == "news") {
+                News.openSettings(c)
+            } else if (channel == "problems") {
                 // "problems" names what the screen asks about; those notices now live on Needs you. With Maglev's
                 // notifications off as a whole, a channel page can't turn them on, so the app's own page opens.
                 if (!androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled()) Notifications.openAppSettings(c)

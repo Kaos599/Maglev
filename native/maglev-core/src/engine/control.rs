@@ -308,8 +308,10 @@ impl MaglevEngine {
         bytes: Bytes,
         only_files: Option<Vec<usize>>,
         folder: String,
+        recheck_key: Option<String>,
     ) -> Result<(), EngineError> {
         let opts = AddTorrentOptions {
+            maglev_recheck_key: recheck_key,
             paused: true,
             overwrite: true,
             only_files,
@@ -417,6 +419,9 @@ impl MaglevEngine {
             // this torrent between the delete and the re-add, so its Maglev metadata survives.
             let _tick = self.tick_lock.lock().await;
             self.reject_if_moving(id)?;
+            // Capture the generation before dropping the old handle. The new
+            // handle can finish checking long after this caller stops waiting.
+            let recheck_key = self.meta.lock().news.recheck_key(id);
             self.session
                 .delete(TorrentIdOrHash::Hash(hash), false)
                 .await
@@ -424,7 +429,7 @@ impl MaglevEngine {
                     let (code, message) = classify_runtime_error(&format!("{e:#}"));
                     EngineError::new(code, message)
                 })?;
-            let added = self.readd_at(id, bytes, only_files, folder).await;
+            let added = self.readd_at(id, bytes, only_files, folder, recheck_key).await;
             // added_at, paused_by, uploaded totals and seeding time are kept; only error state resets.
             let readded = added.is_ok();
             self.meta.lock().update(id, |m| {

@@ -72,6 +72,35 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     return b;
   };
 
+  {
+    const b = new MaglevEngineBridge();
+    const seen = [];
+    let enabled = false;
+    native.newsState = async () => ({ enabled, locked: false, channel_blocked: true });
+    native.setNewsEnabled = async value => { enabled = value; return native.newsState(); };
+    native.noteNewsUse = async kind => { seen.push(kind); };
+    native.newsReady = async (...args) => { seen.push(args); };
+    native.openNotificationSettings = async channel => { seen.push(channel); };
+    check('reminders start off', !(await b.newsState()).enabled);
+    const saved = await b.setNewsEnabled(true);
+    check('blocked channel keeps the native choice', saved.enabled && saved.channelBlocked);
+    await b.noteNewsUse('browser');
+    await b.newsReady('1.8', true, false, ['support']);
+    await b.openNotificationSettings('news');
+    check('reminders work before init with no restart', !inits().length && JSON.stringify(seen) === '["browser",["1.8",true,false,["support"]],"news"]');
+    native.openNotificationSettings = async () => ({ ok: false });
+    check('Android settings error is visible to the caller', await b.openNotificationSettings('news').then(() => false, () => true));
+    native.newsState = async () => ({ ok: false, enabled: false, locked: true, channelBlocked: false });
+    check('native error wins over lock flags', await b.newsState().then(() => false, () => true));
+    native.newsState = async () => ({ ok: false });
+    check('failed read never masquerades as off', await b.newsState().then(() => false, () => true));
+    delete native.setNewsEnabled;
+    check('missing native setter never reports success', await b.setNewsEnabled(false).then(() => false, () => true));
+    const { MaglevMockEngine } = await import('../modules/maglev-engine/src/MaglevMockEngine.ts');
+    const mock = new MaglevMockEngine();
+    check('mock needs explicit opt-in', !(await mock.newsState()).enabled && (await mock.setNewsEnabled(true)).enabled && !(await mock.setNewsEnabled(false)).enabled);
+  }
+
   // (a) stopped engine: add restarts with lastConfig and succeeds
   {
     const b = await fresh();

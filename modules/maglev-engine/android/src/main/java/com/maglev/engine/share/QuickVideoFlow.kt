@@ -8,6 +8,7 @@ import android.os.Handler
 import android.util.Log
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.browser.LocalHost
+import com.maglev.engine.news.News
 import com.maglev.engine.videosites.AudioAdd
 import com.maglev.engine.videosites.AudioLadder
 import com.maglev.engine.videosites.PlaylistQueue
@@ -504,6 +505,7 @@ class QuickVideoFlow(
         worker.execute {
             val result = try {
                 // The first read after an install unpacks Python. The clocks start once that's done.
+                News.noteNewsUse(app, "video")
                 VideoSites.prepare(app)
                 ReadTiming.mark("card$id", VideoHosts.hostOf(link), "card_prepared", arrived)
                 ui.post { if (id == readId) { preparing = false; clocks(true); host.render() } }

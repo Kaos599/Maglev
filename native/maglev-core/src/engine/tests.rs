@@ -2180,3 +2180,77 @@ fn torrent_snapshots_expose_boost_mobile_bytes_separately_from_regular_mobile() 
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn news_legacy_restore_verifies_existing_selection_without_credit() {
+    let (engine, base, id, h) = finished_torrent("news-legacy-check");
+    engine.shutdown().unwrap();
+    drop(h);
+    drop(engine);
+
+    let session = base.join("session");
+    // Simulate an installation predating both receipts and finish timestamps.
+    let mut meta = crate::meta::MetaStore::load(&session);
+    meta.get_mut(&id).unwrap().timing.finished_at = 0;
+    meta.save().unwrap();
+    drop(meta);
+    for file in [crate::file_health::SIDECAR_FILE, "maglev-news-torrents.json", "maglev-news-recovery.json"] {
+        let path = session.join(file);
+        if path.exists() {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new(cfg, session.to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let restored = wait_added(&engine, hash).unwrap();
+    engine.run(Duration::from_secs(20), restored.wait_until_initialized()).unwrap().unwrap();
+    assert!(real_finished(&restored, &restored.stats()));
+    let snapshot = engine.news_pending();
+    assert_eq!(snapshot["settled"], serde_json::json!([id]));
+    assert_eq!(snapshot["receipts"], serde_json::json!([]));
+    assert_eq!(snapshot["staged"], serde_json::json!([]));
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn news_staged_recheck_settles_import_without_credit() {
+    let base = std::env::temp_dir().join(format!("maglev-news-import-{}-{}", std::process::id(), now_ms()));
+    let session = base.join("session");
+    let stage = base.join("Staging");
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new_with_staging(
+        cfg, session.to_str().unwrap(), stage.to_str().unwrap(), crate::news::Staging::Root(stage.clone()),
+    ).unwrap();
+    let pieces = std::array::from_fn(|i| vec![i as u8 + 1; 16_384]);
+    let torrent = base.join("import.torrent");
+    std::fs::write(&torrent, three_file_torrent(&pieces)).unwrap();
+    let opts = r#"{"paused":true,"sort":false,"keep_missing_files":true}"#;
+    let id = engine.add_torrent(torrent.to_str().unwrap(), opts).unwrap().id;
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let handle = engine.find(hash).unwrap();
+    engine.run(OP_TIMEOUT, handle.wait_until_initialized()).unwrap().unwrap();
+    assert!(!real_finished(&handle, &handle.stats()));
+    let dir = handle.output_folder().to_path_buf();
+    drop(handle);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // The Android tree import fills staging before calling nativeRecheck.
+    std::fs::write(dir.join("a.bin"), &pieces[0]).unwrap();
+    engine.recheck(&id, false).unwrap();
+    assert_eq!(engine.news_pending()["settled"], serde_json::json!([]));
+    std::fs::write(dir.join("b.bin"), &pieces[1]).unwrap();
+    std::fs::write(dir.join("c.bin"), &pieces[2]).unwrap();
+    engine.recheck(&id, false).unwrap();
+    let checked = engine.find(hash).unwrap();
+    assert!(real_finished(&checked, &checked.stats()));
+    let snapshot = engine.news_pending();
+    assert_eq!(snapshot["receipts"], serde_json::json!([]));
+    assert_eq!(snapshot["staged"], serde_json::json!([]));
+    assert_eq!(snapshot["settled"], serde_json::json!([id]), "verified import cannot release staging");
+    engine.shutdown().unwrap();
+    drop(checked);
+    drop(engine);
+    std::fs::remove_dir_all(base).unwrap();
+}

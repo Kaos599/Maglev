@@ -1,6 +1,6 @@
-# News from Maglev
+# Reminders
 
-**Design only, awaiting approval.** See the [proposal](../../handbook/designs/news-reminders.md) and [static preview](mockups.html). No reminder sender exists in this change. Run the three proposed models and their counterexamples together.
+**Approved design.** See the [proposal](../../handbook/designs/news-reminders.md) and [static preview](mockups.html). Run the three models and their counterexamples together.
 
 ```sh
 node scripts/check-models.js specs/news-reminders --jobs 1
@@ -63,9 +63,9 @@ The cooldown starts with the post. Waiting includes the entire cooldown and any 
 
 ## Action mapping for implementation review
 
-These are proposed integration points. The named files exist today. The new state, wiring and device checks still need approval.
+Trace the approved rules through [completion receipts](../../native/maglev-core/src/news.rs), [native delivery](../../modules/maglev-engine/android/src/main/java/com/maglev/engine/service/NewsCompletions.kt) and [app synchronization](../../components/NewsSync.tsx). Device checks below are acceptance criteria.
 
-| Action | Existing source and future check |
+| Action | Source and acceptance check |
 | --- | --- |
 | Init, Switch | [Notifications settings](../../app/settings/notifications.tsx) and [search](../../utils/settingsIndex.ts). Verify default off, persist, find, toggle, cancel and lock on API 24 and 36. |
 | Add, Complete | Persist a generation before work starts and record success with the completed state. Test a re-add with the same ID, a cancelled transfer and a pre-rollout finished row. |
@@ -75,9 +75,9 @@ These are proposed integration points. The named files exist today. The new stat
 | Replay | Skip a milestone or version while blocked. Restore permission, opt in or let the cooldown expire, then redeliver the same event across restart. Expect no new receipt or post. |
 | Upgrade | [Installed notes](../../app/settings/whats-new.tsx). Install another upgrade with the previous note visible. Check retirement when blocked, missing notes or still cooling down, and a fresh token when eligible. Verify stale taps do nothing and a visible milestone survives. |
 | Watches destination | Open [Search](../../app/%28tabs%29/search.tsx) at `/search` with no Watches. Run a search and tap **Watch**. Verify only that explicit action calls `addWatchToStore`. |
-| Sample, Select, Pick | [Tips](../../constants/tipsCopy.ts), [About](../../constants/aboutCopy.ts), [star preferences](../../utils/prefs/star.ts), [star ticket](../../components/settings/StarTicket.tsx) and [old prompt](../../components/StarPrompt.tsx). Test each destination and eligibility combination, including the [legacy refusal policy](../../utils/star.ts). |
-| Decide, Wait | Future serialized Kotlin decision before [Notifications](../../modules/maglev-engine/android/src/main/java/com/maglev/engine/service/Notifications.kt) posts. Test busy and quiet boundaries, 336 hours across clock changes and channel isolation. |
-| Answer, Restart | Future durable reservation and token checks. Simulate crash around post, duplicate and stale taps, refusal then swipe then refusal, refusal then open then refusal, and switch-off racing delivery. |
+| Sample, Select, Pick | [Tips](../../constants/tipsCopy.ts), [About](../../constants/aboutCopy.ts), [star preferences](../../utils/prefs/star.ts), [star ticket](../../components/settings/StarTicket.tsx) and [reminder signals](../../utils/news.ts). Test each destination and eligibility combination, including the [legacy refusal policy](../../utils/star.ts). |
+| Decide, Wait | [Policy](../../modules/maglev-engine/android/src/main/java/com/maglev/engine/news/NewsPolicy.kt) runs before [delivery](../../modules/maglev-engine/android/src/main/java/com/maglev/engine/news/NewsNotifications.kt) posts. Test busy and quiet boundaries, 336 hours across clock changes and channel isolation. |
+| Answer, Restart | [Persistent reservation and token checks](../../modules/maglev-engine/android/src/main/java/com/maglev/engine/news/NewsStore.kt). Simulate crash around post, duplicate and stale taps, refusal then swipe then refusal, refusal then open then refusal, and switch-off racing delivery. |
 
 ## Rejected designs
 

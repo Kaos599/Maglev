@@ -123,6 +123,7 @@ pub struct Session {
     // the workers a client of its own (public hosts only); None keeps `reqwest_client`.
     pub(crate) web_seed_client: Option<reqwest::Client>,
     pub(crate) web_seed_url_ok: Option<WebSeedUrlCheck>,
+    maglev_verified: Option<VerifiedHook>,
     udp_tracker_client: UdpTrackerClient,
     disable_trackers: bool,
     disable_web_seeds: bool,
@@ -329,6 +330,10 @@ pub struct AddTorrentOptions {
     /// empty. Not persisted: it only applies to this add.
     #[serde(skip)]
     pub keep_missing_files: bool,
+
+    /// MAGLEV PATCH: opaque owner of an explicit recheck, never persisted or read from JSON.
+    #[serde(skip)]
+    pub maglev_recheck_key: Option<String>,
 }
 
 pub struct ListOnlyResponse {
@@ -457,6 +462,8 @@ impl Default for DhtSessionConfig {
 }
 
 pub struct SessionOptions {
+    /// MAGLEV PATCH: bind a particular admission before restore or a new add can start.
+    pub maglev_verified: Option<VerifiedHook>,
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
     pub dht: Option<DhtSessionConfig>,
@@ -539,6 +546,15 @@ pub struct SessionOptions {
     pub hold_on_restore: HashSet<Id20>,
 }
 
+/// MAGLEV PATCH: both callbacks are bound to one admission. Neither may
+/// acquire engine or session locks. Only a downloaded piece can earn credit.
+pub struct VerifiedCallbacks {
+    pub downloaded: Box<dyn Fn() + Send + Sync>,
+    pub checked: Option<Box<dyn Fn(bool) + Send + Sync>>,
+}
+
+pub type VerifiedHook = Arc<dyn Fn(&Id20, &Path, bool, Option<&str>) -> Option<VerifiedCallbacks> + Send + Sync>;
+
 impl Default for SessionOptions {
     fn default() -> Self {
         Self {
@@ -548,6 +564,7 @@ impl Default for SessionOptions {
             disable_web_seeds: false,
             web_seed_client: None,
             web_seed_url_ok: None,
+            maglev_verified: None,
             fastresume: false,
             persistence: None,
             peer_id: None,
@@ -884,6 +901,7 @@ impl Session {
                 disable_web_seeds: opts.disable_web_seeds,
                 web_seed_client: opts.web_seed_client,
                 web_seed_url_ok: opts.web_seed_url_ok,
+                maglev_verified: opts.maglev_verified,
                 peer_limit: opts.peer_limit,
                 client_name_and_version,
 
@@ -1475,6 +1493,9 @@ impl Session {
                 spawner: self.spawner.clone(),
                 peer_id: self.peer_id,
                 storage_factory,
+                maglev_verified: self.maglev_verified.as_ref().and_then(|bind| {
+                    bind(&info_hash, &output_folder, opts.preferred_id.is_some(), opts.maglev_recheck_key.as_deref())
+                }),
                 options: ManagedTorrentOptions {
                     force_tracker_interval: opts.force_tracker_interval,
                     peer_connect_timeout: peer_opts.connect_timeout,

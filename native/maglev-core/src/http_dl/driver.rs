@@ -261,6 +261,9 @@ fn bytes_auth(live: &Live) -> Option<&(String, String)> {
 
 #[derive(Default)]
 struct Inner {
+    news: crate::news::Book,
+    news_dirty: bool,
+    news_cache: Option<Arc<crate::news::Outbox>>,
     records: BTreeMap<String, DlRecord>,
     live: HashMap<String, Live>,
 }
@@ -858,6 +861,7 @@ fn single_pos_to_write(existing: Option<&Sidecar>, held: u64) -> Option<u64> {
 
 /// What `maglev-downloads.json` held, entry by entry.
 struct ParsedStore {
+    news: crate::news::Book,
     records: Vec<DlRecord>,
     /// Entries that could not be read (or had no id).
     skipped: usize,
@@ -867,7 +871,7 @@ struct ParsedStore {
 
 /// One bad entry never costs the good ones. Only the id and the kind of error are logged, never the link.
 fn parse_store(bytes: &[u8]) -> ParsedStore {
-    let unreadable = ParsedStore { records: vec![], skipped: 0, unreadable: true };
+    let unreadable = ParsedStore { news: crate::news::Book::default(), records: vec![], skipped: 0, unreadable: true };
     let Ok(root) = serde_json::from_slice::<Value>(bytes) else {
         return unreadable;
     };
@@ -890,7 +894,14 @@ fn parse_store(bytes: &[u8]) -> ParsedStore {
             }
         }
     }
-    ParsedStore { records, skipped, unreadable: false }
+    // Bad receipt data must never cost a transfer or reset the baseline.
+    let mut news = root.get("news").map_or_else(crate::news::Book::default, |value| {
+        serde_json::from_value(value.clone()).unwrap_or_else(|_| crate::news::Book::unknown())
+    });
+    if skipped != 0 || !news.valid('h') {
+        news.unavailable = true;
+    }
+    ParsedStore { records, skipped, unreadable: false, news }
 }
 
 fn corrupt_backup_name(now: i64) -> String {
@@ -1663,6 +1674,7 @@ pub struct Downloads {
     session: Option<Arc<Session>>,
     session_dir: PathBuf,
     default_dir: PathBuf,
+    staging: crate::news::Staging,
     inner: Mutex<Inner>,
     blocked: Mutex<Vec<String>>,
     proxy: Mutex<Option<String>>,

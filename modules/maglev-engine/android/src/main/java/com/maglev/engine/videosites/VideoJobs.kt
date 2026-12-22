@@ -6,6 +6,7 @@ import android.util.Log
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
+import com.maglev.engine.news.News
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.share.QuickShareAdd
@@ -89,7 +90,7 @@ object VideoJobs {
         // A stale answer is read again past the 10-minute read cache.
         if (state == "waiting") j.put("fresh", true)
         try {
-            synchronized(VideoWork.lock) { VideoWork.save(c, j) }
+            News.admitting(c) { synchronized(VideoWork.lock) { VideoWork.save(c, j) } }
         } catch (t: Throwable) {
             Log.w(TAG, "couldn't save the job: ${t.javaClass.simpleName}")
             return null
@@ -118,6 +119,7 @@ object VideoJobs {
      * nothing was read for it yet. [quality] is the Video quality setting's height, or `audio`.
      */
     fun createDirect(c: Context, url: String, title: String?, quality: String): Direct {
+        News.noteNewsUse(c, "video")
         val id = VideoWork.newId("job")
         val j = JSONObject()
             .put("id", id)
@@ -130,12 +132,14 @@ object VideoJobs {
             .put("proc", PROC)
             .put("createdAt", System.currentTimeMillis())
         val already = try {
-            synchronized(VideoWork.lock) {
-                val live = VideoWork.all(c).any {
-                    it.optString("kind") == "job" && it.optString("state") in BUSY && VideoWork.pageLinkMatches(it.optString("url"), url)
+            News.admitting(c) {
+                synchronized(VideoWork.lock) {
+                    val live = VideoWork.all(c).any {
+                        it.optString("kind") == "job" && it.optString("state") in BUSY && VideoWork.pageLinkMatches(it.optString("url"), url)
+                    }
+                    if (!live) VideoWork.save(c, j)
+                    live
                 }
-                if (!live) VideoWork.save(c, j)
-                live
             }
         } catch (t: Throwable) {
             Log.w(TAG, "couldn't save the job: ${t.javaClass.simpleName}")
@@ -214,13 +218,15 @@ object VideoJobs {
 
     /** The notification's Try again: a failed job reads again (past the read cache). */
     fun retry(c: Context, id: String) {
-        val ok = synchronized(VideoWork.lock) {
-            val j = VideoWork.load(c, id) ?: return@synchronized false
-            if (j.optString("state") != "failed") return@synchronized false
-            j.put("state", "waiting").put("fresh", true).put("proc", PROC)
-            j.remove("code"); j.remove("message"); j.remove("action"); j.remove("site"); j.remove("source")
-            VideoWork.save(c, j)
-            true
+        val ok = News.admitting(c) {
+            synchronized(VideoWork.lock) {
+                val j = VideoWork.load(c, id) ?: return@synchronized false
+                if (j.optString("state") != "failed") return@synchronized false
+                j.put("state", "waiting").put("fresh", true).put("proc", PROC)
+                j.remove("code"); j.remove("message"); j.remove("action"); j.remove("site"); j.remove("source")
+                VideoWork.save(c, j)
+                true
+            }
         }
         if (!ok) return
         VideoNotices.cancel(c, id)
@@ -350,6 +356,8 @@ object VideoJobs {
             synchronized(readSlots) { readSlots.remove(id) }
             return false
         }
+        // A restored job may predate the local feature history.
+        News.noteNewsUse(c, "video")
         val timedOut = AtomicBoolean(false)
         val limit = timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) }, READ_LIMIT_MS, TimeUnit.MILLISECONDS)
         val json = try {

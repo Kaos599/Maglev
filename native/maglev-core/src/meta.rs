@@ -170,6 +170,7 @@ pub struct MetaFile {
 }
 
 pub struct MetaStore {
+    pub(crate) news: std::sync::Arc<crate::news::Torrents>,
     path: PathBuf,
     pub data: MetaFile,
     dirty: bool,
@@ -180,11 +181,15 @@ impl MetaStore {
     /// librqbit's own persistence still restores the torrents.
     pub fn load(session_dir: &Path) -> Self {
         let path = session_dir.join(META_FILE);
-        let data = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<MetaFile>(&b).ok())
-            .unwrap_or_default();
+        let loaded = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<MetaFile>(&bytes).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(MetaFile::default()),
+            Err(_) => None,
+        };
+        let news = crate::news::Torrents::open(session_dir, loaded.is_some());
+        let data = loaded.unwrap_or_default();
         Self {
+            news,
             path,
             data,
             dirty: false,
@@ -219,11 +224,13 @@ impl MetaStore {
 
     pub fn insert(&mut self, id: &str, meta: TorrentMeta) {
         self.dirty = true;
+        self.news.register(id, meta.timing.finished_at > 0);
         self.data.torrents.insert(id.to_string(), meta);
     }
 
     pub fn remove(&mut self, id: &str) -> Option<TorrentMeta> {
         self.dirty = true;
+        self.news.remove(id);
         self.data.torrents.remove(id)
     }
 

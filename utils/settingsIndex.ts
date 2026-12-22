@@ -1689,6 +1689,13 @@ const ALL_SETTINGS: SettingEntry[] = [
 
   // Notifications
   e(
+    "notifications-reminders",
+    "Reminders",
+    "notifications",
+    "Notifications",
+    ["reminders", "news", "reddit", "community", "star", "sponsor", "tips", "release notes", "updates", "support"],
+  ),
+  e(
     "notifications-finished",
     "Finished-download alerts",
     "notifications",

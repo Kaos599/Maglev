@@ -181,6 +181,8 @@ impl Downloads {
                     ..Live::default()
                 },
             );
+            inner.news.register(&id, false, "h");
+            inner.news_dirty = true;
             inner.records.insert(id.clone(), rec);
             id
         };

@@ -28,6 +28,9 @@ import com.maglev.engine.power.PowerGovernanceManager
 import com.maglev.engine.schedule.ScheduleEvaluator
 import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.schedule.ScheduleState
+import com.maglev.engine.news.News
+import com.maglev.engine.service.CopyOwners
+import com.maglev.engine.service.NewsCompletions
 import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.DownloadBatch
 import com.maglev.engine.service.DownloadNoticeModel
@@ -206,6 +209,48 @@ object EngineHost {
     /** Info-hashes already handed to the media scanner for their current completion. */
     private val mediaScanned = ConcurrentHashMap.newKeySet<String>()
     private val pollLock = Any()
+
+    // The poller owns this snapshot. Each copy captures its own generation before leaving the poll.
+    private var stagedNews: NewsCompletions.Snapshot? = null
+    // A verified tree copy remains usable even while its publication receipt is outstanding.
+    private val awaitingPublication = ConcurrentHashMap.newKeySet<String>()
+    private val newsCompletions by lazy {
+        val c = checkNotNull(ctx).applicationContext
+        val journal by lazy { c.getSharedPreferences("maglev_news_publications", Context.MODE_PRIVATE) }
+        // A failed preferences commit can leave an in-memory value without a disk record.
+        // Keep the last-resort copy independent and retire it only after a successful write.
+        val retry by lazy { c.getSharedPreferences("maglev_news_retry", Context.MODE_PRIVATE) }
+        fun retries() = retry.getStringSet("verified", null)?.toSet().orEmpty()
+        NewsCompletions(
+            pending = { call { NativeCore.nativeNewsPending() } },
+            readMarker = { journal.getString("copy:$it", null) },
+            writeMarker = { marker, key -> journal.edit().putString("copy:$marker", key).apply() },
+            load = { journal.getStringSet("verified", null)?.toSet().orEmpty() + retries() },
+            save = { keys ->
+                val saved = journal.edit().putStringSet("verified", keys).commit()
+                if (saved && retry.contains("verified")) retry.edit().remove("verified").commit()
+                saved
+            },
+            rescue = { key -> retry.edit().putStringSet("verified", retries() + key).commit() },
+            delivered = { key -> isOk(call { NativeCore.nativeNewsDelivered(key) }) },
+            activity = { News.activity(c, it) },
+            success = { key, live, busy -> News.success(c, key, live, busy) },
+            ack = { keys -> isOk(call { NativeCore.nativeNewsAck(org.json.JSONArray(keys).toString()) }) },
+        )
+    }
+
+    /** A poll overlapping admission cannot certify idle, even if it returns last. */
+    private fun <T> admitting(block: () -> T): T {
+        val c = ctx ?: return block()
+        return News.admitting(c, block)
+    }
+
+    private fun admit(block: () -> String) = admitting { call(block) }
+
+    private fun newsUnknown() {
+        ctx?.let { News.activity(it, true) }
+    }
+
     /** The repeating on-screen file scan ([startForegroundScans]); null while the app is in the background. */
     private var foregroundScanJob: Job? = null
     private val foregroundScanLock = Any()
@@ -222,9 +267,6 @@ object EngineHost {
     /** Raised by every shutdown. A headless start queued before a shutdown must not bring the engine back. */
     private val shutdownEpoch = AtomicLong(0)
     private var initOnlySince = 0L
-    private val cancelledCopies = ConcurrentHashMap.newKeySet<String>()
-    /** Copy keys whose removal asked for Delete file: their target in the chosen folder goes even when complete. */
-    private val deleteCopyTargets = ConcurrentHashMap.newKeySet<String>()
     /** Torrents whose staged copy was freed at the seed limit in this process. */
     private val seedLimitFreed = ConcurrentHashMap.newKeySet<String>()
     // Torrents whose staged copy is being freed right now (see freeStagedAtSeedLimit): Resume answers them as freed.
@@ -303,7 +345,8 @@ object EngineHost {
     @Volatile private var needsLinkShown = 0
     private var lastHeartbeat = 0L
 
-    private val copying = ConcurrentHashMap.newKeySet<String>()
+    private val copying = CopyOwners()
+    private var copyPoll = copying.snapshot()
     private val copyFailedAt = ConcurrentHashMap<String, Long>()
     /**
      * Copies that were cut off and are over a FAT32 card's 4 GB limit: trying again every [COPY_RETRY_MS] would write
@@ -460,6 +503,7 @@ object EngineHost {
         DebridAccounts.handTokensToEngine(c)
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
+        newsUnknown()
         initialized = true
         // The resume admission reads the SAF target's free space; the new session has none until this. Read here, before
         // the governance pass below and before a headless auto-retry's call: without it they would find Storage full.
@@ -814,6 +858,7 @@ object EngineHost {
         networkOffJob?.cancel()
         networkOffJob = null
         initialized = false
+        newsUnknown()
         // Taking the poll lock waits for an in-flight poll. Later polls see initialized == false and return.
         val stopped = synchronized(pollLock) { call { NativeCore.nativeShutdown() } }
         if (!isOk(stopped)) Log.w(TAG, "restart: shutdown reported ${stopped["code"]}")
@@ -920,6 +965,7 @@ object EngineHost {
     private fun shutdownEngineLocked(): Map<String, Any?> {
         shutdownEpoch.incrementAndGet()
         initialized = false
+        newsUnknown()
         clearBlocks()
         startWarning = null
         pollJob?.cancel()
@@ -1077,7 +1123,7 @@ object EngineHost {
     /** A kept link that opened late goes back to its waiting download, off the poll thread: the refresh reads the network. */
     private fun giveKeptLink(id: String, link: String) {
         ioScope.launch {
-            val res = call { NativeCore.nativeRefreshDownloadUrl(id, link, """{"kept_link":true}""") }
+            val res = admit { NativeCore.nativeRefreshDownloadUrl(id, link, """{"kept_link":true}""") }
             val code = if (isOk(res)) null else (res["code"] as? String ?: "INTERNAL")
             val status = (res["http_status"] ?: res["httpStatus"]) as? Number
             if (code != null) Log.w(TAG, "a kept link did not go back to its download: $code ${status ?: ""}".trimEnd())
@@ -1135,6 +1181,7 @@ object EngineHost {
     /** Polls immediately, used after state-changing calls so the service and locks react fast. */
     fun pollNow() {
         if (!initialized) return
+        newsUnknown()
         pollScope.launch {
             try {
                 pollOnce()
@@ -1146,15 +1193,30 @@ object EngineHost {
         }
     }
 
+    private fun abortNewsPoll() {
+        stagedNews = null
+        if (ctx != null) newsCompletions.abortPoll()
+    }
+
     private fun pollOnce() {
-        synchronized(pollLock) { pollLocked() }
+        synchronized(pollLock) {
+            try {
+                val c = ctx
+                if (c == null) pollLocked() else News.polling(c) { pollLocked() }
+            } catch (t: Throwable) {
+                abortNewsPoll()
+                throw t
+            }
+        }
     }
 
     private fun pollLocked() {
-        if (!initialized) return
+        if (!initialized) return abortNewsPoll()
+        copyPoll = copying.snapshot()
         val addsBefore = NotStarted.addsSoFar()
         val res = transferList()
         if (!isOk(res)) {
+            abortNewsPoll()
             if (res["code"] == "NOT_INITIALIZED") initialized = false
             return
         }
@@ -1219,6 +1281,21 @@ object EngineHost {
         noticeBatch.observe(if (waiting.isEmpty()) items else items.filter { it.key !in waiting }, summary.initializing == 0, SystemClock.elapsedRealtime())?.let { deliverBatchDone(it) }
         // One per download follows everything for as long as the service runs, so no download there holds it by being followed.
         val explicitFollowed = if (each) emptySet() else NoticeFollow.explicitFollowed()
+        // A first observation can already be finished. Consume source receipts independently
+        // of the notification edges, even on the last poll before the service stops.
+        stagedNews = ctx?.let { c ->
+            runCatching {
+                newsCompletions.poll {
+                    !initialized || summary.busy > 0 || copying.isNotEmpty() ||
+                        res["torrents"] !is List<*> || res["downloads"] !is List<*> ||
+                        res["debrid_jobs"] !is List<*> || res["streaming"] !is Boolean ||
+                        torrents.any { it["state"] == "MOVING" } || videoBusy(c)
+                }
+            }.getOrElse {
+                abortNewsPoll()
+                null
+            }
+        }
         driveService(summary, notice, followShown, explicitFollowed)
         postFollowed(followShown, grouped)
         healthTick(torrents, summary)
@@ -2250,7 +2327,7 @@ object EngineHost {
                     // back to its storage tag instead, so it starts by itself when the card or the space is back.
                     call { NativeCore.nativeReleaseToHealth(id) }
                 } else {
-                    val res = call { NativeCore.nativeResume(id) }
+                    val res = admit { NativeCore.nativeResume(id) }
                     if (isOk(res)) { if (res["held"] != true) n++ else { heldForRoom++; if (res["for_others"] == true) heldForOthers++ } }
                 }
             }
@@ -2259,7 +2336,7 @@ object EngineHost {
             if (d["state"] == "paused" && (d["paused_by"] == null || d["paused_by"] == "user")) {
                 val id = d["id"] as? String ?: continue
                 if (only != null && DownloadNoticeModel.keyOfDownload(id) !in only) continue
-                val res = call { NativeCore.nativeResumeDownload(id) }
+                val res = admit { NativeCore.nativeResumeDownload(id) }
                 if (isOk(res)) { if (res["held"] != true) n++ else { heldForRoom++; if (res["for_others"] == true) heldForOthers++ } }
             } else if (keepsPause(d)) {
                 // A wait for its link that Pause all or Stop Maglev marked: Rust's resume takes the mark away, so the link
@@ -2328,7 +2405,7 @@ object EngineHost {
     fun resolveMetadata(source: String, timeoutMs: Long): Map<String, Any?> {
         val (src, failure) = localizeSource(source)
         if (failure != null) return failure
-        val res = call { NativeCore.nativeResolveMetadata(src, timeoutMs) }
+        val res = admit { NativeCore.nativeResolveMetadata(src, timeoutMs) }
         if (src != source && isTempCopy(source)) File(src).delete()
         return res
     }
@@ -2396,22 +2473,24 @@ object EngineHost {
         // sees the torrent between the two. A magnet's add only registers it, and a file's add (a web address is a file
         // by now) is local and short. Nothing that waits on the network runs under this lock.
         var pausedForAll = false
-        val res = NotStarted.held {
-            val added = if (TorrentFetcher.isWeb(src)) {
-                // Only without a context, which has no marks to keep either: Rust would fetch it under the lock.
-                Json.failure("NOT_INITIALIZED", "The engine is not running")
-            } else {
-                call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
-            }
-            val addedId = added["id"] as? String
-            if (c != null && isOk(added) && addedId != null) {
-                NotStarted.onAdded(c, DownloadNoticeModel.keyOfTorrent(addedId), queued)
-                // A Pause all that came while the .torrent was fetched ran before this torrent was there to pause.
-                if (!queued && !userPaused && pauseAlls.get() != pausesBefore) {
-                    pausedForAll = tree != null || isOk(call { NativeCore.nativePause(addedId) })
+        val res = copying.changeRows {
+            NotStarted.held {
+                val added = if (TorrentFetcher.isWeb(src)) {
+                    // Only without a context, which has no marks to keep either: Rust would fetch it under the lock.
+                    Json.failure("NOT_INITIALIZED", "The engine is not running")
+                } else {
+                    admit { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
                 }
+                val addedId = added["id"] as? String
+                if (c != null && isOk(added) && addedId != null) {
+                    NotStarted.onAdded(c, DownloadNoticeModel.keyOfTorrent(addedId), queued)
+                    // A Pause all that came while the .torrent was fetched ran before this torrent was there to pause.
+                    if (!queued && !userPaused && pauseAlls.get() != pausesBefore) {
+                        pausedForAll = tree != null || isOk(call { NativeCore.nativePause(addedId) })
+                    }
+                }
+                added
             }
-            added
         }
         val newId = res["id"] as? String
         if (pausedForAll && newId != null) savePausedByAll(pausedByAll() + DownloadNoticeModel.keyOfTorrent(newId))
@@ -2454,13 +2533,21 @@ object EngineHost {
                 }
             }
             // Maglev's own check, not the user's: it must not let a torrent held for missing files go.
-            if (read > 0) call { NativeCore.nativeRecheck(id, false) }
+            if (read > 0) admit { NativeCore.nativeRecheck(id, false) }
         } catch (t: Throwable) {
             Log.w(TAG, "could not read the folder's files into staging", t)
         } finally {
-            if (!userPaused) call { NativeCore.nativeResume(id) }
+            if (!userPaused) admit { NativeCore.nativeResume(id) }
             pollNow()
         }
+    }
+
+    /** A removal erases the copy marker. Preserve only verified generation keys before that point. */
+    private fun preservePublication(id: String, marker: String) {
+        val c = ctx ?: return
+        runCatching {
+            if (StorageManager.wasCopied(c, marker)) newsCompletions.beforeRemoval(id, marker)
+        }.onFailure { newsUnknown() }
     }
 
     fun deleteTorrent(id: String, deleteFiles: Boolean): Map<String, Any?> {
@@ -2471,7 +2558,24 @@ object EngineHost {
         // Delete with files removes the copies Maglev recorded in the user's folder, and nothing else there.
         // They are removed from the folder the record names, while access to it is still held; with no known folder nothing is.
         val copies = if (deleteFiles) ctx?.let { StorageManager.copiesToDelete(it, id) } else null
-        val res = clearedFirst(DownloadNoticeModel.keyOfTorrent(id)) { call { NativeCore.nativeDelete(id, deleteFiles) } }
+        preservePublication(id, id)
+        // Snapshot the original paths before retiring the marker. Provider work stays outside the lock.
+        val names = if (staged != null) ctx?.let { StorageManager.copyNames(it, id) } else null
+        val res = copying.changeRows {
+            val removed = clearedFirst(DownloadNoticeModel.keyOfTorrent(id)) {
+                call { NativeCore.nativeDelete(id, deleteFiles) }
+            }
+            if (isOk(removed)) {
+                copying.retire(id, deleteFiles) {
+                    awaitingPublication.remove(id)
+                    ctx?.let {
+                        newsCompletions.forgetMarker(id)
+                        StorageManager.clearCopied(it, id)
+                    }
+                }
+            }
+            removed
+        }
         if (isOk(res)) {
             val c = ctx
             if (copies != null && c != null) {
@@ -2483,10 +2587,7 @@ object EngineHost {
                     }
                 }
             }
-            // The free needs the copy record, so it is read before the record is cleared.
-            if (staged != null && c != null) freeStagedAsync(c, staged.first, staged.second, StorageManager.copyNames(c, id))
-            ctx?.let { StorageManager.clearCopied(it, id) }
-            if (copying.contains(id)) cancelledCopies.add(id)
+            if (staged != null && c != null && names != null) freeStagedAsync(c, staged.first, staged.second, names)
             copyFailedAt.remove(id)
             copyNoAutoRetry.remove(id)
             dropPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
@@ -2531,6 +2632,8 @@ object EngineHost {
             val id = t["id"] as? String ?: continue
             val folder = t["output_folder"] as? String ?: continue
             if (!StorageManager.isStagingPath(c, folder) || !StorageManager.isCopied(c, id, folder, treeStr)) continue
+            // An outstanding publication must survive a seed-limit stop, including a failed poll.
+            if (id in copying || id in awaitingPublication || stagedNews?.settled?.contains(id) != true) continue
             if (!seedLimitFreed.add(id)) continue
             // Marked before the free starts, so a Resume tapped while files are being deleted is already answered;
             // taken back when nothing was freed.
@@ -3061,7 +3164,7 @@ object EngineHost {
                 return Json.failure("DISK_FULL", "Not enough free space in that folder to move this torrent.")
             }
         }
-        val res = call { NativeCore.nativeMoveStorage(id, dest) }
+        val res = admit { NativeCore.nativeMoveStorage(id, dest) }
         pollNow()
         return res
     }
@@ -3272,7 +3375,7 @@ object EngineHost {
     private fun startTakeOver(c: Context, id: String, tree: android.net.Uri?) {
         ioScope.launch {
             // Continue starts the torrent once its files are over, also one that was added with Add to queue.
-            if (isOk(call { NativeCore.nativeTakeOver(id, com.maglev.engine.storage.Takeover.Io(c, tree)) })) {
+            if (isOk(admit { NativeCore.nativeTakeOver(id, com.maglev.engine.storage.Takeover.Io(c, tree)) })) {
                 NotStarted.clear(c, DownloadNoticeModel.keyOfTorrent(id))
             }
             pollNow()
@@ -3297,7 +3400,7 @@ object EngineHost {
             "folder" to folder,
             "pickAt" to com.maglev.engine.storage.Takeover.pickAt(java.io.File(StorageManager.activeTarget(c).path), folder),
         )
-        val res = call { NativeCore.nativeTakeOverDownload(id, com.maglev.engine.storage.Takeover.Io(c, tree)) }
+        val res = admit { NativeCore.nativeTakeOverDownload(id, com.maglev.engine.storage.Takeover.Io(c, tree)) }
         if (isOk(res)) NotStarted.clear(c, DownloadNoticeModel.keyOfDownload(id))
         pollNow()
         return if (res["ok"] == true) mapOf("ok" to true, "needsFolder" to false) else res
@@ -3347,7 +3450,7 @@ object EngineHost {
         }
         resolvesInFlight.incrementAndGet()
         val res = try {
-            call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target) }
+            admit { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target) }
         } finally {
             resolvesInFlight.decrementAndGet()
         }
@@ -3778,28 +3881,33 @@ object EngineHost {
         // The lyrics hints (`lyrics_captions`, `lyrics_track`, `lyrics_artist`, `lyrics_private`) are Kotlin's alone; Rust has no use for them.
         val lyricsOpts = HashMap(opts)
         opts.keys.removeAll { it.startsWith("lyrics_") }
-        // A link from a video-site read (`fromRead`) gets the cookies yt-dlp's read set for it (TikTok refuses its links
-        // without them). Any other add, even of the same link, gets none.
-        com.maglev.engine.videosites.ReadCookies.addTo(opts, url)
-        // Rust's add and the mark are one step, as in addTorrent. The add only saves the record and starts the check.
-        val pausesBefore = pauseAlls.get()
-        val optsJson = Json.toJson(opts)
-        val added = NotStarted.held {
-            val added = call { NativeCore.nativeAddDownload(url, optsJson) }
-            if (c != null && isOk(added) && added["refresh_link"] != true) {
-                (added["id"] as? String)?.let { NotStarted.onAdded(c, DownloadNoticeModel.keyOfDownload(it), queued) }
+        val res = admitting {
+            val (added, optsJson, pausesBefore) = copying.changeRows {
+                // A link from a video-site read (`fromRead`) gets the cookies yt-dlp's read set for it (TikTok refuses its links
+                // without them). Any other add, even of the same link, gets none.
+                com.maglev.engine.videosites.ReadCookies.addTo(opts, url)
+                // Rust's add and the mark are one step, as in addTorrent. The add only saves the record and starts the check.
+                val pausesBefore = pauseAlls.get()
+                val optsJson = Json.toJson(opts)
+                val added = NotStarted.held {
+                    val added = call { NativeCore.nativeAddDownload(url, optsJson) }
+                    if (c != null && isOk(added) && added["refresh_link"] != true) {
+                        (added["id"] as? String)?.let { NotStarted.onAdded(c, DownloadNoticeModel.keyOfDownload(it), queued) }
+                    }
+                    added
+                }
+                Triple(added, optsJson, pausesBefore)
             }
-            added
-        }
-        val waitingId = (added["id"] as? String)?.takeIf { isOk(added) && added["refresh_link"] == true }
-        val res = if (waitingId != null) {
-            val paused = opts["paused"] == true
-            // A plain add is you starting it: `start` tells Rust so, and a download you paused before the restart that lost
-            // its link runs instead of pausing again (Rust re-pauses it for the app's own page read only).
-            val linkJson = if (paused) optsJson else Json.toJson(LinkedHashMap(opts).apply { put("start", true) })
-            giveWaitingLink(c, waitingId, url, linkJson, paused, pausesBefore)
-        } else {
-            added
+            val waitingId = (added["id"] as? String)?.takeIf { isOk(added) && added["refresh_link"] == true }
+            if (waitingId != null) {
+                val paused = opts["paused"] == true
+                // A plain add is you starting it: `start` tells Rust so, and a download you paused before the restart that lost
+                // its link runs instead of pausing again (Rust re-pauses it for the app's own page read only).
+                val linkJson = if (paused) optsJson else Json.toJson(LinkedHashMap(opts).apply { put("start", true) })
+                giveWaitingLink(c, waitingId, url, linkJson, paused, pausesBefore)
+            } else {
+                added
+            }
         }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
         // A song's words are looked up while it downloads; the conversion waits a short while for them (see LyricsStaging).
@@ -3844,7 +3952,7 @@ object EngineHost {
     fun pauseDownload(id: String) = call { NativeCore.nativePauseDownload(id) }.also { pollNow() }
     fun resumeDownload(id: String): Map<String, Any?> {
         val key = DownloadNoticeModel.keyOfDownload(id)
-        return clearedFirst(key) { call { NativeCore.nativeResumeDownload(id) } }.also {
+        return clearedFirst(key) { admit { NativeCore.nativeResumeDownload(id) } }.also {
             // A failed resume leaves it paused, so Pause all's list must still name it.
             if (isOk(it)) dropPausedByAll(key)
             pollNow()
@@ -3893,7 +4001,7 @@ object EngineHost {
     fun resumeTorrent(id: String): Map<String, Any?> {
         freedAtStopRefusal(id)?.let { return it }
         val key = DownloadNoticeModel.keyOfTorrent(id)
-        return clearedFirst(key) { call { NativeCore.nativeResume(id) } }.also {
+        return clearedFirst(key) { admit { NativeCore.nativeResume(id) } }.also {
             if (isOk(it)) dropPausedByAll(key)
             pollNow()
         }
@@ -3915,7 +4023,7 @@ object EngineHost {
      * running item, which starts the service (`ensureServiceStarted`) even while the schedule had it down.
      */
     private fun resumeExempt(key: String, block: () -> String): Map<String, Any?> {
-        val res = call(block)
+        val res = admit(block)
         if (isOk(res)) {
             forgetPausedByAll(key)
             ctx?.let { setWanted(it, true) }
@@ -3932,8 +4040,8 @@ object EngineHost {
         // would put it back under Not started. Trying again is a start by hand: the mark goes first, and a resume on top
         // lets it run.
         val res = clearedFirst(DownloadNoticeModel.keyOfDownload(id)) { hadMark ->
-            val retried = call { NativeCore.nativeRetryDownload(id, false) }
-            if (hadMark && isOk(retried) && retried["held"] != true) call { NativeCore.nativeResumeDownload(id) }
+            val retried = admit { NativeCore.nativeRetryDownload(id, false) }
+            if (hadMark && isOk(retried) && retried["held"] != true) admit { NativeCore.nativeResumeDownload(id) }
             retried
         }
         pollNow()
@@ -3958,11 +4066,14 @@ object EngineHost {
             DownloadFileCheck.Seen.ABSENT -> {}
         }
         val key = DL_PREFIX + id
-        StorageManager.clearCopied(c, key)
+        copying.retire(key, false) {
+            newsCompletions.forgetMarker(key)
+            StorageManager.clearCopied(c, key)
+        }
         mediaScanned.remove(key)
         copyFailedAt.remove(key)
         copyNoAutoRetry.remove(key)
-        val res = call { NativeCore.nativeRetryDownload(id, false) }
+        val res = admit { NativeCore.nativeRetryDownload(id, false) }
         if (isOk(res)) missingDownloads.remove(id)
         pollNow()
         return res
@@ -3999,7 +4110,7 @@ object EngineHost {
         if (!AutoRetry.retryable(d)) return false
         if (governanceBlocked()) return null
         AutoRetry.countRound(c, id)
-        val res = call { NativeCore.nativeRetryDownload(id, true) }
+        val res = admit { NativeCore.nativeRetryDownload(id, true) }
         pollNow()
         return isOk(res)
     }
@@ -4011,24 +4122,32 @@ object EngineHost {
      */
     private fun removeDownload(id: String, deleteFiles: Boolean, onlyUnfinished: Boolean): Map<String, Any?> {
         // The document this download's copy created, read before the marker goes. Delete file removes only it.
-        val copyUri = if (deleteFiles && !onlyUnfinished) ctx?.let { StorageManager.copiedUri(it, DL_PREFIX + id) } else null
         val markKey = DownloadNoticeModel.keyOfDownload(id)
-        val res = clearedFirst(markKey) {
-            if (onlyUnfinished) call { NativeCore.nativeCancelDownload(id) } else call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
+        if (!onlyUnfinished) preservePublication(id, DL_PREFIX + id)
+        val key = DL_PREFIX + id
+        var copyUri: String? = null
+        val res = copying.changeRows {
+            val removed = clearedFirst(markKey) {
+                if (onlyUnfinished) call { NativeCore.nativeCancelDownload(id) } else call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
+            }
+            if (isOk(removed)) {
+                copying.retire(key, deleteFiles) {
+                    if (deleteFiles && !onlyUnfinished) copyUri = ctx?.let { StorageManager.copiedUri(it, key) }
+                    ctx?.let {
+                        newsCompletions.forgetMarker(key)
+                        StorageManager.clearCopied(it, key)
+                    }
+                }
+            }
+            removed
         }
         if (isOk(res)) {
             // Its MP3 cover picture goes too, not only after a finished conversion.
             ctx?.let { c -> Mp3Converter.deleteCover(c, coverByDownload.remove(id)) }
-            val key = DL_PREFIX + id
-            ctx?.let { StorageManager.clearCopied(it, key) }
             // Delete file also removes the copy in the chosen folder.
-            if (copyUri != null) {
-                try { ctx?.let { SafStorageManager.deleteDocument(it, android.net.Uri.parse(copyUri)) } }
+            copyUri?.let { uri ->
+                try { ctx?.let { SafStorageManager.deleteDocument(it, android.net.Uri.parse(uri)) } }
                 catch (t: Throwable) { Log.w(TAG, "could not delete the copy", t) }
-            }
-            if (copying.contains(key)) {
-                cancelledCopies.add(key)
-                if (deleteFiles) deleteCopyTargets.add(key)
             }
             copyFailedAt.remove(key)
             copyNoAutoRetry.remove(key)
@@ -4052,21 +4171,24 @@ object EngineHost {
     }
 
     fun refreshDownloadUrl(id: String, url: String, options: Map<String, Any?>): Map<String, Any?> {
-        @Suppress("UNCHECKED_CAST")
-        val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
-        // `start` is a plain add's own (giveWaitingLink): a link given here keeps a pause from before a restart.
-        opts.remove("start")
-        // A fresh link from reading the page again needs that read's cookies, like the first add (`ReadCookies`). The app
-        // marks such a link `fromRead` here too; Rust ignores the mark on a new link, so it only picks the cookies.
-        com.maglev.engine.videosites.ReadCookies.addTo(opts, url)
-        return call { NativeCore.nativeRefreshDownloadUrl(id, url, Json.toJson(opts)) }.also { pollNow() }
+        fun refresh(): Map<String, Any?> {
+            @Suppress("UNCHECKED_CAST")
+            val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+            // `start` is a plain add's own (giveWaitingLink): a link given here keeps a pause from before a restart.
+            opts.remove("start")
+            // A fresh link from reading the page again needs that read's cookies, like the first add (`ReadCookies`). The app
+            // marks such a link `fromRead` here too; Rust ignores the mark on a new link, so it only picks the cookies.
+            com.maglev.engine.videosites.ReadCookies.addTo(opts, url)
+            return call { NativeCore.nativeRefreshDownloadUrl(id, url, Json.toJson(opts)) }
+        }
+        return admitting { refresh() }.also { pollNow() }
     }
 
     /** The user allows the typed host of a download that failed with LAN_ADDRESS. The caller retries afterwards. */
     fun allowLanHost(id: String) = call { NativeCore.nativeAllowLanHost(id) }
 
     /** The answer for a download that waits on a file already in its folder: keep, again, continue or start_over. */
-    fun resolveExistingDownload(id: String, action: String) = call { NativeCore.nativeResolveExistingDownload(id, action) }.also {
+    fun resolveExistingDownload(id: String, action: String) = admit { NativeCore.nativeResolveExistingDownload(id, action) }.also {
         if (isOk(it)) ctx?.let { c -> NotStarted.clear(c, DownloadNoticeModel.keyOfDownload(id)) }
         pollNow()
     }
@@ -4279,6 +4401,18 @@ object EngineHost {
         }
     }
 
+    /** Native removal can survive a crash that leaves Android's old paths intact.
+     * Drop only the stale bookkeeping so a new copy must choose a free filename. */
+    private fun currentCopy(c: Context, marker: String, id: String, folder: String, tree: String): Boolean =
+        synchronized(copying) {
+            if (!StorageManager.isCopied(c, marker, folder, tree)) return false
+            val key = stagedNews?.waiting?.get(id) ?: return true
+            if (newsCompletions.ownsMarker(marker, key)) return true
+            newsCompletions.forgetMarker(marker)
+            StorageManager.clearCopied(c, marker)
+            return false
+        }
+
     /** Copies finished staging torrents into the user's tree. Idempotent, retried after failures. */
     private fun copyStagedTorrents(torrents: List<Map<String, Any?>>) {
         val c = ctx ?: return
@@ -4290,22 +4424,39 @@ object EngineHost {
             val folder = t["output_folder"] as? String ?: continue
             val sortedInto = (t["sorted_into"] as? String)?.takeIf { it.isNotBlank() }
             if (!isFinished(t)) continue
-            if (!StorageManager.isStagingPath(c, folder) || StorageManager.isCopied(c, id, folder, treeStr)) continue
+            if (!StorageManager.isStagingPath(c, folder)) continue
+            if (copyPoll !== copying.snapshot()) return
+            if (id in copying) continue
+            if (currentCopy(c, id, id, folder, treeStr)) {
+                if (id in awaitingPublication || stagedNews?.waiting?.containsKey(id) == true) {
+                    recordTorrentPublication(stagedNews, id, replay = true)
+                }
+                continue
+            }
             val failedAt = copyFailedAt[id]
             if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < COPY_RETRY_MS) continue
             if (copyNoAutoRetry.contains(id)) continue
-            if (!copying.add(id)) continue
+            val work = copying.start(copyPoll, id, stagedNews) ?: continue
+            News.activity(c, true)
             ioScope.launch {
                 try {
-                    copyOne(c, tree, id, folder, sortedInto)
+                    copyOne(c, tree, id, folder, sortedInto, work)
                 } finally {
-                    copying.remove(id)
+                    copying.finish(work)
+                    if (StorageManager.isCopied(c, id, folder, treeStr)) pollNow()
                 }
             }
         }
     }
 
-    private fun copyOne(c: Context, tree: android.net.Uri, id: String, folder: String, sortedInto: String? = null) {
+    private fun recordTorrentPublication(generations: NewsCompletions.Snapshot?, id: String, replay: Boolean) {
+        if (newsCompletions.record(generations, id, replay)) awaitingPublication.remove(id)
+        else awaitingPublication.add(id)
+    }
+
+    private fun copyOne(
+        c: Context, tree: android.net.Uri, id: String, folder: String, sortedInto: String?, work: CopyOwners.Work,
+    ) {
         val detail = call { NativeCore.nativeGetDetail(id) }
         if (!isOk(detail)) return
         val cache = SafStorageManager.SafDocumentCache()
@@ -4318,9 +4469,10 @@ object EngineHost {
         // A record made for another folder is not used here: a same-named file in this folder is the user's.
         val earlier = StorageManager.copiedFilesIn(c, id, treeStr) ?: emptyMap()
         for (f in Json.list(detail["files"])) {
-            val rel = f["path"] as? String ?: continue
             if (f["included"] == false) continue
+            val rel = (f["path"] as? String)?.takeIf { it.isNotBlank() } ?: return
             if (Json.long(f["progress_bytes"]) < Json.long(f["length"])) { error = "Not all files are complete yet"; break }
+            if (work.retired) return
             val destRel = if (prefix.isNotEmpty()) "$prefix/$rel" else rel
             // A file of the user's in the way gets a free name; the path written is recorded for every later reader.
             var recordedTarget: String? = null
@@ -4328,7 +4480,7 @@ object EngineHost {
                 c, tree, destRel, File(folder, rel), earlier[rel],
                 record = {
                     recordedTarget = it
-                    StorageManager.recordCopiedFile(c, id, rel, it, treeStr)
+                    copying.commit(work) { StorageManager.recordCopiedFile(c, id, rel, it, treeStr) }
                 },
                 cache = cache,
             )
@@ -4339,18 +4491,25 @@ object EngineHost {
             }
             val written = r.writtenRel ?: destRel
             if (recordedTarget != written) {
-                StorageManager.recordCopiedFile(c, id, rel, written, treeStr)
+                if (!copying.commit(work) { StorageManager.recordCopiedFile(c, id, rel, written, treeStr) }) return
             }
             copiedRels.add(written)
         }
-        if (cancelledCopies.remove(id)) return // deleted while copying
+        if (work.retired) return
         if (error == null) {
-            StorageManager.markCopied(c, id, folder, treeStr)
-            if (prefix.isNotEmpty()) StorageManager.markCopiedPrefix(c, id, prefix)
-            if (fellBack) {
-                StorageManager.markSortFallback(c, id)
-                forceEmit = true
+            if (copiedRels.isEmpty()) return
+            // A verified marker enables a silent retry. It cannot alone authorize seed-limit cleanup.
+            val installed = copying.commit(work) {
+                newsCompletions.markVerified(id, work.snapshot, id)
+                recordTorrentPublication(work.snapshot, id, replay = false)
+                StorageManager.markCopied(c, id, folder, treeStr)
+                if (prefix.isNotEmpty()) StorageManager.markCopiedPrefix(c, id, prefix)
+                if (fellBack) {
+                    StorageManager.markSortFallback(c, id)
+                    forceEmit = true
+                }
             }
+            if (!installed) return
             copyNoAutoRetry.remove(id)
             if (copyFailedAt.remove(id) != null) Notifications.cancel(c, Notifications.copyFailedId(id))
             lastCopyError = null
@@ -4389,19 +4548,49 @@ object EngineHost {
             val name = d["name"] as? String ?: continue
             val sortedInto = (d["sorted_into"] as? String)?.takeIf { it.isNotBlank() }
             val key = DL_PREFIX + id
-            if (!StorageManager.isStagingPath(c, folder) || StorageManager.isCopied(c, key, folder, treeStr)) continue
+            if (!StorageManager.isStagingPath(c, folder)) continue
+            if (copyPoll !== copying.snapshot()) return
+            if (key in copying) continue
+            if (currentCopy(c, key, id, folder, treeStr)) {
+                // Keep the exact pending document through a failed receipt write or missing generation.
+                // Retry only the handoff, never create a second copy or adopt a same-named file.
+                if (stagedNews?.known(id) == true) {
+                    val pending = StorageManager.pendingFinal(c, key) ?: continue
+                    if (pending.doc == null || pending.doc != StorageManager.copiedUri(c, key)) continue
+                    if (!newsCompletions.record(stagedNews, id, replay = true)) continue
+                    val prefix = StorageManager.copiedPrefix(c, key)
+                    val rel = if (prefix.isNullOrEmpty()) pending.name else "$prefix/${pending.name}"
+                    StorageManager.clearPendingFinal(c, key)
+                    ioScope.launch {
+                        if (StorageManager.isCopied(c, key, folder, treeStr) &&
+                            StorageManager.copiedUri(c, key) == pending.doc && StorageManager.customUri(c) == treeStr
+                        ) freeStagedLink(c, folder, name, rel)
+                    }
+                }
+                continue
+            }
             val failedAt = copyFailedAt[key]
             if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < COPY_RETRY_MS) continue
             if (copyNoAutoRetry.contains(key)) continue
-            if (!copying.add(key)) continue
+            val work = copying.start(copyPoll, key, stagedNews) ?: continue
+            News.activity(c, true)
             ioScope.launch {
                 try {
-                    copyOneDownload(c, tree, key, folder, name, sortedInto)
+                    copyOneDownload(c, tree, key, folder, name, sortedInto, work)
                 } finally {
-                    copying.remove(key)
+                    try {
+                        if (work.retired) StorageManager.clearPendingFinal(c, key)
+                    } finally {
+                        copying.finish(work)
+                    }
+                    if (StorageManager.isCopied(c, key, folder, treeStr)) pollNow()
                 }
             }
         }
+    }
+
+    private fun freeStagedLink(c: Context, folder: String, name: String, copiedRel: String) {
+        try { StorageManager.freeStagedDownload(c, folder, name, copiedRel) } catch (t: Throwable) { Log.w(TAG, "staged cleanup failed", t) }
     }
 
     private fun copyOneDownload(
@@ -4410,37 +4599,41 @@ object EngineHost {
         key: String,
         folder: String,
         name: String,
-        sortedInto: String? = null,
+        sortedInto: String?,
+        work: CopyOwners.Work,
     ) {
         val source = File(folder, name)
         // Always a new file in the user's folder (a free name when `name` is taken); never an existing one.
         val outcome = SafStorageManager.copyNewFileIntoTree(c, tree, name, source, pendingKey = key, subfolder = sortedInto)
         val error = outcome.error
-        if (cancelledCopies.remove(key)) {
-            // Removed while copying. A failed copy already removed what it created. A complete one stays unless
-            // Delete file was asked, and then exactly the document this copy created goes.
-            val deleteAsked = deleteCopyTargets.remove(key)
-            val created = outcome.uri
-            if (deleteAsked && created != null) {
-                try { SafStorageManager.deleteDocument(c, created) } catch (t: Throwable) { Log.w(TAG, "could not delete the copy", t) }
-            }
-            return
-        }
         val created = outcome.uri
         if (error == null && created != null) {
             val target = outcome.name ?: name
             val actualSub = outcome.resolvedSubfolder?.takeIf { it.isNotEmpty() }
                 ?: sortedInto?.takeIf { !it.isNullOrBlank() }
             val copiedRel = if (!outcome.fellBackToRoot && actualSub != null) "$actualSub/$target" else target
-            StorageManager.markCopied(c, key, folder, tree.toString())
-            StorageManager.markCopiedUri(c, key, created.toString())
-            if (!outcome.fellBackToRoot && actualSub != null) {
-                StorageManager.markCopiedPrefix(c, key, actualSub)
+            var recorded = false
+            val installed = copying.commit(work) {
+                newsCompletions.markVerified(key, work.snapshot, key.removePrefix(DL_PREFIX))
+                recorded = newsCompletions.record(work.snapshot, key.removePrefix(DL_PREFIX))
+                StorageManager.markCopiedUri(c, key, created.toString())
+                if (!outcome.fellBackToRoot && actualSub != null) {
+                    StorageManager.markCopiedPrefix(c, key, actualSub)
+                }
+                // A restart that sees the copied marker must also see the exact document to reconcile.
+                StorageManager.markCopied(c, key, folder, tree.toString())
+                if (recorded) StorageManager.clearPendingFinal(c, key)
+                if (outcome.fellBackToRoot) {
+                    StorageManager.markSortFallback(c, key)
+                    forceEmit = true
+                }
             }
-            StorageManager.clearPendingFinal(c, key)
-            if (outcome.fellBackToRoot) {
-                StorageManager.markSortFallback(c, key)
-                forceEmit = true
+            if (!installed) {
+                // Only Delete file permits discarding the document made by this worker.
+                if (work.deleteTarget) {
+                    try { SafStorageManager.deleteDocument(c, created) } catch (t: Throwable) { Log.w(TAG, "could not delete the copy", t) }
+                }
+                return
             }
             val downloadId = key.removePrefix(DL_PREFIX)
             val noticeKey = DownloadNoticeModel.keyOfDownload(downloadId)
@@ -4472,8 +4665,9 @@ object EngineHost {
             if (treePath != null && mediaScanned.add(key)) {
                 try { scanPaths(c, treePath, listOf(copiedRel)) } catch (t: Throwable) { Log.w(TAG, "media scan failed", t) }
             }
-            try { StorageManager.freeStagedDownload(c, folder, name, copiedRel) } catch (t: Throwable) { Log.w(TAG, "staged cleanup failed", t) }
+            if (recorded && !work.retired) freeStagedLink(c, folder, name, copiedRel)
         } else {
+            if (work.retired) return
             val firstFailure = copyFailedAt.put(key, SystemClock.elapsedRealtime()) == null
             if (outcome.notWhole && source.length() > FAT32_MAX_FILE) {
                 copyNoAutoRetry.add(key)
