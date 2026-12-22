@@ -3886,6 +3886,22 @@ mod tests {
         assert_eq!(only_job(&r).phase, Phase::Cancelling);
     }
 
+    #[tokio::test]
+    async fn a_hand_over_waits_for_the_current_poll_to_release_the_job() {
+        let r = rig("hand_poll");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| j.phase = Phase::Cloud);
+        assert!(r.jobs.busy.lock().insert(id.clone()));
+        let err = r.jobs.hand_to_torrent(&id).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidState);
+        assert_eq!(err.message, "Try again when the transfer stops");
+        assert_eq!(only_job(&r).phase, Phase::Cloud);
+        assert!(r.jobs.busy.lock().remove(&id));
+        r.jobs.hand_to_torrent(&id).unwrap();
+        assert_eq!(only_job(&r).phase, Phase::Cancelling);
+    }
+
     // The job moved on while the torrent engine added the torrent: the job is cancelled, so the files never come down
     // twice.
     #[tokio::test]
