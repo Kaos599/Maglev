@@ -39,12 +39,35 @@ pub(super) fn judge_gate(
 }
 
 impl MaglevEngine {
+    /// An earlier snapshot may still own an Arc after a failed store or a same-hash retry.
+    pub(super) fn owns_handle(&self, h: &Handle20) -> bool {
+        self.session.get(TorrentIdOrHash::Id(h.id())).is_some_and(|current| Arc::ptr_eq(&current, h))
+    }
+
     /// Judges every torrent whose check has ended and that still has a `gate`. Returns the ids still waiting for
     /// their check: the planner must not touch those. Runs under the tick lock, before the planner.
     pub(super) async fn run_gates(&self, handles: &[Handle20]) -> HashSet<String> {
-        let mut waiting = HashSet::new();
+        // Sample after taking the handle snapshot. Anything still being added stays
+        // visible to metadata cleanup, but neither file checks nor rules may start it.
+        let mut waiting: HashSet<String> = self.admitting.lock().keys().cloned().collect();
+        {
+            let meta = self.meta.lock();
+            for h in handles {
+                let id = h.info_hash().as_string();
+                if meta.get(&id).is_some_and(|m| m.host_ticket.is_some()) {
+                    waiting.insert(id);
+                }
+            }
+        }
         for h in handles {
             let id = h.info_hash().as_string();
+            if waiting.contains(&id) {
+                continue;
+            }
+            if !self.owns_handle(h) {
+                waiting.insert(id);
+                continue;
+            }
             let gate: Vec<u32> = self.meta.lock().get(&id).map(|m| m.gate.clone()).unwrap_or_default();
             if gate.is_empty() {
                 continue;
@@ -73,6 +96,10 @@ impl MaglevEngine {
                 )
             })
             .await;
+            if !self.owns_handle(h) {
+                waiting.insert(id);
+                continue;
+            }
             let Ok(verdict) = verdict else {
                 waiting.insert(id);
                 continue;

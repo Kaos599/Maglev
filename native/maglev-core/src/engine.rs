@@ -506,10 +506,14 @@ pub struct MaglevEngine {
     /// that polls `effective_config` does not decode a tens-of-MB list each time. Leaf lock: never held across I/O.
     blocklist_count_cache: Mutex<Option<BlocklistCountEntry>>,
     tick_lock: tokio::sync::Mutex<()>,
+    /// Counts overlapping adds by hash. Only the marker survives across session I/O.
+    admitting: Arc<Mutex<HashMap<String, usize>>>,
     last_save: Mutex<Instant>,
     stream: StreamServer,
     default_dir: PathBuf,
     peer_cache: Mutex<HashMap<String, (u64, u64, Instant)>>,
+    #[cfg(test)]
+    after_inspection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pending_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     tick_task: Mutex<Option<JoinHandle<()>>>,
     shutting_down: AtomicBool,
@@ -1126,10 +1130,13 @@ impl MaglevEngine {
             blocked: Mutex::new(blocked),
             blocklist_count_cache: Mutex::new(None),
             tick_lock: tokio::sync::Mutex::new(()),
+            admitting: Arc::default(),
             last_save: Mutex::new(Instant::now()),
             stream,
             default_dir,
             peer_cache: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            after_inspection: Mutex::new(None),
             pending_tasks: Mutex::new(HashMap::new()),
             tick_task: Mutex::new(None),
             shutting_down: AtomicBool::new(false),

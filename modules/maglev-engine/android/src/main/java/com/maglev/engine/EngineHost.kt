@@ -2088,7 +2088,7 @@ object EngineHost {
         }
     }
 
-    /** The torrent and link lists and the Not started marks, read under the lock an add holds over Rust's part and its mark. */
+    /** The torrent and link lists and the Not started marks, read under the lock used to publish queue marks. */
     private fun listWithMarks(): Pair<Map<String, Any?>, Set<String>> = NotStarted.held {
         val list = call { NativeCore.nativeListTorrents() }
         list to (ctx?.let { NotStarted.marks(it) } ?: emptySet())
@@ -2205,7 +2205,7 @@ object EngineHost {
     fun resumeAll(onlyPausedByAll: Boolean = false): Map<String, Any?> {
         // A startup hold kept for a stop's failed pause would leave everything below held: try that pause again first.
         retryHeldStart()
-        // The list and the marks are read together under the lock an add holds over Rust's part and its mark, so an item
+        // The list and the marks are read together under the lock used to publish queue marks, so an item
         // that is added right now is either not in the list yet or already marked.
         val (list, marks) = listWithMarks()
         if (!isOk(list)) return list
@@ -2392,29 +2392,34 @@ object EngineHost {
             opts["paused"] = true
             opts["keep_missing_files"] = true
         }
-        // Rust's add and the mark are one step: Resume all reads the list and the marks under the same lock, so it never
-        // sees the torrent between the two. A magnet's add only registers it, and a file's add (a web address is a file
-        // by now) is local and short. Nothing that waits on the network runs under this lock.
+        if (TorrentFetcher.isWeb(src)) return Json.failure("NOT_INITIALIZED", "The engine is not running")
+        // Rust keeps only this add out of lists and scheduling until its mark is ready.
+        // Inspection and persistence can stall without blocking any other queue action.
+        val ticket = java.util.UUID.randomUUID().toString()
+        opts["host_ticket"] = ticket
+        val res = call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
+        val newId = res["id"] as? String
+        // Pause all reads the list under this same lock. It either sees the
+        // released row or its counter tells us to release the row paused.
         var pausedForAll = false
-        val res = NotStarted.held {
-            val added = if (TorrentFetcher.isWeb(src)) {
-                // Only without a context, which has no marks to keep either: Rust would fetch it under the lock.
-                Json.failure("NOT_INITIALIZED", "The engine is not running")
-            } else {
-                call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
-            }
-            val addedId = added["id"] as? String
-            if (c != null && isOk(added) && addedId != null) {
-                NotStarted.onAdded(c, DownloadNoticeModel.keyOfTorrent(addedId), queued)
-                // A Pause all that came while the .torrent was fetched ran before this torrent was there to pause.
-                if (!queued && !userPaused && pauseAlls.get() != pausesBefore) {
-                    pausedForAll = tree != null || isOk(call { NativeCore.nativePause(addedId) })
+        try {
+            NotStarted.held {
+                pausedForAll = isOk(res) && newId != null && !queued && !userPaused &&
+                    pauseAlls.get() != pausesBefore
+                try {
+                    if (c != null && isOk(res) && newId != null) {
+                        NotStarted.onAdded(c, DownloadNoticeModel.keyOfTorrent(newId), queued)
+                    }
+                } finally {
+                    if (!pausedForAll) call { NativeCore.nativeFinishTorrentAdd(ticket, false) }
                 }
             }
-            added
+            if (pausedForAll && newId != null) savePausedByAll(pausedByAll() + DownloadNoticeModel.keyOfTorrent(newId))
+        } finally {
+            // The ticket still hides this row. Persisting a pause may flush
+            // metadata, so do that work outside the marks lock.
+            if (pausedForAll) call { NativeCore.nativeFinishTorrentAdd(ticket, true) }
         }
-        val newId = res["id"] as? String
-        if (pausedForAll && newId != null) savePausedByAll(pausedByAll() + DownloadNoticeModel.keyOfTorrent(newId))
         if (tree != null && c != null && isOk(res) && newId != null && res["needs_choice"] == null) {
             ioScope.launch { readTreeFilesIn(c, newId, android.net.Uri.parse(tree), userPaused || pausedForAll) }
         }

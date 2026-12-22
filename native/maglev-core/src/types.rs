@@ -230,6 +230,8 @@ pub struct Detail {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct AddOptions {
+    /// Android releases this ticket after its queue mark is settled.
+    pub host_ticket: Option<String>,
     pub only_files: Option<Vec<u32>>,
     pub paused: bool,
     pub output_folder: Option<String>,

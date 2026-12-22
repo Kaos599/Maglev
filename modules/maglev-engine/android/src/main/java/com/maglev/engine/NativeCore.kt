@@ -55,6 +55,7 @@ object NativeCore {
     @JvmStatic external fun nativeResolveActivity(infoHash: String): String
     @JvmStatic external fun nativeCancelResolve(infoHash: String): String
     @JvmStatic external fun nativeAddTorrent(source: String, optionsJson: String): String
+    @JvmStatic external fun nativeFinishTorrentAdd(ticket: String, pauseForAll: Boolean): String
     /** Continue for a torrent held for another app's files. Blocks for the whole copy. [io] is a [com.maglev.engine.storage.Takeover.Io]. */
     @JvmStatic external fun nativeTakeOver(id: String, io: Any): String
     @JvmStatic external fun nativeCancelTakeOver(id: String): String

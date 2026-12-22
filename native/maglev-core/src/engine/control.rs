@@ -7,6 +7,21 @@ use crate::http_dl::driver::need_on_volume;
 impl MaglevEngine {
     // ---- user actions ---------------------------------------------------------------------------
 
+    /// Shared by an explicit pause and an add that missed Pause all while hidden.
+    pub(super) fn mark_user_paused(m: &mut TorrentMeta) {
+        // A torrent held for the user's folder choice is already stopped, and its tag is what
+        // lets Pick a folder start it. Marking it user-paused would leave it stopped after that.
+        let held = m.health.as_deref() == Some(HEALTH_FILES_FOREIGN) && m.pending.is_some();
+        if !held {
+            m.paused_by = Some(PAUSED_BY_USER.to_string());
+        }
+        m.queued = false;
+        // A pause by the user ends "Resume anyway".
+        m.allowed_anyway = false;
+        m.allowed_anyway_seeding = false;
+        m.user_gen = m.user_gen.wrapping_add(1);
+    }
+
     pub fn pause(&self, id: &str) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
@@ -18,21 +33,7 @@ impl MaglevEngine {
                     meta.insert(&id, default_meta(hh, now_secs()));
                 }
             }
-            let found = meta
-                .update(&id, |m| {
-                    // A torrent held for the user's folder choice is already stopped, and its tag is what
-                    // lets Pick a folder start it. Marking it user-paused would leave it stopped after that.
-                    let held = m.health.as_deref() == Some(HEALTH_FILES_FOREIGN) && m.pending.is_some();
-                    if !held {
-                        m.paused_by = Some(PAUSED_BY_USER.to_string());
-                    }
-                    m.queued = false;
-                    // A pause by the user ends "Resume anyway".
-                    m.allowed_anyway = false;
-                    m.allowed_anyway_seeding = false;
-                    m.user_gen = m.user_gen.wrapping_add(1);
-                })
-                .is_some();
+            let found = meta.update(&id, Self::mark_user_paused).is_some();
             if !found {
                 return Err(EngineError::not_found());
             }
@@ -475,9 +476,18 @@ impl MaglevEngine {
     pub fn delete(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
-        if let Some(t) = self.pending_tasks.lock().remove(&id) {
-            t.abort();
-        }
+        // Before publication, removing the registration invalidates the inspector.
+        // Once publication wins, do not interrupt its store or hold up other hashes.
+        let _removal = {
+            let meta = self.meta.lock();
+            if self.admitting.lock().contains_key(&id) || meta.get(&id).is_some_and(|m| m.host_ticket.is_some()) {
+                return Err(EngineError::new(ErrorCode::Unsupported, "This torrent is being added. Try again in a moment."));
+            }
+            if let Some(t) = self.pending_tasks.lock().remove(&id) {
+                t.abort();
+            }
+            super::add::AdmissionGuard::new(self, &id)
+        };
         let had_handle = self.find(hash).is_some();
         if had_handle {
             self.run(DELETE_TIMEOUT, async {

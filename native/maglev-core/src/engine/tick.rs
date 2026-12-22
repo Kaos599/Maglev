@@ -219,6 +219,10 @@ impl MaglevEngine {
         snap_gen: &HashMap<String, u64>,
     ) {
         let id = a.id().to_string();
+        // File checks and earlier actions can yield after the snapshot was validated.
+        if by_id.get(&id).is_some_and(|h| !self.owns_handle(h)) {
+            return;
+        }
         let expected = snap_gen.get(&id).copied().unwrap_or(0);
         match &a {
             Action::Pause { .. } | Action::Park { .. } => {
@@ -325,6 +329,16 @@ impl MaglevEngine {
         // the plan until they are.
         let gated = self.run_gates(&handles).await;
         self.release_seed_stops(&handles, &gated);
+        self.plan_from_handles(handles, gated, elapsed).await;
+    }
+
+    /// Called under tick_lock. Neither the handle snapshot nor its file gates cover later adds.
+    pub(super) async fn plan_from_handles(
+        &self,
+        handles: Vec<Handle20>,
+        gated: HashSet<String>,
+        elapsed: Duration,
+    ) {
         let now = now_secs();
         let cfg = self.config.lock().clone();
         let blocked = self.blocked.lock().clone();
@@ -340,7 +354,7 @@ impl MaglevEngine {
         // Finished torrents with no file snapshot yet and magnets that gave up.
         let mut to_snapshot: Vec<(String, Handle20)> = Vec::new();
         let mut to_unsnapshot: Vec<String> = Vec::new();
-        let mut gave_up: Vec<String> = Vec::new();
+        let mut gave_up = Vec::new();
         // Torrents with every file skipped: kept paused and out of the plan.
         let mut parked: Vec<Handle20> = Vec::new();
         // Downloading torrents with no peer or no byte yet: candidates for the reachability log line.
@@ -540,6 +554,13 @@ impl MaglevEngine {
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in stale {
+                // A file can move from queued to published after the snapshot. Check
+                // the reservation first, then the handle it handed off, before removal.
+                if self.admitting.lock().contains_key(&id)
+                    || Id20::from_str(&id).is_ok_and(|hash| self.find(hash).is_some())
+                {
+                    continue;
+                }
                 meta.remove(&id);
             }
             self.progress_seen.lock().retain(|k, _| by_id.contains_key(k));
@@ -561,7 +582,8 @@ impl MaglevEngine {
                 if let Some(since) = m.resolving_since_ms {
                     if no_peers_due(since, now_ms, timeout_ms) {
                         m.health = Some(HEALTH_NO_PEERS.to_string());
-                        gave_up.push(id.clone());
+                        // Capture the expired task now. A later retry can reuse this hash.
+                        gave_up.push(self.pending_tasks.lock().remove(id));
                     }
                 }
             }
@@ -575,10 +597,8 @@ impl MaglevEngine {
         // After the meta lock: the diag log takes its own lock only to pick ids, then reads librqbit without it.
         self.log_peer_reach(&stuck, &by_id);
         crate::boost_torrent::torrents_downloading(boost_wanted);
-        for id in &gave_up {
-            if let Some(t) = self.pending_tasks.lock().remove(id) {
-                t.abort();
-            }
+        for task in gave_up.iter().flatten() {
+            task.abort();
         }
 
         // `offline` pauses URL downloads only; torrents wait for peers on their own.

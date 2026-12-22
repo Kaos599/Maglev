@@ -305,6 +305,9 @@ impl MaglevEngine {
         let mut out: Vec<Snapshot> = Vec::with_capacity(handles.len());
         for h in &handles {
             let id = h.info_hash().as_string();
+            if meta.get(&id).is_some_and(|m| m.host_ticket.is_some()) {
+                continue;
+            }
             let stats = h.stats();
             let m = meta
                 .get(&id)
@@ -314,7 +317,7 @@ impl MaglevEngine {
             seen.insert(id);
         }
         for (id, m) in meta.data.torrents.iter() {
-            if seen.contains(id) {
+            if m.host_ticket.is_some() || seen.contains(id) {
                 continue;
             }
             if let Some(p) = &m.pending {

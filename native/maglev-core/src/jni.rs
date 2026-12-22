@@ -247,6 +247,23 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddTorrent(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFinishTorrentAdd(
+    mut env: JNIEnv,
+    _class: JClass,
+    ticket: JString,
+    pause_for_all: jboolean,
+) -> jstring {
+    let out = match read_str(&mut env, &ticket) {
+        Some(ticket) => guarded(|| with_engine(|e| {
+            e.finish_torrent_add(&ticket, pause_for_all != 0);
+            ok_empty()
+        })),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeListTorrents(
     mut env: JNIEnv,
     _class: JClass,

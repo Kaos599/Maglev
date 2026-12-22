@@ -57,6 +57,9 @@ pub struct PendingAdd {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct TorrentMeta {
+    /// A process restart has no caller waiting to finish the Android queue mark.
+    #[serde(skip)]
+    pub host_ticket: Option<String>,
     pub added_at: i64,
     pub paused_by: Option<String>,
     pub queued: bool,
