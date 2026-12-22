@@ -439,7 +439,7 @@ class VideoSitesTest {
         assertEquals(listOf(2, 3), info.photos.map { it.position })
         assertEquals(1080, info.photos[0].width)
         assertTrue(info.photos[0].url.endsWith("p1080.jpg"))
-        assertTrue(info.photos[0].preview.endsWith("p150.jpg"))
+        assertTrue(info.photos[0].preview?.endsWith("p150.jpg") == true)
         assertEquals("Post by someone 2.jpg", VideoSiteInfo.photoFileName(info.copy(title = "Post by someone"), info.photos[0]))
     }
 

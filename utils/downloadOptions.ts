@@ -239,7 +239,7 @@ export function postItemTiles(
   const count = { photo: photos.length, video: videos.length };
   const seen = { photo: 0, video: 0 };
   return [
-    ...photos.map((p) => ({ position: p.position, kind: 'photo' as const, identity: photoIdentity(p), preview: p.preview.split('#')[0] === p.url.split('#')[0] ? null : p.preview, detail: photoCopy.size(p.width, p.height) })),
+    ...photos.map((p) => ({ position: p.position, kind: 'photo' as const, identity: photoIdentity(p), preview: p.preview?.split('#')[0] === p.url.split('#')[0] ? null : p.preview, detail: photoCopy.size(p.width, p.height) })),
     ...videos.map((v) => ({ position: v.position, kind: 'video' as const, identity: v.mediaId?.trim() ? sha256Hex(v.mediaId.trim()) : '', preview: v.thumbnail, detail: v.durationSec ? `${OPTIONS_COPY.video} · ${clockText(v.durationSec)}` : OPTIONS_COPY.video })),
   ]
     .sort((a, b) => a.position - b.position)

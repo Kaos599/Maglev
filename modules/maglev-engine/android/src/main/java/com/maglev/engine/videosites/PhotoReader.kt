@@ -103,7 +103,7 @@ object PhotoReader {
     // region answer
 
     /** One item of a post: a photo with its sizes, or a video with its picture and length. */
-    internal class Item(val photo: List<Size>?, val videoThumb: String? = null, val videoSec: Double? = null, val mediaId: String? = null)
+    internal class Item(val photo: List<Size>?, val videoThumb: String? = null, val videoSec: Double? = null, val mediaId: String? = null, val preview: String? = null)
 
     internal class Size(val url: String, val w: Int, val h: Int)
 
@@ -124,7 +124,11 @@ object PhotoReader {
                     if (s.h > 0) c.put("height", s.h)
                     cands.put(c)
                 }
-                images.put(JSONObject().put("position", position).put("candidates", cands).put("media_id", item.mediaId))
+                val image = JSONObject().put("position", position).put("candidates", cands).put("media_id", item.mediaId)
+                ok.singleOrNull()?.let { original ->
+                    VideoSiteInfo.providerPreview(site, original.url, item.preview)?.let { image.put("preview", it) }
+                }
+                images.put(image)
             } else {
                 val v = JSONObject().put("position", position)
                 item.mediaId?.let { v.put("media_id", it) }
@@ -140,8 +144,7 @@ object PhotoReader {
             .put("webpage_url", page)
             .put("formats", JSONArray())
             .put("images", images)
-        val first = images.getJSONObject(0).getJSONArray("candidates")
-        out.put("thumbnail", first.getJSONObject(0).getString("url"))
+        images.getJSONObject(0).optString("preview", "").takeIf { it.isNotEmpty() }?.let { out.put("thumbnail", it) }
         if (videos.length() > 0) out.put("video_items", videos)
         return out
     }
@@ -411,7 +414,7 @@ object PhotoReader {
             val usable = original?.takeIf { reachable(it.substringBefore('#')) }
             // A reachable original is the only choice: left beside the copy, the builders' "a jpg wins a tie" rule would pick the
             // re-encoded jpg over a png or webp original of the same size.
-            items += Item(listOf(Size(usable ?: img.optString("fullsize"), w, h)))
+            items += Item(listOf(Size(usable ?: img.optString("fullsize"), w, h)), preview = img.optString("thumb", ""))
         }
         val handle = post.optJSONObject("author")?.optString("handle", "") ?: ""
         val text = post.optJSONObject("record")?.optString("text", "")

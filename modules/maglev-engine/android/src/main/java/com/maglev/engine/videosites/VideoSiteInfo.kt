@@ -120,7 +120,7 @@ object VideoSiteInfo {
      * One photo of a post: the largest picture the read gave ([url], its size when known, the extension from the link) and
      * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row.
      */
-    data class Photo(val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String, val mediaId: String? = null) {
+    data class Photo(val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String?, val mediaId: String? = null) {
         /** Mirror photoIdentity in videoSites.ts before postId hashes it. */
         val identity: String get() {
             if (!mediaId.isNullOrBlank()) return "media:$mediaId"
@@ -130,6 +130,16 @@ object VideoSiteInfo {
     }
 
     private val xOriginal = Regex("""https://pbs\.twimg\.com/media/[\w-]+\?format=[a-zA-Z0-9]+&name=orig""")
+    private val skyThumb = Regex("""https://cdn\.bsky\.app/img/feed_thumbnail/plain/did:(?:web|plc):[\w.:%-]+/[\w-]+@jpeg""")
+
+    /** Only provider renditions can supplement a photo with no smaller download candidate. */
+    internal fun providerPreview(site: String, original: String, hint: String?): String? = when {
+        xOriginal.matches(original) -> original.removeSuffix("orig") + "small"
+        site == "Bluesky" -> hint?.takeIf { skyThumb.matches(it) && it != original.substringBefore('#') }
+        else -> null
+    }
+
+    private val instagramPreview = Regex("""https://(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)/[^\\\s]+""", RegexOption.IGNORE_CASE)
     private val instagramImage = Regex("""https://(?:[\w-]+\.)*cdninstagram\.com/.+\.(?:jpe?g|webp|png|avif)""", RegexOption.IGNORE_CASE)
 
     private class PhotoSize(val url: String, val w: Int, val h: Int)
@@ -174,9 +184,16 @@ object VideoSiteInfo {
                 val top = best.w.toLong() * best.h
                 if (area > top || (area == top && area > 0 && photoExtOf(c.url) == "jpg" && photoExtOf(best.url) != "jpg")) best = c
             }
-            val smaller = list.filter { it.w in 1 until best.w && it.url != best.url }.sortedBy { it.w }
+            // Keep query-only size variants. Only the fragment is absent from an HTTP request.
+            val site = r.optString("extractor_key")
+            val smaller = list.filter { c ->
+                c.url.substringBefore('#') != best.url.substringBefore('#') &&
+                    (!site.startsWith("Instagram", ignoreCase = true) || instagramPreview.matches(c.url)) &&
+                    ((c.w in 1 until best.w && (best.h == 0 || c.h <= best.h)) ||
+                        (c.h in 1 until best.h && c.w <= best.w))
+            }.sortedBy { it.w }
             val preview = smaller.firstOrNull { it.w >= 150 }?.url ?: smaller.lastOrNull()?.url
-                ?: if (xOriginal.matches(best.url)) best.url.removeSuffix("orig") + "small" else best.url
+                ?: providerPreview(site, best.url, img.opt("preview") as? String)
             out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, (img.opt("media_id") as? String)?.trim())
         }
         return out.sortedBy { it.position }

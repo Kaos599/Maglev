@@ -7,8 +7,8 @@ data class PostTile(val position: Int, val photo: Boolean, val preview: String?,
     val selectable: Boolean get() = photo || !identity.isNullOrBlank()
 }
 
-/** The reader falls back to the original when the site provides no small picture. */
-fun photoPreview(original: String, preview: String): String? = preview.takeUnless { it.substringBefore('#') == original.substringBefore('#') }
+/** URL fragments do not make a smaller image. */
+fun photoPreview(original: String, preview: String?): String? = preview?.takeUnless { it.substringBefore('#') == original.substringBefore('#') }
 
 /** One selection per read, shared between Photo and All. A single photo alone has no chooser. */
 class PostSelection {

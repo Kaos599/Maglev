@@ -185,6 +185,41 @@ class PostSelectionTest {
         for (n in listOf(2, 5)) assertEquals("https://www.instagram.com/p/example/?x=a%2Bb&img_index=$n", VideoHosts.photoLink(page, n))
     }
 
+    @Test fun instagramKeepsSizedQueryVariantsSeparateFromIdentity() {
+        val base = "https://scontent.cdninstagram.com/a.jpg"
+        fun size(query: String, w: Int, h: Int) = JSONObject().put("url", base + query).put("width", w).put("height", h)
+        val raw = JSONObject().put("extractor_key", "Instagram")
+        for (width in listOf(0, 240, 1080)) {
+            val sizes = JSONArray().put(size("?full#small", 160, 200)).put(size("?small", width, 300)).put(size("?full", 1080, 1350))
+            raw.put("thumbnails", sizes)
+            val photos = VideoSites.imagesOf(raw, null)
+            val photo = VideoSiteInfo.photosOf(raw.put("images", photos)).single()
+            assertEquals("$base?small", photoPreview(photo.url, photo.preview))
+            assertEquals("$base?full", photo.url)
+            assertEquals(base, photo.identity)
+        }
+    }
+
+    @Test fun blueskyThumbNeverBecomesAnOriginalOrAnIdentity() {
+        val thumb = "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:abc/photo1@jpeg"
+        val original = "https://pds.example/xrpc/com.atproto.sync.getBlob?did=abc&cid=1#format=png"
+        fun read(hint: String) = PhotoReader.answer("Bluesky", "Post", "https://bsky.app/profile/example/post/1",
+            listOf(PhotoReader.Item(listOf(PhotoReader.Size(original, 0, 0)), preview = hint)))!!
+        val answer = read(thumb)
+        val raw = answer.getJSONArray("images").getJSONObject(0)
+        assertEquals(thumb, raw.getString("preview"))
+        assertEquals(1, raw.getJSONArray("candidates").length())
+        val photo = VideoSiteInfo.photosOf(answer).single()
+        assertEquals(thumb, photo.preview)
+        assertEquals(original, photo.url)
+        assertEquals(original, photo.identity)
+        for (bad in listOf(original, thumb.replace("thumbnail", "fullsize"), thumb.replace("app/", "app@127.0.0.1/"), "")) {
+            assertFalse(read(bad).has("thumbnail"))
+            raw.put("preview", bad)
+            assertNull(VideoSiteInfo.photosOf(answer).single().preview)
+        }
+    }
+
     @Test fun xPreviewLeavesTheOriginalAndItsIdentityAlone() {
         val original = "https://pbs.twimg.com/media/Photo?format=png&name=orig"
         val answer = PhotoReader.answer("X", "Post", "https://x.com/a/status/12345",
@@ -192,7 +227,9 @@ class PostSelectionTest {
         val photo = VideoSiteInfo.photosOf(answer).single()
         assertEquals(original, photo.url)
         assertEquals(original, photo.identity)
-        assertEquals("https://pbs.twimg.com/media/Photo?format=png&name=small", photoPreview(photo.url, photo.preview))
+        val small = "https://pbs.twimg.com/media/Photo?format=png&name=small"
+        assertEquals(small, answer.getJSONArray("images").getJSONObject(0).getString("preview"))
+        assertEquals(small, photoPreview(photo.url, photo.preview))
     }
 
     @Test fun originalIsNeverAThumbnail() {

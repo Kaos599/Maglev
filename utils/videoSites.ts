@@ -289,7 +289,7 @@ export interface VideoSitePhoto {
   height: number | null;
   ext: string;
   position: number;
-  preview: string;
+  preview: string | null;
 }
 
 export type VideoSiteErrorCode =
@@ -1396,10 +1396,21 @@ export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
       const top = best.w * best.h;
       if (area > top || (area === top && area > 0 && photoExtOf(c.url) === 'jpg' && photoExtOf(best.url) !== 'jpg')) best = c;
     }
-    const smaller = list.filter((c) => c.w > 0 && c.w < best.w && c.url !== best.url).sort((a, b) => a.w - b.w);
+    // Instagram sizes can differ only in the signed query. A fragment never changes the requested bytes.
+    const instagram = typeof r.extractor_key === 'string' && /^instagram/i.test(r.extractor_key);
+    const smaller = list.filter(c => {
+      if (c.url.split('#')[0] === best.url.split('#')[0]) return false;
+      if (instagram && !/^https:\/\/(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)\/[^\\\s]+$/i.test(c.url)) return false;
+      return (c.w > 0 && c.w < best.w && (!best.h || c.h <= best.h)) ||
+        (c.h > 0 && c.h < best.h && c.w <= best.w);
+    }).sort((a, b) => a.w - b.w);
     const wide = smaller.find((c) => c.w >= 150) ?? smaller[smaller.length - 1];
-    // PhotoReader.x supplies only the original. Never rewrite a signed URL on a different host.
-    const preview = wide?.url ?? best.url.replace(/^(https:\/\/pbs\.twimg\.com\/media\/[\w-]+\?format=[a-zA-Z0-9]+&name=)orig$/, '$1small');
+    // Mirror VideoSiteInfo.providerPreview. Provider thumbnails never enter the candidate list.
+    const small = best.url.replace(/^(https:\/\/pbs\.twimg\.com\/media\/[\w-]+\?format=[a-zA-Z0-9]+&name=)orig$/, '$1small');
+    const sky = r.extractor_key === 'Bluesky' && typeof img.preview === 'string' &&
+      /^https:\/\/cdn\.bsky\.app\/img\/feed_thumbnail\/plain\/did:(?:web|plc):[\w.:%-]+\/[\w-]+@jpeg$/.test(img.preview) &&
+      img.preview !== best.url.split('#')[0] ? img.preview : null;
+    const preview = wide?.url ?? (small !== best.url ? small : sky);
     out.push({ mediaId: typeof img.media_id === 'string' ? img.media_id.trim() : undefined, url: best.url, width: best.w || null, height: best.h || null, ext: photoExtOf(best.url), position, preview });
   }
   return out.sort((a, b) => a.position - b.position);

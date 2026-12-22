@@ -605,6 +605,54 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const clip = (id) => DO.postItemTiles([], V.videoItemsOf({ video_items: [{ position: 3, media_id: id }] }));
     check('mixed posts: the same video identity reaches both queues', DO.postEntries(clip('clip'), board, 'Garden', true)[0].id === 'video-3@67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6d' &&
       DO.postPickKey('all', clip('clip')) !== DO.postPickKey('all', clip('other')));
+    const igFull = ig('same.jpg', 1080, 1350);
+    const igSmall = { ...igFull, url: igFull.url.replace('stp=x', 'stp=small'), width: 240, height: 300 };
+    const igPreview = (...sizes) => V.photosOf({ extractor_key: 'Instagram',
+      images: [{position: 1, candidates: [...sizes, igFull]}] })[0];
+    check('Instagram: a smaller query rendition survives identity normalization',
+      DO.postItemTiles([igPreview(igSmall)])[0].preview === igSmall.url && igPreview(igSmall).url === igFull.url);
+    check('Instagram: equal width with less height, or explicit height alone, can identify a smaller picture',
+      [1080, undefined].every(width => igPreview({ ...igSmall, width }).preview === igSmall.url));
+    check('Instagram: skip fragment aliases and keep looking for a distinct preview',
+      igPreview({ ...igSmall, width: 160, url: igFull.url + '#small' }, igSmall).preview === igSmall.url);
+    check('Instagram: no guess for a changed signature, missing size or non-provider host',
+      [{...igFull, url: igSmall.url}, {url: igSmall.url}, {...igSmall, url:'https://127.0.0.1/image.jpg'}]
+        .every(c => igPreview(c).preview === null));
+    const sky = 'https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:abc/photo1@jpeg';
+    const blob = 'https://pds.example/xrpc/com.atproto.sync.getBlob?did=abc&cid=1#format=png';
+    const skyRead = (preview, count = 1) => V.photosOf({ extractor_key: 'Bluesky',
+      images: Array.from({ length: count }, (_, i) => ({ position: i + 1, preview: preview.replace('photo1', 'photo' + (i + 1)),
+        candidates: [{ url: i ? sky.replace('thumbnail', 'fullsize').replace('photo1', 'photo' + (i + 1)) : blob }] })) });
+    const skyPhotos = skyRead(sky, 4);
+    const skyPicks = DO.postEntries(DO.postItemTiles(skyPhotos, [], [3, 4]), 'https://bsky.app/profile/example/post/1', 'Sky', false);
+    check('Bluesky: four distinct thumbnails, two original picks', skyPhotos.length === 4 && skyPicks.length === 2 &&
+      DO.postItemTiles(skyPhotos).every((tile, i) => tile.preview === sky.replace('photo1', 'photo' + (i + 1))) &&
+      skyPhotos[0].url === blob && skyPhotos[1].url.includes('feed_fullsize') &&
+      skyPicks.every((e, i) => e.id.endsWith(V.photoIdentity(skyPhotos[i])) && !e.url.includes('thumbnail')));
+    check('Bluesky: single photo has a separate preview and unchanged identity',
+      skyRead(sky)[0].preview === sky && V.photoIdentity(skyRead(sky)[0]) === V.photoIdentity(skyRead('')[0]));
+    check('Bluesky: never use originals, lookalikes, local addresses or unexpected queries as previews',
+      ['', blob, sky.replace('thumbnail', 'fullsize'), sky.replace('https:', 'http:'), sky.replace('app/', 'app.example/'),
+       sky.replace('app/', 'app@127.0.0.1/'), sky + '?next=full', sky.replace('photo1', '..') + '/full']
+        .every(url => skyRead(url)[0].preview == null));
+    check('Bluesky: a thumb without any original cannot become a download', !V.photosOf({
+      extractor_key: 'Bluesky', images: [{position:1, preview:sky, candidates:[]}] }).length);
+    check('photo reader passes a separate preview and never falls back to the first original',
+      read(KT + 'videosites/PhotoReader.kt').includes('img.optString("thumb"') &&
+      !read(KT + 'videosites/PhotoReader.kt').includes('first.getJSONObject(0).getString("url")'));
+    const bar = CP.messageBarCopy;
+    const { queueNoun } = await import('../utils/videoPlaylist.ts');
+    for (const [what, q] of [
+      ['photo', {quality:'photo'}], ['photo', {entries:[{kind:'photo'},{kind:'photo'}]}],
+      ['item', {entries:[{kind:'photo'},{kind:'video'}]}], ['video', {entries:[{kind:'video'}]}],
+      ['song', {pageUrl:'https://music.youtube.com/playlist?list=x'}], ['link', {batch:true}],
+    ]) {
+      const noun = queueNoun({ pageUrl: '', entries: [], ...q });
+      check('queue toast, progress and announcement: ' + what, noun === what &&
+        bar.notices.added(2, noun) === 'Added all 2 ' + what + 's.' && bar.notices.added(1, noun) === 'Added 1 ' + what + '.' &&
+        bar.arrived(2, noun) === 'All 2 ' + what + 's added' && bar.adding(1,2,noun) === 'Adding 1 of 2 ' + what + 's' &&
+        bar.addingAnnounce(2,noun) === 'Adding 2 ' + what + 's' && bar.addingAnnounce(1,noun) === 'Adding 1 ' + what);
+    }
     const xOriginal = 'https://pbs.twimg.com/media/Original?format=png&name=orig';
     const xPair = V.photosOf({ images: [1, 2].map(position => ({ position, candidates: [{
       url: xOriginal.replace('Original', 'Photo' + position), width: 1600, height: 900,
@@ -686,6 +734,33 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     require('node:vm').runInNewContext(workJs, {exports:work, require:id => id === '../../utils/videoPlaylist' ? playlist : {}});
     const complete = {id:'post', state:'done', total:2, entries:[{result:'added'}, {result:'duplicate'}]};
     const partial = {...complete, omittedVideos:1};
+    // Exercise both completion surfaces through the Transfers callback, including the batch Undo path.
+    const transferScreen = read('app/(tabs)/index.tsx');
+    const completionJs = ts.transpileModule(transferScreen.slice(transferScreen.indexOf('  const onAllAdded ='),
+      transferScreen.indexOf('  const dismissArrival =')) + '\nonAllAdded(q, true, true, false);',
+      {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+    function finishQueue(q) {
+      let toast, arrival;
+      if (work.queueAllAdded(q)) require('node:vm').runInNewContext(completionJs, {
+        q, ...playlist, messageBarCopy:bar, useCallback:fn => fn, addingVisibleRef:{current:true},
+        showNotice:n => { toast = n; }, setArrival:a => { arrival = a.label; },
+        batchCanUndo:() => !!q.batch, batchUndoWindowMs:() => 10000, UNDO_TOAST_MIN_MS:1000, ADDED_TOAST_MS:1000,
+      });
+      return {toast, arrival};
+    }
+    for (const [results, message, label] of [
+      [['added','added'], 'Added all 2 photos.', 'All 2 photos added'],
+      [['added','duplicate'], 'Added 1 of 2. 1 already in Maglev.', '1 added, 1 already in Maglev'],
+      [['duplicate','duplicate'], 'Added 0 of 2. 2 already in Maglev.', '2 already in Maglev'],
+      [['duplicate'], 'Added 0 of 1. 1 already in Maglev.', '1 already in Maglev'],
+    ]) {
+      const {toast, arrival} = finishQueue({...complete, quality:'photo', total:results.length,
+        entries:results.map(result => ({result}))});
+      check('photo completion toast and arrival: ' + results.join(', '), toast?.message === message && arrival === label);
+    }
+    const batchResult = finishQueue({...complete, batch:true, createdAt:Date.now(), counts:{added:1, duplicate:1}});
+    check('link batches keep their handled count and Undo', batchResult.toast?.message === 'Added all 2 links.' &&
+      batchResult.toast.actionLabel === bar.undo && batchResult.arrival === 'All 2 links added');
     check('background post: a successful subset retains a warning row, an ordinary success clears',
       work.queueAllAdded(complete) && !work.queueAllAdded(partial) && work.endedWithProblems(partial));
     check('background post: a restart without a notification cannot dismiss the omission',

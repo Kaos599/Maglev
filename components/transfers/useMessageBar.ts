@@ -3,6 +3,7 @@ import { Linking } from 'react-native';
 import { useRouter } from 'expo-router';
 import { maglevEngine, type ActiveBlock } from 'maglev-engine';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, messageBarCopy as copy, networkCopy, signInCopy, workRowCopy } from '../../constants/copy';
+import { queueNoun } from '../../utils/videoPlaylist';
 import { clipboardCopy, clipboardLabel } from '../../constants/clipboardCopy';
 import { useEngineActions } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
@@ -170,7 +171,8 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
       const n = batchDone(q);
       // A batch behind another that is still running hasn't started: it waits its turn.
       const turn = q.state === 'running' && n === 0 && working.slice(0, at).some((o) => o.state === 'running');
-      const short = copy.adding(n, q.total, q.batch ? 'links' : 'videos');
+      const noun = queueNoun(q);
+      const short = copy.adding(n, q.total, noun);
       const actions: MessageAction[] = [{ label: C.stopAdding, onPress: () => void stop(q.id), disabled: off }];
       if (q.usesAccount) actions.push({ label: signInCopy.queueStopAccount, onPress: () => void stopAccount(q.id), disabled: off });
       if (can.has(q.id)) actions.push({ label: BC.undo, onPress: () => void undo(q.id), disabled: off });
@@ -182,7 +184,7 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
         icon: 'download',
         short,
         title: short,
-        announce: copy.addingAnnounce(q.total, q.batch ? 'links' : 'videos'),
+        announce: copy.addingAnnounce(q.total, noun),
         body: q.state === 'waitingNetwork' ? (offline ? BC.line.waitingOnline : BC.line.waitingWifi) : turn ? BC.line.waitingTurn : undefined,
         actions,
       });

@@ -1,3 +1,4 @@
+import type { QueueNoun } from '../utils/videoPlaylist.ts';
 import { sizeLabel } from './format.ts';
 
 /**
@@ -2679,8 +2680,8 @@ export const messageBarCopy = {
     /** Undo was tapped after the batch's window ended (or on a list that can't be undone): nothing to try again. */
     undoEnded: 'Undo has ended. The links you added stay.',
     /** A batch or playlist where everything went in: the one toast it gets. */
-    added: (n: number, batch: boolean) => {
-      const noun = batch ? 'link' : 'video';
+    added: (n: number, noun: QueueNoun, already = 0) => {
+      if (already > 0) return PLAYLIST_COPY.summary.done(n - already, n, 0, already);
       return n === 1 ? `Added 1 ${noun}.` : `Added all ${n} ${noun}s.`;
     },
   },
@@ -2688,21 +2689,21 @@ export const messageBarCopy = {
   tryAgain: 'Try again',
   openSettings: 'Open settings',
   /** A batch's or playlist's line while it is being added (the folded bar's words when it leads). One link has no count. */
-  adding: (done: number, total: number, noun: 'links' | 'videos' | null) =>
-    total === 1 ? `Adding 1 ${noun === 'videos' ? 'video' : 'link'}` : `Adding ${done} of ${total}${noun ? ` ${noun}` : ''}`,
+  adding: (done: number, total: number, noun: QueueNoun) =>
+    total === 1 ? `Adding 1 ${noun}` : `Adding ${done} of ${total} ${noun}s`,
   /**
    * What a screen reader hears when links being added start to lead the bar: the batch's size and not how many are in
    * yet, so it is said once per batch, and a new batch leading says it again.
    */
-  addingAnnounce: (total: number, noun: 'links' | 'videos') =>
-    total === 1 ? (noun === 'videos' ? 'Adding 1 video' : 'Adding 1 link') : `Adding ${total} ${noun}`,
+  addingAnnounce: (total: number, noun: QueueNoun) =>
+    `Adding ${total} ${noun}${total === 1 ? '' : 's'}`,
   /** What a screen reader hears when Boost leads the bar, the same for every Boost state: its details are in the open bar. */
   boostAnnounce: 'Boost',
   /** The muted count after the lead's words: how many more items the bar holds. */
   more: (n: number) => `+${n}`,
   /** The bar's line while the train docks. */
-  arrived: (n: number, batch: boolean) => {
-    const noun = batch ? 'link' : 'video';
+  arrived: (n: number, noun: QueueNoun, already = 0) => {
+    if (already > 0) return already === n ? `${n} already in Maglev` : `${n - already} added, ${already} already in Maglev`;
     return n === 1 ? `1 ${noun} added` : `All ${n} ${noun}s added`;
   },
   lowSpace: 'Low space',

@@ -1,6 +1,17 @@
 // Pure helpers for playlists (YouTube, and music sites' albums and lists): spotting a playlist link, reading the playlist JSON, picking entries.
 // Plain Node can import this file directly (relative `.ts` imports only). The queue itself runs in Kotlin.
 import { cleanTitle, isMusicLink, isSongListUrl, VIDEO_SITE_MESSAGES, type VideoSiteErrorCode } from './videoSites.ts';
+import type { VideoQueue } from 'maglev-engine';
+
+export type QueueNoun = 'link' | 'photo' | 'video' | 'song' | 'item';
+
+/** Use the selected rows, since a mixed post can be saved as photos alone. Mirrors QueueText. */
+export function queueNoun(q: VideoQueue): QueueNoun {
+  if (q.batch) return 'link';
+  if (q.quality === 'photo') return 'photo';
+  if (q.entries.some(e => e.kind === 'photo')) return q.entries.every(e => e.kind === 'photo') ? 'photo' : 'item';
+  return isMusicLink(q.pageUrl) ? 'song' : 'video';
+}
 
 export type PlaylistQuality = 'best' | '720p' | '480p' | 'audio';
 
