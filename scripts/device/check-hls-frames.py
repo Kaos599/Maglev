@@ -1,4 +1,4 @@
-"""Compare a short local HLS fixture and a pulled MP4 against the original video.
+"""Compare a short local HLS fixture with optional copied AAC and a pulled MP4 against the original video.
 
 Usage: python3 scripts/device/check-hls-frames.py original.mp4 index.m3u8 saved.mp4
 Requires ffmpeg and ffprobe. No device operations or downloads.
@@ -38,6 +38,12 @@ def audio_packets(path):
     return int(streams[0]["nb_read_packets"]) if streams else 0
 
 
+def copied_aac(path):
+    """Compare AAC frames in the same container without decoding or applying encoder delay."""
+    return run("ffmpeg", path, "-nostdin", "-xerror", "-i", path,
+               "-map", "0:a:0", "-c:a", "copy", "-f", "adts", "-")
+
+
 def video(path):
     data = run("ffprobe", path, "-select_streams", "v:0", "-count_packets",
                "-show_entries", "stream=duration,nb_read_packets", "-of", "json", path)
@@ -55,10 +61,13 @@ def main(source, playlist, saved):
     # These fixtures copy AAC into the playlist and again into the downloaded MP4.
     # Decoding above catches damaged packets. The count also catches a missing track.
     expected_audio = audio_packets(source)
+    audio = copied_aac(source) if expected_audio else None
     for path in (playlist, saved):
         count = audio_packets(path)
         if count != expected_audio:
             raise SystemExit(f"{path.name} has {count} audio packets, expected {expected_audio}")
+        if audio is not None and (not audio or copied_aac(path) != audio):
+            raise SystemExit(f"{path.name} has different AAC audio despite matching packet counts")
     track = video(saved)
     if int(track["nb_read_packets"]) != len(original):
         raise SystemExit("Expected exactly one MP4 video sample per picture")
