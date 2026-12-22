@@ -8,12 +8,25 @@ Recheck returns to a new preflight. Keep includes renaming and never consumes th
 | --- | --- |
 | Probe, Choose | Add download and FoundDownload use the same duplicate panel after probing. Quick Share hands matches to Add. Check URL and destination plus name in the Rust driver. |
 | Race, Start, SafeStart | Guarded add checks again under the records lock, including names reserved by unresolved adds. The blind design adds after a racing start. |
-| Replace, Confirm, Preserved | A second tap confirms replacement. Validate the decision again at commit. The stale design deletes after a state change. |
+| Replace, Confirm, Preserved | A second tap confirms replacement. Validate the decision again at commit. The stale design replaces after a state change. |
 | Check, Validated, Settles | Refresh with the original request headers. The paused-file comparison also guards stopped plain files. Even matching validators require overlap when bytes are held. VerifiedLink rebinds into a user pause, then the host requests normal resume unless Pause all intervened. This models permission to resume, with admission and network holds covered by the link-download model. A mismatch changes nothing. The trustName design accepts mismatched bytes. Fairness assumes the check eventually answers. |
 | Cancel | Back, dismissal and process loss before a choice leave no pending add or decision on disk. Open only views the file or transfer. |
 
-A match by destination name wins over a URL match elsewhere. Only an unambiguous owner at
-the selected path can be replaced. Queue marks, a rule pause, a running writer, a stream
+A match by destination name wins over a URL match elsewhere. Only a stopped plain transfer with no saved bytes, no final file and
+no occupied working names can be replaced. Empty models these reservations.
+Occupied covers a partial with recorded progress and two zero-progress cases
+with unexpected work files. WorkSafe maps to conflict_locked at lookup and
+current_decision before rebinding. Even a matching server response cannot
+authorize a zero-byte record to reuse an occupied work path (trustEmpty).
+Keep checks the final, partial and sidecar names on disk and in the records
+under the claim lock. FreeSlot models one numbered candidate and a free
+successor. The ignoreSidecar design takes the occupied first candidate. A ticket issued
+after substitution cannot prove ownership. The trustPartial design violates
+OriginalSafe in four steps. Cancel, Keep both and validated Resume remain
+available for stopped partials. Open, Keep both and Cancel
+remain available for finished transfers and files. OriginalSafe rejects deleting a
+completed file even when the new transfer was saved and fails later (deleteFirst).
+The otherFinal case covers another transfer claiming a partial or sidecar name. Queue marks, a rule pause, a running writer, a stream
 or a pending existing-file decision withhold destructive actions. Provider documents are
 looked up by sanitized relative name in the picked tree. They can be opened or copied
 under a free name. Replacement is disabled for staged storage. When the probe fails the
@@ -32,14 +45,18 @@ verified URL even after a different row reserves the name during the comparison.
 The Rust dispatch guard must repeat conflict selection inside the commit lock.
 
 Confirm publishes the replacement list atomically under the save and records locks.
-Unlink removes the confirmed payload. Finish returns the new row. Interrupt before publication keeps
-the original. After publication, even if interrupted after Unlink, restore sees the new record
-and may still encounter the original bytes. Durable rejects unlinking first (early).
+Commit retires only an empty reservation after a second lookup. Finish returns the
+new row. Interrupt before publication keeps the original. After publication,
+restore sees the new record. Durable rejects retiring the original first (early).
+Neither path unlinks a file. The Rust tests
+`duplicate_substitution_before_lookup_cannot_authorize_deletion` and
+`duplicate_empty_ticket_rechecks_both_work_paths` cover substitution before
+lookup and occupancy after lookup.
 The model bounds interruption to one restart and assumes pending removal resolves
 and local storage operations return. It does not cover device power loss.
 
 The Rust tests `duplicate_failed_install_preserves_the_original` and
-`duplicate_restart_after_unlink_restores_the_replacement` exercise publication
+`duplicate_restart_after_install_restores_the_replacement` exercise publication
 failure and the restart boundary. `duplicate_resume_rejects_a_new_destination_owner`
 races a URL-only match. `test-download-duplicates.js` checks the hidden-row
 predicate and both callers. Device testing still needs to exercise Undo timing.
@@ -119,3 +136,25 @@ validation and cleanup. A lost grant must leave the staged bytes in place.
 Integration check: queue on A, switch to B with different free space and a
 file of the same name, restart and retry. Check A's capacity and receipt for
 the queued row and open B's document for the new request.
+
+### Offline Quick Share
+
+Offline models a direct file link with either the ordinary card or Add without
+asking. Fallback maps to QuickShareAdd.add returning the blocked file info and
+QuickShareActivity.addWithoutCard calling settle before showing the card.
+The skipCard design sends this result to generic review and breaks Available
+in one step for a free destination. Both paths use the same local check.
+Inspect checks Android network holds before a
+server lookup and handles a BLOCKED response if the rule changes during inspection.
+QuickShareAdd.checkedFile looks up the shared or URL name locally. QuickShareActivity
+offers Add to queue only for a clear plan. A match or unknown destination needs review.
+Tap repeats the check and compares plans. The Rust claim rechecks ownership under
+the records lock. A paused check uses AddBlocked(User) even when a rule has cleared.
+Resume on the unnamed record performs the first probe.
+
+Available rejects requiring a server name (requireServer), Guarded rejects accepting
+a changed destination or owner (skipCheck), and Quiet rejects connecting on the tap
+(probeAgain). The model assumes the local checks return and the user chooses Queue
+when offered. It ends at a user pause or review. The duplicate script exercises a
+refused second copy and offline queue through Resume. The Rust queue regression checks
+that no task exists after the network hold clears before the tap.

@@ -129,6 +129,22 @@ impl Downloads {
         self.session_dir.join(STORE_FILE)
     }
 
+    /// A whole-file restart publishes zero before saving the new generation.
+    /// Only restore may finish that handoff. Never carry bytes across generations.
+    fn restore_keep_checkpoint(rec: &mut DlRecord) -> Option<Sidecar> {
+        if let Ok(current) = Self::owned_checkpoint(rec) {
+            return current;
+        }
+        let mut next = rec.clone();
+        next.keep_generation = Some(rec.keep_generation.unwrap_or(0).checked_add(1)?);
+        let zero = Self::owned_checkpoint(&next).ok().flatten()?;
+        if !matches!(zero.segments.as_slice(), [s] if s.pos == 0) {
+            return None;
+        }
+        rec.keep_generation = next.keep_generation;
+        Some(zero)
+    }
+
     /// Loads the list entry by entry. Every download that was working goes back in the queue.
     /// A download that needs a login that was never saved waits for a new link. When anything is unreadable the
     /// original file is kept as `maglev-downloads.corrupt-<time>.json` before the list is rewritten.
@@ -190,8 +206,13 @@ impl Downloads {
             // Older builds saved the query of the final link.
             rec.final_url = rec.final_url.as_deref().map(safe_url);
             // What is on disk is the truth for how much we hold.
-            if let Some(sc) = Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name)) {
-                if rec.state != State::Finished {
+            if !rec.keep_pending && rec.state != State::Finished {
+                let checkpoint = if rec.keep_started {
+                    Self::restore_keep_checkpoint(&mut rec)
+                } else {
+                    Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name))
+                };
+                if let Some(sc) = checkpoint {
                     rec.held = if sc.stream.is_some() { sc.stream_held() } else { sc.held() };
                 }
             }

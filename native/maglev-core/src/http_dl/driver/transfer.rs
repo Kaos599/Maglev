@@ -143,7 +143,7 @@ impl Downloads {
                 if let Some(c) = rec.audio_convert.as_ref() {
                     w = with_extension(&w, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
                 }
-                (rec.name.is_empty()).then_some(w)
+                (rec.name.is_empty() && !rec.keep_pending).then_some(w)
             })
             .flatten();
         let found = match wanted.as_deref() {
@@ -155,6 +155,13 @@ impl Downloads {
         // name can't both take it.
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
+        // Keep both never adopts a file that appeared during a network hold.
+        let kept = if let Some(r) = inner.records.get(id).filter(|r| r.keep_pending) {
+            let wanted = r.requested_name.as_deref().unwrap_or(&reply.name);
+            Some(self.keep_name(inner, Path::new(&r.folder), wanted, Some(id)).ok_or(ProbeFail::Enospc)?)
+        } else {
+            None
+        };
         let taken_by_others: Vec<String> = inner
             .records
             .values()
@@ -167,7 +174,9 @@ impl Downloads {
             rec.resumable = reply.info.resumable;
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
-            if rec.name.is_empty() {
+            if let Some(name) = kept {
+                rec.name = name;
+            } else if rec.name.is_empty() {
                 let mut wanted = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
                 if let Some(c) = rec.audio_convert.as_ref() {
                     wanted = with_extension(&wanted, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
@@ -177,6 +186,7 @@ impl Downloads {
                 let free = |n: &str| {
                     final_path(&folder, n).exists()
                         || part_path(&folder, n).exists()
+                        || !duplicates::absent(&sidecar_path(&folder, n))
                         || taken_by_others.contains(&format!("{key}\u{0}{n}"))
                 };
                 // A name another transfer of this list holds is never adopted.
@@ -185,6 +195,42 @@ impl Downloads {
             }
         }
         Ok(())
+    }
+
+    /// A probe may be followed by a long pause. Check again before either writer reads or rewrites metadata.
+    pub(super) fn start_kept_copy(&self, id: &str) -> bool {
+        {
+            let inner = self.inner.lock();
+            let Some(r) = inner.records.get(id) else { return false };
+            if !r.keep_pending { return Self::kept_resume_safe(r); }
+        }
+        // As with replacement, serialize publication with other list saves. Until the
+        // new name is durable, a restart must still see an unowned reservation.
+        let _save = manager::SAVE_LOCK.lock();
+        let mut inner = self.inner.lock();
+        let Some(r) = inner.records.get(id) else { return false };
+        if !r.keep_pending || r.state != State::Downloading || r.name.is_empty() { return false; }
+        let dir = Path::new(&r.folder);
+        let Some(name) = self.keep_name(&inner, dir, &r.name, Some(id)) else { return false };
+        let next = inner.records.values().map(|row| {
+            let mut saved = persisted(row);
+            if row.id == id {
+                saved.name = name.clone();
+                saved.keep_pending = false;
+                saved.keep_started = true;
+            }
+            saved
+        }).collect();
+        if !self.write_snapshot(next) { return false; }
+        if self.keep_name(&inner, dir, &name, Some(id)).as_deref() != Some(name.as_str()) {
+            self.write_snapshot(inner.records.values().map(persisted).collect());
+            return false;
+        }
+        let r = inner.records.get_mut(id).unwrap();
+        r.name = name;
+        r.keep_pending = false;
+        r.keep_started = true;
+        true
     }
 
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
@@ -273,6 +319,10 @@ impl Downloads {
                     DirectRead::Again => continue,
                     DirectRead::Stop => return,
                 }
+            }
+            if !tokio::task::block_in_place(|| self.start_kept_copy(&id)) {
+                self.dispatch(&id, Event::ValidatorChanged);
+                return;
             }
             // Several connections when the file allows it (and the download has not fallen back). A fallback comes
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
@@ -551,20 +601,17 @@ impl Downloads {
                         });
                     }
                     if effects.contains(&Effect::TruncatePart) {
-                        // The server sent the whole file again: write it from the start.
-                        held = 0;
-                        let size = self.update(&id, |rec, _| {
-                            rec.held = 0;
-                            rec.size
-                        });
-                        let _ = tokio::task::block_in_place(|| {
-                            file.set_len(0)?;
-                            if let Some(Some(sz)) = size {
-                                file.set_len(sz)?;
+                        match tokio::task::block_in_place(|| self.restart_whole(&id, &file)) {
+                            Ok(true) => {
+                                held = 0;
+                                continue;
                             }
-                            Ok::<(), io::Error>(())
-                        });
-                        continue;
+                            Ok(false) => return,
+                            Err(event) => {
+                                self.dispatch(&id, event);
+                                return;
+                            }
+                        }
                     }
                     if state == State::Verifying {
                         self.finish(&id, &file);
@@ -697,18 +744,55 @@ impl Downloads {
         .unwrap_or(0)
     }
 
+    /// Publish zero before discarding the prefix. A crash after preallocation
+    /// must never turn zero-filled bytes into an apparently resumable range.
+    /// False means a pause, removal or another owner superseded this writer.
+    pub(super) fn restart_whole(&self, id: &str, file: &File) -> Result<bool, Event> {
+        let Some((ticket, mut next)) = self.side_ticket(id, Clone::clone) else { return Ok(false) };
+        if next.state != State::Downloading { return Ok(false); }
+        Self::retire_checkpoint(&mut next);
+        let path = sidecar_path(Path::new(&next.folder), &next.name);
+        let mut zero = Sidecar::new(&sidecar_url(&next), &next.name, next.size, next.validator.clone());
+        zero.origin = Self::keep_stamp(&next, &zero.segments).or_else(|| sidecar_origin(&next));
+        let failed = |e: io::Error| io_event(&e, MAX_ATTEMPTS);
+        let staged = zero.stage(&path).map_err(failed)?;
+        // Flush outside the lock. Commit, invalidate older staged writes and
+        // publish the new in-memory offset together so Pause cannot undo it.
+        let committed = self.update(id, |rec, live| {
+            if live.side_epoch != ticket || rec.state != State::Downloading { return Ok(None); }
+            if !Self::kept_resume_safe(rec) { return Err(Event::ValidatorChanged); }
+            staged.commit().map_err(failed)?;
+            live.sidecar_changed();
+            rec.held = 0;
+            rec.keep_generation = next.keep_generation;
+            Ok(Some(live.side_epoch))
+        });
+        let Some(epoch) = committed.transpose()?.flatten() else { return Ok(false) };
+        if !self.save() { return Err(Event::StorageGone); }
+        if self.side_ticket(id, |r| r.state) != Some((epoch, State::Downloading)) { return Ok(false); }
+        file.set_len(0).map_err(failed)?;
+        if let Some(size) = next.size {
+            file.set_len(size).map_err(failed)?;
+        }
+        Ok(true)
+    }
+
     /// Creates the folder, decides whether the part file can be continued and opens it.
     /// `Err` carries the event to feed the machine.
-    fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
-        let (folder, name, total, validator, resumable, url, origin) = self
+    pub(super) fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
+        let (folder, name, total, validator, resumable, url, origin, checked) = self
             .update(id, |r, _| {
-                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r))
+                let checked = r.keep_started.then(|| Self::kept_checkpoint(r));
+                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r), checked)
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
         std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
         let part = part_path(&folder, &name);
         let side_path = sidecar_path(&folder, &name);
-        let side = Sidecar::load(&side_path);
+        let side = match checked {
+            Some(result) => result.map_err(|_| Event::ValidatorChanged)?,
+            None => Sidecar::load(&side_path),
+        };
         let part_len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
         let side_held = side.as_ref().map(|s| s.resume_offset()).unwrap_or(0);
         let usable = can_resume(resumable, validator.as_deref(), total)
@@ -741,7 +825,8 @@ impl Downloads {
             let mut sc = Sidecar::new(&url, &name, total, validator).with_origin(origin);
             sc.set_single_pos(held);
             // Skipped when the download was removed meanwhile (see `flush_side`).
-            self.update_side(id, |_, _| {
+            self.update_side(id, |r, _| {
+                if r.keep_started { sc.origin = Self::keep_stamp(r, &sc.segments); }
                 let _ = sc.save(&side_path);
             });
         }

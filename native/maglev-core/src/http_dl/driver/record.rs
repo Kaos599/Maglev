@@ -22,6 +22,13 @@ pub struct DlRecord {
     /// Empty until the probe has run.
     pub name: String,
     pub requested_name: Option<String>,
+    /// Keep both must reserve fresh paths again after an offline wait or restart, until its first writer.
+    pub keep_pending: bool,
+    /// The numbered copy still needs its own checkpoint on later writer admissions.
+    pub keep_started: bool,
+    /// Starting the same row over retires all checkpoints for its previous bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_generation: Option<u64>,
     pub folder: String,
     pub state: State,
     pub paused_tag: Option<String>,
@@ -170,6 +177,9 @@ impl Default for DlRecord {
             final_url: None,
             name: String::new(),
             requested_name: None,
+            keep_pending: false,
+            keep_started: false,
+            keep_generation: None,
             folder: String::new(),
             state: State::Resolving,
             paused_tag: None,

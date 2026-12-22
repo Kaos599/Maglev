@@ -5,6 +5,60 @@ const read = name => fs.readFileSync(name, 'utf8');
 async function checkDuplicates() {
   const { MockDownloads } = await import('../modules/maglev-engine/src/MaglevMockDownloads.ts');
   const m = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
+  const saved = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
+  const original = await saved.add('https://files.test/a.bin', { name: 'a.bin' });
+  saved.step(1);
+  saved.step(100000);
+  saved.step(1);
+  assert.equal(saved.stateOf(original.id), 'finished');
+  const refused = 'https://files.test/refused';
+  const complete = saved.conflict(refused, { name: 'a.bin' });
+  const attempt = await saved.add(refused, { name: 'a.bin', duplicateAction: 'replace', duplicateTicket: complete.ticket });
+  saved.step(1);
+  assert.equal(saved.stateOf(original.id), 'finished');
+  assert.equal(complete.replaceable, false);
+  assert.equal(attempt.code, 'DUPLICATE');
+  const copy = await saved.add(refused, { name: 'a.bin', duplicateAction: 'keep',
+    duplicatePlan: saved.plan(refused, { name: 'a.bin' }) });
+  saved.step(1);
+  assert.equal(saved.stateOf(copy.id), 'needs_link');
+  assert.equal(saved.stateOf(original.id), 'finished');
+  const retryLink = 'https://files.test/original?retry=1';
+  for (const suffix of ['.part', '.maglev-dl.json']) {
+    const files = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
+    const other = await files.add('https://files.test/other', { name: 'a.bin' + suffix });
+    files.step(1);
+    files.step(100000);
+    files.step(1);
+    assert.equal(files.stateOf(other.id), 'finished');
+    const partial = await files.add('https://files.test/original', { name: 'a.bin' });
+    files.step(1);
+    files.pause(partial.id);
+    const hit = files.conflict(retryLink, { name: 'a.bin' });
+    assert.equal(files.snapshots().find(r => r.id === partial.id).downloaded, 0);
+    const next = await files.add('https://files.test/reserved', { name: 'a (1).bin' + suffix });
+    assert.ok(next.ok);
+    const plan = files.plan(retryLink, { name: 'a.bin' });
+    const update = await files.refreshUrl(partial.id, retryLink, { name: 'a.bin', duplicateTicket: hit.ticket, duplicatePlan: plan });
+    const kept = await files.add(retryLink, { name: 'a.bin', duplicateAction: 'keep', duplicatePlan: plan });
+    assert.ok(kept.ok);
+    assert.deepEqual([hit.resumable, update.ok ? files.stateOf(partial.id) : update.code, files.snapshots().find(r => r.id === kept.id).name],
+      [false, 'INVALID_STATE', 'a (2).bin'], 'protect occupied work names ' + suffix);
+    assert.equal(hit.replaceable, false, 'a different download owns ' + suffix);
+  }
+  const partials = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
+  const part = await partials.add('https://files.test/start', { name: 'a.bin' });
+  partials.step(1);
+  partials.step(0.1);
+  partials.pause(part.id);
+  assert.ok(partials.snapshots()[0].downloaded > 0);
+  const pausedPart = partials.conflict(refused, { name: 'a.bin' });
+  assert.equal(pausedPart.replaceable, false, 'a ticket cannot prove ownership of existing partial bytes');
+  assert.equal((await partials.add(refused, { name: 'a.bin', duplicateAction: 'replace',
+    duplicateTicket: pausedPart.ticket })).code, 'DUPLICATE');
+  const native = read('native/maglev-core/src/http_dl/driver/duplicates.rs');
+  assert.ok(!native.includes('remove_file('), 'replacement must never unlink a preexisting working file');
+  console.log('PASS a refused second copy leaves the original intact');
   const opts = { name: 'app.apk', duplicateAction: 'check' };
   const url = 'https://files.test/app?item=1';
   const fresh = 'https://other.test/new';
@@ -40,12 +94,13 @@ async function checkDuplicates() {
   assert.equal(pendingConflict(hit, ['another']), false);
   assert.equal(pendingConflict(null, [hit.id]), false);
   assert.equal(pendingConflict({ state: 'file' }, [hit.id]), false);
+  assert.deepEqual(choices(pausedPart), ['update', 'transfer', 'keep', 'cancel']);
   assert.deepEqual(choices(hit), ['transfer', 'keep', 'cancel']);
   for (const state of ['paused', 'needs_link', 'error']) {
     assert.deepEqual(choices({ ...hit, state, replaceable: true, resumable: true }), ['update', 'transfer', 'keep', 'replace', 'cancel']);
   }
   for (const state of ['file', 'finished']) {
-    assert.deepEqual(choices({ ...hit, state, replaceable: true }), ['open', 'keep', 'replace', 'cancel']);
+    assert.deepEqual(choices({ ...hit, state, replaceable: true }), ['open', 'keep', 'cancel']);
   }
   m.step(1);
   assert.ok(m.pause(first.id).ok);
@@ -109,12 +164,42 @@ async function checkDuplicates() {
   assert.ok(staged.includes('"replaceable" to false') && staged.includes('FileActions.openUri('));
   assert.ok(!staged.includes('deleteFromTree'));
   assert.ok(host.includes('opts["duplicate_action"] == "check" && opts["duplicate_staged"] == true'));
+  const offline = 'https://files.test/offline.bin';
+  const local = { name: 'offline.bin', paused: true, queued: true, duplicateAction: 'check' };
+  local.duplicatePlan = saved.plan(offline, local);
+  const waiting = await saved.add(offline, local);
+  assert.equal(saved.stateOf(waiting.id), 'paused');
+  saved.step(1);
+  assert.equal(saved.stateOf(waiting.id), 'paused');
+  assert.equal((await saved.add(offline, local)).code, 'DUPLICATE');
+  assert.equal((await saved.add(offline, { ...local, folder: '/b' })).code, 'DUPLICATE');
+  saved.resume(waiting.id);
+  saved.step(1);
+  assert.equal(saved.stateOf(waiting.id), 'error');
+  console.log('PASS offline queue checks the plan and defers the probe to Resume');
   const share = read(root + 'share/QuickShareAdd.kt');
   assert.ok(share.includes('"duplicatePlan" to file?.plan'));
   assert.ok(share.includes('knownInfo.plan != got.plan'));
   assert.match(share, /EngineHost\.downloadConflict/);
   assert.match(share, /"duplicateAction" to "check"/);
   const activity = read(root + 'share/QuickShareActivity.kt');
+  assert.match(share, /EngineHost\.activeBlocksList\(\)[\s\S]*?"offline"[\s\S]*?if \(blocked\) null else EngineHost\.probeUrl/);
+  assert.match(share, /probe\["code"\] == "BLOCKED"[\s\S]*?queueOnly = true/);
+  assert.match(share, /paused -> knownInfo[\s\S]*?login.isNotEmpty\(\) -> .*probeUrl/);
+  // Follow a direct automatic share through the worker to the same local check as the card.
+  assert.match(activity, /if \(addable && !fromBrowser && QuickSharePrefs\.addWithoutAsking\(applicationContext\)\) \{\s*setContentView\(View\(this\)\)\s*addWithoutCard\(\)/);
+  const automatic = activity.split('private fun addWithoutCard() {')[1].split('\n    }')[0];
+  assert.match(automatic, /QuickShareAdd\.add\(app, cls, localTorrent, knownInfo = info\)/);
+  assert.match(automatic, /val blocked = out\.blockedFile\s+if \(blocked != null\) settle\(cls, blocked\)\s+ui\.post/,
+    'automatic offline adds must inspect the blocked file locally before rendering');
+  assert.match(automatic, /if \(blocked == null\) \{\s*finishAdd\(out\)[\s\S]*?if \(isDestroyed \|\| isFinishing\) return@post\s+adding = false\s+if \(card == null\) attachCard\(\)\s+render\(\)/);
+  assert.doesNotMatch(automatic, /\binspect\(|probeUrl\(|signedIn = true/);
+  assert.match(share, /if \(candidate\.queueOnly && !paused\) \{\s*return Outcome\(false, "CHECK_LINK", false, false, blockedFile = candidate\)/);
+  assert.equal(share.match(/blockedFile = /g)?.length, 1, 'only a network hold supplies the fallback');
+  console.log('PASS automatic blocked file returns to the inspected queue card');
+  assert.ok(share.includes('candidate.queueOnly && !paused'));
+  assert.match(activity, /info.queueOnly -> CardState\([^)]*folderName\(\)[\s\S]*?addButton\(CardAction.ADD_TO_QUEUE/);
+  assert.ok(activity.indexOf('FILE_LINK && e != null') < activity.indexOf('info.queueOnly ->'));
   assert.ok(activity.includes('QuickShareAdd.checkedFile(c, got)'));
   assert.ok(activity.includes('checkLink || info.plan == null'));
   assert.ok(share.includes('if (knownInfo?.plan != null && knownInfo.plan != got.plan) return Outcome(false, "CHECK_LINK"'));

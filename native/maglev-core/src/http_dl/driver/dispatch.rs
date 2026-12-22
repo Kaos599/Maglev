@@ -446,6 +446,15 @@ impl Downloads {
     /// sidecar, a removal has deleted it, and neither may be undone by an older snapshot. A write that loses is dropped
     /// with its temp file; the next one comes 2 s later. Blocking file IO.
     pub(super) fn save_side(&self, id: &str, ticket: u64, side: &Sidecar, path: &Path) -> bool {
+        // Both periodic writers and split fallback publish their final offsets here.
+        let Some((epoch, stamp)) = self.side_ticket(id, |r| Self::keep_stamp(r, &side.segments)) else { return false };
+        if epoch != ticket { return false; }
+        let mut kept;
+        let side = if let Some(stamp) = stamp {
+            kept = side.clone();
+            kept.origin = Some(stamp);
+            &kept
+        } else { side };
         let Ok(staged) = side.stage(path) else { return false };
         #[cfg(test)]
         if let Some(gap) = self.side_gap_test.lock().take() {

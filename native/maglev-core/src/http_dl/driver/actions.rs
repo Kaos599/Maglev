@@ -68,6 +68,9 @@ impl Downloads {
                 return Err(e);
             }
         }
+        // A checked queue add uses a local name. Even if connectivity
+        // returned since inspection, wait for Resume before the first request.
+        let defer_probe = opts.paused && opts.duplicate_action.as_deref() == Some("check");
         let block = self.first_block();
         let id = {
             let replacing = opts.duplicate_action.as_deref() == Some("replace");
@@ -95,6 +98,7 @@ impl Downloads {
             let id = self.new_id(&inner);
             // Governance blocks: the record is created paused and nothing touches the network until it clears.
             let (reason, tag) = match &block {
+                None if defer_probe => (Some(PauseReason::User), None),
                 Some(tag) => {
                     let r = if opts.paused { PauseReason::User } else { reason_for_tag(tag) };
                     (Some(r), Some(tag.clone()))
@@ -118,6 +122,7 @@ impl Downloads {
                 state,
                 folder,
                 requested_name,
+                keep_pending: opts.duplicate_action.as_deref() == Some("keep"),
                 base_folder: stored_base,
                 sort_pending,
                 delivery_tree: if opts.duplicate_staged { opts.duplicate_tree.clone() } else { None },
@@ -130,7 +135,7 @@ impl Downloads {
                 added_at: now_secs(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
-                start_paused: opts.paused && block.is_none(),
+                start_paused: opts.paused && reason.is_none(),
                 allow_lan: opts.allow_lan,
                 page_url: clean_page_url(opts.page_url.as_deref()),
                 // Only meaningful with a page to read again; without one there is nothing to mark.
@@ -201,8 +206,8 @@ impl Downloads {
             id
         };
         self.save();
-        if block.is_some() {
-            // Paused by governance: the probe runs when the transfer starts (`transfer` probes an unnamed record).
+        if defer_probe || block.is_some() {
+            // Paused on add: the probe runs when the transfer starts (`transfer` probes an unnamed record).
             return Ok(AddedDownload { id, refresh_link: false });
         }
         // Persist and Probe are the effects of the `Add` row.
@@ -287,6 +292,9 @@ impl Downloads {
         // the same room in between. Let go before the governance pass, which takes it itself.
         let admission = self.admission();
         if matches!(self.state_of(id), Some(State::Paused(_))) {
+            if self.update(id, |r, _| Self::kept_resume_safe(r)) != Some(true) {
+                return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed"));
+            }
             let room = self.resume_admission(id);
             if !room.held {
                 self.dispatch(id, Event::UserResume);
@@ -341,12 +349,11 @@ impl Downloads {
             return Ok(Admitted::GO);
         }
         if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
-            let changed = e != DlError::ChecksumMismatch;
-            self.update_side(id, |rec, live| {
-                delete_partial(rec);
-                rec.held = 0;
-                // A different file: the time, finish and bytes counted so far belong to the old one.
-                if changed {
+            let reset = self.update_side(id, |rec, live| {
+                if !Self::kept_resume_safe(rec) { return false; }
+                Self::reset_partial(rec);
+                // New file, new totals.
+                if e != DlError::ChecksumMismatch {
                     rec.timing.reset();
                     live.acct = Some(0);
                 }
@@ -356,7 +363,11 @@ impl Downloads {
                 // A different file: splitting may be tried again after the new probe.
                 rec.split_off = false;
                 rec.boost_off = false;
+                true
             });
+            if reset != Some(true) {
+                return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed"));
+            }
         }
         // Wi-Fi-only, VPN-only, offline and the other reasons gate the request here too.
         if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
@@ -390,6 +401,20 @@ impl Downloads {
         Ok(Admitted::GO)
     }
 
+    /// A new file can reuse a row and filename, never its old checkpoints.
+    pub(super) fn reset_partial(rec: &mut DlRecord) {
+        delete_partial(rec);
+        Self::retire_checkpoint(rec);
+    }
+
+    /// A whole-file response also discards the old progress, but keeps the open file.
+    pub(super) fn retire_checkpoint(rec: &mut DlRecord) {
+        rec.held = 0;
+        if rec.keep_started {
+            rec.keep_generation = Some(rec.keep_generation.unwrap_or(0).wrapping_add(1));
+        }
+    }
+
     /// Download again: a finished download whose file was deleted outside Maglev. Kotlin looked at the file before
     /// calling (it also checks the copy in a custom folder, which Rust can't see). Every byte the record held belongs
     /// to the deleted file, so the download starts from 0. The name stays: the old file is gone, so the finish takes
@@ -402,8 +427,7 @@ impl Downloads {
             return Err(EngineError::new(ErrorCode::InvalidState, "The file is still there"));
         }
         self.update_side(id, |rec, live| {
-            delete_partial(rec);
-            rec.held = 0;
+            Self::reset_partial(rec);
             rec.timing.reset();
             live.acct = Some(0);
             rec.validator = None;
@@ -695,7 +719,16 @@ impl Downloads {
                 let folder = PathBuf::from(&rec.folder);
                 let mut sc = Sidecar::new(&reply.final_url, &rec.name, reply.info.size, reply.info.validator.clone()).with_origin(sidecar_origin(rec));
                 sc.segments = p.segments.clone();
-                if sc.save(&sidecar_path(&folder, &rec.name)).is_err() && decision.is_some() {
+                if rec.keep_started { sc.origin = Self::keep_stamp(rec, &sc.segments); }
+                let path = sidecar_path(&folder, &rec.name);
+                let saved = if decision.is_some() {
+                    // The flush can stall. Recheck ownership immediately before the rename.
+                    sc.stage(&path).is_ok_and(|staged| Self::sidecar_matches(rec) && staged.commit().is_ok())
+                } else {
+                    let _ = sc.save(&path);
+                    true
+                };
+                if !saved {
                     refusal = Some(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new link"));
                     return None;
                 }
@@ -773,8 +806,7 @@ impl Downloads {
             if !may {
                 return None;
             }
-            delete_partial(rec);
-            rec.held = 0;
+            Self::reset_partial(rec);
             rec.timing.reset();
             live.acct = Some(0);
             rec.split_off = false;

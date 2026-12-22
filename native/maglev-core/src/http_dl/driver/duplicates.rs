@@ -1,5 +1,6 @@
 //! Interactive adds reserve their proposed name under the same lock as insertion.
 use super::*;
+use crate::http_dl::sidecar::{PART_SUFFIX, SIDECAR_SUFFIX};
 use std::{collections::hash_map::RandomState, hash::BuildHasher, sync::OnceLock};
 
 fn name_of(r: &DlRecord) -> &str {
@@ -20,7 +21,7 @@ fn plain(r: &DlRecord) -> bool {
 fn ticket(url: &str, target: &Path, r: Option<&DlRecord>, path: &Path, tree: Option<&str>) -> String {
     static KEY: OnceLock<RandomState> = OnceLock::new();
     let record = r.map(|r| (&r.id, &r.url, &r.folder, name_of(r), format!("{:?}", r.state), r.held, r.size, &r.validator));
-    let stamp = std::fs::symlink_metadata(path).ok().map(|m| {
+    let stamp = |path: &Path| std::fs::symlink_metadata(path).ok().map(|m| {
         #[cfg(unix)]
         let identity = {
             use std::os::unix::fs::MetadataExt;
@@ -30,7 +31,8 @@ fn ticket(url: &str, target: &Path, r: Option<&DlRecord>, path: &Path, tree: Opt
         let identity = ();
         (identity, m.len(), m.modified().ok(), m.is_file())
     });
-    format!("{:016x}", KEY.get_or_init(RandomState::new).hash_one((url, target, record, path, stamp, tree)))
+    let side = r.and_then(|r| stamp(&sidecar_path(Path::new(&r.folder), name_of(r))));
+    format!("{:016x}", KEY.get_or_init(RandomState::new).hash_one((url, target, record, path, stamp(path), side, tree)))
 }
 
 // Bind the lookup to its destination without exposing the URL, local path or picked tree.
@@ -48,6 +50,11 @@ fn payload(r: &DlRecord) -> PathBuf {
 
 fn regular(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+// A broken symlink or a failed lookup is not evidence of a free name.
+pub(super) fn absent(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 fn reserved(name: &str) -> bool {
@@ -113,6 +120,108 @@ impl Downloads {
         folder == dir
     }
 
+    /// A second transfer may reserve a work path as its own final name before writing anything.
+    fn work_names_free(&self, inner: &Inner, dir: &Path, name: &str) -> bool {
+        [PART_SUFFIX, SIDECAR_SUFFIX].iter().all(|suffix| {
+            let work = format!("{name}{suffix}");
+            absent(&dir.join(&work)) && !inner.records.values().any(|r| self.holds_name(r, dir, &work))
+        })
+    }
+
+    /// A kept file uses the sidecar's origin slot to prevent adoption by another
+    /// plain add. Video marks contain a pipe, which this format never emits.
+    /// The opaque download id and generation stay fixed across flushes. Repeat
+    /// each extent so changing offsets without its receipt cannot skip a hole.
+    /// This detects substitutions, not a deliberately forged receipt.
+    pub(super) fn keep_stamp(r: &DlRecord, segments: &[Segment]) -> Option<String> {
+        if !r.keep_started { return None; }
+        use std::fmt::Write;
+        let mut stamp = format!("keep:{}:{}", r.id, r.keep_generation.unwrap_or(0));
+        for s in segments {
+            let _ = write!(stamp, ":{:x}-{:x}@{:x}", s.start, s.end, s.pos);
+        }
+        Some(stamp)
+    }
+
+    /// Absence and a foreign checkpoint are distinct. A crash can leave the list
+    /// behind a valid checkpoint, so verify its identity before trusting its offset.
+    pub(super) fn owned_checkpoint(r: &DlRecord) -> Result<Option<Sidecar>, ()> {
+        let path = sidecar_path(Path::new(&r.folder), &r.name);
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Ok(m) if m.is_file() && m.len() <= 64 * 1024 => {}
+            _ => return Err(()),
+        }
+        let sc = Sidecar::load(&path).ok_or(())?;
+        if sc.name != r.name || sc.total != r.size || sc.validator != r.validator
+            || sc.stream.is_some()
+            || (sc.url != safe_url(&sidecar_url(r)) && sc.url != safe_url(&r.url))
+        {
+            return Err(());
+        }
+        let valid = match sc.segments.as_slice() {
+            [s] => s.start == 0 && s.end == r.size.map_or(u64::MAX, |t| t.saturating_sub(1))
+                && s.pos <= r.size.unwrap_or(u64::MAX),
+            segs => r.size.is_some_and(|total| segments::valid_layout(segs, total)),
+        };
+        if !valid || sc.origin != Self::keep_stamp(r, &sc.segments) { return Err(()); }
+        Ok(Some(sc))
+    }
+
+    /// A verified link refresh may recreate missing metadata from the overlap proof.
+    pub(super) fn sidecar_matches(r: &DlRecord) -> bool {
+        match Self::owned_checkpoint(r) {
+            Ok(None) => true,
+            Ok(Some(sc)) => r.size.is_some() && sc.held() == r.held,
+            Err(()) => false,
+        }
+    }
+
+    /// Ordinary resume has no overlap proof. Never let a bad checkpoint turn
+    /// a kept partial into a fresh single download or a newly allocated split.
+    pub(super) fn kept_resume_safe(r: &DlRecord) -> bool {
+        !r.keep_started || Self::kept_checkpoint(r).is_ok()
+    }
+
+    /// Return the checked layout itself so the single writer cannot load a
+    /// different, unusable record and silently fall back to offset zero.
+    pub(super) fn kept_checkpoint(r: &DlRecord) -> Result<Option<Sidecar>, ()> {
+        let Some(sc) = Self::owned_checkpoint(r)? else {
+            return if r.held == 0 || !can_resume(r.resumable, r.validator.as_deref(), r.size) {
+                Ok(None)
+            } else {
+                Err(())
+            };
+        };
+        if sc.held() == 0 {
+            return if r.held == 0 { Ok(Some(sc)) } else { Err(()) };
+        }
+        let part = part_path(Path::new(&r.folder), &r.name);
+        let meta = std::fs::symlink_metadata(part).map_err(|_| ())?;
+        let fits = if sc.is_split() { Some(meta.len()) == sc.total } else { meta.len() >= sc.resume_offset() };
+        if meta.is_file() && fits { Ok(Some(sc)) } else { Err(()) }
+    }
+
+    fn resume_work_safe(&self, inner: &Inner, r: &DlRecord) -> bool {
+        let dir = Path::new(&r.folder);
+        if r.held == 0 { return self.work_names_free(inner, dir, name_of(r)); }
+        !r.name.is_empty() && regular(&part_path(dir, &r.name))
+            && [PART_SUFFIX, SIDECAR_SUFFIX].iter().all(|suffix| {
+                let work = format!("{}{suffix}", r.name);
+                !inner.records.values().any(|other| self.holds_name(other, dir, &work))
+            }) && Self::sidecar_matches(r)
+    }
+
+    /// Reuse the same three-path check after a queued copy's first probe and at writer admission.
+    pub(super) fn keep_name(&self, inner: &Inner, dir: &Path, name: &str, skip: Option<&str>) -> Option<String> {
+        let taken = |n: &str| {
+            !absent(&dir.join(n)) || inner.records.values().any(|r| Some(r.id.as_str()) != skip && self.holds_name(r, dir, n))
+                || !self.work_names_free(inner, dir, n)
+        };
+        let free = unique_name(name, taken);
+        (!taken(&free)).then_some(free)
+    }
+
     /// A URL match loses priority if a file or another transfer claims the requested name.
     pub(super) fn current_decision(&self, inner: &Inner, id: &str, url: &str, dir: &Path, opts: &DownloadOptions) -> bool {
         let name = opts.name.as_deref().map(sanitize_filename).unwrap_or_default();
@@ -167,17 +276,15 @@ impl Downloads {
             } else {
                 r.delivery_tree.is_none()
             };
-            let resume = same_tree && stopped(r) && plain(r);
-            // A URL alone does not authorize removing a different destination. A reserved
-            // name (before the first probe) does not own any partial file found under it.
-            let owned = !r.name.is_empty() && r.name == name && !r.sort_pending;
-            let replace = !staged && same_tree && owner.is_some() && holders.next().is_none()
-                && !reserved(name) && name_of(r) == name && plain(r)
-                && if r.state == State::Finished {
-                    owned && disk && regular(&path)
-                } else {
-                    resume && !disk && ((owned && regular(&path)) || (r.held == 0 && !path.exists()))
-                };
+            // With no held bytes there is no overlap proof. An automatic resume would
+            // truncate a substituted part. A URL match can live under a different name.
+            let resume = same_tree && stopped(r) && plain(r)
+                && self.resume_work_safe(inner, r);
+            // A ticket observes the current file, even if another app substituted it
+            // before lookup. Only an empty reservation can be retired without deleting data.
+            let replace = resume && !staged && owner.is_some() && holders.next().is_none()
+                && !reserved(name) && name_of(r) == name && r.held == 0
+                && absent(&target) && self.work_names_free(inner, dir, name);
             let reservation = foreign && selected_link.is_none()
                 && r.url != url && !same_link(r, url, &r.folder);
             let state = if reservation { "staging" } else { state_name(r.state) };
@@ -185,7 +292,7 @@ impl Downloads {
                 "ticket":ticket(url, &target, Some(r), &path, opts.duplicate_tree.as_deref()), "resumable":resume, "replaceable":replace}));
         }
         disk.then(|| json!({"state":"file", "name":name, "folder":dir, "ticket":ticket(url, &target, None, &target, opts.duplicate_tree.as_deref()),
-            "resumable":false, "replaceable":!staged && !reserved(name)}))
+            "resumable":false, "replaceable":false}))
     }
 
     pub fn download_conflict(&self, url: &str, options: &str) -> Result<Value, EngineError> {
@@ -231,13 +338,7 @@ impl Downloads {
             return Err(EngineError::duplicate(String::new()));
         }
         if action == "keep" {
-            let taken = |n: &str| {
-                dir.join(n).exists() || part_path(dir, n).exists()
-                    || inner.records.values().any(|r| self.holds_name(r, dir, n))
-            };
-            let free = unique_name(&name, taken);
-            if taken(&free) { return Err(EngineError::duplicate(String::new())); }
-            return Ok(free);
+            return self.keep_name(inner, dir, &name, None).ok_or_else(|| EngineError::duplicate(String::new()));
         }
         // Replacement is checked with the complete new record before publishing it.
         if action == "replace" { return Ok(name); }
@@ -265,13 +366,6 @@ impl Downloads {
             Some(live) => Some(live.turn.clone().try_lock_owned().map_err(|_| EngineError::duplicate(id.to_owned()))?),
             None => None,
         };
-        let record = inner.records.get(id);
-        let path = record.map(payload).unwrap_or_else(|| dir.join(name));
-        let owned = record.is_none_or(|r| !r.name.is_empty() && !r.sort_pending);
-        let unlink = regular(&path) && owned;
-        if !unlink && (hit["state"] == "file" || hit["state"] == "finished" || path.exists()) {
-            return Err(EngineError::duplicate(id.to_owned()));
-        }
         // A restart must see either the untouched original or a recoverable replacement.
         // Use the same redacted record format as normal saves, including for signed URLs.
         let next = inner.records.values().filter(|r| r.id != id).chain(std::iter::once(new)).map(persisted).collect();
@@ -279,28 +373,18 @@ impl Downloads {
             return Err(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new download"));
         }
         // Another app could have changed the file while the list was being flushed.
-        let stale = resolve().as_ref() != Some(&hit);
-        if stale || (unlink && std::fs::remove_file(&path).is_err()) {
+        if resolve().as_ref() != Some(&hit) {
             if !self.write_snapshot(inner.records.values().map(persisted).collect()) {
                 return Err(EngineError::new(ErrorCode::InvalidState, "Couldn't restore the list. Check Transfers"));
             }
-            return Err(if stale { EngineError::duplicate(id.to_owned()) }
-                else { EngineError::new(ErrorCode::InvalidState, "Couldn't replace the file") });
+            return Err(EngineError::duplicate(id.to_owned()));
         }
         #[cfg(test)]
         if super::relink_tests::INTERRUPT_REPLACE.replace(false) {
-            panic!("interrupted after unlink");
+            panic!("interrupted after publishing the replacement");
         }
-        if !id.is_empty() {
-            let side = sidecar_path(dir, name);
-            if owned && hit["state"] != "finished" && regular(&side)
-                && Sidecar::load(&side).is_some_and(|s| s.name == name && s.stream.is_none())
-            {
-                let _ = std::fs::remove_file(side);
-            }
-            inner.records.remove(id);
-            inner.live.remove(id);
-        }
+        inner.records.remove(id);
+        inner.live.remove(id);
         Ok(())
     }
 }

@@ -106,7 +106,7 @@ fn remove_stream_parts(folder: &Path, name: &str) {
 
 /// Removes the part file and the sidecar (a restart after `FILE_CHANGED`).
 pub(super) fn delete_partial(rec: &DlRecord) {
-    if rec.name.is_empty() {
+    if rec.keep_pending || rec.name.is_empty() {
         return;
     }
     let folder = PathBuf::from(&rec.folder);
@@ -118,7 +118,7 @@ pub(super) fn delete_partial(rec: &DlRecord) {
 /// `Remove`: the part file (or, for a finished download, the file) goes when asked. The sidecar goes too, unless an
 /// unfinished part is kept: without its record, adding the link again could only start over beside a part nobody owns.
 pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
-    if rec.name.is_empty() {
+    if rec.keep_pending || rec.name.is_empty() {
         return;
     }
     let folder = PathBuf::from(&rec.folder);

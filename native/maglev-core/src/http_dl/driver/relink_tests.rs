@@ -1362,11 +1362,490 @@ async fn duplicate_replacement_is_bound_to_file_and_state() {
     assert_eq!(std::fs::read(&file).unwrap(), b"second");
     d.update("dl_a", |r, _| r.state = State::Finished);
     opts["duplicate_ticket"] = check(&opts)["ticket"].clone();
-    d.add(url, &opts.to_string()).unwrap();
-    assert!(!file.exists());
-    assert!(!d.inner.lock().records.contains_key("dl_a"));
+    assert_eq!(check(&opts)["replaceable"], false);
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert_eq!(std::fs::read(&file).unwrap(), b"second");
+    assert_eq!(rec(&d).state, State::Finished);
     assert!(part_path(&dir, "a.bin").exists());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// A stopped reservation with no payload is the only replaceable fixture.
+fn put_empty_reservation(d: &Arc<Downloads>, dir: &Path) {
+    put(d, dir, 1, State::Paused(PauseReason::User));
+    std::fs::remove_file(part_path(dir, "a.bin")).unwrap();
+    d.update("dl_a", |r, _| r.held = 0);
+}
+
+#[tokio::test]
+async fn duplicate_substitution_before_lookup_cannot_authorize_deletion() {
+    let dir = tmp("duplicate-substitution");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    let path = part_path(&dir, "a.bin");
+    std::fs::rename(&path, dir.join("original")).unwrap();
+    std::fs::write(&path, vec![9; 1000]).unwrap();
+    let url = "https://example.test/fresh";
+    let mut opts = json!({"name":"a.bin","sort":false,"duplicate_action":"replace"});
+    let lookup = d.download_conflict(url, &opts.to_string()).unwrap();
+    let hit = &lookup["conflict"];
+    assert_eq!(hit["resumable"], true);
+    assert_eq!(hit["replaceable"], false);
+    opts["duplicate_ticket"] = hit["ticket"].clone();
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert_eq!(rec(&d).held, 1000);
+    opts["duplicate_action"] = json!("keep");
+    opts["duplicate_plan"] = lookup["plan"].clone();
+    let added = d.add(url, &opts.to_string()).unwrap();
+    assert_eq!(d.inner.lock().records[&added.id].requested_name.as_deref(), Some("a (1).bin"));
+    assert_eq!(std::fs::read(path).unwrap(), vec![9; 1000]);
+    assert_eq!(std::fs::read(dir.join("original")).unwrap(), vec![7; 1000]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_zero_progress_cannot_refresh_into_foreign_work_files() {
+    let (dir, port) = (tmp("duplicate-empty-refresh"), serve().await);
+    let d = build(&dir, &[]);
+    put_empty_reservation(&d, &dir);
+    let url = format!("http://127.0.0.1:{port}/same.bin");
+    let before = rec(&d);
+    let options = r#"{"name":"a.bin","sort":false}"#;
+    for path in [part_path(&dir, "a.bin"), sidecar_path(&dir, "a.bin")] {
+        let clear = d.download_conflict(&url, options).unwrap();
+        assert_eq!(clear["conflict"]["resumable"], true);
+        std::fs::write(&path, b"somebody else's data").unwrap();
+        let occupied = d.download_conflict(&url, options).unwrap();
+        // Neither a stale ticket nor one issued after substitution permits automatic resume.
+        for lookup in [&clear, &occupied] {
+            let opts = json!({"name":"a.bin","sort":false,"duplicate_plan":lookup["plan"],
+                "duplicate_ticket":lookup["conflict"]["ticket"]});
+            let err = d.refresh_url("dl_a", &url, &opts.to_string()).await.unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidState);
+            assert_eq!(rec(&d).url, before.url);
+            assert_eq!(rec(&d).state, before.state);
+            assert_eq!(std::fs::read(&path).unwrap(), b"somebody else's data");
+        }
+        assert_eq!(occupied["conflict"]["resumable"], false);
+        std::fs::remove_file(path).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_keep_skips_numbered_sidecar_and_pending_work_name() {
+    let dir = tmp("duplicate-keep-sidecar");
+    let d = build(&dir, &["wifi_only"]);
+    put_empty_reservation(&d, &dir);
+    let side = sidecar_path(&dir, "a (1).bin");
+    std::fs::write(&side, b"unrelated").unwrap();
+    let mut other = rec(&d);
+    other.id = "dl_b".into();
+    other.name = "a (2).bin.maglev-dl.json".into();
+    d.inner.lock().records.insert(other.id.clone(), other);
+    let url = "https://example.test/new";
+    let opts = planned(&d, url, r#"{"name":"a.bin","sort":false,"duplicate_action":"keep"}"#);
+    let added = d.add(url, &opts).unwrap();
+    assert_eq!(d.inner.lock().records[&added.id].requested_name.as_deref(), Some("a (3).bin"));
+    assert_eq!(std::fs::read(side).unwrap(), b"unrelated");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn duplicate_keep_checks_for_a_late_sidecar_through_completion() {
+    let (dir, port) = (tmp("duplicate-late-keep"), serve().await);
+    let d = build(&dir, &["wifi_only"]);
+    std::fs::write(dir.join("a.bin"), b"original").unwrap();
+    let url = format!("http://127.0.0.1:{port}/same.bin");
+    let opts = planned(&d, &url, r#"{"name":"a.bin","sort":false,"duplicate_action":"keep"}"#);
+    d.add(&url, &opts).unwrap();
+    assert_eq!(only(&d).requested_name.as_deref(), Some("a (1).bin"));
+    let side = sidecar_path(&dir, "a (1).bin");
+    std::fs::write(&side, b"late file").unwrap();
+    d.set_blocked(&[]);
+    let done = wait_until(&d, |r| r.state == State::Finished).await;
+    assert_ne!(done.name, "a (1).bin");
+    assert_eq!(std::fs::read(dir.join(done.name)).unwrap(), vec![7; LEN]);
+    assert_eq!(std::fs::read(side).unwrap(), b"late file");
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), b"original");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn duplicate_keep_rechecks_after_probe_pause_and_restart() {
+    let (dir, port) = (tmp("duplicate-paused-keep"), serve().await);
+    let url = format!("http://127.0.0.1:{port}/same.bin");
+    let d = build(&dir, &[]);
+    let opts = planned(&d, &url, r#"{"name":"a.bin","sort":false,"paused":true,"duplicate_action":"keep"}"#);
+    let added = d.add(&url, &opts).unwrap();
+    wait_for_paused(&d).await;
+    assert_eq!(only(&d).name, "a.bin");
+    assert!(d.save());
+    drop(d);
+    let path = sidecar_path(&dir, "a.bin");
+    let mut foreign = Sidecar::new("https://other.example/a.bin", "a.bin", Some(LEN as u64), None);
+    foreign.set_single_pos(1000);
+    foreign.save(&path).unwrap();
+    let d = build(&dir, &[]);
+    assert_eq!(only(&d).held, 0);
+    d.resume(&added.id).unwrap();
+    let done = wait_until(&d, |r| r.state == State::Finished).await;
+    assert_eq!(done.name, "a (1).bin");
+    assert_eq!(Sidecar::load(&path), Some(foreign));
+    assert_eq!(std::fs::read(dir.join(done.name)).unwrap(), vec![7; LEN]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_keep_writer_persists_its_new_name_before_progress() {
+    let dir = tmp("duplicate-keep-writer");
+    let d = build(&dir, &["wifi_only"]);
+    let url = "https://example.test/queued";
+    let opts = planned(&d, url, r#"{"name":"a.bin","sort":false,"duplicate_action":"keep"}"#);
+    let added = d.add(url, &opts).unwrap();
+    d.update(&added.id, |r, _| {
+        r.name = "a.bin".into();
+        r.state = State::Downloading;
+        r.size = Some(LEN as u64);
+    });
+    let original = sidecar_path(&dir, "a.bin");
+    std::fs::write(&original, b"other").unwrap();
+    assert!(d.start_kept_copy(&added.id));
+    let writer = only(&d);
+    assert_eq!(writer.name, "a (1).bin");
+    let mut own = Sidecar::new(url, &writer.name, writer.size, None);
+    own.set_single_pos(1000);
+    std::fs::write(part_path(&dir, &writer.name), vec![7; 1000]).unwrap();
+    let (ticket, ()) = d.side_ticket(&added.id, |_| ()).unwrap();
+    assert!(d.save_side(&added.id, ticket, &own, &sidecar_path(&dir, &writer.name)));
+    drop(d);
+    let d = build(&dir, &["wifi_only"]);
+    assert_eq!(only(&d).name, writer.name);
+    assert_eq!(only(&d).held, 1000);
+    assert_eq!(std::fs::read(original).unwrap(), b"other");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Start at the exact machine effect for a Range request answered with the same file in full.
+fn whole_resume(dir: &Path, kept: bool) -> (Arc<Downloads>, File, PathBuf, Sidecar) {
+    let d = build(dir, &["wifi_only"]);
+    put(&d, dir, 1234, State::Downloading);
+    d.update("dl_a", |r, _| r.keep_started = kept);
+    let r = rec(&d);
+    let part = part_path(dir, &r.name);
+    let file = OpenOptions::new().read(true).write(true).open(part).unwrap();
+    file.set_len(LEN as u64).unwrap();
+    let path = sidecar_path(dir, &r.name);
+    let mut old = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    old.set_single_pos(r.held);
+    let (ticket, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
+    assert!(d.save_side("dl_a", ticket, &old, &path));
+    let old = Sidecar::load(&path).unwrap();
+    let headers = Headers { content_length: r.size, etag: r.validator.clone(), ..Headers::default() };
+    let Reply::Event(ev) = judge_get(200, &headers, r.held, r.size, r.validator.as_deref(), true) else {
+        panic!("expected a whole-file restart");
+    };
+    assert_eq!(ev, Event::Got200OnResume);
+    assert!(d.dispatch("dl_a", ev).1.contains(&Effect::TruncatePart));
+    (d, file, path, old)
+}
+
+#[tokio::test]
+async fn duplicate_whole_restart_retires_progress_before_preallocation() {
+    for kept in [false, true] {
+        let dir = tmp("duplicate-whole-crash");
+        let (d, file, path, old) = whole_resume(&dir, kept);
+        // The old writer is already flushed and waiting to rename when the reset runs.
+        let (ticket, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
+        let reset = d.clone();
+        d.in_side_gap(move || assert!(reset.restart_whole("dl_a", &file).unwrap()));
+        assert!(!d.save_side("dl_a", ticket, &old, &path));
+        assert!(d.side_gap_test.lock().is_none());
+        assert_eq!(Sidecar::load(&path).unwrap().resume_offset(), 0);
+        assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![0; LEN]);
+        drop(d);
+        // No pause, shutdown or first body flush intervenes.
+        let d = build(&dir, &["wifi_only"]);
+        assert_eq!(rec(&d).held, 0);
+        assert!(matches!(d.prepare_part("dl_a"), Ok((_, 0))));
+        if kept {
+            old.save(&path).unwrap();
+            assert!(Downloads::owned_checkpoint(&rec(&d)).is_err());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[tokio::test]
+async fn duplicate_whole_restart_write_failure_preserves_prefix() {
+    for fail_list in [false, true] {
+        let dir = tmp("duplicate-whole-failure");
+        let (d, file, side, _) = whole_resume(&dir, fail_list);
+        let target = if fail_list { dir.join(STORE_FILE) } else { side };
+        // A directory at the target refuses atomic replacement, even for privileged tests.
+        std::fs::remove_file(&target).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        assert!(d.restart_whole("dl_a", &file).is_err());
+        assert_eq!(read_local(&part_path(&dir, "a.bin"), 0, 1000).unwrap(), vec![7; 1000]);
+        assert_eq!(file.metadata().unwrap().len(), LEN as u64);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[tokio::test]
+async fn duplicate_restore_finishes_interrupted_zero_publication() {
+    let dir = tmp("duplicate-zero-gap");
+    let (d, file, side, old) = whole_resume(&dir, true);
+    let list = dir.join(STORE_FILE);
+    let before = rec(&d);
+    let saved = std::fs::read(&list).unwrap();
+    // Stop between the real sidecar rename and list publication, before truncation.
+    std::fs::remove_file(&list).unwrap();
+    std::fs::create_dir(&list).unwrap();
+    assert_eq!(d.restart_whole("dl_a", &file), Err(Event::StorageGone));
+    assert!(Downloads::owned_checkpoint(&before).is_err());
+    drop((d, file));
+    std::fs::remove_dir(&list).unwrap();
+    std::fs::write(&list, saved).unwrap();
+
+    for _ in 0..2 {
+        let d = build(&dir, &["wifi_only"]);
+        let restored = rec(&d);
+        assert_eq!((restored.keep_generation, restored.held), (Some(1), 0));
+        assert!(Downloads::kept_resume_safe(&restored));
+        let stored = parse_store(&std::fs::read(&list).unwrap());
+        assert_eq!(stored.records[0].keep_generation, Some(1));
+        assert_eq!(stored.records[0].held, 0);
+        assert_eq!(read_local(&part_path(&dir, "a.bin"), 0, 1000).unwrap(), vec![7; 1000]);
+    }
+    let d = build(&dir, &["wifi_only"]);
+    assert!(matches!(d.prepare_part("dl_a"), Ok((_, 0))));
+    old.save(&side).unwrap();
+    assert!(Downloads::owned_checkpoint(&rec(&d)).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_restore_rejects_other_successor_checkpoints() {
+    let dir = tmp("duplicate-zero-gap-refused");
+    let (d, file, side, old) = whole_resume(&dir, true);
+    let before = rec(&d);
+    drop((d, file));
+    for case in ["positive", "split", "foreign", "skipped", "validator", "url", "layout"] {
+        let mut next = before.clone();
+        Downloads::retire_checkpoint(&mut next);
+        let mut sc = old.clone();
+        sc.set_single_pos(0);
+        match case {
+            "positive" => sc.set_single_pos(1),
+            "split" => sc.segments = segments::plan_split(LEN as u64, 2),
+            "foreign" => next.id.push_str("_other"),
+            "skipped" => Downloads::retire_checkpoint(&mut next),
+            "validator" => sc.validator = None,
+            "url" => sc.url = "https://other.example/a.bin".into(),
+            "layout" => sc.segments[0].end -= 1,
+            _ => unreachable!(),
+        }
+        sc.origin = Downloads::keep_stamp(&next, &sc.segments);
+        sc.save(&side).unwrap();
+        let d = build(&dir, &["wifi_only"]);
+        let restored = rec(&d);
+        assert_eq!((restored.keep_generation, restored.held), (None, 1000), "{case}");
+        assert!(!Downloads::kept_resume_safe(&restored), "{case}");
+        assert_eq!(Sidecar::load(&side), Some(sc), "{case}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_keep_progress_survives_pause_substitution_and_restart() {
+    for split in [false, true] {
+        for restart in [false, true] {
+            let dir = tmp("duplicate-kept-progress");
+            let url = "https://example.test/kept";
+            let d = build(&dir, &["wifi_only"]);
+            let opts = planned(&d, url, r#"{"name":"a.bin","sort":false,"duplicate_action":"keep"}"#);
+            let id = d.add(url, &opts).unwrap().id;
+            let total = if split { segments::MIN_SPLIT_BYTES } else { LEN as u64 };
+            d.update(&id, |r, _| {
+                r.name = "a.bin".into();
+                r.state = State::Downloading;
+                r.size = Some(total);
+                r.validator = Some("v1".into());
+                r.resumable = true;
+                r.parts_ok = split;
+                r.segments = if split { 2 } else { 1 };
+            });
+            assert!(d.start_kept_copy(&id));
+            let part = part_path(&dir, "a.bin");
+            let side = sidecar_path(&dir, "a.bin");
+            let mut own = Sidecar::new(url, "a.bin", Some(total), Some("v1".into()));
+            if split {
+                own.segments = segments::plan_split(total, 2);
+                own.segments[0].pos += 400;
+                own.segments[1].pos += 600;
+            } else {
+                own.set_single_pos(1000);
+            }
+            std::fs::write(&part, vec![7; 1000]).unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&part).unwrap();
+            file.set_len(total).unwrap();
+            if split {
+                write_all_at(&file, &vec![7; 600], total / 2).unwrap();
+            }
+            drop(file);
+            let (ticket, ()) = d.side_ticket(&id, |_| ()).unwrap();
+            assert!(d.save_side(&id, ticket, &own, &side));
+            let own = Sidecar::load(&side).unwrap();
+            d.update(&id, |r, _| r.held = 1000);
+            d.pause(&id).unwrap();
+            assert!(d.save());
+            let mut edited = own.clone();
+            if split {
+                edited.segments[0].pos -= 100;
+                edited.segments[1].pos += 100;
+                assert_eq!(edited.held(), own.held());
+            } else {
+                edited.set_single_pos(1100);
+            }
+            // A different Keep both transfer has a consistent layout of its own.
+            let mut other = only(&d);
+            other.id.push_str("_other");
+            let mut twin = edited.clone();
+            twin.origin = Downloads::keep_stamp(&other, &twin.segments);
+            let mut unmarked = edited.clone();
+            unmarked.origin = None;
+            let mut different = own.clone();
+            different.url = "https://other.example/other".into();
+            let mut d = d;
+            for bytes in [
+                serde_json::to_vec(&twin).unwrap(),
+                serde_json::to_vec(&edited).unwrap(),
+                serde_json::to_vec(&unmarked).unwrap(),
+                serde_json::to_vec(&different).unwrap(),
+                b"other document".to_vec(),
+            ] {
+                std::fs::write(&side, &bytes).unwrap();
+                if restart {
+                    drop(d);
+                    d = build(&dir, &["wifi_only"]);
+                }
+                assert_eq!(only(&d).held, 1000);
+                assert!(Downloads::owned_checkpoint(&only(&d)).is_err());
+                assert_eq!(d.resume(&id).unwrap_err().code, ErrorCode::InvalidState);
+                assert_eq!(only(&d).state, State::Paused(PauseReason::User));
+                // Automatic admission must also refuse, even if substitution follows Resume.
+                d.update(&id, |r, _| r.state = State::Downloading);
+                assert!(!d.start_kept_copy(&id));
+                if !split {
+                    assert!(matches!(d.prepare_part(&id), Err(Event::ValidatorChanged)));
+                }
+                d.dispatch(&id, Event::ValidatorChanged);
+                assert_eq!(d.retry(&id).unwrap_err().code, ErrorCode::InvalidState);
+                assert_eq!(std::fs::read(&side).unwrap(), bytes);
+                assert_eq!(std::fs::metadata(&part).unwrap().len(), total);
+                assert_eq!(read_local(&part, 0, 1000).unwrap(), vec![7; 1000]);
+                if split {
+                    assert_eq!(read_local(&part, total / 2, 600).unwrap(), vec![7; 600]);
+                }
+                d.update(&id, |r, _| r.state = State::Paused(PauseReason::User));
+                if restart { assert!(d.save()); }
+            }
+            // A synced checkpoint may be newer than the last list write.
+            own.save(&side).unwrap();
+            if restart { d.update(&id, |r, _| r.held = 900); }
+            assert!(d.save());
+            let d = if restart {
+                drop(d);
+                build(&dir, &["wifi_only"])
+            } else { d };
+            assert_eq!(only(&d).held, 1000);
+            d.resume(&id).unwrap();
+            d.update(&id, |r, _| r.state = State::Downloading);
+            assert!(d.start_kept_copy(&id));
+            match d.choose_parts(&id) {
+                Parts::Split { segs, fresh: false } if split => assert_eq!(segs, own.segments),
+                Parts::Single if !split => {
+                    assert!(matches!(d.prepare_part(&id), Ok((_, 1000))));
+                    assert_eq!(Sidecar::load(&side).unwrap().resume_offset(), 1000);
+                }
+                _ => panic!("lost the original resume layout"),
+            }
+            // A deliberate restart retains the row but retires the old receipt.
+            d.update_side(&id, |r, _| Downloads::reset_partial(r));
+            own.save(&side).unwrap();
+            assert!(Downloads::owned_checkpoint(&only(&d)).is_err());
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn duplicate_refresh_preserves_unrelated_sidecars_despite_matching_bytes() {
+    let (dir, port) = (tmp("duplicate-foreign-side"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let before = rec(&d);
+    let url = format!("http://127.0.0.1:{port}/same.bin");
+    let side = sidecar_path(&dir, &before.name);
+    let lookup = || d.download_conflict(&url, r#"{"name":"a.bin","sort":false}"#).unwrap();
+    let refresh = |hit: &Value| json!({"name":"a.bin","sort":false,
+        "duplicate_plan":hit["plan"],"duplicate_ticket":hit["conflict"]["ticket"]}).to_string();
+    let mut original = Sidecar::new(&before.url, &before.name, before.size, before.validator.clone());
+    original.set_single_pos(before.held);
+    original.save(&side).unwrap();
+    let checked = lookup();
+    assert_eq!(checked["conflict"]["resumable"], true);
+    let mut unrelated = original.clone();
+    unrelated.url = "https://other.example/a.bin".into();
+    for bytes in [b"unreadable".to_vec(), serde_json::to_vec(&unrelated).unwrap()] {
+        std::fs::write(&side, &bytes).unwrap();
+        let occupied = lookup();
+        for hit in [&checked, &occupied] {
+            let err = d.refresh_url("dl_a", &url, &refresh(hit)).await.unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidState);
+            assert_eq!(rec(&d).url, before.url);
+            assert_eq!(std::fs::read(&side).unwrap(), bytes);
+            assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
+        }
+        assert_eq!(occupied["conflict"]["resumable"], false);
+    }
+    // Poll the refresh first so it checks the original ticket before the server wait.
+    original.save(&side).unwrap();
+    let opts = refresh(&lookup());
+    let (late, ()) = tokio::join!(
+        biased;
+        d.refresh_url("dl_a", &url, &opts),
+        async { unrelated.save(&side).unwrap() },
+    );
+    assert_eq!(late.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(Sidecar::load(&side), Some(unrelated));
+    assert_eq!(rec(&d).url, before.url);
+    original.save(&side).unwrap();
+    d.refresh_url("dl_a", &url, &refresh(&lookup())).await.unwrap();
+    assert_eq!(Sidecar::load(&side).unwrap().url, url);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_empty_ticket_rechecks_both_work_paths() {
+    for suffix in [".part", ".maglev-dl.json"] {
+        let dir = tmp("duplicate-empty-race");
+        let d = build(&dir, &["wifi_only"]);
+        put_empty_reservation(&d, &dir);
+        let url = "https://example.test/fresh";
+        let mut opts = json!({"name":"a.bin","sort":false,"duplicate_action":"replace"});
+        let check = |o: &Value| d.download_conflict(url, &o.to_string()).unwrap()["conflict"].clone();
+        assert_eq!(check(&opts)["replaceable"], true);
+        opts["duplicate_ticket"] = check(&opts)["ticket"].clone();
+        let path = dir.join(format!("a.bin{suffix}"));
+        std::fs::write(&path, b"foreign").unwrap();
+        assert_eq!(check(&opts)["replaceable"], false);
+        assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+        assert_eq!(std::fs::read(path).unwrap(), b"foreign");
+        assert_eq!(rec(&d).held, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1376,6 +1855,11 @@ async fn duplicate_cookie_and_relink_need_a_current_decision() {
     put(&d, &dir, port, State::NeedsLink);
     for state in [State::NeedsLink, State::Error(DlError::Network), State::Paused(PauseReason::User)] {
         d.update("dl_a", |r, _| { r.state = state; r.validator = Some("\"v1\"".into()); });
+        // Reset the persisted validator along with the record for each independent state.
+        let r = rec(&d);
+        let mut side = Sidecar::new(&sidecar_url(&r), &r.name, r.size, r.validator.clone());
+        side.set_single_pos(r.held);
+        side.save(&sidecar_path(&dir, &r.name)).unwrap();
         let mut opts = json!({"name":"a.bin", "sort":false, "headers":{"Cookie":"sid=1"}});
         for path in ["duplicate-diff.bin", "duplicate-good.bin"] {
             let url = format!("http://127.0.0.1:{port}/{path}");
@@ -1464,7 +1948,7 @@ async fn duplicate_stopping_writer_and_unclaimed_part_are_protected() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn duplicate_sorted_disk_and_paused_replacement_require_confirmation() {
+async fn duplicate_sorted_disk_is_protected_and_only_empty_reservations_can_be_replaced() {
     let dir = tmp("duplicate-sorted");
     let d = build(&dir, &["wifi_only"]);
     let url = "https://example.test/fresh";
@@ -1485,10 +1969,11 @@ async fn duplicate_sorted_disk_and_paused_replacement_require_confirmation() {
     assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
     assert_eq!(std::fs::read(&file).unwrap(), b"old");
     opts["duplicate_staged"] = json!(false);
-    d.add(url, &opts.to_string()).unwrap();
-    assert!(!file.exists());
+    assert_eq!(check(&opts)["replaceable"], false);
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert_eq!(std::fs::read(&file).unwrap(), b"old");
     opts["sort"] = json!(false);
-    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    put_empty_reservation(&d, &dir);
     opts["duplicate_ticket"] = check(&opts)["ticket"].clone();
     d.add(url, &opts.to_string()).unwrap();
     assert!(!part_path(&dir, "a.bin").exists());
@@ -1514,16 +1999,15 @@ async fn duplicate_provider_lookup_is_relative_and_does_not_expose_link() {
 async fn duplicate_failed_install_preserves_the_original() {
     let dir = tmp("duplicate-save-failure");
     let d = build(&dir, &["wifi_only"]);
-    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    put_empty_reservation(&d, &dir);
     let url = "https://example.test/fresh";
     let mut opts = json!({"name":"a.bin","sort":false,"duplicate_action":"replace"});
     opts["duplicate_ticket"] = d.download_conflict(url, &opts.to_string()).unwrap()["conflict"]["ticket"].clone();
     std::fs::create_dir(dir.join(STORE_FILE)).unwrap();
-    let result = d.add(url, &opts.to_string());
-    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
-    assert_eq!(rec(&d).held, 1000);
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::InvalidState);
+    assert!(!part_path(&dir, "a.bin").exists());
+    assert_eq!(rec(&d).held, 0);
     assert_eq!(d.inner.lock().records.len(), 1);
-    assert!(result.is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1552,16 +2036,16 @@ async fn duplicate_resume_rejects_a_new_destination_owner() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-// Interrupt this thread only, immediately after unlink and before add's usual save.
+// Interrupt this thread only, immediately after publishing the new list and before add's usual save.
 thread_local! {
     pub(super) static INTERRUPT_REPLACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[tokio::test]
-async fn duplicate_restart_after_unlink_restores_the_replacement() {
+async fn duplicate_restart_after_install_restores_the_replacement() {
     let dir = tmp("duplicate-interruption");
     let d = build(&dir, &["wifi_only"]);
-    put(&d, &dir, 1, State::Paused(PauseReason::User));
+    put_empty_reservation(&d, &dir);
     assert!(d.save());
     let url = "https://example.test/fresh";
     let mut opts = json!({"name":"a.bin","sort":false,"duplicate_action":"replace"});
@@ -1587,7 +2071,8 @@ async fn duplicate_preflight_rejects_known_size_change_without_bytes_or_validato
     let (dir, port) = (tmp("duplicate-empty"), serve().await);
     let d = build(&dir, &[]);
     put(&d, &dir, port, State::NeedsLink);
-    std::fs::write(part_path(&dir, "a.bin"), []).unwrap();
+    // Keep the reservation clear so this test reaches the remote size check.
+    std::fs::remove_file(part_path(&dir, "a.bin")).unwrap();
     d.update("dl_a", |r, _| { r.held = 0; r.validator = None; });
     let before = rec(&d);
     let url = format!("http://127.0.0.1:{port}/other.bin");
@@ -1896,4 +2381,45 @@ async fn duplicate_tree_signed_link_after_restart_still_requires_matching_bytes(
         assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+#[tokio::test]
+async fn duplicate_offline_queue_never_probes_even_if_the_hold_clears_before_add() {
+    let dir = tmp("duplicate-offline-queue");
+    let d = build(&dir, &["wifi_only"]);
+    let url = "https://example.test/offline.bin";
+    let opts = planned(&d, url, r#"{"name":"offline.bin","sort":false,"paused":true,"duplicate_action":"check"}"#);
+    d.blocked.lock().clear();
+    let added = d.add(url, &opts).unwrap();
+    {
+        let inner = d.inner.lock();
+        assert_eq!(inner.records[&added.id].state, State::Paused(PauseReason::User));
+        assert!(inner.live[&added.id].task.is_none());
+    }
+    assert_eq!(d.add(url, &opts).unwrap_err().code, ErrorCode::Duplicate);
+    assert_eq!(d.inner.lock().records.len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_replacement_must_not_unlink_another_downloads_final_name() {
+    let dir = tmp("duplicate-other-final");
+    let d = build(&dir, &["wifi_only"]);
+    put_empty_reservation(&d, &dir);
+    let url = "https://example.test/new";
+    let mut opts = json!({"name":"a.bin", "sort":false, "duplicate_action":"replace"});
+    let check = |o: &Value| d.download_conflict(url, &o.to_string()).unwrap()["conflict"].clone();
+    assert_eq!(check(&opts)["replaceable"], true);
+    opts["duplicate_ticket"] = check(&opts)["ticket"].clone();
+    let mut other = rec(&d);
+    other.id = "dl_b".into();
+    other.name = "a.bin.part".into();
+    other.state = State::Finished;
+    d.inner.lock().records.insert(other.id.clone(), other);
+    assert_eq!(check(&opts)["replaceable"], false);
+    std::fs::write(part_path(&dir, "a.bin"), vec![7; 1000]).unwrap();
+    assert_eq!(d.add(url, &opts.to_string()).unwrap_err().code, ErrorCode::Duplicate);
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
+    assert_eq!(d.inner.lock().records.len(), 2);
+    let _ = std::fs::remove_dir_all(dir);
 }

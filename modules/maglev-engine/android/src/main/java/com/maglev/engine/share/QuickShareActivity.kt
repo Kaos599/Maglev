@@ -680,6 +680,10 @@ class QuickShareActivity : Activity() {
                         glyph, title, "A matching file or transfer was found.", null, null,
                         CardButton(CardAction.OPEN_IN_MAGLEV, "Review choices"), close,
                     )
+                    info.queueOnly -> CardState(
+                        glyph, title, detail, folderName(), if (addError) QuickShareText.COULD_NOT_ADD else "The link will be checked when you start it.",
+                        addButton(CardAction.ADD_TO_QUEUE, QuickShareText.ADD_TO_QUEUE, queued = true), close,
+                    )
                     e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open, null)
                     // Add to queue downloads nothing, so a full phone still allows it.
                     low != null -> CardState(
@@ -891,7 +895,7 @@ class QuickShareActivity : Activity() {
         }
     }
 
-    /** No card: add now, say so with a Toast, close. A duplicate says so instead. */
+    /** Try the automatic add first. A blocked file still needs a tap to queue it. */
     private fun addWithoutCard() {
         val app = applicationContext
         worker.execute {
@@ -899,7 +903,19 @@ class QuickShareActivity : Activity() {
                 localTorrent = QuickShareAdd.localize(app, cls.source!!)
             }
             val out = QuickShareAdd.add(app, cls, localTorrent, knownInfo = info)
-            ui.post { finishAdd(out) }
+            // Reuse the offline name. Repeating inspection could contact the server if the hold just cleared.
+            val blocked = out.blockedFile
+            if (blocked != null) settle(cls, blocked)
+            ui.post {
+                if (blocked == null) {
+                    finishAdd(out)
+                } else {
+                    if (isDestroyed || isFinishing) return@post
+                    adding = false
+                    if (card == null) attachCard()
+                    render()
+                }
+            }
         }
     }
 

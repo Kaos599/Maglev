@@ -99,8 +99,9 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, unverif
   const running = useRef(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const available = choices(hit);
   const act = async (choice: DuplicateChoice) => {
-    if (running.current) return;
+    if (running.current || !available.includes(choice)) return;
     setError('');
     if (choice === 'cancel') return onCancel();
     if (choice === 'transfer' && hit.id) return onView(hit.id);
@@ -149,7 +150,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, unverif
         <>
           <Banner tone="info" title={title} body={unverified ? 'Network settings prevent checking this link. Keep both uses the name from the link.'
             : (hit.name || request.options.name) + ' · Edit the name above or keep both to number the new file.'} />
-          {choices(hit).map((c, i) => (
+          {available.map((c, i) => (
             <Button key={c} fullWidth label={labels[c]} variant={i === 0 ? 'primary' : 'secondary'}
               disabled={busy || (blocked && (c === 'keep' || c === 'replace'))}
               loading={busy && (c === 'update' || c === 'open')} onPress={() => void act(c)} />
@@ -158,11 +159,10 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, unverif
       ) : (
         <>
           <Banner tone="danger" title={step === 'mismatch' ? "Couldn't verify the same file" : 'Replace ' + hit.name + '?'}
-            body={step === 'mismatch' ? 'Your saved progress is unchanged.' : finished
-              ? 'This deletes the old file before downloading the new one. This cannot be undone.'
+            body={step === 'mismatch' ? 'Your saved progress is unchanged.'
               : 'This discards the saved progress and starts the new download from zero.'} />
           <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
-          {hit.replaceable ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace and start over'} fullWidth
+          {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace and start over'} fullWidth
             variant="danger" disabled={blocked} onPress={() => void act('replace')} /> : null}
         </>
       )}

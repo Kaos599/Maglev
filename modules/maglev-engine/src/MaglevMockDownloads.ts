@@ -235,6 +235,12 @@ export class MockDownloads {
     return hash(JSON.stringify([url, folder, options.name, options.sort, options.category])).toString(16);
   }
 
+  private workNameTaken(folder: string, name: string): boolean {
+    const part = name + '.part';
+    const sidecar = name + '.maglev-dl.json';
+    return [...this.items.values()].some(r => r.folder === folder && (r.name === part || r.name === sidecar));
+  }
+
   /** The mock has no filesystem. Keep its URL and name matching separate from display URLs. */
   conflict(url: string, options: DownloadOptions): DownloadConflict | null {
     const parsed = parseDownloadUrl(url);
@@ -246,10 +252,11 @@ export class MockDownloads {
     const i = owner ?? rows.find(r => r.url === parsed.url);
     if (!i) return null;
     const plain = !i.stream && !i.queued && !i.debridJobId && !i.extractAudio;
-    const resumable = plain && ['paused', 'error', 'needs_link'].includes(i.state);
+    const resumable = plain && ['paused', 'error', 'needs_link'].includes(i.state)
+      && (i.downloaded > 0 || !this.workNameTaken(i.folder, i.name));
     const ticket = hash(JSON.stringify([parsed.url, folder, name, i.url, i.id, i.state, i.downloaded])).toString(16);
     return { id: i.id, name: i.name, state: i.state, ticket, resumable,
-      replaceable: !!owner && plain && (resumable || i.state === 'finished') };
+      replaceable: !!owner && resumable && i.downloaded === 0 };
   }
 
   async add(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string }>> {
@@ -269,7 +276,7 @@ export class MockDownloads {
         const dot = original.lastIndexOf('.');
         const cut = dot > 0 ? dot : original.length;
         let n = 1;
-        while ([...this.items.values()].some(r => r.folder === folder && r.name === name)) {
+        while (this.workNameTaken(folder, name) || [...this.items.values()].some(r => r.folder === folder && r.name === name)) {
           name = original.slice(0, cut) + ' (' + n++ + ')' + original.slice(cut);
         }
       } else if (options.duplicateAction === 'replace' && hit?.id && hit.replaceable && hit.ticket === options.duplicateTicket) {
@@ -323,6 +330,7 @@ export class MockDownloads {
     };
     if (options?.paused || options?.queued) item.pausedBy = 'user';
     if (options?.queued) item.queued = true;
+    if (item.pausedBy === 'user' && options.duplicateAction === 'check') item.state = 'paused';
     this.items.set(id, item);
     this.hooks.changed();
     return { ok: true, id };
@@ -354,7 +362,7 @@ export class MockDownloads {
     if (!i) return fail('NOT_FOUND', "That download isn't in your list");
     i.queued = false;
     if (i.state === 'paused') {
-      i.state = 'queued';
+      i.state = i.resolveTicks > 0 ? 'resolving' : 'queued';
       i.pausedBy = null;
       this.hooks.changed();
     }

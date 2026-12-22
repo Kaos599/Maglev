@@ -63,8 +63,8 @@ Speed: `tsc` takes about eight seconds and is the slowest. `test-browser-found-f
 
 Run `node scripts/test-download-duplicates.js` for the choice list, mock and entry points.
 Run `node scripts/test-engine-restart.js` for automatic conflict lookups after Shut down.
-Run `node scripts/check-models.js specs/download-duplicates --jobs 1` for four safe designs and seventeen counterexamples. Run DownloadTreeTest for selection, restart and missing Android bindings.
-From `native/maglev-core`, run `cargo test --lib http_dl::driver::relink_tests::` for failed saves, restart after unlink, racing claims and loopback byte comparisons.
+Run `node scripts/check-models.js specs/download-duplicates --jobs 1` for five safe configurations and twenty-four counterexamples. Run DownloadTreeTest for selection, restart and missing Android bindings.
+From `native/maglev-core`, run `cargo test --lib http_dl::driver::relink_tests::` for failed saves, substituted partials, restart after replacing an empty reservation, racing claims and loopback byte comparisons.
 
 ## What the checks look like
 

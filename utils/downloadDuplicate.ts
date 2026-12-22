@@ -5,10 +5,11 @@ export type DuplicateChoice = 'transfer' | 'open' | 'keep' | 'replace' | 'update
 
 /** Only an engine-verified owner can offer a destructive or progress-preserving decision. */
 export function choices(hit: DownloadConflict): DuplicateChoice[] {
+  if (hit.state === 'finished' || hit.state === 'file') return ['open', 'keep', 'cancel'];
   if (hit.state === 'staging') return ['keep', 'cancel'];
   const actions: DuplicateChoice[] = [];
   if (hit.resumable) actions.push('update');
-  actions.push(hit.state === 'finished' || hit.state === 'file' ? 'open' : 'transfer', 'keep');
+  actions.push('transfer', 'keep');
   if (hit.replaceable) actions.push('replace');
   actions.push('cancel');
   return actions;

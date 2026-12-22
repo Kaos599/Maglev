@@ -23,11 +23,17 @@ object QuickShareAdd {
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
     private val BUSY_STATUSES = setOf(429, 503)
 
-    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?, val mime: String? = null, val plan: String? = null)
+    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?, val mime: String? = null, val plan: String? = null, val queueOnly: Boolean = false)
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
     data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean)
-    data class Outcome(val ok: Boolean, val code: String?, val duplicate: Boolean, val serviceBlocked: Boolean)
+    data class Outcome(
+        val ok: Boolean,
+        val code: String?,
+        val duplicate: Boolean,
+        val serviceBlocked: Boolean,
+        val blockedFile: Info? = null,
+    )
 
     /** Starts the engine from Rust's saved config when this process has no engine yet. True when it is running. */
     fun startEngine(c: Context): Boolean {
@@ -104,7 +110,23 @@ object QuickShareAdd {
                 (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
             )
         }
-        ShareKind.FILE_LINK -> (askServer(cls.source ?: "", PROBE_MS) as? Answer.File)?.info ?: Info(null, null, null, null)
+        ShareKind.FILE_LINK -> {
+            // The general probe permits offline attempts. A direct share can reserve
+            // its local name without one. Never use that fallback for a refused link.
+            val url = cls.source.orEmpty()
+            val blocked = EngineHost.activeBlocksList().any {
+                when (it["tag"]) {
+                    "offline", "wifi_only", "vpn_required", "network_unvalidated" -> true
+                    else -> false
+                }
+            } || EngineHost.networkState()["connected"] == false
+            val probe = if (blocked) null else EngineHost.probeUrl(url, emptyMap(), PROBE_MS)
+            if (probe == null || probe["code"] == "BLOCKED") {
+                val name = cls.name?.takeIf { it.isNotBlank() }
+                    ?: Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "download"
+                Info(name, null, null, null, queueOnly = true)
+            } else (answerOf(probe) as? Answer.File)?.info ?: Info(null, null, null, null)
+        }
         else -> Info(null, null, null, null)
     }
 
@@ -250,11 +272,15 @@ object QuickShareAdd {
         val login = if (cls.kind == ShareKind.FILE_LINK && signedIn) signInOptions(c, url) else emptyMap()
         val file = if (cls.kind == ShareKind.FILE_LINK) {
             val candidate = when {
+                paused -> knownInfo?.takeIf { it.plan != null }
                 login.isNotEmpty() -> (answerOf(EngineHost.probeUrl(url, login, PROBE_MS)) as? Answer.File)?.info
                 knownInfo?.name != null -> knownInfo
                 else -> inspect(cls, null)
             }
             if (candidate == null || candidate.name.isNullOrBlank()) return Outcome(false, "CHECK_LINK", false, false)
+            if (candidate.queueOnly && !paused) {
+                return Outcome(false, "CHECK_LINK", false, false, blockedFile = candidate)
+            }
             val (got, hit) = checkedFile(cls, candidate)
             if (got.plan == null) return Outcome(false, "CHECK_LINK", false, false)
             if (hit != null) return Outcome(false, "DUPLICATE", true, false)
