@@ -861,13 +861,15 @@ impl DebridJobs {
     }
 
     fn ok_call(&self, id: &str, tok: &Token) {
-        self.with_current(id, Some(tok), |j, _| {
-            j.failures = 0;
-            j.retry_at_ms = None;
-            if j.error.as_ref().map(|e| e.code == "DEBRID_UNAVAILABLE").unwrap_or(false) {
-                j.error = None;
-            }
-        });
+        self.with_current(id, Some(tok), |j, _| Self::clear_backoff(j));
+    }
+
+    fn clear_backoff(j: &mut Job) {
+        j.failures = 0;
+        j.retry_at_ms = None;
+        if j.error.as_ref().map(|e| e.code == "DEBRID_UNAVAILABLE").unwrap_or(false) {
+            j.error = None;
+        }
     }
 
     // ---- the poller --------------------------------------------------------------------------------------------
@@ -1207,6 +1209,17 @@ impl DebridJobs {
                 self.ok_call(&job.id, &tok);
                 self.on_added(&job.id, c, false, None, &tok);
             }
+            Ok(AddOutcome::Busy(e)) => {
+                // Release the reservation and save its retry deadline together.
+                // A late reply cannot reopen a cancelled job or another session.
+                self.with_current(&job.id, Some(&tok), |j, _| {
+                    if j.phase == Phase::Adding && j.sent && j.service_id.is_none() {
+                        j.sent = false;
+                        // Preflight, pacing and the request can outlast Retry-After.
+                        self.transient(j, &e, now_ms());
+                    }
+                });
+            }
             Ok(AddOutcome::NotCached) => {
                 self.ok_call(&job.id, &tok);
                 self.with_current(&job.id, Some(&tok), |j, pol| {
@@ -1333,18 +1346,14 @@ impl DebridJobs {
         }
         let svc = job.service;
         let ours = job.added_by_maglev;
-        let removed = ours && self.client.remove(svc, tok, copy_id, job.premiumize_account.as_deref(), self.tokens).await.is_ok();
+        let removed = ours && self.client.remove(svc, tok, copy_id, job.premiumize_account.as_deref(), self.tokens, || true).await.is_ok();
         let e = job_error(&DebridError::new(svc, DebridCode::Failed, None, None));
         // A confirmed delete is a durable fact. A failure from a retired session is not a stall verdict.
         self.with_current(&job.id, (!removed).then_some(tok), |j, pol| {
             if removed && j.service_id.as_deref() == Some(copy_id) {
                 // The delete was confirmed even if cancellation now owns the phase transition.
                 // Leave Cancelling in charge of local child cleanup on the next pass.
-                j.service_id = None;
-                j.added_by_maglev = false;
-                j.premiumize_account = None;
-                j.sent = false;
-                j.still_on_service = false;
+                j.retire_copy();
             }
             if j.apply(Event::Fail(e), pol) && !removed && ours {
                 j.still_on_service = true;
@@ -1727,7 +1736,9 @@ impl DebridJobs {
             // later and Rust gets no delivery receipt. Check here even for restored cleanup.
             let delivery = job.phase == Phase::Cleaning || !job.children.is_empty();
             let unreadable = job.error.as_ref().is_some_and(|e| e.code == "DEBRID_UNKNOWN");
-            if unreadable || duplicate_keys(job) || (delivery && !direct_destination(&job.folder)) {
+            if (job.phase == Phase::Cleaning && !self.policy().remove_done)
+                || unreadable || duplicate_keys(job) || (delivery && !direct_destination(&job.folder))
+            {
                 self.apply(&job.id, Event::RemoveSkipped);
                 return;
             }
@@ -1750,9 +1761,26 @@ impl DebridJobs {
             return;
         };
         let creator = job.premiumize_account.as_deref().filter(|_| job.added_by_maglev);
-        match self.client.remove(svc, &tok, &copy_id, creator, self.tokens).await {
+        let allow = || job.phase != Phase::Cleaning || self.policy().remove_done;
+        match self.client.remove(svc, &tok, &copy_id, creator, self.tokens, allow).await {
             Err(e) if svc == Service::Premiumize && e.code == DebridCode::OtherAccount => {
                 self.apply_current(&job.id, &tok, Event::RemoveSkipped);
+            }
+            Ok(()) if svc == Service::Premiumize => {
+                // Disconnect can finish the job while the delete is in flight. Its answer
+                // still settles this exact receipt, even after the session has ended.
+                self.with(&job.id, |j, pol| {
+                    if j.service != svc || !j.added_by_maglev || j.service_id.as_deref() != Some(copy_id.as_str())
+                        || j.premiumize_account.as_deref() != creator {
+                        return;
+                    }
+                    if self.tokens.is_current(svc, &tok) {
+                        Self::clear_backoff(j);
+                    }
+                    if !j.apply(Event::Removed, pol) {
+                        j.retire_copy();
+                    }
+                });
             }
             Ok(()) => {
                 self.ok_call(&job.id, &tok);
@@ -2475,6 +2503,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn premiumize_only_targeted_not_found_confirms_removal() {
+        let missing = r#"{"status":"error","code":"not_found"}"#;
+        for at_list in [true, false] {
+            let r = pm_owned("pm-missing", Phase::Cleaning).await;
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", if at_list { missing } else { PM_EMPTY });
+            r.net.on("premiumize.transfer_delete", missing);
+            r.jobs.tick(STALL_MS + 2).await;
+            assert_eq!(r.net.count("premiumize.transfer_delete"), usize::from(!at_list));
+            let job = only_job(&r);
+            if at_list {
+                assert_eq!(job.phase, Phase::Cleaning);
+                assert_eq!(job.service_id.as_deref(), Some("t"));
+                assert_eq!(job.premiumize_account.as_deref(), Some("101"));
+                assert!(job.retry_at_ms.is_some());
+            } else {
+                assert_eq!(job.phase, Phase::Done);
+                assert!(job.service_id.is_none() && !job.still_on_service);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_disconnect_during_delete_preserves_the_answer_on_restart() {
+        for phase in [Phase::Cleaning, Phase::Cancelling, Phase::Dropping] {
+            for confirmed in [true, false] {
+                let r = pm_owned("pm-disconnect-delete", phase).await;
+                let jobs = r.jobs.clone();
+                r.net.during.lock().insert("premiumize.transfer_delete", Box::new(move || {
+                    jobs.set_token(Service::Premiumize, "");
+                }));
+                r.net.on("premiumize.account", PM_A);
+                r.net.on("premiumize.transfer_list", PM_EMPTY);
+                r.net.on("premiumize.transfer_delete", if confirmed { r#"{"status":"success"}"# } else { "broken" });
+                r.jobs.tick(STALL_MS + 2).await;
+                r.net.during.lock().clear();
+                assert_eq!(r.net.count("premiumize.transfer_delete"), 1);
+                let cold = rig_in(r.dir, Settings::default());
+                let job = only_job(&cold);
+                assert_eq!(job.phase, Phase::Cancelled);
+                assert_eq!(job.still_on_service, !confirmed);
+                assert_eq!(job.added_by_maglev, !confirmed);
+                assert_eq!(job.service_id.is_some(), !confirmed);
+                assert_eq!(job.premiumize_account.is_some(), !confirmed);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_delete_cannot_retire_a_replacement_receipt() {
+        for change_owner in [true, false] {
+            let r = pm_owned("pm-new-receipt", Phase::Cleaning).await;
+            let jobs = r.jobs.clone();
+            let id = only_job(&r).id;
+            r.net.during.lock().insert("premiumize.transfer_delete", Box::new(move || {
+                jobs.with(&id, |j, _| {
+                    if change_owner {
+                        j.premiumize_account = Some("202".into());
+                    } else {
+                        j.service_id = Some("other".into());
+                    }
+                });
+            }));
+            pm_remove(&r, PM_A, 0, 1).await;
+            r.net.during.lock().clear();
+            let job = only_job(&r);
+            assert_eq!(job.phase, Phase::Cleaning);
+            assert!(job.added_by_maglev);
+            assert_eq!(job.service_id.as_deref(), Some(if change_owner { "t" } else { "other" }));
+            assert_eq!(job.premiumize_account.as_deref(), Some(if change_owner { "202" } else { "101" }));
+        }
+    }
+
+    #[tokio::test]
     async fn premiumize_late_delete_success_is_not_repeated() {
         for phase in [Phase::Cleaning, Phase::Cloud] {
             let r = pm_owned("pm-deleted", phase).await;
@@ -2652,6 +2754,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn premiumize_cleanup_rechecks_settings_and_session_after_pacing() {
+        for change in ["keep", "disconnect", "same", "unchanged"] {
+            let r = pm_owned("pm-cleanup-wait", Phase::Cleaning).await;
+            let id = only_job(&r).id;
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", r#"{"status":"success","transfers":[{"id":"t"}]}"#);
+            r.net.on("premiumize.transfer_delete", r#"{"status":"success"}"#);
+            let waiting = Arc::new(tokio::sync::Notify::new());
+            let signal = waiting.clone();
+            let client = r.jobs.client.clone();
+            r.net.during.lock().insert("premiumize.transfer_list", Box::new(move || {
+                client.delay_next_premiumize_call();
+                signal.notify_one();
+            }));
+            let step = r.jobs.advance(&id, 3_100_000);
+            tokio::pin!(step);
+            tokio::select! {
+                biased;
+                _ = &mut step => panic!("cleanup did not wait"),
+                _ = waiting.notified() => {}
+            }
+            match change {
+                "keep" => r.jobs.set_settings(Settings { remove_done: false, ..Settings::default() }),
+                "disconnect" => r.jobs.set_token(Service::Premiumize, ""),
+                "same" => r.jobs.set_token(Service::Premiumize, KEY),
+                _ => {}
+            }
+            step.await;
+            assert_eq!(r.net.count("premiumize.transfer_delete"), usize::from(change == "unchanged"), "{change}");
+            if change == "keep" {
+                assert_eq!(only_job(&r).phase, Phase::Done);
+                assert!(only_job(&r).still_on_service);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_disabled_cleanup_survives_restart_but_explicit_cancel_still_works() {
+        for phase in [Phase::Cleaning, Phase::Cancelling] {
+            let r = pm_owned("pm-cleanup-disabled", phase).await;
+            let cold = rig_in(r.dir, Settings { remove_done: false, ..Settings::default() });
+            cold.jobs.set_token(Service::Premiumize, KEY);
+            pm_remove(&cold, PM_A, 0, usize::from(phase == Phase::Cancelling)).await;
+            if phase == Phase::Cleaning {
+                assert!(only_job(&cold).still_on_service);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn premiumize_rotation_during_removal() {
         for endpoint in ["premiumize.account", "premiumize.transfer_list"] {
             let r = pm_owned("pm-inflight", Phase::Cancelling).await;
@@ -2719,6 +2871,101 @@ mod tests {
         assert!(!r.tokens.has(Service::Premiumize));
         assert_eq!(only_job(&r).phase, Phase::Cancelled);
         assert!(!only_job(&r).still_on_service);
+    }
+
+    #[tokio::test]
+    async fn premiumize_explicit_busy_create_retries_only_after_saved_deadline() {
+        let svc = Service::Premiumize;
+        for code in ["rate_limit_reached", "service_down", "transient_error"] {
+            let r = rig(code);
+            r.jobs.set_token(svc, KEY);
+            r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.net.on("premiumize.cache_check", PM_MISS);
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            r.net.on("premiumize.transfer_create", &format!(r#"{{"status":"error","code":"{code}"}}"#));
+            for now in [1_000_000, 1_700_000, 2_400_000] {
+                r.jobs.tick(now).await;
+            }
+            assert_eq!(r.net.count("premiumize.transfer_create"), 1);
+            let job = only_job(&r);
+            assert_eq!(job.phase, Phase::Adding);
+            assert!(!job.sent && job.service_id.is_none() && !job.added_by_maglev, "{code}");
+            let due = job.retry_at_ms.unwrap();
+            assert!(due >= 2_405_000);
+            let resumed = rig_in(r.dir, Settings::default());
+            resumed.jobs.set_token(svc, KEY);
+            resumed.net.on("premiumize.account", PM_A);
+            resumed.net.on("premiumize.transfer_list", PM_EMPTY);
+            resumed.net.on("premiumize.transfer_create", r#"{"status":"success","id":"t"}"#);
+            resumed.jobs.tick(due - 1).await;
+            assert_eq!(resumed.net.count("premiumize.transfer_create"), 0);
+            resumed.jobs.tick(due).await;
+            assert_eq!(resumed.net.count("premiumize.transfer_create"), 1);
+            assert_eq!(only_job(&resumed).service_id.as_deref(), Some("t"));
+            assert_eq!(resumed.net.count("premiumize.transfer_delete"), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_retry_after_starts_when_the_busy_answer_arrives() {
+        use super::super::http::HttpReply;
+        for elapsed in [8_000, 12_000] {
+            let r = rig("pm-delayed-refusal");
+            let svc = Service::Premiumize;
+            r.jobs.set_token(svc, KEY);
+            r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.net.on("premiumize.cache_check", PM_MISS);
+            r.jobs.tick(1_000_000).await;
+            r.jobs.tick(1_700_000).await;
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            let reply = HttpReply {
+                status: 200,
+                retry_after: Some(Duration::from_secs(10)),
+                body: r#"{"status":"error","code":"rate_limit_reached"}"#.into(),
+            };
+            r.net.script.lock().entry("premiumize.transfer_create").or_default().push_back(Ok(reply));
+            // Backdate only the poll. The fake answers immediately, without a real sleep.
+            let earliest_receipt = now_ms();
+            r.jobs.tick(earliest_receipt - elapsed).await;
+            let due = only_job(&r).retry_at_ms.unwrap();
+            assert!(due >= earliest_receipt + 10_000, "{elapsed}");
+            assert_eq!(r.jobs.service_until.lock().get(&svc).copied(), Some(due));
+            r.jobs.tick(due - 1).await;
+            assert_eq!(r.net.count("premiumize.transfer_create"), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_ambiguous_or_stale_busy_create_cannot_replay() {
+        let svc = Service::Premiumize;
+        for (body, stale) in [
+            (r#"{"status":"error","code":"unknown_error"}"#, false),
+            (r#"{"status":"error","code":"service_down","id":"t"}"#, false),
+            (r#"{"status":"error","code":"transient_error"}"#, true),
+        ] {
+            let r = rig("pm-busy-uncertain");
+            r.jobs.set_token(svc, KEY);
+            r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.net.on("premiumize.cache_check", PM_MISS);
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            r.net.on("premiumize.transfer_create", body);
+            if stale {
+                let jobs = r.jobs.clone();
+                r.net.during.lock().insert("premiumize.transfer_create", Box::new(move || jobs.set_token(svc, KEY)));
+            }
+            ticks(&r, 3).await;
+            r.net.during.lock().clear();
+            assert!(only_job(&r).sent);
+            let resumed = rig_in(r.dir, Settings::default());
+            resumed.jobs.set_token(svc, KEY);
+            ticks(&resumed, 2).await;
+            assert_eq!(only_job(&resumed).phase, Phase::Failed);
+            assert_eq!(r.net.count("premiumize.transfer_create"), 1);
+            assert_eq!(resumed.net.count("premiumize.transfer_create"), 0);
+        }
     }
 
     #[tokio::test]
@@ -2904,7 +3151,7 @@ mod tests {
         for endpoint in ["premiumize.item_delete", "premiumize.transfer_delete", "premiumize.folder_delete"] {
             r.net.on(endpoint, r#"{"status":"success"}"#);
         }
-        r.jobs.client.remove(Service::Premiumize, &r.jobs.token(Service::Premiumize).unwrap(), "t", Some("101"), r.tokens).await.unwrap();
+        r.jobs.client.remove(Service::Premiumize, &r.jobs.token(Service::Premiumize).unwrap(), "t", Some("101"), r.tokens, || true).await.unwrap();
         assert_eq!(r.net.count("premiumize.folder_delete"), 0);
         assert_eq!(r.net.count("premiumize.item_delete"), 0);
     }

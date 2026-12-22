@@ -347,6 +347,12 @@ transport timing and host file operations.
 ### Premiumize dispatch and the next poll
 
 WriteBoundary follows one operation through a wait, the commit and a poll.
+For automatic cleanup Cancel represents disabling removal after completion.
+CleanupAllowed maps to step_remove and the final call_if predicate in
+premiumize_remove. StaleDelete sends even when the setting or session changed.
+premiumize_cleanup_rechecks_settings_and_session_after_pacing covers the wait.
+premiumize_disabled_cleanup_survives_restart_but_explicit_cancel_still_works
+covers the saved phase and the separate explicit action.
 Change replaces the key, reinstalls identical text or disconnects. Cancel
 can arrive while a create waits or after an authorized stall delete was
 sent. A fair return and a subsequent fair poll are assumed. The model uses
@@ -359,3 +365,49 @@ replies and the creator evidence are covered separately above.
 | FreshPoll | EngineHost.refresh_child passes the session predicate to Downloads.refresh_url_if. The downloader checks it in dispatch_if before applying NewLink, including a mismatch. premiumize_child_refresh_rechecks_session_at_completion polls again. premiumize_obsolete_probe_cannot_poison_the_real_child checks the downloader and retained progress against a local fixture. StaleChildState leaves an error for the next poll. |
 | Once | gave_up_waiting retires the matching service ID on a confirmed delete even if Cancel has taken the job. step_remove can still finish local cancellation. premiumize_cancel_during_stall_delete_consumes_receipt_once counts calls across both polls. RepeatDelete makes receipt retirement depend on Fail. |
 | Progress | A current create is dispatched, a current mismatch is reported and a confirmed stall delete retires ownership. |
+
+### Premiumize removal receipts
+
+RemovalReceipt starts with one authorized cleanup, one saved transfer ID and
+its creator. It assumes a reply eventually arrives. Settled covers processing
+that answer, including an unknown result, without assuming a successful retry.
+
+- List maps to Client.premiumize_remove. Evidence requires a targeted delete
+  response before retiring the receipt. A missing list is an error. A missing
+  target confirms deletion. See premiumize_only_targeted_not_found_confirms_removal.
+  The list design wrongly retires the receipt after one step.
+- Disconnect maps to install_token and Event::Disconnect. Reply maps to
+  step_remove, Event::Removed and Job.retire_copy. Retired requires a confirmed
+  answer to clear the original receipt even when the job is already cancelled.
+  See premiumize_disconnect_during_delete_preserves_the_answer_on_restart.
+  The phase design loses the answer after three steps.
+- Replace changes either the owner or the transfer ID before Reply. Preserved
+  protects the replacement under the job lock. The blind design clears it
+  after three steps. See premiumize_delete_cannot_retire_a_replacement_receipt.
+
+### Premiumize create refusals
+
+CreateReply starts after begin_add persisted one request. Answer distinguishes
+a current HTTP 200 error envelope containing rate_limit_reached, service_down
+or transient_error from an uncertain outcome. Only that refusal releases sent.
+Client.add preserves Retry-After. DebridJobs.step_add checks the session and
+pending job under with_current and records the release and transient deadline
+in one update. Due and Poll cover the next eligible advance, including a
+restart from the saved job. The bound is one response and one subsequent
+attempt, assuming the same active job, fair polling and successful preflight.
+A lost write followed by restart retains the previous sent record. WriteBoundary
+covers cancellation and session changes before dispatch.
+
+- Retry rejects sticky. Keeping sent after a refusal prevents a safe retry.
+- NoReplay rejects guess and late. Transport errors, unknown codes, conflicting
+  evidence and stale sessions cannot authorize a second create.
+- Backoff rejects rush and pollStart. With a ten-second Retry-After, a reply
+  arriving zero, eight or twelve seconds after poll start must still get the
+  full ten seconds. step_add samples the clock when handling the refusal,
+  then transient uses it for both job and service deadlines. See
+  premiumize_retry_after_starts_when_the_busy_answer_arrives.
+
+Offline regressions are only_explicit_busy_create_errors_prove_no_transfer,
+premiumize_explicit_busy_create_retries_only_after_saved_deadline,
+premiumize_ambiguous_or_stale_busy_create_cannot_replay and
+premiumize_lost_create_never_adds_again_after_restart.

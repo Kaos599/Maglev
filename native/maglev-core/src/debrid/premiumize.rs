@@ -243,6 +243,22 @@ pub fn find_by_id<'a>(list: &'a [Transfer], id: &str) -> Option<&'a Transfer> {
     list.iter().find(|t| t.id == id)
 }
 
+/// Only a definite refusal can release the saved create reservation. Decode
+/// the original envelope strictly so a duplicate field or transfer id vetoes replay.
+pub(super) fn busy_create(reply: &HttpReply) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Refusal {
+        status: String,
+        code: String,
+        #[serde(rename = "message")]
+        _message: Option<String>,
+    }
+    reply.status == 200 && serde_json::from_str::<Refusal>(&reply.body).is_ok_and(|r| {
+        r.status == "error" && matches!(r.code.as_str(), "rate_limit_reached" | "service_down" | "transient_error")
+    })
+}
+
 /// What `transfer/create` returns: the new transfer's id and name. Its files aren't there yet.
 pub fn parse_created(reply: &HttpReply) -> Result<Transfer, DebridError> {
     let v = read(reply)?;
@@ -410,6 +426,25 @@ mod tests {
         let s = String::from_utf8(r.body_bytes().unwrap()).unwrap();
         assert!(s.contains("name=\"src\"; filename=\"a.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\nd4:infod4:name1:xe"));
         assert!(r.content_type().unwrap().starts_with("multipart/form-data; boundary="));
+    }
+
+    #[test]
+    fn only_explicit_busy_create_errors_prove_no_transfer() {
+        let body = r#"{"status":"error","message":"Try later","code":"service_down"}"#;
+        assert!(busy_create(&reply(200, body)));
+        for status in [429, 500, 503] {
+            assert!(!busy_create(&reply(status, body)));
+        }
+        for ambiguous in [
+            "broken", "{}", r#"{"code":"transient_error"}"#,
+            r#"{"status":"success","code":"rate_limit_reached"}"#,
+            r#"{"status":"error","code":"unknown_error"}"#,
+            r#"{"status":"error","code":"link_generation_failed"}"#,
+            r#"{"status":"error","code":"service_down","id":"t"}"#,
+            r#"{"status":"success","status":"error","code":"service_down"}"#,
+        ] {
+            assert!(!busy_create(&reply(200, ambiguous)), "{ambiguous}");
+        }
     }
 
     #[test]

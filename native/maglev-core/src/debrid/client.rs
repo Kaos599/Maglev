@@ -74,6 +74,8 @@ pub struct Copy {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AddOutcome {
+    /// Premiumize explicitly declined this create. No transfer was made.
+    Busy(DebridError),
     /// The add made this copy.
     Added(Copy),
     /// The service said the torrent was already on the account (TorBox `DUPLICATE_ITEM`, Real-Debrid "torrent already
@@ -322,10 +324,18 @@ impl Client {
 
     /// A transfer can point to a pre-existing file or share it with another transfer.
     /// Only the transfer record has a creation receipt. Never delete its file or folder.
-    async fn premiumize_remove(&self, key: &Token, id: &str, tokens: &Tokens) -> Result<(), DebridError> {
-        let current = || tokens.is_current(Service::Premiumize, key);
+    async fn premiumize_remove(
+        &self, key: &Token, id: &str, tokens: &Tokens, allow: impl FnOnce() -> bool,
+    ) -> Result<(), DebridError> {
+        // Recheck both after the list read and any wait for a rate-limit slot.
+        let current = || allow() && tokens.is_current(Service::Premiumize, key);
         premiumize::parse_transfers(&self.call(&premiumize::transfer_list(key.expose())).await?)?;
-        premiumize::parse_ok(&self.call_if(&premiumize::transfer_delete(key.expose(), id), current).await?)
+        // Only the response for this transfer can establish that it is already gone.
+        let reply = self.call_if(&premiumize::transfer_delete(key.expose(), id), current).await?;
+        match premiumize::parse_ok(&reply) {
+            Err(e) if e.code == DebridCode::Gone => Ok(()),
+            other => other,
+        }
     }
 
     /// Cache hits have no transfer record. Renew links from the same hash-only magnet.
@@ -575,7 +585,13 @@ impl Client {
                     Source::Magnet(m) => premiumize::create_transfer(key.expose(), m),
                     Source::File { name, bytes } => premiumize::create_transfer_file(key.expose(), name, bytes),
                 };
-                let t = premiumize::parse_created(&self.call_if(&spec, reserve_premiumize).await?)?;
+                let reply = self.call_if(&spec, reserve_premiumize).await?;
+                let t = match premiumize::parse_created(&reply) {
+                    Err(e) if e.code == DebridCode::Unavailable && premiumize::busy_create(&reply) => {
+                        return Ok(AddOutcome::Busy(e));
+                    }
+                    result => result?,
+                };
                 Ok(AddOutcome::Added(Copy { id: t.id, ready: false, name: t.name, size: 0 }))
             }
         }
@@ -768,6 +784,7 @@ impl Client {
     /// Take the copy off the account. A copy that is already gone counts as removed.
     pub async fn remove(
         &self, svc: Service, key: &Token, copy_id: &str, creator: Option<&str>, tokens: &Tokens,
+        allow_premiumize: impl FnOnce() -> bool,
     ) -> Result<(), DebridError> {
         let num = || copy_id.parse::<i64>().map_err(|_| DebridError::new(svc, DebridCode::Gone, None, None));
         let r = match svc {
@@ -790,7 +807,7 @@ impl Client {
                 if account.account_id != owner || !tokens.is_current(svc, key) {
                     return Err(denied());
                 }
-                self.premiumize_remove(key, copy_id, tokens).await
+                return self.premiumize_remove(key, copy_id, tokens, allow_premiumize).await;
             }
         };
         match r {

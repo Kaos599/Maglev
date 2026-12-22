@@ -302,6 +302,15 @@ impl Job {
         })
     }
 
+    /// Forget the remote receipt without changing the phase chosen by a concurrent disconnect.
+    pub(super) fn retire_copy(&mut self) {
+        self.service_id = None;
+        self.added_by_maglev = false;
+        self.premiumize_account = None;
+        self.sent = false;
+        self.still_on_service = false;
+    }
+
     /// Apply one event. `true` when it fit the phase and the record changed.
     pub fn apply(&mut self, ev: Event, pol: &Policy) -> bool {
         use Phase::*;
@@ -458,11 +467,7 @@ impl Job {
             }
             // RemoveCopy: the copy is off the service (or was never there).
             Event::Removed if p.is_removing() => {
-                self.service_id = None;
-                self.added_by_maglev = false;
-                self.premiumize_account = None;
-                self.sent = false;
-                self.still_on_service = false;
+                self.retire_copy();
                 self.phase = p.after_removing();
                 self.failures = 0;
                 true
