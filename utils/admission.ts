@@ -87,6 +87,8 @@ export interface PendingDownload {
   /** The folder it writes to. */
   folder?: string;
   copyProgress?: number;
+  copyAdmissionProgress?: number;
+  copyAttempt?: number;
   /** Staged and finished, its copy into the chosen folder not landed yet, or failed (`cardOwedOf`). */
   copyPending?: boolean;
   copyTargetPath?: string | null;
@@ -157,10 +159,9 @@ export interface AdmissionSample {
 
 /**
  * What the chosen folder's drive still has to take when staged downloads are copied to another drive (an SD card).
- * Reserve the whole staged item until copying starts. Current free space already reflects the bytes written
- * by an active copy. A failed copy needs its full size again unless the drive can never hold it (`too_big`).
- * Work written straight to
- * that drive owes what it still has to write. 0 when the chosen folder's drive can't be told. Kotlin
+ * A staged item owes its full size until an active copy can claim credit for bytes already reflected in the
+ * free-space measurement. A failed copy owes its full size again unless the drive can never hold it (`too_big`).
+ * Work written straight to that drive owes what it still has to write. 0 when the drive being checked is unknown. Kotlin
  * `Admission.cardOwedFromList` matches (`admission-vectors.json`).
  */
 export function cardOwedOf(
@@ -188,8 +189,11 @@ export function cardOwedOf(
     // Verification has finished writing locally. The entire card copy still lies ahead.
     const comes = d.state === 'finished' ? copyOwed(d) : d.state === 'verifying' || downloadStillWrites(d);
     if (!comes || !d.size || d.size <= 0 || !copiedHere(d.folder, d.copyTargetPath)) return direct;
-    const credit = earlier?.copyPending && copiedHere(earlier.folder, earlier.copyTargetPath);
-    const p = credit && d.state === 'finished' && d.copyPending && !d.copyFailed ? d.copyProgress : undefined;
+    const sameCopy = earlier?.copyPending && earlier.copyAttempt === d.copyAttempt &&
+      earlier.copyTargetPath === d.copyTargetPath && copiedHere(earlier.folder, earlier.copyTargetPath);
+    const knownDestination = d.copyTargetPath === undefined || driveOf(d.copyTargetPath) === target;
+    const progress = d.copyAdmissionProgress === undefined ? d.copyProgress : d.copyAdmissionProgress;
+    const p = sameCopy && knownDestination && d.state === 'finished' && d.copyPending && !d.copyFailed ? progress : undefined;
     const written = typeof p === 'number' && p >= 0 && p <= 1 ? Math.floor(d.size * p) : 0;
     return direct + d.size - written;
   };

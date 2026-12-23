@@ -2,6 +2,7 @@ package com.maglev.engine.storage
 
 import android.Manifest
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
@@ -45,6 +46,10 @@ object StorageManager {
 
     fun sessionDir(context: Context): File = File(context.filesDir, "session").also { it.mkdirs() }
 
+    /** Resolving a path for Open folder must never recreate a deleted directory. */
+    @Suppress("DEPRECATION")
+    fun publicDownloadDir(): File = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Maglev")
+
     /** Public `Download/Maglev`, only when it exists or can be created, and a write probe passes. */
     fun resolveDefaultDownloadDir(context: Context): Pair<File, Boolean> {
         val canTryPublic = Build.VERSION.SDK_INT > Build.VERSION_CODES.Q ||
@@ -52,8 +57,7 @@ object StorageManager {
             PackageManager.PERMISSION_GRANTED
         if (canTryPublic) {
             try {
-                @Suppress("DEPRECATION")
-                val pub = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Maglev")
+                val pub = publicDownloadDir()
                 pub.mkdirs()
                 if (probeWritable(pub)) return pub to false
             } catch (_: Exception) {
@@ -227,7 +231,7 @@ object StorageManager {
     }
 
     fun pickedSpaces(context: Context): Map<String, Any> {
-        val bindings = prefs(context).all
+        val bindings = synchronized(copiedSetLock) { prefs(context).all }
         val root = stagingDir(context).absolutePath
         val drives = targetDrives(root, bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
         val hasBoundTree = hasPicks(context) || bindings.keys.any { it.startsWith(DOWNLOAD_TREE_PREFIX) }
@@ -257,14 +261,22 @@ object StorageManager {
     }
 
     /** Stat the actual volume. Walking up a missing card to /storage would measure the phone. */
-    private fun pickedVolumeFree(uri: android.net.Uri): Long? = try {
-        SafStorageManager.treeToPosixPath(uri)?.let { path ->
-            val volume = path.removePrefix("/storage/").substringBefore('/')
-            val target = if (volume == "emulated") "/storage/emulated/0" else "/storage/$volume"
+    @Suppress("DEPRECATION") // Match the per-user primary root used by treeToPosixPath.
+    private fun pickedVolumeFree(uri: android.net.Uri): Long? {
+        return try {
+            val path = SafStorageManager.treeToPosixPath(uri) ?: return -1L // No filesystem volume.
+            val target = pickedVolumeRoot(path, Environment.getExternalStorageDirectory().absolutePath) ?: return null
             android.os.StatFs(target).availableBytes
-        } ?: -1L // A document provider with no filesystem volume.
-    } catch (_: Exception) {
-        null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun pickedVolumeRoot(path: String, primary: String): String? {
+        val root = primary.trimEnd('/')
+        if (root.isNotEmpty() && (path == root || path.startsWith("$root/"))) return root
+        val volume = path.takeIf { it.startsWith("/storage/") }?.removePrefix("/storage/")?.substringBefore('/')
+        return volume?.takeUnless { it.isEmpty() || it in setOf("emulated", "self", ".", "..") }?.let { "/storage/$it" }
     }
 
     /** Keep torrent subdirectories on the same tree. A missing binding must never follow Settings. */
@@ -548,25 +560,33 @@ object StorageManager {
      */
     private val copiedSetLock = Any()
 
-    /** Publish the marker and link URI together before freeing the source or announcing Saved. */
-    fun markCopied(context: Context, id: String, folder: String, tree: String, uri: String? = null): Boolean = synchronized(copiedSetLock) {
-        val p = prefs(context)
+    /** Publish the receipt and link location together before freeing the source or announcing Saved. */
+    fun markCopied(
+        context: Context, id: String, folder: String, tree: String, uri: String? = null, prefix: String? = null,
+    ): Boolean = synchronized(copiedSetLock) {
         val before = copiedSet(context)
-        val priorUri = if (uri != null) copiedUri(context, id) else null
-        val next = HashSet(before)
-        next.add(copiedKey(id, folder, tree))
+        val next = before + copiedKey(id, folder, tree)
+        if (!commitCopyReceipt(prefs(context), id, before, next, uri, prefix)) return@synchronized false
+        copiedCache = next
+        true
+    }
+
+    internal fun commitCopyReceipt(
+        p: SharedPreferences, id: String, before: Set<String>, next: Set<String>, uri: String?, prefix: String?,
+    ): Boolean {
+        val priorUri = if (uri != null) p.getString(copiedUriKey(id), null) else null
+        val priorPrefix = if (prefix != null) p.getString(copiedPrefixKey(id), null) else null
         val pending = p.getString(pendingTreeKey(id), null)
         val edit = p.edit().putStringSet(KEY_COPIED, next).remove(pendingTreeKey(id))
         if (uri != null) edit.putString(copiedUriKey(id), uri)
-        if (!edit.commit()) {
-            // SharedPreferences changes its in-memory values even when the disk write fails.
-            val undo = p.edit().putStringSet(KEY_COPIED, before).putString(pendingTreeKey(id), pending)
-            if (uri != null) undo.putString(copiedUriKey(id), priorUri)
-            undo.commit()
-            return@synchronized false
-        }
-        copiedCache = next
-        true
+        if (prefix != null) edit.putString(copiedPrefixKey(id), prefix)
+        if (edit.commit()) return true
+        // SharedPreferences changes its in-memory values even when the disk write fails.
+        val undo = p.edit().putStringSet(KEY_COPIED, before).putString(pendingTreeKey(id), pending)
+        if (uri != null) undo.putString(copiedUriKey(id), priorUri)
+        if (prefix != null) undo.putString(copiedPrefixKey(id), priorPrefix)
+        undo.commit()
+        return false
     }
 
     private const val TOO_BIG_PREFIX = "copy_too_big:"
@@ -675,16 +695,20 @@ object StorageManager {
 
     private const val KEY_TEMPS = "saf_temp_uris"
     private val tempLock = Any()
+    private fun tempOwnerKey(uri: String) = "saf_temp_owner:$uri"
 
     /**
      * Remembers a temp document Maglev created in a picked folder, before any byte is written. Startup removes exactly
      * these URIs after an interrupted copy and never anything by name, so a user's own file can't be swept. Written
      * with commit() so the entry is on disk before the copy can be killed.
      */
-    fun recordTemp(context: Context, uri: String) = synchronized(tempLock) {
+    fun recordTemp(context: Context, uri: String, owner: String? = null) = synchronized(tempLock) {
         val p = prefs(context)
         val next = HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
-        if (next.add(uri)) p.edit().putStringSet(KEY_TEMPS, next).commit()
+        next.add(uri)
+        val edit = p.edit().putStringSet(KEY_TEMPS, next)
+        if (owner != null) edit.putString(tempOwnerKey(uri), owner)
+        edit.commit()
         Unit
     }
 
@@ -692,15 +716,20 @@ object StorageManager {
      * Drops a temp document from the record once it is renamed, deleted, or kept as a fallback verified copy.
      * Written with commit() so startup cleanup can't delete a kept copy after process death.
      */
-    fun forgetTemp(context: Context, uri: String) = synchronized(tempLock) {
+    fun forgetTemp(context: Context, uri: String): Boolean = synchronized(tempLock) {
         val p = prefs(context)
         val next = HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
-        if (next.remove(uri)) p.edit().putStringSet(KEY_TEMPS, next).commit()
-        Unit
+        next.remove(uri) && p.edit().putStringSet(KEY_TEMPS, next).remove(tempOwnerKey(uri)).commit()
     }
 
+    internal fun sweepableTemps(uris: Set<String>, cancelled: Set<String>, owner: (String) -> String?): Set<String> =
+        uris.filterTo(HashSet()) { uri -> owner(uri)?.let { it !in cancelled } ?: cancelled.isEmpty() }
+
     fun recordedTemps(context: Context): Set<String> = synchronized(tempLock) {
-        HashSet(prefs(context).getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
+        val p = prefs(context)
+        sweepableTemps(HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet()), cancelledCopyDeletes(context)) {
+            p.getString(tempOwnerKey(it), null)
+        }
     }
 
     private fun pendingFinalKey(id: String) = "pending_final:$id"
@@ -715,12 +744,62 @@ object StorageManager {
      */
     data class PendingFinal(val name: String, val folder: String?, val doc: String?)
 
-    fun markPendingFinal(context: Context, id: String, name: String, folder: String, doc: String) {
-        prefs(context).edit()
+    /** Only URIs recorded for this copy are candidates; names alone never identify a document. */
+    internal fun cancelledCopyTargets(delete: Boolean, createdThisAttempt: String?): Set<String> =
+        if (!delete) emptySet() else listOfNotNull(createdThisAttempt).filter { it.isNotBlank() }.toSet()
+
+    private const val KEY_CANCELLED_COPY_DELETES = "cancelled_copy_deletes"
+    private fun cancelledCopyUriKey(id: String) = "cancelled_copy_uri:$id"
+    private val cancelledCopyLock = Any()
+
+    /** Record the delete intent before removing the row. The saved URI is a published document, if any. */
+    fun rememberCancelledCopyDelete(context: Context, id: String, uri: String?, fallback: String? = null): Boolean = synchronized(cancelledCopyLock) {
+        rememberCancelledCopyDelete(prefs(context), id, uri, fallback)
+    }
+
+    internal fun rememberCancelledCopyDelete(p: SharedPreferences, id: String, uri: String?, fallback: String? = null): Boolean {
+        val old = HashSet(p.getStringSet(KEY_CANCELLED_COPY_DELETES, emptySet()) ?: emptySet())
+        val original = p.getStringSet(cancelledCopyUriKey(id), null)
+        val next = old + id
+        val edit = p.edit().putStringSet(KEY_CANCELLED_COPY_DELETES, next)
+        val previous = original.orEmpty()
+        if (uri != null) edit.putStringSet(cancelledCopyUriKey(id), previous + listOfNotNull(uri, fallback))
+        if (edit.commit()) return true
+        p.edit().putStringSet(KEY_CANCELLED_COPY_DELETES, old).putStringSet(cancelledCopyUriKey(id), original).commit()
+        return false
+    }
+
+    fun cancelledCopyDeletes(context: Context): Set<String> = synchronized(cancelledCopyLock) {
+        HashSet(prefs(context).getStringSet(KEY_CANCELLED_COPY_DELETES, emptySet()) ?: emptySet())
+    }
+
+    /** Forget only after deletion succeeded, or after native removal was refused. */
+    fun forgetCancelledCopyDelete(context: Context, id: String): Boolean = synchronized(cancelledCopyLock) {
+        val p = prefs(context)
+        val old = HashSet(p.getStringSet(KEY_CANCELLED_COPY_DELETES, emptySet()) ?: emptySet())
+        val original = p.getStringSet(cancelledCopyUriKey(id), null)
+        if (p.edit().putStringSet(KEY_CANCELLED_COPY_DELETES, old - id).remove(cancelledCopyUriKey(id)).commit()) {
+            return@synchronized true
+        }
+        p.edit().putStringSet(KEY_CANCELLED_COPY_DELETES, old).putStringSet(cancelledCopyUriKey(id), original).commit()
+        false
+    }
+
+    fun markPendingFinal(context: Context, id: String, name: String, folder: String, doc: String): Boolean =
+        commitPendingFinal(prefs(context), id, name, folder, doc)
+
+    internal fun commitPendingFinal(p: SharedPreferences, id: String, name: String, folder: String, doc: String): Boolean {
+        val oldName = p.getString(pendingFinalKey(id), null)
+        val oldFolder = p.getString(pendingFolderKey(id), null)
+        val oldDoc = p.getString(pendingDocKey(id), null)
+        val saved = p.edit()
             .putString(pendingFinalKey(id), name)
             .putString(pendingFolderKey(id), folder)
             .putString(pendingDocKey(id), doc)
             .commit()
+        if (!saved) p.edit().putString(pendingFinalKey(id), oldName)
+            .putString(pendingFolderKey(id), oldFolder).putString(pendingDocKey(id), oldDoc).commit()
+        return saved
     }
 
     fun pendingFinal(context: Context, id: String): PendingFinal? {
@@ -842,17 +921,21 @@ object StorageManager {
 
     /** True once a copy of [id] into the user's tree finished, by any version. */
     fun wasCopied(context: Context, id: String): Boolean =
-        prefs(context).getStringSet(KEY_COPIED, emptySet())?.any { it.startsWith("$id|") } == true
+        copiedSet(context).any { it.startsWith("$id|") }
 
     /** True once a copy of [id] finished into exactly [tree]. A copy into another folder says nothing about this one. */
     fun wasCopiedIn(context: Context, id: String, tree: String): Boolean =
-        prefs(context).getStringSet(KEY_COPIED, emptySet())?.any { it.startsWith("$id|") && it.endsWith("|$tree") } == true
+        copiedSet(context).any { it.startsWith("$id|") && it.endsWith("|$tree") }
 
     fun markCopiedPrefix(context: Context, id: String, prefix: String) {
-        prefs(context).edit().putString(copiedPrefixKey(id), prefix).apply()
+        synchronized(copiedSetLock) {
+            prefs(context).edit().putString(copiedPrefixKey(id), prefix).apply()
+        }
     }
 
-    fun copiedPrefix(context: Context, id: String): String? = prefs(context).getString(copiedPrefixKey(id), null)
+    fun copiedPrefix(context: Context, id: String): String? = synchronized(copiedSetLock) {
+        prefs(context).getString(copiedPrefixKey(id), null)
+    }
 
     fun markSortFallback(context: Context, id: String) {
         val p = prefs(context)
@@ -867,20 +950,20 @@ object StorageManager {
         prefs(context).getStringSet(KEY_SORT_FALLBACK, emptySet())?.isNotEmpty() == true
 
     /** Forget every marker of a torrent, used when it is deleted. */
-    fun clearCopied(context: Context, id: String) {
+    fun clearCopied(context: Context, id: String, preservePending: Boolean = false) {
         val p = prefs(context)
-        clearPendingFinal(context, id)
+        if (!preservePending) clearPendingFinal(context, id)
         val ed = p.edit()
         var touched = false
         synchronized(copiedFilesLock) {
             if (p.contains(KEY_COPIED_FILES + id)) { ed.remove(KEY_COPIED_FILES + id); touched = true }
             if (p.contains(KEY_COPIED_FILES_TREE + id)) { ed.remove(KEY_COPIED_FILES_TREE + id); touched = true }
         }
-        if (p.contains(pendingTreeKey(id))) { ed.remove(pendingTreeKey(id)); touched = true }
         if (p.contains(deliveryKey(id))) { ed.remove(deliveryKey(id)); touched = true }
-        if (p.contains(copiedUriKey(id))) { ed.remove(copiedUriKey(id)); touched = true }
-        if (p.contains(copiedPrefixKey(id))) { ed.remove(copiedPrefixKey(id)); touched = true }
         synchronized(copiedSetLock) {
+            if (p.contains(pendingTreeKey(id))) { ed.remove(pendingTreeKey(id)); touched = true }
+            if (p.contains(copiedUriKey(id))) { ed.remove(copiedUriKey(id)); touched = true }
+            if (p.contains(copiedPrefixKey(id))) { ed.remove(copiedPrefixKey(id)); touched = true }
             val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
             if (next.removeAll { it.startsWith("$id|") }) { ed.putStringSet(KEY_COPIED, next); touched = true; copiedCache = null }
             val fb = HashSet(p.getStringSet(KEY_SORT_FALLBACK, emptySet()) ?: emptySet())

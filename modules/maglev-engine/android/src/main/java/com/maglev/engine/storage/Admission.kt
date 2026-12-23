@@ -67,9 +67,10 @@ object Admission {
 
     /**
      * What the chosen folder's drive still has to take when staged downloads are copied to another drive (an SD card),
-     * from a list with Kotlin's copy flags (`EngineHost.listTorrents`). Free space already reflects bytes written by an
-     * active copy. Failed copies need their full size again unless the drive can never hold them (`too_big`). Work written straight to that drive owes what it still has to
-     * write. 0 when the chosen folder's drive can't be told. Port of `cardOwedOf` in `utils/admission.ts`.
+     * from a list with Kotlin's copy flags (`EngineHost.listTorrents`). Admission credit is separate from the
+     * displayed progress. A temp-file copy may still need a full write if rename fails. Failed copies owe
+     * their full size unless the drive can never hold them (`too_big`). Direct downloads owe their remaining bytes.
+     * Returns 0 when the chosen folder's drive can't be told. Port of `cardOwedOf` in `utils/admission.ts`.
      */
     fun cardOwedFromList(list: Map<String, Any?>, stagingRoot: String?, targetPath: String?): Long {
         val root = stagingRoot?.trimEnd('/')
@@ -106,9 +107,14 @@ object Admission {
             if (copiedHere(d, folder)) {
                 val comes = if (state == "finished") copyOwed(d) else state == "verifying" || downloadStillWrites(state, code, status, pausedBy)
                 if (comes && size != null && size > 0L) {
-                    val progress = (d["copy_progress"] as? Number)?.toDouble()
+                    val rawCredit = if (d.containsKey("copy_admission_progress")) d["copy_admission_progress"]
+                        else d["copy_progress"] // Older snapshots have only one progress field.
+                    val progress = (rawCredit as? Number)?.toDouble()
                     val active = state == "finished" && d["copy_pending"] == true && d["copy_failed"] != true
-                    val written = if (active && progress != null && progress in 0.0..1.0) (size * progress).toLong() else 0L
+                    val knownDestination = !d.containsKey("copy_target_path") || driveOf(d["copy_target_path"] as? String) == target
+                    val written = if (active && knownDestination && progress != null && progress in 0.0..1.0) {
+                        (size * progress).toLong()
+                    } else 0L
                     owed += size - written
                 }
             }

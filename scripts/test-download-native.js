@@ -15,6 +15,9 @@ function check(name, cond) {
 const module_ = read(kt + 'MaglevEngineModule.kt');
 const host = read(kt + 'EngineHost.kt');
 const files = read(kt + 'storage/FileActions.kt');
+check('Open folder walks recorded names exactly, without a case-insensitive fallback',
+  files.includes('exactDirectory(root, parent)') && files.includes('dir.findFile(name)') &&
+  files.includes('it.name == name') && !files.includes('findInTree(context, Uri.parse(tree), parent)'));
 const types = read('modules/maglev-engine/src/MaglevEngine.types.ts');
 const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
 const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
@@ -60,7 +63,7 @@ check('a streamed folder is checked by counting its bytes, and a copy that can\'
   && /e\.errno == android\.system\.OsConstants\.ESPIPE -> null/.test(saf)
   && /return byHandle \?: countedLength\(context, uri, expected\)/.test(landed)
   && /pfd\.checkError\(\)/.test(saf) && /total < expected -> Landed\.SHORT/.test(saf)
-  && /if \(found == Landed\.SHORT && deleteDocument\(context, placedUri\)\)/.test(saf)
+  && /val removed = found == Landed\.SHORT && deleteDocument\(context, placedUri\)/.test(saf)
   && /if \(!written\.unreadable\) \{/.test(saf)
   && /Landed\.UNREADABLE -> return CopyOutcome\(unreadable\(pending\.name\), null, null\)/.test(saf));
 // An earlier run's copy is found by the exact document Maglev made and the folder it made it in, never by name, so a
@@ -127,6 +130,10 @@ check('both completion edges wait for publication even with a retained URI',
 check('a published folder wins over Settings for both telemetry and copy dispatch',
   (host.match(/StorageManager\.deliveryTree\(/g) || []).length >= 4 &&
   /fun deliveryTree[\s\S]{0,200}receiptTree\(context, id, folder\) \?: copyTree\(context, folder\)/.test(storageMgr));
+check('copy progress uses the active drive, then the recorded link destination',
+  /val stagingTree = progress\?\.tree \?:[^\n]+\n\s+stagedDownloadTree\(c, d, id, it\)/.test(host));
+check('phone moves settle the pinned receipt under the copy lock',
+  /synchronized\(downloadReceiptLock\) \{\s+tree\?\.let \{ StorageManager\.markCopied\(c, key, folder, it\)/.test(host));
 const downloadTree = host.split('private fun stagedDownloadTree(')[1]?.split('\n    }')[0] ?? '';
 const downloadCopies = host.split('private fun copyStagedDownloads(').at(-1).split('private fun copyOneDownload(')[0];
 check('staged links preserve receipts and one-off picks, and never fall back from a missing pinned destination',
@@ -154,16 +161,93 @@ check('a server-sent whole file resets the durable checkpoint and leaves removab
   /staged\.commit\(\)[\s\S]*?if !self\.save\(\)[\s\S]*?file\.set_len\(0\)[\s\S]*?next\.size\.filter\(\|_\| !on_removable_card\(folder\)\)[\s\S]*?file\.set_len\(size\)/.test(restartWhole));
 check('a late claim rechecks the durable receipt before starting another copy',
   ['key', 'id'].every(key => {
-    const claim = host.slice(host.indexOf('if (!copying.add(' + key + '))'), host.indexOf('if (!copying.add(' + key + '))') + 360);
+    const start = host.indexOf('if (!copying.add(' + key + '))');
+    const end = host.indexOf('} finally {', start);
+    const claim = host.slice(start, end);
     const checkAt = claim.indexOf('if (StorageManager.publishedTree(c, ' + key + ', folder) != null) return@launch');
     return checkAt > 0 && checkAt < claim.indexOf('copyOne');
   }));
-check('save the publication and exact document in one durable edit before staged cleanup',
-  /fun markCopied\([\s\S]{0,650}copiedUriKey\(id\)[\s\S]{0,120}\.commit\(\)/.test(storageMgr) &&
-  host.includes('markCopied(c, key, folder, tree.toString(), created.toString())'));
-check('Open folder uses the published tree after Settings changes for links and torrents',
-  host.includes('FileActions.openFolder(c, folder, id)') && host.includes('FileActions.openFolder(c, at, DL_PREFIX + id)') &&
-  files.includes('StorageManager.deliveryTree(context, id, outputFolder)'));
+const torrentCopy = host.split('private fun copyOne(')[1].split('private fun copyStagedDownloads')[0];
+const linkCopy = host.split('private fun copyOneDownload(')[1].split('\n    private fun ')[0];
+check('torrent and link publication persist their resolved prefix with the receipt',
+  torrentCopy.includes('markCopied(c, id, folder, treeStr, prefix = prefix)') &&
+  /val prefix = if \(outcome.fellBackToRoot\) "" else outcome.resolvedSubfolder.orEmpty\(\)/.test(linkCopy) &&
+  /markCopied\(c, key, folder, tree.toString\(\), created.toString\(\), prefix\)[\s\S]*clearPendingFinal[\s\S]*freeStagedDownload/.test(linkCopy) &&
+  ![torrentCopy, linkCopy].some(body => body.includes('markCopiedPrefix(')));
+check('a failed receipt commit retains the staged copy for retry',
+  /if \(error == null && !StorageManager.markCopied[^\n]+\) \{\s*error = /.test(torrentCopy) &&
+  /if \(!StorageManager.markCopied[^\n]+\) \{\s*error = [^\n]+\n\s*} else \{\s*StorageManager.clearPendingFinal/.test(linkCopy) &&
+  /if \(error == null && created != null\) \{[\s\S]*?freeStagedDownload/.test(linkCopy));
+check('storage commits the prefix and exact link URI before publishing a receipt',
+  /fun markCopied\([\s\S]*?prefix: String\? = null[\s\S]*?copiedUriKey\(id\)[\s\S]*?copiedPrefixKey\(id\)[\s\S]*?\.commit\(\)/.test(storageMgr));
+check('folder lookup and handoff run on I/O after the engine captures the folder',
+  /withContext\(Dispatchers.IO\)\s*\{\s*val err = FileActions.openFolder\(c, location\)/.test(host) &&
+  ['openFolder', 'openOldFolder', 'openDefaultFolder', 'openDownloadFolder'].every(name =>
+    module_.split(`AsyncFunction("${name}")`)[1]?.split('AsyncFunction(')[0].includes(`engine(promise) { EngineHost.${name}(`)));
+check('link publication cannot change the receipt while the folder action captures it',
+  /val cancelled = synchronized\(downloadReceiptLock\) \{([\s\S]*?)\n {8}\}/.exec(linkCopy)?.[1].includes('markCopied(c, key, folder') &&
+  /openDownloadFolder\(id: String\)[\s\S]{0,1100}synchronized\(downloadReceiptLock\) \{[\s\S]{0,1100}FileActions.captureFolder[\s\S]{0,150}return revealFolder/.test(host));
+const removeLink = host.split('private fun removeDownload(')[1].split('\n    fun ')[0];
+check('link removal captures the exact document and cancels publication before clearing the receipt',
+  /synchronized\(downloadReceiptLock\) \{\n[\s\S]*?StorageManager\.copiedUri\([\s\S]*?deleteCopyTargets\.add\(key\)[\s\S]*?StorageManager\.clearCopied\([\s\S]*?\n {12}\}/.test(removeLink) &&
+  /synchronized\(pollLock\) \{[\s\S]*nativeRemoveDownload[\s\S]*synchronized\(downloadReceiptLock\)/.test(removeLink));
+check('link publication checks cancellation and commits under the same lock',
+  /val cancelled = synchronized\(downloadReceiptLock\) \{\s*val cancelled = cancelledCopies\.remove\(key\)[\s\S]*?!cancelled[\s\S]*?StorageManager\.markCopied\([\s\S]*?\n {8}\}\n {8}if \(cancelled\)/.test(linkCopy));
+check('both link document deletion paths run outside the receipt lock',
+  /\n {8}\}\n {8}if \(cancelled\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(linkCopy) &&
+  /\n {8}\}\n {8}if \(isOk\(res\)\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(removeLink));
+check('cancelled unreadable copies retain their exact URI and delete only a current-attempt document',
+  /createdThisAttempt: Uri\? = null/.test(saf) &&
+  /createdThisAttempt = currentAttemptDocument\(target\.uri, removed = !retained, deletionAttempted = !written\.unreadable\)/.test(saf) &&
+  /unresolvedThisAttempt = target\.uri\.takeIf \{ retained && !written\.unreadable \}/.test(saf) &&
+  /createdThisAttempt = currentAttemptDocument\(placed\.createdThisAttempt, removed, deletionAttempted = found == Landed\.SHORT\)/.test(saf) &&
+  /unresolvedThisAttempt = placed\.unresolvedThisAttempt\s*\?: placed\.createdThisAttempt\.takeIf \{ found == Landed\.SHORT && !removed \}/.test(saf) &&
+  /createdThisAttempt = direct\.createdThisAttempt,\s*unresolvedThisAttempt = tmp\.uri/.test(saf) &&
+  /cancelledCopyTargets\(\s*deleteCreated, outcome\.createdThisAttempt\?\.toString\(\),\s*\)[\s\S]*?deleteDocument\(c, android\.net\.Uri\.parse\(owned\)\)/.test(linkCopy) &&
+  /preservePending = deleteFiles && !onlyUnfinished/.test(removeLink));
+check('cancelled-copy cleanup survives failure without retrying old document IDs',
+  /fun rememberCancelledCopyDelete[\s\S]*?\.commit\(\)/.test(storageMgr) &&
+  /deleteDocument\(c, android\.net\.Uri\.parse\(owned\)\)/.test(linkCopy) &&
+  /if \(outcome\.unresolvedThisAttempt == null\) StorageManager\.forgetCancelledCopyDelete/.test(linkCopy) &&
+  !/recoverCancelledCopies|cleanupCancelledCopy\(/.test(host));
+check('a temp deletion consumes its durable sweep entry before calling the provider',
+  /private fun removeTemp\([\s\S]*?if \(!StorageManager\.forgetTemp\(context, uriStr\)\) return false[\s\S]*?else -> deleteDocument\(context, uri\)/.test(saf) &&
+  /fun forgetTemp\([^\n]+: Boolean[\s\S]{0,300}next\.remove\(uri\) &&[\s\S]{0,150}\.commit\(\)/.test(storageMgr) &&
+  /if \(!canRename\) \{\s*if \(!removeTemp\(context, tmpKey\)\) return CopyOutcome\([\s\S]{0,160}unresolvedThisAttempt = tmp\.uri/.test(saf) &&
+  (saf.match(/if \(!StorageManager\.forgetTemp\(context, tmpKey\)\) return@synchronized CopyOutcome\(/g) || []).length === 2);
+check('a failed direct fallback preserves both unresolved documents in one durable update',
+  saf.includes('unresolvedFallback = direct.unresolvedThisAttempt') &&
+  linkCopy.includes('unresolved.toString(), outcome.unresolvedFallback?.toString()') &&
+  storageMgr.includes('previous + listOfNotNull(uri, fallback)'));
+check('startup temp cleanup excludes documents of cancelled copies',
+  /fun sweepableTemps\(/.test(storageMgr) &&
+  /sweepableTemps\(.*cancelledCopyDeletes\(context\)/.test(storageMgr) &&
+  /recordTemp\(context, tmpKey, pendingKey\)/.test(saf));
+check('copy does not write or rename before its exact pending document is committed',
+  /fun markPendingFinal\([\s\S]*?\): Boolean =\s*commitPendingFinal\(prefs\(context\)/.test(storageMgr) &&
+  /fun commitPendingFinal\([\s\S]*?\.commit\(\)[\s\S]*?if \(!saved\)/.test(storageMgr) &&
+  /if \(pendingKey != null && !StorageManager\.markPendingFinal\(context, pendingKey, actualName[\s\S]*?return CopyOutcome\([\s\S]*?\n {8}\}\s*val written = writeVerified/.test(saf) &&
+  /if \(pendingKey != null && !StorageManager\.markPendingFinal\(context, pendingKey, target[\s\S]*?return@synchronized CopyOutcome\([\s\S]*?\n {12}\}[\s\S]*?DocumentsContract\.renameDocument/.test(saf));
+const defaultFolder = host.split('suspend fun openDefaultFolder()')[1].split('\n    }')[0];
+check('opening the default folder captures the selection before I/O without creating or probing it',
+  /val selected = StorageManager\.customUri\(c\)\s*val location = withContext\(Dispatchers.IO\) \{\s*selected\?\.let[\s\S]*?FolderLocation\.Tree\(it, ""\)[\s\S]*?FolderLocation\.Local\(StorageManager\.publicDownloadDir\(\)\.absolutePath\)[\s\S]*?\n {8}\}\n {8}return revealFolder\(c, location\)/.test(defaultFolder) &&
+  !/activeTarget|mkdir|probeWritable/.test(defaultFolder) &&
+  /fun publicDownloadDir\(\): File = File\(Environment\.getExternalStoragePublicDirectory\(Environment\.DIRECTORY_DOWNLOADS\), "Maglev"\)\s*$/m.test(storageMgr));
+check('old folders never borrow the current transfer receipt, prefix or default',
+  host.includes('FileActions.captureFolder(c, folder, id, old)') &&
+  /if \(old\) \{[\s\S]{0,260}return stagedFolder\([\s\S]{0,110}outputFolder, receipt,[\s\S]{0,90}defaultTree = \{ null \}, parent = \{ "" \}[\s\S]{0,60}val copied =/.test(files));
+check('folder handoff requires an existing POSIX directory',
+  /isDirectory[\s\S]{0,65}let\(localUri\)/.test(files));
+check('a legacy exact document with an invalid tree falls back to Downloads',
+  /getTreeDocumentId\(copied\)[\s\S]{0,100}catch \(_: IllegalArgumentException\)\s*\{\s*return null/.test(files));
+check('Open folder preserves the published tree and the moved link location without merge markers',
+  host.includes('FileActions.captureFolder(c, folder, id, old)') &&
+  /val at = downloadFileOf\(c, id, folder,[^\n]+\n\s+FileActions.captureFolder\(c, at, DL_PREFIX \+ id\)/.test(host) &&
+  files.includes('StorageManager.publishedTree(context, key, outputFolder)') &&
+  files.includes('StorageManager.reopenedTree(context, key, outputFolder)') &&
+  files.includes('exactDirectory(root, parent)') &&
+  [host, files, saf].every(source => !/^(<<<<<<< |=======|>>>>>>> )/m.test(source)));
+
 check('a copy-only service shows Finishing and keeps the last worker visible',
   host.includes('copying.isNotEmpty() && summary.active == 0') && host.includes('DownloadNoticeText.CHILD_FINISHING'));
 check('torrent removal and seed cleanup keep the published folder',
