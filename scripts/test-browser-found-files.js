@@ -828,6 +828,11 @@ async function main() {
     && found({ ...player, mime: 'video/mp4', itemName: 'Concert.27.PQAZXCV' }) === 'Concert.27.PQAZXCV');
   check('the tray names the source once when a page title has filename punctuation',
     f.sourceLabel(mk('title', { pageTitle: 'Orchard: episode 3' }), 'Orchard_ episode 3.mp4') === 'site.test');
+  check('mixed case inside a token is not a chapter label',
+    found({ ...player, probeName: 'QwErTyzxPzxcVbNma3Dce.27.PQAZXCV', mime: 'video/mp4' }) === 'Orchard episode 3.mp4');
+  check('keep descriptive chapter names even with a long uppercase edition label',
+    ['Season2FinaleBehindScenes.27.FINALCUT.mp4', 'episode4DirectorCommentary.15.EXTENDED'].every(probeName =>
+      found({ ...player, probeName, mime: 'video/mp4' }) === probeName));
   check('a descriptive versioned master keeps its real file name',
     found({ ...player, mime: 'video/mp4', probeName: 'Season2FinaleBehindScenes.27.MASTER' }) === 'Season2FinaleBehindScenes.27.MASTER'
     && found({ ...player, mime: 'video/mp4', probeName: 'ConferenceProceedings2026.27.MASTER' }) === 'ConferenceProceedings2026.27.MASTER'

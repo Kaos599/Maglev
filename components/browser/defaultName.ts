@@ -209,6 +209,8 @@ export function tokenVideoExtension(name: string, mime?: string | null): string 
   const id = /^([A-Za-z0-9_-]{20,})\.\d+\.[A-Z0-9_-]{6,}$/.exec(segment)?.[1];
   // A year in a release name is not evidence of an identifier.
   if (!id || !/[a-z]/.test(id) || !/[A-Z]/.test(id) || !/[a-zA-Z]\d[a-zA-Z]/.test(id)) return null;
+  // A chapter number between words can resemble a token. Preserve readable runs of title-case words.
+  if (/\d(?:[A-Z][a-z]{3,}){2}/.test(id)) return null;
   return ext;
 }
 
