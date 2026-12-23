@@ -12,6 +12,28 @@ data class ScanEntry(val url: String, val type: String, val width: Int, val heig
 /** What one report from the page holds. */
 data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null)
 
+// Use the same title rules before either scanner gives an item its first usable name.
+private const val PLAYER_TITLE_JS = """
+  // Compare with the document that owns the player, including when it lives in an iframe.
+  var titleHost = '';
+  try { titleHost = new URL(document.URL || document.baseURI).hostname.toLowerCase().replace(/^www\./, ''); } catch (e) {}
+  var titleSite = titleHost.split('.').slice(0, -1).join('.');
+  var titleText = /[a-z0-9\u00c0-\u1fff\u3040-\ud7ff]/i;
+  try { titleText = new RegExp('[\\p{L}\\p{N}]', 'u'); } catch (e) {}
+  function playerTitle(pt){
+    pt = typeof pt === 'string' ? pt.slice(0, 120)
+      .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, '')
+      .replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+${'$'}/g, '') : '';
+    // A player often mounts with a control label before it learns the episode name.
+    var label = pt.toLowerCase().replace(/^www\./, '');
+    if (pt && (label === titleHost || label === titleSite || !titleText.test(pt) || /^(?:[a-z0-9-]+\.)+(?:[a-z0-9-]+[/:?#]|[a-z]{2,}${'$'})/i.test(pt)
+        || /^(?:play(?: video| audio)?|(?:video|audio|media)(?: player)?|player|home|downloads?|untitled|loading|redirecting)[\s.!…]*${'$'}/i.test(pt)
+        || /^(?:https?:|about:|blob:|data:|file:|just a moment|attention required|checking your browser|one moment|please wait)/i.test(pt)
+        || /\.(?:m3u8|mpd)(?:[?#]|${'$'})/i.test(pt))) pt = '';
+    return pt;
+  }
+"""
+
 /**
  * The page scan: the script we inject and the parser for what it sends back.
  * Everything the page sends is untrusted: [parse] checks the nonce, the size and every field.
@@ -75,12 +97,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   $post
   function abs(u){ try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
   function mediaKey(t, u){ return (t === 'meta-video' ? 'video' : t) + ' ' + u; }
-  // Compare with the document that owns the player, including when it lives in an iframe.
-  var titleHost = '';
-  try { titleHost = new URL(document.URL || document.baseURI).hostname.toLowerCase().replace(/^www\./, ''); } catch (e) {}
-  var titleSite = titleHost.split('.').slice(0, -1).join('.');
-  var titleText = /[a-z0-9\u00c0-\u1fff\u3040-\ud7ff]/i;
-  try { titleText = new RegExp('[\\p{L}\\p{N}]', 'u'); } catch (e) {}
+  $PLAYER_TITLE_JS
   function push(list, u, t, w, h, nm, embed, pt){
     if (!u || typeof u !== 'string') return;
     if (/^blob:/i.test(u)) { if (t === 'video' || t === 'audio') blobSeen = true; return; }
@@ -92,15 +109,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     var k = mediaKey(t, u);
     // Cache only admitted keys. Reuse them while the same script still declares them.
     if ($frame && collecting && (known[k] || count < MAX)) collecting[k] = true;
-    pt = typeof pt === 'string' ? pt.slice(0, 120)
-      .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, '')
-      .replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+${'$'}/g, '') : '';
-    // A player often mounts with a control label before it learns the episode name.
-    var label = pt.toLowerCase().replace(/^www\./, '');
-    if (pt && (label === titleHost || label === titleSite || !titleText.test(pt) || /^(?:[a-z0-9-]+\.)+(?:[a-z0-9-]+[/:?#]|[a-z]{2,}${'$'})/i.test(pt)
-        || /^(?:play(?: video| audio)?|(?:video|audio|media)(?: player)?|player|home|downloads?|untitled|loading|redirecting)[\s.!…]*${'$'}/i.test(pt)
-        || /^(?:https?:|about:|blob:|data:|file:|just a moment|attention required|checking your browser|one moment|please wait)/i.test(pt)
-        || /\.(?:m3u8|mpd)(?:[?#]|${'$'})/i.test(pt))) pt = '';
+    pt = playerTitle(pt);
     // A title may arrive after src. Allow one enrichment without consuming another URL slot.
     if (sent[k]) {
       if ($frame) live[k] = sent[k];
@@ -565,33 +574,43 @@ object StreamSniff {
     function declare(grant){
       if (stopDeclarations) stopDeclarations();
       var timer = 0, changes, previous = '';
+      $PLAYER_TITLE_JS
       function scan(){
         if (stopDeclarations !== stop) return;
         timer = 0;
-        var items = [], urls = new Set();
+        var items = [], urls = new Map(), limit = 8, remaining = 64;
+        // Once full, allow a bounded look ahead for titles on duplicate sources.
+        function canRead(){ return items.length < limit || remaining-- > 0; }
         function add(player, raw){
           if (!raw || raw.length > 2048) return;
           var link;
           try { link = new URL(raw, document.baseURI); } catch (e) { return; }
           var url = link.href, path = link.pathname.toLowerCase();
           if ((link.protocol !== 'https:' && link.protocol !== 'http:') || link.username || link.password || url.length > 2048 ||
-              !(path.endsWith('.m3u8') || path.endsWith('.mpd')) || urls.has(url)) return;
+              !(path.endsWith('.m3u8') || path.endsWith('.mpd'))) return;
           // Like the main scan, allow a zero-size player waiting for Play unless it looks like an ad.
           var label = (player.getAttribute('id') || '') + ' ' + (player.getAttribute('class') || '');
           if ((/\b(ads?|advertisement|preroll|beacon|pixel)\b/i.test(label) ||
                /\/(ads?|advertisement|preroll|beacon|pixel)[./]/i.test(path)) &&
               (player.hidden || player.offsetWidth < 2 || player.offsetHeight < 2)) return;
-          urls.add(url);
-          items.push({ url: url, title: (player.getAttribute('title') || '').trim().slice(0, 120) });
+          // Multiple players can declare the same source before the titled one appears.
+          var row = urls.get(url);
+          if (!row) {
+            if (items.length >= limit) return;
+            row = { url: url, title: '' };
+            urls.set(url, row);
+            items.push(row);
+          }
+          if (!row.title) row.title = playerTitle(player.getAttribute('title'));
         }
         if (window.innerWidth >= 2 && window.innerHeight >= 2) {
           var players = document.querySelectorAll('video,audio');
-          for (var i = 0; i < players.length && items.length < 8; i++) {
+          for (var i = 0; i < players.length && canRead(); i++) {
             var player = players[i];
             if (player.getAttribute('data-maglev-hid') !== null) continue;
             add(player, player.getAttribute('src'));
             var sources = player.querySelectorAll('source');
-            for (var j = 0; j < sources.length && items.length < 8; j++) add(player, sources[j].getAttribute('src'));
+            for (var j = 0; j < sources.length && canRead(); j++) add(player, sources[j].getAttribute('src'));
           }
         }
         var snapshot = stringify.call(J, items);

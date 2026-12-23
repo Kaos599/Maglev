@@ -15,6 +15,12 @@ function check(name, cond, extra) {
   }
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+// Expand the shared title function before extracting either Kotlin script template.
+function pageScanSource() {
+  const source = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+  const title = /const val PLAYER_TITLE_JS = """([\s\S]*?)"""/.exec(source)[1].split("${'$'}").join('$');
+  return source.replaceAll('$PLAYER_TITLE_JS', () => title);
+}
 const mk = (id, over = {}) => ({
   id, url: `https://cdn.test/${id}.mp4`, kind: 'video', mime: 'video/mp4', ext: 'mp4', name: `${id}.mp4`,
   size: null, width: null, height: null, source: 'network', stream: null, pageUrl: 'https://site.test/a', pageTitle: 'A', ...over,
@@ -119,7 +125,7 @@ async function main() {
     check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
   }
   {
-    const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+    const scanKt = pageScanSource();
     const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
     const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
     check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
@@ -166,6 +172,44 @@ async function main() {
         for (const blocked of [frame('maglevSniff'), frame(pageObject, true)]) {
           blocked.bind(declare);
           check('legacy DOM ignores top and isolated grants without rebinding', !blocked.watching() && !blocked.reads() && blocked.bindings() === 1);
+        }
+        {
+          const late = frame();
+          const attrs = { src: '/reel.m3u8', title: 'Video Player' };
+          late.players.push(player('VIDEO', attrs));
+          late.bind(declare);
+          const original = late.reports().at(-1).items[0];
+          check('legacy iframe leaves room for a real title after a generic control', original.title === '');
+          for (const label of ['Loading…', 'play audio', 'player.test', 'index.m3u8', 'https://host.test/title']) {
+            attrs.title = label;
+            late.mutate(); late.flush();
+          }
+          check('placeholder changes do not send new playlist declarations', late.reports().length === 1);
+          attrs.title = '  Orchard   at Sunrise  ';
+          late.mutate(); late.flush();
+          const update = late.reports().at(-1).items[0];
+          check('a late iframe title keeps its URL and requires no network read',
+            update.url === original.url && update.title === 'Orchard at Sunrise' && !late.fetches());
+        }
+        {
+          const dup = frame();
+          dup.players.push(player('VIDEO', { src: '/same.m3u8', title: 'Video Player' }),
+            player('VIDEO', { hidden: true, class: 'ad', src: '/same.m3u8', title: 'Advertisement' }),
+            player('VIDEO', { src: '/same.m3u8', title: 'Episode 3' }),
+            player('VIDEO', { src: '/same.m3u8', title: 'Episode 4' }));
+          dup.bind(declare);
+          const rows = dup.reports().at(-1).items;
+          check('duplicate iframe sources keep the first usable non-ad title in one row',
+            rows.length === 1 && rows[0].title === 'Episode 3' && !dup.fetches());
+        }
+        {
+          const full = frame();
+          for (let i = 0; i < 9; i++) full.players.push(player('VIDEO', { src: '/' + i + '.mpd' }));
+          full.players.push(player('VIDEO', { src: '/7.mpd', title: 'Final chapter' }));
+          full.bind(declare);
+          const rows = full.reports().at(-1).items;
+          check('a full iframe snapshot accepts a title for the eighth URL without adding a ninth',
+            rows.length === 8 && rows[7].url.endsWith('/7.mpd') && rows[7].title === 'Final chapter');
         }
         const f = frame();
         f.bind('declare:old:' + grant);
@@ -527,7 +571,7 @@ async function main() {
 
   {
     // The every-frame scan: the real script text, assembled the way Kotlin assembles it, run against a fake page.
-    const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+    const scanKt = pageScanSource();
     const frameKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FrameScan.kt');
     const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
     const sourcesTpl = /internal fun sources\(max: Int[\s\S]*?return """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
