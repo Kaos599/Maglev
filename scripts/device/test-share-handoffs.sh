@@ -77,8 +77,8 @@ row() {
     on_phone am start -W -n "${ROW_TARGET:-$CARD}" "$@" >/dev/null 2>&1 || started=no
   fi
   sleep 2
-  local log
-  log="$("${ADB[@]}" logcat -d -T "$since" -s 'MaglevShare:*' 2>/dev/null | grep -v '^-' || true)"
+  local log read_ok=yes
+  log="$("${ADB[@]}" logcat -d -T "$since" -s 'MaglevShare:*' 2>/dev/null)" || read_ok=no
   local got
   got="$(resumed_screen)"
   if [ "$got" = link ]; then
@@ -87,6 +87,8 @@ row() {
   fi
   if [ "$started" = no ]; then
     got=launch-failed
+  elif [ "$read_ok" = no ] && [ "$expect" != app ]; then
+    got=log-unavailable
   elif [ "$expect" = closed ] && ! echo "$log" | grep -q 'route rejected'; then
     got=no-rejection
   fi

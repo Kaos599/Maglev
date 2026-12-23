@@ -112,6 +112,12 @@ async function main() {
     check('a rejected route does not wait for a window that never opens', rejected('route rejected', 'ok') === '0');
     check('a rejected route needs a successful launch and a rejection log',
       rejected('', 'ok') === '1' && rejected('route rejected', 'failed') === '1');
+    const link = (status) => require('child_process').execFileSync('bash', ['-c', [
+      'set -eu', 'CARD=test PKG=com.maglev.pr FAILED=0', 'ADB=(fixture)', 'sleep() { :; }',
+      'fixture() { return "$STATUS"; }', 'resumed_screen() { echo link; }',
+      'on_phone() { :; }', rowFunction, 'row card link -d https://example.com/file.zip', 'echo "$FAILED"',
+    ].join('\n')], { env: { ...process.env, STATUS: String(status) }, encoding: 'utf8' }).trim().split('\n').pop();
+    check('a visible card cannot pass when logcat failed', link(0) === '0' && link(1) === '1');
     const classifier = script.slice(script.indexOf('resumed_screen()'), script.indexOf('# row <name>'));
     const screen = (pkg, component) => require('child_process').execFileSync('bash', ['-c',
       'set -eu\nPKG=$1\nADB=(fixture)\nfixture() { cat; }\n' + classifier + '\nresumed_screen', 'fixture', pkg],
