@@ -14,7 +14,19 @@ The phone and the Mac must be on the same Wi-Fi; set `MAGLEV_HOST_IP` if `en0` i
 
     scripts/device/test-link-faults.sh
 
-Every file is checked by SHA-256 against the bytes the server sent. What each row proves:
+For an emulator, set the serial explicitly and use the host loopback address.
+The fixture listens only on the Mac's loopback interface in this mode.
+
+    MAGLEV_HOST_IP=10.0.2.2 ANDROID_SERIAL=emulator-5554 scripts/device/test-link-faults.sh --package com.maglev.pr
+
+Each transfer has a random filename suffix. The script checks the length and
+SHA-256 before removing a new file. If the folder cannot be read or the same
+name appears in two places, the scenario fails without removing anything.
+The log reader excludes one-byte range probes from timing and includes retry
+delays. Run its offline regression tests with
+`python3 -I scripts/device/test-link-fault-stats.py`.
+
+Each row checks a different server behavior.
 
 - **baseline**: 4 parts land at the right offsets.
 - **drop30 / short**: a part whose connection is cut, or whose body ends early, resumes from its own offset.
@@ -22,7 +34,7 @@ Every file is checked by SHA-256 against the bytes the server sent. What each ro
   The accepted parts keep going and the refused ones wait; it fails if Maglev falls back to one connection.
 - **plain / noheadrange**: servers without range support get one connection and a correct file.
 - **1 MB / 9 MB**: the 8 MiB split threshold.
-- **speed**: with each connection capped at 3 MB/s, 4 parts must be at least 3x faster than 1.
+- **speed**: two 24 MiB files, each connection capped at 3 MiB/s. Four concurrent parts must be at least 3x faster than one.
 
 Run it before a release; it takes a few minutes.
 
