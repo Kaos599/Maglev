@@ -116,4 +116,35 @@ class PlayingMediaTest {
             .toString()
         assertNull(StreamSniff.parse(big))
     }
+
+    @Test fun parsesFrameIdForPlayingAndStreamMessages() {
+        val playing = JSONObject()
+            .put("t", "p")
+            .put("f", "abc123def456")
+            .put("u", JSONArray(listOf("https://cdn.example.com/clip.mp4")))
+            .put("b", false)
+            .toString()
+        val pMsg = StreamSniff.parse(playing)
+        assertNotNull(pMsg)
+        assertEquals("abc123def456", pMsg!!.frameId)
+
+        val stream = JSONObject()
+            .put("t", "m")
+            .put("f", "frame99")
+            .put("u", "https://cdn.example.com/master.m3u8")
+            .put("m", "application/vnd.apple.mpegurl")
+            .toString()
+        val mMsg = StreamSniff.parse(stream)
+        assertNotNull(mMsg)
+        assertEquals("frame99", mMsg!!.frameId)
+        assertEquals("https://cdn.example.com/master.m3u8", mMsg.url)
+
+        val tooLongId = JSONObject()
+            .put("t", "p")
+            .put("f", "x".repeat(40))
+            .put("u", JSONArray())
+            .put("b", true)
+            .toString()
+        assertNull(StreamSniff.parse(tooLongId)!!.frameId)
+    }
 }

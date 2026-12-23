@@ -170,6 +170,7 @@ data class SniffMessage(
     val playing: Boolean = false,
     val playingUrls: List<String> = emptyList(),
     val blobPlaying: Boolean = false,
+    val frameId: String? = null,
 )
 
 /**
@@ -201,6 +202,9 @@ object StreamSniff {
     const val PROBE_TIMEOUT_MS = 4000
     const val MAX_MESSAGE_CHARS = 8 * 1024
 
+    /** Re-checks playback after a same-document navigation (`pushState`/`replaceState`). */
+    const val RECHECK_PLAYING_JS = "try{document.dispatchEvent(new Event('__maglev_recheck_playing'))}catch(e){}"
+
     /** The script for the isolated world. */
     val SCRIPT = script(WORLD_OBJECT)
 
@@ -219,6 +223,7 @@ object StreamSniff {
     try { delete window.$obj; } catch (e) {}
     try { if (window.$obj) window.$obj = undefined; } catch (e) {}
     var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
+    var FID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     var seen = {}, n = 0, probes = 0, blobSent = false;
     // Older WebViews (before Chrome 145) leave contentType off resource timing, so there the type is read from a
     // header-only fetch of the few requests that could be playlists (a script's own data fetches, not files with a known kind).
@@ -228,7 +233,7 @@ object StreamSniff {
     function report(u, t){
       if (!TYPES[t] || n >= $MAX_PER_FRAME) return;
       n++;
-      send({ t: 'm', u: u, m: t });
+      send({ t: 'm', f: FID, u: u, m: t });
     }
     var queue = [], inFlight = 0;
     function probe(u){
@@ -304,38 +309,83 @@ object StreamSniff {
         if (!el || el.paused || el.ended) continue;
         if (el.isConnected !== false) {
           if (ev && (ev.type === 'ended' || ev.type === 'emptied') && el === tgt) continue;
-          var attrSrc = el.getAttribute ? el.getAttribute('src') : '';
-          var cur = String(el.currentSrc || attrSrc || el.src || '');
+          var cur = String(el.currentSrc || '');
           if (/^blob:/i.test(cur)) {
             blobNow = true;
             continue;
           }
-          var cands = [cur];
-          if (attrSrc) cands.push(attrSrc);
+          if (cur) {
+            if (!/^data:/i.test(cur)) {
+              var curFull = absPlay(cur);
+              if (/^https?:/i.test(curFull) && curFull.length <= 2048 && !seenU[curFull]) {
+                seenU[curFull] = 1;
+                if (urls.length < MAX_PLAYING) urls.push(curFull);
+              }
+            }
+            continue;
+          }
+          var attrSrc = el.getAttribute ? el.getAttribute('src') : '';
+          var fallback = String(attrSrc || el.src || '');
+          if (fallback) {
+            if (/^blob:/i.test(fallback)) {
+              blobNow = true;
+            } else if (!/^data:/i.test(fallback)) {
+              var fbFull = absPlay(fallback);
+              if (/^https?:/i.test(fbFull) && fbFull.length <= 2048 && !seenU[fbFull]) {
+                seenU[fbFull] = 1;
+                if (urls.length < MAX_PLAYING) urls.push(fbFull);
+              }
+            }
+            continue;
+          }
           if (typeof el.querySelectorAll === 'function') {
             var ss = el.querySelectorAll('source');
             for (var j = 0; j < ss.length; j++) {
               var s = ss[j] && ss[j].getAttribute ? ss[j].getAttribute('src') : '';
-              if (s) cands.push(s);
+              if (!s) continue;
+              if (/^blob:/i.test(s)) { blobNow = true; continue; }
+              if (/^data:/i.test(s)) continue;
+              var sFull = absPlay(s);
+              if (!/^https?:/i.test(sFull) || sFull.length > 2048 || seenU[sFull]) continue;
+              seenU[sFull] = 1;
+              if (urls.length < MAX_PLAYING) urls.push(sFull);
             }
-          }
-          for (var k = 0; k < cands.length; k++) {
-            if (!cands[k] || /^blob:/i.test(cands[k]) || /^data:/i.test(cands[k])) continue;
-            var full = absPlay(cands[k]);
-            if (!/^https?:/i.test(full) || full.length > 2048 || seenU[full]) continue;
-            seenU[full] = 1;
-            if (urls.length < MAX_PLAYING) urls.push(full);
           }
         }
       }
       var key = (blobNow ? '1|' : '0|') + urls.join('|');
       if (key === lastPlayKey) return;
       lastPlayKey = key;
-      send({ t: 'p', u: urls, b: blobNow });
+      send({ t: 'p', f: FID, u: urls, b: blobNow });
     }
     var playEvents = ['play', 'playing', 'pause', 'ended', 'emptied'];
     for (var pe = 0; pe < playEvents.length; pe++) {
       document.addEventListener(playEvents[pe], updatePlaying, true);
+    }
+    document.addEventListener('__maglev_recheck_playing', function(){
+      lastPlayKey = '';
+      updatePlaying();
+    }, true);
+    var playTimer = 0;
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', function(){
+        if (playTimer) { clearTimeout(playTimer); playTimer = 0; }
+        if (lastPlayKey !== '0|') {
+          lastPlayKey = '0|';
+          send({ t: 'p', f: FID, u: [], b: false });
+        }
+      }, true);
+    }
+    if (typeof MutationObserver === 'function' && document.documentElement) {
+      new MutationObserver(function(muts){
+        if (lastPlayKey === '0|' || playTimer) return;
+        for (var i = 0; i < muts.length; i++) {
+          if (muts[i].removedNodes && muts[i].removedNodes.length > 0) {
+            playTimer = setTimeout(function(){ playTimer = 0; updatePlaying(); }, 100);
+            return;
+          }
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true });
     }
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function(){ updatePlaying(); }, true);
@@ -350,6 +400,7 @@ object StreamSniff {
     fun parse(data: String?): SniffMessage? {
         if (data == null || data.length > MAX_MESSAGE_CHARS) return null
         val o = try { JSONObject(data) } catch (_: Exception) { return null }
+        val frameId = o.optString("f", "").trim().takeIf { it.isNotEmpty() && it.length <= 32 }
         return when (o.optString("t")) {
             "b" -> SniffMessage(null, null, true)
             "p" -> {
@@ -365,14 +416,14 @@ object StreamSniff {
                         if (seen.add(norm)) out.add(norm)
                     }
                 }
-                SniffMessage(null, null, false, playing = true, playingUrls = out, blobPlaying = o.optBoolean("b", false))
+                SniffMessage(null, null, false, playing = true, playingUrls = out, blobPlaying = o.optBoolean("b", false), frameId = frameId)
             }
             "m" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")
                 if (url.isEmpty() || url.length > PageScan.MAX_URL_CHARS || mime.isEmpty() || mime.length > 100) return null
                 if (FoundClassifier.classifyByMime(url, mime) == null) return null
-                SniffMessage(url, mime, false)
+                SniffMessage(url, mime, false, frameId = frameId)
             }
             else -> null
         }
