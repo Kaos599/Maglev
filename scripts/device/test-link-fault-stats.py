@@ -1,4 +1,5 @@
 """Replay a delayed Add sheet and a retry against the device harness's real log reader."""
+import hashlib
 import json
 import runpy
 from pathlib import Path
@@ -9,6 +10,66 @@ import unittest
 
 
 class TransferStats(unittest.TestCase):
+    def test_ranges_identify_their_offset(self):
+        fixture = runpy.run_path(str(Path(__file__).with_name("faultserver.py")))
+        read = fixture["fixture_bytes"]
+        data = read(0, 65537)
+        self.assertEqual(len(data), 65537)
+        self.assertEqual(read(16381, 33001), data[16381:49382])
+        expected = fixture["expected_sha256"](len(data))
+        self.assertEqual(hashlib.sha256(data).hexdigest(), expected)
+        for shift in (256, 16384, 32768):
+            wrong = data[shift:shift + 4096] + data[4096:]
+            self.assertNotEqual(hashlib.sha256(wrong).hexdigest(), expected)
+
+    def test_lost_download_after_start_stops_batch(self):
+        harness = Path(__file__).with_name("test-link-faults.sh").read_text()
+        functions = harness.split("# run_scenario <", 1)[1].split("\n", 1)[1].split("\nadd_row()", 1)[0]
+        setup = r"""
+set -uo pipefail
+HOST_IP=127.0.0.1 PORT=8766 TIMEOUT=3 LOG=/dev/null PKG=com.maglev.pr WORK=. HERE=.
+ADB=(fake_adb)
+started=no
+digest=$(printf '%064d' 1)
+fake_adb() {
+  case "$*" in
+    *stat*) echo 1048576; [ "$fault" != stat ] ;;
+    *sha256sum*) echo "$digest"; [ "$fault" != sha ] ;;
+    *rm*) echo deleted ;;
+  esac
+}
+ctl() { if [ "$1" = reset ]; then return 0; fi; echo "$digest"; [ "$fault" != expected ]; }
+sleep() { :; }
+dump_ui() { echo ready; }
+tap_node() { if [ "$2" = Start ]; then started=yes; fi; return 0; }
+python3() { echo '1 0 1048576 1 1 0 proven'; }
+list_files() {
+  if [ "$started" = yes ]; then
+    case "$fault" in
+      missing) return 1 ;;
+      duplicate) printf 'one\ntwo\n' ;;
+      *) echo one ;;
+    esac
+  fi
+}
+"""
+        for fault, reason in [
+            ("missing", "Cannot inspect download folder"),
+            ("duplicate", "Ambiguous fixture paths"),
+            ("stat", "Cannot read file size"),
+            ("sha", "Cannot read file checksum"),
+            ("expected", "Cannot read expected checksum"),
+        ]:
+            with self.subTest(fault=fault):
+                script = setup + functions + f"\nfault={fault}\nrun_scenario example none 1 1\necho continued"
+                result = subprocess.run(["bash", "-c", script], text=True, capture_output=True, timeout=6)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("continued", result.stdout)
+                self.assertNotIn("deleted", result.stdout)
+                self.assertIn(reason, result.stderr)
+                self.assertIn("cancel", result.stderr.lower())
+                self.assertIn("http://127.0.0.1:8766/t/", result.stderr)
+
     def stats(self, scenario, events):
         reader = Path(__file__).with_name("link-fault-stats.py")
         rows = [{"scenario": scenario}, *events]

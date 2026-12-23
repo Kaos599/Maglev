@@ -20,8 +20,10 @@ The fixture listens only on the Mac's loopback interface in this mode.
     MAGLEV_HOST_IP=10.0.2.2 ANDROID_SERIAL=emulator-5554 scripts/device/test-link-faults.sh --package com.maglev.pr
 
 Each transfer has a random filename suffix. The script checks the length and
-SHA-256 before removing a new file. If the folder cannot be read or the same
-name appears in two places, the scenario fails without removing anything.
+SHA-256 before removing a new file. Each block depends on its position, so a
+misplaced range changes the checksum. If the script loses track of a transfer
+after Start, it stops the batch and prints the URL. Cancel any unfinished
+transfer in Maglev before retrying.
 The log reader excludes one-byte range probes from timing and includes retry
 delays. Run its offline regression tests with
 `python3 -I scripts/device/test-link-fault-stats.py`.

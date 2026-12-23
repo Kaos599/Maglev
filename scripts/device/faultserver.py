@@ -3,7 +3,7 @@
 
     python3 faultserver.py [--port 8766] [--log faultserver.log]
 
-Bytes are generated: byte at offset i == i % 256, so any downloaded file can be checked by SHA-256.
+Each block depends on its absolute position so a misplaced range changes the file checksum.
 GET /ctl/sha/<MB> returns the expected SHA-256 of an <MB>-MiB file.
 
 URL: /t/<mods>/<n>MB.bin   mods joined by '-', or 'none'. Each mod:
@@ -22,7 +22,7 @@ Every body response is logged as a JSON line.
 import argparse, hashlib, json, os, re, socket, sys, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
-BLOCK = bytes(range(256)) * 256
+BLOCK_SIZE = 16384
 LOCK = threading.Lock()
 STATE = {'seen': set(), 'active': {}, 'tarpit_until': {}, 'etag': 'v1', 'n': 0}
 LOG = None  # opened in main()
@@ -33,10 +33,23 @@ def log(rec):
         LOG.write(json.dumps(rec) + '\n')
 
 
+def fixture_bytes(offset, length):
+    """Generate the same bytes for a full response and any unaligned retry."""
+    result = bytearray()
+    while length:
+        index, start = divmod(offset, BLOCK_SIZE)
+        count = min(length, BLOCK_SIZE - start)
+        block = hashlib.shake_128(str(index).encode('ascii')).digest(BLOCK_SIZE)
+        result.extend(block[start:start + count])
+        offset += count
+        length -= count
+    return bytes(result)
+
+
 def expected_sha256(size):
-    h = hashlib.sha256(); left = size
-    while left:
-        n = min(left, len(BLOCK)); h.update(BLOCK[:n]); left -= n
+    h = hashlib.sha256()
+    for offset in range(0, size, BLOCK_SIZE):
+        h.update(fixture_bytes(offset, min(size - offset, BLOCK_SIZE)))
     return h.hexdigest()
 
 
@@ -160,9 +173,10 @@ class H(BaseHTTPRequestHandler):
                 if short is not None and sent >= short:
                     self.wfile.flush(); self.connection.shutdown(socket.SHUT_RDWR); self.close_connection = True
                     outcome = 'short'; break
-                off = pos % len(BLOCK)
-                n = min(len(BLOCK) - off, end - pos + 1, 16384)
-                self.wfile.write(BLOCK[off:off + n]); pos += n; sent += n
+                n = min(BLOCK_SIZE - pos % BLOCK_SIZE, end - pos + 1)
+                self.wfile.write(fixture_bytes(pos, n))
+                pos += n
+                sent += n
         except (BrokenPipeError, ConnectionResetError, OSError):
             outcome = 'client-closed'
         dt = max(time.time() - t0, 1e-6)

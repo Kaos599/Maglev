@@ -97,7 +97,7 @@ for _ in $(seq 1 20); do
 done
 curl -s --max-time 2 "http://127.0.0.1:$PORT/ctl/state" >/dev/null 2>&1 || { echo "Fault server did not start: $(cat "$WORK/server.out")" >&2; exit 2; }
 
-ctl() { curl -s --max-time 120 "http://127.0.0.1:$PORT/ctl/$1"; }
+ctl() { curl -fsS --max-time 120 "http://127.0.0.1:$PORT/ctl/$1"; }
 dump_ui() { "${ADB[@]}" exec-out uiautomator dump /dev/tty 2>/dev/null | tr -d '\r'; }
 
 # Match one enabled control on this fixture, then recheck the foreground package.
@@ -131,6 +131,11 @@ FAILS=0
 R_PARTS=""; R_NOTE=""; R_VERDICT=""; R_MBPS="0"; R_REQ=0; R_429=0; R_WALL=0; R_SHA="-"; R_OPEN=0
 
 # run_scenario <name> <mods> <MB> <parts>: sets the R_* globals.
+stop_batch() {
+  echo "FAIL $name: $1. Check $url and cancel any unfinished transfer before retrying. Server log: $LOG" >&2
+  exit 1
+}
+
 run_scenario() {
   local name=$1 mods=$2 n=$3 parts=$4
   local RUN_ID path url evidence
@@ -140,7 +145,7 @@ run_scenario() {
   path="/t/$mods/${n}MB-$RUN_ID.bin"
   url="http://$HOST_IP:$PORT$path"
   echo "== $name ($mods, ${n}MB, $parts part(s))"
-  ctl reset >/dev/null
+  ctl reset >/dev/null || { echo "Cannot reset the test server" >&2; exit 1; }
   printf '{"scenario":"%s"}\n' "$name" >> "$LOG"
   before=$(list_files "$n") || { R_NOTE="Cannot read download folder"; return; }
   [ -z "$before" ] || { R_NOTE="Fixture name already exists"; return; }
@@ -177,13 +182,13 @@ run_scenario() {
 
   local size="" deadline=$((SECONDS + TIMEOUT)) got=0 stats
   while [ "$SECONDS" -lt "$deadline" ]; do
-    stats=$(python3 -I "$HERE/link-fault-stats.py" "$LOG" "$name" "$path" "$want")
+    stats=$(python3 -I "$HERE/link-fault-stats.py" "$LOG" "$name" "$path" "$want") || stop_batch "Cannot inspect the transfer log"
     got=$(echo "$stats" | awk '{print $3}')
     if [ "${got:-0}" -ge "$want" ]; then
-      newfile=$(list_files "$n") || { R_NOTE="Cannot inspect download folder"; return; }
-      [[ "$newfile" != *$'\n'* ]] || { R_NOTE="Ambiguous fixture paths"; return; }
+      newfile=$(list_files "$n") || stop_batch "Cannot inspect download folder"
+      [[ "$newfile" != *$'\n'* ]] || stop_batch "Ambiguous fixture paths"
       if [ -n "$newfile" ]; then
-        size=$("${ADB[@]}" shell "stat -c %s '$newfile'" 2>/dev/null | tr -d '\r')
+        size=$("${ADB[@]}" shell "stat -c %s '$newfile'" 2>/dev/null | tr -d '\r') || stop_batch "Cannot read file size"
         [ "$size" = "$want" ] && break
         newfile=""
       fi
@@ -191,24 +196,23 @@ run_scenario() {
     sleep 1
   done
   R_WALL=$((SECONDS - st))
-  stats=$(python3 -I "$HERE/link-fault-stats.py" "$LOG" "$name" "$path" "$want")
+  stats=$(python3 -I "$HERE/link-fault-stats.py" "$LOG" "$name" "$path" "$want") || stop_batch "Cannot inspect the transfer log"
   read -r R_REQ R_429 _ _ R_MBPS R_OPEN evidence <<<"$stats"
   if [ -z "$newfile" ]; then
-    R_NOTE="timed out after ${TIMEOUT}s (server sent ${got:-0}/$want bytes); transfer left in the app, cancel it by hand"
-    echo "FAIL $name: $R_NOTE. Server log: $LOG" >&2
-    exit 1
+    stop_batch "timed out after ${TIMEOUT}s (server sent ${got:-0}/$want bytes)"
   fi
 
   local f="$newfile" sha="" exp
   for i in 1 2 3; do
-    size=$("${ADB[@]}" shell "stat -c %s '$f'" 2>/dev/null | tr -d '\r')
+    size=$("${ADB[@]}" shell "stat -c %s '$f'" 2>/dev/null | tr -d '\r') || stop_batch "Cannot read file size"
     [ "$size" = "$want" ] && break
     sleep 2
   done
-  if [ "$size" != "$want" ]; then R_NOTE="size ${size:-?} != $want; file left in place: $newfile"; return; fi
-  sha=$("${ADB[@]}" shell "sha256sum '$f'" 2>/dev/null | tr -d '\r' | awk '{print $1}')
-  exp=$(ctl "sha/$n")
-  if [ -n "$sha" ] && [ "$sha" = "$exp" ]; then R_SHA="ok"; R_VERDICT="PASS"; else R_SHA="BAD"; R_NOTE="sha256 mismatch ($newfile kept)"; fi
+  if [ "$size" != "$want" ]; then stop_batch "size ${size:-?} != $want; file left in place: $newfile"; fi
+  sha=$("${ADB[@]}" shell "sha256sum '$f'" 2>/dev/null | tr -d '\r' | awk '{print $1}') || stop_batch "Cannot read file checksum"
+  exp=$(ctl "sha/$n") || stop_batch "Cannot read expected checksum"
+  if ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || [ "$sha" != "$exp" ]; then stop_batch "sha256 mismatch ($newfile kept)"; fi
+  R_SHA="ok"; R_VERDICT="PASS"
   if [ "$evidence" != proven ]; then
     R_VERDICT="FAIL"; R_NOTE="Server log did not prove $name"; return
   fi
