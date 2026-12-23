@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checks the translated guide pages (i18n/pages/) and the app, privacy, sponsor and brand pages with the download
-// pop-up (i18n/more/) against their _template.json.
+// pop-up (i18n/more/) against the English guides and the tracked pop-up template.
 //   node site/build/check-i18n-pages.mjs                    both sets, every language
 //   node site/build/check-i18n-pages.mjs more es            one set, one language
 //   node site/build/check-i18n-pages.mjs --write-template   rewrites more/_template.json from the English sources
@@ -9,12 +9,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { I18N_DIR, languages, moreTemplate, readJson } from './i18n-lib.mjs';
+import { I18N_DIR, guideTemplate, languages, moreTemplate, readJson } from './i18n-lib.mjs';
 
 const args = process.argv.slice(2);
 const METAS = languages();
 const build = path.join(I18N_DIR, '..');
 const MORE = moreTemplate(readJson(path.join(build, 'content.json')), readJson(path.join(build, 'compare.json')), createRequire(import.meta.url)('../assets/download.js').STRINGS);
+// The guide template is ignored by git. Derive it from the same source as the site build.
+const GUIDES = guideTemplate(readJson(path.join(build, 'guides.json')));
 const MORE_FILE = path.join(I18N_DIR, 'more', '_template.json');
 if (args.includes('--write-template')) {
   fs.mkdirSync(path.dirname(MORE_FILE), { recursive: true });
@@ -42,7 +44,7 @@ const latin = (s) => (String(s).replace(/\]\([^)]*\)/g, ']').match(/[A-Za-z]{2,}
 for (const set of sets) for (const meta of METAS) {
   if (only.length && !only.includes(meta.code)) continue;
   const DIR = path.join(I18N_DIR, set);
-  const T = readJson(path.join(DIR, '_template.json'));
+  const T = set === 'pages' ? GUIDES : readJson(MORE_FILE);
   const KEYS = Object.keys(T).sort();
   const file = path.join(DIR, `${meta.code}.json`);
   if (!fs.existsSync(file)) { err(meta.code, `no i18n/${set}/${meta.code}.json`); continue; }
