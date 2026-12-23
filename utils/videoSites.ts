@@ -1,5 +1,6 @@
 // Video sites. Pure helpers: which links are video pages, and the quality list built from the format list the
 // native side reads from the page. Plain node can import this file.
+import { sha256Hex } from './search/sha256.ts';
 import { sizeLabel } from '../constants/format.ts';
 import { videoSitesCopy } from '../constants/copy.ts';
 import type { AudioCodec, AudioSource } from './audioLadder.ts';
@@ -271,6 +272,7 @@ export interface VideoSiteInfo {
 
 /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
 export interface VideoSitePostVideo {
+  mediaId?: string;
   position: number;
   thumbnail: string | null;
   durationSec: number | null;
@@ -281,12 +283,13 @@ export interface VideoSitePostVideo {
  * place in the post (`position`, 1-based, counting the videos too). `preview` is a small size for a list row.
  */
 export interface VideoSitePhoto {
+  mediaId?: string;
   url: string;
   width: number | null;
   height: number | null;
   ext: string;
   position: number;
-  preview: string;
+  preview: string | null;
 }
 
 export type VideoSiteErrorCode =
@@ -295,7 +298,7 @@ export type VideoSiteErrorCode =
   | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS' | 'SITE_SNAPCHAT_DOWN' | 'SITE_SNAPCHAT_STORY'
   | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
   | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE' | 'NETWORK'
-  | 'SITE_JS_ENGINE_FAILED' | 'SITE_BLOCKS_READER';
+  | 'SITE_RESTORE_PENDING' | 'SITE_READER_FAILED' | 'SITE_JS_ENGINE_FAILED' | 'SITE_BLOCKS_READER';
 
 /** The codes that mean "your account": the error block, the card and the notification take their rules from this list. */
 export const SIGN_IN_ERROR_CODES: readonly VideoSiteErrorCode[] = [
@@ -352,8 +355,10 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SIGN_IN_FILE_UNREADABLE: "Maglev can't open the cookies file you imported any more.",
   SIGN_IN_UNAVAILABLE: "Maglev couldn't use your account just now. Try again.",
   NETWORK: 'Connect to the internet, then try again.',
+  SITE_RESTORE_PENDING: "Restart Maglev to restore the previous video reader. Then open the link again.",
+  SITE_READER_FAILED: "The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again.",
   /** YouTube needs the JavaScript engine the app ships, and it doesn't run on this phone: a newer reader can't help. */
-  SITE_JS_ENGINE_FAILED: "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it.",
+  SITE_JS_ENGINE_FAILED: "The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is.",
   /** The site sent a check page that keeps programs out. Reading again gets the same page, so there is no Try again. */
   SITE_BLOCKS_READER: "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead.",
 };
@@ -398,6 +403,7 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
     case 'SITE_SNAPCHAT_DOWN':
     case 'SITE_SNAPCHAT_STORY':
     case 'LAN_ADDRESS':
+    case 'SITE_RESTORE_PENDING':
     case 'VIDEO_SITES_UNAVAILABLE':
       return { primary: 'close', secondary: null };
     case 'STREAM_LIVE':
@@ -407,6 +413,7 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
     case 'VIDEO_SITES_OUTDATED':
       return { primary: 'update', secondary: 'close' };
     case 'NETWORK':
+    case 'SITE_READER_FAILED':
       return { primary: 'retry', secondary: 'close' };
     default:
       return { primary: 'retry', secondary: 'browser' };
@@ -428,6 +435,7 @@ export function videoJobAction(code: string | undefined): VideoJobStep {
       return 'try_again';
     case 'SITE_PROTECTED':
     case 'LAN_ADDRESS':
+    case 'SITE_RESTORE_PENDING':
     case 'VIDEO_SITES_UNAVAILABLE':
     case 'SITE_RATE_LIMITED':
       return 'show';
@@ -470,6 +478,8 @@ export function videoSiteErrorMessage(code: string | undefined, details?: VideoS
   const known = (code ?? '') as VideoSiteErrorCode;
   const site = details?.site?.trim() || null;
   switch (known) {
+    case 'SITE_NO_VIDEO':
+      return post ? "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser." : VIDEO_SITE_MESSAGES.SITE_NO_VIDEO;
     case 'SITE_NEEDS_LOGIN':
       return `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
     case 'SITE_SIGN_IN_REFUSED':
@@ -1341,7 +1351,7 @@ export function videoItemsOf(r: Record<string, unknown>): VideoSitePostVideo[] {
     seen.add(position);
     const thumb = typeof v.thumbnail === 'string' && /^https:\/\//i.test(v.thumbnail.trim()) ? v.thumbnail.trim() : null;
     const d = typeof v.duration === 'number' && v.duration > 0 ? v.duration : null;
-    out.push({ position, thumbnail: thumb, durationSec: d });
+    out.push({ position, thumbnail: thumb, durationSec: d, mediaId: v.unavailable !== true && typeof v.media_id === 'string' ? v.media_id.trim() : undefined });
   }
   return out.sort((a, b) => a.position - b.position);
 }
@@ -1356,10 +1366,30 @@ export function photoExtOf(url: string): string {
   return ext === 'jpeg' ? 'jpg' : ext;
 }
 
+/** Match VideoSiteInfo.Photo.identity. Unknown hosts may identify the image in the query. */
+export function photoIdentity(photo: VideoSitePhoto): string {
+  if (photo.mediaId) return sha256Hex('media:' + photo.mediaId);
+  const path = photo.url.split(/[?#]/, 1)[0];
+  return sha256Hex(/^https:\/\/(?:[\w-]+\.)*cdninstagram\.com\/.+\.(?:jpe?g|webp|png|avif)$/i.test(path) ? path : photo.url);
+}
+
+/** The CDN preview must name the same author and blob as the selected rendition. */
+function blueskyPreview(original: string, hint: unknown, mediaId?: string): string | null {
+  if (typeof hint !== 'string') return null;
+  const match = /^https:\/\/cdn\.bsky\.app\/img\/feed_thumbnail\/plain\/(did:(?:web|plc):[\w.:%-]+)\/([\w-]+)(?:@jpeg)?$/.exec(hint);
+  if (!match) return null;
+  const [, did, cid] = match;
+  if (mediaId !== undefined && mediaId !== `Bluesky:${did}/${cid}`) return null;
+  const full = `https://cdn.bsky.app/img/feed_fullsize/plain/${did}/${cid}`;
+  if (original === full || original === full + '@jpeg') return hint;
+  const blob = /^https:\/\/[\w.-]+\/xrpc\/com\.atproto\.sync\.getBlob\?did=([^&]+)&cid=([\w-]+)(?:#format=\w+)?$/.exec(original);
+  return blob && blob[1] === encodeURIComponent(did) && blob[2] === cid ? hint : null;
+}
+
 /**
  * The post's photos from the trimmed read's `images` (Kotlin's `trim` keeps them for Instagram): per photo the largest
- * size (width × height; a jpg wins a tie, since every gallery shows it; with no sizes at all, the last link, which
- * yt-dlp ranks best). As `VideoSiteInfo.photosOf` in Kotlin.
+ * measured area (a jpg wins a tie). Keep the last link only as a fallback when all dimensions are missing.
+ * As `VideoSiteInfo.photosOf` in Kotlin.
  */
 export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
   const arr = Array.isArray(r.images) ? r.images : [];
@@ -1386,13 +1416,37 @@ export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
       const top = best.w * best.h;
       if (area > top || (area === top && area > 0 && photoExtOf(c.url) === 'jpg' && photoExtOf(best.url) !== 'jpg')) best = c;
     }
-    const wide = list.filter((c) => c.w >= 150).sort((a, b) => a.w - b.w)[0];
-    out.push({ url: best.url, width: best.w || null, height: best.h || null, ext: photoExtOf(best.url), position, preview: wide?.url ?? best.url });
+    // Renditions of one photo can omit an axis. Compare only a known dimension, never the URL order.
+    const widest = list.reduce((a, b) => b.w > a.w ? b : a);
+    const tallest = list.reduce((a, b) => b.h > a.h ? b : a);
+    // With no complete sizes, follow yt-dlp's width then height priority.
+    if (!best.w || !best.h) best = widest.w ? widest : tallest.h ? tallest : best;
+    else if (!widest.h && widest.w > best.w) best = widest;
+    else if (!tallest.w && tallest.h > best.h) best = tallest;
+    // Instagram sizes can differ only in the signed query. A fragment never changes the requested bytes.
+    const instagram = typeof r.extractor_key === 'string' && /^instagram/i.test(r.extractor_key);
+    const smaller = list.filter(c => {
+      if (c.url.split('#')[0] === best.url.split('#')[0]) return false;
+      if (instagram && !/^https:\/\/(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)\/[^\\\s]+$/i.test(c.url)) return false;
+      return (c.w > 0 && c.w < best.w && (!best.h || c.h <= best.h)) ||
+        (c.h > 0 && c.h < best.h && (!best.w || c.w <= best.w));
+    }).sort((a, b) => a.w - b.w);
+    const wide = smaller.find((c) => c.w >= 150) ?? smaller[smaller.length - 1];
+    // Mirror VideoSiteInfo.providerPreview. Provider thumbnails never enter the candidate list.
+    const small = best.url.replace(/^(https:\/\/pbs\.twimg\.com\/media\/[\w-]+\?format=[a-zA-Z0-9]+&name=)orig$/, '$1small');
+    const mediaId = typeof img.media_id === 'string' ? img.media_id.trim() : undefined;
+    const preview = r.extractor_key === 'Bluesky'
+      ? blueskyPreview(best.url, img.preview, mediaId)
+      : wide?.url ?? (small !== best.url ? small : null);
+    out.push({ mediaId, url: best.url, width: best.w || null, height: best.h || null, ext: photoExtOf(best.url), position, preview });
   }
   return out.sort((a, b) => a.position - b.position);
 }
 
-const IMG_INDEX = /([?&])img_index=([^&#]*)&?/;
+/** Decode only the key. Leave unrelated query fields byte-for-byte intact. */
+function isImageIndex(field: string): boolean {
+  try { return decodeURIComponent(field.split('=')[0]) === 'img_index'; } catch { return false; }
+}
 /** X's own link to one item of a post: `/status/<id>/photo/N` (or `/video/N`). As `VideoHosts.X_ITEM`. */
 const X_ITEM = /(\/status(?:es)?\/\d+)\/(?:photo|video)\/(\d+)\/?(?=$|[?#])/;
 
@@ -1408,10 +1462,14 @@ function isXLink(url: string): boolean {
  */
 export function photoPosition(url: string | null | undefined): number | null {
   const u = url ?? '';
-  const m = (isXLink(u) ? X_ITEM.exec(u.split('#')[0].split('?')[0]) : null) ?? IMG_INDEX.exec(u.split('#')[0]);
-  if (!m) return null;
-  const n = Number(m[2]);
-  return Number.isInteger(n) && n >= 1 && n <= 99 ? n : null;
+  const body = u.split('#')[0];
+  const q = body.indexOf('?');
+  const path = isXLink(u) ? X_ITEM.exec(body.split('?')[0])?.[2] : undefined;
+  const field = q < 0 ? undefined : body.slice(q + 1).split('&').find(isImageIndex);
+  const value = path ?? field?.slice(field.indexOf('=') + 1);
+  if (!value || !/^\d+$/.test(value)) return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 500 ? n : null;
 }
 
 /** The post link without its `img_index`. As `VideoHosts.postLink`. */
@@ -1419,7 +1477,9 @@ export function postLink(url: string): string {
   const hash = url.indexOf('#');
   const body = hash >= 0 ? url.slice(0, hash) : url;
   const tail = hash >= 0 ? url.slice(hash) : '';
-  const cut0 = body.replace(IMG_INDEX, (whole, sep: string) => (whole.endsWith('&') ? sep : ''));
+  const q = body.indexOf('?');
+  const query = q < 0 ? '' : body.slice(q + 1).split('&').filter((part) => !isImageIndex(part)).join('&');
+  const cut0 = q < 0 ? body : body.slice(0, q) + (query ? '?' + query : '');
   const cut = isXLink(url) ? cut0.replace(X_ITEM, (_w, status: string) => status) : cut0;
   return cut.replace(/[?&]$/, '') + tail;
 }

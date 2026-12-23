@@ -7,7 +7,7 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
 import { OPTIONS_COPY } from '../../utils/downloadOptions';
-import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
+import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
 import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
@@ -72,7 +72,7 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
           working: false,
           paused: true,
           name: q.title || (q.batch ? workRowCopy.links : C.title),
-          line: workRowCopy.paused,
+          line: q.omittedVideos ? workRowCopy.paused + '\n' + C.omittedVideos(q.omittedVideos) : workRowCopy.paused,
           tone: 'muted',
           progress: null,
           indeterminate: false,
@@ -97,13 +97,15 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         Object.keys(q.stoppedSites ?? {}).forEach((site) => extra.push(BC.siteStopped(site)));
       } else {
         const added = addedCount(q.entries);
+        const requested = q.total + (q.omittedVideos ?? 0);
         const already = alreadyCount(q.entries);
         line =
           q.state === 'full'
-            ? C.summary.full(added, q.total, already)
+            ? C.summary.full(added, requested, already)
             : q.state === 'stopped'
-              ? C.summary.stopped(added, q.total, already)
-              : C.summary.done(added, q.total, notAddedCount(q.entries), already);
+              ? C.summary.stopped(added, requested, already)
+              : C.summary.done(added, requested, notAddedCount(q.entries), already);
+        if (q.omittedVideos) extra.push(C.omittedVideos(q.omittedVideos));
         const need = needAccountCount(q);
         if (need > 0) extra.push(signInCopy.queueNeedAccount(need));
         const stopped = listStoppedLine(q);
@@ -114,10 +116,12 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         failedCount = q.entries.filter((e) => (e.result === 'failed' || e.result === 'timeout') && !blocksRetry(e.code)).length;
       }
       // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.
-      const canRetryFailed = !q.batch && q.state === 'done' && failedCount > 0;
+      const reopen = reselectPost(q);
+      if (reopen) extra.push(C.oldSelection);
+      const canRetryFailed = !reopen && !q.batch && q.state === 'done' && failedCount > 0;
       const buttons: RowButton[] = [];
       if (canRetryFailed) buttons.push({ label: C.tryAgainFailed(failedCount), variant: 'secondary', onPress: () => void work.retryFailed(q.id) });
-      if (canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
+      if (!reopen && canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
       if (buttons.length === 0) buttons.push({ label: C.showDetails, variant: 'secondary', onPress: () => openQueue(q.id) });
       // Remove would forget the saved batch that Undo needs, so it waits for the window to end.
       if (!canUndo) buttons.push({ label: workRowCopy.remove, variant: 'ghost', onPress: () => void work.dismiss(q.id) });
