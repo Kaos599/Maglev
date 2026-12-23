@@ -395,15 +395,23 @@ object YtDlpInstall {
 }
 
 /** Concurrent manual callers share one worker. A caller deadline must never interrupt the file swap. */
-internal class CheckWait<T> {
+internal class CheckWait<T>(private val launch: (Runnable) -> Unit = {
+    Thread(it, "maglev-reader-check").apply { isDaemon = true }.start()
+}) {
     private var pending: FutureTask<T>? = null
 
     fun await(timeoutMs: Long, work: () -> T): T? {
-        val task = synchronized(this) {
-            pending?.takeUnless { it.isDone } ?: FutureTask<T> { work() }.also {
-                Thread(it, "maglev-reader-check").apply { isDaemon = true }.start()
-                pending = it
+        val task = try {
+            synchronized(this) {
+                pending?.takeUnless { it.isDone } ?: FutureTask<T> { work() }.also {
+                    launch(it)
+                    pending = it
+                }
             }
+        } catch (e: Throwable) {
+            // A worker that could not start has no result to await; the caller can retry.
+            if (e is InterruptedException) Thread.currentThread().interrupt()
+            return null
         }
         return try {
             task.get(timeoutMs, TimeUnit.MILLISECONDS)

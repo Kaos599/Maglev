@@ -12,6 +12,8 @@ node scripts/check-models.js specs/video-sites-quick
 
 For a public Spotlight link, `VideoSites.snapchatPage` returns the matching clip or a read error. It does not create another holder or an account file. The last holder leaving sets `killing` and stops the connection. `SnapchatSpotlight.bounded` stops waiting even during DNS resolution. The model tracks ownership of the logical read, not when a system resolver returns. `SnapchatTest` checks cancellation and timeouts. `VideoSitesTest` checks that the resulting file survives format selection.
 
+`CheckWait.tla` models a manual update caller and its worker: `Start` includes a rejected thread launch, `Reply` maps to `CheckWait.await` returning its result or null, and `Leave` maps to timeout or interruption. `CheckWaitEscape.cfg` rejects an exception escaping instead of settling. A late worker may finish after a caller leaves without changing its reply. The model assumes a rejected launch did not start work and abstracts multiple callers and Android bridge scheduling. `CheckWaitTest` exercises the actual launch seam, retry, interruption and shared late worker.
+
 ## States
 
 The card (`QuickCard.tla`, the design that passes):

@@ -11,6 +11,7 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/Snapcha
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/YtDlpInstall.kt
 plugins/withShareIntents.js
 utils/browser/mediaHit.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/ProbeStart.kt
