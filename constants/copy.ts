@@ -1486,6 +1486,8 @@ export const quickShareCopy = {
       SITE_UPCOMING: "This video hasn't started yet",
       NETWORK: "You're offline",
       VIDEO_SITES_OUTDATED: 'Video support needs an update',
+      SITE_RESTORE_PENDING: 'Restart Maglev',
+      SITE_READER_FAILED: "Video reader couldn't start",
       SITE_JS_ENGINE_FAILED: "Can't read YouTube on this phone",
       SITE_BLOCKS_READER: 'This site is blocking Maglev',
       PLAYLIST_EMPTY: 'Nothing to download in this playlist',
@@ -2307,6 +2309,8 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
       return 'Video support needs an update';
     case 'VIDEO_SITES_UNAVAILABLE':
       return "Video sites aren't available";
+    case 'SITE_READER_FAILED':
+      return "Video reader couldn't start";
     case 'SITE_JS_ENGINE_FAILED':
       return "Can't read YouTube on this phone";
     case 'SITE_BLOCKS_READER':

@@ -509,7 +509,7 @@ class QuickVideoFlow(
         worker.execute {
             val result = try {
                 // The first read after an install unpacks Python. The clocks start once that's done.
-                VideoSites.prepare(app)
+                VideoSites.prepare(app, h)
                 ReadTiming.mark("card$id", VideoHosts.hostOf(link), "card_prepared", arrived)
                 ui.post { if (id == readId) { preparing = false; clocks(true); host.render() } }
                 if (list) playlistResult(VideoSites.readPlaylist(app, link, 1, h, mode).json)

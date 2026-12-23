@@ -379,7 +379,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('the bulk retry in Kotlin and the Transfers row count skip songs the site blocked',
       /val again = list\.filter \{ x ->[\s\S]{0,300}if \(x\.optString\("code"\) == VideoSites\.BLOCKS_READER\) return@filter false/.test(pqSrc) && /failedCount = q\.entries\.filter\(\(e\) => \(e\.result === 'failed' \|\| e\.result === 'timeout'\) && !blocksRetry\(e\.code\)\)/.test(rowsSrc));
   }
-  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY', 'SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY', 'SITE_BLOCKS_READER']) {
+  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY', 'SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY', 'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
   }
   // The card's and the notification's body is QuickShareText.errorBody. Every code's TS body is in it (a code that names the
@@ -591,6 +591,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const KTR = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/';
       const pr = read(`${KTR}PhotoReader.kt`);
       const vs2 = read(`${KTR}VideoSites.kt`);
+      const fallback = vs2.match(/val PHOTO_FALLBACK = setOf\(([^)]+)\)/)?.[1].split(',').map(s => s.trim()) ?? [];
+      check('a failed interpreter cannot disable independent photo reads',
+        fallback.includes('READER_FAILED') && fallback.includes('JS_ENGINE_FAILED') &&
+        !fallback.includes('CANCELLED') && !fallback.includes('NEEDS_LOGIN') &&
+        vs2.includes('if (photos == null) throw e'));
       check('photo sites: pin.it is Pinterest, a Tumblr video page gives no photos, a Bluesky original is offered only when it answers', /h == "pin\.it"/.test(read(`${KTR}VideoHosts.kt`)) && /if \(isVideoPage\(html\)\) return null/.test(pr) && /usable = original\?\.takeIf \{ reachable\(/.test(pr) && /Size\(usable \?: img\.optString\("fullsize"\), w, h\)/.test(pr) && /try \{ pdsOf\(did\) \} catch/.test(pr));
       check('photo sites: a Bluesky server on the local network, by name or by where its name points, or whose name does not answer, is refused, and a redirect from it counts as not reachable', /!OwnNetwork\.isOwn\(host, resolve = true, unresolvedIsOwn = true\)\) return end/.test(pr) && /catch \(_: Exception\) \{\s*unresolvedIsOwn\s*\}/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/util/OwnNetwork.kt')) && /instanceFollowRedirects = false/.test(pr));
       check('photo sites: every redirect of a photo lookup is followed by hand and judged like the first (https, not the local network or this phone)', /for \(hop in 0\.\.MAX_HOPS\) \{[\s\S]{0,300}?val u = publicHttps\(next\) \?: return null/.test(pr) && /fun publicHttps[\s\S]{0,200}OwnNetwork\.isOwn\(OwnNetwork\.hostOf\(u\), resolve = true\)/.test(pr) && !/getAllByName/.test(pr));
@@ -1221,6 +1226,171 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('kotlin: daily unique periodic work, unmetered unless mobile data is allowed, cancelled when off',
     /PeriodicWorkRequest\.Builder\(VideoSitesUpdateWorker::class\.java, 1, TimeUnit\.DAYS\)/.test(upd) && upd.includes('ExistingPeriodicWorkPolicy.KEEP') && /if \(mobileData\) NetworkType\.CONNECTED else NetworkType\.UNMETERED/.test(upd) && upd.includes('cancelUniqueWork(UNIQUE_PERIODIC)'));
   check('module exposes videoSitesStatus and videoSitesConfigure', mod.includes('AsyncFunction("videoSitesStatus")') && mod.includes('AsyncFunction("videoSitesConfigure")') && /public async videoSitesConfigure/.test(bridge));
+  {
+    const dir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/';
+    const updater = read(dir + 'VideoSites.kt');
+    const install = read(dir + 'YtDlpInstall.kt');
+    const match = updater.slice(updater.indexOf('if (running == latest.sha256)'), updater.indexOf('val markedBad'));
+    const skipped = updater.slice(updater.indexOf('if (markedBad && !manual'), updater.indexOf('val priorTries'));
+    check('skipping an old failed release cannot manufacture another rollback', skipped.includes('UPDATE_FAILED') && !skipped.includes('RESULT_ROLLED_BACK'));
+    check('matching bytes require a successful launch before current', /probeInstalled\(context\)[\s\S]*!probe.ok[\s\S]*RESULT_CURRENT/.test(match));
+    check('a failed restored launch has its own outcome', /Os.rename\(prev.path, current.path\)[\s\S]*afterRestore\(test\)[\s\S]*testRun\(context/.test(install) && updater.includes('Outcome.UNAVAILABLE'));
+    check('diagnostics cannot prevent rollback when the library directory is inaccessible',
+      /runCatching\s*\{[^}]*nativeLibraryDir[^}]*libpython\.so[^}]*canExecute/.test(install));
+    check('a failed rollback blocks ordinary reads and version probes inside the shared lock',
+      /r\.lock\(\)\s*try \{\s*if \(backup\.exists\(\)\) throw RestorePending\(\)\s*return block\(\)/.test(install) &&
+      install.includes('reading(prevFile(context), block)') && install.includes('TestRun = reading(context)') &&
+      updater.includes('YtDlpInstall.reading(context) {') && updater.includes('catch (e: YtDlpInstall.RestorePending)'));
+    check('both handoff paths retire a still-reserved source under the same lock',
+      /private fun handOverLocked[\s\S]{0,240}retireReservation\(from, reserved, cancelledEarly\)[\s\S]{0,100}readsByHolder.remove\(from\)/.test(updater));
+    check('the first caller and every joiner stop waiting when their own hold ends',
+      updater.includes('awaitRead(read.done) { synchronized(readsLock) { readsByHolder[holder] === read } }') &&
+      !updater.includes('if (starts) run(context, read) else read.done.await()'));
+    check('a waiting read can leave startup without stopping another reader',
+      updater.includes('startup.await(stopped)') && updater.includes('ensureReadReady(context) { read.killing }') &&
+      read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt').includes('VideoSites.prepare(app, h)'));
+    check('a cancelled read stops after shared initialization and after waiting for a file swap',
+      /startup\.await\(stopped\)[\s\S]{0,150}if \(stopped\(\)\) throw VideoSitesException\(CANCELLED/.test(updater) &&
+      /YtDlpInstall\.reading\(context\) \{\s*if \(read.killing\) throw VideoSitesException\(CANCELLED/.test(updater));
+    check('a backup prevents a successful install report until removed',
+      install.includes('if (!discardBackup(prev)) return InstallResult(Outcome.FAILED)'));
+    check('pending recovery cannot be mistaken for a photo or a retryable site failure',
+      updater.includes('throw VideoSitesException(RESTORE_PENDING,') && /Restart Maglev/.test(M.SITE_RESTORE_PENDING) &&
+      V.videoSiteErrorAction('SITE_RESTORE_PENDING').primary === 'close' && V.videoJobAction('SITE_RESTORE_PENDING') === 'show');
+    check('startup repair probes after library init', /YoutubeDL.init\(context\)[\s\S]{0,600}verifyRecovery\(context\)/.test(updater));
+    const copy = await import('../constants/selfUpdateCopy.ts');
+    const settings = read('components/settings/VideoSiteUpdates.tsx');
+    check('reader help distinguishes the app location from downloads', /Apps.*Maglev.*Storage.*Internal storage/.test(copy.videoSitesCopy.results.unavailable) &&
+      /download folder/i.test(copy.videoSitesCopy.results.unavailable) && !read('constants/selfUpdateCopy.ts').includes('the one that works'));
+    const addReader = read('app/add-download.tsx');
+    const startupGuard = updater.indexOf('readerFailure(t, youtube)');
+    check('current launch evidence precedes outdated advice and uses no persisted status',
+      startupGuard >= 0 && startupGuard < updater.indexOf('if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context))') &&
+      !updater.includes('readerStartFailed(context)') && !addReader.includes('getVideoSitesReport'));
+    check('reader and JS failures both explain how to move the app without changing the download folder',
+      ['SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED'].every(c => /internal storage/i.test(M[c]) &&
+        /download folder/.test(M[c]) && !/reinstall/i.test(M[c])) && V.videoSiteErrorAction('SITE_READER_FAILED').primary === 'retry');
+    check('the app and card both name the reader failure and allow another read',
+      updater.includes('ReaderFailure.READER -> throw VideoSitesException(READER_FAILED, READER_FAILED_MESSAGE)') &&
+      updater.includes('ReaderFailure.JAVASCRIPT -> throw VideoSitesException(JS_ENGINE_FAILED, JS_ENGINE_FAILED_MESSAGE)') &&
+      V.videoSiteErrorMessage('SITE_READER_FAILED') === M.SITE_READER_FAILED &&
+      V.videoJobAction('SITE_READER_FAILED') === 'try_again');
+    check('the manual result carries the current worker failure across the bridge',
+      mod.includes('"failure" to r.failure') && bridge.includes('failure?:') && updater.includes('failure: String?'));
+    check('manual waiting is bounded across update and report', updater.includes('manualCheck.await') &&
+      settings.includes('Promise.race') && /finally\s*\{[\s\S]{0,180}setChecking\(false\)/.test(settings));
+    // Exercise the actual Settings callback with a stalled bridge, then let its answer arrive late.
+    const ts = require('typescript');
+    const js = ts.transpileModule(settings, { compilerOptions: {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX,
+    } }).outputText;
+    const notices = [], writes = [], timers = new Map(), screen = {};
+    let press, late, update, report;
+    const hooks = {
+      useState: value => [value, next => writes.push(next)],
+      useRef: current => ({ current }),
+      useEffect: () => {},
+      useCallback: fn => { press = fn; return fn; },
+    };
+    const modules = {
+      react: hooks, 'react/jsx-runtime': { jsx() {}, jsxs() {} },
+      'maglev-engine': { maglevEngine: { videoSitesUpdate: () => update() } },
+      '../../context/EngineContext': { useEngineActions: () => ({ showNotice: n => notices.push(n.message) }) },
+      '../../constants/copy': { listsCopy: {} }, '../../constants/selfUpdateCopy': copy,
+      '../../utils/prefs/update': { useUpdatePrefs: () => [{}] },
+      '../../utils/videoSitesStatus': { getVideoSitesReport: () => report() },
+    };
+    require('node:vm').runInNewContext(js, {
+      exports: screen, require: name => modules[name] ?? {}, Promise,
+      setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, clearTimeout: fn => timers.delete(fn),
+    });
+    screen.VideoSiteUpdates();
+    update = () => new Promise(resolve => { late = resolve; });
+    report = async () => ({ result: 'current' });
+    const pending = press();
+    check('one overall deadline starts before the native reply', timers.size === 1 && [...timers.values()][0] === 240000);
+    for (const expire of timers.keys()) expire();
+    await pending;
+    check('timeout releases Check now and explains the worker may finish', writes.at(-1) === false &&
+      writes.includes(copy.videoSitesCopy.results.waiting) && !timers.size);
+    late({ ok: true, status: 'current' });
+    await new Promise(resolve => setImmediate(resolve));
+    check('a late answer never announces success', !notices.length && writes.at(-1) === false);
+    update = async () => ({ ok: true, status: 'failed', version: '2026.12.06' });
+    report = async () => ({ result: 'failed', errorKind: 'error', error: 'raw probe error' });
+    await press();
+    check('an earlier launch failure cannot diagnose a new failure', notices.at(-1) === copy.videoSitesCopy.notices.failed);
+    update = async () => ({ ok: true, status: 'failed', failure: 'error', version: null });
+    report = async () => ({ result: 'rolledBack' });
+    await press();
+    check('a failed launch shows recovery without raw errors', notices.at(-1) === copy.videoSitesCopy.notices.unavailable);
+    report = () => new Promise(() => {});
+    const waitingReport = press();
+    await new Promise(resolve => setImmediate(resolve));
+    for (const expire of timers.keys()) expire();
+    await waitingReport;
+    check('a stalled status report shares the same deadline', writes.at(-1) === false &&
+      writes.at(-2) === copy.videoSitesCopy.results.waiting && !timers.size);
+    report = async () => { throw new Error('bridge'); };
+    await press();
+    check('even report rejection releases the button', writes.at(-1) === false && !timers.size);
+    update = async () => ({ ok: false });
+    report = async () => ({ result: 'rolledBack' });
+    await press();
+    check('a broken bridge cannot announce a historical rollback', notices.at(-1) === copy.videoSitesCopy.notices.failed);
+    update = async () => ({ ok: true, status: 'failed', version: null });
+    await press();
+    check('a native wait timeout cannot claim the previous rollback', notices.at(-1) === copy.videoSitesCopy.notices.failed);
+    update = async () => ({ ok: true, status: 'failed', version: '2026.12.06' });
+    await press();
+    check('a version alone cannot tie a saved rollback to this tap', notices.at(-1) === copy.videoSitesCopy.notices.failed);
+
+    // Run Add's actual callback with a clock we can advance without waiting for native work.
+    const callback = /const updateReaderAndRetry = [\s\S]*?\}, \[submit\]\);/.exec(addReader)[0];
+    const addCode = addReader.slice(addReader.indexOf('const PAGE_READ_MS'), addReader.indexOf('export default function')) + callback;
+    const phases = [], errors = [], token = { current: 0 };
+    const retry = require('node:vm').runInNewContext(ts.transpileModule(addCode, {
+      compilerOptions: { target: ts.ScriptTarget.ES2020 },
+    }).outputText + '\nupdateReaderAndRetry', {
+      ...copy, ...modules['maglev-engine'], ...modules['../../utils/videoSitesStatus'], token, Promise,
+      useCallback: fn => fn, submit() { throw Error('unexpected submit'); },
+      setPhase: p => phases.push(p), setErrorView: e => errors.push(e.body),
+      setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, clearTimeout: fn => timers.delete(fn),
+    });
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    let lookups = 0;
+    report = () => { lookups++; return new Promise(() => {}); };
+    void retry();
+    await settle();
+    check('Add never waits for optional history after a failed update',
+      lookups === 0 && phases.at(-1) === 'error' && errors.at(-1) === copy.videoSitesCopy.add.updateFailed && !timers.size);
+    update = async () => ({ ok: true, status: 'failed', failure: 'error' });
+    await retry();
+    check('Add keeps timely launch help', errors.at(-1) === copy.videoSitesCopy.results.unavailable && !timers.size);
+    update = async () => ({ ok: true, status: 'failed', failure: 'timeout' });
+    await retry();
+    check('Add identifies a slow startup and names the visible retry action',
+      errors.at(-1).includes('took too long to start') && errors.at(-1).includes(copy.videoSitesCopy.add.updateNow) &&
+      !errors.at(-1).includes('Check now') && read('app/add-download.tsx').includes('label: videoSitesCopy.add.updateNow, onPress: () => void updateReaderAndRetry()'));
+    update = () => new Promise(resolve => { late = resolve; });
+    const previous = retry();
+    await settle();
+    token.current++;
+    late({ ok: true, status: 'failed', failure: 'error' });
+    await previous;
+    check('leaving Add suppresses late recovery', errors.length === 3 && !timers.size);
+    update = () => new Promise(() => {});
+    void retry();
+    await settle();
+    for (const expire of [...timers.keys()]) expire();
+    await settle();
+    check('a stalled update also releases Add', phases.at(-1) === 'error' && !timers.size);
+    update = async () => ({ ok: true, status: 'failed', failure: 'blocked' });
+    await retry();
+    check('Add preserves a network hold without diagnosing a reader failure',
+      errors.at(-1) === copy.videoSitesCopy.notices.blocked && lookups === 0);
+
+  }
   check('module exposes videoSitesUpdate off the main thread', /AsyncFunction\("videoSitesUpdate"\)[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && mod.includes('VideoSites.versionLabel'));
   check('bridge and mock expose videoSitesUpdate', /public async videoSitesUpdate/.test(bridge) && /videoSitesUpdate\(\)[\s\S]{0,200}status: 'current'/.test(mock) && read('modules/maglev-engine/src/MaglevEngine.types.ts').includes('videoSitesUpdate()'));
   check('refreshDownloadUrl passes options through', /refreshDownloadUrl = useCallback\(\(id: string, url: string, options: DownloadOptions = \{\}\) => maglevEngine\.refreshDownloadUrl\(id, url, options\)/.test(read('context/EngineContext.tsx')));

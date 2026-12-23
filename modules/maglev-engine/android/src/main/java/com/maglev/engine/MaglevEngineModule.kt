@@ -1287,7 +1287,7 @@ class MaglevEngineModule : Module() {
             }
         }
 
-        // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version }`. Off the main thread.
+        // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version, failure }`. Off the main thread.
         AsyncFunction("videoSitesUpdate") { promise: Promise ->
             val c = context
             if (c == null) {
@@ -1295,7 +1295,7 @@ class MaglevEngineModule : Module() {
             } else {
                 EngineHost.ioScope.launch {
                     val r = VideoSites.update(c, true)
-                    promise.resolve(linkedMapOf("ok" to true, "status" to r.status, "version" to r.version))
+                    promise.resolve(linkedMapOf("ok" to true, "status" to r.status, "version" to r.version, "failure" to r.failure))
                 }
             }
         }

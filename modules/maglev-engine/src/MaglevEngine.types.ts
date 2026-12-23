@@ -1797,7 +1797,7 @@ export interface MaglevEngineApi {
   /** Schedules (enabled) or cancels the daily background yt-dlp update; `mobileData` also allows a metered network. */
   videoSitesConfigure(enabled: boolean, mobileData: boolean): Promise<void>;
   /** Downloads the newest yt-dlp. `failed` is a normal answer (no network), not an error. */
-  videoSitesUpdate(): Promise<EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null }>>;
+  videoSitesUpdate(): Promise<EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null; failure?: 'error' | 'timeout' | 'blocked' | null }>>;
   pauseDownload(id: string): Promise<EngineResult>;
   resumeDownload(id: string): Promise<ResumeResult>;
   /** The same for a link download. */

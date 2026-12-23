@@ -99,6 +99,8 @@ object VideoSites {
      * can't fix that, so it is never reported as [OUTDATED].
      */
     const val JS_ENGINE_FAILED = "SITE_JS_ENGINE_FAILED"
+    const val RESTORE_PENDING = "SITE_RESTORE_PENDING"
+    const val READER_FAILED = "SITE_READER_FAILED"
     /**
      * The site answered with a check page meant to keep programs out (Bandcamp's "Client Challenge", a Cloudflare
      * anti-bot page), and yt-dlp could only get past it by posing as a desktop browser, which Maglev's yt-dlp can't do.
@@ -106,7 +108,8 @@ object VideoSites {
      */
     const val BLOCKS_READER = "SITE_BLOCKS_READER"
     private const val BLOCKS_READER_MESSAGE = "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead."
-    private const val JS_ENGINE_FAILED_MESSAGE = "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it."
+    private const val READER_FAILED_MESSAGE = "The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again."
+    private const val JS_ENGINE_FAILED_MESSAGE = "The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is."
 
     @Volatile
     private var ready = false
@@ -197,7 +200,7 @@ object VideoSites {
         false
     }
 
-    data class UpdateResult(val status: String, val version: String?)
+    data class UpdateResult(val status: String, val version: String?, val failure: String? = null)
 
     const val UPDATED = "updated"
     const val CURRENT = "current"
@@ -218,10 +221,12 @@ object VideoSites {
     const val RESULT_ROLLED_BACK = "rolledBack"
 
     private val updateLock = Any()
+    private val manualCheck = CheckWait<UpdateResult>()
+    private const val MANUAL_WAIT_MS = 240_000L
 
     /**
      * Replaces yt-dlp with its newest stable release, or finds it already in place. Never throws: any failure is
-     * `failed`, and the copy in use stays. Two calls never run at once; the second waits and then finds it current.
+     * `failed`, and the copy in use stays. Concurrent manual calls share a worker. Daily checks serialize with it.
      *
      * Steps (see the self-updating-parts model): check the newest release's SHA-256 against the file in use, download
      * next to it, check the download's SHA-256, read its version, then swap and test-run under the write lock
@@ -233,20 +238,41 @@ object VideoSites {
      * and the person asking is the one who sees the reason if it fails again. The mark stays until a run passes, so a
      * download that dies halfway doesn't hand the background check another go at it.
      */
-    fun update(context: Context, manual: Boolean): UpdateResult = synchronized(updateLock) { updateLocked(context, manual) }
+    fun update(context: Context, manual: Boolean): UpdateResult {
+        if (!manual) return synchronized(updateLock) { updateLocked(context, false) }
+        val app = context.applicationContext
+        // Include waiting behind a daily check, initialization, network and both process launches.
+        return manualCheck.await(MANUAL_WAIT_MS) {
+            synchronized(updateLock) { updateLocked(app, true) }
+        } ?: UpdateResult(UPDATE_FAILED, null)
+    }
+
+    /** A matching file may still be unable to start Python after the app moved to another volume. */
+    private fun unavailable(context: Context, timeout: Boolean, checked: Boolean): UpdateResult {
+        val kind = if (timeout) KIND_TIMEOUT else KIND_ERROR
+        YtDlpInstall.writeStatus(context) { it.remove("installedSha") }
+        note(context, RESULT_FAILED, if (timeout) "The video reader took too long to start." else "The video reader failed its startup check.",
+            checked, kind)
+        return UpdateResult(UPDATE_FAILED, versionLabel(context), kind)
+    }
 
     private fun updateLocked(context: Context, manual: Boolean): UpdateResult {
         return try {
             ensureInit(context)
             if (com.maglev.engine.browser.BrowserGovernance.blockedReason(context) != null) {
                 note(context, RESULT_BLOCKED, null, checked = false)
-                return UpdateResult(UPDATE_FAILED, versionLabel(context))
+                return UpdateResult(UPDATE_FAILED, versionLabel(context), RESULT_BLOCKED)
             }
             val latest = YtDlpRelease.latest()
             val running = YtDlpInstall.runningSha256(context)
             if (running == latest.sha256) {
-                // In place already, and its bytes are the published ones: from now on it counts as checked.
-                YtDlpInstall.writeStatus(context) { it.put("installedSha", running) }
+                val probe = YtDlpInstall.probeInstalled(context)
+                if (!probe.ok) {
+                    if (probe.cancelled) note(context, RESULT_FAILED, "The check was stopped.", checked = true)
+                    else return unavailable(context, probe.timedOut, checked = true)
+                    return UpdateResult(UPDATE_FAILED, versionLabel(context))
+                }
+                YtDlpInstall.writeStatus(context) { it.put("installedSha", running); for (k in BAD_KEYS) it.remove(k) }
                 note(context, RESULT_CURRENT, null, checked = true)
                 return UpdateResult(CURRENT, versionLabel(context))
             }
@@ -257,9 +283,7 @@ object VideoSites {
             // (written before counting) had one try. An error skips at once.
             val retryTimeout = badKind == KIND_TIMEOUT && status.optInt("badTries", 1) < 2
             if (markedBad && !manual && !retryTimeout) {
-                // This release already failed its test run here. Keep the copy that works until a newer one is out.
-                // The reason from that run stays, so Settings still says why. Nothing was attempted, so "checked" doesn't move.
-                note(context, RESULT_ROLLED_BACK, status.optString("badReason", "").ifEmpty { null }, checked = false, kind = badKind.ifEmpty { null })
+                // No probe ran. Keep the actual last report, including any later startup failure.
                 return UpdateResult(UPDATE_FAILED, versionLabel(context))
             }
             val priorTries = if (markedBad) status.optInt("badTries", 1) else 0
@@ -285,13 +309,17 @@ object VideoSites {
                     UpdateResult(UPDATED, versionLabel(context))
                 }
                 YtDlpInstall.Outcome.ROLLED_BACK -> {
-                    // Every failed run marks the release. The run holds the swap lock for up to a minute, so a timeout is
+                    // The old reader ran. Mark the failed release. A timeout is
                     // retried automatically once, an error not at all; after that only Check now tries again.
                     val kind = if (install.timedOut) KIND_TIMEOUT else KIND_ERROR
                     val reason = "yt-dlp ${version ?: latest.tag}: ${install.reason ?: "didn't run"}"
                     YtDlpInstall.writeStatus(context) { it.put("badSha", latest.sha256).put("badReason", reason).put("badKind", kind).put("badTries", priorTries + 1) }
                     note(context, RESULT_ROLLED_BACK, reason, checked = true, kind = kind)
                     UpdateResult(UPDATE_FAILED, versionLabel(context))
+                }
+                YtDlpInstall.Outcome.UNAVAILABLE -> {
+                    // Neither copy proved usable. A shared startup failure must not blacklist this release.
+                    unavailable(context, install.timedOut, checked = true)
                 }
                 YtDlpInstall.Outcome.STOPPED -> {
                     // The old copy is back and the release isn't marked: the run ended for a reason that isn't its fault.
@@ -310,6 +338,8 @@ object VideoSites {
                     UpdateResult(UPDATE_FAILED, versionLabel(context))
                 }
             }
+        } catch (e: VideoSitesException) {
+            unavailable(context, timeout = false, checked = false)
         } catch (e: YtDlpRelease.ReleaseException) {
             Log.w(TAG, "yt-dlp check failed: ${e.code}")
             note(context, RESULT_FAILED, e.message, checked = false)
@@ -338,11 +368,11 @@ object VideoSites {
     /** One line for the debug log: version in use, last check, result and error. */
     fun statusLine(context: Context): String {
         val s = YtDlpInstall.readStatus(context)
-        return "running=${versionLabel(context) ?: "built-in"} checked=${YtDlpInstall.runsCheckedDownload(context)} jsEngine=${JsEngine.file(context) != null} " +
+        return "installed=${versionLabel(context) ?: "built-in"} checked=${YtDlpInstall.runsCheckedDownload(context)} jsEngine=${JsEngine.file(context) != null} " +
             "lastCheckAt=${s.optLong("checkedAt", 0L)} result=${s.optString("result", "none")} error=${s.optString("error", "")} badReason=${s.optString("badReason", "")}"
     }
 
-    /** `{ version, lastCheckAt, result, error, errorKind, builtIn }` for Settings; errorKind is "error" or "timeout" for a rolled-back run. */
+    /** `{ version, lastCheckAt, result, error, errorKind, builtIn }` for Settings; errorKind describes a failed probe of the new or installed reader. */
     fun report(context: Context): Map<String, Any?> {
         val s = YtDlpInstall.readStatus(context)
         val last = s.optLong("checkedAt", 0L)
@@ -365,7 +395,24 @@ object VideoSites {
     fun isReady(): Boolean = ready
 
     /** Starts the library now, on the caller's thread, so a card can start its clocks only once reads can run. */
-    fun prepare(context: Context) = ensureInit(context)
+    private val startup = ReaderStartup()
+
+    fun prepare(context: Context, holder: String) {
+        try {
+            ensureReadReady(context) { synchronized(readsLock) { holder in cancelledEarly } }
+        } catch (t: Throwable) {
+            synchronized(readsLock) { reserved -= holder; cancelledEarly -= holder }
+            throw t
+        }
+    }
+
+    private fun ensureReadReady(context: Context, stopped: () -> Boolean) {
+        if (!ready) {
+            val app = context.applicationContext
+            if (!startup.await(stopped) { ensureInit(app) }) throw VideoSitesException(CANCELLED, "Stopped.")
+        }
+        if (stopped()) throw VideoSitesException(CANCELLED, "Stopped.")
+    }
 
     private fun ensureInit(context: Context) {
         if (ready) return
@@ -390,6 +437,13 @@ object VideoSites {
                 ReadTiming.mark("-", null, "prepare", began, "python_unpacked=$firstRun")
             } catch (t: Throwable) {
                 throw VideoSitesException(UNAVAILABLE, "Video sites aren't available in this build.")
+            }
+            YtDlpInstall.verifyRecovery(context)?.let { probe ->
+                when {
+                    probe.ok -> note(context, RESULT_ROLLED_BACK, null, checked = false)
+                    probe.cancelled -> note(context, RESULT_FAILED, "The check was stopped.", checked = false)
+                    else -> unavailable(context, probe.timedOut, checked = false)
+                }
             }
             ready = true
         }
@@ -601,7 +655,24 @@ object VideoSites {
             return hit
         }
         try {
-            if (starts) run(context, read) else read.done.await()
+            // The first caller can leave while a second holder still needs the same answer.
+            if (starts) {
+                try {
+                    val app = context.applicationContext
+                    Thread({ run(app, read) }, read.processId).apply { isDaemon = true }.start()
+                } catch (t: Throwable) {
+                    read.error = VideoSitesException(FAILED, "Couldn't start this read.")
+                    completeRead(read)
+                }
+            }
+            val held = try {
+                awaitRead(read.done) { synchronized(readsLock) { readsByHolder[holder] === read } }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                synchronized(readsLock) { if (readsByHolder[holder] === read) cancel(holder) }
+                false
+            }
+            if (!held) throw VideoSitesException(CANCELLED, "Stopped.")
             read.error?.let { throw it }
             return read.answer ?: throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         } finally {
@@ -621,13 +692,22 @@ object VideoSites {
         Log.i(YouTubePeek.TIMING_TAG, "read ${VideoHosts.hostOf(link) ?: "?"} ${android.os.SystemClock.elapsedRealtime() - began} ms $how")
     }
 
-    /** The read itself, on the caller's thread. Records the answer on [read] and wakes every holder. */
+    /** A worker that failed to start must release joiners just like a completed read. */
+    private fun completeRead(read: Read) {
+        synchronized(readsLock) {
+            read.finished = true
+            if (readsByKey[read.key] === read) readsByKey.remove(read.key)
+        }
+        read.done.countDown()
+    }
+
+    /** Records one answer for every remaining holder. */
     private fun run(context: Context, read: Read) {
         try {
             val host = VideoHosts.hostOf(read.url)
             val id = readId(read)
             val began = ReadTiming.now()
-            ensureInit(context) // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
+            ensureReadReady(context) { read.killing } // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
             ReadTiming.mark(id, host, "init", began)
             if (VideoHosts.isSnapchat(read.url)) read.target = snapchatTarget(read)
             read.answer = withPolicy(
@@ -640,11 +720,7 @@ object VideoSites {
         } catch (t: Throwable) {
             read.error = VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         } finally {
-            synchronized(readsLock) {
-                read.finished = true
-                if (readsByKey[read.key] === read) readsByKey.remove(read.key)
-            }
-            read.done.countDown()
+            completeRead(read)
         }
     }
 
@@ -865,7 +941,8 @@ object VideoSites {
         val resp = try {
             // The read lock keeps a swap of the yt-dlp file away while this runs, so the version checked for the JavaScript
             // engine is the copy that runs. The library passes the engine itself (`--js-runtimes`, see JsEngine).
-            YtDlpInstall.reading {
+            YtDlpInstall.reading(context) {
+                if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
                 val host = VideoHosts.hostOf(read.url)
                 val id = readId(read)
                 val engineBegan = ReadTiming.now()
@@ -885,6 +962,9 @@ object VideoSites {
                     ReadTiming.mark(id, host, "process", ranAt)
                 }
             }
+        } catch (e: YtDlpInstall.RestorePending) {
+            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            throw VideoSitesException(RESTORE_PENDING, "Restart Maglev to restore the previous video reader. Then open the link again.")
         } catch (e: YoutubeDL.CanceledException) {
             throw VideoSitesException(CANCELLED, "Stopped.")
         } catch (t: Throwable) {
@@ -893,8 +973,13 @@ object VideoSites {
             val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url))
             // No network is the phone's problem, not the site's, and not the age of the built-in copy.
             if (e.code == FAILED && isOffline(context)) throw VideoSitesException(NETWORK, "Connect to the internet, then try again.")
-            // YouTube without a working JavaScript engine fails whatever the yt-dlp version, so don't send people to update it.
-            if (e.code == FAILED && youtube && !JsEngine.works(context)) throw VideoSitesException(JS_ENGINE_FAILED, JS_ENGINE_FAILED_MESSAGE)
+            if (e.code == FAILED) {
+                when (readerFailure(t, youtube) { JsEngine.works(context) }) {
+                    ReaderFailure.READER -> throw VideoSitesException(READER_FAILED, READER_FAILED_MESSAGE)
+                    ReaderFailure.JAVASCRIPT -> throw VideoSitesException(JS_ENGINE_FAILED, JS_ENGINE_FAILED_MESSAGE)
+                    null -> Unit
+                }
+            }
             // A plain failure on the built-in copy is almost always that copy's age, so say so instead of "Try again".
             if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
             throw e
@@ -935,7 +1020,11 @@ object VideoSites {
     private fun keepsPhotos(url: String): Boolean = VideoHosts.isInstagram(url) || VideoHosts.isPinterest(url)
 
     /** The read's errors that can mean "a post of photos" on a site [PhotoReader] reads. */
-    private val PHOTO_FALLBACK = setOf(NO_VIDEO, NOT_SUPPORTED, FAILED, OUTDATED, BLOCKS_READER, "SITE_NO_FORMAT")
+    // The independent photo reader needs neither Python nor the JavaScript engine.
+    private val PHOTO_FALLBACK = setOf(
+        NO_VIDEO, NOT_SUPPORTED, FAILED, OUTDATED, BLOCKS_READER, "SITE_NO_FORMAT",
+        READER_FAILED, JS_ENGINE_FAILED,
+    )
 
     /**
      * The read on a site with photo posts: yt-dlp first (it reads the videos); when it finds no video, the site's own
@@ -1069,14 +1158,12 @@ object VideoSites {
             val found = readsByHolder.remove(holder)
             if (found == null) {
                 // Reserved but not started yet: mark it, and the read refuses to start.
-                if (!reserved.remove(holder)) return false
-                cancelledEarly += holder
-                return true
+                return retireReservation(holder, reserved, cancelledEarly)
             }
             read = found
             read.holders -= holder
             // A hold handed over before its read was claimed: the claim must refuse (see [handOver] and [resolve]).
-            if (reserved.remove(holder)) cancelledEarly += holder
+            retireReservation(holder, reserved, cancelledEarly)
             if (read.holders.isNotEmpty() || read.finished) return true
             read.killing = true
             read.photoStop.stop()
@@ -1100,6 +1187,8 @@ object VideoSites {
 
     /** [handOver] under [readsLock]. */
     private fun handOverLocked(from: String, to: String): Boolean {
+        // During startup there may be only a reservation. The destination starts its own read in that case.
+        retireReservation(from, reserved, cancelledEarly)
         val read = readsByHolder.remove(from) ?: return false
         read.holders -= from
         if (read.finished || read.killing) return false
@@ -1654,7 +1743,7 @@ object VideoSites {
             readsByHolder[holder] = read
         }
         try {
-            ensureInit(context)
+            ensureReadReady(context) { read.killing }
             val once = { acct: Account? ->
                 runRequest(
                     context, read, acct,
@@ -1826,7 +1915,7 @@ object VideoSites {
         // A second short call: it never takes more than the read limit, or the staged subtitles end as failed.
         limitRead(holder, null)
         try {
-            ensureInit(context)
+            ensureReadReady(context) { read.killing }
             val once = { acct: Account? ->
                 runRequest(
                     context, read, acct,
