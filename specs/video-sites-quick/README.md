@@ -2,7 +2,9 @@
 
 You share a video link (YouTube, Facebook, Twitch clips and so on) and a card opens at once over the app you shared from: a big picture, the title, **Download** and **More options**. Download works before the video is read. The card closes, and Maglev reads and adds the video in the background. A playlist link always opens **Choose videos**, and the picked videos are added one by one by a queue that survives Android closing Maglev. **Add multiple links** uses the same queue for a list of links of any kind (video pages, file links, magnets), with Undo for a few seconds after Add.
 
-Every read is a yt-dlp process. The things that can go wrong are about those processes and about work that outlives the card: a read nobody waits for keeps running, a second share starts a second read, a slow site never gets read, a Download tap disappears when Android closes Maglev, a card left open adds from expired file links, a playlist is added without asking, a Stop doesn't stop, a full disk takes 24 paused downloads, a restart adds a video twice, a rate limit on one site stops links on another, or Undo removes a download you already had. The two models check each of these.
+Every read is a yt-dlp process. The things that can go wrong are about those processes and about work that outlives the card: a read nobody waits for keeps running, a second share starts a second read, a slow site never gets read, a Download tap disappears when Android closes Maglev, a card left open adds from expired file links, a playlist is added without asking, a Stop doesn't stop, a full disk takes 24 paused downloads, a restart adds a video twice, a rate limit on one site stops links on another, or Undo removes a download you already had. The models check each of these.
+
+The browser only checks qualities early after you choose **Check qualities early** for that provider. Permission lasts until you turn it off or the browser screen unmounts. After two seconds on an eligible page, the browser can make one plain read without your account. It may use mobile data. Private and sign-in tabs are excluded. Finding files works with this option off (`EarlyRead.tla`).
 
 Check it:
 
@@ -82,6 +84,24 @@ stateDiagram-v2
   Undoing --> Undone: every download this batch added is removed (also across a restart)
 ```
 
+The early read (`EarlyRead.tla`):
+
+```mermaid
+stateDiagram-v2
+  state "Video page open" as Open
+  state "2 s passed" as Waited
+  state "Early read running" as Reading
+  state "Answer cached" as Cached
+  [*] --> Open: you open one video's page on a listed site
+  Open --> Waited: 2 s pass with consent on a public page
+  Waited --> Reading: the site is under its cap (never with the account)
+  Open --> [*]: leave before timer
+  Reading --> Cached: cacheable answer
+  Reading --> [*]: failure or uncached answer
+  Reading --> [*]: leave and drop the holder
+  Cached --> [*]: leave or use the cached answer
+```
+
 The queue's states for a batch are the same, plus "Waiting for Wi-Fi", "undoing" and "undone". Entries that aren't videos go first, then the videos. Before an entry is marked "adding" it is looked up in Transfers, in a playlist queue as in a batch: found, it is "already in Transfers" ("Already in Maglev" on Choose videos) and the queue never adds or removes it, so adding the same playlist again adds only the videos that are new. A download that failed (`error`) is not in Transfers for this look-up: adding the list again reads that page afresh and adds it anew, or tries the failed download again when the engine refuses its link as the same.
 
 ## Rules
@@ -139,6 +159,19 @@ The liveness rules are checked with `FairSpec`: Maglev's own steps (a process st
 
 The queue model checks a batch of three links: a video on site A, a video on site B and a torrent. The same rules also hold, checked by hand, with a file link in place of the site B video (183,122 states) and with two videos on site A and one on site B (856,530 states).
 
+Early read (`EarlyRead.tla`):
+
+| Rule | In plain words |
+|---|---|
+| `NoReadInPrivate` | A private visit owns no early read. A previous public holder may still be stopping. |
+| `NoAccountForEarly` | The early read is always the plain read, never the account's. |
+| `CancelOnLeave` | A running early read belongs to the page on screen, or is being killed: leaving the page stops it. |
+| `Consent`, `Delay` | A live read requires permission and two elapsed seconds until cancellation begins. |
+| `OncePerVisit` | At most one start per uninterrupted eligible visit. |
+| `Cancelled` | After leaving, each pending stop completes under weak fairness per holder. |
+| `CapPerSite` | One site starts only a few early reads. |
+| `TypeOK` | Every variable holds the kind of value its comment promises. |
+
 ## Designs tried
 
 | Design | What it did | Result |
@@ -179,6 +212,27 @@ The queue model checks a batch of three links: a video on site A, a video on sit
 | `NoItemLimit.cfg` | An entry's read has no time limit. | `QueueFinishes` breaks: a site that never answers holds the queue for ever. |
 | `WholeListStops.cfg` | The playlist rule kept for a batch: a rate limit or sign-in problem on one site stops every entry left and ends the queue. | `OtherSitesUnaffected` breaks in 6 steps: site A rate-limits and the site B video is stopped with it. |
 | `UndoInMemory.cfg` | Undo writes only Stop adding and keeps the list of what to remove in the screen. | `UndoCompletes` breaks: Android closes Maglev while undoing, the batch is left stopped, and the downloads it added stay. |
+| `EarlyRead.cfg` | Two providers with independent grants, two starts each, new visits during pending stops. | All rules hold in 988 states. |
+| `ForeignConsent.cfg` | Use one provider’s permission on another site. | `Consent` breaks in 4 steps. |
+| `WrongKill.cfg` | An old stop clears the new holder. | `OldStopIsolated` breaks in 10 steps. |
+| `Transport.cfg` | One queued frame message, three document identities and two redirect hops. | `CurrentFrame` and `NoLaterHop` hold in 90 states. |
+| `FrameDelivery.cfg` | One frame and its replacement, three visits, two URLs or an empty player, one delayed report, one manual reset and an optional shared item. | `CanRecover`, `SharedKept`, `Detached` and `Visible` hold in 4,278 states. |
+| `EmptyReset.cfg` | Skip the final empty report after clearing sent keys. | `CanRecover` breaks after 4 steps. |
+| `LostDetach.cfg` | Retain the removed frame’s rows. | `Detached` breaks after 3 steps. |
+| `LateDetached.cfg` | Accept a report after the reply channel leaves. | `Detached` breaks after 3 steps. |
+| `StaleRows.cfg` | Append every declaration even after withdrawal. | `CanRecover` breaks after 5 steps. |
+| `SharedRow.cfg` | Discard an independent hit with the frame row. | `SharedKept` breaks after 4 steps. |
+| `LostRescan.cfg` | Reset only the main scan. | `CanRecover` breaks after 3 steps. |
+| `LostRebind.cfg` | Suppress a declaration reported under an expired nonce. | `CanRecover` breaks after 3 steps. |
+| `OldFrame.cfg` | Keep accepted URLs after clearing the tracker. | `CanRecover` breaks after 4 steps. |
+| `LateFrame.cfg` | Accept a delayed report after navigation. | `CurrentFrame` breaks in 3 steps. |
+| `LateHop.cfg` | Follow a redirect after Stop during the first hop. | `NoLaterHop` breaks in 3 steps. |
+| `NoConsent.cfg` | Start without opting in. | `Consent` breaks in 4 steps. |
+| `RepeatRead.cfg` | Start again after the first answer on the same visit. | `OncePerVisit` breaks in 6 steps. |
+| `NoCancelOnLeave.cfg` | Leaving the page leaves its early read running. | `CancelOnLeave` breaks in 5 steps. |
+| `PrivateEarlyRead.cfg` | A private page gets its early read too. | `NoReadInPrivate` breaks in 4 steps. |
+| `AccountEarlyRead.cfg` | The early read may fall back to the account. | `NoAccountForEarly` breaks in 4 steps. |
+| `NoSiteCap.cfg` | One site starts early reads without a cap. | `CapPerSite` breaks in 14 steps. |
 
 ## Actions and the code they stand for
 
@@ -240,6 +294,21 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 | `AndroidKillsMaglev` | Android does this. The bar and the in-memory record die with it; Cancel in Transfers still works on the job on disk. |
 | `Done` | No code. Nothing more happens. |
 
+The early read is the browser's (`EarlyRead.tla`, `app/browser.tsx`):
+
+| Action | Code |
+|---|---|
+| `YouOpen` | `earlyCandidate` in `utils/browser/earlyRead.ts` checks the visible, committed HTTPS video page. Blocked, failed, private and sign-in pages cannot opt in. The screen’s `earlySites` holds provider permission. `earlySite` compares the exact provider again. Only direct routes for YouTube, Vimeo, Snapchat Spotlight, Instagram Reels or TV, Facebook videos, TikTok, Twitch clips, Bilibili and VK qualify. Profiles, ambiguous posts, playlists and unresolved short links remain manual. |
+| `TwoSecondsPass` | `scheduleEarlyRead` waits two seconds after eligibility and consent. It rechecks ownership, tab, address, foreground and privacy before dispatch. |
+| `StartRead` | `earlyStart` allows five starts per provider per rolling ten minutes across screens. Each timer calls `videoSitesResolve(url, id, false, 'off')` once with its own `early-<n>` holder. |
+| `YouLeave` | Changing page, tab, visibility, eligibility or consent ends the visit. Cleanup clears the timer and calls `videoSitesCancel(id)` for an outstanding read. |
+| `KillLands` | `VideoSites.cancel` drops the reservation even before dispatch or releases the active holder. Only the last holder stops the process. |
+| `ReadAnswers` | Success or failure releases the screen's reference. A later tap can use a cacheable answer for ten minutes. |
+
+`scripts/test-browser-ui.js` exercises the timer, stale callbacks, cleanup and rolling window. `scripts/test-video-sites.js` checks the browser wiring. The visit model samples the provider set at initialization. A change in eligibility ends the active visit. A provider and start number identify a unique holder within the bounded window. An old stop may finish during another read or private visit without changing that visit. The cap failure now needs only 14 steps because the next visit can start before cancellation completes.
+
+The separate `Transport` check in the same module keeps the visit variables fixed. `Request` and `Stop` map to the native redirect loop and the last holder’s `photoStop.stop()`. The shared stop tracks and disconnects the connection. Early reads never enter short-link resolution. `Report`, `Navigate` and `Deliver` map to isolated frame messages, document nonce rotation and `FrameScan.parse`. `EarlyReadTest` uses fake HTTP connections and actual frame parsing. These checks do not establish Android callback order, cancellation latency or third-party reader behavior.
+
 ## What the model leaves out
 
 - **The Undo window.** Undo is offered for about 8 s after Add; the model lets you tap it at any time before the batch is dismissed.
@@ -249,8 +318,22 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 - **yt-dlp's own redirects and embeds.** The host is checked against private addresses before a read. `probe_url` gives no final URL for a page or a 403, so the quiet read reads the shared link, and redirects yt-dlp follows aren't guarded. A known gap.
 - **What the engine does, as `dev` has it.** `addDownload` on a full disk answers Ok and the download waits paused with `storage_full` (so the queue and the job check before they add). A page link with a secret-looking query is saved without the secret-looking keys, so a lookup by page link compares the link the same way. The core refuses a second torrent with a hash it holds. The one engine change assumed: `addDownload` saves an `origin` string with the download and lists it, so a file link is found by its batch mark.
 - **The read lock** (`YtDlpInstall.reading`) and the yt-dlp updater waiting on it. A kill that lands releases the lock, which `KilledReadsDie` covers.
+- **A Files tap.** A single-use [browser pick](../browser-find-videos/README.md) requests qualities in the same plain mode. It can reuse a cached answer or join a surviving plain read. A cancellation that already took the last holder can require a fresh process. No latency is guaranteed.
+- **The per-site count's memory.** The shared start history is in memory: a restart starts every site's window again. The model's `starts` never resets, so it checks the cap within one run.
+- **Mobile data.** The early read runs on whatever network the page opened on, like a read you asked for. The issue's question of Wi-Fi only is left open.
 - **The read slot limit.** A job at `waiting` starts its read only while fewer reads than Active downloads run. It is an in-memory gate on when a read starts and changes nothing on disk.
 - **Several jobs at once.** The model follows one job at a time: a new Download waits in the model until the last job ended. Jobs share nothing but the engine, and the app never makes you wait. So a share with no card while a job is live stands for a second share of the same page link; shares of other links each get their own job.
 - **Subtitles.** They're fetched at add time and copied next to the video when it finishes; a failure never touches the video's states. Their staging (`SubtitleStaging`) is one lock for the folder's state; a fetch marker with no running fetch (the app was killed) counts as failed.
 - **The single-video card's own adds while it's open** (Add a link in the app). That screen adds directly and has no background step. Its read and its one hand-off, a post with photos opened on Download options, are modelled by `AddLinkHandoff.cfg` (the actions table); the rest of the screen is not.
 - **Music sites.** A link on YouTube Music, SoundCloud or JioSaavn starts on Audio whatever Save as says, and the Save as row says so. An album, a set or a curated playlist counts as a playlist for Download right away too (it opens Choose videos, never saves one song). Which paths are a song, an album or a set is the host list's `path` and `list` patterns (`constants/videoHosts.json`), checked by one link table in `scripts/test-video-sites.js` and `VideoSitesTest.kt`. No state changes: only the starting chip does.
+
+
+### Frame delivery
+
+`History` and `ScanAgain` map to tracker resets in `MaglevBrowserView.doUpdateVisitedHistory` and `resetFound`. `ScanFrame` reads the live DOM through `PageScan.sources`. `Receive` checks the captured nonce and reconciles the final live slots in `FoundTracker`. The model treats ordered batches and the subsequent `onFound` flush to `mergeFound` as one delivery. Zero represents no visible video. `other` abstracts a second frame or a network or main page hit present on each visit. `SharedKept` protects that hit. `FoundClassifierTest` checks overlapping owners and removal before flush. `Rebind` clears the frame’s sent keys for the new tracker while preserving document budgets. Only the rejected design uses the old acknowledgement. `ChangeMedia` can occur before or after rebinding, including when A returns after B.
+
+`Withdraw` removes a declaration from the first visit. `ScanFrame` captures the nonce, reply channel and declaration in an immutable message. `ScanAgain` leaves that message in flight. The model serializes the next report behind it, as delivery from one frame is ordered. `forceReport` in `PageScan.finishFrame` sends even an empty final set on a manual reset, including when the window is tiny.
+
+`Detach` represents delivery of a trusted pagehide notification. `FrameScan.Channels.detach` unregisters that channel and reconciles its slots to empty. `Detached` excludes late replies while other owners remain. `Replace` represents a fresh registration. The frame tests exercise removal without media mutations, a replacement, and a cached document returning via pageshow. `FoundClassifierTest` covers overlapping ownership while the replacement is already live. The model assumes WebView delivers pagehide and orders messages per channel. It does not cover a renderer killed before sending the event.
+
+`CanRecover` requires a scan, pending rebind or current report for a missing declaration. `Visible` requires the final stable declaration to remain visible under fair scanning, delivery and binding. The model assumes an allowed visible frame within budget and ordered native replies. `scripts/test-browser-found-files.js` runs the scripts with unchanged, removed and returning media, expired resets, multiple batches and exhausted budgets. Device callback ordering remains unverified.

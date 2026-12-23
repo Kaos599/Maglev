@@ -1143,6 +1143,8 @@ export interface StreamVariant {
   estBytes: number | null;
   /** `muxed` (audio inside), `separate` (its own track, joined at the end) or `none`. */
   audio: 'muxed' | 'separate' | 'none';
+  /** Original HLS track IDs for this quality. Omitted when all tracks are shared. */
+  audioTrackIds?: string[];
 }
 
 export interface StreamAudioTrack {
@@ -1176,6 +1178,10 @@ export interface VideoTags {
 }
 
 export interface DownloadOptions {
+  /** Only the interactive quality sheet requests alternate HLS playlist probes. */
+  listStreamQualities?: boolean;
+  /** Only for stream probes from an ordinary browser tab. Kotlin consumes this before JNI. */
+  mediaDiagnostics?: boolean;
   name?: string | null;
   folder?: string | null;
   paused?: boolean;

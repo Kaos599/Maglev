@@ -330,6 +330,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
   // ---- wiring (source checks)
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt');
+  const launch = kt.slice(kt.indexOf('private fun <T> runRequest'), kt.indexOf('YoutubeDL.execute(request, read.processId'));
+  check('a stop during the swap lock wait prevents launch', launch.lastIndexOf('if (read.killing)') > launch.indexOf('YtDlpInstall.reading {') &&
+    launch.indexOf('YtDlpInstall.reading {') >= 0 && launch.lastIndexOf('if (read.killing)') > launch.indexOf('onRunning?.invoke()'));
+
   const ktAll = ktUnder('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites');
   const quickText = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt');
   // SITE_NO_FORMAT comes from TS; READ_TIMEOUT from the card and its job, which kill a read at the hard limit.
@@ -649,6 +653,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const otherMenu = mh.buildMediaMenu({ ...ytHit, pageUrl: 'https://example.com/v' });
   check('other blob videos keep the files-found note', otherMenu.note === mh.mediaMenuCopy.videoBlob && !otherMenu.items.some((i) => i.id === 'download-page-video'));
   check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u, \.\.\.privateParam\(\) \} \}\)\}/.test(read('app/browser.tsx')));
+  {
+    const br = read('app/browser.tsx');
+    check('browser warms one video page\'s read after 2 s, plain, capped per site, and leaves with the page',
+      /scheduleEarlyRead\(/.test(br) && /privateTab: tab\??\.private/.test(br) && /signInForTab\(activeId\)/.test(br)
+        && /earlySites\.has\(/.test(br) && /getBrowserPrefs\(\)\.privateBrowsing/.test(br)
+        && /maglevEngine\.videoSitesResolve\(url, id, fresh, mode\)/.test(br) && /maglevEngine\.videoSitesCancel\(id\)/.test(br));
+  }
   const share = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
   // 1.3: a shared video page gets the Quick card at once; its More options opens Download options with the link and the read it holds.
   check('shared video-site page opens the Quick card', /WEB_PAGE && VideoHosts\.videoPage\(applicationContext, cls\.source\) != null\)[\s\S]{0,600}startVideo\(link, viaPage = false, fromPage = fromBrowser, viaAlias = aliasLink != null\)/.test(share));

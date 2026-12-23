@@ -27,8 +27,12 @@ export type FoundItem = {
   /** `stream-sniff`: a playlist the page fetched, found by the type the server sent rather than by its address. */
   source: 'network' | 'page' | 'download' | 'stream-sniff';
   stream: null | 'hls' | 'dash';
+  /** An idle child player declared this playlist. Wait for selection or independent confirmation before probing. */
+  provisional?: boolean;
   pageUrl: string;
   pageTitle: string;
+  /** Title of the player declaring this media address, independent of the document title. */
+  playerTitle?: string | null;
   /** Referer header of the intercepted network request (e.g. an embedded player iframe), when captured. */
   referer?: string | null;
   /** A typed file address: a download of it sends no Referer, even though another page was showing. */
@@ -48,6 +52,8 @@ export type BrowserClearOptions = { cookies: boolean; cache: boolean };
 export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local' | 'notFound' | 'redirectNotFound';
 
 export type BrowserPageEvent = {
+  /** Changes even on a same-address reload. Older native views omit it. */
+  documentId?: string;
   url: string;
   title: string;
   /** True while a video is fullscreen too, so Back leaves fullscreen first. */
@@ -82,7 +88,7 @@ export type BrowserBlockedPageEvent = { url: string; reason: 'list' | 'couldntSt
 export type BrowserLoadErrorKind = 'notFound' | 'redirectNotFound' | 'offline' | 'timeout' | 'refused' | 'other';
 export type BrowserLoadErrorEvent = { url: string; kind: BrowserLoadErrorKind };
 
-export type BrowserFoundEvent = { items: FoundItem[] };
+export type BrowserFoundEvent = { documentId?: string; items: FoundItem[]; removedIds?: string[] };
 /** `page` is the count for this page load; `total` is the count since the browser opened. */
 export type BrowserBlockedCountEvent = { page: number; total: number; view: string };
 /** `tapped`: the user typed or tapped to get this file. A download the page starts on its own has `tapped: false` and only joins the Files list. */
@@ -178,6 +184,7 @@ export type MaglevBrowserProps = {
   textZoom?: number;
   /** Private browsing: the page cache is bypassed while true. */
   privateMode?: boolean;
+  mediaInspection?: boolean;
   /** Pull down at the top of a page to reload it. Default true. */
   pullToRefresh?: boolean;
   /** Refuse third-party cookies ("Block cookies from other sites"). Default true. */
@@ -266,6 +273,7 @@ type NativeProps = {
   desktopMode?: boolean;
   textZoom?: number;
   privateMode?: boolean;
+  mediaInspection?: boolean;
   pullToRefresh?: boolean;
   blockThirdPartyCookies?: boolean;
   httpsFirst?: boolean;

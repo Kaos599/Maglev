@@ -46,3 +46,14 @@ The model assumes the main-frame evaluation runs on an HTML page. It abstracts
 a burst into one retry and cannot guarantee stable layout against a page that
 never stops overriding it. Chromium holds the agent constant to isolate layout.
 Check request headers, provider restarts and actual Stop timing on Android.
+
+DeferredReload follows two Back or Forward gestures in a settled document.
+The last network start sets documentMode. Each gesture copies that value to
+traversalMode, even if the previous gesture has already queued a reload.
+A matching history event consumes this snapshot. When the preference differs,
+the posted reload checks the view, generation, current preference and idle
+state again. A stop, replacement or network start invalidates the old post.
+The model treats a dispatched reload as a network start and assumes the
+document remains idle unless a cancellation occurs. The negative cases cover
+lost, early, duplicate, stale, mismatched and superseded reloads, plus taking
+the second snapshot from the preference before the first reload runs.

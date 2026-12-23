@@ -626,6 +626,7 @@ object VideoSites {
             val began = ReadTiming.now()
             ensureInit(context) // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
             ReadTiming.mark(id, host, "init", began)
+            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
             if (VideoHosts.isSnapchat(read.url)) read.target = snapchatTarget(read)
             read.answer = withPolicy(
                 context, read,
@@ -651,7 +652,7 @@ object VideoSites {
      * story, a profile or anything else Snapchat ends on [SNAPCHAT_STORY] at once, without a read that can only fail.
      */
     private fun snapchatTarget(read: Read): String {
-        val landed = if (VideoHosts.isSnapchatShort(read.url)) followRedirects(read.url) ?: return read.url else read.url
+        val landed = if (VideoHosts.isSnapchatShort(read.url)) followRedirects(read.url, read.photoStop) ?: read.url else read.url
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         VideoHosts.snapchatSpotlight(landed)?.let { return it }
         // A short link that led off Snapchat, or nowhere Maglev could follow: yt-dlp follows it itself.
@@ -678,23 +679,33 @@ object VideoSites {
      * phone's own network (each hop is checked before it is opened). Null when it can't be followed; the caller then
      * hands the original link to yt-dlp, which follows redirects itself.
      */
-    private fun followRedirects(url: String): String? {
+    internal fun followRedirects(
+        url: String,
+        stop: PhotoReader.Stop,
+        open: (java.net.URL) -> java.net.HttpURLConnection = { it.openConnection() as java.net.HttpURLConnection },
+    ): String? {
         var at = url
         repeat(REDIRECT_HOPS) {
-            val host = android.net.Uri.parse(at).host ?: return null
+            if (stop.over()) return null
+            val target = try { java.net.URL(at) } catch (_: Exception) { return null }
+            val host = target.host.takeIf { it.isNotBlank() } ?: return null
             if (!at.startsWith("https://", ignoreCase = true) || com.maglev.engine.browser.LocalHost.isLanHost(host)) return null
-            val conn = try { java.net.URL(at).openConnection() as java.net.HttpURLConnection } catch (t: Throwable) { return null }
+            val conn = try { open(target) } catch (_: Exception) { return null }
             try {
+                stop.track(conn)
+                if (stop.over()) return null
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = REDIRECT_TIMEOUT_MS
                 conn.readTimeout = REDIRECT_TIMEOUT_MS
                 val code = conn.responseCode
+                if (stop.over()) return null
                 if (code !in 300..399) return at
                 val next = conn.getHeaderField("Location")?.trim()?.ifEmpty { null } ?: return at
-                at = java.net.URL(java.net.URL(at), next).toString()
+                at = java.net.URL(target, next).toString()
             } catch (t: Throwable) {
                 return null
             } finally {
+                stop.untrack(conn)
                 conn.disconnect()
             }
         }
@@ -863,6 +874,7 @@ object VideoSites {
             // The read lock keeps a swap of the yt-dlp file away while this runs, so the version checked for the JavaScript
             // engine is the copy that runs. The library passes the engine itself (`--js-runtimes`, see JsEngine).
             YtDlpInstall.reading {
+                if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
                 val host = VideoHosts.hostOf(read.url)
                 val id = readId(read)
                 val engineBegan = ReadTiming.now()
@@ -877,6 +889,8 @@ object VideoSites {
                 onRunning?.invoke()
                 val ranAt = ReadTiming.now()
                 try {
+                    // Leaving the page can race the swap lock, engine probe or start callback.
+                    if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
                     YoutubeDL.execute(request, read.processId, null)
                 } finally {
                     ReadTiming.mark(id, host, "process", ranAt)

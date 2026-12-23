@@ -3,9 +3,10 @@
  * Items arrive in the order they were found, so a higher index is newer.
  */
 import type { FoundItem, FoundKind } from '../../modules/maglev-engine/src/MaglevBrowser';
+import { tokenVideoExtension } from './defaultName.ts';
 import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
-import { foundStreamItemName, stripSiteSuffix, usablePageTitle } from './defaultName.ts';
+import { foundStreamItemName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName.ts';
 
 export type FoundFilter = 'all' | FoundKind;
 
@@ -35,28 +36,61 @@ export function mergeUserAgents(incoming: readonly string[] | undefined, previou
   return out.slice(0, MAX_USER_AGENTS);
 }
 
+export type SelectedStream = FoundItem & { selectedTab?: string; selectedDocument?: string; diagnosticTab?: string };
+
+/** A title can arrive after the sheet opened. Keep its original request and diagnostic consent intact. */
+export function withPlayerTitle(
+  selected: SelectedStream | null, tab: string, documentId: string | undefined, items: readonly FoundItem[], removedIds?: readonly string[],
+): SelectedStream | null {
+  if (!selected || !documentId || selected.selectedTab !== tab || selected.selectedDocument !== documentId) return selected;
+  // Retire before looking at additions. A new frame can declare the same URL in this very batch.
+  if (removedIds?.includes(selected.id)) return { ...selected, selectedDocument: undefined };
+  if (usablePlayerTitle(selected.playerTitle)) return selected;
+  const match = items.find(item => item.id === selected.id && item.url === selected.url);
+  return usablePlayerTitle(match?.playerTitle) ? { ...selected, playerTitle: match?.playerTitle } : selected;
+}
+
 /** Adds new items to the list (newest last), merging header fields on known ids, keeping the newest MAX_FOUND. */
-export function mergeFound(existing: readonly FoundItem[], incoming: readonly FoundItem[]): FoundItem[] {
+export function mergeFound(
+  previous: readonly FoundItem[],
+  incoming: readonly FoundItem[],
+  removedIds?: readonly string[],
+  pageUrl?: string,
+  currentId?: string,
+  incomingId?: string,
+): FoundItem[] {
+  // A delayed batch can withdraw an id that the replacement has already rediscovered.
+  if (currentId && incomingId !== currentId) return [...previous];
+  const removed = removedIds?.length ? new Set(removedIds) : null;
+  const existing = removed ? previous.filter(item => !removed.has(item.id)) : previous;
   const indexById = new Map<string, number>();
   existing.forEach((i, idx) => indexById.set(i.id, idx));
   const next = [...existing];
   for (const item of incoming) {
+    // The main request can precede onPage. A delayed subresource or scan cannot refill a departed page.
+    const direct = item.source === 'network' && documentOf(item.url) === documentOf(item.pageUrl);
+    if (pageUrl && !direct && isNewDocument(item.pageUrl, pageUrl)) continue;
     const idx = indexById.get(item.id);
     if (idx !== undefined) {
       const prev = next[idx];
-      const referer = prev.referer ?? item.referer;
+      const referer = item.referer === undefined ? prev.referer : item.referer;
       const noReferer = prev.noReferer || item.noReferer;
       const userAgents = mergeUserAgents(item.userAgents, prev.userAgents);
       const userAgent = userAgents[0] ?? prev.userAgent ?? item.userAgent;
       const sameUas = (userAgents.length === 0 && !prev.userAgents) || (prev.userAgents?.length === userAgents.length && userAgents.every((u, k) => u === prev.userAgents![k]));
       // The native side turns an entry into a stream once a response proves it is a playlist; take its new type.
       const promote = !!item.stream && !prev.stream;
-      if (promote || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+      // Confirmation survives later declarations until this row is withdrawn or the document changes.
+      const confirm = prev.provisional && !item.provisional;
+      const playerTitle = usablePlayerTitle(prev.playerTitle) ? prev.playerTitle : item.playerTitle;
+      if (confirm || promote || playerTitle !== prev.playerTitle || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
         const base = promote
           ? { ...prev, kind: item.kind, ext: item.ext, stream: item.stream, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
           : prev;
         next[idx] = {
           ...base,
+          ...(confirm ? { provisional: false } : {}),
+          ...(playerTitle ? { playerTitle } : {}),
           ...(noReferer ? { noReferer } : {}),
           ...(referer !== undefined ? { referer } : {}),
           ...(userAgent !== undefined ? { userAgent } : {}),
@@ -122,7 +156,8 @@ export function sourceLabel(item: Pick<FoundItem, 'pageTitle' | 'pageUrl'>, name
   // A row already named after the page says it once: the line then says which site it is.
   if (title && name) {
     const stem = name.replace(/\.[A-Za-z0-9]{1,5}$/, '').trim().toLowerCase();
-    if (stem && (stem === title.toLowerCase() || stem === stripSiteSuffix(title, item.pageUrl).toLowerCase())) return registrableHost(item.pageUrl);
+    const clean = stripSiteSuffix(usablePageTitle(title, item.pageUrl), item.pageUrl).toLowerCase();
+    if (stem && (stem === title.toLowerCase() || stem === clean || name.toLowerCase() === clean)) return registrableHost(item.pageUrl);
   }
   return title || registrableHost(item.pageUrl);
 }
@@ -332,9 +367,10 @@ export function streamHostLabel(item: Pick<FoundItem, 'stream' | 'url' | 'height
 
 /**
  * Keeps only the files found on the document now showing. A new address (a different path or query) is a new
- * document, a #fragment is not. An empty address or about:blank (the gap during a load) changes nothing.
+ * document. A changed generation also clears a same-address reload. Within one generation, fragments and blank gaps keep the list.
  */
-export function pruneToPage(items: readonly FoundItem[], pageUrl: string): FoundItem[] {
+export function pruneToPage(items: readonly FoundItem[], pageUrl: string, previousId?: string, nextId?: string): FoundItem[] {
+  if (previousId && nextId && previousId !== nextId) return [];
   if (!pageUrl || pageUrl.startsWith('about:')) return items as FoundItem[];
   const now = documentOf(pageUrl);
   const kept = items.filter((i) => documentOf(i.pageUrl) === now);
@@ -348,10 +384,11 @@ export function foundSizeLabel({ size, estimate = false }: { size?: number | nul
 }
 
 /** The quality when known ("1080p"), else the type ("HLS", "MP4"), else null. */
-export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext'>): string | null {
+export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 'name' | 'kind' | 'mime'>): string | null {
   if (item.height) return `${item.height}p`;
   const tag = streamTag(item);
   if (tag) return tag;
-  const ext = item.ext?.replace(/^\./, '').trim();
+  const videoExt = item.kind === 'video' ? tokenVideoExtension(item.name, item.mime) : null;
+  const ext = (videoExt ?? item.ext)?.replace(/^\./, '').trim();
   return ext ? ext.toUpperCase() : null;
 }
