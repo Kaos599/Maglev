@@ -89,6 +89,7 @@ object VideoJobs {
         // Quality alone cannot distinguish Video from a share submitted before the post was read.
         if (videoOnly) j.put("videoOnly", true)
         if (audioOnly) j.put("audioOnly", true)
+        capturePostVideo(j, answer)
         if (state == "adding") j.put("answer", answer).put("readAt", readAt)
         // A stale answer is read again past the 10-minute read cache.
         if (state == "waiting") j.put("fresh", true)
@@ -215,6 +216,7 @@ object VideoJobs {
         val ok = synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id) ?: return@synchronized false
             if (j.optString("state") != "failed") return@synchronized false
+            preservePostVideo(j)
             j.put("state", "waiting").put("fresh", true).put("proc", PROC)
             j.remove("code"); j.remove("message"); j.remove("action"); j.remove("site"); j.remove("source")
             VideoWork.save(c, j)
@@ -274,7 +276,7 @@ object VideoJobs {
                 "waiting" -> if (!awaitReadSlot(c, id) || !startRead(c, id)) return
                 // A read cut off by Android closing Maglev died with it: read again.
                 "reading" -> if (!read(c, j, fresh = cutOff || j.optBoolean("fresh"))) return
-                "adding" -> if (cutOff) { if (!lookUp(c, j)) return } else if (!add(c, id)) return
+                "adding" -> if (cutOff) { if (!lookUp(c, id)) return } else if (!add(c, id)) return
                 else -> return
             }
         }
@@ -334,6 +336,11 @@ object VideoJobs {
         val id = j.getString("id")
         val url = j.getString("url")
         if (VideoHosts.isPlaylist(c, url)) { playlist(c, id); return false }
+        preservePostVideo(j)
+        if (postVideoId(j) == "") {
+            fail(c, id, VideoSites.VIDEO_UNAVAILABLE, readChoice = j)
+            return false
+        }
         val holder = holderOf(id)
         synchronized(readSlots) { readSlots.add(id) }
         // Cancel deletes the job under this lock and then kills the read by its holder. Checking the job and reserving
@@ -350,27 +357,49 @@ object VideoJobs {
         }
         val timedOut = AtomicBoolean(false)
         val limit = timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) }, READ_LIMIT_MS, TimeUnit.MILLISECONDS)
-        val json = try {
+        val trimmed = try {
             // `auto`: the read starts without your account and uses it only when the site asks and is listed (re-checked
             // where its cookies file is written); `off` never does.
-            VideoSites.read(c, url, holder, fresh, null, j.optString("signIn", VideoSites.SIGN_IN_AUTO)).json
+            val signIn = j.optString("signIn", VideoSites.SIGN_IN_AUTO)
+            val readUrl = if (!postVideoId(j).isNullOrBlank()) VideoHosts.postLink(url) else url
+            val first = JSONObject(VideoSites.read(c, readUrl, holder, fresh, null, signIn).json)
+            if (first.optString("_type") == "playlist") first else resolvePostVideo(j, first) { position ->
+                // The first read released its reservation. Cancel either finds this one or removes the job before we reserve.
+                val reserved = synchronized(VideoWork.lock) {
+                    if (timedOut.get() || VideoWork.load(c, id)?.optString("state") != "reading" || EngineHost.videoHeld(c, id)) {
+                        false
+                    } else {
+                        VideoSites.reserve(holder)
+                        true
+                    }
+                }
+                if (!reserved || timedOut.get()) {
+                    if (reserved) VideoSites.cancel(holder)
+                    throw VideoSites.VideoSitesException(VideoSites.CANCELLED, "Stopped.")
+                }
+                JSONObject(VideoSites.read(c, VideoHosts.photoLink(url, position), holder, fresh = true, signIn = signIn).json)
+            } ?: throw VideoSites.VideoSitesException(VideoSites.VIDEO_UNAVAILABLE, "Couldn't verify the selected video. Open the post and pick it again.")
         } catch (e: VideoSites.VideoSitesException) {
             when {
+                e.code == VideoSites.CANCELLED && EngineHost.videoHeld(c, id) -> Unit
                 timedOut.get() -> fail(c, id, VideoSites.READ_TIMEOUT)
                 // Nothing else kills a job's read, so a kill here is a read that went wrong: it still ends visibly.
                 e.code == VideoSites.CANCELLED -> fail(c, id, VideoSites.FAILED)
-                else -> fail(c, id, e.code, site = e.site, source = e.source)
+                else -> fail(c, id, e.code, site = e.site, source = e.source, readChoice = j)
             }
             return false
         } finally {
             limit.cancel(false)
             synchronized(readSlots) { readSlots.remove(id) }
         }
-        val trimmed = try { JSONObject(json) } catch (t: Throwable) { fail(c, id, VideoSites.FAILED); return false }
-        if (trimmed.optString("_type") == "playlist") { playlist(c, id); return false }
+        if (trimmed.optString("_type") == "playlist") {
+            if (postVideoId(j) != null) fail(c, id, VideoSites.VIDEO_UNAVAILABLE) else playlist(c, id)
+            return false
+        }
         val title = trimmed.optString("title").trim()
         return step(c, id, "reading") {
-            it.put("state", "adding").put("answer", json).put("readAt", System.currentTimeMillis())
+            savePostVideoChoice(j, it)
+            it.put("state", "adding").put("answer", trimmed.toString()).put("readAt", System.currentTimeMillis())
             it.remove("fresh")
             if (title.isNotEmpty()) it.put("title", title)
         }
@@ -381,12 +410,22 @@ object VideoJobs {
         VideoSiteInfo.build(raw, QuickSharePrefs.soundLanguage(c), CodecProbe.get(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null }
     } catch (_: Exception) { null }
 
-    private class TransferPage(private val original: String, result: JSONObject?, info: VideoSiteInfo.Info) {
+    /** Save a legacy clip choice before consulting or changing Transfers, even when the saved read is still fresh. */
+    private fun loadAddingJob(c: Context, id: String): JSONObject? = synchronized(VideoWork.lock) {
+        val j = VideoWork.load(c, id) ?: return null
+        if (j.optString("state") != "adding") return null
+        if (preservePostVideo(j)) VideoWork.save(c, j)
+        j
+    }
+
+    private class TransferPage(
+        private val original: String, result: JSONObject?, info: VideoSiteInfo.Info,
+        private val postVideo: PostMediaAdmission?, pinned: Boolean,
+    ) {
         val spotlight = result?.let { SnapchatSpotlight.verifiedPage(original, it) }
-        val page = spotlight ?: original
-        val mixed = info.mixed
-        val ordinaryVideo = info.photos.isEmpty() && info.videoItems.isEmpty()
-        private val postVideo = PostMediaAdmission.fromVideoRead(original, info)
+        val page = spotlight ?: postVideo?.position?.let { VideoHosts.photoLink(original, it) } ?: original
+        val mixed = info.mixed || pinned
+        val ordinaryVideo = !mixed && info.photos.isEmpty() && info.videoItems.isEmpty()
 
         fun videoReceipt(): Map<String, Any?>? =
             if (mixed) postVideo?.let { mapOf("origin" to it.entryId) } else emptyMap()
@@ -402,8 +441,8 @@ object VideoJobs {
      * `JobLooksUp`: a job at `adding` when Android closed Maglev may have reached the engine just before. Found in
      * Transfers by its page link, it's added; otherwise this process adds it now.
      */
-    private fun lookUp(c: Context, j: JSONObject): Boolean {
-        val id = j.getString("id")
+    private fun lookUp(c: Context, id: String): Boolean {
+        val j = loadAddingJob(c, id) ?: return false
         val url = j.getString("url")
         val result = runCatching { JSONObject(j.getString("answer")) }.getOrNull()
         val quality = j.optString("quality", "best")
@@ -413,7 +452,7 @@ object VideoJobs {
         // A single transfer from this page cannot finish a whole post. If the answer cannot be rebuilt, let add
         // reread or report the missing format instead of guessing what the job was trying to save.
         if (info == null || queuePost(info, quality, videoOnly, audioOnly)) return step(c, id, "adding") { }
-        val transfer = TransferPage(url, result, info)
+        val transfer = TransferPage(url, result, info, postVideoAdmission(j, info), postVideoId(j) != null)
         val strict = videoOnly || audioOnly
         val audio = if (strict || transfer.spotlight != null || transfer.mixed) {
             val (sound, picture) = kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c), videoOnly, audioOnly)
@@ -440,12 +479,17 @@ object VideoJobs {
      * have expired.
      */
     private fun add(c: Context, id: String): Boolean {
-        val j = synchronized(VideoWork.lock) { VideoWork.load(c, id) } ?: return false
+        val j = loadAddingJob(c, id) ?: return false
         val url = j.getString("url")
         val readAt = j.optLong("readAt", 0L)
         val answer = j.optString("answer").ifEmpty { null }
         if (answer == null || System.currentTimeMillis() - readAt !in 0 until VideoSites.FRESH_MS) {
-            return step(c, id, "adding") { it.put("state", "waiting").put("fresh", true); it.remove("answer"); it.remove("readAt") }
+            return step(c, id, "adding") {
+                preservePostVideo(it)
+                it.put("state", "waiting").put("fresh", true)
+                it.remove("answer")
+                it.remove("readAt")
+            }
         }
         val result = runCatching { JSONObject(answer) }.getOrNull()
         val info = result?.let { savedInfo(c, it) }
@@ -462,7 +506,7 @@ object VideoJobs {
         val (audio, option) = if (info == null) null to null
         else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c), videoOnly, audioOnly)
         if (info == null || (audio == null && option == null)) { fail(c, id, "SITE_NO_FORMAT"); return false }
-        val transfer = TransferPage(url, result, info)
+        val transfer = TransferPage(url, result, info, postVideoAdmission(j, info), postVideoId(j) != null)
         val videoReceipt = if (audio != null) emptyMap() else transfer.videoReceipt()
         if (videoReceipt == null) { fail(c, id, VideoSites.VIDEO_UNAVAILABLE); return false }
         // A queued video writes nothing until it is started, and starting it checks the room.
@@ -572,6 +616,7 @@ object VideoJobs {
             it.optString("kind") == "job" && it.optString("state") == "failed" && it.optString("id") != completedId &&
                 (it.optString("quality") == "audio") == audio &&
                 !it.optBoolean("wholePost") &&
+                postVideoId(it) == postVideoId(completed) &&
                 (ordinaryVideo && !audio || it.optBoolean("videoOnly") == completed.optBoolean("videoOnly")) &&
                 page.matches(it.optString("url"))
         }.map { it.getString("id") }
@@ -683,6 +728,7 @@ object VideoJobs {
         if (site != null) j.put("site", site) else j.remove("site")
         if (source != null) j.put("source", source) else j.remove("source")
         j.put("action", actionOf(code))
+        preservePostVideo(j)
         j.remove("answer")
         j.remove("readAt")
     }
@@ -690,12 +736,14 @@ object VideoJobs {
     /** Ends the job on a notification and a Transfers line. Nothing more happens to it until Try again or Dismiss. */
     private fun fail(
         c: Context, id: String, code: String, extra: String? = null, site: String? = null, source: String? = null, wholePost: Boolean = false,
+        readChoice: JSONObject? = null,
     ) {
         // The post is made under the lock Cancel deletes under: a job Cancel took back between the save and the post
         // would otherwise get its alert (and a Try again that does nothing) back.
         synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id) ?: return
             if (j.optString("kind") != "job" || j.optString("state") == "failed") return
+            if (readChoice != null) savePostVideoChoice(readChoice, j)
             markFailed(j, code, extra, site, source)
             if (wholePost) j.put("wholePost", true)
             VideoWork.save(c, j)

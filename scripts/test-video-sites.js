@@ -449,7 +449,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       lockEnd > 0 && /VideoWork\.delete\(c, id\)/.test(cancel.slice(0, lockEnd)) && /recentAdds\.remove\(id\)/.test(cancel.slice(0, lockEnd)) &&
         /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /EngineHost\.removeDownload\(dl, deleteFiles = true\)/.test(cancel.slice(lockEnd)));
     check('both checks and every save use the same verified page while the job keeps the original URL',
-      jobs.includes('val transfer = TransferPage(url, result, info)')
+      jobs.includes('val transfer = TransferPage(url, result, info, postVideoAdmission(j, info), postVideoId(j) != null)')
       && jobs.split('if (inTransfers(transfer, audio != null))').length === 3
       && jobs.includes('AudioAdd.add(info, audio, transfer.page,')
       && jobs.includes('VideoStreams.add(info, row, transfer.page,')
@@ -1134,7 +1134,21 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         && !findFinishedSpotlight(short, clip, [oldSound])
         && findFinishedSpotlight(short, clip, [{ ...oldSound, sound: false }]) != null);
       const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+      check('a Video job pins the shown clip before dropping expired formats and verifies it before lookup or add',
+        /capturePostVideo\(j, answer\)[\s\S]*?if \(state == "adding"\)/.test(jobs) &&
+        /resolvePostVideo\(j, first\)[\s\S]*?VideoHosts\.photoLink\(url, position\)/.test(jobs) &&
+        (jobs.match(/postVideoAdmission\(j, info\)/g) ?? []).length === 2);
+      check('legacy Video jobs preserve their saved clip before expiry, retry, failure or a resumed read can replace the answer',
+        /fun retry\([\s\S]*?preservePostVideo\(j\)\s*j\.put\("state", "waiting"\)/.test(jobs) &&
+        /private fun read\([\s\S]*?preservePostVideo\(j\)[\s\S]*?val first = JSONObject\(VideoSites\.read/.test(jobs) &&
+        /step\(c, id, "adding"\) \{\s*preservePostVideo\(it\)[\s\S]*?it\.remove\("answer"\)/.test(jobs) &&
+        /private fun markFailed\([\s\S]*?preservePostVideo\(j\)\s*j\.remove\("answer"\)/.test(jobs));
       const recovery = jobs.split('private fun lookUp(')[1].split('private fun add(')[0];
+      const addJob = jobs.split('private fun add(')[1].split('private fun addPhotos(')[0];
+      check('fresh legacy Video jobs persist their selected clip before restart lookup or an add',
+        /private fun loadAddingJob\([\s\S]*?synchronized\(VideoWork\.lock\) \{[\s\S]*?if \(preservePostVideo\(j\)\) VideoWork\.save\(c, j\)/.test(jobs) &&
+        [recovery, addJob].every(body => body.includes('loadAddingJob(c, id)') &&
+          body.indexOf('loadAddingJob(c, id)') < body.indexOf('postVideoAdmission(j, info)')));
       check('job recovery resolves Spotlight format and requires a picture match for explicit Video',
         recovery.includes('val videoOnly = j.optBoolean("videoOnly")') &&
         /kindFor\(.*quality.*videoOnly, audioOnly\)/.test(recovery) &&
@@ -1149,10 +1163,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         queueStart.includes('val id = parentJob ?: VideoWork.newId("queue")') &&
         queueStart.includes('q.put("parentJob", parentJob)') &&
         /synchronized\(addLock\) \{[\s\S]*?parent\?\.optString\("kind"\) != "job" \|\| parent\.optString\("state"\) != "adding"[\s\S]*?VideoWork\.save\(c, q, sync = true\)/.test(queueStart));
+      const postAdmission = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PostAdmission.kt');
       check('Quick Video publishes a verified item mark recognizable by All and checks it during recovery',
-        /PostMediaAdmission\.fromVideoRead\(original, info\)/.test(jobs) &&
+        /postVideoId\(job\)\?\.takeIf \{ it\.isNotBlank\(\) && it == info\.id \}/.test(postAdmission) &&
+        postAdmission.includes('PostMediaAdmission(url, VideoSiteInfo.postId(it, photo = false, identity = id), it)') &&
         /postVideo\?\.hasCopy\(listOf\(row\)\) == true/.test(jobs) &&
-        /postVideo\?\.let \{ mapOf\("origin" to it\.entryId\) \}/.test(jobs) && /TransferPage\(url, result, info\)/.test(recovery));
+        /postVideo\?\.let \{ mapOf\("origin" to it\.entryId\) \}/.test(jobs) &&
+        /TransferPage\(url, result, info, postVideoAdmission\(j, info\), postVideoId\(j\) != null\)/.test(recovery));
       check('a single-video add clears either kind of failed Video request while retaining a known whole post',
         /!it\.optBoolean\("wholePost"\)/.test(jobs) &&
         /ordinaryVideo && !audio \|\| it\.optBoolean\("videoOnly"\) == completed\.optBoolean\("videoOnly"\)/.test(jobs));

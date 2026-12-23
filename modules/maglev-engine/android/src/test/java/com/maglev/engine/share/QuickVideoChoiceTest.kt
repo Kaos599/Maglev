@@ -6,7 +6,12 @@ import com.maglev.engine.videosites.PostMediaAdmission
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoSiteInfo
 import com.maglev.engine.videosites.WorkStore
+import com.maglev.engine.videosites.capturePostVideo
+import com.maglev.engine.videosites.postVideoAdmission
+import com.maglev.engine.videosites.preservePostVideo
 import com.maglev.engine.videosites.queuePost
+import com.maglev.engine.videosites.resolvePostVideo
+import com.maglev.engine.videosites.savePostVideoChoice
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -102,6 +107,130 @@ class QuickVideoChoiceTest {
     @Test fun audioAndLegacyJobsKeepTheirExistingRouting() {
         assertFalse(queuesPost(JSONObject().put("quality", "audio")))
         assertTrue(queuesPost(JSONObject().put("quality", "720p")))
+    }
+
+    private val page = "https://www.instagram.com/p/choice/"
+
+    private fun mixedAnswer(primary: String, vararg videos: Pair<Int, String>): JSONObject =
+        JSONObject().put("id", primary).put("video_items", JSONArray(videos.map { (position, id) ->
+            JSONObject().put("position", position).put("media_id", id)
+        }))
+
+    private fun videoJob() = JSONObject().put("id", "job-trip").put("kind", "job").put("url", page)
+        .put("quality", "720p").put("videoOnly", true)
+
+    @Test fun expiredVideoChoiceFollowsTheOriginalClipAfterReloadAndReordering() {
+        val job = videoJob()
+        capturePostVideo(job, mixedAnswer("clip", 1 to "clip", 3 to "other").toString())
+        val dir = disk.newFolder()
+        WorkStore().save(dir, job)
+        val restored = checkNotNull(WorkStore().load(dir, "job-trip"))
+        val result = resolvePostVideo(restored, mixedAnswer("other", 1 to "other", 4 to "clip")) { position ->
+            assertEquals(4, position)
+            JSONObject().put("id", "clip")
+        }
+        assertEquals("clip", result?.getString("id"))
+        WorkStore().save(dir, restored)
+        val recovered = checkNotNull(WorkStore().load(dir, "job-trip"))
+        val indexedInfo = info.copy(photos = emptyList(), videoItems = emptyList())
+        val admission = checkNotNull(postVideoAdmission(recovered, indexedInfo))
+        assertEquals(4, admission.position)
+        assertNull(postVideoAdmission(recovered, indexedInfo.copy(id = "other")))
+    }
+
+    @Test fun retryCannotReplaceTheChosenClipWhenThePositionChangesDuringTheRead() {
+        val job = videoJob()
+        capturePostVideo(job, mixedAnswer("clip", 1 to "clip").toString())
+        val moved = mixedAnswer("other", 1 to "other", 4 to "clip")
+        assertNull(resolvePostVideo(job, moved) { JSONObject().put("id", "other") })
+        assertNull(resolvePostVideo(job, mixedAnswer("other", 1 to "other")) { error("missing clip") })
+        assertNull(resolvePostVideo(job, mixedAnswer("other", 1 to "other", 4 to "clip", 5 to "clip")) { error("ambiguous clip") })
+        assertEquals("clip", resolvePostVideo(job, mixedAnswer("clip", 4 to "clip")) { error("already verified") }?.getString("id"))
+    }
+
+    @Test fun onlyANewVideoRequestWithoutAShownClipMayBindOnItsFirstRead() {
+        val first = mixedAnswer("clip", 1 to "clip")
+        val legacy = videoJob()
+        assertNull(resolvePostVideo(legacy, first) { error("legacy job has no original identity") })
+        assertNull(postVideoAdmission(legacy, info))
+        val pending = videoJob()
+        capturePostVideo(pending, null)
+        assertEquals("clip", resolvePostVideo(pending, first) { error("already verified") }?.getString("id"))
+        assertNull(resolvePostVideo(pending, mixedAnswer("other", 1 to "other")) { error("never rebind") })
+        val unproven = videoJob()
+        capturePostVideo(unproven, mixedAnswer("clip", 1 to "other").toString())
+        assertNull(resolvePostVideo(unproven, first) { error("never replace an unproven choice") })
+        val single = JSONObject().put("id", "single")
+        assertEquals(single, resolvePostVideo(videoJob(), single) { error("single item") })
+        val implicit = videoJob().apply { remove("videoOnly") }
+        assertEquals(first, resolvePostVideo(implicit, first) { error("whole-post job") })
+    }
+
+    @Test fun successfulClipDoesNotRemoveAFailedJobForAnotherClipInTheSamePost() {
+        fun job(key: String, clip: String) = videoJob().put("id", key).put("state", "failed").apply {
+            capturePostVideo(this, mixedAnswer(clip, 1 to clip).toString())
+        }
+        val completed = job("job-completed", "clip")
+        val failed = listOf(job("job-same", "clip"), job("job-other", "other"))
+        assertEquals(listOf("job-same"), VideoJobs.settledFailedJobs(failed, completed, audio = false))
+    }
+
+    @Test fun failedFirstReadDoesNotAllowRetryToChooseAnotherClip() {
+        val saved = videoJob()
+        capturePostVideo(saved, null)
+        val reading = JSONObject(saved.toString())
+        assertNull(resolvePostVideo(reading, mixedAnswer("clip", 1 to "other")) { error("unproven clip") })
+        savePostVideoChoice(reading, saved)
+        assertNull(resolvePostVideo(saved, mixedAnswer("other", 1 to "other")) { error("would replace the choice") })
+    }
+
+    @Test fun legacyMixedAnswerSurvivesExpiryBeforeAnotherClipLosesItsRoster() {
+        val job = videoJob().put("answer", mixedAnswer("clip", 1 to "clip", 3 to "other").toString())
+        preservePostVideo(job)
+        job.remove("answer")
+        val dir = disk.newFolder()
+        WorkStore().save(dir, job)
+        val restored = checkNotNull(WorkStore().load(dir, "job-trip"))
+        assertNull(resolvePostVideo(restored, JSONObject().put("id", "other")) { error("no roster") })
+        assertEquals("clip", resolvePostVideo(restored, mixedAnswer("clip", 4 to "clip")) { error("already verified") }?.getString("id"))
+    }
+
+    @Test fun freshLegacyMixedAnswerRecoversTheExactReceiptAfterReload() {
+        val job = videoJob().put("answer", mixedAnswer("clip", 1 to "clip", 3 to "other").toString())
+            .put("state", "adding").put("readAt", System.currentTimeMillis())
+        val directory = disk.newFolder()
+        WorkStore().save(directory, job)
+        val saved = checkNotNull(WorkStore().load(directory, "job-trip"))
+        assertTrue(preservePostVideo(saved))
+        WorkStore().save(directory, saved)
+        val restored = checkNotNull(WorkStore().load(directory, "job-trip"))
+        assertFalse(preservePostVideo(restored))
+        val admission = checkNotNull(postVideoAdmission(restored, info))
+        assertEquals(1, admission.position)
+        val row = mapOf("state" to "finished", "page_url" to page, "sound" to false)
+        assertTrue(admission.hasCopy(listOf(row + ("origin" to VideoSiteInfo.postId(1, false, "clip")))))
+        assertFalse(admission.hasCopy(listOf(row + ("origin" to VideoSiteInfo.postId(3, false, "other")))))
+        assertNull(postVideoAdmission(restored, info.copy(id = "other")))
+    }
+
+    @Test fun retryWithoutLegacyEvidenceFailsClosedOnlyForMixedPostReaders() {
+        val unavailable = videoJob()
+        preservePostVideo(unavailable)
+        val single = JSONObject().put("id", "single").put("formats", JSONArray().put(JSONObject()))
+        assertNull(resolvePostVideo(unavailable, single) { error("unknown legacy clip") })
+        val rosterlessMixed = JSONObject(single.toString()).put("images", JSONArray().put(JSONObject()))
+        val incomplete = videoJob().put("answer", rosterlessMixed.toString())
+        preservePostVideo(incomplete)
+        incomplete.remove("answer")
+        assertNull(resolvePostVideo(incomplete, single) { error("legacy mixed answer had no roster") })
+        val savedSingle = videoJob().put("answer", single.toString())
+        preservePostVideo(savedSingle)
+        savedSingle.remove("answer")
+        preservePostVideo(savedSingle)
+        assertEquals(single, resolvePostVideo(savedSingle, single) { error("ordinary saved answer") })
+        val youtube = videoJob().put("url", "https://www.youtube.com/watch?v=single")
+        preservePostVideo(youtube)
+        assertEquals(single, resolvePostVideo(youtube, single) { error("ordinary legacy retry") })
     }
 
     @Test fun completedVideoSettlesOnlyFailedVideoForItsPage() {

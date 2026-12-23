@@ -159,6 +159,23 @@ the page. A mixed-post Video add requires a verified item before it can
 start. An ordinary single-video result also settles an older implicit
 request. A whole-post failure remains available to Retry.
 
+QuickVideoClip models a saved Video choice, expiry or restart, and a new
+read with a different first clip. The private job retains the selected
+provider ID independently of expiring formats. A fresh post read locates
+that ID at its current position. A position read must return the same ID.
+Unavailable or ambiguous clips leave a failed job for recovery.
+QuickVideoClipForgetsId and QuickVideoClipTrustsSlot reject substitution
+after expiry and after the post changes during a position read.
+
+LegacyVideoChoice starts from an expiring saved answer or a failed job that
+already lost its answer. A legacy Video job saves the clip ID or records that
+it cannot prove the choice before another read can replace the evidence.
+LegacyVideoChoiceDiscard reproduces a replacement read with no item list
+being treated as an ordinary single video.
+The fresh path saves the identity before checking for an existing transfer
+or adding the known clip. LegacyVideoChoiceSkipsFresh rejects a refusal
+when the saved answer already proves the clip.
+
 QuickVideoDirectUndo follows both a newly created download and a refresh
 that returned the ID of an existing one. Undo removes the new download
 and preserves the refreshed download and its files.
