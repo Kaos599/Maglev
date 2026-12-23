@@ -11,6 +11,18 @@ pub struct DlErrInfo {
     pub http_status: Option<u16>,
 }
 
+/// A checkpointed move of a legacy inode into a private recovery directory.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct LegacyRecovery {
+    pub row_id: String,
+    pub name: String,
+    pub folder: String,
+    pub directory: String,
+    pub directory_identity: (u64, u64),
+    pub original_identity: (u64, u64),
+    pub copy_identity: (u64, u64),
+}
+
 /// What survives a restart. Credentials and request headers are runtime only (see `Live`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -29,6 +41,17 @@ pub struct DlRecord {
     /// Starting the same row over retires all checkpoints for its previous bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_generation: Option<u64>,
+    /// Identity of the opened part file. Missing identities cannot authorize writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_identity: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) legacy_recovery: Option<LegacyRecovery>,
+    /// Only exclusive creation grants permission to delete the part on reset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part_created: bool,
+    /// An exclusively created copy of a legacy part, retained on reset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part_migrated: bool,
     pub folder: String,
     pub state: State,
     pub paused_tag: Option<String>,
@@ -180,6 +203,10 @@ impl Default for DlRecord {
             keep_pending: false,
             keep_started: false,
             keep_generation: None,
+            part_identity: None,
+            legacy_recovery: None,
+            part_created: false,
+            part_migrated: false,
             folder: String::new(),
             state: State::Resolving,
             paused_tag: None,

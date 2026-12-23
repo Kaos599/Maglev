@@ -2527,3 +2527,144 @@ async fn duplicate_replacement_must_not_unlink_another_downloads_final_name() {
     assert_eq!(d.inner.lock().records.len(), 2);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn duplicate_start_over_preserves_substituted_paths_and_retires_identity() {
+    let dir = tmp("duplicate-start-over-substitution");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Paused(PauseReason::User));
+    let part = part_path(&dir, "a.bin");
+    let side = sidecar_path(&dir, "a.bin");
+    let file = File::open(&part).unwrap();
+    let identity = publication::identity(&file).unwrap();
+    drop(file);
+    d.update("dl_a", |r, _| r.part_identity = Some(identity));
+    std::fs::rename(&part, dir.join("old-owned")).unwrap();
+    std::fs::write(&part, b"foreign part").unwrap();
+    let r = rec(&d);
+    let mut foreign_side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    foreign_side.set_single_pos(r.held);
+    foreign_side.save(&side).unwrap();
+    let foreign_checkpoint = std::fs::read(&side).unwrap();
+    assert!(d.resume("dl_a").unwrap_err().message.contains("remounted"));
+    d.update_side("dl_a", |r, _| Downloads::reset_partial(r));
+    let reset = rec(&d);
+    assert!(reset.keep_pending && !reset.keep_started && reset.part_identity.is_none());
+    assert_eq!(reset.held, 0);
+    assert_eq!(reset.name, "a.bin");
+    assert!(d.save());
+    drop(d);
+    let d = build(&dir, &["wifi_only"]);
+    let mut restored = rec(&d);
+    assert!(restored.keep_pending && restored.part_identity.is_none());
+    restored.name = "a.bin".into();
+    d.update("dl_a", |r, _| { r.name = restored.name; r.state = State::Downloading; });
+    assert!(d.start_kept_copy("dl_a"));
+    assert_ne!(rec(&d).name, "a.bin");
+    let file = d.open_download_part("dl_a", &part_path(&dir, &rec(&d).name), true).unwrap();
+    assert_eq!(file.metadata().unwrap().len(), 0);
+    drop(file);
+    assert_eq!(std::fs::read(part).unwrap(), b"foreign part");
+    assert_eq!(std::fs::read(side).unwrap(), foreign_checkpoint);
+    assert_eq!(std::fs::read(dir.join("old-owned")).unwrap(), vec![7; 1000]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn duplicate_legacy_resume_migrates_valid_checkpoint() {
+    let dir = tmp("duplicate-legacy-migration");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Paused(PauseReason::User));
+    let r = rec(&d);
+    let part = part_path(&dir, "a.bin");
+    let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    side.set_single_pos(r.held);
+    side.save(&sidecar_path(&dir, &r.name)).unwrap();
+    assert!(d.resume("dl_a").is_ok());
+    let file = d.open_download_part("dl_a", &part, false).unwrap();
+    assert_eq!(rec(&d).part_identity, Some(publication::identity(&file).unwrap()));
+    assert_eq!(std::fs::read(part).unwrap(), vec![7; 1000]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn video_continue_migrates_checkpoint_with_changed_media_url() {
+    let dir = tmp("video-checkpoint-migration");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Downloading);
+    d.update("dl_a", |r, _| {
+        r.video = Some(crate::http_dl::existing::VideoMark {
+            origin: "youtube:clip".into(), key: "1080".into(), ..Default::default()
+        });
+        r.kept_existing = true;
+        r.final_url = Some("https://new.example/media/new.bin".into());
+    });
+    let r = rec(&d);
+    let mut side = Sidecar::new("https://old.example/old/file.bin", &r.name, r.size, r.validator.clone())
+        .with_origin(sidecar_origin(&r));
+    side.set_single_pos(r.held);
+    side.save(&sidecar_path(&dir, &r.name)).unwrap();
+    let part = publication::read_regular(&part_path(&dir, &r.name)).unwrap();
+    let mut unverified = r.clone();
+    unverified.kept_existing = false;
+    assert!(!publication::legacy_identity(&unverified, &part, false));
+    unverified.kept_existing = true;
+    unverified.video.as_mut().unwrap().origin = "youtube:other".into();
+    assert!(!publication::legacy_identity(&unverified, &part, false));
+    let file = d.open_download_part("dl_a", &part_path(&dir, &r.name), false).unwrap();
+    assert_eq!(rec(&d).part_identity, Some(publication::identity(&file).unwrap()));
+    assert_eq!(std::fs::read(part_path(&dir, &r.name)).unwrap(), vec![7; 1000]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn nonresumable_legacy_part_restarts_beside_unidentified_bytes() {
+    let dir = tmp("nonresumable-legacy");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Downloading);
+    d.update("dl_a", |r, _| { r.resumable = false; r.validator = None; });
+    let (file, held) = d.prepare_part("dl_a").unwrap();
+    assert_eq!(held, 0);
+    assert_ne!(rec(&d).name, "a.bin");
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
+    drop(file);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn legacy_start_over_preserves_substitution_with_matching_checkpoint() {
+    let dir = tmp("legacy-substitution");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Paused(PauseReason::User));
+    let r = rec(&d);
+    let part = part_path(&dir, &r.name);
+    std::fs::write(&part, vec![9; 1000]).unwrap();
+    let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    side.set_single_pos(r.held);
+    side.save(&sidecar_path(&dir, &r.name)).unwrap();
+    let checkpoint = std::fs::read(sidecar_path(&dir, &r.name)).unwrap();
+    d.update_side("dl_a", |r, _| Downloads::reset_partial(r));
+    assert_eq!(std::fs::read(part).unwrap(), vec![9; 1000]);
+    assert_eq!(std::fs::read(sidecar_path(&dir, &r.name)).unwrap(), checkpoint);
+    assert!(rec(&d).keep_pending);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn migrated_legacy_identity_does_not_authorize_deletion() {
+    let dir = tmp("legacy-migrated-reset");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Downloading);
+    let r = rec(&d);
+    let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    side.set_single_pos(r.held);
+    side.save(&sidecar_path(&dir, &r.name)).unwrap();
+    drop(d.open_download_part("dl_a", &part_path(&dir, &r.name), false).unwrap());
+    assert!(rec(&d).part_identity.is_some());
+    assert!(!rec(&d).part_created);
+    d.update_side("dl_a", |r, _| Downloads::reset_partial(r));
+    assert_eq!(std::fs::read(part_path(&dir, &r.name)).unwrap(), vec![7; 1000]);
+    assert!(sidecar_path(&dir, &r.name).is_file());
+    assert!(rec(&d).keep_pending);
+    let _ = std::fs::remove_dir_all(dir);
+}

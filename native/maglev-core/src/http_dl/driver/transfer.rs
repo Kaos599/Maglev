@@ -365,7 +365,7 @@ impl Downloads {
                 }
             }
         }
-        let (file, mut held) = match tokio::task::block_in_place(|| self.prepare_part(&id)) {
+        let (mut file, mut held) = match tokio::task::block_in_place(|| self.prepare_part(&id)) {
             Ok(x) => x,
             Err(ev) => {
                 self.dispatch(&id, ev);
@@ -629,6 +629,13 @@ impl Downloads {
                     if effects.contains(&Effect::TruncatePart) {
                         match tokio::task::block_in_place(|| self.restart_whole(&id, &file)) {
                             Ok(true) => {
+                                let reopened = self.update(&id, |r, _| part_path(Path::new(&r.folder), &r.name))
+                                    .ok_or(Event::ValidatorChanged)
+                                    .and_then(|path| self.open_download_part(&id, &path, true));
+                                match reopened {
+                                    Ok(new_file) => file = new_file,
+                                    Err(event) => { self.dispatch(&id, event); return; }
+                                }
                                 held = 0;
                                 continue;
                             }
@@ -774,8 +781,15 @@ impl Downloads {
     /// must never turn zero-filled bytes into an apparently resumable range.
     /// False means a pause, removal or another owner superseded this writer.
     pub(super) fn restart_whole(&self, id: &str, file: &File) -> Result<bool, Event> {
+        let created = self.update(id, |r, _| (r.part_created || r.part_migrated) && r.part_identity.is_some())
+            .ok_or(Event::ValidatorChanged)?;
         let Some((ticket, mut next)) = self.side_ticket(id, Clone::clone) else { return Ok(false) };
         if next.state != State::Downloading { return Ok(false); }
+        let identity = publication::identity(file).map_err(|_| Event::ValidatorChanged)?;
+        if next.part_identity.is_some_and(|expected| expected != identity) {
+            return Err(Event::ValidatorChanged);
+        }
+        if created { next.part_identity = Some(identity); }
         Self::retire_checkpoint(&mut next);
         let folder = Path::new(&next.folder);
         let path = sidecar_path(folder, &next.name);
@@ -791,12 +805,18 @@ impl Downloads {
             staged.commit().map_err(failed)?;
             live.sidecar_changed();
             rec.held = 0;
+            rec.part_identity = next.part_identity;
             rec.keep_generation = next.keep_generation;
             Ok(Some(live.side_epoch))
         });
         let Some(epoch) = committed.transpose()?.flatten() else { return Ok(false) };
         if !self.save() { return Err(Event::StorageGone); }
         if self.side_ticket(id, |r| r.state) != Some((epoch, State::Downloading)) { return Ok(false); }
+        let isolated;
+        let file = if created { file } else {
+            isolated = self.isolate_legacy_for_restart(id, file)?;
+            &isolated
+        };
         file.set_len(0).map_err(failed)?;
         // Growing a file on removable storage writes zeros over the entire file.
         if let Some(size) = next.size.filter(|_| !on_removable_card(folder)) {
@@ -833,17 +853,17 @@ impl Downloads {
             && part_len >= side_held
             && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
         let had_data = part_len > 0 || side_held > 0;
+        if !usable && part_len > 0 && !can_resume(resumable, validator.as_deref(), total)
+            && self.update(id, |r, _| !r.part_created).unwrap_or(false)
+        {
+            self.reserve_unidentified_restart(id, &name)?;
+            return self.prepare_part(id);
+        }
         let held = if usable { side_held } else { 0 };
         if !usable && had_data && !resumable {
             self.update(id, |r, _| r.notice = Some(NO_RESUME_NOTICE.to_string()));
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&part)
-            .map_err(|e| io_event(&e, 0))?;
+        let file = self.open_download_part(id, &part, held == 0)?;
         if held == 0 {
             file.set_len(0).map_err(|e| io_event(&e, 0))?;
             if let Some(t) = total {

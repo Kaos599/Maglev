@@ -206,6 +206,12 @@ impl Downloads {
             }
             // Older builds saved the query of the final link.
             rec.final_url = rec.final_url.as_deref().map(safe_url);
+            // A process stop during an exclusive move can leave the only part
+            // in its recovery directory. Reconcile before measuring progress.
+            if rec.state != State::Finished {
+                publication::recover_legacy_part(&mut rec);
+                files::recover_final_part(&rec);
+            }
             // What is on disk is the truth for how much we hold.
             if !rec.keep_pending && rec.state != State::Finished {
                 let checkpoint = if rec.keep_started {

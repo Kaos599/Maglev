@@ -105,6 +105,7 @@ pub use manager::set_kept_links;
 mod dispatch;
 mod actions;
 mod duplicates;
+mod publication;
 mod govern;
 mod transfer;
 mod files;

@@ -232,3 +232,47 @@ async function checkDuplicates() {
 
 module.exports = checkDuplicates;
 if (require.main === module) checkDuplicates().catch(e => { console.error(e); process.exitCode = 1; });
+
+const manager = read('native/maglev-core/src/http_dl/driver/manager.rs');
+const restore = manager.slice(manager.indexOf('for mut rec in parsed.records'), manager.indexOf('Self::restore_keep_checkpoint(&mut rec)'));
+assert.match(restore, /if rec.state != State::Finished \{\s*publication::recover_legacy_part\(&mut rec\);\s*files::recover_final_part\(&rec\);\s*\}/,
+  'restart must recover interrupted file moves before trusting saved progress');
+
+const publication = read('native/maglev-core/src/http_dl/driver/publication.rs');
+assert.ok(publication.includes('create_new(true)'), 'fresh parts require exclusive creation');
+assert.ok(publication.includes('identity'), 'resumes require the opened file identity');
+
+// Explore the bounded publication model without filesystem timing assumptions.
+function checkPublication(design) {
+  const queue = [];
+  for (const mode of ['fresh', 'resume', 'startover', 'restart']) {
+    for (const entry of ['absent', 'owned']) {
+      queue.push({ mode, entry, receipt: entry === 'owned', phase: 'check', effect: 'none' });
+    }
+  }
+  const seen = new Set();
+  while (queue.length) {
+    const state = queue.pop();
+    const key = JSON.stringify(state);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const { mode, entry, receipt, phase, effect } = state;
+    if (entry === 'foreign' && effect === 'write') return false;
+    if (phase === 'done') continue;
+    if (entry !== 'foreign') queue.push({ ...state, entry: 'foreign' });
+    if (phase === 'check') queue.push({ ...state, phase: 'open' });
+    else if (mode === 'fresh' || mode === 'startover') {
+      const write = entry === 'absent' || design === 'truncate';
+      queue.push({ ...state, phase: 'done', effect: write ? 'write' : 'refused',
+        entry: write && entry === 'absent' ? 'owned' : entry, receipt: write || receipt });
+    } else {
+      const write = (entry === 'owned' && receipt) || design === 'unchecked';
+      queue.push({ ...state, phase: 'done', effect: write ? 'write' : 'refused' });
+    }
+  }
+  return true;
+}
+assert.equal(checkPublication('safe'), true);
+assert.equal(checkPublication('truncate'), false);
+assert.equal(checkPublication('unchecked'), false);
+console.log('PASS publication model rejects truncation and unchecked resume');

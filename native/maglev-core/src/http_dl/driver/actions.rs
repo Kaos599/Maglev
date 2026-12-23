@@ -292,8 +292,8 @@ impl Downloads {
         // the same room in between. Let go before the governance pass, which takes it itself.
         let admission = self.admission();
         if matches!(self.state_of(id), Some(State::Paused(_))) {
-            if self.update(id, |r, _| Self::kept_resume_safe(r)) != Some(true) {
-                return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed"));
+            if self.update(id, |r, _| Self::kept_resume_safe(r) && publication::resume_identity_matches(r)) != Some(true) {
+                return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed or storage was remounted. Remove the download without deleting its files and add it again"));
             }
             let room = self.resume_admission(id);
             if !room.held {
@@ -403,8 +403,37 @@ impl Downloads {
 
     /// A new file can reuse a row and filename, never its old checkpoints.
     pub(super) fn reset_partial(rec: &mut DlRecord) {
-        delete_partial(rec);
+        if rec.stream.is_some() {
+            delete_partial(rec);
+        } else if !rec.keep_pending && !rec.name.is_empty() {
+            let folder = Path::new(&rec.folder);
+            let part = part_path(folder, &rec.name);
+            // A legacy checkpoint can describe a substituted file. Only an
+            // identity recorded before this reset authorizes deletion.
+            let side = sidecar_path(folder, &rec.name);
+            let retired = match rec.part_identity {
+                Some(expected) if rec.part_created => publication::retire_path(&part, Some(expected)),
+                Some(_) => false,
+                None if side.symlink_metadata().is_err() && rec.held > 0 => {
+                    // Retain unidentified legacy bytes in recovery.
+                    publication::retire_path(&part, None)
+                }
+                None => false,
+            };
+            // A substituted part also invalidates authority over its checkpoint.
+            if retired && Sidecar::load(&side).is_some_and(|sc| sc.name == rec.name
+                && sc.url == safe_url(&sidecar_url(rec)) && sc.total == rec.size) {
+                publication::preserve_checkpoint(&side);
+            }
+            if part_path(folder, &rec.name).symlink_metadata().is_ok() || side.symlink_metadata().is_ok() {
+                rec.keep_pending = true;
+            }
+        }
+        rec.part_identity = None;
+        rec.part_created = false;
+        rec.part_migrated = false;
         Self::retire_checkpoint(rec);
+        if rec.stream.is_none() { rec.keep_started = false; }
     }
 
     /// A whole-file response also discards the old progress, but keeps the open file.
@@ -644,6 +673,11 @@ impl Downloads {
                     return None;
                 }
                 if same {
+                    // An older row with no file facts cannot continue its
+                    // partial on a new link. Retire it before the fresh GET.
+                    if rec.held > 0 && rec.size.is_none() && rec.validator.is_none() {
+                        Self::reset_partial(rec);
+                    }
                     bind.apply(rec, live);
                     // The hold is set in the same locked step that gives the link and saves it, so a list saved before
                     // the pause below restores the download paused. Add to queue keeps it. A download you paused before

@@ -158,3 +158,45 @@ a changed destination or owner (skipCheck), and Quiet rejects connecting on the 
 when offered. It ends at a user pause or review. The duplicate script exercises a
 refused second copy and offline queue through Resume. The Rust queue regression checks
 that no task exists after the network hold clears before the tap.
+
+## Part publication and Start over
+
+Publication models a pathname changing after inspection. Fresh writers create
+the part exclusively. Resumes compare the opened descriptor's device and inode
+with the identity saved before writing. A whole response can restart on a verified
+descriptor after the zero checkpoint is durable.
+
+Legacy models a row that lacks a recorded file identity. A checkpoint can
+describe a different file with the same length. After validating the URL,
+size, validator and layout, the downloader preserves the source in a recovery
+directory. It copies the checkpointed ranges to a new file created exclusively.
+A zero checkpoint starts with an empty file. Migration may require extra space.
+
+FinalPublication checks that a competing final name survives and that a
+substituted part cannot be published in place of the verified file. The
+downloader captures the part in a new directory and verifies its identity
+again. It publishes with a hard link or an exclusive rename on filesystems
+that refuse links. If another writer wins the name, it tries a free name.
+The model assumes that the temporary directory is private during publication.
+
+Start over retires a verified part through a new recovery directory. A substituted
+part is left in place, and the next writer reserves another name. Unidentified
+legacy entries and matching old checkpoints are retained in recovery directories.
+If a substitution occurs during retirement, the displaced entry is restored
+without replacement where supported, or retained for recovery if its name is
+occupied. A changed recorded identity after a remount requires removing the row
+without deleting its files and adding it again.
+
+Device and inode identity can be reused and cannot detect in-place modification.
+Legacy checkpoint migration cannot distinguish a substitution predating migration.
+Checkpoint writes retain their existing atomic rename behavior, which cannot
+conditionally replace a pathname changed after the final check. Recovery
+directories can retain old bytes and consume storage.
+
+LegacyRecovery checks the durable receipt for a staged migration. On restart,
+the recorded row, directory and file identities must agree before the engine
+can restore a missing part or accept its migrated copy. FinalRecovery covers
+a stop during the rename-only handoff. The engine restores the captured part
+to an empty name before loading progress. For a stream without a recorded
+identity it rechecks the opened part before a direct exclusive rename. A
+substitution between that check and rename remains possible on that path.
