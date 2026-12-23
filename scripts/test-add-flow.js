@@ -39,6 +39,11 @@ check('blocked link pushes the typed Network route so Back returns to Add a link
   && read('app', 'settings', 'network.tsx').includes('<SettingsPage title="Network">')
   && read('components', 'settings', 'SettingsParts.tsx').includes('onBack={() => router.back()}'));
 
+check('Add anyway submits the original blocked link without reusing a stale probe name',
+  blocked?.includes("label: 'Add anyway', onPress: () => void start(true)")
+  && addDownload.includes('const renamed = !fromError && probe')
+  && addDownload.includes('await startDownload(urlRef.current, {'));
+
 const saveToCard = read('components', 'add', 'SaveToCard.tsx');
 const useSaveTo = read('components', 'add', 'useSaveTo.ts');
 check('add-download has a Save to card', /<SaveToCard/.test(addDownload) && /title: 'Save to'/.test(read('constants', 'copy.ts')));
