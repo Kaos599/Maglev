@@ -1,0 +1,12 @@
+---
+import markSvg from '../assets/brand/mark.svg?url';
+import { getUiStrings } from './uiStrings';
+
+const t = getUiStrings(Astro.locals.starlightRoute?.lang);
+---
+
+<a href="/maglev/docs" class="maglev-site-title" aria-label={t.siteHome}>
+  <img src={markSvg} alt="" width="28" height="28" />
+  <span class="maglev-wordmark">Maglev</span>
+  <span class="maglev-docs-badge">Docs</span>
+</a>

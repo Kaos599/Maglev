@@ -1,0 +1,37 @@
+---
+import DefaultFooter from '@astrojs/starlight/components/Footer.astro';
+import CopyMarkdown from './CopyMarkdown.astro';
+import { getUiStrings } from './uiStrings';
+
+const t = getUiStrings(Astro.locals.starlightRoute?.lang);
+---
+
+<DefaultFooter {...Astro.props} />
+<CopyMarkdown />
+<nav class="maglev-footer-links" aria-label={t.footerLinks}>
+  <a href="https://harshdayal.dev/maglev">{t.footerWebsite}</a>
+  <a href="https://harshdayal.dev/maglev#install">{t.footerDownload}</a>
+  <a href="https://harshdayal.dev/maglev/privacy">{t.footerPrivacy}</a>
+  <a href="https://harshdayal.dev/maglev/sponsor">{t.footerSponsor}</a>
+  <a href="https://github.com/Kaos599/Maglev">GitHub</a>
+  <a href="/maglev/docs/llms.txt">llms.txt</a>
+</nav>
+<script is:inline>
+  // A version chip points at a collapsed release: open it before the browser scrolls.
+  (() => {
+    const openForHash = () => {
+      if (!location.hash) return;
+      let el;
+      try {
+        el = document.querySelector(location.hash);
+      } catch {
+        return;
+      }
+      const release = el && el.closest('details.maglev-release');
+      if (release && !release.open) release.open = true;
+    };
+    addEventListener('hashchange', openForHash);
+    if (document.readyState === 'loading') addEventListener('DOMContentLoaded', openForHash);
+    else openForHash();
+  })();
+</script>

@@ -20,6 +20,8 @@ import com.maglev.engine.debrid.DebridWait
 import com.maglev.engine.network.BoostController
 import com.maglev.engine.network.BoostPrefs
 import com.maglev.engine.network.NetworkGovernanceManager
+import com.maglev.engine.network.NetworkLink
+import com.maglev.engine.network.NetworkRules
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.storage.DownloadFileCheck
 import com.maglev.engine.feeds.FeedScheduler
@@ -116,7 +118,7 @@ object EngineHost {
     private const val NO_SPACE_MARGIN = 200L * 1024 * 1024
     const val KEY_KILLS = "background_kills"
     const val GOV_PREFS = "maglev_governance"
-    /** Governance tag for "no validated network". Rust applies it to link downloads, not to torrents. */
+    /** Governance tag for "no default network". Rust applies it to link downloads, not to torrents. */
     const val TAG_OFFLINE = "offline"
     const val ENGINE_PREFS = PREFS
     private const val REASON_FGS_TIMEOUT = "fgs_timeout"
@@ -129,6 +131,8 @@ object EngineHost {
     private const val SERVICE_RETRY_MS = 10_000L
     private const val TILE_REFRESH_MS = 2_000L
     private const val COPY_RETRY_MS = 60_000L
+    /** The biggest file a FAT32 card can hold (4 GiB less one byte). */
+    private const val FAT32_MAX_FILE = 0xFFFF_FFFFL
     /** How long a finished staged download may wait for its copy to start before the row says the copy failed. */
     private const val COPY_START_GRACE_MS = 45_000L
     /** Prefix of link-download ids in the copy markers and sets, so they never collide with torrent ids. */
@@ -260,10 +264,12 @@ object EngineHost {
     private var autoExitFired = false
 
     @Volatile private var governance = Governance()
-    private val lastAllowed = HashMap<String, Boolean>()
+    // Guarded by the governance monitor. Null records an update that Rust may have applied without confirming it.
+    private val lastAllowed = HashMap<String, Boolean?>()
+    private var governanceInputs: GovernanceInputs? = null
     /** Last metered flag pushed to the engine; null forces the next push. */
     private var lastMetered: Boolean? = null
-    private var net: NetworkGovernanceManager? = null
+    @Volatile private var net: NetworkGovernanceManager? = null
     /** True while a [restartEngine] runs. A second call fails with INVALID_STATE. */
     private val restarting = AtomicBoolean(false)
     /** A Stop Maglev is running (set at its tap): a second tap, a feed drain, a Start all or an app open must not act on half-stopped state. */
@@ -278,6 +284,9 @@ object EngineHost {
      * Opening Maglev tries that pause again. Touched under [lifecycleLock].
      */
     @Volatile private var startupHeldForStop = false
+    // Watchers can run as soon as initialized is true. Only the forced pass after Stop arms release.
+    private var startupPending = false
+    private var governanceRetryJob: Job? = null
     /** Whether the running session was built network-off (no DHT, no listener) because the VPN rule blocked at the time. */
     @Volatile private var networkOffApplied = false
     private var networkOffJob: Job? = null
@@ -303,6 +312,17 @@ object EngineHost {
 
     private val copying = ConcurrentHashMap.newKeySet<String>()
     private val copyFailedAt = ConcurrentHashMap<String, Long>()
+    /**
+     * Copies that were cut off and are over a FAT32 card's 4 GB limit: trying again every [COPY_RETRY_MS] would write
+     * up to 4 GB to the card each time for nothing, so they wait for the person to pick the folder again, remove the
+     * item or download it again. Kept for this run of the app only, so a restart tries once more.
+     */
+    private val copyNoAutoRetry: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** The download folder was picked again or changed: every copy held back by [copyNoAutoRetry] is tried once more. */
+    fun forgetCopyNoAutoRetry() {
+        copyNoAutoRetry.clear()
+    }
     /** When a finished staged download was first seen waiting for a copy that has not started. */
     private val copyPendingSince = ConcurrentHashMap<String, Long>()
     private val safSweepStarted = AtomicBoolean(false)
@@ -447,7 +467,13 @@ object EngineHost {
         DebridAccounts.handTokensToEngine(c)
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
-        initialized = true
+        synchronized(this) {
+            cancelGovernanceRetry()
+            startupPending = false
+            governanceInputs = null
+            lastAllowed.clear()
+            initialized = true
+        }
         // The resume admission reads the SAF target's free space; the new session has none until this. Read here, before
         // the governance pass below and before a headless auto-retry's call: without it they would find Storage full.
         com.maglev.engine.service.StorageHealthDriver.pushTargetFree()
@@ -465,7 +491,6 @@ object EngineHost {
         initOnlySince = 0L
         sawDownloading = false
         autoExitFired = false
-        lastAllowed.clear()
         lastPushedLimits = null
         scheduleLimitApplied = false
         scheduleIdleSince = 0L
@@ -476,7 +501,6 @@ object EngineHost {
         // Rust holds every restored transfer ("startup") until this pass has judged the rules; only then do they run.
         evaluateGovernance(force = true)
         if (startupHeldForStop) Log.w(TAG, "the pause Stop Maglev left failed; restored transfers stay held")
-        else call { NativeCore.nativeSetTransfersAllowed(true, REASON_STARTUP) }
         startPolling()
         pollNow()
         val st = storageStatus(probeTypes = true)
@@ -659,7 +683,7 @@ object EngineHost {
             if (!initialized || !startupHeldForStop) return
             if (!runPendingStop(c)) return
             startupHeldForStop = false
-            call { NativeCore.nativeSetTransfersAllowed(true, REASON_STARTUP) }
+            evaluateGovernance(force = false)
         }
         pollNow()
     }
@@ -801,6 +825,7 @@ object EngineHost {
         networkOffJob?.cancel()
         networkOffJob = null
         initialized = false
+        cancelGovernanceRetry()
         // Taking the poll lock waits for an in-flight poll. Later polls see initialized == false and return.
         val stopped = synchronized(pollLock) { call { NativeCore.nativeShutdown() } }
         if (!isOk(stopped)) Log.w(TAG, "restart: shutdown reported ${stopped["code"]}")
@@ -854,9 +879,7 @@ object EngineHost {
      * callback and no network at all count as blocked. Without "Only download over a VPN" it never blocks.
      */
     private fun vpnBlockedNow(): Boolean {
-        if (!governance.vpnOnly) return false
-        val n = net
-        return !(n != null && n.monitoring && n.connected && n.vpn)
+        return networkRules().vpnBlocked
     }
 
     /**
@@ -866,7 +889,7 @@ object EngineHost {
      */
     private fun networkOffWanted(): Boolean {
         if (!governance.vpnOnly) return false
-        val n = net
+        val n = net?.snapshot
         if (n == null || !n.monitoring) return true
         if (!n.connected) return networkOffApplied
         return !n.vpn
@@ -907,8 +930,9 @@ object EngineHost {
     private fun shutdownEngineLocked(): Map<String, Any?> {
         shutdownEpoch.incrementAndGet()
         initialized = false
-        clearBlocks()
         startWarning = null
+        cancelGovernanceRetry()
+        clearBlocks()
         pollJob?.cancel()
         pollJob = null
         networkOffJob?.cancel()
@@ -1015,6 +1039,7 @@ object EngineHost {
     }
 
     fun onForeground() {
+        val enteringForeground = !appInForeground
         appInForeground = true
         forceEmit = true
         // Cleared first: the poll is queued on another thread and must not see the hold from before the app opened.
@@ -1035,6 +1060,7 @@ object EngineHost {
             if (FeedStore.pending(c).isNotEmpty()) drainFeedAdds()
             // The pause a stop left failed at the engine's start, so the startup hold stayed: try it again.
             if (startupHeldForStop) scope.launch { retryHeldStart() }
+            if (enteringForeground && initialized) scope.launch { retryUnconfirmedGovernance() }
         }
         if (p.getBoolean(KEY_FGS_TIMEOUT, false)) {
             scope.launch {
@@ -1460,7 +1486,7 @@ object EngineHost {
         }
         val reason = when {
             // Wi-Fi-held torrents with no network at all read "Waiting for internet": that is the true wait.
-            wifiPaused -> if (wifiOnlyOffline(governance, net)) "network_unvalidated" else "wifi_only"
+            wifiPaused -> if (governance.wifiOnly && networkRules().offline) "network_unvalidated" else "wifi_only"
             unvalidatedPaused -> "network_unvalidated"
             vpnPaused -> "vpn_required"
             batteryPaused -> "battery"
@@ -2475,6 +2501,7 @@ object EngineHost {
             ctx?.let { StorageManager.clearCopied(it, id) }
             if (copying.contains(id)) cancelledCopies.add(id)
             copyFailedAt.remove(id)
+            copyNoAutoRetry.remove(id)
             dropPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
             dropFinishedNotice(DownloadNoticeModel.keyOfTorrent(id), id)
         }
@@ -2688,9 +2715,8 @@ object EngineHost {
     /** Low-storage reserve (play-and-storage 2): pauses or resumes unfinished transfers with `paused_by: storage_full`. */
     fun setStorageReserveBlocked(blocked: Boolean) {
         storageReserveBlocked = blocked
-        if (!initialized) return
-        send("storage_full", !blocked, false)
-        if (setBlock("storage_full", blocked, null)) emitBlocks()
+        // Serialize reserve changes with retries so an older pass cannot overwrite this verdict.
+        evaluateGovernance(force = false)
     }
 
     /** Tells the engine the SAF target's free bytes (-1 when not staging, -2 when unknown; a failed read sends nothing). Does nothing before the engine is up. */
@@ -2785,115 +2811,161 @@ object EngineHost {
     /** Set while Wi-Fi only blocks, so the pass that clears it can wake the batches that waited. */
     private var wifiWasBlocked = false
 
-    /**
-     * "metered" while Wi-Fi only blocks transfers on this network, else null. Unknown links never block, and
-     * neither does no network at all: that is "offline", and saying "Waiting for Wi-Fi" for it would be wrong.
-     */
-    private fun wifiBlockCause(g: Governance, n: NetworkGovernanceManager?): String? {
-        if (!g.wifiOnly || n == null || !n.monitoring || !n.connected) return null
-        return if (!n.unmeteredLink) "metered" else null
+    /** Batch admission, startup and live transfers share the same network policy. */
+    private fun networkRules(g: Governance = governance, n: NetworkLink = net?.snapshot ?: NetworkLink()) =
+        NetworkRules(n, g.wifiOnly, g.vpnOnly, g.seedOnMobileData)
+
+    /** Batches wait for Wi-Fi even when there is no default network. */
+    fun wifiOnlyBlocked(): Boolean = networkRules().wifiHeld
+
+    private data class GovernanceInputs(
+        val network: NetworkLink?,
+        val settings: Governance,
+        val batteryBlocked: Boolean,
+        val chargingBlocked: Boolean,
+        val storageBlocked: Boolean,
+        val scheduleBlocked: Boolean?,
+        val startupHeldForStop: Boolean,
+    )
+
+    /** Give a failed pass three retries. A changed input can start another burst. */
+    private fun scheduleGovernanceRetry() {
+        if (governanceRetryJob?.isActive == true) return
+        governanceRetryJob = scope.launch {
+            for (wait in longArrayOf(1_000L, 2_000L, 4_000L)) {
+                delay(wait)
+                synchronized(lifecycleLock) {
+                    if (!isActive || !initialized) return@launch
+                    evaluateGovernance(force = false, retry = true)
+                }
+            }
+        }
     }
 
-    /** Wi-Fi only is on and there is no network at all. The transfer rules call that "offline", but a batch of links waits then too. */
-    private fun wifiOnlyOffline(g: Governance, n: NetworkGovernanceManager?): Boolean =
-        g.wifiOnly && n != null && n.monitoring && !n.connected
+    /** A successful pass or a change of engine session invalidates any outstanding timer. */
+    @Synchronized
+    private fun cancelGovernanceRetry() {
+        governanceRetryJob?.cancel()
+        governanceRetryJob = null
+    }
 
-    /**
-     * True while a batch of links must not use data: Wi-Fi only is on and this network is not allowed (the test the transfer
-     * rules use), or there is no network. A batch hits the network itself, so it waits for both, unlike a transfer.
-     */
-    fun wifiOnlyBlocked(): Boolean = wifiBlockCause(governance, net) != null || wifiOnlyOffline(governance, net)
+    /** Unchanged inputs can be retried once the timer no longer owns the next pass. */
+    private fun canRetryUnconfirmedGovernance(): Boolean =
+        initialized && !stopping.get() && governanceRetryJob?.isActive != true &&
+            (lastAllowed.containsValue(null) || (startupPending && !startupHeldForStop))
+
+    /** An app open or link retry can give unchanged inputs one fresh pass without a new timer. */
+    @Synchronized
+    private fun retryUnconfirmedGovernance() {
+        if (canRetryUnconfirmedGovernance() && governanceInputs?.network === net?.snapshot) {
+            evaluateGovernance(force = false)
+        }
+    }
 
     @Synchronized
-    private fun evaluateGovernance(force: Boolean) {
+    private fun evaluateGovernance(force: Boolean, retry: Boolean = false) {
         if (!initialized) return
         val g = governance
-        val n = net
+        val observedNetwork = net?.snapshot
+        val n = observedNetwork ?: NetworkLink()
+        val rules = networkRules(g, n)
         val p = power
         // Boost reads the same inputs as the rules below, so every change reaches it in the same pass.
         boost?.setInputs(
-            wifiOrEthernet = n != null && n.monitoring && n.connected && n.wifiOrEthernet,
-            vpn = n != null && n.connected && n.vpn,
+            wifiOrEthernet = n.monitoring && n.connected && n.wifiOrEthernet,
+            vpn = n.connected && n.vpn,
             charging = p?.charging ?: true,
             wifiOnly = g.wifiOnly,
             vpnOnly = g.vpnOnly,
         )
 
         // Why wifi_only is on: "metered" is mobile data or any other metered link.
-        val wifiCause = wifiBlockCause(g, n)
-        val wifiBlocked = wifiCause != null
+        val wifiBlocked = rules.wifiBlocked
+        val wifiCause = if (wifiBlocked) "metered" else null
         // A batch of links waiting for Wi-Fi carries on when it is back. Off this thread: the queue takes its own lock.
-        if (wifiBlocked || wifiOnlyOffline(g, n)) {
+        if (rules.wifiHeld) {
             wifiWasBlocked = true
         } else if (wifiWasBlocked) {
             wifiWasBlocked = false
             ctx?.let { app -> ioScope.launch { com.maglev.engine.videosites.PlaylistQueue.networkBack(app) } }
         }
-        // Only judged while the callback is registered and a network exists: no network at
-        // all is "offline", which these rules do not turn into a pause.
-        val linkKnown = n != null && n.monitoring && n.connected
-        // A sign-in page, not merely an unvalidated network.
-        val unvalidatedBlocked = linkKnown && n?.captivePortal == true
-        // Unlike the rules above, an unknown network counts as blocked for the VPN rule.
-        val vpnBlocked = vpnBlockedNow()
         val charging = p?.charging ?: true
         val level = p?.levelPct ?: 100
         val batteryBlocked = g.batteryCutoffPct > 0 && !charging && level < g.batteryCutoffPct
         val chargingBlocked = g.chargingOnly && !charging
 
-        // Same link check as Wi-Fi only (`unmeteredLink`); only judged while the link is known.
-        val seedMeteredBlocked = !g.seedOnMobileData && n != null && n.monitoring && n.connected && !n.unmeteredLink
-        send("seed_metered", !seedMeteredBlocked, force)
-        // The engine only splits bytes by network with this; it never pauses anything.
-        // Unknown (no callback, no network) counts as unmetered.
-        val metered = n != null && n.monitoring && n.connected && !n.unmeteredLink
+        val metered = rules.metered
         if (force || lastMetered != metered) {
             lastMetered = metered
             call { NativeCore.nativeSetNetworkMetered(metered) }
         }
-        if (force || storageReserveBlocked) send("storage_full", !storageReserveBlocked, force)
-        // The engine hold stays closed while offline (fail-closed: Rust drops offline for torrents, so opening it would let
-        // Wi-Fi-held torrents run on mobile data the moment a link returns). Only the shown block list says "offline".
-        send("wifi_only", !(wifiBlocked || wifiOnlyOffline(g, n)), force)
-        send("battery", !batteryBlocked, force)
-        send("charging_only", !chargingBlocked, force)
-        send("network_unvalidated", !unvalidatedBlocked, force)
-        send("vpn_required", !vpnBlocked, force)
+        val c = ctx
+        val st = c?.let { ScheduleManager.state(it) }
+        val held = c != null && ScheduleManager.isHeld(c)
+        val storageBlocked = storageReserveBlocked
+        val scheduleBlocked = st?.let { it.paused || held }
+        val inputs = GovernanceInputs(
+            observedNetwork, g, batteryBlocked, chargingBlocked, storageBlocked, scheduleBlocked, startupHeldForStop,
+        )
+        val inputsChanged = force || inputs != governanceInputs || observedNetwork !== governanceInputs?.network
+        if (force) startupPending = true
+        val releaseStartup = startupPending && !startupHeldForStop
+        // Restored transfers must see their scheduled speed limits on the first tick.
+        if (releaseStartup && st != null) applyLimits(st, force)
+        if (inputsChanged || retry || canRetryUnconfirmedGovernance()) {
+            if (inputsChanged) {
+                cancelGovernanceRetry()
+                governanceInputs = inputs
+            }
+            val applied = rules.applyTo(
+                batteryBlocked = batteryBlocked,
+                chargingBlocked = chargingBlocked,
+                // A failed forced pass may have skipped clearing a persisted reserve hold.
+                storageBlocked = storageBlocked,
+                scheduleBlocked = scheduleBlocked,
+                startupTag = if (releaseStartup) REASON_STARTUP else null,
+            ) { tag, allowed ->
+                val startupAllow = tag == REASON_STARTUP && allowed
+                // This comparison admits the startup release. The callback can publish again during JNI.
+                if (startupAllow && observedNetwork !== net?.snapshot) return@applyTo false
+                val confirmed = send(tag, allowed, force)
+                if (startupAllow && observedNetwork !== net?.snapshot) {
+                    send(tag, false, force = true)
+                    scope.launch { evaluateGovernance(force = false) }
+                    return@applyTo false
+                }
+                confirmed
+            }
+            if (releaseStartup && applied) startupPending = false
+            if (applied) cancelGovernanceRetry() else if (inputsChanged) scheduleGovernanceRetry()
+        }
         reconcileNetworkOff(networkOffWanted())
-        // Link downloads only: no network, or none Android validated, means "offline".
-        // Unknown (callback not registered) is never offline. onChanged re-runs this on every network change.
-        val offline = n != null && n.monitoring && (!n.connected || !n.validated)
-        send(TAG_OFFLINE, !offline, force)
 
         // The blocks that are ON, with detail. Compared by value; emitted only on a change.
         var blocksChanged = false
-        blocksChanged = setBlock("storage_full", storageReserveBlocked, null) or blocksChanged
-        blocksChanged = setBlock("offline", offline, null) or blocksChanged
-        blocksChanged = setBlock("network_unvalidated", unvalidatedBlocked, null) or blocksChanged
-        blocksChanged = setBlock("vpn_required", vpnBlocked, null) or blocksChanged
+        blocksChanged = setBlock("storage_full", storageBlocked, null) or blocksChanged
+        blocksChanged = setBlock("offline", rules.offline, null) or blocksChanged
+        blocksChanged = setBlock("network_unvalidated", rules.portal, null) or blocksChanged
+        blocksChanged = setBlock("vpn_required", rules.vpnBlocked, null) or blocksChanged
         blocksChanged = setBlock("wifi_only", wifiBlocked, mapOf("cause" to wifiCause)) or blocksChanged
         blocksChanged = setBlock("charging_only", chargingBlocked, null) or blocksChanged
         blocksChanged = setBlock(
             "battery", batteryBlocked,
             mapOf("thresholdPct" to g.batteryCutoffPct.toDouble(), "levelPct" to level.toDouble()),
         ) or blocksChanged
-        blocksChanged = setBlock("seed_metered", seedMeteredBlocked, null) or blocksChanged
+        blocksChanged = setBlock("seed_metered", rules.seedMeteredBlocked, null) or blocksChanged
 
-        val c = ctx
-        if (c == null) {
+        if (c == null || st == null) {
             if (blocksChanged) emitBlocks()
             return
         }
-        val st = ScheduleManager.state(c)
-        val held = ScheduleManager.isHeld(c)
         // Schedule allows transfers again but the service is down: start it. The service clears the hold.
         if (held && !st.paused) ScheduleManager.requestResumeIfAllowed(c)
-        send("schedule", !st.paused && !held, force)
         // The next boundary is when the current pause rule ends. Unknown (null) when only the hold is left.
         val resumesAt = if (st.paused) ScheduleManager.nextBoundaryEpoch(c) else null
         blocksChanged = setBlock("schedule", st.paused || held, mapOf("resumesAtMs" to resumesAt?.toDouble())) or blocksChanged
         if (blocksChanged) emitBlocks()
-        applyLimits(st, force)
+        if (!releaseStartup) applyLimits(st, force)
     }
 
     /** Fixed order, so the list never reshuffles when a block turns off and on. */
@@ -3508,11 +3580,13 @@ object EngineHost {
 
     // endregion
 
-    private fun send(reason: String, allowed: Boolean, force: Boolean) {
-        if (!force && lastAllowed[reason] == allowed) return
-        lastAllowed[reason] = allowed
-        call { NativeCore.nativeSetTransfersAllowed(allowed, reason) }
+    private fun send(reason: String, allowed: Boolean, force: Boolean): Boolean {
+        if (!force && lastAllowed[reason] == allowed) return true
+        val ok = isOk(call { NativeCore.nativeSetTransfersAllowed(allowed, reason) })
+        // A failed call may have changed Rust before its tick timed out. Retry either verdict.
+        lastAllowed[reason] = if (ok) allowed else null
         pollNow()
+        return ok
     }
 
     private fun checkAutoExit(torrents: List<Map<String, Any?>>) {
@@ -3947,14 +4021,17 @@ object EngineHost {
         StorageManager.clearCopied(c, key)
         mediaScanned.remove(key)
         copyFailedAt.remove(key)
+        copyNoAutoRetry.remove(key)
         val res = call { NativeCore.nativeRetryDownload(id, false) }
         if (isOk(res)) missingDownloads.remove(id)
         pollNow()
         return res
     }
 
-    /** True while a Wi-Fi only, VPN, battery, schedule or offline rule has transfers stopped. */
-    private fun governanceBlocked(): Boolean = lastAllowed.values.any { it == false }
+    /** Under the governance monitor, wait for startup and an allowed pass for the published default. */
+    private fun governanceBlocked(): Boolean =
+        !initialized || lastAllowed[REASON_STARTUP] != true || lastAllowed.values.any { it != true } ||
+            governanceInputs?.network !== net?.snapshot
 
     /**
      * Automatic retry of one link download (AutoRetry worker). Starts the engine in this process when needed.
@@ -3982,11 +4059,14 @@ object EngineHost {
             return false
         }
         if (!AutoRetry.retryable(d)) return false
-        if (governanceBlocked()) return null
-        AutoRetry.countRound(c, id)
-        val res = call { NativeCore.nativeRetryDownload(id, true) }
-        pollNow()
-        return isOk(res)
+        return synchronized(this) {
+            retryUnconfirmedGovernance()
+            if (governanceBlocked()) return null
+            AutoRetry.countRound(c, id)
+            val res = call { NativeCore.nativeRetryDownload(id, true) }
+            pollNow()
+            isOk(res)
+        }
     }
     fun removeDownload(id: String, deleteFiles: Boolean): Map<String, Any?> = removeDownload(id, deleteFiles, onlyUnfinished = false)
 
@@ -4016,6 +4096,7 @@ object EngineHost {
                 if (deleteFiles) deleteCopyTargets.add(key)
             }
             copyFailedAt.remove(key)
+            copyNoAutoRetry.remove(key)
             copyPendingSince.remove(key)
             mediaScanned.remove(key)
             missingDownloads.remove(id)
@@ -4277,6 +4358,7 @@ object EngineHost {
             if (!StorageManager.isStagingPath(c, folder) || StorageManager.isCopied(c, id, folder, treeStr)) continue
             val failedAt = copyFailedAt[id]
             if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < COPY_RETRY_MS) continue
+            if (copyNoAutoRetry.contains(id)) continue
             if (!copying.add(id)) continue
             ioScope.launch {
                 try {
@@ -4295,6 +4377,7 @@ object EngineHost {
         val treeStr = tree.toString()
         val (prefix, fellBack) = SafStorageManager.prepareSubfolderInTree(c, tree, sortedInto, cache)
         var error: String? = null
+        var cutOffBig = false
         val copiedRels = ArrayList<String>()
         // Where an earlier run of this copy saved each file. Only those files may be skipped or replaced.
         // A record made for another folder is not used here: a same-named file in this folder is the user's.
@@ -4314,7 +4397,11 @@ object EngineHost {
                 },
                 cache = cache,
             )
-            if (r.error != null) { error = r.error; break }
+            if (r.error != null) {
+                error = r.error
+                cutOffBig = r.notWhole && File(folder, rel).length() > FAT32_MAX_FILE
+                break
+            }
             val written = r.writtenRel ?: destRel
             if (recordedTarget != written) {
                 StorageManager.recordCopiedFile(c, id, rel, written, treeStr)
@@ -4329,6 +4416,7 @@ object EngineHost {
                 StorageManager.markSortFallback(c, id)
                 forceEmit = true
             }
+            copyNoAutoRetry.remove(id)
             if (copyFailedAt.remove(id) != null) Notifications.cancel(c, Notifications.copyFailedId(id))
             lastCopyError = null
             // Only when the tree resolves to a real path. Otherwise the document provider indexes it itself.
@@ -4338,6 +4426,10 @@ object EngineHost {
             }
         } else {
             val firstFailure = copyFailedAt.put(id, SystemClock.elapsedRealtime()) == null
+            if (cutOffBig) {
+                copyNoAutoRetry.add(id)
+                Log.i(TAG, "a cut-off copy over 4 GB waits for the folder to be picked again")
+            }
             lastCopyError = error
             forceEmit = true
             if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfTorrent(id), id, (detail["snapshot"] as? Map<*, *>)?.get("name") as? String ?: id)
@@ -4365,6 +4457,7 @@ object EngineHost {
             if (!StorageManager.isStagingPath(c, folder) || StorageManager.isCopied(c, key, folder, treeStr)) continue
             val failedAt = copyFailedAt[key]
             if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < COPY_RETRY_MS) continue
+            if (copyNoAutoRetry.contains(key)) continue
             if (!copying.add(key)) continue
             ioScope.launch {
                 try {
@@ -4437,6 +4530,7 @@ object EngineHost {
                     }
                 }
             }
+            copyNoAutoRetry.remove(key)
             if (copyFailedAt.remove(key) != null) Notifications.cancel(c, Notifications.copyFailedId(downloadId))
             lastCopyError = null
             val treePath = SafStorageManager.treeToPosixPath(tree)
@@ -4446,6 +4540,10 @@ object EngineHost {
             try { StorageManager.freeStagedDownload(c, folder, name, copiedRel) } catch (t: Throwable) { Log.w(TAG, "staged cleanup failed", t) }
         } else {
             val firstFailure = copyFailedAt.put(key, SystemClock.elapsedRealtime()) == null
+            if (outcome.notWhole && source.length() > FAT32_MAX_FILE) {
+                copyNoAutoRetry.add(key)
+                Log.i(TAG, "a cut-off copy over 4 GB waits for the folder to be picked again")
+            }
             lastCopyError = error ?: "Copy failed"
             forceEmit = true
             if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfDownload(key.removePrefix(DL_PREFIX)), key.removePrefix(DL_PREFIX), name)

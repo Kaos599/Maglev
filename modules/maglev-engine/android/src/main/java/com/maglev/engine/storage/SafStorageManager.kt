@@ -568,7 +568,7 @@ object SafStorageManager {
     }
 
     /** What [copyTorrentFileIntoTree] did. [writtenRel] is the path in the tree the file now has. */
-    data class FileCopy(val error: String?, val writtenRel: String?)
+    data class FileCopy(val error: String?, val writtenRel: String?, val notWhole: Boolean = false)
 
     /**
      * Copies one torrent file into the tree at [relativePath] and never replaces a file Maglev didn't write. [earlier]
@@ -650,7 +650,7 @@ object SafStorageManager {
             cache = cache,
             dirKey = dirKey,
         )
-        return if (out.error != null) (FileCopy(out.error, null) to out.createFailed) else done(FileCopy(null, relOf(out.name ?: targetLeaf)))
+        return if (out.error != null) (FileCopy(out.error, null, out.notWhole) to out.createFailed) else done(FileCopy(null, relOf(out.name ?: targetLeaf)))
     }
 
     /** What [copyNewFileIntoTree] did. [error] is null on success; [uri] and [name] name the document it created. */
@@ -662,6 +662,8 @@ object SafStorageManager {
         val resolvedSubfolder: String? = null,
         /** The document couldn't be created at all: the folder handle may be gone. */
         val createFailed: Boolean = false,
+        /** The copy was cut off: the folder held less than the whole file (a FAT32 card stops at 4 GB). */
+        val notWhole: Boolean = false,
     )
 
     /** Resolves `<tree>/<subfolder>` when writable, or returns `"" to true` (fall back to tree root) if blocked. */
@@ -708,14 +710,27 @@ object SafStorageManager {
             }
         }
         if (pendingKey != null) {
-            // The earlier run renamed its verified temp and died before it was marked copied: the file is ours.
+            // An earlier run made this copy and died before it was marked copied. Only the exact document it made, in the
+            // folder it made it in, is looked at. A mark from another folder (the download folder changed since), one
+            // whose document is gone or renamed, or a mark from an older build that holds only a name is cleared and
+            // nothing is touched, so a file of the user's that only shares the name is never adopted or deleted.
             val pending = StorageManager.pendingFinal(context, pendingKey)
             if (pending != null) {
-                val doneSub = dir.findFile(pending)
-                val doneRoot = if (doneSub == null && dir != root) root.findFile(pending) else null
-                val done = doneSub ?: doneRoot
-                if (done != null && done.isFile && done.length() == source.length()) {
-                    return CopyOutcome(null, done.uri, done.name ?: pending, fellBack || doneRoot != null, if (doneRoot != null) null else actualSub)
+                val inRoot = dir != root && pending.folder == root.uri.toString()
+                val sameFolder = inRoot || pending.folder == dir.uri.toString()
+                val done = pending.doc?.takeIf { sameFolder }
+                    ?.let { try { DocumentFile.fromSingleUri(context, Uri.parse(it)) } catch (_: Exception) { null } }
+                    ?.takeIf { try { it.isFile && it.name == pending.name } catch (_: Exception) { false } }
+                if (done != null) {
+                    when (landed(context, done.uri, source.length())) {
+                        Landed.WHOLE -> return CopyOutcome(null, done.uri, pending.name, fellBack || inRoot, if (inRoot) null else actualSub)
+                        // It may well be whole, so it stays with its mark and the phone copy stays; the next run checks it again.
+                        Landed.UNREADABLE -> return CopyOutcome(unreadable(pending.name), null, null)
+                        // Proven cut off, and Maglev made it, so it goes. When it can't, the mark stays for the next run.
+                        Landed.SHORT -> if (!deleteDocument(context, done.uri)) {
+                            return CopyOutcome(notWhole(pending.name), null, null, notWhole = true)
+                        }
+                    }
                 }
                 StorageManager.clearPendingFinal(context, pendingKey)
             }
@@ -733,17 +748,153 @@ object SafStorageManager {
         false
     }
 
-    /** Streams [source] into the document at [uri] and returns null when the written size matches. */
-    private fun writeVerified(context: Context, doc: DocumentFile, source: File, label: String): String? {
+    /**
+     * What [writeVerified] found: [error] is null when the copy is all there; [short] when it was proven cut off;
+     * [unreadable] when it was written in full but couldn't be read back, so it may well be whole.
+     */
+    private data class Written(val error: String?, val short: Boolean = false, val unreadable: Boolean = false)
+
+    /** Streams [source] into the document at [doc] and checks that the copy is really all there ([landed]). */
+    private fun writeVerified(context: Context, doc: DocumentFile, source: File, label: String): Written {
         return try {
             context.contentResolver.openOutputStream(doc.uri, "wt")?.use { out ->
                 source.inputStream().use { it.copyTo(out, 256 * 1024) }
                 out.flush()
-            } ?: return "Couldn't write $label in your folder."
-            if (doc.length() != source.length()) "Copy of $label didn't finish. Maglev will try again." else null
+                syncOut(out)
+            } ?: return Written("Couldn't write $label in your folder.")
+            val found = landed(context, doc.uri, source.length())
+            if (found != Landed.WHOLE) android.util.Log.w(LOG_TAG, "copy check after the write: $found")
+            when (found) {
+                Landed.WHOLE -> Written(null)
+                Landed.SHORT -> Written(notWhole(label), short = true)
+                Landed.UNREADABLE -> Written(unreadable(label), unreadable = true)
+            }
         } catch (e: Exception) {
-            e.message ?: "Copy failed for $label"
+            // A write or sync that stopped part way (a FAT32 card at 4 GB answers EFBIG or EIO) leaves a copy that is
+            // cut off: said so, so the caller doesn't write the whole file to that folder again every minute.
+            val after = landed(context, doc.uri, source.length())
+            android.util.Log.w(LOG_TAG, "copy into the folder failed: ${e.javaClass.simpleName} errno=${errnoOf(e)} copy=$after")
+            Written(e.message ?: "Copy failed for $label", short = after == Landed.SHORT)
         }
+    }
+
+    private const val LOG_TAG = "MaglevSaf"
+
+    /** The errno of the first ErrnoException in [e]'s causes, or null. */
+    private fun errnoOf(e: Throwable): Int? {
+        var t: Throwable? = e
+        var depth = 0
+        while (t != null && depth++ < 8) {
+            if (t is android.system.ErrnoException) return t.errno
+            t = t.cause
+        }
+        return null
+    }
+
+    /**
+     * Pushes what was written to the storage before the check, so an error writing it back fails the copy. A stream that
+     * is not a file the system can sync (a pipe from a provider) answers EINVAL or EROFS and is left as it is.
+     */
+    private fun syncOut(out: java.io.OutputStream) {
+        val fd = (out as? java.io.FileOutputStream)?.fd ?: return
+        try {
+            android.system.Os.fsync(fd)
+        } catch (e: android.system.ErrnoException) {
+            if (e.errno != android.system.OsConstants.EINVAL && e.errno != android.system.OsConstants.EROFS) throw e
+        }
+    }
+
+    /** A copy that is cut off: the folder (a FAT32 card stops at 4 GB) couldn't hold it, and the phone copy stays. */
+    private fun notWhole(label: String) = "Your folder couldn't hold all of $label, so it stays on the phone."
+
+    /** A copy that can't be read back: nothing says why, so the words don't blame the folder's space. */
+    private fun unreadable(label: String) = "Couldn't save $label to your folder."
+
+    /** What [landed] found. */
+    enum class Landed { WHOLE, SHORT, UNREADABLE }
+
+    /**
+     * Whether the document at [uri] really holds [expected] bytes. For a regular file, WHOLE only when a fresh read
+     * handle reports that size and the last byte reads back; SHORT when the size differs or the last byte is past the
+     * end. Android's file layer can cut a write off at a FAT32 card's 4 GB limit with no error while the document's own
+     * size (DocumentFile.length(), the provider's size column) still says the full size, so those are not trusted.
+     * Some folder providers hand out a pipe instead, whose size says nothing and which can't read at an offset: those
+     * are read to the end and counted ([countedLength]). UNREADABLE when it can't be opened or read, which proves
+     * nothing either way, so a copy is never deleted for it. Only WHOLE lets the phone copy go.
+     */
+    fun landed(context: Context, uri: Uri, expected: Long): Landed {
+        val byHandle: Landed? = try {
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return Landed.UNREADABLE
+            pfd.use { regularFileCheck(it.fileDescriptor, expected) }
+        } catch (e: Exception) {
+            android.util.Log.w(LOG_TAG, "copy check could not read: ${e.javaClass.simpleName} errno=${errnoOf(e)}")
+            return Landed.UNREADABLE
+        }
+        return byHandle ?: countedLength(context, uri, expected)
+    }
+
+    /**
+     * The size and last byte of a regular file meant to be [expected] long, or null when the handle is not a regular
+     * file (a pipe or a socket) or can't read at an offset, so its bytes are counted instead.
+     */
+    private fun regularFileCheck(fd: java.io.FileDescriptor, expected: Long): Landed? {
+        val st = android.system.Os.fstat(fd)
+        if (!android.system.OsConstants.S_ISREG(st.st_mode)) return null
+        return when {
+            st.st_size != expected -> Landed.SHORT
+            expected == 0L -> Landed.WHOLE
+            else -> lastByte(fd, expected)
+        }
+    }
+
+    /**
+     * Reads the last byte of a file meant to be [expected] long. Past the end (0 bytes), or an offset the drive can't
+     * hold (EINVAL, EFBIG, EOVERFLOW, ENXIO: a FAT32 card asked for a byte past 4 GB), it is cut off. A handle that
+     * can't read at an offset (ESPIPE) answers null, so the bytes are counted instead.
+     */
+    private fun lastByte(fd: java.io.FileDescriptor, expected: Long): Landed? = try {
+        if (android.system.Os.pread(fd, ByteArray(1), 0, 1, expected - 1) == 1) Landed.WHOLE else Landed.SHORT
+    } catch (e: android.system.ErrnoException) {
+        val pastEnd = e.errno == android.system.OsConstants.EINVAL || e.errno == android.system.OsConstants.EFBIG ||
+            e.errno == android.system.OsConstants.EOVERFLOW || e.errno == android.system.OsConstants.ENXIO
+        android.util.Log.w(LOG_TAG, "copy check: last byte errno=${e.errno}")
+        when {
+            e.errno == android.system.OsConstants.ESPIPE -> null
+            pastEnd -> Landed.SHORT
+            else -> Landed.UNREADABLE
+        }
+    }
+
+    /**
+     * Reads the document at [uri] to its end through a fresh handle and counts the bytes: [expected] is WHOLE, fewer is
+     * SHORT. A read that fails, a provider that closed its end of the pipe with an error, or more bytes than were sent
+     * prove nothing about a cut, so those are UNREADABLE.
+     */
+    private fun countedLength(context: Context, uri: Uri, expected: Long): Landed = try {
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+        if (pfd == null) {
+            Landed.UNREADABLE
+        } else {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                val buf = ByteArray(256 * 1024)
+                var total = 0L
+                while (total <= expected) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                }
+                // A provider that failed part way closes its end with the error, which a plain end of stream hides.
+                pfd.checkError()
+                when {
+                    total == expected -> Landed.WHOLE
+                    total < expected -> Landed.SHORT
+                    else -> Landed.UNREADABLE
+                }
+            }
+        }
+    } catch (e: Exception) {
+        android.util.Log.w(LOG_TAG, "copy check could not count: ${e.javaClass.simpleName} errno=${errnoOf(e)}")
+        Landed.UNREADABLE
     }
 
     /** The old direct write: create [name] and fill it. Used when the provider can't rename. Deletes only what it made. */
@@ -754,15 +905,25 @@ object SafStorageManager {
         source: File,
         cache: SafDocumentCache? = null,
         dirKey: String = "",
+        pendingKey: String? = null,
     ): CopyOutcome {
         val target = dir.createFile(mimeFor(name), name) ?: return CopyOutcome("Couldn't create $name in your folder.", null, null, createFailed = true)
         val actualName = target.name ?: name
         cache?.putChild(dirKey, actualName, target)
-        val err = writeVerified(context, target, source, name)
-        if (err != null) {
-            val deleted = try { target.delete() } catch (_: Exception) { false }
-            if (deleted) cache?.removeChild(dirKey, actualName)
-            return CopyOutcome(err, null, null)
+        // Marked as Maglev's own before any byte goes in, so a run after process death checks this exact document.
+        if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, actualName, dir.uri.toString(), target.uri.toString())
+        val written = writeVerified(context, target, source, name)
+        if (written.error != null) {
+            // A copy written in full that can't be read back may well be whole, so it stays, with its mark when it has
+            // one, so the next run checks this same document and makes no second copy. Any other failure goes.
+            if (!written.unreadable) {
+                val deleted = try { target.delete() } catch (_: Exception) { false }
+                if (deleted) {
+                    cache?.removeChild(dirKey, actualName)
+                    pendingKey?.let { StorageManager.clearPendingFinal(context, it) }
+                }
+            }
+            return CopyOutcome(written.error, null, null, notWhole = written.short)
         }
         return CopyOutcome(null, target.uri, actualName)
     }
@@ -832,31 +993,34 @@ object SafStorageManager {
                 val target = targetName()
                 onTarget?.invoke(target)
                 clearTarget(target)?.let { return CopyOutcome(it, null, null) }
-                writeDirect(context, dir, target, source, cache, dirKey)
+                writeDirect(context, dir, target, source, cache, dirKey, pendingKey)
             }
         }
 
-        val err = writeVerified(context, tmp, source, first)
-        if (err != null) {
+        val written = writeVerified(context, tmp, source, first)
+        if (written.error != null) {
+            // Even a temp that can't be read back goes: it holds nothing the phone copy doesn't, and keeping one per
+            // try would fill the folder with copies that never get a real name.
             if (removeTemp(context, tmpKey)) cache?.removeChild(dirKey, actualTmpName)
-            return CopyOutcome(err, null, null)
+            return CopyOutcome(written.error, null, null, notWhole = written.short)
         }
 
         // Name choice, clearing the old file and the rename run under one lock per folder, so two copies that finish
         // with the same name cannot pick the same free name or delete the file the other just placed. The byte copy
         // above stays outside it.
-        return synchronized(lockFor(dir.uri)) {
+        val placed = synchronized(lockFor(dir.uri)) {
             // Refresh this directory's listing under the lock so concurrent jobs (or uncached writers) can't cause
             // a stale name collision or deletion. FreeName.pick still probes the single refreshed listing.
             cache?.invalidateChildren(dirKey)
             // The temp now holds every byte. From here it is deleted only once the final name holds them too.
             val target = targetName()
-            if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, target)
+            // The folder and the document go with the name, so a later run only ever looks at this exact file.
+            if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, target, dir.uri.toString(), tmp.uri.toString())
             onTarget?.invoke(target)
             clearTarget(target)?.let {
                 // The old file is still there, so nothing was lost; the source also stays until a copy succeeds.
                 if (removeTemp(context, tmpKey)) cache?.removeChild(dirKey, actualTmpName)
-                return CopyOutcome(it, null, null)
+                return@synchronized CopyOutcome(it, null, null)
             }
             val renamed = try { DocumentsContract.renameDocument(context.contentResolver, tmp.uri, target) } catch (_: Exception) { null }
             if (renamed != null) {
@@ -865,7 +1029,7 @@ object SafStorageManager {
                 val finalName = finalDoc?.name ?: target
                 cache?.removeChild(dirKey, actualTmpName)
                 if (finalDoc != null) cache?.putChild(dirKey, finalName, finalDoc) else cache?.invalidateChildren(dirKey)
-                return CopyOutcome(null, renamed, finalName)
+                return@synchronized CopyOutcome(null, renamed, finalName)
             }
             // A provider can fail the call after doing the rename: the temp then already has its final name.
             val now = DocumentFile.fromSingleUri(context, tmp.uri)
@@ -874,18 +1038,34 @@ object SafStorageManager {
                 StorageManager.forgetTemp(context, tmpKey)
                 cache?.removeChild(dirKey, actualTmpName)
                 cache?.putChild(dirKey, nowName, now)
-                return CopyOutcome(null, now.uri, nowName)
+                return@synchronized CopyOutcome(null, now.uri, nowName)
             }
-            val direct = writeDirect(context, dir, target, source, cache, dirKey)
+            val direct = writeDirect(context, dir, target, source, cache, dirKey, pendingKey)
             if (direct.error == null) {
                 if (removeTemp(context, tmpKey)) cache?.removeChild(dirKey, actualTmpName)
-                return direct
+                return@synchronized direct
             }
             // Neither the rename nor a direct write worked. The verified temp stays so the bytes are not lost, and it is
             // taken off the startup cleanup record so nothing deletes it behind the user's back.
             StorageManager.forgetTemp(context, tmpKey)
-            return CopyOutcome("Couldn't finish saving $target in your folder. The copy is kept as $actualTmpName.", null, null)
+            return@synchronized CopyOutcome("Couldn't finish saving $target in your folder. The copy is kept as $actualTmpName.", null, null)
         }
+        // Checked again under its final name before the caller frees the phone copy or marks it copied, outside the
+        // folder lock, since reading a card can be slow.
+        val placedUri = placed.uri
+        if (placed.error != null || placedUri == null) return placed
+        // The document under its final name (a rename can give it a new address), for a run after process death.
+        if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, placed.name ?: first, dir.uri.toString(), placedUri.toString())
+        val found = landed(context, placedUri, source.length())
+        if (found == Landed.WHOLE) return placed
+        val label = placed.name ?: first
+        // Proven cut off, and Maglev just made it, so it goes; when it can't be deleted, the mark stays and the next run
+        // checks it again. One that can't be read back may well be whole, so it stays with its mark for the next run.
+        if (found == Landed.SHORT && deleteDocument(context, placedUri)) {
+            pendingKey?.let { StorageManager.clearPendingFinal(context, it) }
+            cache?.invalidateChildren(dirKey)
+        }
+        return CopyOutcome(if (found == Landed.SHORT) notWhole(label) else unreadable(label), null, null, notWhole = found == Landed.SHORT)
     }
 
     /**

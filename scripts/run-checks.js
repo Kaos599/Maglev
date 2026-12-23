@@ -104,6 +104,7 @@ test-browser-tabs-ui|browser|Tabs, link menu, pop-up card and settings on the sc
 test-browser-find|browser|Find in page and text size, Kotlin to screens.
 test-tab-swipe|browser|Address bar swipe between tabs and its pref.
 test-browser-history-ui|browser|History screens are wired to the store.
+test-sheet-dismissal|browser|Closing or retrying a sheet retires late results and canceled drags keep it open.
 test-browser-overlay|browser|Browser controls float over the page; download sheets are floating cards.
 test-speed-totals|transfers,settings|The speed totals strip is off by default and the setting persists.
 test-fdroid-repo|build|The F-Droid repo build is secret-gated, split APKs only, no keys published.

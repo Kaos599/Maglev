@@ -2,6 +2,7 @@ package com.maglev.engine.share
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import java.io.File
 import java.security.MessageDigest
@@ -33,6 +34,7 @@ object ShareHandoff {
     private const val KEY_LINK = "link"
     private const val KEY_AT = "at"
     private const val KEY_TRUSTED = "trusted"
+    private const val REPICK_PREFIX = "maglev-internal-repick:"
 
     private const val COPY_DIR = "share-handoff"
     private const val MAX_COPY_BYTES = 10 * 1024 * 1024
@@ -47,6 +49,7 @@ object ShareHandoff {
     private val ROUTES = Regex("^maglev://(from/(tile|notification)|free-space|settings/(updates|storage)|torrent/[^/?#\\s]+|debrid/[^/?#\\s]+|(add-torrent|search|choose-videos|download-options|browser)\\?\\S*)$")
 
     private val lock = Any()
+    private val writeGuard = HandoffWriteGuard()
 
     /** True once something may be waiting, false once the store is known empty, null when this process has not looked yet. */
     @Volatile private var waiting: Boolean? = null
@@ -68,17 +71,42 @@ object ShareHandoff {
      * Stores [link], replacing whatever is still waiting: the newest thing is the one to show. [trustedUrl] is a link the
      * card vouches for (a video site the user shared); it is marked as trusted when the entry is taken.
      */
-    fun put(context: Context, link: String, trustedUrl: String? = null) {
-        synchronized(lock) {
-            context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-                .putString(KEY_LINK, link)
-                .putLong(KEY_AT, System.currentTimeMillis())
-                .putString(KEY_TRUSTED, trustedUrl)
-                .commit() // blocking on purpose: it must be on disk before the app is started
-            waiting = true
+    fun put(context: Context, link: String, trustedUrl: String? = null): Boolean {
+        if (link.startsWith(REPICK_PREFIX, ignoreCase = true) ||
+            link == "/add-torrent?repick=queue" || link == "/add-torrent?repick=download") return false
+        return store(context, link, trustedUrl)
+    }
+
+    /** Only the card can put this command; ordinary incoming links cannot use the reserved prefix. */
+    fun putTorrentRepick(context: Context, queued: Boolean): Boolean =
+        store(context, REPICK_PREFIX + if (queued) "queue" else "download", null)
+
+    /** Change an existing field on every clear, including a retry after a failed in-memory clear. */
+    private fun clearPending(prefs: SharedPreferences): Boolean {
+        val next = nextHandoffClearStamp(prefs.getLong(KEY_AT, 0L))
+        return prefs.edit().clear().putLong(KEY_AT, next).commit()
+    }
+
+    private fun store(context: Context, link: String, trustedUrl: String?): Boolean {
+        val committed = synchronized(lock) {
+            writeGuard.forgetPendingTake()
+            val committed = try {
+                val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+                writeGuard.replace({ clearPending(prefs) }) {
+                    prefs.edit().putString(KEY_LINK, link)
+                        .putLong(KEY_AT, System.currentTimeMillis())
+                        .putString(KEY_TRUSTED, trustedUrl).commit()
+                }
+            } catch (_: Exception) {
+                writeGuard.record(false)
+                false
+            }
+            waiting = committed
+            committed
         }
         // A running app is told so it need not wait for an app-state change (split-screen keeps it resumed).
-        MaglevQuickShareModule.notifyWaiting()
+        if (committed) MaglevQuickShareModule.notifyWaiting()
+        return committed
     }
 
     /**
@@ -89,18 +117,19 @@ object ShareHandoff {
     fun take(context: Context, startUp: Boolean): String? {
         if (startUp) sweepCopies(context)
         synchronized(lock) {
+            if (!writeGuard.canTake() && !writeGuard.hasPendingTake()) return null
             if (!startUp && waiting == false) return null
             val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-            val link = prefs.getString(KEY_LINK, null)
-            val trusted = prefs.getString(KEY_TRUSTED, null)
-            val at = prefs.getLong(KEY_AT, 0L)
-            if (link != null) prefs.edit().clear().commit()
-            waiting = false
-            if (link == null) return null
-            val age = System.currentTimeMillis() - at
-            if (link.isBlank() || age !in 0..(if (startUp) MAX_AGE_MS else WARM_MAX_AGE_MS)) return null
-            if (trusted != null) TrustedShare.record(trusted)
-            return link
+            val candidate = if (writeGuard.hasPendingTake()) null else prefs.getString(KEY_LINK, null)?.let {
+                // Keep the first take's expiry across a failed removal and a later warm resume.
+                HandoffEntry(it, prefs.getLong(KEY_AT, 0L), prefs.getString(KEY_TRUSTED, null),
+                    if (startUp) MAX_AGE_MS else WARM_MAX_AGE_MS)
+            }
+            val entry = writeGuard.take(candidate) { clearPending(prefs) }
+            waiting = writeGuard.hasPendingTake()
+            if (entry == null || !entry.isFresh(System.currentTimeMillis())) return null
+            if (entry.trusted != null) TrustedShare.record(entry.trusted)
+            return entry.link
         }
     }
 
@@ -110,8 +139,11 @@ object ShareHandoff {
      */
     fun drop(context: Context) {
         synchronized(lock) {
-            if (waiting == false) return
-            context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().clear().commit()
+            writeGuard.forgetPendingTake()
+            if (waiting == false && writeGuard.canTake()) return
+            writeGuard.invalidate {
+                clearPending(context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE))
+            }
             waiting = false
         }
     }

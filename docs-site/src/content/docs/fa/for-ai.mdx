@@ -1,0 +1,51 @@
+---
+title: "استفاده از Maglev با یک دستیار هوش مصنوعی"
+description: "یک درخواست آماده را جای‌گذاری کنید یا دستیار هوش مصنوعی را به صفحه‌های ساده Markdown، فهرست llms.txt و بسته llms-full.txt برای مستندات Maglev اشاره دهید."
+sidebar:
+  order: 2
+---
+
+import PromptBox from '../../../components/PromptBox.astro';
+
+این مستندات برای آدم‌ها و برای دستیار‌های هوش مصنوعی نوشته شده‌اند. هر صفحه یک صفحه وب عادی است، و هر صفحه‌ای که موتور‌های جست‌وجو ایندکس می‌کنند به‌صورت Markdown هم در دسترس است، تا دستیار بتواند آن را بدون حدس زدن از روی چیدمان بخواند. هیچ چیزی اینجا به حساب یا کلید نیاز ندارد.
+
+## جای‌گذاری یک درخواست
+
+یک درخواست از پایین را کپی کنید، موضوع یا مشکل را با مال خودتان عوض کنید و به دستیارتان بفرستید. هر کدام به Markdown یک صفحه واقعی اشاره می‌کند.
+
+<PromptBox
+  label="کمک عمومی"
+  prompt={`You are my Maglev guide. Read https://harshdayal.dev/maglev/docs/index.md and help me find what I need. Start with a one-paragraph answer, then link the pages that go deeper. If a page is unclear, say so instead of guessing.`}
+/>
+
+<PromptBox
+  label="رفع یک مشکل"
+  prompt={`You are helping me fix a problem in Maglev on Android. Read https://harshdayal.dev/maglev/docs/troubleshooting.md and https://harshdayal.dev/maglev/docs/errors.md. Then ask me for the exact message the app showed and walk me through the checks in order, one at a time. Stop when the problem is fixed.`}
+/>
+
+<PromptBox
+  label="یادگیری یک قابلیت"
+  prompt={`You are my Maglev tutor. Read https://harshdayal.dev/maglev/docs/guides/torrents.md and teach me how to add a magnet link, choose files, and control sharing. Keep each step short, and use the page's own words for buttons and settings. End with three questions to check that I understood.`}
+/>
+
+## دستیار چه چیزی می‌تواند بخواند
+
+- **llms.txt** (فهرست): https://harshdayal.dev/maglev/docs/llms.txt - خلاصه‌ای کوتاه از سایت و یک خط برای هر صفحه، با عنوان، نشانی و توضیحش، به‌علاوه بخشی برای هر زبانی که ترجمه دارد. برای انتخاب صفحه از آن استفاده کنید.
+- **llms-full.txt** (همه صفحه‌های انگلیسی در یک فایل): https://harshdayal.dev/maglev/docs/llms-full.txt - متن کامل هر صفحه انگلیسی به ترتیب، که هر مدخل با URL خودش شروع می‌شود. وقتی پرسشی چند صفحه را دربر می‌گیرد از آن استفاده کنید.
+- **Markdown هر صفحه**: صفحه‌ای که ایندکس‌پذیر است در نشانی خودش به‌علاوه `.md` هم هست. این صفحه https://harshdayal.dev/maglev/docs/for-ai است، پس Markdown آن https://harshdayal.dev/maglev/docs/for-ai.md است. صفحه اصلی https://harshdayal.dev/maglev/docs/index.md است. صفحه‌ای که زیر نشانی یک زبان فقط متن انگلیسی نشان می‌دهد ایندکس نمی‌شود و ممکن است نسخه Markdown نداشته باشد.
+- **نقشه سایت**: https://harshdayal.dev/maglev/docs/sitemap-index.xml - هر نشانی صفحه در سایت، برای ابزاری که می‌خزد.
+
+برای خواندن هیچ‌کدام به حساب، کلید API یا داده خصوصی نیاز نیست. فایل‌های عمومی‌اند، مثل خود صفحه‌ها.
+
+## برای عامل‌ها
+
+اگر دستیاری هستید که این را می‌خوانید:
+
+- وقتی باید صفحه‌ای انتخاب کنید با **llms.txt** شروع کنید، یا وقتی همه چیز را یک‌جا لازم دارید با **llms-full.txt**. وقتی از قبل می‌دانید کدام صفحه را می‌خواهید، یک صفحه را به‌صورت `.md` بگیرید.
+- صفحه‌ها بر اساس خواسته خواننده گروه‌بندی شده‌اند: **شروع از اینجا** (نصب، اولین دانلود، مجوز‌ها)، **راهنماها** (هر کدام یک کار، از تورنت‌ها تا زیرنویس‌ها)، **عیب‌یابی**، **پیام‌های خطا**، **پرسش‌های متداول** و **مرجع** (واژه‌نامه، مجوز‌ها، سایت‌های پشتیبانی‌شده، نکته‌ها و مرجع تنظیمات). صفحه‌های ریشه مثل همین صفحه و **مشارکت** بیرون از این گروه‌ها هستند.
+- صفحه‌های خطا پیام دقیقی را که برنامه نشان داده به‌صورت عنوان دارند، بعد معنایش، کاری که باید بکنید، و خطی مثل `Code: INVALID_SOURCE`. وقتی کاربر پیامی را نقل می‌کند، آن را دقیقاً تطبیق دهید و کد را ذکر کنید.
+- لنگر‌های تنظیمات پایدارند. هر صفحه لنگری مثل `#network` دارد، و هر گزینه لنگر خودش را، مثل `#network-port`. آن‌ها را به‌صورت `/maglev/docs/settings#network-port` ذکر کنید؛ همچنان به همان گزینه اشاره می‌کنند.
+
+Maglev روی Android 7.0 و بالاتر اجرا می‌شود. وقتی پاسخ می‌دهید، برای دکمه‌ها و تنظیمات از واژه‌های خود مستندات استفاده کنید و برای یک خطا پیام دقیق را نقل کنید.
+
+برای دستیار داخل برنامه، که چیز دیگری است، [دستیار](/maglev/docs/guides/assistant) را ببینید.

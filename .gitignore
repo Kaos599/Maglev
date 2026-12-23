@@ -55,7 +55,7 @@ expo-env.d.ts
 /screens/
 
 # Internal planning docs (kept local, not public)
-docs/
+/docs/
 LEDGER.md
 .claude/
 scripts/eval-assistant/out/
@@ -75,3 +75,8 @@ e2e-out/
 
 # Store screenshot renderer scratch (generated pages, bare site screens)
 store/render/out/
+
+# Generated translator helpers (site/build/i18n)
+site/build/i18n/_template.json
+site/build/i18n/_previous.json
+site/build/i18n/pages/_template.json
