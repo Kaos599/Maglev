@@ -49,6 +49,15 @@ export interface SheetProps {
    * reduced). The place to focus a field: focusing earlier raises no keyboard on Android.
    */
   onOpened?: () => void;
+  /**
+   * Sheet layout:
+   * - `docked` (default): anchored to the bottom edge with rounded top corners.
+   * - `floating`: compact inset card with `spacing.lg` margins and `radius.xl` corners on all sides.
+   * - `full`: full viewport height with header drag dismissal isolated from body gestures.
+   */
+  variant?: 'docked' | 'floating' | 'full';
+  /** Pinned below the body. In a scrolling full sheet the actions scroll into reach if the header and footer overflow. */
+  footer?: React.ReactNode;
 }
 
 const MAX_NAME = 120;
@@ -106,6 +115,8 @@ function SheetContent({
   scroll = true,
   onOpened,
   returnFocusRef,
+  variant = 'docked',
+  footer,
   onUnmounted,
 }: SheetProps & { onUnmounted: () => void }) {
   const { colors } = useTheme();
@@ -113,6 +124,9 @@ function SheetContent({
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const m = useMotion();
+  const isFloating = variant === 'floating';
+  const isFull = variant === 'full';
+  const scrollFrame = scroll && (isFloating || isFull);
   // Android with edge-to-edge does not resize the window for the keyboard, and KeyboardAvoidingView is unreliable
   // in a Modal: pad by how much the keyboard actually covers the sheet's window. iOS keeps KeyboardAvoidingView.
   const { ref: kbRef, inset } = useKeyboardInset(Platform.OS === 'android');
@@ -126,8 +140,16 @@ function SheetContent({
   const kbPadStyle = useAnimatedStyle(() => ({ paddingBottom: kbPad.value }));
   useOverlayTracking(visible, 'sheet', testID);
 
+  // Floating cards sit above the bottom edge, so slide-in/out must travel past that gap to clear the screen.
+  const bottomMargin = isFloating ? (kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg)) : 0;
+  const bottomMarginSV = useSharedValue(bottomMargin);
+  useEffect(() => {
+    bottomMarginSV.value = bottomMargin;
+  }, [bottomMargin, bottomMarginSV]);
+
   // Points below the resting place. Starts off screen; the first layout slides it in.
   const offset = useSharedValue(height);
+  const closing = useSharedValue(!visible);
   const sheetH = useSharedValue(0);
   const pendingOpen = useRef(true);
   const [lockedH, setLockedH] = useState(0);
@@ -197,6 +219,16 @@ function SheetContent({
     focusNode(titleRef.current, m.disabled ? 100 : m.base + 100);
   }, [m, offset, focusNode, markSlideDone]);
 
+  // If the title changes while the sheet is already open (e.g. moving to the next Cloudflare check), re-focus it.
+  const prevTitle = useRef(title);
+  useEffect(() => {
+    if (title === prevTitle.current) return;
+    prevTitle.current = title;
+    if (visible && !pendingOpen.current) {
+      focusNode(titleRef.current, 100);
+    }
+  }, [title, visible, focusNode]);
+
   // The next mount measures again and slides in from there.
   const unmount = useCallback(() => {
     pendingOpen.current = true;
@@ -212,6 +244,8 @@ function SheetContent({
   }, [onUnmounted]);
 
   useEffect(() => {
+    // A gesture already in flight can outlive its enabled flag and interrupt the exit animation.
+    closing.value = !visible;
     if (visible) {
       openerRef.current = recentlyPressed();
       if (overlayRef.current === null) overlayRef.current = overlayOpened();
@@ -230,7 +264,7 @@ function SheetContent({
       snapBackTimer.current = null;
     }
     cancelAnimation(offset);
-    const to = sheetH.value > 0 ? sheetH.value : height;
+    const to = sheetH.value > 0 ? sheetH.value + bottomMargin : height;
     if (m.disabled) {
       offset.value = to;
       unmount();
@@ -250,11 +284,11 @@ function SheetContent({
       if (stableHeight) setLockedH((p) => (h > p ? h : p));
       if (pendingOpen.current && visible) {
         pendingOpen.current = false;
-        offset.value = h;
+        offset.value = h + bottomMargin;
         open();
       }
     },
-    [open, offset, sheetH, visible, stableHeight],
+    [open, offset, sheetH, visible, stableHeight, bottomMargin],
   );
 
   const reduce = m.disabled;
@@ -262,6 +296,7 @@ function SheetContent({
   const easing = m.easing;
   // A sheet whose owner ignores onClose while busy must not be left invisible over a live Modal; wait out the slide-out first.
   const requestCloseFromDrag = useCallback(() => {
+    if (!visibleRef.current) return;
     onClose();
     if (snapBackTimer.current) clearTimeout(snapBackTimer.current);
     snapBackTimer.current = setTimeout(() => {
@@ -273,20 +308,23 @@ function SheetContent({
     }, reduce ? 150 : base + 150);
   }, [onClose, offset, reduce, base]);
 
+  // Only the handle and title can dismiss. A canceled swipe must settle back even past the threshold.
   const pan = usePanGesture({
     enabled: visible,
-    // Vertical only: a sideways swipe on the title is left alone.
-    activeOffsetY: [-8, 8],
+    // A tall title can fill the scroll area. Leave upward swipes there to the scroller.
+    activeOffsetY: scrollFrame ? 8 : [-8, 8],
     failOffsetX: [-24, 24],
     onUpdate: (e) => {
       'worklet';
+      if (closing.value) return;
       offset.value = sheetDragOffset(e.translationY);
     },
     onDeactivate: (e) => {
       'worklet';
+      if (closing.value) return;
       const h = sheetH.value;
-      if (shouldDismissSheet(offset.value, e.velocityY, h)) {
-        const to = h > 0 ? h : height;
+      if (!e.canceled && shouldDismissSheet(offset.value, e.velocityY, h)) {
+        const to = h > 0 ? h + bottomMarginSV.value : height;
         offset.value = reduce ? to : withTiming(to, { duration: base, easing });
         scheduleOnRN(requestCloseFromDrag);
         return;
@@ -299,11 +337,63 @@ function SheetContent({
 
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(-motion.sheet.overdrag, offset.value) }] }));
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: sheetH.value > 0 ? backdropOpacity(offset.value, sheetH.value) : 0,
+    opacity: sheetH.value > 0 ? backdropOpacity(offset.value, sheetH.value + bottomMarginSV.value) : 0,
   }));
 
-  const maxSheetH = Math.min(height * 0.85, height - kb - insets.top - spacing.lg);
-  const contentStyle = hideTitle ? [styles.content, styles.contentNoTitle] : styles.content;
+  const available = height - kb - insets.top - spacing.lg - bottomMargin;
+  const maxSheetH = Math.max(0, Math.min(height * (isFloating ? 0.8 : 0.85), available));
+  const contentStyle = [
+    styles.content,
+    hideTitle && styles.contentNoTitle,
+    isFull && styles.contentFull,
+  ];
+  const sheetVariantStyle = isFull ? styles.sheetFull : isFloating ? styles.sheetFloating : styles.sheet;
+  const sheetDynamicStyle = isFull
+    ? { paddingTop: insets.top + spacing.sm, paddingBottom: kb > 0 ? spacing.md : Math.max(insets.bottom, spacing.md) }
+    : isFloating
+      ? {
+          maxHeight: maxSheetH,
+          ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null),
+          marginBottom: bottomMargin,
+        }
+      : {
+          maxHeight: maxSheetH,
+          ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null),
+          paddingBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg),
+        };
+  const dragAreaStyle = isFull ? styles.dragAreaFull : isFloating ? styles.dragAreaFloating : styles.dragArea;
+
+  // A large title alone can fill a floating card above the keyboard. Let it scroll with the body.
+  // A full sheet grows its body to pin the actions until even the header and actions no longer fit.
+  const actions = footer ? <View style={isFull ? styles.footerFull : styles.footer}>{footer}</View> : null;
+  const header = (
+    <GestureDetector gesture={pan}>
+      <View style={dragAreaStyle}>
+        {hideTitle ? (
+          <View ref={titleRef} accessible accessibilityRole="header" accessibilityLabel={title} style={styles.grabberOnly}>
+            <View style={[styles.grabber, styles.grabberNoMargin]} />
+          </View>
+        ) : (
+          <>
+            <View style={styles.grabber} />
+            <Text ref={titleRef} style={styles.title} accessibilityRole="header">
+              {title}
+            </Text>
+            {subtitle ? (
+              subtitleBreakAnywhere ? (
+                // "simple" fills each line before wrapping; the default balances lines, which leaves them half empty.
+                <Text style={styles.subtitle} numberOfLines={3} ellipsizeMode="middle" textBreakStrategy="simple" accessibilityLabel={subtitle}>
+                  {breakable(subtitle)}
+                </Text>
+              ) : (
+                <Text style={styles.subtitle}>{subtitle}</Text>
+              )
+            ) : null}
+          </>
+        )}
+      </View>
+    </GestureDetector>
+  );
 
   return (
     <OverlayScope.Provider value>
@@ -319,7 +409,7 @@ function SheetContent({
       <GestureHandlerRootView style={styles.root}>
         <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View ref={kbRef} style={styles.fill}>
-          <Animated.View style={[styles.fill, kbPadStyle]}>
+          <Animated.View style={[styles.fill, isFloating && styles.fillFloating, kbPadStyle]}>
           <Animated.View style={[styles.backdrop, backdropStyle]}>
             <Pressable
               style={StyleSheet.absoluteFill}
@@ -332,51 +422,31 @@ function SheetContent({
             testID={testID}
             accessibilityViewIsModal
             onLayout={onSheetLayout}
-            style={[styles.sheet, { maxHeight: maxSheetH, ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null), paddingBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg) }, sheetStyle]}
+            style={[sheetVariantStyle, sheetDynamicStyle, sheetStyle]}
           >
-            <GestureDetector gesture={pan}>
-              <View style={styles.dragArea}>
-                {hideTitle ? (
-                  <View ref={titleRef} accessible accessibilityRole="header" accessibilityLabel={title} style={styles.grabberOnly}>
-                    <View style={[styles.grabber, styles.grabberNoMargin]} />
-                  </View>
-                ) : (
-                  <>
-                    <View style={styles.grabber} />
-                    <Text ref={titleRef} style={styles.title} accessibilityRole="header">
-                      {title}
-                    </Text>
-                    {subtitle ? (
-                      subtitleBreakAnywhere ? (
-                        // "simple" fills each line before wrapping; the default balances lines, which leaves them half empty.
-                        <Text style={styles.subtitle} numberOfLines={3} ellipsizeMode="middle" textBreakStrategy="simple" accessibilityLabel={subtitle}>
-                          {breakable(subtitle)}
-                        </Text>
-                      ) : (
-                        <Text style={styles.subtitle}>{subtitle}</Text>
-                      )
-                    ) : null}
-                  </>
-                )}
-              </View>
-            </GestureDetector>
+            {!scrollFrame ? header : null}
             {scroll ? (
               <ScrollView
-                style={contentStyle}
+                style={scrollFrame ? styles.frameScroll : contentStyle}
+                contentContainerStyle={isFull ? styles.fullContainer : undefined}
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
-                // Android flashes the scrollbar when a scroll view lays out with its indicator on; leaving it off while
-                // everything fits means a short sheet (a result preview) shows no flash at all.
+                // Android flashes the scrollbar when a scroll view lays out with its indicator on.
                 showsVerticalScrollIndicator={contentH > viewH + 1}
                 persistentScrollbar={contentH > viewH + 1}
                 onLayout={(e) => setViewH(e.nativeEvent.layout.height)}
                 onContentSizeChange={(_w, h) => setContentH(h)}
               >
-                {children}
+                {scrollFrame ? header : null}
+                {scrollFrame ? (
+                  <View style={isFull ? styles.fullBody : contentStyle}>{children}</View>
+                ) : children}
+                {isFull ? actions : null}
               </ScrollView>
             ) : (
               <View style={contentStyle}>{children}</View>
             )}
+            {!scroll || !isFull ? actions : null}
           </Animated.View>
           </Animated.View>
           </View>
@@ -391,6 +461,7 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     root: { flex: 1 },
     fill: { flex: 1, justifyContent: 'flex-end' },
+    fillFloating: { paddingHorizontal: spacing.lg },
     backdrop: { ...StyleSheet.absoluteFill, backgroundColor: c.overlay },
     sheet: {
       backgroundColor: c.surface,
@@ -402,16 +473,38 @@ const makeStyles = (c: ThemeColors) =>
       paddingHorizontal: spacing.xl,
       paddingTop: spacing.sm,
     },
+    sheetFloating: {
+      backgroundColor: c.surface,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: c.border,
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.lg,
+      overflow: 'hidden',
+    },
+    sheetFull: {
+      flex: 1,
+      backgroundColor: c.bg,
+    },
     // The drag target: handle, title and subtitle. It reaches the sheet's side edges so it is easy to grab.
     dragArea: { marginHorizontal: -spacing.xl, paddingHorizontal: spacing.xl, paddingBottom: spacing.xs },
+    dragAreaFloating: { marginHorizontal: -spacing.lg, paddingHorizontal: spacing.lg, paddingBottom: spacing.xs },
+    dragAreaFull: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
     // Title hidden: a 20 dp box holds the 4 dp handle (8 dp above and below). With dragArea's 4 dp and
     // contentNoTitle's 4 dp, the handle sits 16 dp above the content, like handle to title on a titled sheet.
     // Not a tap target (the title is its TalkBack label), so the 44 dp rule does not apply.
     grabberOnly: { height: 20, justifyContent: 'center' },
     grabberNoMargin: { marginBottom: 0 },
-    grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: c.borderStrong, marginBottom: spacing.lg },
-    title: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text },
+    grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: radius.pill, backgroundColor: c.borderStrong, marginBottom: spacing.lg },
+    title: { ...type.heading, fontSize: type.size.xl, color: c.text },
     subtitle: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: spacing.xs },
     content: { marginTop: spacing.lg, flexShrink: 1 },
     contentNoTitle: { marginTop: spacing.xs },
+    contentFull: { marginTop: 0, flex: 1 },
+    frameScroll: { flexShrink: 1 },
+    fullContainer: { flexGrow: 1 },
+    fullBody: { flexGrow: 1, minHeight: 88 },
+    footer: { paddingTop: spacing.md },
+    footerFull: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
   });
