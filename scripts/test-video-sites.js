@@ -409,12 +409,53 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const step = s.primary !== 'close' ? s.primary : s.secondary ?? 'close';
       return { browser: 'open_browser', retry: 'try_again', update: 'update', open: 'open', close: 'show' }[step];
     };
-    const codes = [...Object.keys(M), 'PERMISSION', 'DISK_FULL', 'SOMETHING_NEW'];
+    const codes = [...Object.keys(M), 'PERMISSION', 'DISK_FULL', 'FILE_TOO_LARGE', 'SOMETHING_NEW'];
     for (const code of codes) check(`a job's step for ${code} is Kotlin's`, V.videoJobAction(code) === ktJob(code), `${V.videoJobAction(code)} vs ${ktJob(code)}`);
     check('every job error has a step, never Close', codes.every((c) => ['open_browser', 'try_again', 'update', 'open', 'show', 'storage'].includes(V.videoJobAction(c))));
     check('a job that may be out by now offers Try again; a lost folder opens Storage settings',
       V.videoJobAction('SITE_UPCOMING') === 'try_again' && V.videoJobAction('SITE_NO_VIDEO') === 'open_browser' && V.videoJobAction('DISK_FULL') === 'storage' && V.videoJobAction('SITE_RATE_LIMITED') === 'show');
     const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+    check('a FAT32 refusal uses the file limit instead of formatting a zero-byte shortfall',
+      /if \(low\.tooBigForCard\) fail\(c, id, FILE_TOO_LARGE\)\s+else fail\(c, id, NO_SPACE, VideoSiteInfo.bytes\(low.shortfallBytes\)\)/.test(jobs) &&
+      jobs.includes('const val FILE_TOO_LARGE = "FILE_TOO_LARGE"') &&
+      jobs.includes('FILE_TOO_LARGE -> QuickShareText.TOO_BIG_FOR_CARD') &&
+      jobs.includes('FILE_TOO_LARGE -> QuickShareText.STORAGE_TITLE') &&
+      ktJob('FILE_TOO_LARGE') === 'storage');
+    const rows = read('components/transfers/WorkRows.tsx');
+    const handlers = rows.slice(rows.indexOf('function jobFix('), rows.indexOf('export function WorkRows('));
+    const { CARD_TOO_BIG_TEXT } = await import('../utils/downloadCopy.ts');
+    const jobRow = new Function('quickShareCopy', 'workRowCopy', 'C', 'isSignInCode', 'videoSiteErrorMessage',
+      'isPostLink', 'CARD_TOO_BIG_TEXT', require('node:module').stripTypeScriptTypes(handlers) + '\nreturn jobRow;')(
+      Q.quickShareCopy, Q.workRowCopy, Q.PLAYLIST_COPY, () => false, V.videoSiteErrorMessage, V.isPostLink, CARD_TOO_BIG_TEXT);
+    for (const [code, action, line, destination] of [
+      ['FILE_TOO_LARGE', ktJob('FILE_TOO_LARGE'), CARD_TOO_BIG_TEXT, '/settings/storage'],
+      ['FILE_TOO_LARGE', 'try_again', CARD_TOO_BIG_TEXT, '/settings/storage'],
+      ['DISK_FULL', 'storage', Q.quickShareCopy.video.storageBody, '/settings/storage'],
+      ['NO_SPACE', 'free_space', Q.quickShareCopy.video.noSpaceTitle, '/free-space'],
+    ]) {
+      let route;
+      const row = jobRow({ id: 'video', url: 'https://example.org/video', state: 'failed', code, action },
+        { push: path => { route = path; } }, {});
+      row.buttons[0].onPress();
+      check('Transfers explains and routes ' + code + ' with saved action ' + action,
+        row.line === line && route === destination, { line: row.line, route });
+    }
+    const queue = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+    check('file probes and video reads both check the card limit before claiming an add',
+      /if \(!checkEntrySpace\(c, qid, eid, size, size, folderOf\(q\)\)\) return\s+if \(!claimLink/.test(queue) &&
+      /if \(!checkEntrySpace\(c, qid, eid, need, output, folderOf\(q\)\)\) return[\s\S]*?val marked = claim/.test(queue));
+    check('jobs and repeated playlist reads separate input space from the exact output file limit',
+      [queue, jobs].every(s => s.includes('val output = audio?.outputBytes ?: option?.outputBytes')) &&
+      queue.includes('QuickShareAdd.lowSpace(bytes ?: return true, output, folder)'));
+    check('oversized entries settle individually while a real shortfall still stops the queue',
+      /if \(low.tooBigForCard\) \{\s*update\(c, qid, eid, settled = true\) \{ _, entry ->\s*markEntryFailed\(entry, "FILE_TOO_LARGE", null, null\)\s*\}\s*\} else \{\s*storageFull\(c, qid\)/.test(queue));
+    const { entryResultLabel } = await import('../utils/videoPlaylist.ts');
+    for (const kind of ['file', 'video']) {
+      const entry = { result: 'failed', code: 'FILE_TOO_LARGE', kind };
+      check(kind + ' limit keeps its own explanation in playlists and batches',
+        entryResultLabel(entry, Q.PLAYLIST_COPY.results) === CARD_TOO_BIG_TEXT &&
+        entryResultLabel(entry, Q.linkBatchCopy.results, Q.linkBatchCopy.failedByKind) === CARD_TOO_BIG_TEXT);
+    }
     check('a job on a sound-only read saves sound whatever Save as says', /fun kindFor\(/.test(jobs) && /!pictures -> true/.test(jobs) && /kindFor\(info, quality/.test(jobs));
     check('a job refused by the download folder opens Storage settings, and the card may carry that route',
       /"storage" -> QuickShareText\.OPEN_STORAGE to "settings\/storage"/.test(jobs) &&

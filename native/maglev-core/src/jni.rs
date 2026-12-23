@@ -528,18 +528,19 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetRetrying(
     reply(&mut env, &out)
 }
 
-/// `nativeSetTargetFree(bytes)`: the SAF target's free bytes in staging mode, -1 when not staging, -2 when Kotlin's read
-/// moved to another folder and found no target figure (a failed read sends nothing, so the last figure stays). Sent by
-/// Kotlin's storage guard pass so the resume admission reads the same smaller free space as the guard.
+/// Replace the per-pick space snapshot. A default of -3 retains the last default reading.
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetTargetFree(
     mut env: JNIEnv,
     _class: JClass,
     bytes: jlong,
+    picked_json: JString,
 ) -> jstring {
     let out = guarded(|| {
+        let Some(raw) = read_str(&mut env, &picked_json) else { return bad_argument() };
+        let Ok(picked) = serde_json::from_str(&raw) else { return bad_argument() };
         with_engine(|e| {
-            e.set_target_free(bytes);
+            e.set_target_free(bytes, picked);
             ok_empty()
         })
     });

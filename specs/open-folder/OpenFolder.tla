@@ -1,35 +1,41 @@
 ---- MODULE OpenFolder ----
 CONSTANT Design
-VARIABLES modern, location, grant, route, target
-vars == <<modern,location,grant,route,target>>
-Staged == {"record","picked","lost","sibling"}
+VARIABLES modern, location, grant, settings, route, target
+vars == <<modern,location,grant,settings,route,target>>
+Staged == {"record","picked","ordinary","lost","sibling"}
 Expected == CASE location = "record" -> "A/Apps"
-              [] location = "picked" -> "A"
-              [] location \in {"lost","sibling"} -> "none"
+              [] location \in {"picked","ordinary"} -> "A"
+              [] location \in {"lost","sibling","deleted"} -> "none"
               [] OTHER -> location
 Init == /\ modern \in BOOLEAN /\ grant \in BOOLEAN
-        /\ location \in Staged \cup {"phone","card","moved"}
+        /\ location \in Staged \cup {"phone","card","moved","deleted"}
+        /\ settings = "A"
         /\ route = "resolve" /\ target = "none"
+ChangeSettings ==
+    /\ route = "resolve" /\ settings = "A" /\ settings' = "B"
+    /\ UNCHANGED <<modern,location,grant,route,target>>
 Resolve ==
     /\ route = "resolve"
     /\ LET selected == IF location \in Staged /\ Design = "default" THEN "B"
                        ELSE IF location = "lost" /\ Design = "private" THEN "staging"
                        ELSE IF location = "sibling" /\ Design = "fold" THEN "A/apps"
+                       ELSE IF location = "deleted" /\ Design = "stale" THEN "card"
+                       ELSE IF location = "ordinary" /\ Design = "live" THEN settings
                        ELSE Expected
            allow == (modern \/ Design = "old") /\ selected # "none"
                  /\ (location \notin Staged \/ grant \/ Design = "revoked")
        IN /\ route' = IF allow THEN "view" ELSE "downloads"
           /\ target' = IF allow THEN selected ELSE "none"
-    /\ UNCHANGED <<modern,location,grant>>
+    /\ UNCHANGED <<modern,location,grant,settings>>
 Launch ==
     /\ route \in {"view","picker","downloads"}
     /\ route' \in {"done", CASE route = "view" -> "picker"
                              [] route = "picker" -> "downloads"
                              [] OTHER -> "error"}
     /\ target' = IF route' = "picker" THEN target ELSE "none"
-    /\ UNCHANGED <<modern,location,grant>>
+    /\ UNCHANGED <<modern,location,grant,settings>>
 Finished == route \in {"done","error"}
-Spec == Init /\ [][Resolve \/ Launch \/ (Finished /\ UNCHANGED vars)]_vars
+Spec == Init /\ [][ChangeSettings \/ Resolve \/ Launch \/ (Finished /\ UNCHANGED vars)]_vars
         /\ WF_vars(Resolve) /\ WF_vars(Launch)
 Exact == route \in {"view","picker"} => target = Expected /\ target # "none"
 Consent == location \in Staged /\ ~grant => target = "none"

@@ -26,7 +26,7 @@ object FileActions {
             }
         }
         // [treeUri] is the folder a copy was saved in, which may not be the one picked now.
-        val tree = treeUri ?: StorageManager.customUri(context) ?: return null
+        val tree = treeUri ?: StorageManager.copyTree(context, outputFolder) ?: return null
         val parsed = Uri.parse(tree)
         if (!altSafPath.isNullOrEmpty()) {
             SafStorageManager.findInTree(context, parsed, altSafPath)?.uri?.let { return it }
@@ -61,7 +61,7 @@ object FileActions {
     /** The file isn't on a POSIX path and the folder it would be in is a picked folder Maglev no longer holds a grant for. */
     private fun folderGrantLost(context: Context, outputFolder: String, relPath: String, treeUri: String?): Boolean {
         if (File(outputFolder, relPath).exists()) return false
-        val tree = treeUri ?: StorageManager.customUri(context) ?: return false
+        val tree = treeUri ?: StorageManager.copyTree(context, outputFolder) ?: return false
         return !SafStorageManager.hasPersistedPermission(context, Uri.parse(tree))
     }
 
@@ -122,14 +122,23 @@ object FileActions {
         return start(context, chooser, "Sharing is not available")
     }
 
+    /** Destination captured before leaving the engine thread. Access and existence are checked at handoff. */
+    sealed interface FolderLocation {
+        data class Local(val path: String) : FolderLocation
+        data class Tree(val uri: String, val parent: String) : FolderLocation
+    }
+
     /** A picker launched here only reveals a location. Its result never changes the saved grant or default. */
-    fun openFolder(context: Context, outputFolder: String, key: String? = null): String? {
+    fun openFolder(context: Context, location: FolderLocation?): String? {
         fun launch(intent: Intent) = start(context, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "") == null
-        val opened = reveal(
+        val opened = revealFolder(
             Build.VERSION.SDK_INT,
-            resolve = {
-                try { folderDocumentUri(context, outputFolder, key) } catch (_: Exception) { null }
+            location,
+            localUri = { SafStorageManager.documentUriForPath(it) },
+            granted = { tree ->
+                context.contentResolver.persistedUriPermissions.any { it.isReadPermission && it.uri.toString() == tree }
             },
+            directory = { tree, parent -> folderDocumentUri(context, tree, parent) },
             view = { uri ->
                 launch(Intent(Intent.ACTION_VIEW).setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -139,6 +148,27 @@ object FileActions {
         )
         return if (opened) null else "No file manager could open this folder"
     }
+
+    internal fun <T : Any> revealFolder(
+        api: Int,
+        location: FolderLocation?,
+        localUri: (String) -> T?,
+        granted: (String) -> Boolean,
+        directory: (String, String) -> T?,
+        view: (T) -> Boolean,
+        picker: (T) -> Boolean,
+        downloads: () -> Boolean,
+    ): Boolean = reveal(api, resolve = {
+        try {
+            when (location) {
+                is FolderLocation.Local -> location.path.takeIf { File(it).isDirectory }?.let(localUri)
+                is FolderLocation.Tree -> if (granted(location.uri)) directory(location.uri, location.parent) else null
+                null -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }, view, picker, downloads)
 
     /** Before Android 10 Files can accept a directory VIEW and crash after startActivity returns. */
     internal fun <T : Any> reveal(
@@ -152,23 +182,24 @@ object FileActions {
         return (target != null && (view(target) || picker(target))) || downloads()
     }
 
-    /** A missing or revoked one-off grant must never redirect to another tree. */
-    internal fun stagedTree(
+    /** A missing one-off binding must never redirect to another tree. */
+    internal fun stagedFolder(
         root: String,
         folder: String,
         recorded: String?,
         binding: (String) -> String?,
         defaultTree: () -> String?,
-        granted: (String) -> Boolean,
-    ): String? {
+        parent: (String) -> String?,
+    ): FolderLocation.Tree? {
         val prefix = "$root/.picked/"
         val tree = when {
             recorded != null -> recorded
             folder == "$root/.picked" -> null
             folder.startsWith(prefix) -> folder.removePrefix(prefix).substringBefore('/').takeIf { it.isNotBlank() }?.let(binding)
             else -> defaultTree()
-        }
-        return tree?.takeIf(granted)
+        } ?: return null
+        val relative = parent(tree) ?: return null
+        return FolderLocation.Tree(tree, relative)
     }
 
     /** A multi-file torrent can span several subfolders. Reveal their deepest shared directory. */
@@ -201,31 +232,41 @@ object FileActions {
         return current
     }
 
-    /** Resolve the provider's actual directory without creating a missing folder or parsing opaque document ids. */
-    private fun folderDocumentUri(context: Context, outputFolder: String, key: String?): Uri? {
-        if (!StorageManager.isStagingPath(context, outputFolder)) return SafStorageManager.documentUriForPath(outputFolder)
-        val copied = key?.let { StorageManager.copiedUri(context, it) }?.let { Uri.parse(it) }
-        val recorded = if (copied != null) {
-            DocumentsContract.buildTreeDocumentUri(copied.authority, DocumentsContract.getTreeDocumentId(copied)).toString()
-        } else key?.let { StorageManager.copiedFilesTree(context, it) }
-        val tree = stagedTree(
+    /** Read the receipt, binding and actual names before making any calls to the document provider. */
+    fun captureFolder(context: Context, outputFolder: String, key: String): FolderLocation? {
+        if (!StorageManager.isStagingPath(context, outputFolder)) return FolderLocation.Local(outputFolder)
+        // A published or reopened receipt belongs to this exact staging folder.
+        val receipt = StorageManager.publishedTree(context, key, outputFolder)
+            ?: StorageManager.reopenedTree(context, key, outputFolder)
+        val copied = if (receipt == null) StorageManager.copiedUri(context, key)?.let(Uri::parse) else null
+        val recorded = receipt ?: if (copied != null) {
+            try {
+                DocumentsContract.buildTreeDocumentUri(copied.authority, DocumentsContract.getTreeDocumentId(copied)).toString()
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+        } else StorageManager.copiedFilesTree(context, key)
+        return stagedFolder(
             StorageManager.stagingDir(context).absolutePath, outputFolder, recorded,
             binding = { context.getSharedPreferences("maglev_storage", Context.MODE_PRIVATE).getString("picked:$it", null) },
             defaultTree = {
                 StorageManager.customUri(context)?.takeIf { candidate ->
-                    key == null || !StorageManager.wasCopied(context, key) || StorageManager.wasCopiedIn(context, key, candidate)
+                    !StorageManager.wasCopied(context, key) || StorageManager.wasCopiedIn(context, key, candidate)
                 }
             },
-            granted = { candidate ->
-                context.contentResolver.persistedUriPermissions.any { it.isReadPermission && it.uri.toString() == candidate }
+            parent = { tree ->
+                val files = StorageManager.copiedFilesIn(context, key, tree)
+                when {
+                    !files.isNullOrEmpty() -> commonParent(files.values)
+                    recorded == null && !StorageManager.wasCopiedIn(context, key, tree) -> ""
+                    else -> StorageManager.copiedPrefix(context, key).orEmpty()
+                }
             },
-        ) ?: return null
-        val files = key?.let { StorageManager.copiedFilesIn(context, it, tree) }
-        val parent = when {
-            !files.isNullOrEmpty() -> commonParent(files.values) ?: return null
-            key == null || StorageManager.hasSortFallback(context, key) -> ""
-            else -> StorageManager.copiedPrefix(context, key).orEmpty()
-        }
+        )
+    }
+
+    /** Resolve the provider's actual directory without creating a missing folder or parsing opaque document ids. */
+    private fun folderDocumentUri(context: Context, tree: String, parent: String): Uri? {
         val root = DocumentFile.fromTreeUri(context, Uri.parse(tree)) ?: return null
         val directory = exactDirectory(root, parent) { dir, name ->
             dir.findFile(name)?.takeIf { it.name == name && it.isDirectory }

@@ -66,6 +66,7 @@ export function SaveToCard({ save, disabled = false, textFont = 'mono', plain = 
     return first;
   }, [saved, choice]);
   const labelOf = (path: string) => {
+    if (choice.kind === 'folder' && choice.path === path && choice.stagedLabel) return choice.stagedLabel;
     const i = saved.indexOf(path);
     return i >= 0 ? savedLabels[i] : folderLeaf(path);
   };
@@ -101,7 +102,7 @@ export function SaveToCard({ save, disabled = false, textFont = 'mono', plain = 
         role="radio"
         selected={choice.kind === 'folder' && choice.path === path}
         disabled={disabled}
-        onPress={() => save.select({ kind: 'folder', path })}
+        onPress={() => save.select(choice.kind === 'folder' && choice.path === path ? choice : { kind: 'folder', path })}
       />,
     );
   }
@@ -168,7 +169,7 @@ export function SaveBlockedBanner({ save }: { save: SaveTo }) {
   const styles = useMemo(() => makeStyles(colors, 'body'), [colors]);
   if (!save.blocked || save.choice.kind !== 'folder') return null;
   const i = save.saved.indexOf(save.choice.path);
-  const name = i >= 0 ? save.savedLabels[i] : folderLeaf(save.choice.path);
+  const name = save.choice.stagedLabel ?? (i >= 0 ? save.savedLabels[i] : folderLeaf(save.choice.path));
   return (
     <View style={styles.banner}>
       <Banner

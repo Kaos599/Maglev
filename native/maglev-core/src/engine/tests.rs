@@ -2180,3 +2180,28 @@ fn torrent_snapshots_expose_boost_mobile_bytes_separately_from_regular_mobile() 
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn live_expansion_checks_original_card_before_reconnecting() {
+    let (engine, base, id, h) = finished_torrent("live-expansion-card");
+    engine.remove_files(&id, "[1]").unwrap();
+    let before = h.only_files().unwrap();
+    assert!(!before.contains(&1));
+    let folder = h.output_folder();
+    let key = format!("{id}|{}", folder.display());
+    let snapshot = serde_json::from_value(serde_json::json!({
+        "free": {}, "drives": {"": "b"}, "staging": folder,
+        "reopened": {(key.clone()): "a"}, "reopened_free": {(key): 0}
+    })).unwrap();
+    engine.set_target_free(80_i64 << 30, snapshot);
+    let error = engine.set_file_priorities(&id, "[]").unwrap_err();
+    assert_eq!(error.code, ErrorCode::DiskFull);
+    assert_eq!(h.only_files().unwrap(), before);
+    let legacy = engine.set_included_files(&id, "[0,1,2]").unwrap_err();
+    assert_eq!(legacy.code, ErrorCode::DiskFull);
+    assert_eq!(h.only_files().unwrap(), before);
+    // Reordering without adding bytes remains possible while the card is full.
+    engine.set_file_priorities(&id, r#"[{"index":1,"priority":"skip"},{"index":2,"priority":"first"}]"#).unwrap();
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(base);
+}

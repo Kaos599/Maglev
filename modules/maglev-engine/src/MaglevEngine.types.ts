@@ -136,6 +136,12 @@ export interface TorrentTelemetry {
   sortFallback?: boolean;
   /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /** With `copyFailed`: `too_big` when a file is over 4 GB and the card's format (FAT32) can't hold it (not tried again), `card_full` when the SD card is full. */
+  copyFailedReason?: 'too_big' | 'card_full';
+  /** True on a finished torrent still in app storage whose move into the chosen folder has not landed yet. */
+  copyPending?: boolean;
+  /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
+  copyTargetPath?: string | null;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -605,6 +611,12 @@ export interface Snapshot {
   sortFallback?: boolean;
   /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /** With `copyFailed`: `too_big` when a file is over 4 GB and the card's format (FAT32) can't hold it (not tried again), `card_full` when the SD card is full. */
+  copyFailedReason?: 'too_big' | 'card_full';
+  /** True on a finished torrent still in app storage whose move into the chosen folder has not landed yet. */
+  copyPending?: boolean;
+  /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
+  copyTargetPath?: string | null;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -747,6 +759,8 @@ export interface FreeSpace {
   stagingRoot?: string | null;
   /** Staging mode only: the chosen folder as a plain path, where finished files are copied to, or null when it can't be told. */
   targetPath?: string | null;
+  /** True when the folder files end up in (the chosen folder when staged) is on a FAT32 SD card, which can't hold a file over 4 GB. */
+  fatCard?: boolean;
 }
 
 export interface NetworkState {
@@ -972,8 +986,21 @@ export interface DownloadSnapshot {
   fileMissing?: boolean;
   /** True on a `finished` download whose move into the chosen folder failed. The file waits in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /**
+   * With `copyFailed`, when the card is the reason: `too_big`, the file is over 4 GB and the card's format (FAT32) can't
+   * hold it (not tried again in that folder); `card_full`, the SD card is full (tried again). Absent for any other failure.
+   */
+  copyFailedReason?: 'too_big' | 'card_full';
   /** True on a `finished` download still in app storage whose move into the chosen folder has not landed yet. Show Finishing, not Done. */
   copyPending?: boolean;
+  /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
+  copyTargetPath?: string | null;
+  /** Fraction written in the current copy pass for Finishing. Absent until known. */
+  copyProgress?: number;
+  /** Fraction of the copy that can reduce its reservation. Zero keeps the full reservation. */
+  copyAdmissionProgress?: number;
+  /** Process-local identity of the copy attempt that owns this progress and destination. */
+  copyAttempt?: number;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */
@@ -1323,7 +1350,7 @@ export interface StorageStatus {
 }
 
 /** `path` is the plain folder path when Maglev can write there directly, null when the folder is staged. */
-export type PickFolderResult = ({ ok?: true; path?: string | null } & DownloadFolder) | { cancelled: true };
+export type PickFolderResult = ({ ok?: true; path?: string | null; permissionPersisted?: boolean; stagingPath?: string | null } & DownloadFolder) | { cancelled: true; permissionPersisted?: false };
 
 export type NotificationPermission = 'granted' | 'denied' | 'undetermined';
 export interface NativePermissionStatus {
@@ -1813,6 +1840,13 @@ export interface MaglevEngineApi {
   openDownload(id: string): Promise<EngineResult>;
   /** Opens the share sheet for a finished download. NOT_FOUND, INVALID_STATE (not finished). */
   shareDownload(id: string): Promise<EngineResult>;
+  /**
+   * A finished download or torrent whose copy into the picked folder is too big for the card's format
+   * (`copyFailedReason: 'too_big'`): moves it from app storage into Download/Maglev on the phone. `folder` is where it went,
+   * `name` the file's name there. NOT_FOUND, INVALID_STATE (not finished), UNSUPPORTED (Download/Maglev can't be written),
+   * INTERNAL (the move failed; the file stays in Maglev).
+   */
+  moveToPhoneStorage(id: string): Promise<EngineResult<{ folder: string; name?: string }>>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
   /** What Boost is doing. A plain object, never an envelope; poll it while the Transfers screen is open. */

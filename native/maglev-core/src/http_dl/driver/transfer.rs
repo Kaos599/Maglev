@@ -463,16 +463,30 @@ impl Downloads {
                     });
                     let size = learned.or(total);
                     if let Some(sz) = size {
+                        // A FAT32 card can never hold a file over 4 GB: say so now, not when the write stops there.
+                        if too_big_for_card(sz, tokio::task::block_in_place(|| card_fat(&folder))) {
+                            // Nothing was written yet: the empty part file and its sidecar go, so nothing is left on
+                            // the card (Remove that keeps files would keep them for good).
+                            if offset == 0 && file.metadata().map(|m| m.len() == 0).unwrap_or(false) {
+                                if let Some(name) = self.update(&id, |r, _| r.name.clone()) {
+                                    let _ = std::fs::remove_file(part_path(&folder, &name));
+                                    let _ = std::fs::remove_file(sidecar_path(&folder, &name));
+                                }
+                            }
+                            self.dispatch(&id, Event::FileTooLarge);
+                            return;
+                        }
                         // The size is known now: stop before allocating more than the storage can hold.
                         let free = tokio::task::block_in_place(|| free_space(&folder));
                         if !fits(Some(sz), offset, free) {
                             self.dispatch(&id, Event::Enospc);
                             return;
                         }
-                        // Pre-allocate once for a fresh file.
+                        // Pre-allocate once for a fresh file. On a card it is only emptied: sizing it there writes
+                        // zeros over the whole file first (`on_removable_card`).
                         let alloc = tokio::task::block_in_place(|| {
                             if file.metadata().map(|m| m.len()).unwrap_or(0) != sz && offset == 0 {
-                                file.set_len(sz)
+                                file.set_len(if on_removable_card(&folder) { 0 } else { sz })
                             } else {
                                 Ok(())
                             }
@@ -559,7 +573,7 @@ impl Downloads {
                         });
                         let _ = tokio::task::block_in_place(|| {
                             file.set_len(0)?;
-                            if let Some(Some(sz)) = size {
+                            if let Some(Some(sz)) = size.filter(|_| !on_removable_card(&folder)) {
                                 file.set_len(sz)?;
                             }
                             Ok::<(), io::Error>(())
@@ -705,6 +719,11 @@ impl Downloads {
                 (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
+        // A FAT32 card can never hold a file over 4 GB: refused before the part file is made, not when the write stops
+        // at 4 GB, so nothing is left on the card.
+        if total.is_some_and(|t| too_big_for_card(t, card_fat(&folder))) {
+            return Err(Event::FileTooLarge);
+        }
         std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
         let part = part_path(&folder, &name);
         let side_path = sidecar_path(&folder, &name);
@@ -734,7 +753,10 @@ impl Downloads {
                 if !fits(Some(t), 0, free_space(&folder)) {
                     return Err(Event::Enospc);
                 }
-                file.set_len(t).map_err(|e| io_event(&e, 0))?;
+                // Not on a card: sizing the file there writes zeros over all of it first (`on_removable_card`).
+                if !on_removable_card(&folder) {
+                    file.set_len(t).map_err(|e| io_event(&e, 0))?;
+                }
             }
         }
         if can_resume(resumable, validator.as_deref(), total) {

@@ -2,10 +2,14 @@ package com.maglev.engine.storage
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /** The external-storage document id for a path, as the folder and picker actions build it. */
 class SafStorageManagerPathTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     private val primary = "/storage/emulated/0"
 
     @Test
@@ -59,16 +63,14 @@ class SafStorageManagerPathTest {
 
     @Test fun aRecordedTreeWinsAndMissingBindingsNeverUseSettings() {
         val root = "/data/Staging"
-        fun resolve(dir: String, record: String? = null, granted: Boolean = true) =
-            FileActions.stagedTree(root, dir, record, { if (it == "a") "A" else null }, { "B" }, { granted })
+        fun resolve(dir: String, record: String? = null) =
+            FileActions.stagedFolder(root, dir, record, { if (it == "a") "A" else null }, { "B" }, { "" })?.uri
         assertEquals("original", resolve(root, "original"))
         assertEquals("A", resolve("$root/.picked/a/sub"))
         assertEquals("B", resolve("$root/Apps"))
         assertNull(resolve("$root/.picked/unbound"))
         assertNull(resolve("$root/.picked"))
         assertNull(resolve("$root/.picked/"))
-        assertNull(resolve("$root/.picked/a", granted = false))
-        assertNull(resolve(root, "original", granted = false))
     }
 
     @Test fun recordedParentsKeepRenamesAndNeverGuessASibling() {
@@ -106,5 +108,53 @@ class SafStorageManagerPathTest {
         assertEquals(listOf("resolve","view Apps","picker Apps"), attempts(36, "picker Apps"))
         assertEquals(listOf("resolve","view Apps","picker Apps","downloads"), attempts(36, "none"))
         assertEquals(listOf("resolve","downloads"), attempts(36, "downloads", null))
+    }
+
+    @Test fun publishedDestinationSurvivesSettingsChangeAndPickerUsesTheSameDirectory() {
+        val staging = "/data/Staging"
+        val location = FileActions.stagedFolder(staging, staging, recorded = "A",
+            binding = { null }, defaultTree = { "B" },
+            parent = { tree -> if (tree == "A") "Apps (1)" else error("Read paths in the wrong tree") })
+        val attempts = revealFolder(location, grants = setOf("A", "B"))
+        assertEquals(listOf("query A/Apps (1)", "view A/Apps (1)", "picker A/Apps (1)"), attempts)
+    }
+
+    @Test fun revokedPublishedTreeFallsThroughToDownloadsEvenWhenSettingsTreeIsGranted() {
+        val staging = "/data/Staging"
+        val location = FileActions.stagedFolder(staging, staging, recorded = "A",
+            binding = { null }, defaultTree = { "B" }, parent = { "Apps" })
+        assertEquals(listOf("downloads"), revealFolder(location, grants = setOf("B")))
+    }
+
+    @Test fun ordinaryStagingCapturesSettingsBeforeHandoff() {
+        val staging = "/data/Staging"
+        var settings = "A"
+        val location = FileActions.stagedFolder(staging, staging, recorded = null,
+            binding = { null }, defaultTree = { settings }, parent = { "" })
+        settings = "B"
+        assertEquals(listOf("query A/", "view A/", "picker A/"), revealFolder(location, grants = setOf("A", "B")))
+    }
+
+    @Test fun aDirectoryDeletedAfterCaptureFallsThroughToDownloads() {
+        val dir = temporaryFolder.newFolder("download")
+        val location = FileActions.FolderLocation.Local(dir.path)
+        assertEquals(listOf("view ${dir.path}", "picker ${dir.path}"), revealFolder(location))
+        check(dir.delete())
+        assertEquals(listOf("downloads"), revealFolder(location))
+        check(dir.createNewFile())
+        assertEquals(listOf("downloads"), revealFolder(location))
+    }
+
+    private fun revealFolder(location: FileActions.FolderLocation?, grants: Set<String> = emptySet()): List<String> {
+        val attempts = mutableListOf<String>()
+        val opened = FileActions.revealFolder(
+            api = 36, location = location, localUri = { it }, granted = { it in grants },
+            directory = { tree, parent -> "$tree/$parent".also { attempts.add("query $it") } },
+            view = { attempts.add("view $it"); false },
+            picker = { attempts.add("picker $it"); true },
+            downloads = { attempts.add("downloads"); true },
+        )
+        assertEquals(true, opened)
+        return attempts
     }
 }

@@ -7,7 +7,6 @@ import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
-import com.maglev.engine.service.StorageGuard
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.util.Json
 import java.io.File
@@ -23,10 +22,10 @@ object QuickShareAdd {
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
     private val BUSY_STATUSES = setOf(429, 503)
 
-    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?)
+    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?, val largestFile: Long? = sizeBytes)
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
-    data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean)
+    data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean, val tooBigForCard: Boolean = false)
     data class Outcome(val ok: Boolean, val code: String?, val duplicate: Boolean, val serviceBlocked: Boolean)
 
     /** Starts the engine from Rust's saved config when this process has no engine yet. True when it is running. */
@@ -97,12 +96,16 @@ object QuickShareAdd {
             val src = localTorrent ?: cls.source ?: return Info(null, null, null, null)
             val meta = EngineHost.resolveMetadata(src, METADATA_MS)
             if (meta["ok"] != true) Info(null, null, null, cls.infoHash)
-            else Info(
-                (meta["name"] as? String)?.ifEmpty { null },
-                Json.long(meta["total_bytes"]).takeIf { it > 0 },
-                Json.list(meta["files"]).size.takeIf { it > 0 },
-                (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
-            )
+            else {
+                val files = Json.list(meta["files"])
+                Info(
+                    (meta["name"] as? String)?.ifEmpty { null },
+                    Json.long(meta["total_bytes"]).takeIf { it > 0 },
+                    files.size.takeIf { it > 0 },
+                    (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
+                    Admission.largestFile(files),
+                )
+            }
         }
         ShareKind.FILE_LINK -> (askServer(cls.source ?: "", PROBE_MS) as? Answer.File)?.info ?: Info(null, null, null, null)
         else -> Info(null, null, null, null)
@@ -217,19 +220,12 @@ object QuickShareAdd {
      * utils/admissionCopy.ts uses the same rule). The card shows no "free" figure: part of the phone's free space
      * is kept for the phone, so such a figure would disagree with Android's Settings.
      */
-    fun lowSpace(needBytes: Long): LowSpace? {
-        val space = EngineHost.freeSpace()
-        if (space["ok"] != true) return null
-        val staged = space["mode"] == "staging"
-        val ownFree = Json.long(space["freeBytes"])
-        val free = if (staged) (space["targetFreeBytes"] as? Number)?.toLong()?.coerceAtMost(ownFree) ?: ownFree else ownFree
-        val list = EngineHost.call { NativeCore.nativeListTorrents() }
-        // Torrents and link downloads both still need space.
-        val pending = if (list["ok"] == true) Admission.pendingNeedFromList(list) else 0L
-        // Judge against what the storage rule keeps free (StorageGuard), or the card offers Download for a
-        // transfer that is paused as Storage full the moment it starts. The text shows the space Maglev can use.
-        val usable = StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
-        val out = Admission.admit(usable, pending, if (staged) 2 else 1, needBytes)
+    fun lowSpace(needBytes: Long, largestFile: Long? = needBytes, folder: String? = null): LowSpace? {
+        // Judged against what the storage rule keeps free (StorageGuard), or the card offers Download for a transfer
+        // that is paused as Storage full the moment it starts; staged to an SD card, the card is judged on its own.
+        val (out, pending, tooBig) = EngineHost.admitNew(needBytes, largestFile, folder) ?: return null
+        // A FAT32 card can't hold it at all: freeing space would not help, so the card says why instead.
+        if (tooBig) return LowSpace(0L, false, tooBigForCard = true)
         if (out.result != Admission.Result.DoesntFit) return null
         val mib = 1024L * 1024
         val shortfall = (out.need - out.budget).coerceAtLeast(1L)

@@ -93,6 +93,7 @@ impl Downloads {
             side_gap_test: Mutex::new(None),
             admission: Mutex::new(()),
             // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
+            targets: Mutex::new(TargetSpaces::default()),
             target_free: std::sync::atomic::AtomicI64::new(if cfg!(test) { TARGET_NOT_STAGING } else { TARGET_UNKNOWN }),
             torrent_writers: std::sync::OnceLock::new(),
             retrying: Mutex::new(std::collections::HashSet::new()),

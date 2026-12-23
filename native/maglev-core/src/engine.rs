@@ -1311,10 +1311,9 @@ impl MaglevEngine {
         self.downloads.resume(id)
     }
 
-    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging or when the target's
-    /// free space can't be read), so the resume admission reads the same smaller free space as Kotlin's storage guard.
-    pub fn set_target_free(&self, bytes: i64) {
-        self.downloads.set_target_free(bytes);
+    /// Update the default and bound target readings before resuming either kind of transfer.
+    pub fn set_target_free(&self, bytes: i64, picked: crate::http_dl::driver::TargetSpaces) {
+        self.downloads.set_target_snapshot(bytes, picked);
     }
 
     /// `nativeSetRetrying`: the link downloads Kotlin's AutoRetry has a retry scheduled for, so the resume admission

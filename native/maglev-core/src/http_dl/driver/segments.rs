@@ -426,6 +426,9 @@ impl Downloads {
         }) else {
             return Parts::Single;
         };
+        // A removable card is written in order, over one connection: a part far ahead makes FAT and exFAT fill the gap
+        // before it with zeros first (`on_removable_card`). A split layout already held there goes on from its prefix.
+        let card = on_removable_card(&folder);
         let want = split_count(&SplitFacts {
             requested,
             size: total,
@@ -433,12 +436,14 @@ impl Downloads {
             resumable,
             probe_ok: parts_ok,
             split_off,
-        });
+        })
+        .filter(|_| !card);
         // A record with no ETag or date (its first probe got a 206 with a total, or a new link was taken on the
         // strength of equal bytes) never starts a split: with no `If-Range`, every part would rest on the slice checks.
         // A split layout it already holds is kept: every segment that is complete stays, and the rest is fetched with a
         // plain `Range`, each 206 held to the saved total, and the whole is looked at again when it is finished.
-        let keeps_layout = validator.is_none()
+        let keeps_layout = !card
+            && validator.is_none()
             && split_count(&SplitFacts {
                 requested,
                 size: total,
@@ -1235,7 +1240,8 @@ fn open_parts_file(folder: &Path, name: &str, total: u64, held: u64, fresh: bool
     if fresh {
         file.set_len(0).map_err(|e| io_event(&e, 0))?;
     }
-    if file.metadata().map(|m| m.len()).unwrap_or(0) != total {
+    // A card never gets parts (`choose_parts`), and is never sized ahead (`on_removable_card`).
+    if file.metadata().map(|m| m.len()).unwrap_or(0) != total && !on_removable_card(folder) {
         file.set_len(total).map_err(|e| io_event(&e, 0))?;
     }
     Ok(file)

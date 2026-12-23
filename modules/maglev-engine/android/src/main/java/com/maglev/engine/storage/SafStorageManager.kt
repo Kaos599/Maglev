@@ -473,10 +473,25 @@ object SafStorageManager {
             it.uri == treeUri && it.isReadPermission && it.isWritePermission
         }
 
+    /** The system's own storage provider, whose tree ids are `<volume>:<path>`. */
+    private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+
+    /**
+     * True when [treeUri] is a folder on a removable card: the system storage provider on a volume other than the
+     * phone's own (`primary`, `home`). A Downloads-provider tree (`raw:` or `msd:` ids) or a cloud folder never is.
+     */
+    fun isCardTree(treeUri: Uri): Boolean = try {
+        val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        val volume = docId.substringBefore(':', "")
+        treeUri.authority == EXTERNAL_STORAGE_AUTHORITY && volume.isNotEmpty() && volume != "primary" && volume != "home"
+    } catch (_: Exception) {
+        false
+    }
+
     /** Only the system storage provider uses volume-relative ids. Never interpret opaque provider ids as paths. */
     @Suppress("DEPRECATION")
     fun treeToPosixPath(treeUri: Uri): String? {
-        if (treeUri.authority != "com.android.externalstorage.documents") return null
+        if (treeUri.authority != EXTERNAL_STORAGE_AUTHORITY) return null
         return try {
             pathForDocumentId(DocumentsContract.getTreeDocumentId(treeUri), Environment.getExternalStorageDirectory().absolutePath)
         } catch (_: Exception) {
@@ -710,8 +725,8 @@ object SafStorageManager {
 
     /**
      * Copies [source] into `<tree>/<subfolder>` when usable, or the root of the tree otherwise if that subfolder is
-     * missing/blocked. Never falls back on write errors inside a usable subfolder so storage-full and transient errors
-     * surface directly.
+     * missing/blocked. Write errors inside a usable subfolder surface directly. [onProgress] reports the bytes
+     * written in the current pass for display and the separate number of bytes that can reduce admission debt.
      */
     fun copyNewFileIntoTree(
         context: Context,
@@ -720,6 +735,7 @@ object SafStorageManager {
         source: File,
         pendingKey: String? = null,
         subfolder: String? = null,
+        onProgress: ((written: Long, admissionCredit: Long) -> Unit)? = null,
     ): CopyOutcome {
         if (!source.exists()) return CopyOutcome("Missing file: $name", null, null)
         val root = DocumentFile.fromTreeUri(context, treeUri) ?: return CopyOutcome(FOLDER_GONE, null, null)
@@ -762,7 +778,7 @@ object SafStorageManager {
                 StorageManager.clearPendingFinal(context, pendingKey)
             }
         }
-        val first = placeCopy(context, dir, name, source, replaceExisting = false, pendingKey = pendingKey)
+        val first = placeCopy(context, dir, name, source, replaceExisting = false, pendingKey = pendingKey, onProgress = onProgress)
         return first.copy(fellBackToRoot = fellBack, resolvedSubfolder = actualSub)
     }
 
@@ -782,10 +798,21 @@ object SafStorageManager {
     private data class Written(val error: String?, val short: Boolean = false, val unreadable: Boolean = false)
 
     /** Streams [source] into the document at [doc] and checks that the copy is really all there ([landed]). */
-    private fun writeVerified(context: Context, doc: DocumentFile, source: File, label: String): Written {
+    private fun writeVerified(context: Context, doc: DocumentFile, source: File, label: String, onProgress: ((Long) -> Unit)? = null): Written {
         return try {
             context.contentResolver.openOutputStream(doc.uri, "wt")?.use { out ->
-                source.inputStream().use { it.copyTo(out, 256 * 1024) }
+                source.inputStream().use { input ->
+                    val buf = ByteArray(256 * 1024)
+                    var done = 0L
+                    onProgress?.invoke(done)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        onProgress?.invoke(done)
+                    }
+                }
                 out.flush()
                 syncOut(out)
             } ?: return Written("Couldn't write $label in your folder.")
@@ -801,7 +828,7 @@ object SafStorageManager {
             // cut off: said so, so the caller doesn't write the whole file to that folder again every minute.
             val after = landed(context, doc.uri, source.length())
             android.util.Log.w(LOG_TAG, "copy into the folder failed: ${e.javaClass.simpleName} errno=${errnoOf(e)} copy=$after")
-            Written(e.message ?: "Copy failed for $label", short = after == Landed.SHORT)
+            Written(SafCopyTemp.driveFailure(e.message, errnoOf(e)) ?: e.message ?: "Copy failed for $label", short = after == Landed.SHORT)
         }
     }
 
@@ -933,13 +960,14 @@ object SafStorageManager {
         cache: SafDocumentCache? = null,
         dirKey: String = "",
         pendingKey: String? = null,
+        onProgress: ((Long) -> Unit)? = null,
     ): CopyOutcome {
         val target = dir.createFile(mimeFor(name), name) ?: return CopyOutcome("Couldn't create $name in your folder.", null, null, createFailed = true)
         val actualName = target.name ?: name
         cache?.putChild(dirKey, actualName, target)
         // Marked as Maglev's own before any byte goes in, so a run after process death checks this exact document.
         if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, actualName, dir.uri.toString(), target.uri.toString())
-        val written = writeVerified(context, target, source, name)
+        val written = writeVerified(context, target, source, name, onProgress)
         if (written.error != null) {
             // A copy written in full that can't be read back may well be whole, so it stays, with its mark when it has
             // one, so the next run checks this same document and makes no second copy. Any other failure goes.
@@ -953,6 +981,14 @@ object SafStorageManager {
             return CopyOutcome(written.error, null, null, notWhole = written.short)
         }
         return CopyOutcome(null, target.uri, actualName)
+    }
+
+    /** A temp may need a second full write. Keep its reservation until the final copy is published. */
+    internal fun copyProgressReporter(
+        mayNeedFallback: Boolean,
+        onProgress: ((written: Long, admissionCredit: Long) -> Unit)?,
+    ): ((Long) -> Unit)? = onProgress?.let { report ->
+        { written -> report(written, if (mayNeedFallback) 0L else written) }
     }
 
     /**
@@ -971,6 +1007,7 @@ object SafStorageManager {
         onTarget: ((String) -> Unit)? = null,
         cache: SafDocumentCache? = null,
         dirKey: String = "",
+        onProgress: ((written: Long, admissionCredit: Long) -> Unit)? = null,
     ): CopyOutcome {
         // [ownName] is Maglev's own earlier copy of this file: the one existing file that may be replaced.
         fun targetName(): String = when {
@@ -1012,7 +1049,9 @@ object SafStorageManager {
         val tmpKey = tmp.uri.toString()
         StorageManager.recordTemp(context, tmpKey)
 
-        if (!renameSupported(context, tmp.uri)) {
+        val canRename = renameSupported(context, tmp.uri)
+        val reportProgress = copyProgressReporter(canRename, onProgress)
+        if (!canRename) {
             if (removeTemp(context, tmpKey)) cache?.removeChild(dirKey, actualTmpName)
             return synchronized(lockFor(dir.uri)) {
                 // Refresh this directory's listing under the lock so concurrent jobs can't leave stale entries.
@@ -1020,11 +1059,11 @@ object SafStorageManager {
                 val target = targetName()
                 onTarget?.invoke(target)
                 clearTarget(target)?.let { return CopyOutcome(it, null, null) }
-                writeDirect(context, dir, target, source, cache, dirKey, pendingKey)
+                writeDirect(context, dir, target, source, cache, dirKey, pendingKey, reportProgress)
             }
         }
 
-        val written = writeVerified(context, tmp, source, first)
+        val written = writeVerified(context, tmp, source, first, reportProgress)
         if (written.error != null) {
             // Even a temp that can't be read back goes: it holds nothing the phone copy doesn't, and keeping one per
             // try would fill the folder with copies that never get a real name.
@@ -1067,7 +1106,7 @@ object SafStorageManager {
                 cache?.putChild(dirKey, nowName, now)
                 return@synchronized CopyOutcome(null, now.uri, nowName)
             }
-            val direct = writeDirect(context, dir, target, source, cache, dirKey, pendingKey)
+            val direct = writeDirect(context, dir, target, source, cache, dirKey, pendingKey, reportProgress)
             if (direct.error == null) {
                 if (removeTemp(context, tmpKey)) cache?.removeChild(dirKey, actualTmpName)
                 return@synchronized direct

@@ -52,7 +52,7 @@ Here is a link download from the Add screen. A torrent follows the same path wit
 | 8 | Kotlin → TS | `onTelemetry` carries the snapshots. In the background it fires at most every 5 s. | `MaglevNativeBridge.ts` `bind` |
 | 9 | TS | `EngineContext` smooths the speeds, merges in pending taps (a pause shows at once) and hands the list to the Transfers screen. | `context/EngineContext.tsx`, `utils/optimistic.ts` |
 | 10 | Rust | All bytes arrive. The machine goes `verifying` (checksum or joining video and audio), then `finished`. | `RS/http_dl/driver.rs`, `KT/MuxJobs.kt` |
-| 11 | Kotlin | On the finished edge: copy into a picked (SAF) folder when downloads are staged, ask the media scanner, post "Downloaded". For torrents this keys off `finished` going false → true, never the state name. | `EngineHost.detectCompletions` |
+| 11 | Kotlin | When a transfer finishes, copy staged files into the picked folder. Count a staged completion only after verified delivery or a move to the phone. Torrents use the `finished` flag. | `EngineHost.detectCompletions` |
 | 12 | Kotlin | With nothing left running or held by a rule, the service stops itself. | `EngineHost.driveService` |
 
 If a rule blocks a transfer partway (Wi-Fi lost with Wi-Fi only on), Kotlin calls `nativeSetTransfersAllowed(false, "wifi_only")`. Rust pauses what's running and tags it. When the rule clears, Rust resumes only the transfers carrying that tag; a transfer the user paused stays paused.
@@ -82,7 +82,9 @@ Settings flow one way: the settings screen writes the store, the store notifies 
 
 Android kills background apps. Maglev keeps transfers alive with a foreground service and brings them back when Android wins anyway.
 
-**When the service runs.** `EngineHost` decides from each poll. The service runs while anything is downloading, seeding, resolving, checking, streaming or held by a rule (so it can resume by itself). It stops when none is left. JS never starts or stops it.
+**Staged delivery after restart.** A finished transfer can still owe a copy. Headless startup counts that work before deciding to stop. Adding files to an already copied torrent keeps its destination and recorded names. Before changing the native selection, Kotlin records that the new selection still needs delivery. A worker with the old selection cannot clear that record. For staged links and torrents, queueing Saved keeps the pending record and the service alive. The poster retires the record after posting or deliberate suppression. A confirmed missing folder grant waits for a fresh pick without a retry timer. Sidecars wait for the recorded document or recovered phone path.
+
+**When the service runs.** `EngineHost` decides from each poll. The service runs while anything is downloading, seeding, resolving, checking, streaming, copying into a picked folder or held by a rule (so it can resume by itself). It stops when none is left. JS never starts or stops it.
 
 **Service type.** `specialUse` on API 34 and up, which has no 6-hour cap. `dataSync` below 34. The constant `USE_SPECIAL_USE_FGS` in `MaglevTorrentService.kt` switches a store build back to `dataSync`, where Android 15's time limit applies and `onTimeout` pauses everything with the `fgs_timeout` tag.
 

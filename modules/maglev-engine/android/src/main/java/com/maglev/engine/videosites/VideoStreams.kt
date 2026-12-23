@@ -101,6 +101,13 @@ internal object AudioAdd {
         /** The size the download itself takes, for the space check; null when the site states none. */
         val needBytes: Long? get() = plan?.source?.estBytes ?: row?.estBytes
 
+        /** An original sound file keeps its length. Tags and conversions change it. */
+        val outputBytes: Long? get() = when {
+            wantsCover -> null
+            plan != null -> plan.source.takeIf { it.sizeExact && it.stream == null && !plan.save.extractAudio }?.estBytes
+            else -> row?.outputBytes
+        }
+
         /** Opus, MP3 and M4A carry a title, an artist and a cover; an original file is saved exactly as it comes. */
         val wantsCover: Boolean get() = plan?.save?.audioFormat != null || (plan == null && (prefs.format == "mp3" || (row != null && AudioAdd.tagsM4a(row))))
     }
