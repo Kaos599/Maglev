@@ -982,6 +982,11 @@ async fn serve_media(mime: &'static str, partial: bool) -> u16 {
                     }
                     "/master.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=50000\nchild.m3u8\n".to_vec()),
                     "/blocked.m3u8" => ("text/plain", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=50000\nblocked.css\n".to_vec()),
+                    "/two-qualities.m3u8" => ("text/plain", concat!(
+                        "#EXTM3U\n",
+                        "#EXT-X-STREAM-INF:BANDWIDTH=512000,RESOLUTION=640x360\nblocked.css\n",
+                        "#EXT-X-STREAM-INF:BANDWIDTH=256000,RESOLUTION=320x180\nchild.m3u8\n",
+                    ).as_bytes().to_vec()),
                     "/blocked.css" => ("text/css", b"<!doctype html><title>Sign in</title>".to_vec()),
                     "/child.m3u8" => ("text/html", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nfirst.ts\n#EXTINF:4,\nlast.ts\n#EXT-X-ENDLIST\n".to_vec()),
                     "/ordered.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nfirst.ts\n#EXTINF:4,\nordered-page.ts\n#EXTINF:4,\nlater.ts\n#EXT-X-ENDLIST\n".to_vec()),
@@ -1031,6 +1036,13 @@ async fn a_web_page_instead_of_a_playlist_returns_not_a_file() {
     for path in ["blocked.m3u8", "blocked.css"] {
         let url = format!("http://127.0.0.1:{port}/{path}");
         assert_eq!(d.probe_stream(&url, "{}").await.unwrap_err().code, ErrorCode::NotAFile);
+    }
+    // A valid lower quality must not hide a page returned for the first rendition.
+    let child = format!("http://127.0.0.1:{port}/child.m3u8");
+    assert!(d.probe_stream(&child, "{}").await.is_ok());
+    let master = format!("http://127.0.0.1:{port}/two-qualities.m3u8");
+    for options in ["{}", r#"{"list_stream_qualities":true}"#] {
+        assert_eq!(d.probe_stream(&master, options).await.unwrap_err().code, ErrorCode::NotAFile);
     }
     d.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
