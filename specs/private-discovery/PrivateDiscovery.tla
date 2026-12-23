@@ -18,6 +18,12 @@ Read ==
     /\ peers' = (~marked \/ Fault = "reader")
     /\ UNCHANGED <<origin, marked, metadata, merged>>
 
+Import ==
+    /\ phase = "selected"
+    /\ phase' = IF restricted /\ Fault # "import" THEN "ignored" ELSE "restored"
+    /\ marked' = FALSE
+    /\ UNCHANGED <<origin, counter, peers, metadata, merged>>
+
 Persist ==
     /\ phase = "selected"
     /\ phase' = "pending"
@@ -61,7 +67,7 @@ ExportAllowed ==
 NoPrivateExport == (restricted \/ metadata = "private") => ~ExportAllowed
 UnknownPublicWorks == (origin = "unknown" /\ metadata = "public") => phase \in {"ready","held"}
 
-Next == Read \/ Persist \/ Restart \/ Duplicate \/ Finish \/ Hold \/ Cloud
+Next == Read \/ Import \/ Persist \/ Restart \/ Duplicate \/ Finish \/ Hold \/ Cloud
 Spec == Init /\ [][Next]_vars
 TrackerOnly == restricted => ~(counter \/ peers)
 KeepTrackerLocal == restricted => ~merged

@@ -16,6 +16,7 @@ Sharing and backups stay restricted for the original transfer.
 
 Hold covers a verified file waiting for a folder. Cloud represents either a cache lookup or a remote add, including after restart.
 
-The ten rejected configurations separately enable a counter lookup, enable discovery in the reader,
+Import rejects marked backup entries, including public duplicates for the same hash, before rebuilding magnets.
+The eleven rejected configurations separately strip the marker during import, enable a counter lookup, enable discovery in the reader,
 lose the restriction on restart, merge a private tracker, accept public metadata for an explicitly private source, lose the unknown marker, export a restricted source, lose privacy on hold, or send a new or restored job to a cloud service. TLC checks the policy.
 The model does not simulate networking, stored bytes or peer handshakes. Verify those independently.

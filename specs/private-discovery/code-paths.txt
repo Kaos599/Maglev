@@ -22,3 +22,4 @@ native/maglev-core/src/engine/snapshot.rs
 native/maglev-core/src/engine/storage.rs
 native/maglev-core/src/engine/trackers.rs
 native/maglev-core/src/meta.rs
+utils/backup/migrate.ts

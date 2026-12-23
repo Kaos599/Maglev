@@ -190,6 +190,26 @@ async function main() {
     currentSettings: settings, applySettings: (s) => { applied.settings = s; }, applyPref: (k) => { applied.prefs.push(k); }, ...over,
   });
   const all = new Set(F.BACKUP_PARTS);
+  for (const marker of ['1', 'unknown']) {
+    const restricted = { infoHash: H1, magnet: 'magnet:?xt=urn:btih:' + H1 + '&tr=https%3A%2F%2Ft.example%2Fsecret&x.maglev.private=' + marker };
+    const alias = { infoHash: H1.toUpperCase() };
+    const ordinary = { infoHash: H3, magnet: 'magnet:?xt=urn:btih:' + H3 + '&tr=https%3A%2F%2Ft.example%2Fannounce' };
+    const inconsistent = { ...restricted, infoHash: H2 };
+    for (const torrents of [[restricted], [alias, restricted], [restricted, alias], [alias, inconsistent, { infoHash: H2 }]]) {
+      const parsed = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, torrents: [...torrents, ordinary] }));
+      const sent = [];
+      if (parsed.ok) await I.restoreBackup(parsed.backup, all, mk({
+        engine: { ...engine, recheck: async () => ({ ok: true }), addTorrent: async (src, opts) => {
+          sent.push([src, opts.paused]);
+          return { ok: true, id: H3, infoHash: H3 };
+        } },
+      }));
+      check('restore excludes ' + marker + ' before magnet normalization, including duplicates',
+        parsed.ok && parsed.backup.torrents.length === 1 && parsed.backup.torrents[0].infoHash === H3 &&
+        sent.length === 1 && sent[0][1] === true && parseMagnet(sent[0][0])?.infoHash === H3 &&
+        parseMagnet(sent[0][0])?.trackers[0] === 'https://t.example/announce');
+    }
+  }
   const bk = {
     ...b,
     torrents: b.torrents.map((t) => (t.infoHash === H3 ? { ...t, folder: '/sdcard/Gone' } : t)),
