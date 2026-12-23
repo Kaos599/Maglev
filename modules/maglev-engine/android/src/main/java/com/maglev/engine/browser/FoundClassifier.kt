@@ -519,6 +519,7 @@ internal class MainRequests {
     class Navigation(val address: String) {
         var started = false
         var early: Hit? = null
+        var approvedReload = false
     }
 
     data class Hit(val url: String, val headers: Map<String, String>)
@@ -529,6 +530,18 @@ internal class MainRequests {
     /** Even two consecutive loads of the same address have different owners. */
     fun expect(url: String?) {
         current = url?.let { Navigation(FoundClassifier.navigationAddress(it)) }
+    }
+
+    /** The view calls both methods under its tracker lock. A new visit has no permission. */
+    fun allowReload(url: String) {
+        current?.takeIf { it.address == FoundClassifier.navigationAddress(url) }?.approvedReload = true
+    }
+
+    fun consumeReload(owner: Navigation?, url: String): Boolean {
+        if (owner == null || owner !== current || !owner.approvedReload) return false
+        if (owner.address != FoundClassifier.navigationAddress(url)) return false
+        owner.approvedReload = false
+        return true
     }
 
     /** A main request may finish filtering before its page starts, or during the reset. */
@@ -683,6 +696,13 @@ internal class PageCallbacks {
     /** A progress event may still report the outgoing URL after a refusal was published. */
     fun refused(url: String) {
         refusedAddress = FoundClassifier.navigationAddress(url)
+    }
+
+    /** Only the visible blocked document can request a one-time reload. */
+    fun canReopen(url: String, visible: String?): Boolean {
+        val refused = refusedAddress ?: return false
+        return !archiveReturned && visible != null && FoundClassifier.navigationAddress(visible) == refused &&
+            FoundClassifier.navigationAddress(url) == refused
     }
 
     fun canReportPage(url: String): Boolean {

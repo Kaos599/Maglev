@@ -270,6 +270,15 @@ console.log('a failed load (view)');
     view.includes('pageCallbacks.armArchive(shown, history.currentIndex)'));
   check('a stale progress URL cannot clear a refusal on the browser screen',
     guarded(block(view, /private fun emitPage\(/), 'if (!pageCallbacks.canReportPage(url)) return', 'onPage('));
+  const reopen = block(view, /fun openAnyway\(/);
+  const retryVisit = block(view, /private fun reloadMainFrame\(/);
+  check('Open anyway reloads the refused GET even with a fragment, scoped to that request',
+    guarded(reopen, 'pageCallbacks.canReopen', 'reloadMainFrame(approved =') &&
+    !reopen.includes('loadTyped(') && !view.includes('allowOnceUrl') &&
+    guarded(retryVisit, 'expectMain(webView.url)', 'mainRequests.allowReload(approved)') &&
+    guarded(retryVisit, 'mainRequests.allowReload(approved)', 'webView.reload()') &&
+    guarded(intercept, 'mainRequests.consumeReload(navigation, url)', 'FilterStore.awaitPage(context)') &&
+    intercept.includes('!approvedReload && FilterStore.check(url, url, "document", "GET")'));
   const refusal = block(view, /private fun postBlockedPage\(/);
   check('deferred forms recheck ownership after the page-start event and Back precedes retry eligibility',
     refusal.includes('pageCallbacks.deferForm(visit, url) { mainHandler.post { publish() } }') &&
@@ -424,6 +433,24 @@ async function screen() {
   const tray = read('components/browser/FoundTray.tsx');
   {
     const { navigationAddress } = await import('../components/browser/foundFilter.ts');
+    const action = scr.match(/const openBlockedAnyway = ([\s\S]*?\n  \});/)?.[1];
+    const exercise = async (accepted, replaced) => {
+      const original = { url: 'https://example.org/blocked#section' };
+      const state = { blockedPage: original };
+      const replacement = { ...original };
+      const act = require('node:vm').runInNewContext('(' + action + ')', {
+        blockedPage: original, activeIdRef: { current: 'one' }, haptic() {},
+        patch: (_, update) => update(state),
+        view: () => ({ openAnyway: async () => {
+          if (replaced) state.blockedPage = replacement;
+          return accepted;
+        } }),
+      });
+      await act();
+      return state.blockedPage === (replaced ? replacement : accepted ? null : original);
+    };
+    check('an early rejected tap keeps the refusal, and an accepted tap clears only its own overlay',
+      await exercise(false, false) && await exercise(true, false) && await exercise(true, true));
     const handler = block(scr, /onPage: \(id, e\) =>/);
     const clear = handler.match(/if \(d\.blockedPage &&[\s\S]*?d\.blockedPage = null;/)?.[0];
     const blockedPage = { url: 'https://example.org/Blocked?part=1' };

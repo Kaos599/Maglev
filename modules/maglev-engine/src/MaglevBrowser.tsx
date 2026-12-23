@@ -255,7 +255,7 @@ export type MaglevBrowserRef = {
   /** "Reload without blocking" (true) or "Reload with blocking" (false) for this tab's visit, then reloads. */
   setVisitExempt(on: boolean): void;
   /** The blocked page's Open anyway: loads `url` once without the page check. */
-  openAnyway(url: string): void;
+  openAnyway(url: string): Promise<boolean>;
   /** The tab turns into the start page: this view's page is not saved for when the tab loads again. */
   forgetPage(): void;
 };
@@ -481,7 +481,7 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       clearFind: () => nativeRef.current?.clearFind() ?? Promise.resolve(),
       clearSiteStorage: () => nativeRef.current?.clearSiteStorage() ?? Promise.resolve(),
       setVisitExempt: (on: boolean) => nativeRef.current?.setVisitExempt(on),
-      openAnyway: (url: string) => nativeRef.current?.openAnyway(url),
+      openAnyway: (url: string) => nativeRef.current?.openAnyway(url) ?? Promise.resolve(false),
       forgetPage: () => nativeRef.current?.forgetPage(),
       openApp: async (url: string): Promise<OpenAppResult> => {
         try {

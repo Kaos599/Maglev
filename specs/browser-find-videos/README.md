@@ -240,3 +240,15 @@ visible. That failure requires a started request, an explicit redirect flag,
 a matching original address and a destination outside the outgoing page.
 It cannot promote a failed address to a document. This checks distinct normalized addresses, not the
 ordering guarantees of a particular Android WebView.
+
+RefusalReload checks one blocked document, one explicit retry and one later request.
+Retry maps to openAnyway and reloadMainFrame. Request consumes approval under the
+tracker lock before filtering. Again has no permission. RetypeFragment represents
+the observed same-fragment navigation with no network request. ReusedGrant and
+FutureGrant show why permission belongs to one MainRequests navigation. The model
+assumes a GET was blocked and a reload reaches interception. PageCallbacksTest
+covers matching, replacement and cancellation. The browser lifecycle check binds
+the model to WebView.reload and the main-frame filter.
+EarlyReopen keeps the overlay until the native view acknowledges a matching
+reload. SpendOther includes a different request before the approved GET.
+Neither a subresource nor another address can consume the permission.

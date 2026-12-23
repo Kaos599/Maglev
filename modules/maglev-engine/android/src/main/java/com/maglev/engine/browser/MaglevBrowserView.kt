@@ -322,8 +322,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var docUrl: String? = null
     // "Reload without blocking": the site (registrable domain) whose visit is exempt, until the tab goes to another site.
     @Volatile private var exemptSite: String? = null
-    // The blocked page's Open anyway: this one address loads once without the page check.
-    @Volatile private var allowOnceUrl: String? = null
     @Volatile private var curTitle: String = ""
     // From the start of a navigation until the new page's title arrives, the WebView may still report the old page's title.
     @Volatile private var titleStale = false
@@ -530,10 +528,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /** The blocked page's Open anyway: [raw] loads once without the page check; the next visit is blocked again. */
-    fun openAnyway(raw: String) {
-        if (destroyed) return
-        allowOnceUrl = raw.trim()
-        loadTyped(raw)
+    fun openAnyway(raw: String): Boolean {
+        if (destroyed || pageForgotten || privateRefused) return false
+        val url = raw.trim()
+        if (!pageCallbacks.canReopen(url, webView.url)) return false
+        // Loading the same fragment can stay on the empty response without sending a GET.
+        startToken++
+        beginReload()
+        reloadMainFrame(approved = url)
+        return true
     }
 
     fun setAllowAdsHosts(hosts: List<String>) {
@@ -1160,10 +1163,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         })
     }
 
-    private fun reloadMainFrame(historyCorrection: Boolean = false) {
+    private fun reloadMainFrame(historyCorrection: Boolean = false, approved: String? = null) {
         if (!historyCorrection) historyMode.begin()
         clearTypedLoad()
         expectMain(webView.url)
+        if (approved != null) synchronized(tracker) { mainRequests.allowReload(approved) }
         webView.reload()
     }
 
@@ -2713,12 +2717,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val pageNonce: String
             val navigation: MainRequests.Navigation?
             val visit: PageCallbacks.FilterVisit?
+            val approvedReload: Boolean
             val historyOwner: Any
             synchronized(tracker) {
                 if (!currentView(view)) return null
                 pageNonce = nonce
                 navigation = mainRequests.current
                 visit = if (request.isForMainFrame) pageCallbacks.captureFilter(url) else null
+                approvedReload = visit != null && request.method == "GET" &&
+                    mainRequests.consumeReload(navigation, url)
                 historyOwner = historyMode.owner
             }
             if (visit != null) {
@@ -2735,9 +2742,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     }
                     // A POST is let through: answering it here would drop its body.
                     if ((request.method ?: "GET").equals("GET", ignoreCase = true)) {
-                        if (allowOnceUrl != null && allowOnceUrl == url) {
-                            allowOnceUrl = null
-                        } else if (FilterStore.check(url, url, "document", "GET") == 1) {
+                        if (!approvedReload && FilterStore.check(url, url, "document", "GET") == 1) {
                             archiveHandoff.reject(navigation, url)
                             postBlockedPage(view, visit, url, request.isRedirect, "list", FilterStore.listFor(host))
                             return blankPage()

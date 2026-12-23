@@ -10,6 +10,35 @@ class PageCallbacksTest {
     private val second = "https://player.example/watch?range=2"
     private val route = "https://player.example/chapter"
 
+    @Test fun oneReloadBelongsOnlyToTheRefusedVisit() {
+        val pages = PageCallbacks()
+        pages.begin(first)
+        assertFalse(pages.canReopen(first, first))
+        pages.refused(first)
+        assertTrue(pages.canReopen(first, "$first#part"))
+        assertFalse(pages.canReopen(first, second))
+        assertFalse(pages.canReopen(second, first))
+        pages.begin(first)
+        assertFalse(pages.canReopen(first, first))
+
+        val requests = MainRequests()
+        requests.expect(first)
+        requests.allowReload("$first#part")
+        val approved = requests.current
+        assertTrue(requests.consumeReload(approved, first))
+        assertFalse(requests.consumeReload(approved, first))
+        requests.expect(first)
+        requests.allowReload(first)
+        assertFalse(requests.consumeReload(requests.current, second))
+        assertTrue(requests.consumeReload(requests.current, first))
+        requests.expect(first)
+        requests.allowReload(first)
+        requests.expect(first)
+        assertFalse(requests.consumeReload(requests.current, first))
+        requests.expect(null)
+        assertFalse(requests.consumeReload(null, first))
+    }
+
     @Test fun outgoingProgressDoesNotClearTheRefusal() {
         val pages = PageCallbacks()
         pages.begin(first)

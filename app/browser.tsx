@@ -1465,11 +1465,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (page?.canGoBack) view()?.goBack();
     else blankTab(id);
   };
-  const openBlockedAnyway = () => {
+  const openBlockedAnyway = async () => {
     if (!blockedPage) return;
     haptic('tap');
-    patch(activeIdRef.current, (d) => void (d.blockedPage = null));
-    view()?.openAnyway(blockedPage.url);
+    const id = activeIdRef.current;
+    const accepted = await view(id)?.openAnyway(blockedPage.url).catch(() => false);
+    if (accepted) patch(id, (d) => {
+      if (d.blockedPage === blockedPage) d.blockedPage = null;
+    });
   };
   const retryBlockedPage = () => {
     haptic('tap');
