@@ -3,6 +3,7 @@
  * Items arrive in the order they were found, so a higher index is newer.
  */
 import type { FoundItem, FoundKind } from '../../modules/maglev-engine/src/MaglevBrowser';
+import { tokenVideoExtension } from './defaultName.ts';
 import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
 import { foundStreamItemName, stripSiteSuffix, usablePageTitle } from './defaultName.ts';
@@ -136,7 +137,8 @@ export function sourceLabel(item: Pick<FoundItem, 'pageTitle' | 'pageUrl'>, name
   // A row already named after the page says it once: the line then says which site it is.
   if (title && name) {
     const stem = name.replace(/\.[A-Za-z0-9]{1,5}$/, '').trim().toLowerCase();
-    if (stem && (stem === title.toLowerCase() || stem === stripSiteSuffix(title, item.pageUrl).toLowerCase())) return registrableHost(item.pageUrl);
+    const clean = stripSiteSuffix(usablePageTitle(title, item.pageUrl), item.pageUrl).toLowerCase();
+    if (stem && (stem === title.toLowerCase() || stem === clean || name.toLowerCase() === clean)) return registrableHost(item.pageUrl);
   }
   return title || registrableHost(item.pageUrl);
 }
@@ -363,10 +365,11 @@ export function foundSizeLabel({ size, estimate = false }: { size?: number | nul
 }
 
 /** The quality when known ("1080p"), else the type ("HLS", "MP4"), else null. */
-export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext'>): string | null {
+export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 'name' | 'kind' | 'mime'>): string | null {
   if (item.height) return `${item.height}p`;
   const tag = streamTag(item);
   if (tag) return tag;
-  const ext = item.ext?.replace(/^\./, '').trim();
+  const videoExt = item.kind === 'video' ? tokenVideoExtension(item.name, item.mime) : null;
+  const ext = (videoExt ?? item.ext)?.replace(/^\./, '').trim();
   return ext ? ext.toUpperCase() : null;
 }

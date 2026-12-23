@@ -190,12 +190,35 @@ function splitCompound(name: string): { stem: string; ext: string } {
   return m ? { stem: m[1], ext: m[2] } : splitExtension(name);
 }
 
+/** Keep an observed video container if a later probe only says the response is binary. */
+export function foundMediaType(probed?: string | null, detected?: string | null): string | null | undefined {
+  if (!probed) return detected;
+  if (/^\s*application\/octet-stream\s*(?:;|$)/i.test(probed) && /^\s*video\//i.test(detected ?? '') && mimeExt(detected)) return detected;
+  return probed;
+}
+
+/**
+ * Some players address a video by three tokens separated by dots. The last token is not
+ * a file type. Null means an ordinary name. An empty string means the type is still unknown.
+ */
+export function tokenVideoExtension(name: string, mime?: string | null): string | null {
+  const ext = /^\s*video\//i.test(mime ?? '') ? mimeExt(mime) : '';
+  // The native probe can already have appended the confirmed container to the URL segment.
+  const segment = ext && name.toLowerCase().endsWith(ext) ? name.slice(0, -ext.length) : name;
+  if (segment.endsWith('.MASTER')) return null;
+  const id = /^([A-Za-z0-9_-]{20,})\.\d+\.[A-Z0-9_-]{6,}$/.exec(segment)?.[1];
+  // A year in a release name is not evidence of an identifier.
+  if (!id || !/[a-z]/.test(id) || !/[A-Z]/.test(id) || !/[a-zA-Z]\d[a-zA-Z]/.test(id)) return null;
+  return ext;
+}
+
 /**
  * True when a server's file name says nothing about the file: empty, only digits, no letters at all, a generic word
  * such as `videoplayback` or `master`, or a long random token. Only these give way to the page's title. A name with
  * words in it, a version, a volume number or a release name is real and is kept.
  */
-export function isMeaninglessFileName(name?: string | null): boolean {
+export function isMeaninglessFileName(name?: string | null, video = false): boolean {
+  if (video && name && tokenVideoExtension(name) !== null) return true;
   const stem = splitCompound((name ?? '').trim()).stem.trim();
   if (!stem) return true;
   if (isPlaceholderFileName(name)) return true;
@@ -237,6 +260,15 @@ function titledFileName(args: { pageTitle?: string | null; pageUrl?: string | nu
   return stem ? `${stem}${ext}` : '';
 }
 
+/** Some video players serve a .pho address even when the response specifies a known video container. */
+export function mediaName(name: string, mime?: string | null): string {
+  if (!/\.pho$/i.test(name) || !/^\s*video\//i.test(mime ?? '')) return name;
+  const ext = mimeExt(mime);
+  const stem = name.slice(0, -4);
+  if (!ext || !stem) return name;
+  return stem.toLowerCase().endsWith(ext) ? stem : stem + ext;
+}
+
 /**
  * Default filename for a direct browser file download. The file's own name is kept unless it is empty or a
  * placeholder and `pageTitle` (passed only when the file is the page's own resource) is usable. The title takes the
@@ -254,19 +286,23 @@ export function preferredFoundFileName(args: {
   /** "Name found files after the page" is on: a usable title names the file when its own name is meaningless. */
   titleFirst?: boolean;
 }): string {
-  const rawName = (args.probeName || args.itemName || '').trim();
+  const rawName = mediaName((args.probeName || args.itemName || '').trim(), args.mime);
+  const isVideo = args.video === true || /^\s*video\//i.test(args.mime ?? '');
+  if (args.titleFirst && isVideo) {
+    const ext = tokenVideoExtension(rawName, args.mime);
+    if (ext !== null) return ext ? titledFileName(args, '') || rawName : rawName;
+  }
   if (args.titleFirst && isMeaninglessFileName(rawName)) {
     const titled = titledFileName(args, rawName);
     if (titled) return titled;
   }
   // A video's address often ends in an id (`6647508.mp4`) that says nothing to the person; the page's title does.
   // Only this narrow case gives way: a number on any other file is still its real name.
-  const isVideo = args.video === true || /^\s*video\//i.test(args.mime ?? '');
   const numericVideoName = isVideo && isNumericId(rawName) && usablePageTitle(args.pageTitle, args.pageUrl) !== '';
   if (rawName && !isPlaceholderFileName(rawName) && !numericVideoName) {
     if (splitExtension(rawName).ext) return rawName;
     // A bare name (a signed link has none of its own): the page's own name for it, else the type's extension.
-    const item = (args.itemName ?? '').trim();
+    const item = mediaName((args.itemName ?? '').trim(), args.mime);
     if (item && item !== rawName && splitExtension(item).ext && !isPlaceholderFileName(item)) return item;
     // Servers send text/plain for files they don't know; a bare name keeps no extension then, so the engine reads the
     // finished file's first bytes for the real type instead.
