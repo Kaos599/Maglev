@@ -83,7 +83,7 @@ for (const group of sortedPages) {
       .replace(/\|/g, '\\|')
       .trim() || 'No note yet.';
     const section = (item.section || 'General').replace(/\|/g, '\\|');
-    lines.push(`| <span id="${escHtml(item.id)}">${escHtml(item.title)}</span> | ${section} | ${detail} |`);
+    lines.push(`| <span id="setting-${escHtml(item.id)}">${escHtml(item.title)}</span> | ${section} | ${detail} |`);
   }
   lines.push('');
 }

@@ -1,0 +1,27 @@
+---
+title: "समस्या-निवारण जाँच सूची"
+description: "जब Maglev में कोई डाउनलोड शुरू न हो, जल्दी रुक जाए, Waiting पर अटक जाए या एरर मैसेज के साथ विफल हो, तब सात तेज़ जाँचें क्रम से करें।"
+sidebar:
+  order: 1
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Maglev में कुछ गड़बड़ होने पर ये जाँचें क्रम से करें:
+
+<Steps>
+1. **Maglev अपडेट करें।** **Settings → Updates → Check for updates** खोलें और कोई भी नई रिलीज़ इंस्टॉल करें।
+2. **वीडियो सपोर्ट अपडेट करें।** **Settings → Video sites** खोलें और **Check now** या **Update now** पर टैप करें। साइटें अक्सर बदलती हैं, और नया yt-dlp कई टूटे लिंक ठीक कर देता है।
+3. **दूसरी क्वालिटी या Audio only आज़माएँ।** कभी-कभी साइट एक टूटा फ़ॉर्मेट देती है जबकि दूसरे चलते हैं।
+4. **अपने पॉज़ नियम जाँचें।** **Settings → Network**, **Settings → Power** और **Settings → Scheduling** खोलकर पक्का करें कि Wi-Fi only, VPN only, बैटरी सीमा या कोई शेड्यूल ट्रांसफ़र नहीं रोक रहा।
+5. **दूसरा नेटवर्क आज़माएँ या VPN बंद करें।** कुछ साइटें VPN पतों को सीमित या ब्लॉक करती हैं।
+6. **पेज Maglev के ब्राउज़र में खोलें।** Browser टैब पर टैप करें और देखें कि पेज साइन-इन या कोई जाँच माँगता है, या सिर्फ़ लाइव या प्रोटेक्टेड स्ट्रीम चलाता है।
+7. **बग रिपोर्ट करें।** अगर फिर भी विफल हो, तो **Settings → About → Report a bug** खोलें। [बग रिपोर्ट करना](/maglev/docs/troubleshooting/report-a-bug) देखें।
+</Steps>
+
+## और मदद
+
+- [आम समस्याएँ](/maglev/docs/troubleshooting/common-problems)
+- [बैकग्राउंड में डाउनलोड रुक जाते हैं](/maglev/docs/troubleshooting/background)
+- [डाउनलोडर शुरू नहीं हुआ](/maglev/docs/troubleshooting/app-wont-start)
+- [एरर मैसेज संदर्भ](/maglev/docs/errors)
