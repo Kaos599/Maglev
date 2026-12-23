@@ -13,11 +13,16 @@ import androidx.media3.common.util.MediaFormatUtil
 import androidx.media3.container.Mp4OrientationData
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.mp4.Track
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.muxer.BufferInfo
 import androidx.media3.muxer.Mp4Muxer
 import androidx.media3.muxer.SeekableMuxerOutput
+import com.google.common.primitives.ImmutableLongArray
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -518,14 +523,96 @@ object StreamMuxer {
      * MPEG-TS parts: count a key frame that isn't an IDR picture (a stream that opens on a recovery point), or Media3's
      * muxer drops the video until a flagged key frame and a stream that never has one loses all of it.
      */
-    private fun extractors() = DefaultExtractorsFactory().setTsExtractorFlags(
-        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-    )
+    private fun extractors(input: FileInputStream): ExtractorsFactory {
+        // Only inspect the header when a track actually has the two edits. Positional reads
+        // leave the extractor's descriptor alone. Large or unfamiliar layouts stay untouched.
+        val empty by lazy {
+            try {
+                val header = ByteBuffer.allocate(64 * 1024)
+                val size = input.channel.read(header, 0L)
+                size > 0 && emptyInit(header.apply { limit(size) })
+            } catch (_: IOException) {
+                false
+            }
+        }
+        val defaults = DefaultExtractorsFactory().setTsExtractorFlags(
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
+        )
+        return ExtractorsFactory {
+            defaults.createExtractors().apply {
+                for (i in indices) if (this[i] is FragmentedMp4Extractor) this[i] = TimedFragments { empty }
+            }
+        }
+    }
+
+    /**
+     * Require a single empty sample table. With initial samples, Media3 can include the
+     * delay in both the initial duration and a later fragment without a decode timestamp.
+     */
+    internal fun emptyInit(header: ByteBuffer): Boolean {
+        var start = 0
+        var end = header.limit()
+        for (name in listOf("moov", "trak", "mdia", "minf", "stbl", "stsz")) {
+            val wanted = name.fold(0) { tag, c -> (tag shl 8) or c.code }
+            var match = -1
+            var pos = start
+            while (pos < end) {
+                if (end - pos < 8) return false
+                val size = header.getInt(pos)
+                if (size < 8 || size > end - pos) return false
+                if (header.getInt(pos + 4) == wanted) {
+                    if (match >= 0) return false
+                    match = pos
+                    if (name == "moov") break // The buffer can end mid-fragment.
+                }
+                pos += size
+            }
+            if (match < 0) return false
+            start = match + 8
+            end = match + header.getInt(match)
+        }
+        return end - start == 12 && header.getInt(start + 8) == 0
+    }
+
+    /** Only an empty edit followed by the entire untrimmed track can be reduced to a simple delay. */
+    internal fun initialDelayTicks(
+        durations: ImmutableLongArray?, times: ImmutableLongArray?, scale: Long, movieScale: Long,
+    ): Long? {
+        if (durations?.length() != 2 || times?.length() != 2) return null
+        if (times[0] != -1L || times[1] != 0L || durations[1] != 0L) return null
+        val pause = durations[0]
+        if (scale <= 0 || movieScale <= 0 || pause <= 0 || pause > Long.MAX_VALUE / scale) return null
+        // A one-tick negative media time would itself mean an empty edit. Avoid huge offsets
+        // that cannot be represented in microseconds or in the output movie timeline.
+        if (pause / movieScale >= 86400L) return null
+        return (pause * scale / movieScale).takeIf { it > 1 }
+    }
+
+    // Match DefaultExtractorsFactory in Media3 1.11.1. FragmentedMp4Extractor.parseTrun
+    // subtracts a single open edit's media time but ignores the two-entry form entirely.
+    internal class TimedFragments(private val emptyInit: () -> Boolean) : FragmentedMp4Extractor(
+        DefaultSubtitleParserFactory(),
+        FLAG_READ_MFRA_FOR_SEEK_MAP or FLAG_READ_WITHIN_GOP_SAMPLE_DEPENDENCIES or
+            FLAG_READ_WITHIN_GOP_SAMPLE_DEPENDENCIES_H265,
+    ) {
+        public override fun modifyTrack(track: Track?): Track? {
+            val original = super.modifyTrack(track) ?: return null
+            if (original.type != C.TRACK_TYPE_VIDEO && original.type != C.TRACK_TYPE_AUDIO) return original
+            val delay = initialDelayTicks(
+                original.editListDurations, original.editListMediaTimes, original.timescale, original.movieTimescale,
+            ) ?: return original
+            if (!emptyInit()) return original
+            return original.buildUpon()
+                .setEditListDurations(ImmutableLongArray.of(0L))
+                .setEditListMediaTimes(ImmutableLongArray.of(-delay))
+                .build()
+        }
+    }
 
     /** One downloaded part, open for reading. The descriptor must outlive the extractor, which reads through it. */
     private class Part(file: File) : AutoCloseable {
         private val input = FileInputStream(file)
-        val ex = MediaExtractorCompat(extractors(), FileDataSource.Factory())
+        val ex = MediaExtractorCompat(extractors(input), FileDataSource.Factory())
 
         init {
             try {
