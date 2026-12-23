@@ -518,6 +518,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const KTR = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/';
       const pr = read(`${KTR}PhotoReader.kt`);
       const vs2 = read(`${KTR}VideoSites.kt`);
+      const fallback = vs2.match(/val PHOTO_FALLBACK = setOf\(([^)]+)\)/)?.[1].split(',').map(s => s.trim()) ?? [];
+      check('a failed interpreter cannot disable independent photo reads',
+        fallback.includes('READER_FAILED') && fallback.includes('JS_ENGINE_FAILED') &&
+        !fallback.includes('CANCELLED') && !fallback.includes('NEEDS_LOGIN') &&
+        vs2.includes('if (photos == null) throw e'));
       check('photo sites: pin.it is Pinterest, a Tumblr video page gives no photos, a Bluesky original is offered only when it answers', /h == "pin\.it"/.test(read(`${KTR}VideoHosts.kt`)) && /if \(isVideoPage\(html\)\) return null/.test(pr) && /usable = original\?\.takeIf \{ reachable\(/.test(pr) && /Size\(usable \?: img\.optString\("fullsize"\), w, h\)/.test(pr) && /try \{ pdsOf\(did\) \} catch/.test(pr));
       check('photo sites: a Bluesky server on the local network, by name or by where its name points, or whose name does not answer, is refused, and a redirect from it counts as not reachable', /!OwnNetwork\.isOwn\(host, resolve = true, unresolvedIsOwn = true\)\) return end/.test(pr) && /catch \(_: Exception\) \{\s*unresolvedIsOwn\s*\}/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/util/OwnNetwork.kt')) && /instanceFollowRedirects = false/.test(pr));
       check('photo sites: every redirect of a photo lookup is followed by hand and judged like the first (https, not the local network or this phone)', /for \(hop in 0\.\.MAX_HOPS\) \{[\s\S]{0,300}?val u = publicHttps\(next\) \?: return null/.test(pr) && /fun publicHttps[\s\S]{0,200}OwnNetwork\.isOwn\(OwnNetwork\.hostOf\(u\), resolve = true\)/.test(pr) && !/getAllByName/.test(pr));
@@ -530,11 +535,6 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
       const vs2 = read(`${KT2}videosites/VideoSites.kt`);
       const pr = read(`${KT2}videosites/PhotoReader.kt`);
-      const fallback = vs2.match(/val PHOTO_FALLBACK = setOf\(([^)]+)\)/)?.[1].split(',').map(s => s.trim()) ?? [];
-      check('a failed interpreter cannot disable independent photo reads',
-        fallback.includes('READER_FAILED') && fallback.includes('JS_ENGINE_FAILED') &&
-        !fallback.includes('CANCELLED') && !fallback.includes('NEEDS_LOGIN') &&
-        vs2.includes('if (photos == null) throw e'));
       check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
       check('kotlin: only a tweet mixes its photos into a video read, and not when one item is picked', /if \(!PhotoReader\.mixes\(read\.url\) \|\| VideoHosts\.photoPosition\(read\.url\) != null\) return answer/.test(vs2) && /fun mixes\(url: String\): Boolean = siteOf\(url\) == "X"/.test(pr));
       check('kotlin: Pinterest gives its photo pins\' sizes through yt-dlp', /startsWith\("Pinterest", ignoreCase = true\)/.test(vs2) && /VideoHosts\.isInstagram\(url\) \|\| VideoHosts\.isPinterest\(url\)/.test(vs2));
