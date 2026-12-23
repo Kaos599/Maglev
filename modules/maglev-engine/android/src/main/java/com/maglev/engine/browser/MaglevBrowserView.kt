@@ -2183,6 +2183,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (report.blob) mainHandler.post { if (!destroyed && page == nonce) onPageNote(mapOf("note" to "blob")) }
     }
 
+    private enum class HandoffStage { ARMED, FILTERED, MATCHED, OFFERED, RETRY }
+
+    /** Only stage names enter logcat. Never record a file address, ticket or request headers. */
+    private fun traceHandoff(stage: HandoffStage) {
+        if (prBuild && !privateMode && !privateDocument) Log.i("MaglevHandoff", stage.name)
+    }
+
     /** Rechecks address policy without inheriting trust from an address the user typed. */
     private fun retryAddressAllowed(url: String): Boolean {
         if (ArchiveHandoff.fileName(url) == null) return false
@@ -2199,6 +2206,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val owner = synchronized(tracker) { mainRequests.current }
         archiveHandoff.historyChanged(owner, url, index)
         val recovery = archiveHandoff.back(owner, url, index, SystemClock.uptimeMillis()) ?: return
+        traceHandoff(HandoffStage.MATCHED)
         val epoch = docEpoch
         // Let an ordinary listener or a document start already queued on this turn win.
         mainHandler.post {
@@ -2213,6 +2221,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "ticket" to ticket,
                 "expiresAt" to (System.currentTimeMillis() + ArchiveHandoff.TICKET_MS).toDouble(),
             ))
+            traceHandoff(HandoffStage.OFFERED)
         }
     }
 
@@ -2223,6 +2232,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val index = view.copyBackForwardList().currentIndex
         val owner = synchronized(tracker) { mainRequests.current }
         val link = archiveHandoff.take(ticket, owner, url, index, SystemClock.uptimeMillis()) ?: return false
+        traceHandoff(HandoffStage.RETRY)
         if (!retryAddressAllowed(link.url)) return false
         return loadFromLink(link.url, retry = link)
     }
@@ -2732,9 +2742,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 if (accepted) {
                     if (navigation != null && request.isForMainFrame && request.method == "GET") {
                         val headers = request.requestHeaders.orEmpty()
-                        archiveHandoff.allowed(navigation, url,
+                        if (archiveHandoff.allowed(navigation, url,
                             headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value,
-                            headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value)
+                            headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value)) {
+                            // History can settle before this filter finishes or after the history callback.
+                            mainHandler.post {
+                                if (currentView(view) && synchronized(tracker) { mainRequests.current === navigation }) {
+                                    view.url?.let { offerInterruptedDownload(view, it) }
+                                    traceHandoff(HandoffStage.FILTERED)
+                                }
+                            }
+                        }
                     }
                     noteNetwork(url, request.requestHeaders, mainFrame = request.isForMainFrame)
                 }
@@ -2907,6 +2925,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     synchronized(tracker) {
                         mainRequests.current?.let {
                             archiveHandoff.arm(it, url.substringBefore('#'), shown, history.currentIndex, SystemClock.uptimeMillis())
+                            traceHandoff(HandoffStage.ARMED)
                         }
                     }
                 }

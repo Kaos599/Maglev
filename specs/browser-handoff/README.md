@@ -38,3 +38,13 @@ for the exact same address in the current view takes priority over an outstandin
 retry for that address, even if two clicks requested it. This can retire a later
 offer, but avoids asking the user to start the same file twice. A response for
 a different address does not consume the ticket.
+
+History and filter approval can arrive in either order. After approval, one
+posted UI check reads the live history index again for the same navigation.
+The actual history change must happen within one second. When it arrives first,
+the filter and UI thread have until 1.5 seconds from the request to confirm it and issue the ticket.
+Leaving the matching history entry retires the pending confirmation.
+HandoffTiming checks eventual delivery at those boundaries for a stable owner
+with no intervening listener or policy change. Its negative case applies
+the history deadline to the later confirmation instead.
+The missed-order model drops the second check and violates BothOrders.

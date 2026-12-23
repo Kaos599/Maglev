@@ -11,6 +11,7 @@ internal class ArchiveHandoff {
     private data class Request(val owner: Any, val url: String, val source: String, val index: Int, val started: Long)
 
     private var request: Request? = null
+    private var dismissedAt: Long? = null
     private var observed: Link? = null
     private var queued: Recovery? = null
     private data class Ticket(val token: String, val link: Link, val issued: Long)
@@ -19,6 +20,7 @@ internal class ArchiveHandoff {
     @Synchronized
     fun clear() {
         request = null
+        dismissedAt = null
         observed = null
         queued = null
         ticket = null
@@ -31,18 +33,25 @@ internal class ArchiveHandoff {
     }
 
     @Synchronized
-    fun allowed(owner: Any, url: String, referer: String?, userAgent: String?) {
-        if (!matches(owner, url) || observed != null) return
-        if (fileName(url) == null) return
+    fun allowed(owner: Any, url: String, referer: String?, userAgent: String?): Boolean {
+        if (!matches(owner, url) || observed != null) return false
+        if (fileName(url) == null) return false
         observed = Link(url, referer?.takeIf { webAddress(it) != null },
             userAgent?.takeIf { it.isNotBlank() && it.none(Char::isISOControl) })
+        return true
     }
 
     @Synchronized
     fun back(owner: Any?, visible: String, index: Int, now: Long): Recovery? {
         val pending = request ?: return null
         if (pending.owner !== owner || pending.source != visible || pending.index - 1 != index ||
-            now - pending.started !in 0..DISMISS_MS || queued != null || ticket != null) return null
+            queued != null || ticket != null) return null
+        // The actual history change has a short deadline. A filter that finishes later
+        // may only confirm that same transition, never extend the time to go back.
+        val dismissed = dismissedAt ?: now
+        if (dismissed - pending.started !in 0..DISMISS_MS ||
+            now - pending.started !in 0..CONFIRM_MS || now < dismissed) return null
+        dismissedAt = dismissed
         val link = observed ?: return null
         return Recovery(link).also { queued = it }
     }
@@ -51,6 +60,11 @@ internal class ArchiveHandoff {
     fun offer(recovery: Recovery, now: Long): String? {
         if (queued !== recovery) return null
         queued = null
+        val pending = request ?: return null
+        if (now - pending.started !in 0..CONFIRM_MS) {
+            clear()
+            return null
+        }
         val issued = Ticket(UUID.randomUUID().toString(), recovery.link, now)
         ticket = issued
         return issued.token
@@ -64,7 +78,7 @@ internal class ArchiveHandoff {
     @Synchronized
     fun historyChanged(owner: Any?, visible: String, index: Int) {
         val pending = request ?: return
-        if ((queued != null || ticket != null) &&
+        if (dismissedAt != null &&
             (pending.owner !== owner || pending.source != visible || pending.index - 1 != index)) clear()
     }
 
@@ -102,6 +116,7 @@ internal class ArchiveHandoff {
     companion object {
         const val TICKET_MS = 30_000L
         private const val DISMISS_MS = 1000L
+        private const val CONFIRM_MS = 1500L
         private val extensions = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "bin")
 
         fun fileName(url: String): String? {

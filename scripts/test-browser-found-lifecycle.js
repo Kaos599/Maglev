@@ -145,6 +145,12 @@ const historyCallback = block(view, /override fun doUpdateVisitedHistory\(view: 
 const dh = block(view, /private fun updateVisitedHistory\(view: WebView, url: String\?, isReload: Boolean\)/);
 check('history callback runs ordinary document handling before considering a recovery',
   /updateVisitedHistory\(view, url, isReload\)[\s\S]*if \(currentView\(view\) && !isReload && url != null\) offerInterruptedDownload\(view, url\)/.test(historyCallback));
+check('a filtered archive also rechecks the actual history on the UI thread for the same navigation',
+  /if \(archiveHandoff\.allowed\(navigation, url,[\s\S]{0,350}mainHandler\.post[\s\S]{0,200}mainRequests\.current === navigation[\s\S]{0,160}offerInterruptedDownload\(view,/.test(view));
+const handoffTrace = block(view, /private fun traceHandoff\(/);
+check('only PR builds outside private browsing log fixed handoff stages',
+  /if \(prBuild && !privateMode && !privateDocument\) Log\.i\("MaglevHandoff", stage\.name\)/.test(handoffTrace) &&
+  ['ARMED', 'FILTERED', 'MATCHED', 'OFFERED', 'RETRY'].every(stage => view.includes('traceHandoff(HandoffStage.' + stage + ')')));
 check('reloads are ignored', /isReload/.test(dh));
 const offer = block(view, /private fun offerInterruptedDownload\(/);
 const retry = block(view, /fun retryInterruptedDownload\(/);
@@ -152,7 +158,7 @@ check('offering publishes only a native ticket and its expiry after rechecking t
   /mainHandler.post \{\s*if \(!currentView\(view\) \|\| !active \|\| docEpoch != epoch[\s\S]*archiveHandoff.offer\(recovery, SystemClock.uptimeMillis\(\)\) \?: return@post\s*onPageNote\(mapOf\(\s*"note" to "interruptedDownload",\s*"ticket" to ticket,\s*"expiresAt" to \(System.currentTimeMillis\(\) \+ ArchiveHandoff.TICKET_MS\)\.toDouble\(\),\s*\)\)/.test(offer) &&
   !/loadUrl|loadFromLink|onDownloadRequest/.test(offer));
 check('retry consumes a current ticket and enters the link path after checking the address',
-  /if \(!currentView\(view\) \|\| !active[\s\S]*archiveHandoff.take\(ticket, owner, url, index, SystemClock.uptimeMillis\(\)\) \?: return false\s*if \(!retryAddressAllowed\(link.url\)\) return false\s*return loadFromLink\(link.url, retry = link\)/.test(retry));
+  /if \(!currentView\(view\) \|\| !active[\s\S]*archiveHandoff.take\(ticket, owner, url, index, SystemClock.uptimeMillis\(\)\) \?: return false\s*traceHandoff\(HandoffStage\.RETRY\)\s*if \(!retryAddressAllowed\(link.url\)\) return false\s*return loadFromLink\(link.url, retry = link\)/.test(retry));
 check('forward, reload and clear history revoke recovery before WebView can act',
   [[/fun goForward\(/, 'webView.goForward()'],
     [/fun reload\(/, 'recoverWebView()'],

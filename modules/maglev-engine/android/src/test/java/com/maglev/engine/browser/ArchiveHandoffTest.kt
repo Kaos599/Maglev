@@ -41,6 +41,49 @@ class ArchiveHandoffTest {
         assertNull(handoff.back(owner, source, 2, 2000))
     }
 
+    @Test fun filterAfterHistorySchedulesOneRecheckForTheSameOwnerOnly() {
+        arm()
+        assertNull(back())
+        assertFalse(handoff.allowed(Any(), url, null, null))
+        assertFalse(handoff.allowed(owner, url + "wrong", null, null))
+        assertTrue(allow())
+        assertFalse(allow())
+        val token = offer()
+        assertNull(back())
+        assertNotNull(take(token))
+        arm()
+        assertNull(back())
+        handoff.listener(owner, url)
+        assertFalse(allow())
+        assertNull(back())
+    }
+
+    @Test fun earlyHistorySurvivesDelayedFilterDispatchButNotExpiryOrDeparture() {
+        arm()
+        assertNull(handoff.back(owner, source, 2, 300))
+        assertTrue(allow())
+        assertNotNull(handoff.back(owner, source, 2, 1250))
+        arm()
+        assertNull(back())
+        allow()
+        assertNull(handoff.back(owner, source, 2, 1601))
+        arm()
+        assertNull(back())
+        handoff.historyChanged(owner, source, 3)
+        assertFalse(allow())
+        arm()
+        allow()
+        assertNull(handoff.back(owner, source, 2, 1101))
+    }
+
+    @Test fun stalledPublicationCannotIssueAStaleTicket() {
+        arm()
+        allow()
+        val pending = back()!!
+        assertNull(handoff.offer(pending, 1601))
+        assertNull(handoff.offer(pending, 1602))
+    }
+
     @Test fun listenerInvalidatesBothQueuedAndIssuedTickets() {
         arm()
         allow()
