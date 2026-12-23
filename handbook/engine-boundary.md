@@ -416,6 +416,8 @@ It never fails or loses a download: with the setting off, nothing staged, no roo
 
 A page can close its menu by going back one history entry before a file responds. For a permitted, tapped archive request interrupted this way, the active view can emit `onPageNote({note: 'interruptedDownload', ticket: string, expiresAt: number})`. The ticket is opaque. Its deadline is in milliseconds since the Unix epoch. The native view enforces its own elapsed time limit. The address and request metadata stay in the view. The screen offers a retry only in the originating tab.
 
+If WebView aborts the request and no offer is confirmed by the original deadline, the same active document can emit `onPageNote({note: 'archiveStopped'})`. This asks the user to tap the file again. It carries no ticket or address. A listener, refusal, new request or document change cancels the notice.
+
 On a fresh tap, `retryInterruptedDownload(ticket): Promise<boolean>` consumes that ticket once. A stale ticket returns false. True means the browser accepted a navigation through its link checks. Only an actual download response opens the normal save flow. Changing documents, leaving the tab, or receiving the original response invalidates the pending retry.
 
 ### Browser redirect rules

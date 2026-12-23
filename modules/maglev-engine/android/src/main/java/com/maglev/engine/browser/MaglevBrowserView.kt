@@ -2184,7 +2184,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (report.blob) mainHandler.post { if (!destroyed && page == nonce) onPageNote(mapOf("note" to "blob")) }
     }
 
-    private enum class HandoffStage { ARMED, FILTERED, MATCHED, OFFERED, RETRY }
+    private enum class HandoffStage { ARMED, ABORT_PENDING, ABORT_EXPIRED, FILTERED, MATCHED, OFFERED, RETRY }
 
     /** Only stage names enter logcat. Never record a file address, ticket or request headers. */
     private fun traceHandoff(stage: HandoffStage) {
@@ -2944,7 +2944,20 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 // Some WebViews report the cancelled navigation. The history callback still has to prove dismissal.
                 if (!request.isRedirect && active && pageCommitted && !loadFailed &&
                     error.errorCode == WebViewClient.ERROR_UNKNOWN && error.description.toString() == "net::ERR_ABORTED" &&
-                    archiveHandoff.preserveAbort(owner, failed)) return
+                    archiveHandoff.preserveAbort(owner, failed, SystemClock.uptimeMillis())) {
+                    traceHandoff(HandoffStage.ABORT_PENDING)
+                    val deadline = archiveHandoff.abortDeadline(owner, failed) ?: return
+                    val epoch = docEpoch
+                    mainHandler.postAtTime({
+                        val current = synchronized(tracker) { mainRequests.current }
+                        if (currentView(view) && active && pageCommitted && !loadFailed && epoch == docEpoch &&
+                            archiveHandoff.expireAbort(deadline, current, SystemClock.uptimeMillis())) {
+                            traceHandoff(HandoffStage.ABORT_EXPIRED)
+                            onPageNote(mapOf("note" to "archiveStopped"))
+                        }
+                    }, deadline.at)
+                    return
+                }
                 archiveHandoff.reject(owner, failed)
             }
             if (!pageCallbacks.owns(failed) && !pageCallbacks.matchesRedirect(failed, view.url, view.originalUrl, request.isRedirect)) return

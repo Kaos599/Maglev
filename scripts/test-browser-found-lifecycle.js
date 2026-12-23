@@ -150,7 +150,11 @@ check('a filtered archive also rechecks the actual history on the UI thread for 
 const handoffTrace = block(view, /private fun traceHandoff\(/);
 check('only PR builds outside private browsing log fixed handoff stages',
   /if \(prBuild && !privateMode && !privateDocument\) Log\.i\("MaglevHandoff", stage\.name\)/.test(handoffTrace) &&
-  ['ARMED', 'FILTERED', 'MATCHED', 'OFFERED', 'RETRY'].every(stage => view.includes('traceHandoff(HandoffStage.' + stage + ')')));
+  ['ARMED', 'ABORT_PENDING', 'ABORT_EXPIRED', 'FILTERED', 'MATCHED', 'OFFERED', 'RETRY'].every(stage => view.includes('traceHandoff(HandoffStage.' + stage + ')')));
+check('an unresolved abort prompts another tap only on the same active document',
+  view.includes('currentView(view) && active && pageCommitted && !loadFailed && epoch == docEpoch &&') &&
+  view.includes('archiveHandoff.expireAbort(deadline, current, SystemClock.uptimeMillis())') &&
+  view.includes('onPageNote(mapOf("note" to "archiveStopped"))'));
 const beginArchive = block(view, /private fun beginLoad\(/);
 check('retrying an attachment keeps the finished page eligible for the next tap until a document starts',
   /if \(retry == null\) loadedOnce = false/.test(beginArchive) &&

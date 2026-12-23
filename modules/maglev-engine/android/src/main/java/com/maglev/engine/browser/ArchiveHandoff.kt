@@ -8,7 +8,10 @@ import java.util.UUID
 internal class ArchiveHandoff {
     data class Link(val url: String, val referer: String?, val userAgent: String?)
     class Recovery internal constructor(internal val link: Link)
-    private data class Request(val owner: Any, val url: String, val source: String, val index: Int, val started: Long)
+    private data class Request(val owner: Any, val url: String, val source: String, val index: Int, val started: Long) {
+        var deadline: AbortDeadline? = null
+    }
+    class AbortDeadline(val at: Long)
 
     private var request: Request? = null
     private var dismissedAt: Long? = null
@@ -62,7 +65,8 @@ internal class ArchiveHandoff {
         queued = null
         val pending = request ?: return null
         if (now - pending.started !in 0..CONFIRM_MS) {
-            clear()
+            // A delayed offer may run just ahead of the abort timer. Leave that notice pending.
+            if (pending.deadline == null) clear()
             return null
         }
         val issued = Ticket(UUID.randomUUID().toString(), recovery.link, now)
@@ -102,8 +106,28 @@ internal class ArchiveHandoff {
         if (matches(owner, url)) clear()
     }
 
+    /** A delayed notice carries only an identity and time, never a request or its headers. */
     @Synchronized
-    fun preserveAbort(owner: Any?, url: String): Boolean = observed != null && matches(owner, url)
+    fun abortDeadline(owner: Any?, url: String): AbortDeadline? {
+        val pending = request ?: return null
+        if (!matches(owner, url) || ticket != null || pending.deadline != null) return null
+        return AbortDeadline(pending.started + CONFIRM_MS + 1).also { pending.deadline = it }
+    }
+
+    @Synchronized
+    fun expireAbort(deadline: AbortDeadline, owner: Any?, now: Long): Boolean {
+        val pending = request ?: return false
+        if (pending.deadline !== deadline || pending.owner !== owner || now < deadline.at || ticket != null) return false
+        clear()
+        return true
+    }
+
+    @Synchronized
+    fun preserveAbort(owner: Any?, url: String, now: Long): Boolean {
+        val pending = request ?: return false
+        // Cancellation can beat the filter thread. Waiting grants no approval and never extends either clock.
+        return matches(owner, url) && (observed != null || now - pending.started in 0..CONFIRM_MS)
+    }
 
     @Synchronized
     fun reject(owner: Any?, url: String) {

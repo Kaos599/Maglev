@@ -79,9 +79,12 @@ class ArchiveHandoffTest {
     @Test fun stalledPublicationCannotIssueAStaleTicket() {
         arm()
         allow()
+        val wait = handoff.abortDeadline(owner, url)!!
         val pending = back()!!
         assertNull(handoff.offer(pending, 1601))
         assertNull(handoff.offer(pending, 1602))
+        assertTrue(handoff.expireAbort(wait, owner, 1602))
+        assertFalse(handoff.expireAbort(wait, owner, 1603))
     }
 
     @Test fun listenerInvalidatesBothQueuedAndIssuedTickets() {
@@ -118,17 +121,89 @@ class ArchiveHandoffTest {
         assertNull(take(token))
     }
 
+    @Test fun unresolvedAbortCanOnlyPromptAnotherTapOnceAfterTheDeadline() {
+        arm()
+        val wait = handoff.abortDeadline(owner, url)!!
+        assertEquals(1601L, wait.at)
+        assertFalse(handoff.expireAbort(wait, owner, 1600))
+        assertFalse(handoff.expireAbort(wait, Any(), 1601))
+        assertTrue(handoff.expireAbort(wait, owner, 1601))
+        assertFalse(handoff.expireAbort(wait, owner, 1602))
+        assertFalse(allow())
+        assertNull(back())
+    }
+
+    @Test fun abortTimeoutCannotReplaceAListenerRefusalNewTapOrTicket() {
+        arm()
+        val first = handoff.abortDeadline(owner, url)!!
+        handoff.listener(owner, url)
+        assertFalse(handoff.expireAbort(first, owner, 1601))
+        arm()
+        val refused = handoff.abortDeadline(owner, url)!!
+        handoff.reject(owner, url)
+        assertFalse(handoff.expireAbort(refused, owner, 1601))
+        arm()
+        val stale = handoff.abortDeadline(owner, url)!!
+        arm()
+        assertFalse(handoff.expireAbort(stale, owner, 1601))
+        val current = handoff.abortDeadline(owner, url)!!
+        allow()
+        val token = offer()
+        assertFalse(handoff.expireAbort(current, owner, 1601))
+        assertEquals(url, take(token, 1602)?.url)
+    }
+
+    @Test fun abortBeforeFilteringDoesNotReplaceApprovalOrLoseTheRequest() {
+        fun abort() {
+            if (!handoff.preserveAbort(owner, url, 200)) handoff.reject(owner, url)
+        }
+        arm()
+        abort()
+        assertTrue(allow())
+        assertEquals(url, take(offer())?.url)
+
+        arm()
+        abort()
+        assertNull(handoff.back(owner, source, 2, 225))
+        assertTrue(allow())
+        assertEquals(url, take(offer())?.url)
+
+        arm()
+        assertNull(handoff.back(owner, source, 2, 175))
+        abort()
+        assertTrue(allow())
+        assertEquals(url, take(offer())?.url)
+    }
+
+    @Test fun anEarlyAbortCannotOverrideARefusalOrListener() {
+        arm()
+        assertTrue(handoff.preserveAbort(owner, url, 200))
+        handoff.reject(owner, url)
+        assertFalse(allow())
+        assertNull(back())
+        arm()
+        assertTrue(handoff.preserveAbort(owner, url, 200))
+        handoff.listener(owner, url)
+        assertFalse(allow())
+        assertNull(back())
+    }
+
     @Test fun onlyExactAbortedRequestCanSurviveAnError() {
         arm()
         allow()
-        assertTrue(handoff.preserveAbort(owner, url))
-        assertFalse(handoff.preserveAbort(Any(), url))
+        assertTrue(handoff.preserveAbort(owner, url, 200))
+        assertFalse(handoff.preserveAbort(Any(), url, 200))
         val token = offer()
         handoff.reject(owner, url)
         assertNull(take(token))
 
         arm()
-        assertFalse(handoff.preserveAbort(owner, url))
+        assertFalse(handoff.preserveAbort(owner, url, 1601))
+        arm()
+        assertFalse(handoff.preserveAbort(owner, url + "other", 200))
+        assertFalse(handoff.preserveAbort(Any(), url, 200))
+        assertTrue(handoff.preserveAbort(owner, url, 200))
+        assertNull(back())
         handoff.allowed(owner, url, "https://user:pass@example.com/", "bad\r\nagent")
         val link = take(offer())!!
         assertNull(link.referer)

@@ -21,6 +21,13 @@ Back == /\ phase \in {"requested", "observed"}
         /\ phase' = IF Design = "early" \/ (phase = "observed" /\ eligible) THEN "queued"
                      ELSE IF phase = "requested" THEN "waiting" ELSE "closed"
         /\ UNCHANGED <<eligible, allowed, owner, actions, retries, success>>
+CancelCallback == /\ phase \in {"requested", "waiting"}
+                  /\ phase' = IF Design = "dropBeforeFilter" /\ eligible /\ allowed
+                              THEN "missed" ELSE phase
+                  /\ UNCHANGED <<eligible, allowed, owner, history, actions, retries, success>>
+Timeout == /\ phase \in {"requested", "waiting", "observed", "queued"}
+           /\ phase' = IF Design = "timeoutRetry" THEN "offered" ELSE "closed"
+           /\ UNCHANGED <<eligible, allowed, owner, history, actions, retries, success>>
 Retire == /\ phase \in {"requested", "waiting", "observed", "queued", "offered"} /\ owner
           /\ owner' = FALSE
           /\ phase' = IF Design = "stale" THEN phase ELSE "closed"
@@ -35,7 +42,7 @@ Listener == /\ allowed /\ phase \in {"requested", "waiting", "observed", "queued
 Retry == /\ phase = "offered" /\ actions' = actions + 1 /\ retries' = retries + 1
          /\ phase' = IF Design = "reusable" THEN phase ELSE "closed"
          /\ UNCHANGED <<eligible, allowed, owner, history, success>>
-Next == Start \/ Filter \/ Back \/ Retire \/ Offer \/ Listener \/ Retry
+Next == Start \/ Filter \/ Back \/ CancelCallback \/ Timeout \/ Retire \/ Offer \/ Listener \/ Retry
         \/ (phase \in {"closed", "missed"} /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars
 

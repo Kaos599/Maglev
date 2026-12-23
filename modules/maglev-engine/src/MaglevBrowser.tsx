@@ -115,7 +115,7 @@ export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
  */
 export type BrowserNoteEvent =
   | { note: 'interruptedDownload'; ticket: string; expiresAt: number }
-  | { note: 'drm' | 'blob' | 'fileBusy' | 'fileFailed' | 'fileTooBig' | 'fileNoSpace' };
+  | { note: 'drm' | 'blob' | 'fileBusy' | 'fileFailed' | 'fileTooBig' | 'fileNoSpace' | 'archiveStopped' };
 
 export type PopupKind = 'window' | 'redirect' | 'app';
 /** Open `url` in a new foreground tab with this tab as its opener. `gesture` is true for a tapped link or `window.open`. */

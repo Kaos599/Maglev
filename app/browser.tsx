@@ -145,6 +145,7 @@ const PAGE_NOTE: Record<string, string> = {
   fileFailed: notices.browser.fileFailed,
   fileTooBig: notices.browser.fileTooBig,
   fileNoSpace: notices.browser.fileNoSpace,
+  archiveStopped: notices.browser.retryExpired,
 };
 const pageNoteMessage = (note: string): string => PAGE_NOTE[note] ?? notices.browser.blob;
 

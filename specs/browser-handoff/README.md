@@ -21,13 +21,15 @@ address exception for LAN hosts does not apply.
 | Retire | A new navigation or document, explicit history action, tab switch, refusal, error, expiry or teardown revokes the ticket |
 | Retry | `retryInterruptedDownload` validates ownership, age and address policy, then uses `loadFromLink` |
 
-A matching, filtered `net::ERR_ABORTED` callback may leave the candidate
-pending for the same-URL history proof. Other failures disqualify it. The
+A matching `net::ERR_ABORTED` callback may leave the candidate
+pending for the same-URL history proof. CancelCallback may precede filter approval.
+It grants no approval and cannot extend the original deadline. After the confirmation window, Timeout can only prompt another tap in the same document.
+An issued ticket, a listener, rejection or a new attempt suppresses that notice. Other failures disqualify it. The
 ticket expires after 30 seconds and stays tied to the same history position.
 The matching listener can invalidate a ticket even after the note appears. An unrelated response leaves it valid.
 
-Run `npm run models -- specs/browser-handoff --jobs 1`. The five rejected
-designs demonstrate early offers, stale ownership, repeated retry, automatic
+Run `npm run models -- specs/browser-handoff --jobs 1`. The rejected
+designs demonstrate lost early callbacks, early offers, stale ownership, repeated retry, automatic
 requests and a listener that fails to revoke. `ArchiveHandoffTest` covers
 history and request identity, revocation, metadata, expiry and the URL
 allowlist. The browser lifecycle contracts check callback gating and the
