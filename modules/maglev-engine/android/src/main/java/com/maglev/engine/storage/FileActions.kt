@@ -233,11 +233,19 @@ object FileActions {
     }
 
     /** Read the receipt, binding and actual names before making any calls to the document provider. */
-    fun captureFolder(context: Context, outputFolder: String, key: String): FolderLocation? {
+    fun captureFolder(context: Context, outputFolder: String, key: String, old: Boolean = false): FolderLocation? {
         if (!StorageManager.isStagingPath(context, outputFolder)) return FolderLocation.Local(outputFolder)
         // A published or reopened receipt belongs to this exact staging folder.
         val receipt = StorageManager.publishedTree(context, key, outputFolder)
             ?: StorageManager.reopenedTree(context, key, outputFolder)
+        val binding: (String) -> String? = { context.getSharedPreferences("maglev_storage", Context.MODE_PRIVATE).getString("picked:$it", null) }
+        if (old) {
+            // The same torrent ID may now refer to files in a different tree.
+            return stagedFolder(
+                StorageManager.stagingDir(context).absolutePath, outputFolder, receipt,
+                binding = binding, defaultTree = { null }, parent = { "" },
+            )
+        }
         val copied = if (receipt == null) StorageManager.copiedUri(context, key)?.let(Uri::parse) else null
         val recorded = receipt ?: if (copied != null) {
             try {
@@ -248,7 +256,7 @@ object FileActions {
         } else StorageManager.copiedFilesTree(context, key)
         return stagedFolder(
             StorageManager.stagingDir(context).absolutePath, outputFolder, recorded,
-            binding = { context.getSharedPreferences("maglev_storage", Context.MODE_PRIVATE).getString("picked:$it", null) },
+            binding = binding,
             defaultTree = {
                 StorageManager.customUri(context)?.takeIf { candidate ->
                     !StorageManager.wasCopied(context, key) || StorageManager.wasCopiedIn(context, key, candidate)

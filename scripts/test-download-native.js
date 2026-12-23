@@ -63,7 +63,7 @@ check('a streamed folder is checked by counting its bytes, and a copy that can\'
   && /e\.errno == android\.system\.OsConstants\.ESPIPE -> null/.test(saf)
   && /return byHandle \?: countedLength\(context, uri, expected\)/.test(landed)
   && /pfd\.checkError\(\)/.test(saf) && /total < expected -> Landed\.SHORT/.test(saf)
-  && /if \(found == Landed\.SHORT && deleteDocument\(context, placedUri\)\)/.test(saf)
+  && /val removed = found == Landed\.SHORT && deleteDocument\(context, placedUri\)/.test(saf)
   && /if \(!written\.unreadable\) \{/.test(saf)
   && /Landed\.UNREADABLE -> return CopyOutcome\(unreadable\(pending\.name\), null, null\)/.test(saf));
 // An earlier run's copy is found by the exact document Maglev made and the folder it made it in, never by name, so a
@@ -165,17 +165,52 @@ check('link publication checks cancellation and commits under the same lock',
 check('both link document deletion paths run outside the receipt lock',
   /\n {8}\}\n {8}if \(cancelled\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(linkCopy) &&
   /\n {8}\}\n {8}if \(isOk\(res\)\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(removeLink));
+check('cancelled unreadable copies retain their exact URI and delete only a current-attempt document',
+  /createdThisAttempt: Uri\? = null/.test(saf) &&
+  /createdThisAttempt = currentAttemptDocument\(target\.uri, removed = !retained, deletionAttempted = !written\.unreadable\)/.test(saf) &&
+  /unresolvedThisAttempt = target\.uri\.takeIf \{ retained && !written\.unreadable \}/.test(saf) &&
+  /createdThisAttempt = currentAttemptDocument\(placed\.createdThisAttempt, removed, deletionAttempted = found == Landed\.SHORT\)/.test(saf) &&
+  /unresolvedThisAttempt = placed\.unresolvedThisAttempt\s*\?: placed\.createdThisAttempt\.takeIf \{ found == Landed\.SHORT && !removed \}/.test(saf) &&
+  /createdThisAttempt = direct\.createdThisAttempt,\s*unresolvedThisAttempt = tmp\.uri/.test(saf) &&
+  /cancelledCopyTargets\(\s*deleteCreated, outcome\.createdThisAttempt\?\.toString\(\),\s*\)[\s\S]*?deleteDocument\(c, android\.net\.Uri\.parse\(owned\)\)/.test(linkCopy) &&
+  /preservePending = deleteFiles && !onlyUnfinished/.test(removeLink));
+check('cancelled-copy cleanup survives failure without retrying old document IDs',
+  /fun rememberCancelledCopyDelete[\s\S]*?\.commit\(\)/.test(storageMgr) &&
+  /deleteDocument\(c, android\.net\.Uri\.parse\(owned\)\)/.test(linkCopy) &&
+  /if \(outcome\.unresolvedThisAttempt == null\) StorageManager\.forgetCancelledCopyDelete/.test(linkCopy) &&
+  !/recoverCancelledCopies|cleanupCancelledCopy\(/.test(host));
+check('a temp deletion consumes its durable sweep entry before calling the provider',
+  /private fun removeTemp\([\s\S]*?if \(!StorageManager\.forgetTemp\(context, uriStr\)\) return false[\s\S]*?else -> deleteDocument\(context, uri\)/.test(saf) &&
+  /fun forgetTemp\([^\n]+: Boolean[\s\S]{0,300}next\.remove\(uri\) &&[\s\S]{0,150}\.commit\(\)/.test(storageMgr) &&
+  /if \(!canRename\) \{\s*if \(!removeTemp\(context, tmpKey\)\) return CopyOutcome\([\s\S]{0,160}unresolvedThisAttempt = tmp\.uri/.test(saf) &&
+  (saf.match(/if \(!StorageManager\.forgetTemp\(context, tmpKey\)\) return@synchronized CopyOutcome\(/g) || []).length === 2);
+check('a failed direct fallback preserves both unresolved documents in one durable update',
+  saf.includes('unresolvedFallback = direct.unresolvedThisAttempt') &&
+  linkCopy.includes('unresolved.toString(), outcome.unresolvedFallback?.toString()') &&
+  storageMgr.includes('previous + listOfNotNull(uri, fallback)'));
+check('startup temp cleanup excludes documents of cancelled copies',
+  /fun sweepableTemps\(/.test(storageMgr) &&
+  /sweepableTemps\(.*cancelledCopyDeletes\(context\)/.test(storageMgr) &&
+  /recordTemp\(context, tmpKey, pendingKey\)/.test(saf));
+check('copy does not write or rename before its exact pending document is committed',
+  /fun markPendingFinal\([\s\S]*?\): Boolean =\s*commitPendingFinal\(prefs\(context\)/.test(storageMgr) &&
+  /fun commitPendingFinal\([\s\S]*?\.commit\(\)[\s\S]*?if \(!saved\)/.test(storageMgr) &&
+  /if \(pendingKey != null && !StorageManager\.markPendingFinal\(context, pendingKey, actualName[\s\S]*?return CopyOutcome\([\s\S]*?\n {8}\}\s*val written = writeVerified/.test(saf) &&
+  /if \(pendingKey != null && !StorageManager\.markPendingFinal\(context, pendingKey, target[\s\S]*?return@synchronized CopyOutcome\([\s\S]*?\n {12}\}[\s\S]*?DocumentsContract\.renameDocument/.test(saf));
 const defaultFolder = host.split('suspend fun openDefaultFolder()')[1].split('\n    }')[0];
-check('opening the default folder reads the selection on I/O without creating or probing it',
-  /val location = withContext\(Dispatchers.IO\) \{\s*StorageManager\.customUri\(c\)[\s\S]*?FolderLocation\.Tree\(it, ""\)[\s\S]*?FolderLocation\.Local\(StorageManager\.publicDownloadDir\(\)\.absolutePath\)[\s\S]*?\n {8}\}\n {8}return revealFolder\(c, location\)/.test(defaultFolder) &&
+check('opening the default folder captures the selection before I/O without creating or probing it',
+  /val selected = StorageManager\.customUri\(c\)\s*val location = withContext\(Dispatchers.IO\) \{\s*selected\?\.let[\s\S]*?FolderLocation\.Tree\(it, ""\)[\s\S]*?FolderLocation\.Local\(StorageManager\.publicDownloadDir\(\)\.absolutePath\)[\s\S]*?\n {8}\}\n {8}return revealFolder\(c, location\)/.test(defaultFolder) &&
   !/activeTarget|mkdir|probeWritable/.test(defaultFolder) &&
   /fun publicDownloadDir\(\): File = File\(Environment\.getExternalStoragePublicDirectory\(Environment\.DIRECTORY_DOWNLOADS\), "Maglev"\)\s*$/m.test(storageMgr));
+check('old folders never borrow the current transfer receipt, prefix or default',
+  host.includes('FileActions.captureFolder(c, folder, id, old)') &&
+  /if \(old\) \{[\s\S]{0,260}return stagedFolder\([\s\S]{0,110}outputFolder, receipt,[\s\S]{0,90}defaultTree = \{ null \}, parent = \{ "" \}[\s\S]{0,60}val copied =/.test(files));
 check('folder handoff requires an existing POSIX directory',
   /isDirectory[\s\S]{0,65}let\(localUri\)/.test(files));
 check('a legacy exact document with an invalid tree falls back to Downloads',
   /getTreeDocumentId\(copied\)[\s\S]{0,100}catch \(_: IllegalArgumentException\)\s*\{\s*return null/.test(files));
 check('Open folder preserves the published tree and the moved link location without merge markers',
-  host.includes('FileActions.captureFolder(c, folder, id)') &&
+  host.includes('FileActions.captureFolder(c, folder, id, old)') &&
   /val at = downloadFileOf\(c, id, folder,[^\n]+\n\s+FileActions.captureFolder\(c, at, DL_PREFIX \+ id\)/.test(host) &&
   files.includes('StorageManager.publishedTree(context, key, outputFolder)') &&
   files.includes('StorageManager.reopenedTree(context, key, outputFolder)') &&

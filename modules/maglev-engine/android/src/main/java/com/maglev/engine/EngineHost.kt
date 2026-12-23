@@ -4320,8 +4320,17 @@ object EngineHost {
         val markKey = DownloadNoticeModel.keyOfDownload(id)
         var copyUri: String? = null
         var movedFile: String? = null
+        var cleanupRecorded = true
+        var cleanupRequired = false
         // A poll with the old row must reserve its copy before removal checks for a worker.
         val res = synchronized(pollLock) {
+            if (deleteFiles && !onlyUnfinished && c != null) {
+                val uri = StorageManager.copiedUri(c, key)
+                cleanupRequired = key in copying || uri != null || StorageManager.pendingFinal(c, key) != null
+                if (cleanupRequired && !StorageManager.rememberCancelledCopyDelete(c, key, uri)) {
+                    return@changeFile Json.failure("INTERNAL", "Couldn't record the file removal. Try again.")
+                }
+            }
             val removed = clearedFirst(markKey) {
                 if (onlyUnfinished) call { NativeCore.nativeCancelDownload(id) } else call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
             }
@@ -4330,15 +4339,19 @@ object EngineHost {
                 if (c != null && deleteFiles && !onlyUnfinished) {
                     copyUri = StorageManager.copiedUri(c, key)
                     movedFile = StorageManager.movedTo(c, key)
+                    if (copyUri != null) cleanupRecorded = StorageManager.rememberCancelledCopyDelete(c, key, copyUri)
                 }
                 if (copying.contains(key)) {
                     cancelledCopies.add(key)
                     if (deleteFiles) deleteCopyTargets.add(key)
                 }
                 if (c != null) {
-                    StorageManager.clearCopied(c, key)
+                    if (cleanupRecorded) StorageManager.clearCopied(c, key, preservePending = deleteFiles && !onlyUnfinished)
                     StorageManager.clearMovedTo(c, key)
                 }
+            }
+            if (!isOk(removed) && cleanupRequired && c != null) {
+                StorageManager.forgetCancelledCopyDelete(c, key)
             }
             removed
         }
@@ -4347,9 +4360,12 @@ object EngineHost {
             // Its MP3 cover picture goes too, not only after a finished conversion.
             c?.let { Mp3Converter.deleteCover(it, coverByDownload.remove(id)) }
             movedFile?.let { if (!File(it).delete()) Log.w(TAG, "could not delete the moved file") }
-            copyUri?.let { uri ->
-                try { c?.let { SafStorageManager.deleteDocument(it, android.net.Uri.parse(uri)) } }
-                catch (t: Throwable) { Log.w(TAG, "could not delete the copy", t) }
+            val publishedUri = copyUri
+            if (cleanupRecorded && publishedUri != null && c != null) {
+                val removed = SafStorageManager.deleteDocument(c, android.net.Uri.parse(publishedUri))
+                if (removed && !copying.contains(key) && StorageManager.pendingFinal(c, key) == null) {
+                    StorageManager.forgetCancelledCopyDelete(c, key)
+                }
             }
             forgetCopyFailure(key)
             copyPendingSince.remove(key)
@@ -4762,7 +4778,8 @@ object EngineHost {
                     copyProgress.remove(key)
                     synchronized(downloadReceiptLock) {
                         copying.remove(key)
-                        if (cancelledCopies.remove(key)) StorageManager.clearPendingFinal(c, key)
+                        val cancelled = cancelledCopies.remove(key)
+                        if (cancelled && !deleteCopyTargets.contains(key)) StorageManager.clearPendingFinal(c, key)
                         deleteCopyTargets.remove(key)
                     }
                     if (StorageManager.isCopied(c, key, folder, treeStr)) pollNow()
@@ -4823,8 +4840,7 @@ object EngineHost {
             val cancelled = cancelledCopies.remove(key)
             if (cancelled) {
                 deleteCreated = deleteCopyTargets.remove(key)
-                // The provider may have recorded its final document after removal cleared the receipt.
-                StorageManager.clearPendingFinal(c, key)
+                if (!deleteCreated) StorageManager.clearPendingFinal(c, key)
             }
             if (!cancelled && error == null && created != null) {
                 if (!StorageManager.markCopied(c, key, folder, tree.toString(), created.toString(), prefix)) {
@@ -4840,10 +4856,24 @@ object EngineHost {
             cancelled
         }
         if (cancelled) {
-            // A completed document stays unless Delete file was asked.
-            if (deleteCreated && created != null) {
-                try { SafStorageManager.deleteDocument(c, created) } catch (t: Throwable) { Log.w(TAG, "could not delete the copy", t) }
+            val unresolved = outcome.unresolvedThisAttempt
+            val unresolvedSaved = !deleteCreated || unresolved == null ||
+                StorageManager.rememberCancelledCopyDelete(c, key, unresolved.toString(), outcome.unresolvedFallback?.toString())
+            val owned = StorageManager.cancelledCopyTargets(
+                deleteCreated, outcome.createdThisAttempt?.toString(),
+            ).singleOrNull()
+            val recorded = owned != null && unresolvedSaved && if (unresolved == null) {
+                StorageManager.rememberCancelledCopyDelete(c, key, owned)
+            } else {
+                StorageManager.pendingFinal(c, key)?.doc == owned
             }
+            if (owned != null && recorded && SafStorageManager.deleteDocument(c, android.net.Uri.parse(owned))) {
+                if (outcome.unresolvedThisAttempt == null) StorageManager.forgetCancelledCopyDelete(c, key)
+                if (unresolved != null || key !in StorageManager.cancelledCopyDeletes(c)) {
+                    StorageManager.clearPendingFinal(c, key)
+                }
+            }
+            // An older or ambiguous URI stays recorded; it is never deleted automatically after restart.
             return
         }
         if (error == null && created != null) {
@@ -5088,7 +5118,7 @@ object EngineHost {
             val field = if (old) "old_folder" else "output_folder"
             val folder = (d["snapshot"] as? Map<*, *>)?.get(field) as? String
                 ?: return Json.failure("NOT_FOUND", if (old) "The old folder isn't there any more" else "Folder not found")
-            FileActions.captureFolder(c, folder, id)
+            FileActions.captureFolder(c, folder, id, old)
         }
         return revealFolder(c, location)
     }
@@ -5099,8 +5129,9 @@ object EngineHost {
      */
     suspend fun openDefaultFolder(): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        val selected = StorageManager.customUri(c)
         val location = withContext(Dispatchers.IO) {
-            StorageManager.customUri(c)?.let { FileActions.FolderLocation.Tree(it, "") }
+            selected?.let { FileActions.FolderLocation.Tree(it, "") }
                 ?: FileActions.FolderLocation.Local(StorageManager.publicDownloadDir().absolutePath)
         }
         return revealFolder(c, location)

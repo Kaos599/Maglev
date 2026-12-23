@@ -2,10 +2,10 @@
 CONSTANT Design
 VARIABLES modern, location, grant, settings, route, target
 vars == <<modern,location,grant,settings,route,target>>
-Staged == {"record","picked","ordinary","lost","sibling"}
+Staged == {"record","previous","unbound","picked","ordinary","lost","sibling"}
 Expected == CASE location = "record" -> "A/Apps"
-              [] location \in {"picked","ordinary"} -> "A"
-              [] location \in {"lost","sibling","deleted"} -> "none"
+              [] location \in {"picked","ordinary","previous"} -> "A"
+              [] location \in {"lost","sibling","deleted","unbound"} -> "none"
               [] OTHER -> location
 Init == /\ modern \in BOOLEAN /\ grant \in BOOLEAN
         /\ location \in Staged \cup {"phone","card","moved","deleted"}
@@ -20,6 +20,7 @@ Resolve ==
                        ELSE IF location = "lost" /\ Design = "private" THEN "staging"
                        ELSE IF location = "sibling" /\ Design = "fold" THEN "A/apps"
                        ELSE IF location = "deleted" /\ Design = "stale" THEN "card"
+                       ELSE IF location \in {"previous","unbound"} /\ Design = "current" THEN "B"
                        ELSE IF location = "ordinary" /\ Design = "live" THEN settings
                        ELSE Expected
            allow == (modern \/ Design = "old") /\ selected # "none"

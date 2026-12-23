@@ -1,5 +1,12 @@
 # Copy to a picked folder
 
+CancelledDocument models a link copy finishing after its row is removed. Keep
+leaves the document. Delete retains an unresolved record after failure or
+restart. Either can lose ownership proof; a provider may then reassign the URI
+to a foreign file. The unsafe configuration retries by URI and violates
+NoForeignDelete. The model assumes the current attempt's ownership proof is
+valid until failure or restart and does not model a URI-changing rename.
+
 Run `node scripts/check-models.js specs/storage-copy --jobs 1`. Two jobs have distinct destinations and independently revocable grants.
 
 ```mermaid

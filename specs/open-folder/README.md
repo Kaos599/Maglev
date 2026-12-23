@@ -38,3 +38,5 @@ The model starts with a captured destination and allows Settings to change befor
 resolution. Access and existence represent the I/O check. The file manager may
 ignore an accepted intent, and access may change after the check. Verify those
 cases and the initial directory on devices.
+
+Previous catches using a new copy for the old folder. For an old staging path, only its own receipt or one-off binding can identify the tree. Without either, open Downloads. Capture the default choice before dispatching filesystem work to I/O.
