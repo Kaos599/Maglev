@@ -1,6 +1,7 @@
 package com.maglev.engine
 
 import java.nio.ByteBuffer
+import java.util.function.BooleanSupplier
 
 /**
  * JNI holder. Symbols resolve to `Java_com_maglev_engine_NativeCore_<name>`.
@@ -33,8 +34,13 @@ object NativeCore {
 
     @JvmStatic external fun nativeInit(configJson: String, sessionDir: String, defaultDownloadDir: String): String
     @JvmStatic external fun nativeShutdown(): String
-    /** Gives Rust a debrid key (empty string forgets it). Process-wide; works before nativeInit. */
+    /** Forgets the debrid key and cancels its jobs. The token argument is empty. */
     @JvmStatic external fun nativeSetDebridToken(service: String, token: String, validated: Boolean): String
+    @JvmStatic external fun nativeSuspendDebridSessions(): String
+    @JvmStatic external fun nativeRestoreDebridAccount(service: String, token: String, accountId: String): String
+    @JvmStatic external fun nativeCommitDebridAccount(
+        service: String, token: String, accountId: String, plan: String, saveCredential: BooleanSupplier,
+    ): String
     /** Whole links of downloads whose only secret is their query, `{"<id>": "<link>"}`, for the next restore of [sessionDir]. Before nativeInit. */
     @JvmStatic external fun nativeSetKeptLinks(sessionDir: String, linksJson: String): String
     /** `{gen}`, or `{gen, links}` when the set of whole links to keep changed since [since]. */

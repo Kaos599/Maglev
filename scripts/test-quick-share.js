@@ -130,15 +130,17 @@ async function main() {
       module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX,
     } }).outputText;
     const { debridSheetCopy: copy } = await import('../constants/debridSettingsCopy.ts');
-    const slots = [], events = [], replies = new Map(), screen = {};
-    let cursor, nodes, writes = 0;
+    const theme = await import('../constants/theme.ts');
+    const colors = {};
+    const slots = [], events = [], submissions = [], cancellations = [], disconnects = [], replies = new Map(), screen = {};
+    let cursor, nodes, writes = 0, uuid = 0, closeRequests = 0;
     const hooks = {
-      useMemo: () => ({}),
-      useCallback(fn, deps) {
+      useMemo(fn, deps) {
         const i = cursor++, old = slots[i];
-        if (!old || deps.some((d, j) => d !== old.deps[j])) slots[i] = { fn, deps };
-        return slots[i].fn;
+        if (!old || deps.some((d, j) => d !== old.deps[j])) slots[i] = { value: fn(), deps };
+        return slots[i].value;
       },
+      useCallback(fn, deps) { return hooks.useMemo(() => fn, deps); },
       useRef: current => slots[cursor++] ??= { current },
       useState(initial) {
         const i = cursor++;
@@ -152,40 +154,64 @@ async function main() {
         slots[i] = { deps, cleanup: fn() };
       },
     };
+    hooks.useLayoutEffect = hooks.useEffect;
     const jsx = (type, props) => nodes.push({ type, ...props });
     const modules = {
       react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx },
+      'react-native': { StyleSheet: { create: styles => styles } },
+      'expo-crypto': { randomUUID: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}` },
       'maglev-engine': { maglevEngine: {
-        debridSaveKey: (_, key) => new Promise(resolve => replies.set(key, resolve)),
-        debridConnectCancel: () => events.push('cancel'),
-        debridDisconnect: async () => ({ ok: true }),
+        debridSaveKey: (service, key, attemptId) => {
+          submissions.push({ service, key, attemptId });
+          return new Promise(resolve => replies.set(key, resolve));
+        },
+        debridConnectCancel: (service, attemptId) => {
+          cancellations.push({ service, attemptId });
+          events.push('cancel');
+        },
+        debridDisconnect: service => new Promise(resolve => disconnects.push({ service, resolve })),
       } },
-      '../../context/ThemeContext': { useTheme: () => ({}) },
+      '../../context/ThemeContext': { useTheme: () => ({ colors }) },
       '../../context/EngineContext': { useEngineActions: () => ({ showNotice: () => events.push('notice') }) },
+      '../../constants/theme': theme,
       '../../constants/debridSettingsCopy': { debridSheetCopy: copy },
       '../../constants/haptics': { haptic: kind => { if (kind === 'fail') events.push(kind); } },
       '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' }, isExperimentalService: () => true },
-      '../../utils/debridAccounts': { activeJobCount: async () => 0 },
+      '../../utils/debridAccounts': { activeJobCount: async () => 0, isFreeTorBox: () => false, planText: () => null },
       '../motion': { useCopied: () => [] }, '../ui': { Sheet: 'Sheet', TextField: 'Input' },
     };
     require('node:vm').runInNewContext(js, { exports: screen, require: id => modules[id] ?? {} });
     const render = (visible, account = null) => {
       cursor = 0;
       nodes = [];
-      screen.DebridAccountSheet({ visible, account, service: 'premiumize', onClose() {}, onChanged: () => events.push('changed') });
+      screen.DebridAccountSheet({
+        visible, account, service: 'premiumize',
+        onClose: () => { closeRequests++; },
+        onChanged: () => events.push('changed'),
+      });
     };
-    const submit = key => {
+    const prepareKey = key => {
       render(true);
       render(true);
       nodes.find(n => n.label === copy.pasteKeyButton).onPress();
       render(true);
       nodes.find(n => n.type === 'Input').onChangeText(key);
       render(true);
-      nodes.find(n => n.type === 'Input').onSubmitEditing();
+      return nodes.find(n => n.type === 'Input');
     };
-    const close = () => { nodes.find(n => n.type === 'Sheet').onClose(); render(false); };
+    const submit = key => prepareKey(key).onSubmitEditing();
+    const close = () => {
+      // Use the close handler from the render showing the pending attempt.
+      render(true);
+      const before = closeRequests;
+      nodes.find(n => n.type === 'Sheet').onClose();
+      assert.strictEqual(closeRequests, before + 1, 'the sheet must request dismissal');
+      render(false);
+    };
     const answer = async (k, ok) => {
-      replies.get(k)({ ok, code: 'DEBRID_SIGN_IN' });
+      const reply = replies.get(k);
+      assert.ok(reply, `expected pending validation for key fixture ${k}`);
+      reply({ ok, code: 'DEBRID_SIGN_IN' });
       await new Promise(resolve => setImmediate(resolve));
     };
     submit('A');
@@ -197,10 +223,14 @@ async function main() {
     render(true);
     const field = nodes.find(n => n.type === 'Input');
     field.onSubmitEditing();
+    const first = submissions[0];
     check('a pending key stays locked even if a late keyboard event arrives',
-      checking.editable === false && field.value === 'A' && !replies.has('late edit'));
+      checking.editable === false && field.value === 'A' && submissions.length === 1 &&
+      first?.service === 'premiumize' && first.key === 'A' && !!first.attemptId);
     close();
-    check('closing a pending key cancels native validation', events.join() === 'cancel');
+    check('closing a pending key cancels native validation',
+      !!first && events.join() === 'cancel' && cancellations.length === 1 &&
+      cancellations[0].service === first.service && cancellations[0].attemptId === first.attemptId);
     events.length = 0;
     submit('B');
     await answer('B', true);
@@ -226,11 +256,182 @@ async function main() {
       nodes.find(n => n.type === 'Input').value === 'corrected');
     close();
     submit('E');
-    close();
+    // The parent can also hide the sheet before the pending attempt has rendered.
+    render(false);
+    const hiddenAttempt = submissions.at(-1);
+    const hiddenCancel = cancellations.at(-1);
+    check('hiding the sheet cancels the pending key before it renders',
+      hiddenAttempt?.key === 'E' && hiddenCancel?.service === hiddenAttempt.service &&
+      hiddenCancel?.attemptId === hiddenAttempt.attemptId);
     events.length = 0;
     const closed = writes;
     await answer('E', true);
     check('a dismissed validation cannot publish to a hidden sheet', !events.length && writes === closed);
+
+    submit('F');
+    const earlyClose = nodes.find(n => n.type === 'Sheet').onClose;
+    const beforeEarlyClose = closeRequests;
+    const beforeEarlyCancel = cancellations.length;
+    const earlyAttempt = submissions.at(-1);
+    earlyClose();
+    const earlyCancel = cancellations.at(-1);
+    check('Close before the pending key renders cancels the exact attempt and dismisses',
+      closeRequests === beforeEarlyClose + 1 && cancellations.length === beforeEarlyCancel + 1 &&
+      earlyAttempt?.key === 'F' && earlyCancel?.service === earlyAttempt.service &&
+      earlyCancel?.attemptId === earlyAttempt.attemptId);
+    events.length = 0;
+    const beforeEarlyReply = writes;
+    await answer('F', true);
+    check('a key reply after early Close cannot publish before the sheet hides',
+      !events.length && writes === beforeEarlyReply);
+    render(false);
+
+    render(true);
+    render(true);
+    const idleClose = nodes.find(n => n.type === 'Sheet').onClose;
+    const beforeIdleClose = closeRequests;
+    const beforeIdleCancel = cancellations.length;
+    render(true);
+    idleClose();
+    check('the current opening can close while idle after an unrelated render',
+      closeRequests === beforeIdleClose + 1 && cancellations.length === beforeIdleCancel);
+    render(false);
+    render(true);
+    const beforeReopenClose = closeRequests;
+    idleClose();
+    check('a Close callback from a prior opening cannot dismiss the reopened idle sheet',
+      closeRequests === beforeReopenClose && cancellations.length === beforeIdleCancel);
+    render(false);
+
+    submit('G');
+    const submitRenderClose = nodes.find(n => n.type === 'Sheet').onClose;
+    const beforeStaleClose = closeRequests;
+    const beforeStaleCancel = cancellations.length;
+    earlyClose();
+    check('a Close callback from the prior opening cannot cancel a replacement before it renders',
+      closeRequests === beforeStaleClose && cancellations.length === beforeStaleCancel);
+    render(true);
+    submitRenderClose();
+    check('a Close callback from the submit render is stale once the pending key has rendered',
+      closeRequests === beforeStaleClose && cancellations.length === beforeStaleCancel);
+    close();
+    await answer('G', true);
+
+    const queuedSubmit = prepareKey('queued').onSubmitEditing;
+    const queuedBack = nodes.find(n => n.label === copy.back).onPress;
+    const beforeQueuedSubmit = submissions.length;
+    nodes.find(n => n.type === 'Sheet').onClose();
+    queuedSubmit();
+    check('a queued keyboard Submit cannot validate after Close before the sheet hides',
+      submissions.length === beforeQueuedSubmit);
+    render(false);
+    render(true);
+    render(true);
+    const beforeReopenedSubmit = submissions.length;
+    queuedSubmit();
+    check('a queued keyboard Submit cannot validate in a reopened sheet',
+      submissions.length === beforeReopenedSubmit);
+    render(false);
+
+    prepareKey('current draft');
+    queuedBack();
+    render(true);
+    check('a queued Back cannot discard the reopened key form',
+      nodes.find(n => n.type === 'Input')?.value === 'current draft');
+    render(false);
+
+    const oldKey = prepareKey('old key');
+    const beforeEdit = submissions.length;
+    oldKey.onChangeText('new key');
+    oldKey.onSubmitEditing();
+    check('a queued keyboard Submit cannot validate the old key before the edit renders',
+      submissions.length === beforeEdit);
+    render(true);
+    oldKey.onSubmitEditing();
+    check('a queued keyboard Submit cannot validate the old key after the edit renders',
+      submissions.length === beforeEdit);
+    nodes.find(n => n.type === 'Input').onSubmitEditing();
+    check('a fresh Submit still validates the edited key',
+      submissions.length === beforeEdit + 1 && submissions.at(-1)?.key === 'new key');
+    render(false);
+
+    submit('H');
+    const replacedValidation = submissions.at(-1);
+    const beforeAccountCancel = cancellations.length;
+    const connectedAccount = { service: 'premiumize', connected: true, state: 'ok' };
+    render(true, connectedAccount);
+    render(true, connectedAccount);
+    const accountCancel = cancellations.at(-1);
+    check('a connected account update cancels the exact pending validation',
+      cancellations.length === beforeAccountCancel + 1 && replacedValidation?.key === 'H' &&
+      accountCancel?.service === replacedValidation.service && accountCancel?.attemptId === replacedValidation.attemptId);
+    check('a connected account update clears the validation busy state',
+      nodes.find(n => n.label === copy.cancel)?.disabled === false);
+    events.length = 0;
+    const beforeReplacedReply = writes;
+    await answer('H', true);
+    check('a superseded key reply cannot publish after the connected account update',
+      !events.length && writes === beforeReplacedReply);
+
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const disconnectSheet = () => nodes.find(n => n.type === 'Sheet' && n.title === copy.disconnectTitle('Premiumize'));
+    const openDisconnect = async () => {
+      render(true, connectedAccount);
+      render(true, connectedAccount);
+      nodes.find(n => n.label === copy.disconnect && n.variant === 'danger').onPress();
+      await settle();
+      render(true, connectedAccount);
+      assert.ok(disconnectSheet().visible, 'the disconnect confirmation must be visible');
+      return {
+        press: nodes.find(n => n.label === copy.disconnect && n.variant === 'dangerFilled').onPress,
+        dismiss: disconnectSheet().onClose,
+      };
+    };
+    const dismissedConfirmation = await openDisconnect();
+    dismissedConfirmation.dismiss();
+    dismissedConfirmation.press();
+    check('dismissal prevents a queued Disconnect before the next render', disconnects.length === 0);
+    disconnects.splice(0).forEach(call => call.resolve({ ok: false, code: 'CANCELLED' }));
+    await settle();
+
+    const confirmation = await openDisconnect();
+    const closeBeforeDisconnect = closeRequests;
+    events.length = 0;
+    confirmation.press();
+    confirmation.press();
+    render(true, connectedAccount);
+    confirmation.press();
+    check('queued Disconnect presses produce one native call before and after a busy render',
+      disconnects.length === 1 && disconnects[0].service === 'premiumize');
+    confirmation.dismiss();
+    render(true, connectedAccount);
+    check('a queued dismissal cannot close a confirmation while Disconnect is pending',
+      disconnectSheet().visible && nodes.find(n => n.label === copy.cancel).disabled);
+    const firstDisconnects = disconnects.splice(0);
+    firstDisconnects[0].resolve({ ok: true });
+    await settle();
+    firstDisconnects.slice(1).forEach(call => call.resolve({ ok: false, code: 'CANCELLED' }));
+    await settle();
+    check('the winning Disconnect publishes success and closes once',
+      events.join() === 'notice,changed' && closeRequests === closeBeforeDisconnect + 1);
+    confirmation.press();
+    check('the completed confirmation rejects a queued Disconnect before the next render', disconnects.length === 0);
+    render(false);
+
+    const failedConfirmation = await openDisconnect();
+    failedConfirmation.press();
+    disconnects.shift().resolve({ ok: false, code: 'INTERNAL' });
+    await settle();
+    failedConfirmation.press();
+    check('a failed Disconnect retires callbacks from the failed confirmation', disconnects.length === 0);
+    disconnects.splice(0).forEach(call => call.resolve({ ok: false, code: 'CANCELLED' }));
+    await settle();
+    render(true, connectedAccount);
+    nodes.find(n => n.label === copy.disconnect && n.variant === 'dangerFilled').onPress();
+    check('a fresh confirmation callback can retry a failed Disconnect', disconnects.length === 1);
+    disconnects.splice(0).forEach(call => call.resolve({ ok: true }));
+    await settle();
+    render(false);
 
     // An earlier list request may also be queued behind a completed disconnect.
     const reads = [], accountHooks = {};
@@ -248,20 +449,42 @@ async function main() {
     await before;
     cursor = 0;
     check('a pre-disconnect list cannot restore the account in Settings', accountHooks.useDebridAccounts().accounts.length === 0);
-    const validation = read('native/maglev-core/src/debrid/host.rs').split('pub fn debrid_check_key')[1].split('pub fn debrid_account')[0];
-    check('Premiumize validation cannot cache a candidate before Kotlin accepts it',
-      !validation.includes('.note_plan(') || /if svc != Service::Premiumize \{\s*self\.debrid\.note_plan/.test(validation));
+    const host = read('native/maglev-core/src/debrid/host.rs');
+    const candidates = host.split('async fn poll_candidate(')[1].split('\n#[test]')[0];
+    const validation = host.split('pub fn debrid_signin_poll')[1].split('pub fn debrid_account')[0];
+    check('device and pasted credentials remain candidates until the winning sign-in commits',
+      candidates.includes('signin.poll(svc)') && candidates.includes('signin.check_key(svc, key)') &&
+      validation.includes('poll_candidate(') && validation.includes('check_candidate(') &&
+      !/\.note_(account|plan)|\.install_token\(|\.commit_account\(/.test(candidates + validation));
     const bridge = read(ENGINE_KT + 'debrid/DebridModulePart.kt');
     check('the bridge reserves the attempt before dispatch and forwards that exact ticket',
       /val ticket = reserve\(s\)\s*debrid\(promise\) \{ c -> block\(c, s, ticket\)/.test(bridge) &&
-      /ordered\(promise, service, DebridAccounts::beginAttempt\) \{ c, s, attempt ->\s*DebridAccounts.saveKey\(c, s, key, attempt\)/.test(bridge));
+      /AsyncFunction\("debridSaveKey"\) \{ service: String, key: String, attemptId: String, promise: Promise ->\s*ordered\(promise, service, \{ DebridAccounts\.beginAttempt\(it, attemptId\) \}\) \{ c, s, attempt ->\s*DebridAccounts\.saveKey\(c, s, key, attempt\)/.test(bridge));
   }
 
   const cachedAccounts = read(ENGINE_KT + 'debrid/DebridAccounts.kt');
   const startup = cachedAccounts.split('fun handTokensToEngine')[1].split('private fun connect')[0];
-  check('startup gates the entire Keystore result and only sign-in supplies validation',
-    /handover\([\s\S]*DebridTokenStore\.read[\s\S]*when \(read\)[\s\S]*validated = false/.test(startup) &&
-    /nativeSetDebridToken\(service.wire, token.trim\(\), validated = true\)/.test(cachedAccounts));
+  const connectAccount = cachedAccounts.split('private fun connect(')[1].split('fun disconnect(')[0];
+  check('startup cannot use display metadata alone as proof of who owns a saved key',
+    !/restoreAccountId\s*\(\s*DebridTokenStore\.account\s*\(/.test(startup));
+  check('startup gates the entire Keystore result and cannot publish a validated sign-in',
+    /handover\([\s\S]*DebridTokenStore\.readForRestore\(c, s\)[\s\S]*read == null \|\| !DebridTokenStore\.isCurrentRestore\(c, s, read\.pair\)[\s\S]*return@handover[\s\S]*when \(val key = read\.key\)[\s\S]*nativeRestoreDebridAccount\(s\.wire, key\.plain, read\.pair\.accountId\)/.test(startup) &&
+    tokenStore.includes('if (proof != pairProof(service, sealed, json)) return null') &&
+    !startup.includes('nativeSetDebridToken') && !startup.includes('nativeCommitDebridAccount') && !/validated\s*=\s*true/.test(cachedAccounts));
+  check('only a winning sign-in commits its key, account and plan together with the Keystore save',
+    cachedAccounts.split('nativeCommitDebridAccount(').length === 2 &&
+    /nativeCommitDebridAccount\(\s*service\.wire,\s*token\.trim\(\),\s*account\["account_id"\][^,]*,\s*account\["plan"\][^,]*,\s*BooleanSupplier \{ session\.replace \{ DebridTokenStore\.save\(c, service, token, cached\)/.test(connectAccount) &&
+    connectAccount.includes('val cached = accountJson(account)') &&
+    !connectAccount.includes('rememberAccount(') && !connectAccount.includes('saveAccount('));
+  check('an acknowledged edit stores the sealed credential, display fields and cleared refusal together',
+    tokenStore.includes('saveSealed(p, service, packed, accountJson)') &&
+    tokenStore.includes('sealForSave(p, ::suspendSessions)') &&
+    /seal\s*\{\s*suspendSessions\(\)\s*markResetCredentials\(p\)/.test(tokenStore) &&
+    tokenStore.includes('NativeCore.nativeSuspendDebridSessions()') &&
+    /synchronized\(publication\)[\s\S]*isCurrentRestore[\s\S]*nativeRestoreDebridAccount/.test(startup) &&
+    /synchronized\(publication\)[\s\S]*nativeCommitDebridAccount/.test(connectAccount) &&
+    /putString\(KEY_PREFIX \+ service\.wire, sealed\)\s*\.putString\(ACCOUNT_PREFIX \+ service\.wire, accountJson\)\s*\.putString\(PAIR_PREFIX \+ service\.wire, pairProof\(service, sealed, accountJson\)\)/.test(tokenStore) &&
+    tokenStore.includes('if (p.edit().putPair(service, sealed, accountJson).remove(bad).commit()) return true'));
   const poll = read(ENGINE_KT + 'EngineHost.kt').split('private fun pollLocked()')[1].split('val torrents =')[0];
   check('poll captures account revisions before reading Rust and checks them before saving a refusal or plan',
     /val revisions = DebridAccounts\.captureRevisions\(\)[\s\S]*val res = transferList\(\)[\s\S]*syncBadMarks\(it, res, revisions\)/.test(poll) &&

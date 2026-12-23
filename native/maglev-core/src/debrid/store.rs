@@ -45,7 +45,20 @@ pub fn parse(bytes: &[u8]) -> Loaded {
     let mut kept = Vec::new();
     for v in file.jobs {
         match serde_json::from_value::<Job>(v.clone()) {
-            Ok(j) if !j.id.is_empty() => jobs.push(j),
+            Ok(mut j) if !j.id.is_empty() => {
+                // Old versions could infer ownership from a hash. Keep the reference
+                // as history even if cancellation clears the active copy on restart.
+                if v.get("creation_confirmed").is_none() && v["added_by_maglev"] == true && j.service_id.is_some() {
+                    let receipt = super::machine::RetainedCopy {
+                        account_id: j.premiumize_account.clone().or_else(|| j.account_id.clone()),
+                        service_id: j.service_id.clone(),
+                    };
+                    if !j.retained_copies.contains(&receipt) {
+                        j.retained_copies.push(receipt);
+                    }
+                }
+                jobs.push(j);
+            }
             _ => kept.push(v),
         }
     }

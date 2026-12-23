@@ -88,7 +88,7 @@ Each rule is an invariant in `Debrid.tla`. TLC checks it in every state it can r
 | `AskLeavesNothing` | When Maglev asks whether to fetch it there, nothing it added only to look is still on your account. |
 | `DirectWithoutCopy` | A Premiumize cache hit sends no create and consumes no transfer. |
 | `ExistingSurvives` | A transfer present before create stays on the account. |
-| `UnansweredPreserved`, `NoBlindDelete` | A lost Premiumize answer leaves no usable ID and cancellation must skip deletion. |
+| `UnansweredPreserved`, `NoBlindDelete` | Cancellation cannot remove a copy from any service on an unanswered request. A lost Premiumize answer also leaves no usable ID. |
 | `OneCopy` | One add per torrent. A lost answer or a restart never puts a second copy on your account. |
 | `RevokedNeverLoops` | A revoked or expired token gets one "bad token" answer, then the job waits for "Sign in again". Maglev doesn't keep calling, even after a restart. |
 | `ResumeNotRestart` | A fresh link continues the file when the server supports Range. It never starts the file over. |
@@ -132,12 +132,12 @@ Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debri
 | `AddRefused` | `DebridJobs::on_add_error` clears `sent` only for an answer that proves nothing was added, then `DebridJobs::on_error` (`Refused`); an unreadable or lost reply keeps `sent`. `DebridJobs::on_add_not_cached` for TorBox's `DOWNLOAD_NOT_CACHED`. |
 | `PremiumizeResume` | `step_add` reuses an ID or hash magnet through `on_found`. An unanswered create stops through `on_error`. |
 | `PremiumizeIncomplete` | `premiumize_ids` rejects an incomplete snapshot before create. An incomplete listing from `premiumize_files` stops the job before any child starts. |
-| `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`). Except on Premiumize, a first by-hash lookup also runs before the first add. A copy is Maglev's only when an add was sent first; a copy met any other time, on any later lookup too, is never removed by Maglev. |
+| `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`). Except on Premiumize, a first by-hash lookup also runs before the first add. A hash match can resume the transfer. Only a confirmed creation receipt for that same ID permits cleanup. |
 | `YouApprove`, `YouTryAgain` | `nativeDebridJobAction` with `fetch` or `retry` calls `DebridJobs::approve`, `DebridJobs::retry`. |
 | `CloudFinishes`, `CloudFails` | The poller: `DebridJobs::step_cloud` calls `on_cloud_ready` or `on_error`. |
 | `GetLink` | `DebridJobs::step_links`: starts a child link download marked secret (`Downloads::add` with `secret_link`), or calls `Downloads::refresh_url` on the one it has; `finish_links` moves the job to `downloading`. Wi-Fi only and VPN only hold the file downloads, not these calls. A child that ended in an error is handled here too: a dead link (404, 410, ...) is sent to `needs_link` by `Downloads::expire_link` and takes a fresh link through `refresh_url`, so the bytes already on disk are kept (same file, same size and validator rules); three dead links in a row stop the job; a network error gets one retry. |
 | `BytesArrive`, `Finishes`, `LinkStops` | The existing link downloader, `http_dl/driver.rs`. `DebridJobs::step_children` reads the children: all finished moves the job on, one in `needs_link` moves it to `ready`. |
-| `RemoveCopy` | `DebridJobs::step_remove` after `Client::remove` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), skipping protected Premiumize references and otherwise finding the id by hash first when only `sent` is saved. A copy Maglev did not add is never removed. A removal that fails for another reason is retried; a copy taken only to look never reaches the question until it is verified gone. |
+| `RemoveCopy` | `DebridJobs::step_remove` after `Client::remove` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), skipping protected Premiumize references and unanswered requests for all services. A copy Maglev did not add is never removed. A removal that fails for another reason is retried; a copy taken only to look never reaches the question until it is verified gone. |
 | `TimePasses` | Only in the rejected design. |
 | `YouUseMaglevInstead` | `nativeDebridToTorrent` calls `DebridJobs::hand_to_torrent`. The engine takes its own locks to add the torrent, so the store's lock is not held across that call (holding it deadlocked against the snapshot): the job is marked busy, so the poller does not step it; the phase is checked under the lock, the torrent is added, and under the lock again the job goes to `cancelling`. If a tap moved the job meanwhile, it is cancelled instead. With the poller held off, no step of the job can download in between, so the model's single step stays a faithful summary. |
 | `YouCancel` | `nativeDebridJobAction` with `cancel` calls `DebridJobs::cancel`. |
@@ -288,6 +288,127 @@ submission visible unchanged. Settled assumes the read and validation return.
 KeyAttempt separately covers dismissal and competing submissions. OldStartup
 replays A over B, BlockedKey ignores a verified re-entry, and BusyEdit lets
 the field change while A is pending.
+
+### Device sign-in ownership
+
+[DeviceSession](device/DeviceSession.tla) follows queued and active commands for
+one service across cancellation, a new attempt, and an engine restart. The
+bridge captures the current attempt before dispatching a poll. Start and Cancel
+reserve a new attempt before dispatch. Pasting or disconnecting also retires
+the previous attempt. Kotlin serializes device JNI calls for each service and
+rechecks ownership under the account lock before saving a successful reply.
+The account lock stays available during the network call.
+
+`Current` checks dispatch and serialization. A request already running may
+finish after a replacement is reserved. Its return may update the native
+device session before the next dispatch. The model flags an attempt to
+publish a superseded result, and Publication separately checks the effects
+of the winning credential save. `Settled` assumes the commands return. `QueuedPoll`,
+`LateApproval`, `OverlappingCalls` and `RestartPoll` remove one guard each.
+`DebridAccountsTest` drives the per-service checks with fake replies, and
+`test-engine-restart.js` checks replay through the TypeScript bridge.
+After a replacement starts, `StaleCallback` delivers the old timer or a
+delayed poll or cancel. The sheet checks ownership before its timer dispatches.
+Poll and Cancel carry their originating ID and both boundaries reject an old ID.
+`LateTimer`, `AdoptPoll` and `AdoptCancel` check these cases.
+
+[Opening](device/Opening.tla) checks a queued key submission or device start
+from the first time the account sheet opened. Dispatch can start validation
+only while that opening is current. Close and an account refresh that shows
+an existing connection both retire the request. The counterexamples allow
+dispatch after dismissal, dispatch in a later opening, or a connected response
+that forgets the request without cancelling it. The sheet regressions exercise
+the corresponding event handlers in test-quick-share.js and test-engine-restart.js.
+
+[Confirmation](device/Confirmation.tla) models the Disconnect confirmation
+with one retry. The request claims the confirmation before the busy render.
+Only one native call may run, dismissal waits for that call, and failure
+creates a new confirmation. Success refreshes the account list once.
+The three counterexamples accept duplicate presses, dismissal during the
+request, or a callback retained from the previous confirmation.
+
+[Publication](device/Publication.tla) starts with a running transfer owned
+by B while A waits for approval. Reply represents the native validation result.
+Save represents the session's ownership check and successful or failed key
+storage. Only successful storage by the current attempt may replace B's account
+and plan or stop B's job. Dismiss covers closing the sheet before the next
+render as well as closing it after the reply arrives.
+
+The four failing designs publish the account early, publish the plan early,
+publish after a failed save, or drop a close before the next render. This
+model checks the order of effects within one service. It assumes requests
+return and treats publication of the winning credentials as one step.
+
+[CredentialPair](device/CredentialPair.tla) checks the storage step inside
+Save. The sealed key and its display fields must survive a restart as a pair.
+Write changes the in-memory pair. Persist is the atomic disk update, and
+Ack is its acknowledgement. Only Ack permits publication to the running
+engine. A negative result before or after Persist restores the old pair in
+memory and attempts to write it back. A confirmed rollback restores the old
+pair on disk. If the rollback is unconfirmed, the disk can contain either
+complete pair. Restart uses the complete pair on disk, even if the process
+stopped before Ack. It never combines one account's key with another's plan.
+The rejected designs separate the two fields, publish before Ack, expose a
+failed save from memory or combine a new disk record with the old session
+on restart. The model assumes one atomic preferences edit and does not
+model the Rust job database or an unavailable Keystore.
+
+[RestoreOwner](device/RestoreOwner.tla) follows one B-owned transfer
+after restart. A or B owns the saved key. Older installs may have saved
+a different account ID in a separate write. Kotlin checks the pairing
+marker before handing Rust a key and ID. Rust checks that the job belongs
+to that account before dispatch. A matching job must resume. A missing
+or different owner prevents dispatch and can leave the job failed.
+The counterexamples dispatch immediately, trust an unpaired ID or guess
+the owner. The model fixes the credential during the recovery decision.
+
+[CreateOwner](device/CreateOwner.tla) follows one outstanding service
+request. The job can be cancelled or transferred to another account.
+A late response records the copy without reopening the job. An existing
+copy and a missing reply both leave deletion unauthorized. Send again
+waits for the in-flight worker to leave and keeps the old receipt separate
+from the new account. The model ends at that handover. It does not model
+provider retention or jobs the user has removed from history.
+
+[ReceiptHistory](device/ReceiptHistory.tla) checks restart and cleanup.
+Only the new creation receipt authorizes removal. An old flag could have
+come from a hash lookup. Earlier copies remain visible after resending
+and automatic pruning until the user explicitly forgets the job.
+Cancellation preserves ambiguous legacy references. After disconnect,
+Forget waits for a pending creation reply.
+
+[ResetLive](device/ResetLive.tla) checks two live sessions during a
+shared alias reset. Both must suspend before reset, even when the save
+later fails. Only a successful replacement restores the target. A read
+captured before the reset cannot reinstall the other service. The model
+covers eligibility for new requests. It cannot recall an HTTP request
+already sent or model a remote service's response.
+
+[ResetMarks](device/ResetMarks.tla) bounds a shared Keystore reset to
+the service being replaced and one other service. Both require sign-in
+before the old alias can be removed. Failure to persist those marks stops
+the reset. A successful replacement clears only the target service's mark.
+The rejected designs rotate first, ignore a failed write or omit the
+target from the marked services.
+
+#### Device sign-in test coverage
+
+| Rule and bound | Code under test | Regression |
+|---|---|---|
+| DeviceSession.Current, three attempts on one service | MaglevNativeBridge passes the attempt ID through DebridModulePart to AccountSession.capturePoll and cancelSignIn | DebridAccountsTest.oldCallbacksCannotCaptureOrCancelAReplacementSignIn and test-engine-restart.js |
+| Opening.Owner, two openings and one queued action | DebridAccountSheet checks the committed opening before starting a device request or submitting a key | test-engine-restart.js and test-quick-share.js deliver callbacks after Close and after reopening |
+| Confirmation.Exclusive, two presses and one retry | DebridAccountSheet claims disconnectInFlight before calling the engine | test-quick-share.js delays the reply while pressing Disconnect twice and dismissing |
+| Publication.Owned, one candidate and one running transfer | poll_candidate and check_candidate return data. nativeCommitDebridAccount calls the save callback before DebridJobs installs the winning account | rejected_debrid_candidate_device_reply_leaves_the_winner_and_its_job_untouched and debrid_commit_requires_save_and_keeps_the_same_account_jobs |
+| RestoreOwner.Owned and Resumed, one B-owned job and two possible account IDs | restorePair and isCurrentRestore check the credential before handTokensToEngine calls nativeRestoreDebridAccount. Rust resumes matching jobs. | aLegacyKeyAndNonemptyAccountIdNeverAuthorizeRestore, independentRewritesCannotReuseAnEarlierProof, sameOwnerDisplayRefreshPreservesPairingAndIdentityChangeInvalidatesIt, debrid_restore_cold_crash_does_not_dispatch_b_job_with_saved_a_key and debrid_restore_warm_waits_for_handover_before_polling_or_cleaning |
+| ReceiptHistory.Confirmed, Visible and Pending | Job deserialization, snapshots and prune preserve ownership and visibility across restarts. | create_owner_disconnect_waits_for_reply_before_forget, create_owner_restart_only_removes_a_confirmed_copy and create_owner_resend_waits_for_the_first_reply_and_retains_its_owner |
+| CreateOwner.NoForeignDelete and NoLostReply | on_added records late replies. step_remove requires a positive receipt. resend rejects a pending create and preserves earlier receipts. | create_owner_cancelled_existing_is_never_deleted, create_owner_unanswered_add_never_authorizes_delete_after_restart and create_owner_resend_waits_for_the_first_reply_and_retains_its_owner |
+| ResetLive.Suspended and Settled | DebridTokenStore suspends sessions before marking the old keys. DebridAccounts serializes restore and commit. Tokens.suspend_all clears active credentials. | suspensionPrecedesResetAndFailurePreservesTheAlias and reset_suspends_every_session_and_keeps_refusals |
+| ResetMarks.Covered, two services with one shared alias | KeystoreKey.obtainForSave runs the debrid beforeReset callback under the lock | resetAcknowledgesAllOldCredentialsBeforeDeletingTheAlias and missingAcknowledgementLeavesTheAliasUntouched |
+| CredentialPair.Coherent, two credential generations and one restart | DebridTokenStore.saveSealed commits the key and display metadata together and restores memory on failure | DebridTokenStoreTest.failedCommitRestoresThePreviousPairAndBadMark and acknowledgedSavePersistsTheWholePairAndClearsTheBadMark |
+
+The progress checks assume callbacks eventually return. The preference tests
+use a controllable disk fixture. They cannot establish how a particular
+phone handles sudden power loss or an unavailable Android Keystore.
 
 ### Premiumize cloud file identity
 

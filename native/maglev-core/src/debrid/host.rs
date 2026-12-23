@@ -12,9 +12,9 @@ use serde_json::{json, Value};
 use super::client::BoxFut;
 use super::errors::{DebridCode, DebridError};
 use super::jobs::{engine_error, now_ms, AddOptions, ChildState, DebridJobs, Host};
-use super::signin::{plan_name, Polled};
+use super::signin::{plan_name, Polled, SignIn};
 use super::tokens::Token;
-use super::{AccountInfo, Cached, Service};
+use super::{AccountInfo, Cached, Plan, Service};
 use crate::engine::MaglevEngine;
 use crate::error::{EngineError, ErrorCode};
 use crate::http_dl::machine::{DlError, State};
@@ -149,6 +149,24 @@ fn account_json(a: &AccountInfo, limits: super::AccountLimits) -> Value {
     })
 }
 
+pub(super) async fn poll_candidate(signin: &SignIn, svc: Service) -> Result<Value, DebridError> {
+    Ok(match signin.poll(svc).await? {
+        Polled::Waiting => json!({ "state": "waiting" }),
+        Polled::Expired => json!({ "state": "expired" }),
+        Polled::Connected { key, account } => {
+            let mut v = account_json(&account, Default::default());
+            v["state"] = json!("connected");
+            v["key"] = json!(key);
+            v
+        }
+    })
+}
+
+pub(super) async fn check_candidate(signin: &SignIn, svc: Service, key: &str) -> Result<Value, DebridError> {
+    let (account, limits) = signin.check_key(svc, key).await?;
+    Ok(account_json(&account, limits))
+}
+
 #[test]
 fn premiumize_account_bridge_preserves_reported_zero_and_omits_secrets() {
     let reply = super::http::HttpReply {
@@ -173,9 +191,29 @@ impl MaglevEngine {
         &self.debrid
     }
 
-    /// `nativeSetDebridToken` once the engine runs: the key and the service's jobs change in one locked call.
-    pub fn debrid_set_token(&self, svc: Service, key: &str, validated: bool) {
-        self.debrid.install_token(svc, key, validated);
+    pub fn debrid_forget_account(&self, svc: Service) {
+        self.debrid.forget_account(svc);
+    }
+
+    pub fn debrid_restore_account(&self, service: &str, key: &str, account_id: &str) -> Result<(), EngineError> {
+        self.debrid.restore_account(service_of(service)?, key, account_id)
+    }
+
+    pub fn debrid_commit_account(
+        &self, service: &str, key: &str, account_id: &str, plan: &str, save_credential: impl FnOnce() -> bool,
+    ) -> Result<(), EngineError> {
+        let svc = service_of(service)?;
+        let plan = match plan {
+            "free" => Plan::Free,
+            "paid" => Plan::Paid,
+            "unknown" => Plan::Unknown,
+            _ => return Err(EngineError::new(ErrorCode::InvalidArgument, "That debrid plan isn't valid")),
+        };
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "The service didn't send a key"));
+        }
+        self.debrid.commit_account(svc, key, account_id, plan, save_credential)
     }
 
     pub fn debrid_add(&self, source: &str, options_json: &str) -> Result<Value, EngineError> {
@@ -253,8 +291,7 @@ impl MaglevEngine {
     }
 
     fn debrid_token(&self, svc: Service) -> Result<Token, EngineError> {
-        super::tokens::TOKENS
-            .get(svc)
+        self.debrid.token(svc)
             .ok_or_else(|| engine_error(&DebridError::new(svc, DebridCode::SignIn, None, None)))
     }
 
@@ -274,19 +311,7 @@ impl MaglevEngine {
     /// The only answer that holds a key. Kotlin saves it and never forwards it.
     pub fn debrid_signin_poll(&self, service: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
-        Ok(match self.debrid_call(40, self.debrid_signin.poll(svc))? {
-            Polled::Waiting => json!({ "state": "waiting" }),
-            Polled::Expired => json!({ "state": "expired" }),
-            Polled::Connected { key, account } => {
-                self.debrid.note_account(svc, &account.account_id);
-                // Filed under the new key: it applies once the app saves that key, and never to the one held now.
-                self.debrid.note_plan(svc, &key, account.plan);
-                let mut v = account_json(&account, Default::default());
-                v["state"] = json!("connected");
-                v["key"] = json!(key);
-                v
-            }
-        })
+        self.debrid_call(40, poll_candidate(&self.debrid_signin, svc))
     }
 
     pub fn debrid_signin_cancel(&self, service: &str) -> Result<(), EngineError> {
@@ -297,13 +322,7 @@ impl MaglevEngine {
     /// A pasted key. Not saved here; the answer holds no key.
     pub fn debrid_check_key(&self, service: &str, key: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
-        let (a, limits) = self.debrid_call(40, self.debrid_signin.check_key(svc, key))?;
-        // Premiumize validation may finish after disconnect or another paste of the same key.
-        // Kotlin publishes the winning plan. TorBox still needs its plan before the next add.
-        if svc != Service::Premiumize {
-            self.debrid.note_plan(svc, key, a.plan);
-        }
-        Ok(account_json(&a, limits))
+        self.debrid_call(40, check_candidate(&self.debrid_signin, svc, key))
     }
 
     /// The saved key's account, for the Settings page.

@@ -2,6 +2,9 @@
 // Transfers filters: link downloads must show under the filter that matches their state, and be counted the same way.
 // Needs Node 22.18+ (runs the TypeScript source directly via type stripping).
 
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+
 process.removeAllListeners('warning');
 
 let failed = 0;
@@ -142,13 +145,23 @@ async function main() {
   check('an unclear Premiumize response asks to check the account before resending',
     !dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').actions.includes('tryAgain') &&
     /account/.test(dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').body));
-  check('the Remove note says whether the service keeps its copy', dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: false }) === 'It stays on TorBox, because it was there before you sent it.' && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: true }) === "It's also removed from TorBox." && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud' }) === null);
+  check('the warning includes possible copies from earlier accounts', dc.debridDetailCopy.stillOnService('torbox') === 'A copy may still be on TorBox. Check the account you used.');
+  check('the Remove note says whether the service keeps its copy', dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: false }) === 'Maglev will leave any existing copy on TorBox.' && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: true }) === "It's also removed from TorBox." && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud' }) === null);
   check('no debrid word says Maglev for the phone path', !/Download with Maglev|Use Maglev|This phone/.test(JSON.stringify([dc.debridErrorCopy('DEBRID_PLAN', 'torbox'), dc.debridActionLabel('maglev', 'torbox'), dc.debridDetailCopy.askBody('torbox')])));
   check('the 10 GB cap is named only for a Free plan', /10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: true }).body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox').body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: false }).body));
   check('the no-apps body says what to do', /directly/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body) && /paid/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body));
   check('every debrid service is marked Experimental', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'].every((s) => dc.isExperimentalService(s)));
   check('removing offers nothing', acts(job('x', 'removing')) === '');
   check('archives are named when a job holds them', m.debridArchiveLine(job('x', 'done', { files: [file('a.rar', 1), file('b.rar', 1), file('c.rar', 1)] })) === 'Saved as they came: 3 .rar files.');
+
+  const modulePart = readFileSync(join(__dirname, '../modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridModulePart.kt'), 'utf8');
+  for (const [command, reserve] of [['Start', 'beginAttempt'], ['Poll', 'capturePoll'], ['Cancel', 'cancelSignIn']]) {
+    const binding = modulePart.split('AsyncFunction("debridConnect' + command + '")')[1]?.split('AsyncFunction(')[0] ?? '';
+    check('device ' + command + ' carries its pre-dispatch reservation to the worker',
+      binding.includes('attemptId: String') &&
+      binding.includes('ordered(promise, service, { DebridAccounts.' + reserve + '(it, attemptId) })') &&
+      binding.includes('DebridAccounts.connect' + command + '(' + (command === 'Poll' ? 'c, ' : '') + 's, ticket)'));
+  }
 
   if (failed) {
     console.error(`\n${failed} failed`);

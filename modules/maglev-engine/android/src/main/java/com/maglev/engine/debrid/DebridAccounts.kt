@@ -5,24 +5,28 @@ import android.util.Log
 import com.maglev.engine.NativeCore
 import com.maglev.engine.util.Json
 import org.json.JSONObject
+import java.util.function.BooleanSupplier
 
 /**
  * Everything Kotlin does for a debrid account: stores the key, hands it to the Rust engine, and runs sign-in through Rust.
  *
  * Rust keeps keys in memory only, so [handTokensToEngine] runs at every start, app or headless (`EngineHost.startEngine`
- * calls it right after `nativeInit`). Calling it before the engine is initialised is fine: Rust's registry is process-wide.
+ * calls it right after `nativeInit`). Each engine waits for the saved account before running its debrid jobs.
  * Answers are raw snake_case maps like the rest of the engine's; the bridge camelizes them. No answer holds a key.
  */
 object DebridAccounts {
+    // All services share the alias. A save can reset it, so recheck each read and
+    // install it in the same critical section as publication of a new credential.
+    private val publication = Any()
     private val sessions = DebridService.values().associateWith { AccountSession() }
 
     /** Reserve before IO dispatch so worker scheduling cannot reorder user actions. */
-    fun beginAttempt(service: DebridService): Long = sessions.getValue(service).beginAttempt()
+    fun beginAttempt(service: DebridService, attemptId: String): Long = sessions.getValue(service).beginAttempt(attemptId)
     fun cancelAttempts(service: DebridService): Long = sessions.getValue(service).cancelAttempts()
 
     private fun superseded() = Json.failure("CANCELLED", "Sign-in was cancelled")
 
-    /** Services whose saved key the Keystore could not open at this start. Settings says "Sign in again" for them, not "connected". */
+    /** Services whose saved account could not be opened or handed to Rust at startup. */
     private val unopened: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
@@ -35,37 +39,58 @@ object DebridAccounts {
             sessions.getValue(s).handover(
                 usable = { DebridTokenStore.hasKey(c, s) && !DebridTokenStore.isBad(c, s) },
                 read = {
-                    val first = DebridTokenStore.read(c, s)
-                    if (first is DebridTokenStore.Read.Later) {
+                    val first = DebridTokenStore.readForRestore(c, s)
+                    if (first?.key is DebridTokenStore.Read.Later) {
                         Thread.sleep(300)
-                        DebridTokenStore.read(c, s)
+                        DebridTokenStore.readForRestore(c, s)
                     } else first
                 },
             ) { read ->
-                when (read) {
-                    is DebridTokenStore.Read.Key -> {
-                        unopened -= s.wire
-                        NativeCore.nativeSetDebridToken(s.wire, read.plain, validated = false)
-                    }
-                    DebridTokenStore.Read.Dead -> DebridTokenStore.setBad(c, s, true)
-                    else -> {
+                synchronized(publication) {
+                    if (read == null || !DebridTokenStore.isCurrentRestore(c, s, read.pair)) {
                         unopened += s.wire
-                        Log.w(TAG, "the Keystore did not open the ${s.wire} key; it will be tried again at the next start")
+                        return@handover
+                    }
+                    when (val key = read.key) {
+                        is DebridTokenStore.Read.Key -> {
+                            val installed = call { NativeCore.nativeRestoreDebridAccount(s.wire, key.plain, read.pair.accountId) }
+                            if (isOk(installed)) {
+                                unopened -= s.wire
+                            } else {
+                                unopened += s.wire
+                                Log.w(TAG, "could not restore the ${s.wire} key: ${installed["code"]}")
+                            }
+                        }
+                        DebridTokenStore.Read.Dead -> DebridTokenStore.setBad(c, s)
+                        else -> {
+                            unopened += s.wire
+                            Log.w(TAG, "the Keystore did not open the ${s.wire} key; it will be tried again at the next start")
+                        }
                     }
                 }
             }
         }
     }
 
-    /** Saves a new key and gives it to Rust. False when the Keystore refused to store it. */
-    private fun connect(c: Context, service: DebridService, token: String, account: Map<String, Any?>): Boolean =
-        sessions.getValue(service).replace {
-            if (!DebridTokenStore.save(c, service, token)) return@replace false
-            unopened -= service.wire
-            if (NativeCore.loaded) NativeCore.nativeSetDebridToken(service.wire, token.trim(), validated = true)
-            rememberAccount(c, service, account)
-            true
+    /** Called under the winning attempt's lock. Rust asks for the save only after admitting the commit. */
+    private fun connect(c: Context, service: DebridService, token: String, account: Map<String, Any?>): Map<String, Any?> {
+        if (!NativeCore.loaded) return Json.failure("ENGINE_UNAVAILABLE", "The download engine isn't running yet")
+        val session = sessions.getValue(service)
+        val cached = accountJson(account)
+        return call {
+            synchronized(publication) {
+                NativeCore.nativeCommitDebridAccount(
+                    service.wire,
+                    token.trim(),
+                    account["account_id"] as? String ?: "",
+                    account["plan"] as? String ?: "unknown",
+                    BooleanSupplier { session.replace { DebridTokenStore.save(c, service, token, cached) } },
+                )
+            }
+        }.also {
+            if (isOk(it)) unopened -= service.wire
         }
+    }
 
     /**
      * Forgets the key everywhere: the store, and Rust, which ends the service's jobs but keeps their unfinished files and
@@ -90,23 +115,33 @@ object DebridAccounts {
 
     private val ACCOUNT_FIELDS = listOf("account_id", "name", "plan", "premium_until", "is_trial", "limit_used", "booster_points")
 
-    /** The non-secret part of an account answer, kept so the Settings page can show it without a call. */
-    private fun rememberAccount(c: Context, service: DebridService, res: Map<String, Any?>) {
+    /** Keep only the scalar fields Settings reads. The device poll also carries the key. */
+    internal fun accountJson(res: Map<String, Any?>): String {
         val o = JSONObject()
-        for (k in ACCOUNT_FIELDS) if (res.containsKey(k)) o.put(k, res[k] ?: JSONObject.NULL)
-        DebridTokenStore.saveAccount(c, service, o.toString())
+        for (k in ACCOUNT_FIELDS) {
+            when (val value = res[k]) {
+                null -> if (res.containsKey(k)) o.put(k, JSONObject.NULL)
+                is String, is Number, is Boolean -> o.put(k, value)
+            }
+        }
+        return o.toString()
+    }
+
+    private fun rememberAccount(c: Context, service: DebridService, res: Map<String, Any?>) {
+        DebridTokenStore.saveAccount(c, service, accountJson(res))
     }
 
     /** `debridAccounts()`: one entry per service, from what Kotlin saved. */
     fun accounts(c: Context): List<Map<String, Any?>> = DebridService.values().map { s ->
-        val connected = DebridTokenStore.hasKey(c, s)
-        val cached = DebridTokenStore.account(c, s)?.let { Json.parseObject(it) } ?: emptyMap()
+        val saved = DebridTokenStore.savedAccount(c, s)
+        val connected = saved.hasKey
+        val cached = saved.json?.let { Json.parseObject(it) } ?: emptyMap()
         val expiry = (cached["premium_until"] as? Number)?.toLong()
         val expired = s == DebridService.PREMIUMIZE && expiry != null && expiry <= System.currentTimeMillis() / 1000
         linkedMapOf<String, Any?>(
             "service" to s.wire,
             "connected" to connected,
-            "state" to if (connected && (DebridTokenStore.isBad(c, s) || s.wire in unopened)) "sign_in" else "ok",
+            "state" to if (connected && (!saved.canRestore || s.wire in unopened)) "sign_in" else "ok",
             "name" to (if (connected) cached["name"] else null),
             "plan" to when {
                 !connected -> "unknown"
@@ -121,34 +156,51 @@ object DebridAccounts {
     }
 
     /** Device code (TorBox, Real-Debrid) or PIN (AllDebrid); Offcloud and Premiumize have none. Answers `{user_code, verify_url, expires_in_sec, interval_sec}`. */
-    fun connectStart(service: DebridService): Map<String, Any?> = call { NativeCore.nativeDebridSignInStart(service.wire) }
+    fun connectStart(service: DebridService, ticket: Long): Map<String, Any?> =
+        sessions.getValue(service).deviceCommand(ticket, {
+            call { NativeCore.nativeDebridSignInStart(service.wire) }
+        }, ::isOk) ?: superseded()
+
+    internal fun capturePoll(service: DebridService, attemptId: String) = sessions.getValue(service).capturePoll(attemptId)
+
+    fun cancelSignIn(service: DebridService, attemptId: String): Long? = sessions.getValue(service).cancelSignIn(attemptId)
 
     /**
      * One poll. When the user approved, the key from Rust is saved and given back to Rust; the answer holds only the
      * state and the account's name.
      */
-    fun connectPoll(c: Context, service: DebridService): Map<String, Any?> {
-        val res = call { NativeCore.nativeDebridSignInPoll(service.wire) }
-        if (!isOk(res)) return res
-        if (res["state"] != "connected") return linkedMapOf("ok" to true, "state" to res["state"])
-        val key = res["key"] as? String ?: return Json.failure("DEBRID_UNKNOWN", "The service didn't send a key")
-        if (!connect(c, service, key, res)) return Json.failure("INTERNAL", "Maglev couldn't keep the key safe on this phone")
-        return linkedMapOf("ok" to true, "state" to "connected", "name" to res["name"])
+    internal fun connectPoll(c: Context, service: DebridService, ticket: AccountSession.Poll?): Map<String, Any?> {
+        if (ticket == null) return superseded()
+        val session = sessions.getValue(service)
+        return session.poll(ticket, {
+            call { NativeCore.nativeDebridSignInPoll(service.wire) }
+        }) { res ->
+            if (!isOk(res)) return@poll res
+            if (res["state"] != "connected") return@poll linkedMapOf("ok" to true, "state" to res["state"])
+            val key = res["key"] as? String ?: return@poll Json.failure("DEBRID_UNKNOWN", "The service didn't send a key")
+            val installed = connect(c, service, key, res)
+            if (!isOk(installed)) return@poll installed
+            linkedMapOf("ok" to true, "state" to "connected", "name" to res["name"])
+        } ?: superseded()
     }
 
-    fun connectCancel(service: DebridService): Map<String, Any?> = call { NativeCore.nativeDebridSignInCancel(service.wire) }
+    fun connectCancel(service: DebridService, ticket: Long?): Map<String, Any?> {
+        if (ticket == null) return superseded()
+        return sessions.getValue(service).deviceCommand(ticket, {
+            call { NativeCore.nativeDebridSignInCancel(service.wire) }
+        }) ?: superseded()
+    }
 
     /** A pasted key: Rust asks the service first, and the key is kept only when it works. Answers `{name}` or `DEBRID_SIGN_IN`. */
-    fun saveKey(c: Context, service: DebridService, key: String, attempt: Long = beginAttempt(service)): Map<String, Any?> {
+    fun saveKey(c: Context, service: DebridService, key: String, attempt: Long): Map<String, Any?> {
         val session = sessions.getValue(service)
         return session.validate(attempt, {
             call { NativeCore.nativeDebridCheckKey(service.wire, key.trim()) }
         }) { res ->
-            when {
-                !isOk(res) -> res
-                !connect(c, service, key, res) -> Json.failure("INTERNAL", "Maglev couldn't keep the key safe on this phone")
-                else -> linkedMapOf("ok" to true, "name" to res["name"])
-            }
+            if (!isOk(res)) return@validate res
+            val installed = connect(c, service, key, res)
+            if (!isOk(installed)) return@validate installed
+            linkedMapOf("ok" to true, "name" to res["name"])
         } ?: superseded()
     }
 
@@ -160,7 +212,7 @@ object DebridAccounts {
         }) { res ->
             when {
                 isOk(res) && res.containsKey("account_id") -> rememberAccount(c, service, res)
-                res["code"] == "DEBRID_SIGN_IN" -> DebridTokenStore.setBad(c, service, true)
+                res["code"] == "DEBRID_SIGN_IN" -> DebridTokenStore.setBad(c, service)
             }
         } ?: linkedMapOf("ok" to true) // The bridge reads the current account from the store.
     }
@@ -176,7 +228,7 @@ object DebridAccounts {
         for (a in Json.list(listAnswer["debrid_accounts"])) {
             val s = (a["service"] as? String)?.let { DebridService.fromWire(it) } ?: continue
             sessions.getValue(s).publish(revisions.getValue(s), a) { account ->
-                if (account["state"] == "sign_in" && !DebridTokenStore.isBad(c, s)) DebridTokenStore.setBad(c, s, true)
+                if (account["state"] == "sign_in" && !DebridTokenStore.isBad(c, s)) DebridTokenStore.setBad(c, s)
                 (account["plan"] as? String)?.let { keepPlan(c, s, it) }
             }
         }
@@ -190,10 +242,7 @@ object DebridAccounts {
         if (!DebridTokenStore.hasKey(c, service)) return
         val saved = DebridTokenStore.account(c, service)?.let { Json.parseObject(it) } ?: return
         if (saved["plan"] == plan) return
-        val o = JSONObject()
-        for (k in ACCOUNT_FIELDS) if (saved.containsKey(k)) o.put(k, saved[k] ?: JSONObject.NULL)
-        o.put("plan", plan)
-        DebridTokenStore.saveAccount(c, service, o.toString())
+        rememberAccount(c, service, saved + ("plan" to plan))
     }
 }
 
@@ -203,9 +252,45 @@ internal class AccountSession {
     private var revision = 0L
     // Refusing a candidate supersedes earlier candidates without changing the saved account.
     private var attempt = 0L
+    private var originatingId: String? = null
 
     @Synchronized
-    fun beginAttempt(): Long = ++attempt
+    fun beginAttempt(attemptId: String? = null): Long {
+        originatingId = attemptId
+        return ++attempt
+    }
+
+    @Synchronized
+    fun cancelSignIn(attemptId: String): Long? = if (originatingId == attemptId) beginAttempt() else null
+
+    // Rust keeps one device session per service. A delayed JNI reply can change it
+    // even if Kotlin discards the answer. Serialize those calls without holding the
+    // account lock over the network, so dismissal can still invalidate work immediately.
+    private val device = Any()
+    private var started: Long? = null
+
+    fun <T> deviceCommand(ticket: Long, request: () -> T, opened: (T) -> Boolean = { false }): T? =
+        synchronized(device) {
+            validate(ticket, request) { reply ->
+                started = ticket.takeIf { opened(reply) }
+                reply
+            }
+        }
+
+    data class Poll(val attempt: Long, val revision: Long, val attemptId: String)
+
+    @Synchronized
+    fun capturePoll(attemptId: String): Poll? =
+        if (originatingId == attemptId && started == attempt) Poll(attempt, revision, attemptId) else null
+
+    fun <T, R> poll(ticket: Poll, request: () -> T, commit: (T) -> R): R? =
+        synchronized(device) {
+            if (ticket != capturePoll(ticket.attemptId)) return null
+            val reply = request()
+            synchronized(this) {
+                if (ticket == capturePoll(ticket.attemptId)) commit(reply) else null
+            }
+        }
 
     /** Skip superseded work and release the lock during validation. Recheck before committing. */
     fun <T, R> validate(ticket: Long, request: () -> T, commit: (T) -> R): R? {
@@ -221,7 +306,7 @@ internal class AccountSession {
     /** Cancel at bridge entry and capture which saved account a pending disconnect may clear. */
     @Synchronized
     fun cancelAttempts(): Long {
-        attempt++
+        beginAttempt()
         return revision
     }
 
@@ -237,7 +322,7 @@ internal class AccountSession {
     @Synchronized
     fun replace(save: () -> Boolean): Boolean {
         if (!save()) return false
-        attempt++
+        beginAttempt()
         revision++
         return true
     }

@@ -69,7 +69,7 @@ vars == <<account, stored, known, up, inEngine, kind, job, sent, svcId, copies, 
 
 \* Jobs where something is moving: the service or the link downloader works on the torrent.
 Premiumize == kind \in {"pmHit", "pmNew", "pmExisting"}
-Protected == Premiumize /\ (kind # "pmNew" \/ ~svcId)
+Protected == sent \/ (Premiumize /\ (kind # "pmNew" \/ ~svcId))
 
 Active == {"checking", "adding", "cloud", "ready", "downloading"}
 \* Jobs stopped on a question for the user. Nothing downloads.
@@ -391,13 +391,13 @@ LinkStops ==
                  alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
 
 \* Taking the copy off the service: a copy added only to look (then ask), a cancelled job, or a
-\* finished one. A job that sent an add without its id finds the copy by hash first, in the same
-\* function. Without a usable token nothing is sent: a look-only copy waits for "Sign in again",
+\* finished one. A sent request without a response cannot authorize deletion.
+\* Without a usable token nothing is sent: a look-only copy waits for "Sign in again",
 \* the others end and leave the copy (the card says so).
 RemoveCopy ==
   /\ up
   /\ job \in Removing
-  /\ IF CanCall /\ (~Protected \/ (DESIGN = "dropsExisting" /\ svcId) \/ (DESIGN = "dropsUnknown" /\ sent))
+  /\ IF CanCall /\ (~Protected \/ (DESIGN = "dropsExisting" /\ svcId) \/ (DESIGN = "dropsUnknown" /\ Premiumize /\ sent))
        THEN Call(/\ copies' = IF (svcId \/ sent) /\ copies > 0 THEN copies - 1 ELSE copies
                  /\ svcId' = FALSE
                  /\ sent' = FALSE
@@ -462,7 +462,7 @@ AskLeavesNothing == job = "ask" => copies = (IF kind = "pmExisting" THEN 1 ELSE 
 DirectWithoutCopy == kind = "pmHit" => (copies = 0 /\ ~sent)
 ExistingSurvives == kind = "pmExisting" => copies = 1
 UnansweredPreserved == (Premiumize /\ sent) => (~svcId /\ copies = 1)
-NoBlindDelete == (Premiumize /\ sent /\ job = "cancelling") => ~ENABLED (RemoveCopy /\ copies' < copies)
+NoBlindDelete == (sent /\ job = "cancelling") => ~ENABLED (RemoveCopy /\ copies' < copies)
 OneCopy == copies <= 1
 
 \* A revoked or expired token gets one "bad token" answer, then the job waits for "Sign in again".

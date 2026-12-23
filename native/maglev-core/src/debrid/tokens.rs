@@ -1,7 +1,7 @@
 //! The tokens Kotlin hands to Rust, kept in memory only.
 //!
 //! Kotlin owns the stored key (Android Keystore). At every engine start it hands each saved key here through
-//! `nativeSetDebridToken`. Rust never writes one to disk, to a snapshot or to a log. `Token` has no `Debug` text of its
+//! `nativeRestoreDebridAccount`. Rust never writes one to disk, to a snapshot or to a log. `Token` has no `Debug` text of its
 //! own beyond a placeholder, so a stray `{:?}` cannot leak it.
 
 use std::collections::HashMap;
@@ -25,6 +25,10 @@ impl Token {
     pub fn expose(&self) -> &str {
         &self.0
     }
+
+    pub(super) fn same_session(&self, other: &Token) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl fmt::Debug for Token {
@@ -35,40 +39,84 @@ impl fmt::Debug for Token {
 
 #[derive(Default)]
 pub struct Tokens {
-    map: Mutex<HashMap<Service, Token>>,
+    state: Mutex<TokenState>,
+}
+
+#[derive(Default)]
+struct TokenState {
+    active: HashMap<Service, Token>,
+    refused: HashMap<Service, Token>,
 }
 
 impl Tokens {
+    /// An engine opens its job store before Kotlin hands over the current credentials.
+    pub(super) fn begin_engine(&self) {
+        self.suspend_all();
+    }
+
+    /// A reset invalidates every live credential without disconnecting jobs or clearing refusals.
+    pub(crate) fn suspend_all(&self) {
+        self.state.lock().active.clear();
+    }
+
     /// Set a service's key. An empty or blank key forgets it. Returns true when a key was forgotten or replaced
     /// by nothing, so the caller can cancel that service's jobs in the same step (a later part does).
     pub fn set(&self, service: Service, key: &str) -> bool {
         let key = key.trim();
-        let mut m = self.map.lock();
         if key.is_empty() {
-            m.remove(&service).is_some()
+            let mut state = self.state.lock();
+            state.refused.remove(&service);
+            state.active.remove(&service).is_some()
         } else {
-            m.insert(service, Token::new(key));
+            self.activate(service, key);
             false
         }
     }
 
+    pub(super) fn activate(&self, service: Service, key: &str) -> Token {
+        let token = Token::new(key);
+        let mut state = self.state.lock();
+        state.refused.remove(&service);
+        state.active.insert(service, token.clone());
+        token
+    }
+
     pub fn get(&self, service: Service) -> Option<Token> {
-        self.map.lock().get(&service).cloned()
+        self.state.lock().active.get(&service).cloned()
     }
 
     /// Clones share one sign-in. Saving even the same key creates a fresh instance.
-    /// Plan lookup still compares key text because a key can be checked before it is saved.
+    /// Candidate validation publishes nothing. Plan lookup compares key text so a
+    /// token-only handover can retain the installed plan for the same key.
     pub fn is_current(&self, service: Service, captured: &Token) -> bool {
-        self.map.lock().get(&service).is_some_and(|live| Arc::ptr_eq(&live.0, &captured.0))
+        self.state.lock().active.get(&service).is_some_and(|live| live.same_session(captured))
     }
 
     pub fn has(&self, service: Service) -> bool {
-        self.map.lock().contains_key(&service)
+        self.state.lock().active.contains_key(&service)
+    }
+
+    pub(super) fn was_refused(&self, service: Service, key: &str) -> bool {
+        self.state.lock().refused.get(&service).is_some_and(|tok| tok.expose() == key)
+    }
+
+    pub(super) fn refused_services(&self) -> Vec<Service> {
+        self.state.lock().refused.keys().copied().collect()
+    }
+
+    pub(super) fn refuse(&self, service: Service, captured: Option<&Token>) -> bool {
+        let mut state = self.state.lock();
+        if captured.is_some_and(|used| !state.active.get(&service).is_some_and(|live| live.same_session(used))) {
+            return false;
+        }
+        if let Some(tok) = state.active.remove(&service) {
+            state.refused.insert(service, tok);
+        }
+        true
     }
 }
 
-/// The process-wide registry. Tokens belong to the process, not to one engine, so a restart of the engine inside the
-/// same process keeps them and a new process starts empty until Kotlin hands them over.
+/// The process-wide registry. Each engine starts with an empty active set, and a warm restart preserves refusals.
 pub static TOKENS: LazyLock<Tokens> = LazyLock::new(Tokens::default);
 
 #[cfg(test)]
@@ -85,6 +133,23 @@ mod tests {
         assert!(t.set(Service::TorBox, ""));
         assert!(!t.has(Service::TorBox));
         assert!(!t.set(Service::TorBox, "   "));
+    }
+
+    #[test]
+    fn reset_suspends_every_session_and_keeps_refusals() {
+        let tokens = Tokens::default();
+        let target = tokens.activate(Service::TorBox, "first");
+        let other = tokens.activate(Service::Offcloud, "second");
+        let refused = tokens.activate(Service::Premiumize, "third");
+        assert!(tokens.refuse(Service::Premiumize, Some(&refused)));
+        tokens.suspend_all();
+        assert!(!tokens.is_current(Service::TorBox, &target));
+        assert!(!tokens.is_current(Service::Offcloud, &other));
+        assert!(tokens.was_refused(Service::Premiumize, "third"));
+        let replacement = tokens.activate(Service::TorBox, "first");
+        assert!(tokens.is_current(Service::TorBox, &replacement));
+        assert!(!tokens.is_current(Service::TorBox, &target));
+        assert!(!tokens.has(Service::Offcloud));
     }
 
     #[test]

@@ -149,6 +149,12 @@ const STALL_MS: i64 = 48 * 3600 * 1000;
 /// The error a Real-Debrid copy the user added waits with: its files are theirs to pick on the service.
 const CHOOSE_ON_SERVICE: &str = "DEBRID_CHOOSE_ON_SERVICE";
 
+#[derive(Clone)]
+struct InstalledAccount {
+    id: String,
+    token: Token,
+}
+
 pub struct DebridJobs {
     dir: PathBuf,
     default_folder: PathBuf,
@@ -157,25 +163,20 @@ pub struct DebridJobs {
     host: Arc<dyn Host>,
     tokens: &'static Tokens,
     settings: Mutex<Settings>,
-    /// The key a service rejected, kept only to ignore the same key handed over again.
-    bad: Mutex<HashMap<Service, Token>>,
     /// Services whose first `AUTH_BLOCKED` was shown. A repeat means the network itself is refused.
     confirmed: Mutex<HashSet<Service>>,
     /// A service that said "busy" or did not answer is not called again before this time (ms), by any job.
     service_until: Mutex<HashMap<Service, i64>>,
     /// Jobs a step is working on. A second step for the same job waits for the next tick.
     busy: Mutex<HashSet<String>>,
-    /// The account each service's current key belongs to, as last seen.
-    accounts: Mutex<HashMap<Service, String>>,
-    /// The plans services reported, each with the key it was read with. Only the entry for the current key counts, so a
-    /// reply that comes back after the user switched accounts never speaks for the new one. A leaf lock. Not kept
-    /// across a restart: the app's saved copy is what the screens read, and the first plan-type refusal or account read
-    /// fills this again.
-    plans: Mutex<HashMap<Service, Vec<(Token, Plan)>>>,
+    /// Credentials admitted by this engine. An older engine never adopts a newer engine's key from the registry.
+    accounts: Mutex<HashMap<Service, InstalledAccount>>,
+    /// The installed or refreshed plan for each service, tied to the key it was read with.
+    plans: Mutex<HashMap<Service, (Token, Plan)>>,
     first_tick_ms: AtomicI64,
     next_poll: Mutex<HashMap<String, i64>>,
     last_refresh: Mutex<HashMap<String, i64>>,
-    delayed: Mutex<HashMap<String, String>>,
+    delayed: Mutex<HashMap<String, (Token, String)>>,
     viewed_ms: AtomicI64,
     counter: AtomicU64,
 }
@@ -279,6 +280,7 @@ impl DebridJobs {
         settings: Settings,
         now_secs: i64,
     ) -> Arc<DebridJobs> {
+        tokens.begin_engine();
         let pol = settings.policy();
         let mut jobs = BTreeMap::new();
         let (loaded, kept) = store::load(dir, now_secs);
@@ -294,10 +296,6 @@ impl DebridJobs {
                         j.children.push(Child { file_key: key, download_id: did });
                     }
                 }
-            }
-            // Kotlin handed this service's key before the engine started: a job that waited for sign-in goes on.
-            if tokens.has(j.service) {
-                j.apply(Event::Connected, &pol);
             }
             jobs.insert(j.id.clone(), j);
         }
@@ -315,7 +313,6 @@ impl DebridJobs {
             host,
             tokens,
             settings: Mutex::new(settings),
-            bad: Mutex::new(HashMap::new()),
             confirmed: Mutex::new(HashSet::new()),
             service_until: Mutex::new(HashMap::new()),
             busy: Mutex::new(HashSet::new()),
@@ -359,13 +356,13 @@ impl DebridJobs {
         self.with_current(id, None, f)
     }
 
-    /// A Premiumize reply belongs to the session that requested it, even if the new key has identical text.
+    /// A reply belongs to the session that requested it, even if the new key has identical text.
     /// Check under the same lock as install_token, before changing the job or any service-wide retry state.
     fn with_current<R>(&self, id: &str, used: Option<&Token>, f: impl FnOnce(&mut Job, &Policy) -> R) -> Option<R> {
         let pol = self.policy();
         let mut inner = self.inner.lock();
         let job = inner.jobs.get_mut(id)?;
-        if job.service == Service::Premiumize && used.is_some_and(|key| !self.tokens.is_current(job.service, key)) {
+        if used.is_some_and(|key| !self.tokens.is_current(job.service, key)) {
             return None;
         }
         let before = job.clone();
@@ -396,17 +393,37 @@ impl DebridJobs {
         self.inner.lock().jobs.get(id).cloned()
     }
 
-    fn token(&self, svc: Service) -> Option<Token> {
-        self.tokens.get(svc)
+    pub(super) fn token(&self, svc: Service) -> Option<Token> {
+        self.account(svc).map(|account| account.token)
+    }
+
+    fn account(&self, svc: Service) -> Option<InstalledAccount> {
+        self.accounts.lock().get(&svc).filter(|account| self.tokens.is_current(svc, &account.token)).cloned()
+    }
+
+    fn job_owner(job: &Job) -> Option<&str> {
+        let copy_owner = (job.service == Service::Premiumize).then_some(job.premiumize_account.as_deref()).flatten();
+        copy_owner.or(job.account_id.as_deref()).filter(|owner| !owner.is_empty())
+    }
+
+    /// Bind the job snapshot to its credential under the same lock that installs accounts.
+    fn token_for_job(&self, job: &Job) -> Option<Token> {
+        let inner = self.inner.lock();
+        let live = inner.jobs.get(&job.id)?;
+        let owner = Self::job_owner(job)?;
+        if live.phase != job.phase || Self::job_owner(live) != Some(owner) {
+            return None;
+        }
+        self.account(job.service).filter(|account| account.id == owner).map(|account| account.token)
     }
 
     pub fn has_token(&self, svc: Service) -> bool {
-        self.tokens.has(svc)
+        self.token(svc).is_some()
     }
 
     /// Services whose key a call rejected. Kotlin saves the mark, so a restart does not hand the key back.
     pub fn bad_services(&self) -> Vec<Service> {
-        self.bad.lock().keys().copied().collect()
+        self.tokens.refused_services()
     }
 
     fn new_id(&self) -> String {
@@ -418,29 +435,52 @@ impl DebridJobs {
 
     #[cfg(test)]
     fn set_token(&self, svc: Service, key: &str) {
-        self.install_token(svc, key, false);
+        let owner = self.accounts.lock().get(&svc).map(|account| account.id.clone()).unwrap_or_else(|| {
+            if svc == Service::Premiumize { "101".into() } else { "fixture-account".into() }
+        });
+        self.install(svc, key, false, &owner, None);
     }
 
-    /// Kotlin hands over a key (at every start, or after sign-in), or an empty one to forget it. One locked call:
-    /// a new key moves the service's jobs stopped on "Sign in again" back to the start; an empty key cancels the
-    /// service's jobs, and what is already on the service stays there (the key to remove it is gone).
-    pub fn install_token(&self, svc: Service, key: &str, validated: bool) {
+    pub(super) fn forget_account(&self, svc: Service) {
+        self.install(svc, "", false, "", None);
+    }
+
+    pub(super) fn restore_account(&self, svc: Service, key: &str, account_id: &str) -> Result<(), EngineError> {
+        if key.trim().is_empty() || account_id.trim().is_empty() || !self.install(svc, key, false, account_id, None) {
+            return Err(sign_in_error(svc));
+        }
+        Ok(())
+    }
+
+    pub(super) fn commit_account(
+        &self, svc: Service, key: &str, account_id: &str, plan: Plan, save_credential: impl FnOnce() -> bool,
+    ) -> Result<(), EngineError> {
+        if key.trim().is_empty() || account_id.trim().is_empty() {
+            return Err(sign_in_error(svc));
+        }
+        if !save_credential() {
+            return Err(EngineError::internal("Maglev couldn't keep the key safe on this phone"));
+        }
+        self.install(svc, key, true, account_id, Some(plan));
+        Ok(())
+    }
+
+    fn install(&self, svc: Service, key: &str, validated: bool, account_id: &str, plan: Option<Plan>) -> bool {
         let key = key.trim();
         let pol = self.policy();
-        // Real-Debrid access tokens made from the old sign-in must not outlive it. Taken before `inner`: the token map
-        // is a leaf lock.
+        let mut inner = self.inner.lock();
+        if !validated && !key.is_empty() && self.tokens.was_refused(svc, key) {
+            return false;
+        }
+        // Real-Debrid access tokens made from the old sign-in must not outlive it.
         if svc == Service::RealDebrid {
             self.client.rd_forget_except(key);
         }
-        let mut inner = self.inner.lock();
-        if svc == Service::Premiumize && self.token(svc).as_ref().map(Token::expose) != Some(key) {
-            self.accounts.lock().remove(&svc);
-        }
+        self.confirmed.lock().remove(&svc);
         if key.is_empty() {
             self.tokens.set(svc, "");
+            self.accounts.lock().remove(&svc);
             self.plans.lock().remove(&svc);
-            self.bad.lock().remove(&svc);
-            self.confirmed.lock().remove(&svc);
             for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
                 j.apply(Event::Disconnect, &pol);
                 if j.phase.is_over() && j.finished_at == 0 {
@@ -448,34 +488,35 @@ impl DebridJobs {
                 }
             }
         } else {
-            // Only the winning, freshly checked Premiumize submission can lift a
-            // refusal for identical key text. A startup replay must keep waiting.
-            let revalidated = svc == Service::Premiumize && validated;
-            if !revalidated && self.bad.lock().get(&svc).is_some_and(|t| t.expose() == key) {
-                return;
+            self.reconcile_job_owners(&mut inner, svc, account_id, &pol);
+            {
+                let mut plans = self.plans.lock();
+                let token = self.tokens.activate(svc, key);
+                self.accounts.lock().insert(svc, InstalledAccount { id: account_id.to_string(), token: token.clone() });
+                match plan {
+                    Some(plan) if plan != Plan::Unknown => {
+                        plans.insert(svc, (token, plan));
+                    }
+                    None if svc != Service::Premiumize && plans.get(&svc).is_some_and(|(k, _)| k.expose() == key) => {}
+                    _ => {
+                        plans.remove(&svc);
+                    }
+                }
             }
-            self.bad.lock().remove(&svc);
-            self.confirmed.lock().remove(&svc);
-            self.tokens.set(svc, key);
-            // Premiumize publishes its plan in Kotlin. Even a matching note belongs to the
-            // previous session. Other services keep the plan learned during sign-in.
-            if let Some(v) = self.plans.lock().get_mut(&svc) {
-                v.retain(|(k, _)| svc != Service::Premiumize && k.expose() == key);
-            }
-            for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
+            for j in inner.jobs.values_mut().filter(|j| j.service == svc && Self::job_owner(j) == Some(account_id)) {
                 j.apply(Event::Connected, &pol);
             }
         }
         self.save_locked(&inner);
+        true
     }
 
     // ---- YouAddViaDebrid ------------------------------------------------------------------------------------
 
     /// Offered only while a key is held. One torrent is one job: the same hash twice answers `DUPLICATE`.
     pub fn add(&self, source: &str, svc: Service, opts: AddOptions, now_secs: i64) -> Result<String, EngineError> {
-        if !self.tokens.has(svc) {
-            return Err(sign_in_error(svc));
-        }
+        let mut inner = self.inner.lock();
+        let account = self.account(svc).ok_or_else(|| sign_in_error(svc))?;
         if self.no_apps(svc) {
             return Err(engine_error(&DebridError::new(svc, DebridCode::PlanNoApps, None, None)));
         }
@@ -485,14 +526,13 @@ impl DebridJobs {
             // only magnets go through a service.
             _ => return Err(EngineError::new(ErrorCode::Unsupported, format!("{} only takes magnet links for now", svc.display()))),
         };
-        let mut inner = self.inner.lock();
         if let Some(existing) = inner.jobs.values().find(|j| j.infohash == hash && !j.phase.is_over()) {
             return Err(EngineError::duplicate(existing.id.clone()));
         }
         let id = self.new_id();
         let mut job = Job::new(id.clone(), svc, source.trim().to_string(), hash, now_secs);
         job.approved = opts.approved;
-        job.account_id = self.accounts.lock().get(&svc).cloned();
+        job.account_id = Some(account.id);
         job.only_files = opts.only_files;
         job.folder = opts
             .folder
@@ -508,7 +548,7 @@ impl DebridJobs {
     fn user_event(&self, id: &str, ev: Event) -> Result<(), EngineError> {
         let me = self.get(id).ok_or_else(EngineError::not_found)?;
         // Without a key the job would go to "adding" and wait there for nothing: ask for the sign-in instead.
-        if matches!(ev, Event::Approve | Event::TryAgain) && !self.tokens.has(me.service) {
+        if matches!(ev, Event::Approve | Event::TryAgain) && self.token_for_job(&me).is_none() {
             return Err(sign_in_error(me.service));
         }
         if self.apply(id, ev) {
@@ -609,7 +649,7 @@ impl DebridJobs {
     }
 
     /// "Remove" on a job that is over: the row leaves the list and nothing else changes (the files are the app's to
-    /// keep or delete). Housekeeping like `prune`, so it is not an action of the model.
+    /// keep or delete). ReceiptHistory permits this only after the outstanding create has settled.
     ///
     /// The job's downloads are untied from it right after (outside the lock), so none is left waiting for a link from a
     /// job that is gone. If the app dies in between, `load` unties them at the next start.
@@ -618,7 +658,7 @@ impl DebridJobs {
             let mut inner = self.inner.lock();
             match inner.jobs.get(id) {
                 None => return Err(EngineError::not_found()),
-                Some(j) if !j.phase.is_over() => {
+                Some(j) if !j.phase.is_over() || (j.sent && self.busy.lock().contains(id)) => {
                     return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"))
                 }
                 Some(_) => {
@@ -643,30 +683,40 @@ impl DebridJobs {
 
     /// "Send again" on a job whose copy is gone from the service: the same as adding the torrent anew.
     pub fn resend(&self, id: &str) -> Result<(), EngineError> {
-        let ok = self
+        self
             .with(id, |j, _| {
                 let gone = j.phase == Phase::Failed
                     && j.error.as_ref().map(|e| e.code == "DEBRID_GONE" || e.code == "DEBRID_OTHER_ACCOUNT").unwrap_or(false);
-                if gone {
-                    let (id, service, source, hash, at) = (j.id.clone(), j.service, j.source.clone(), j.infohash.clone(), j.added_at);
-                    let (folder, only) = (j.folder.clone(), j.only_files.clone());
-                    // Files that were already coming down keep their downloads: the new copy's links refresh them, and
-                    // a second download of the same file never starts beside a half-finished one.
-                    let (children, account) = (std::mem::take(&mut j.children), j.account_id.clone());
-                    *j = Job::new(id, service, source, hash, at);
-                    j.folder = folder;
-                    j.only_files = only;
-                    j.children = children;
-                    j.account_id = account;
+                if !gone {
+                    return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"));
                 }
-                gone
+                if j.sent && self.busy.lock().contains(id) {
+                    return Err(EngineError::new(ErrorCode::InvalidState, "Waiting for the previous request. Try again shortly."));
+                }
+                let account = self.account(j.service).ok_or_else(|| sign_in_error(j.service))?;
+                let (id, service, source, hash, at) = (j.id.clone(), j.service, j.source.clone(), j.infohash.clone(), j.added_at);
+                let (folder, only) = (j.folder.clone(), j.only_files.clone());
+                // Keep partial local files. Send again starts a new service transfer under the current account.
+                let children = std::mem::take(&mut j.children);
+                let mut retained = std::mem::take(&mut j.retained_copies);
+                if j.still_on_service {
+                    let receipt = super::machine::RetainedCopy {
+                        account_id: Self::job_owner(j).map(str::to_owned),
+                        service_id: j.service_id.clone(),
+                    };
+                    if !retained.contains(&receipt) {
+                        retained.push(receipt);
+                    }
+                }
+                *j = Job::new(id, service, source, hash, at);
+                j.retained_copies = retained;
+                j.folder = folder;
+                j.only_files = only;
+                j.children = children;
+                j.account_id = Some(account.id);
+                Ok(())
             })
-            .ok_or_else(EngineError::not_found)?;
-        if ok {
-            Ok(())
-        } else {
-            Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"))
-        }
+            .ok_or_else(EngineError::not_found)?
     }
 
     /// "Choose files": by key, or `None` for all of them. A guard on `GetLink`; it changes no rule.
@@ -699,7 +749,7 @@ impl DebridJobs {
     fn begin_add(&self, id: &str, tok: &Token) -> Option<Job> {
         let mut inner = self.inner.lock();
         let job = inner.jobs.get_mut(id)?;
-        if job.service == Service::Premiumize && !self.tokens.is_current(job.service, tok) {
+        if !self.tokens.is_current(job.service, tok) {
             return None;
         }
         if !(job.phase == Phase::Adding && job.service_id.is_none() && !job.sent) {
@@ -723,7 +773,7 @@ impl DebridJobs {
         self.with(id, |j, pol| {
             // The transfer was created even if the session changed. Bind the receipt to its original
             // owner so we neither submit it again nor authorize another account to use it.
-            if !j.apply(Event::Added { service_id: copy.id, ready: copy.ready, ours }, pol) {
+            if !j.sent || !j.apply(Event::Added { service_id: copy.id, ready: copy.ready, ours }, pol) {
                 return false;
             }
             if j.service == Service::Premiumize {
@@ -789,13 +839,9 @@ impl DebridJobs {
             // Compare and clear under the same lock as set_token. A late refusal
             // must never revoke a replacement that arrived between these operations.
             let mut inner = self.inner.lock();
-            if used.is_some_and(|key| !self.tokens.is_current(svc, key)) {
+            if !self.tokens.refuse(svc, used) {
                 return;
             }
-            if let Some(t) = self.tokens.get(svc) {
-                self.bad.lock().insert(svc, t);
-            }
-            self.tokens.set(svc, "");
             if svc == Service::RealDebrid {
                 self.client.rd_forget();
             }
@@ -928,7 +974,7 @@ impl DebridJobs {
         let mut inner = self.inner.lock();
         let before = inner.jobs.len();
         inner.jobs.retain(|_, j| {
-            if !j.phase.is_over() || j.still_on_service {
+            if !j.phase.is_over() || j.still_on_service || !j.retained_copies.is_empty() {
                 return true;
             }
             let open_file = j.children.iter().any(|c| open.contains(&c.download_id));
@@ -966,13 +1012,15 @@ impl DebridJobs {
             return;
         }
         // No key and none marked bad (it was lost, or could not be opened): the job asks the user to sign in again.
-        if matches!(job.phase, Phase::Checking | Phase::Adding | Phase::Ask | Phase::Limit | Phase::Cloud | Phase::Ready)
-            && self.token(job.service).is_none()
-            && now_ms - self.first_tick_ms.load(Ordering::SeqCst) >= NO_KEY_GRACE_MS
-        {
-            let e = job_error(&DebridError::new(job.service, DebridCode::SignIn, None, None));
-            self.apply(id, Event::BadToken(e));
-            return;
+        if self.token(job.service).is_none() {
+            if now_ms - self.first_tick_ms.load(Ordering::SeqCst) < NO_KEY_GRACE_MS {
+                return;
+            }
+            if matches!(job.phase, Phase::Checking | Phase::Adding | Phase::Ask | Phase::Limit | Phase::Cloud | Phase::Ready) {
+                let e = job_error(&DebridError::new(job.service, DebridCode::SignIn, None, None));
+                self.apply(id, Event::BadToken(e));
+                return;
+            }
         }
         let calls_service = matches!(job.phase, Phase::Checking | Phase::Adding | Phase::Cloud | Phase::Ready | Phase::Dropping | Phase::Cancelling | Phase::Cleaning);
         if calls_service && self.service_until.lock().get(&job.service).map(|t| *t > now_ms).unwrap_or(false) {
@@ -996,9 +1044,8 @@ impl DebridJobs {
             let plan_error = |j: &Job| {
                 j.error.as_ref().map(|e| matches!(e.code.as_str(), "DEBRID_PLAN" | "DEBRID_PLAN_NO_APPS" | "DEBRID_TOO_LARGE")).unwrap_or(false)
             };
-            let fresh = self.get(id).map(|j| plan_error(&j)).unwrap_or(false);
-            if fresh && !plan_error(&job) {
-                if let Some(tok) = self.token(job.service) {
+            if !plan_error(&job) {
+                if let Some(tok) = self.get(id).filter(plan_error).and_then(|live| self.token_for_job(&live)) {
                     self.refresh_plan(job.service, &tok).await;
                 }
             }
@@ -1008,36 +1055,15 @@ impl DebridJobs {
     /// The plan the service last reported for the key now held, when known. A plan read with any other key is
     /// unknown here, so the add path reads it again before sending anything.
     pub fn plan_of(&self, svc: Service) -> Option<Plan> {
-        // The key registry and the plans are both leaf locks: one is let go before the other is taken.
-        let cur = self.tokens.get(svc)?;
-        self.plans.lock().get(&svc)?.iter().find(|(k, _)| *k == cur).map(|(_, p)| *p)
+        let plans = self.plans.lock();
+        let cur = self.token(svc)?;
+        plans.get(&svc).filter(|(key, _)| *key == cur).map(|(_, plan)| *plan)
     }
 
-    /// Remember what an account call made with `key` said about the plan. An unknown plan clears the note for that
-    /// key. The key may not be the current one yet (a sign-in or a pasted key is saved by the app right after) or no
-    /// longer (a slow reply that lost the race with a new sign-in): either way the note is filed under its own key,
-    /// so it never stands for another account's.
-    pub fn note_plan(&self, svc: Service, key: &str, plan: Plan) {
-        let key = key.trim();
-        if key.is_empty() {
-            return;
-        }
-        let cur = self.tokens.get(svc);
-        let mut m = self.plans.lock();
-        let v = m.entry(svc).or_default();
-        v.retain(|(k, _)| k.expose() != key);
-        if plan != Plan::Unknown {
-            v.push((Token::new(key), plan));
-        }
-        // Keep the current key's note and the newest few others (a sign-in in progress); older ones are replies
-        // nobody will ask about again.
-        while v.len() > 3 {
-            match v.iter().position(|(k, _)| Some(k) != cur.as_ref()) {
-                Some(i) => {
-                    v.remove(i);
-                }
-                None => break,
-            }
+    #[cfg(test)]
+    fn note_plan(&self, svc: Service, key: &str, plan: Plan) {
+        if let Some(tok) = self.token(svc).filter(|tok| tok.expose() == key) {
+            self.note_plan_for(svc, &tok, plan);
         }
     }
 
@@ -1045,7 +1071,12 @@ impl DebridJobs {
     pub fn note_plan_for(&self, svc: Service, tok: &Token, plan: Plan) {
         let _inner = self.inner.lock();
         if self.tokens.is_current(svc, tok) {
-            self.note_plan(svc, tok.expose(), plan);
+            let mut plans = self.plans.lock();
+            if plan == Plan::Unknown {
+                plans.remove(&svc);
+            } else {
+                plans.insert(svc, (tok.clone(), plan));
+            }
         }
     }
 
@@ -1063,7 +1094,7 @@ impl DebridJobs {
     }
 
     async fn step_check(&self, job: &Job, now: i64) {
-        let Some(tok) = self.token(job.service) else { return };
+        let Some(tok) = self.token_for_job(job) else { return };
         match self.client.look(job.service, &tok, &job.infohash).await {
             Ok((c, _files)) => {
                 self.ok_call(&job.id, &tok);
@@ -1113,7 +1144,7 @@ impl DebridJobs {
     }
 
     async fn step_add(&self, job: &Job, now: i64) {
-        let Some(tok) = self.token(job.service) else { return };
+        let Some(tok) = self.token_for_job(job) else { return };
         let svc = job.service;
         if svc == Service::Premiumize {
             // The list has no hash. Never treat an unanswered create as evidence that nothing was added.
@@ -1256,7 +1287,7 @@ impl DebridJobs {
         if self.next_poll.lock().get(&job.id).map(|t| *t > now).unwrap_or(false) {
             return;
         }
-        let (Some(tok), Some(sid)) = (self.token(job.service), job.service_id.clone()) else { return };
+        let (Some(tok), Some(sid)) = (self.token_for_job(job), job.service_id.clone()) else { return };
         if self.gave_up_waiting(job, &tok, &sid, now).await {
             return;
         }
@@ -1397,7 +1428,7 @@ impl DebridJobs {
         if job.phase != Phase::Ready {
             return;
         }
-        let (Some(tok), Some(copy_id)) = (self.token(job.service), job.service_id.clone()) else { return };
+        let (Some(tok), Some(copy_id)) = (self.token_for_job(&job), job.service_id.clone()) else { return };
         if job.files.is_empty() {
             // The service said "ready" but listed no files yet: ask again at the cloud poll's pace, not every tick.
             if self.next_poll.lock().get(&job.id).map(|t| *t > now).unwrap_or(false) {
@@ -1587,7 +1618,7 @@ impl DebridJobs {
     async fn get_link(&self, job: &Job, f: &JobFile, child: Option<String>, tok: &Token, copy_id: &str, now: i64) {
         let sf = ServiceFile { id: f.service_id.clone(), path: f.path.clone(), size: f.size };
         let key = format!("{}\0{}", job.id, f.key);
-        let delayed = self.delayed.lock().get(&key).cloned();
+        let delayed = self.delayed.lock().get(&key).filter(|(session, _)| session.same_session(tok)).map(|(_, id)| id.clone());
         let link = match delayed {
             Some(d) => match self.client.link_delayed(tok, &d).await {
                 Ok(Some(u)) => {
@@ -1605,7 +1636,7 @@ impl DebridJobs {
         let url = match link {
             Ok(Link::Url(u)) => u,
             Ok(Link::Delayed(d)) => {
-                self.delayed.lock().insert(key, d);
+                self.delayed.lock().insert(key, (tok.clone(), d));
                 return;
             }
             Err(e) => return self.on_error(&job.id, e, now, Some(tok)),
@@ -1726,7 +1757,7 @@ impl DebridJobs {
                 }
             }
         }
-        let Some(tok) = self.token(job.service) else {
+        let Some(tok) = self.token_for_job(job) else {
             self.apply(&job.id, Event::RemoveSkipped);
             return;
         };
@@ -1743,20 +1774,13 @@ impl DebridJobs {
                 return;
             }
         }
-        let mut copy = job.service_id.clone();
-        if copy.is_none() && job.sent {
-            if svc == Service::Premiumize {
-                self.apply(&job.id, Event::RemoveSkipped);
-                return;
-            }
-            // An add went out without its answer saved: find the copy by hash first.
-            match self.client.find_copy(svc, &tok, &job.infohash).await {
-                Ok(Some(c)) => copy = Some(c.id),
-                Ok(None) => {}
-                Err(e) => return self.on_remove_error(job, e, now, &tok),
-            }
+        // A request without a receipt may have matched a copy the user already had.
+        // Never turn a lookup by hash into permission to delete it.
+        if job.sent {
+            self.apply(&job.id, Event::RemoveSkipped);
+            return;
         }
-        let Some(copy_id) = copy.filter(|_| job.added_by_maglev || job.sent) else {
+        let Some(copy_id) = job.service_id.clone().filter(|_| job.added_by_maglev) else {
             self.apply(&job.id, Event::Removed);
             return;
         };
@@ -1811,43 +1835,40 @@ impl DebridJobs {
         }
     }
 
-    /// The key now signed in belongs to `account_id`. Jobs sent with another account end ("sent with another account");
-    /// jobs with no account yet are stamped with this one.
-    pub fn note_account(&self, svc: Service, account_id: &str) {
-        self.note_account_inner(svc, account_id, None);
+    #[cfg(test)]
+    fn note_account(&self, svc: Service, account_id: &str) {
+        self.note_account_for(svc, &self.token(svc).unwrap(), account_id);
     }
 
-    /// `note_account` for an answer read with `key`. A slow answer for a key the user has since replaced is dropped:
-    /// it would end the new account's jobs as "sent with another account". The key is compared under `inner`, the
-    /// lock `set_token` changes keys under, so a new sign-in can't slip between the check and the note.
+    /// Finish an account refresh only for the session that asked for it.
     pub fn note_account_for(&self, svc: Service, key: &Token, account_id: &str) {
-        self.note_account_inner(svc, account_id, Some(key));
-    }
-
-    fn note_account_inner(&self, svc: Service, account_id: &str, key: Option<&Token>) {
-        if account_id.is_empty() {
-            return;
-        }
         let pol = self.policy();
         let mut inner = self.inner.lock();
-        if key.is_some_and(|k| !self.tokens.is_current(svc, k)) {
+        if account_id.trim().is_empty() || !self.tokens.is_current(svc, key) {
             return;
         }
-        self.accounts.lock().insert(svc, account_id.to_string());
-        let before: Vec<Job> = inner.jobs.values().cloned().collect();
-        for j in inner.jobs.values_mut().filter(|j| j.service == svc && !j.phase.is_over()) {
-            match &j.account_id {
-                None => j.account_id = Some(account_id.to_string()),
-                Some(a) if a != account_id => {
-                    let e = job_error(&DebridError::new(svc, DebridCode::OtherAccount, None, None));
-                    j.apply(Event::OtherAccount(e), &pol);
-                }
-                _ => {}
-            }
+        if let Some(account) = self.accounts.lock().get_mut(&svc).filter(|account| account.token.same_session(key)) {
+            account.id = account_id.to_string();
+        } else {
+            return;
         }
-        if inner.jobs.values().zip(before.iter()).any(|(a, b)| a != b) {
+        if self.reconcile_job_owners(&mut inner, svc, account_id, &pol) {
             self.save_locked(&inner);
         }
+    }
+
+    /// Keep jobs for the same account and mark jobs owned by a different account.
+    fn reconcile_job_owners(&self, inner: &mut Inner, svc: Service, account_id: &str, pol: &Policy) -> bool {
+        let mut changed = false;
+        for j in inner.jobs.values_mut().filter(|j| j.service == svc && !j.phase.is_over()) {
+            if Self::job_owner(j) == Some(account_id) {
+                continue;
+            }
+            let e = job_error(&DebridError::new(svc, DebridCode::OtherAccount, None, None));
+            let event = if j.phase.is_removing() { Event::RemoveSkipped } else { Event::OtherAccount(e) };
+            changed |= j.apply(event, pol);
+        }
+        changed
     }
 
     /// True when a job that is not over already holds this torrent.
@@ -1901,7 +1922,7 @@ impl DebridJobs {
                     "total_size": j.total_size,
                     "error": j.error.as_ref().map(|e| json!({ "code": e.code, "message": e.message })),
                     "retry_at_ms": j.retry_at_ms,
-                    "still_on_service": j.still_on_service,
+                    "still_on_service": j.still_on_service || !j.retained_copies.is_empty(),
                     "added_by_maglev": j.added_by_maglev,
                     "added_at": j.added_at,
                 })
@@ -1913,9 +1934,9 @@ impl DebridJobs {
     /// service's files still coming down, so the Disconnect question can say how many stay; `still_on_service` counts
     /// the copies left on the account.
     pub fn account_states(&self) -> Vec<Value> {
-        // Copied out first: `bad` is a leaf lock (never held while `inner` is taken), and the children's states come
+        // Copied out first: the registry is a leaf lock, and the children's states come
         // from the host, which is never called under `inner`.
-        let bad: HashSet<Service> = self.bad.lock().keys().copied().collect();
+        let bad: HashSet<Service> = self.bad_services().into_iter().collect();
         let per_service: Vec<(Service, Vec<String>, usize)> = {
             let inner = self.inner.lock();
             Service::ALL
@@ -1934,12 +1955,13 @@ impl DebridJobs {
                     .iter()
                     .filter(|d| !matches!(self.host.child_state(d), ChildState::Finished | ChildState::Gone))
                     .count();
-                if !(self.tokens.has(s) || bad.contains(&s) || unfinished > 0 || left > 0) {
+                let signed_in = self.has_token(s);
+                if !(signed_in || bad.contains(&s) || unfinished > 0 || left > 0) {
                     return None;
                 }
                 let state = if bad.contains(&s) {
                     "sign_in"
-                } else if self.tokens.has(s) {
+                } else if signed_in {
                     "ok"
                 } else {
                     "disconnected"
@@ -2128,9 +2150,13 @@ mod tests {
     }
 
     fn rig_in(dir: PathBuf, settings: Settings) -> Rig {
+        let tokens = Box::leak(Box::new(Tokens::default()));
+        rig_with_tokens(dir, settings, tokens)
+    }
+
+    fn rig_with_tokens(dir: PathBuf, settings: Settings, tokens: &'static Tokens) -> Rig {
         let net = Arc::new(Fake::default());
         let host = Arc::new(FakeHost::default());
-        let tokens: &'static Tokens = Box::leak(Box::new(Tokens::default()));
         let jobs = DebridJobs::load(&dir, &dir.join("dl"), host.clone(), Arc::new(Client::new(net.clone())), tokens, settings, 100);
         Rig { jobs, net, host, dir, tokens }
     }
@@ -2141,6 +2167,241 @@ mod tests {
 
     fn only_job(r: &Rig) -> Job {
         r.jobs.inner.lock().jobs.values().next().cloned().unwrap()
+    }
+
+    fn saved_restore_job(name: &str, owner: Option<&str>, phase: Phase) -> Rig {
+        let r = rig(name);
+        let mut job = Job::new("persisted-job".into(), Service::TorBox, MAGNET.into(), HASH.into(), 100);
+        job.account_id = owner.map(str::to_string);
+        job.phase = phase;
+        job.service_id = Some("42".into());
+        job.added_by_maglev = true;
+        r.jobs.insert_for_test(job);
+        r
+    }
+
+    #[tokio::test]
+    async fn create_owner_resend_waits_for_the_first_reply_and_retains_its_owner() {
+        let r = rig("foreign-pending");
+        let svc = Service::TorBox;
+        r.jobs.restore_account(svc, KEY, "A").unwrap();
+        let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        let token = r.tokens.get(svc).unwrap();
+        r.jobs.with(&id, |j, _| j.phase = Phase::Adding);
+        assert!(r.jobs.busy.lock().insert(id.clone()));
+        assert!(r.jobs.begin_add(&id, &token).is_some());
+        r.jobs.restore_account(svc, "other-key", "B").unwrap();
+        assert!(r.jobs.resend(&id).is_err());
+        r.jobs.advance(&id, 100_000).await;
+        assert!(r.net.log.lock().is_empty());
+        let copy = super::super::client::Copy { id: "42".into(), ready: false, name: String::new(), size: 0 };
+        assert!(r.jobs.on_added(&id, copy, true, None, &token));
+        assert!(r.jobs.busy.lock().remove(&id));
+        assert_eq!(only_job(&r).phase, Phase::Failed);
+        r.jobs.resend(&id).unwrap();
+        let resumed = rig_in(r.dir, Settings::default());
+        let job = only_job(&resumed);
+        assert_eq!(job.account_id.as_deref(), Some("B"));
+        assert!(job.service_id.is_none() && !job.added_by_maglev);
+        let saved = serde_json::to_value(job).unwrap();
+        assert_eq!(saved["retained_copies"][0]["account_id"], "A");
+        assert_eq!(saved["retained_copies"][0]["service_id"], "42");
+        let snapshot = &resumed.jobs.snapshots(100_000)[0];
+        assert_eq!(snapshot["still_on_service"], true);
+        assert!(snapshot.get("retained_copies").is_none());
+        resumed.jobs.with(&id, |j, _| { j.phase = Phase::Done; j.finished_at = 100; });
+        resumed.jobs.prune(30 * 86_400);
+        assert!(resumed.jobs.get(&id).is_some());
+        resumed.jobs.forget(&id).unwrap();
+        assert!(resumed.jobs.get(&id).is_none());
+    }
+
+    #[tokio::test]
+    async fn create_owner_restart_only_removes_a_confirmed_copy() {
+        for legacy in [false, true] {
+            let r = rig(if legacy { "legacy-receipt" } else { "confirmed-receipt" });
+            let svc = Service::TorBox;
+            r.jobs.set_token(svc, KEY);
+            let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+            let token = r.tokens.get(svc).unwrap();
+            r.jobs.with(&id, |j, _| j.phase = Phase::Adding);
+            assert!(r.jobs.begin_add(&id, &token).is_some());
+            r.jobs.cancel(&id).unwrap();
+            let copy = super::super::client::Copy { id: "42".into(), ready: false, name: String::new(), size: 0 };
+            assert!(r.jobs.on_added(&id, copy, true, None, &token));
+            if legacy {
+                let path = store::path_in(&r.dir);
+                let mut disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                let row = disk["jobs"][0].as_object_mut().unwrap();
+                row.remove("creation_confirmed");
+                row.insert("added_by_maglev".into(), json!(true));
+                std::fs::write(path, serde_json::to_vec(&disk).unwrap()).unwrap();
+            }
+            let resumed = rig_in(r.dir, Settings::default());
+            resumed.jobs.set_token(svc, KEY);
+            resumed.net.on("torbox.controltorrent", TB_OK);
+            resumed.jobs.advance(&id, 100_000).await;
+            assert_eq!(resumed.net.count("torbox.controltorrent"), if legacy { 0 } else { 1 }, "legacy={legacy}");
+            let again = rig_in(resumed.dir, Settings::default());
+            assert_eq!(again.jobs.snapshots(100_000)[0]["still_on_service"], legacy);
+            if legacy {
+                let job = only_job(&again);
+                assert_eq!(job.retained_copies[0].service_id.as_deref(), Some("42"));
+                assert!(!job.added_by_maglev);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn create_owner_disconnect_waits_for_reply_before_forget() {
+        let r = rig("disconnect-forget");
+        let svc = Service::TorBox;
+        r.jobs.set_token(svc, KEY);
+        let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        let token = r.tokens.get(svc).unwrap();
+        r.jobs.with(&id, |j, _| j.phase = Phase::Adding);
+        assert!(r.jobs.busy.lock().insert(id.clone()));
+        assert!(r.jobs.begin_add(&id, &token).is_some());
+        r.jobs.set_token(svc, "");
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+        assert!(r.jobs.forget(&id).is_err());
+        let copy = super::super::client::Copy { id: "42".into(), ready: false, name: String::new(), size: 0 };
+        assert!(r.jobs.on_added(&id, copy, true, None, &token));
+        assert!(r.jobs.busy.lock().remove(&id));
+        assert_eq!(only_job(&r).service_id.as_deref(), Some("42"));
+        r.jobs.forget(&id).unwrap();
+        assert!(r.jobs.get(&id).is_none());
+    }
+
+    #[tokio::test]
+    async fn create_owner_cancelled_existing_is_never_deleted() {
+        let r = rig("cancel-existing-receipt");
+        let svc = Service::TorBox;
+        r.jobs.set_token(svc, KEY);
+        let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| { j.phase = Phase::Adding; j.sent = true; });
+        let tok = r.tokens.get(svc).unwrap();
+        r.jobs.cancel(&id).unwrap();
+        let copy = super::super::client::Copy { id: "42".into(), ready: false, name: String::new(), size: 0 };
+        assert!(r.jobs.on_added(&id, copy, false, None, &tok));
+        let job = only_job(&r);
+        assert_eq!(job.phase, Phase::Cancelling);
+        assert_eq!(job.service_id.as_deref(), Some("42"));
+        assert!(!job.added_by_maglev && !job.sent);
+        r.jobs.advance(&id, 100_000).await;
+        assert_eq!(r.net.count("torbox.controltorrent"), 0);
+    }
+
+    #[tokio::test]
+    async fn create_owner_unanswered_add_never_authorizes_delete_after_restart() {
+        let r = rig("unanswered-cancel");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| { j.phase = Phase::Cancelling; j.sent = true; });
+        let resumed = rig_in(r.dir, Settings::default());
+        resumed.jobs.set_token(Service::TorBox, KEY);
+        resumed.net.on("torbox.mylist", TB_LIST_ONE);
+        resumed.jobs.advance(&id, 100_000).await;
+        assert_eq!(resumed.net.count("torbox.mylist"), 0);
+        assert!(only_job(&resumed).still_on_service);
+    }
+
+    #[tokio::test]
+    async fn debrid_restore_cold_crash_does_not_dispatch_b_job_with_saved_a_key() {
+        let previous = saved_restore_job("cold-account-restore", Some("account-B"), Phase::Cloud);
+        let cold = rig_in(previous.dir, Settings::default());
+        cold.jobs.tick(100_000).await;
+        assert!(cold.net.log.lock().is_empty());
+        let captured_before_restore = only_job(&cold);
+        cold.jobs.restore_account(Service::TorBox, "durable-key-A", "account-A").unwrap();
+        cold.jobs.step_cloud(&captured_before_restore, 105_000).await;
+        cold.jobs.tick(105_000).await;
+        assert!(cold.net.log.lock().is_empty(), "a B-owned copy was contacted after A's handover");
+        let job = only_job(&cold);
+        assert_eq!(job.account_id.as_deref(), Some("account-B"));
+        assert_eq!(job.phase, Phase::Failed);
+    }
+
+    #[tokio::test]
+    async fn debrid_restore_warm_waits_for_handover_before_polling_or_cleaning() {
+        for phase in [Phase::Cloud, Phase::Cleaning] {
+            let previous = saved_restore_job("warm-account-restore", Some("account-B"), phase);
+            previous.tokens.set(Service::TorBox, "retained-key");
+            let warm = rig_with_tokens(previous.dir, Settings::default(), previous.tokens);
+            warm.jobs.tick(100_000).await;
+            assert!(warm.net.log.lock().is_empty(), "{phase:?} used a retained key before handover");
+            assert_eq!(only_job(&warm).phase, phase);
+            if phase == Phase::Cleaning {
+                warm.jobs.restore_account(Service::TorBox, "key-A", "account-A").unwrap();
+                warm.jobs.tick(105_000).await;
+                assert!(warm.net.log.lock().is_empty());
+                let job = only_job(&warm);
+                assert_eq!(job.phase, Phase::Done);
+                assert!(job.still_on_service);
+                assert_eq!(job.service_id.as_deref(), Some("42"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn debrid_restore_matching_owner_runs_after_legacy_credential_is_revalidated() {
+        let previous = saved_restore_job("matching-account-restore", Some("account-B"), Phase::Cloud);
+        let cold = rig_in(previous.dir, Settings::default());
+        let svc = Service::TorBox;
+        assert_eq!(cold.jobs.restore_account(svc, "legacy-key-B", "").unwrap_err().code.as_str(), "DEBRID_SIGN_IN");
+        cold.jobs.tick(100_000).await;
+        assert!(cold.net.log.lock().is_empty());
+        assert!(!cold.jobs.has_token(svc));
+
+        cold.jobs.restore_account(svc, "key-B", "account-B").unwrap();
+        cold.net.on("torbox.mylist", TB_LIST_ONE);
+        cold.jobs.tick(105_000).await;
+        assert_eq!(cold.net.count("torbox.mylist"), 1);
+        assert_eq!(only_job(&cold).account_id.as_deref(), Some("account-B"));
+    }
+
+    #[tokio::test]
+    async fn debrid_restore_old_engine_cannot_use_the_new_engines_token() {
+        let previous = saved_restore_job("old-engine-account-restore", Some("account-B"), Phase::Cloud);
+        let svc = Service::TorBox;
+        previous.jobs.restore_account(svc, "key-B", "account-B").unwrap();
+        let old_job = only_job(&previous);
+        let warm = rig_with_tokens(previous.dir.clone(), Settings::default(), previous.tokens);
+        warm.jobs.restore_account(svc, "key-A", "account-A").unwrap();
+
+        assert!(!previous.jobs.has_token(svc));
+        previous.jobs.step_cloud(&old_job, 100_000).await;
+        assert!(previous.net.log.lock().is_empty());
+        assert_eq!(only_job(&warm).phase, Phase::Failed);
+    }
+
+    #[tokio::test]
+    async fn debrid_restore_legacy_job_never_claims_a_saved_copy_for_the_new_account() {
+        let previous = saved_restore_job("legacy-account-restore", None, Phase::Cloud);
+        let cold = rig_in(previous.dir, Settings::default());
+        cold.jobs.commit_account(Service::TorBox, "key-A", "account-A", Plan::Paid, || true).unwrap();
+        cold.jobs.tick(100_000).await;
+        let job = only_job(&cold);
+        assert!(cold.net.log.lock().is_empty(), "claimed a legacy job's saved copy");
+        assert_eq!(job.account_id, None);
+        assert_eq!(job.phase, Phase::Failed);
+        cold.jobs.resend(&job.id).unwrap();
+        let new_job = only_job(&cold);
+        assert_eq!(new_job.account_id.as_deref(), Some("account-A"));
+        assert!(new_job.service_id.is_none());
+        assert!(!new_job.sent);
+    }
+
+    #[test]
+    fn debrid_restore_warm_refusal_survives_without_a_kotlin_bad_mark() {
+        let previous = saved_restore_job("bad-account-restore", Some("account-B"), Phase::Cloud);
+        previous.jobs.commit_account(Service::TorBox, "refused-key-B", "account-B", Plan::Paid, || true).unwrap();
+        let tok = previous.tokens.get(Service::TorBox).unwrap();
+        previous.jobs.on_error("", DebridError::new(Service::TorBox, DebridCode::SignIn, None, None), 0, Some(&tok));
+        let warm = rig_with_tokens(previous.dir, Settings::default(), previous.tokens);
+        assert_eq!(warm.jobs.restore_account(Service::TorBox, "refused-key-B", "account-B").unwrap_err().code.as_str(), "DEBRID_SIGN_IN");
+        assert!(!warm.jobs.has_token(Service::TorBox));
+        assert_eq!(only_job(&warm).phase, Phase::SignIn);
     }
 
     #[tokio::test]
@@ -2274,7 +2535,7 @@ mod tests {
             r.net.on("premiumize.item_details", PM_OTHER);
             let jobs = r.jobs.clone();
             r.net.during.lock().insert("premiumize.item_details", Box::new(move || {
-                jobs.install_token(Service::Premiumize, replacement, true);
+                jobs.commit_account(Service::Premiumize, replacement, "101", Plan::Unknown, || true).unwrap();
             }));
             r.jobs.tick(3_100_000).await;
             r.net.during.lock().clear();
@@ -3208,6 +3469,105 @@ mod tests {
     const TB_NO_APPS: &str = r#"{"success":false,"error":"PLAN_RESTRICTED_FEATURE","detail":"x","data":null}"#;
 
     #[tokio::test]
+    async fn rejected_debrid_candidate_device_reply_leaves_the_winner_and_its_job_untouched() {
+        let svc = Service::TorBox;
+        let r = rig("late-device-candidate");
+        let signin = super::super::signin::SignIn::new(r.jobs.client().clone());
+        r.net.on("torbox.device_start", r#"{"success":true,"data":{"device_code":"device-A","code":"123456","interval":5,"expires_in":600,"friendly_verification_url":"tbx.to/d"}}"#);
+        signin.start(svc).await.unwrap();
+        r.net.on("torbox.device_token", r#"{"success":true,"data":{"access_token":"candidate-A"}}"#);
+        r.net.on("torbox.user_me", TB_ME_FREE);
+        let jobs = Arc::downgrade(&r.jobs);
+        r.net.during.lock().insert("torbox.user_me", Box::new(move || {
+            let jobs = jobs.upgrade().unwrap();
+            jobs.commit_account(svc, KEY, "winner-B", Plan::Paid, || true).unwrap();
+            jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        }));
+
+        // A returns after B is installed. Kotlin may discard this approval after cancellation,
+        // supersession or a failed vault save. Reading it must already leave B intact.
+        let reply = super::super::host::poll_candidate(&signin, svc).await.unwrap();
+        assert_eq!(reply["state"], "connected");
+        assert_eq!(reply["account_id"], "u1");
+        let job = only_job(&r);
+        assert_eq!((job.account_id.as_deref(), job.phase), (Some("winner-B"), Phase::Checking));
+        assert_eq!(r.jobs.account(svc).unwrap().id, "winner-B");
+        assert_eq!(r.jobs.plan_of(svc), Some(Plan::Paid));
+        assert!(r.tokens.get(svc).is_some_and(|key| key.expose() == KEY));
+    }
+
+    #[tokio::test]
+    async fn rejected_debrid_candidate_paste_with_same_key_cannot_replace_the_winners_plan() {
+        let svc = Service::TorBox;
+        let r = rig("late-pasted-candidate");
+        let signin = super::super::signin::SignIn::new(r.jobs.client().clone());
+        r.net.on("torbox.user_me", TB_ME_FREE);
+        let jobs = Arc::downgrade(&r.jobs);
+        r.net.during.lock().insert("torbox.user_me", Box::new(move || {
+            let jobs = jobs.upgrade().unwrap();
+            jobs.commit_account(svc, KEY, "winner-B", Plan::Paid, || true).unwrap();
+            jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        }));
+
+        let reply = super::super::host::check_candidate(&signin, svc, KEY).await.unwrap();
+        assert_eq!(reply["plan"], "free");
+        assert!(reply.get("key").is_none());
+        assert_eq!(r.jobs.plan_of(svc), Some(Plan::Paid));
+        let job = only_job(&r);
+        assert_eq!((job.account_id.as_deref(), job.phase), (Some("winner-B"), Phase::Checking));
+    }
+
+    #[test]
+    fn debrid_commit_with_same_validated_key_lifts_refusal_but_startup_replay_does_not() {
+        for svc in Service::ALL {
+            let r = rig("commit-refused-key");
+            r.jobs.commit_account(svc, KEY, "account", Plan::Paid, || true).unwrap();
+            let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+            let old = r.tokens.get(svc).unwrap();
+            r.jobs.on_error("", DebridError::new(svc, DebridCode::SignIn, None, None), 0, Some(&old));
+
+            r.jobs.set_token(svc, KEY);
+            assert!(!r.tokens.has(svc), "{} restored a refused key", svc.as_str());
+            assert_eq!(r.jobs.get(&id).unwrap().phase, Phase::SignIn);
+
+            r.jobs.commit_account(svc, KEY, "account", Plan::Paid, || true).unwrap();
+            assert!(r.tokens.has(svc), "{} refused a freshly validated key", svc.as_str());
+            assert!(r.jobs.bad_services().is_empty());
+            assert_eq!(r.jobs.plan_of(svc), Some(Plan::Paid));
+            let phase = r.jobs.get(&id).unwrap().phase;
+            assert!(matches!(phase, Phase::Checking | Phase::Adding));
+        }
+    }
+
+    #[test]
+    fn debrid_commit_requires_save_and_keeps_the_same_account_jobs() {
+        let r = rig("commit-switch");
+        let svc = Service::TorBox;
+        r.jobs.commit_account(svc, KEY, "account-B", Plan::Paid, || true).unwrap();
+        let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        let installed = r.tokens.get(svc).unwrap();
+        let job = only_job(&r);
+        assert!(r.jobs.commit_account(svc, "candidate-A", "account-A", Plan::Free, || false).is_err());
+        assert!(r.tokens.is_current(svc, &installed));
+        assert_eq!(r.jobs.plan_of(svc), Some(Plan::Paid));
+        assert_eq!(only_job(&r), job);
+
+        r.jobs.commit_account(svc, "renewed-B", "account-B", Plan::Paid, || true).unwrap();
+        assert_eq!(only_job(&r), job);
+
+        r.jobs.commit_account(svc, "saved-A", "account-A", Plan::Free, || {
+            assert_eq!(r.jobs.plan_of(svc), Some(Plan::Paid));
+            assert_eq!(only_job(&r), job);
+            true
+        }).unwrap();
+        assert_eq!(r.jobs.plan_of(svc), Some(Plan::Free));
+        let switched = r.jobs.get(&id).unwrap();
+        assert_eq!(switched.phase, Phase::Failed);
+        assert_eq!(switched.error.unwrap().code, "DEBRID_OTHER_ACCOUNT");
+        assert_eq!(r.jobs.account(svc).unwrap().id, "account-A");
+    }
+
+    #[tokio::test]
     async fn a_free_torbox_plan_is_refused_at_the_add_and_never_reaches_createtorrent() {
         let r = rig("torbox-free-add");
         r.jobs.set_token(Service::TorBox, KEY);
@@ -3639,8 +3999,7 @@ mod tests {
 
     const PAID_KEY: &str = "paid-fixture-key";
 
-    // A plan read for a Free key comes back after the user signed in with a paid one: the late Free is filed under the
-    // old key and the paid account keeps adding.
+    // A plan refresh for the old key returns after sign-in with a paid one.
     #[tokio::test]
     async fn a_late_free_plan_for_a_replaced_key_is_ignored() {
         let r = rig("plan-late-free");
@@ -3650,8 +4009,7 @@ mod tests {
         r.net.during.lock().insert(
             "torbox.user_me",
             Box::new(move || {
-                jobs.note_plan(Service::TorBox, PAID_KEY, Plan::Paid);
-                jobs.set_token(Service::TorBox, PAID_KEY);
+                jobs.commit_account(Service::TorBox, PAID_KEY, "paid-account", Plan::Paid, || true).unwrap();
             }),
         );
         r.net.on("torbox.user_me", TB_ME_FREE);
@@ -3675,16 +4033,14 @@ mod tests {
         assert_eq!(e.code.as_str(), "DEBRID_PLAN_NO_APPS");
     }
 
-    // A sign-in reads the plan before the app saves its key: the note applies once that key is held, and a plan read
-    // for one key never stands for the next one (unknown, so the add path reads it again).
+    // A plan applies to its committed key. A token-only restore for a different key needs a refresh.
     #[tokio::test]
     async fn a_plan_belongs_to_the_key_it_was_read_with() {
         let r = rig("plan-per-key");
         r.jobs.set_token(Service::TorBox, KEY);
         r.jobs.note_plan(Service::TorBox, KEY, Plan::Free);
-        r.jobs.note_plan(Service::TorBox, PAID_KEY, Plan::Paid);
         assert_eq!(r.jobs.plan_of(Service::TorBox), Some(Plan::Free));
-        r.jobs.set_token(Service::TorBox, PAID_KEY);
+        r.jobs.commit_account(Service::TorBox, PAID_KEY, "paid-account", Plan::Paid, || true).unwrap();
         assert_eq!(r.jobs.plan_of(Service::TorBox), Some(Plan::Paid));
         r.jobs.set_token(Service::TorBox, "third-fixture-key");
         assert_eq!(r.jobs.plan_of(Service::TorBox), None);
@@ -4238,7 +4594,7 @@ mod tests {
         r.jobs.set_token(svc, KEY);
         assert!(!r.tokens.has(svc));
         assert_eq!(only_job(&r).phase, Phase::SignIn);
-        r.jobs.install_token(svc, KEY, true);
+        r.jobs.commit_account(svc, KEY, "101", Plan::Unknown, || true).unwrap();
         refuse();
         assert!(r.tokens.has(svc));
         assert!(r.jobs.bad_services().is_empty());
@@ -4280,7 +4636,7 @@ mod tests {
         r.jobs.refresh_plan(svc, &old).await;
         r.jobs.note_account_for(svc, &old, "101");
         assert_eq!(r.jobs.plan_of(svc), Some(Plan::Paid));
-        assert_eq!(r.jobs.accounts.lock().get(&svc).unwrap(), "202");
+        assert_eq!(r.jobs.account(svc).unwrap().id, "202");
     }
 
     // M7: an answer for a key that was replaced since says nothing about the new key.

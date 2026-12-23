@@ -124,6 +124,13 @@ pub struct JobError {
     pub service_code: Option<String>,
 }
 
+/// A receipt left behind on a previous account. It cannot authorize a request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct RetainedCopy {
+    pub account_id: Option<String>,
+    pub service_id: Option<String>,
+}
+
 /// One torrent sent to one service. Never holds a token, a direct link or a `requestdl` URL.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -140,6 +147,9 @@ pub struct Job {
     /// The service's id for its copy.
     pub service_id: Option<String>,
     /// Maglev made the copy, so Maglev takes it off. False when the lookup found it already on the account.
+    // Older jobs used added_by_maglev for both receipts and hash matches.
+    // Ignore that ambiguous field on restore. Only persist confirmed creation here.
+    #[serde(rename = "creation_confirmed")]
     pub added_by_maglev: bool,
     /// Customer verified when this reference was acquired. The separate added flag
     /// controls transfer cleanup. Later Settings reads cannot bind a legacy reference.
@@ -165,6 +175,8 @@ pub struct Job {
     pub total_size: Option<u64>,
     /// A copy Maglev could not take off the service.
     pub still_on_service: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) retained_copies: Vec<RetainedCopy>,
     /// Link refusals in a row, per job. Three stop the job.
     pub link_refusals: u32,
     /// The service's id for the account that was signed in when the job was sent. A different account can't use the
@@ -206,6 +218,7 @@ impl Default for Job {
             no_peers: false,
             total_size: None,
             still_on_service: false,
+            retained_copies: Vec::new(),
             link_refusals: 0,
             account_id: None,
             finished_at: 0,
@@ -369,6 +382,16 @@ impl Job {
                 self.failures = 0;
                 true
             }
+            // A cancellation or account change can arrive while the service creates its copy.
+            // Remember the answer without reviving the job or overriding the user's decision.
+            Event::Added { service_id, ours, .. }
+                if self.sent && self.service_id.is_none() && matches!(p, Cancelling | Cancelled | Failed | SignIn) =>
+            {
+                self.service_id = Some(service_id);
+                self.sent = false;
+                self.added_by_maglev = ours;
+                true
+            }
             // Add: the service made its copy and the answer came back with the id.
             Event::Added { service_id, ready, ours } if p == Adding && self.service_id.is_none() => {
                 self.service_id = Some(service_id);
@@ -413,7 +436,9 @@ impl Job {
                         if !same {
                             self.premiumize_account = None;
                         }
-                        self.added_by_maglev = self.sent || (same && self.added_by_maglev);
+                        // A lost answer could have been Existing. A hash match permits
+                        // continuing the transfer but cannot authorize deleting the copy.
+                        self.added_by_maglev = same && self.added_by_maglev;
                         self.service_id = Some(f.service_id);
                         self.sent = false;
                         if f.ready {
@@ -655,7 +680,11 @@ mod tests {
         let found = Found { service_id: "5".into(), ready: true };
         j.apply(Event::CopyFound(Some(found)), &POL);
         assert_eq!(j.phase, Phase::Ready);
-        assert!(j.added_by_maglev);
+        assert_eq!(j.service_id.as_deref(), Some("5"));
+        assert!(!j.sent && !j.added_by_maglev);
+        assert!(j.apply(Event::LinkGot, &POL));
+        assert!(j.apply(Event::ChildrenFinished, &POL));
+        assert_eq!(j.phase, Phase::Done, "a hash alone cannot authorize cleanup");
     }
 
     // H1: a copy the user already had is never claimed, however many times the job looks it up.

@@ -58,17 +58,19 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
     AsyncFunction("debridAccounts") { promise: Promise ->
         debrid(promise) { c -> linkedMapOf("ok" to true, "accounts" to DebridAccounts.accounts(c)) }
     }
-    AsyncFunction("debridConnectStart") { service: String, promise: Promise ->
-        debridWith(promise, service) { _, s -> DebridAccounts.connectStart(s) }
+    AsyncFunction("debridConnectStart") { service: String, attemptId: String, promise: Promise ->
+        ordered(promise, service, { DebridAccounts.beginAttempt(it, attemptId) }) { _, s, ticket -> DebridAccounts.connectStart(s, ticket) }
     }
-    AsyncFunction("debridConnectPoll") { service: String, promise: Promise ->
-        debridWith(promise, service) { c, s -> DebridAccounts.connectPoll(c, s).also { EngineHost.pollNow() } }
+    AsyncFunction("debridConnectPoll") { service: String, attemptId: String, promise: Promise ->
+        ordered(promise, service, { DebridAccounts.capturePoll(it, attemptId) }) { c, s, ticket ->
+            DebridAccounts.connectPoll(c, s, ticket).also { EngineHost.pollNow() }
+        }
     }
-    AsyncFunction("debridConnectCancel") { service: String, promise: Promise ->
-        ordered(promise, service, DebridAccounts::cancelAttempts) { _, s, _ -> DebridAccounts.connectCancel(s) }
+    AsyncFunction("debridConnectCancel") { service: String, attemptId: String, promise: Promise ->
+        ordered(promise, service, { DebridAccounts.cancelSignIn(it, attemptId) }) { _, s, ticket -> DebridAccounts.connectCancel(s, ticket) }
     }
-    AsyncFunction("debridSaveKey") { service: String, key: String, promise: Promise ->
-        ordered(promise, service, DebridAccounts::beginAttempt) { c, s, attempt ->
+    AsyncFunction("debridSaveKey") { service: String, key: String, attemptId: String, promise: Promise ->
+        ordered(promise, service, { DebridAccounts.beginAttempt(it, attemptId) }) { c, s, attempt ->
             DebridAccounts.saveKey(c, s, key, attempt).also { if (it["ok"] == true) EngineHost.pollNow() }
         }
     }

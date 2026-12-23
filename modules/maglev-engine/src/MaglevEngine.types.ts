@@ -1028,6 +1028,9 @@ export interface DebridAccountState {
   state: DebridAccountStatus;
 }
 
+/** A unique screen-generated ID shared by one sign-in submission and its callbacks. */
+export type DebridSignInId = string;
+
 /** What `debridConnectStart` answers: show `userCode`, open `verifyUrl`, then poll every `intervalSec`. */
 export interface DebridConnectStart {
   userCode: string;
@@ -1836,12 +1839,12 @@ export interface MaglevEngineApi {
   /** Every service, connected or not. */
   debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>>;
   /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud has none: its key is pasted. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
-  debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>>;
+  debridConnectStart(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<DebridConnectStart>>;
   /** Kotlin saves the key when the user approved; the answer never holds it. */
-  debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
-  debridConnectCancel(service: DebridService): Promise<EngineResult>;
+  debridConnectPoll(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
+  debridConnectCancel(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult>;
   /** A pasted key: kept only when the service accepts it. DEBRID_SIGN_IN when it refuses. */
-  debridSaveKey(service: DebridService, key: string): Promise<EngineResult<{ name: string | null }>>;
+  debridSaveKey(service: DebridService, key: string, attemptId: DebridSignInId): Promise<EngineResult<{ name: string | null }>>;
   /** Forgets the key and stops that service's jobs. */
   debridDisconnect(service: DebridService): Promise<EngineResult>;
   /** Asks the service about the saved key. A refused key still answers ok, with `account.state` of `sign_in`. */

@@ -154,9 +154,7 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeBoostStatus(mut e
     reply(&mut env, &out)
 }
 
-/// Kotlin hands a saved debrid key to Rust at every start (and an empty string to forget it). The registry is
-/// process-wide, so this works before the engine is started and survives an engine restart. The key is read, stored in
-/// memory and never echoed back or logged.
+/// An empty token forgets the account. Only the account-aware exports can install a credential.
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetDebridToken(
     mut env: JNIEnv,
@@ -169,19 +167,93 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetDebridToken(
         let (Some(service), Some(token)) = (read_str(&mut env, &service), read_str(&mut env, &token)) else {
             return bad_argument();
         };
+        if !token.trim().is_empty() || validated != 0 {
+            return EngineError::new(crate::error::ErrorCode::InvalidArgument, "Restore the saved debrid account with its account ID").to_json();
+        }
+        let _init = INIT_LOCK.lock();
         match crate::debrid::Service::parse(&service) {
             Some(svc) => {
-                // With the engine running, the key and the service's jobs change in one locked call.
-                match ENGINE.lock().clone() {
-                    Some(e) => e.debrid_set_token(svc, &token, validated != 0),
-                    None => {
-                        crate::debrid::tokens::TOKENS.set(svc, &token);
-                    }
+                let engine = ENGINE.lock().clone();
+                if let Some(e) = engine {
+                    e.debrid_forget_account(svc);
+                } else {
+                    crate::debrid::tokens::TOKENS.set(svc, "");
                 }
                 ok_empty()
             }
             None => EngineError::new(crate::error::ErrorCode::InvalidArgument, "Unknown debrid service").to_json(),
         }
+    });
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSuspendDebridSessions(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let out = guarded(|| {
+        // Called from the credential save callback with INIT_LOCK already held.
+        // Only touch the token registry. Disconnecting would cancel retained jobs.
+        crate::debrid::tokens::TOKENS.suspend_all();
+        ok_empty()
+    });
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRestoreDebridAccount(
+    mut env: JNIEnv,
+    _class: JClass,
+    service: JString,
+    token: JString,
+    account_id: JString,
+) -> jstring {
+    let out = guarded(|| {
+        let (Some(service), Some(token), Some(account_id)) = (
+            read_str(&mut env, &service),
+            read_str(&mut env, &token),
+            read_str(&mut env, &account_id),
+        ) else {
+            return bad_argument();
+        };
+        let _init = INIT_LOCK.lock();
+        with_engine(|engine| result_envelope(engine.debrid_restore_account(&service, &token, &account_id)))
+    });
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCommitDebridAccount(
+    mut env: JNIEnv,
+    _class: JClass,
+    service: JString,
+    token: JString,
+    account_id: JString,
+    plan: JString,
+    save_credential: JObject,
+) -> jstring {
+    let out = guarded(|| {
+        let (Some(service), Some(token), Some(account_id), Some(plan)) = (
+            read_str(&mut env, &service),
+            read_str(&mut env, &token),
+            read_str(&mut env, &account_id),
+            read_str(&mut env, &plan),
+        ) else {
+            return bad_argument();
+        };
+        // Shutdown must not remove the engine between the vault save and account publication.
+        let _init = INIT_LOCK.lock();
+        let Some(engine) = ENGINE.lock().clone() else {
+            return EngineError::not_initialized().to_json();
+        };
+        result_envelope(engine.debrid_commit_account(&service, &token, &account_id, &plan, || {
+            let saved = env.call_method(&save_credential, "getAsBoolean", "()Z", &[]).and_then(|v| v.z());
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            saved.unwrap_or(false)
+        }))
     });
     reply(&mut env, &out)
 }

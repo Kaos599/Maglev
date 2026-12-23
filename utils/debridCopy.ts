@@ -238,11 +238,11 @@ export const debridDetailCopy = {
   removeTitle: 'Remove this transfer?',
   removeAlso: (service: DebridService) => `It's also removed from ${DEBRID_NAMES[service]}.`,
   /** The torrent was already on the service before Maglev sent it, so Remove leaves that copy alone. */
-  removeStays: (service: DebridService) => `It stays on ${DEBRID_NAMES[service]}, because it was there before you sent it.`,
+  removeStays: (service: DebridService) => `Maglev will leave any existing copy on ${DEBRID_NAMES[service]}.`,
   removeKeep: 'Remove (keep files)',
   removeDelete: 'Remove and delete files',
   stillOnService: (service: DebridService) =>
-    service === 'premiumize' ? 'A transfer or file may still be on Premiumize. Check your account.' : `It's still on ${DEBRID_NAMES[service]}.`,
+    service === 'premiumize' ? 'A transfer or file may still be on Premiumize. Check your account.' : `A copy may still be on ${DEBRID_NAMES[service]}. Check the account you used.`,
   openService: (service: DebridService) => `Open ${DEBRID_NAMES[service]}`,
   archives: (n: number, ext: string) => `Saved as they came: ${n} ${ext} ${n === 1 ? 'file' : 'files'}.`,
   fileSkipped: 'Not downloading',
