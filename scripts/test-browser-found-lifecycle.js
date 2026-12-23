@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Found-list lifecycle, native side: resetFound, and same-document navigation resets the tracker.
-// Static: reads Kotlin and TS source, plus the pure dismiss helpers and the screen wiring (Scan again, dismiss, Undo).
+// Checks source wiring and runs the merge, row lookup and dismiss logic.
 process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
@@ -11,6 +11,118 @@ function check(name, cond) {
   else { failed++; console.error(`  FAIL ${name}`); }
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+async function probeOwnership() {
+  const { probeStreamWithAgents } = await import('../components/browser/streamProbe.ts');
+  const target = { url: 'https://cdn.test/a.m3u8', pageUrl: 'https://page.test/', referer: 'https://frame.test/',
+    userAgents: ['first', 'retry'], settingsUa: 'webview', allowLan: true };
+  const fresh = 'https://cdn.test/b.m3u8';
+  const order = ['headers first', 'probe first', 'headers retry', 'probe retry', 'cookie', 'refresh', 'headers new', 'probe new'];
+  const refused = { ok: false, code: 'LINK_REFUSED', httpStatus: 403, debugMessage: 'refused' };
+  const success = { ok: true, kind: 'hls', variants: [], audioTracks: [], durationSec: 10 };
+
+  for (const pause of ['before', ...order, 'active']) {
+    const reached = Promise.withResolvers(), release = Promise.withResolvers();
+    const calls = [];
+    let stale = pause === 'before';
+    const step = async (name, result) => {
+      calls.push(name);
+      if (name === pause) {
+        reached.resolve();
+        await release.promise;
+      }
+      return result;
+    };
+    const deps = {
+      headersFor: ({ userAgent }) => step('headers ' + userAgent, { 'User-Agent': userAgent }),
+      probeStream: (url, opts) => {
+        const agent = opts.headers['User-Agent'];
+        check('probe keeps LAN consent and the matching link', opts.allowLan && url === (agent === 'new' ? fresh : target.url));
+        return step('probe ' + agent, url === fresh ? success : refused);
+      },
+      cookieFor: url => step('cookie', url === target.referer ? 'session' : null),
+      resolveFreshStreamLink: (frame, url, ua, opts) => {
+        check('refresh keeps frame, page, agent and cookie', frame === target.referer && url === target.url &&
+          ua === target.settingsUa && opts.cookie === 'session' && opts.referer === target.pageUrl);
+        return step('refresh', { ok: true, url: fresh, userAgent: 'new' });
+      },
+    };
+    const pending = probeStreamWithAgents(deps, target, () => stale);
+    if (order.includes(pause)) {
+      await Promise.race([reached.promise, pending]);
+      stale = true;
+      release.resolve();
+    }
+    const result = await pending;
+    const expected = pause === 'active' ? order : order.slice(0, order.indexOf(pause) + 1);
+    check(pause === 'active' ? 'active round tries each agent before refreshing once' : 'no more calls after cancellation at ' + pause,
+      calls.join() === expected.join());
+    if (pause !== 'active') check('a stale generation has no probe answer at ' + pause, result === null);
+    if (pause === 'active') {
+      check('active probe keeps the accepted refreshed pair', result.res === success && result.url === fresh && result.userAgent === 'new');
+    }
+  }
+  // Exercise the sheet's real wrapper and builder, deferring only the WebView cookie calls.
+  const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
+  const ts = require('typescript');
+  const wrapperSource = read('components/browser/FoundDownload.tsx').match(/export function streamHeaders\([\s\S]*?\n}/)[0];
+  const wrapperJs = ts.transpileModule(wrapperSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const hosts = [target.url, target.referer, target.pageUrl];
+  const sequence = [...hosts, ...hosts, target.referer, fresh, target.referer, target.pageUrl];
+  for (const stop of [0, 1, 2, 3, 4, 5, 7, 8, 9, -1]) {
+    const reached = Promise.withResolvers(), release = Promise.withResolvers();
+    const reads = [], probes = [];
+    let stale = false;
+    const getCookies = async url => {
+      if (reads.push(url) - 1 === stop) {
+        reached.resolve();
+        await release.promise;
+      }
+      return 'session';
+    };
+    const api = {};
+    require('node:vm').runInNewContext(wrapperJs, { exports: api, buildDownloadHeaders, getCookies });
+    const pending = probeStreamWithAgents({
+      headersFor: api.streamHeaders, cookieFor: getCookies,
+      resolveFreshStreamLink: async () => ({ ok: true, url: fresh, userAgent: 'new' }),
+      probeStream: async (url, { headers }) => {
+        probes.push(headers['User-Agent']);
+        check('active headers keep all three cookie hosts and origin', headers.Cookies.length === 3 && headers.Origin === new URL(target.referer).origin);
+        return url === fresh ? success : refused;
+      },
+    }, target, () => stale);
+    if (stop >= 0) {
+      await Promise.race([reached.promise, pending]);
+      stale = true;
+      release.resolve();
+    }
+    const result = await pending;
+    if (stop < 0) {
+      check('active header builds complete through refresh', reads.join() === sequence.join() &&
+        probes.join() === 'first,retry,new' && result?.res === success);
+    } else {
+      check('closing during cookie read ' + stop + ' prevents later lookups and probes',
+        result === null && reads.join() === sequence.slice(0, stop + 1).join() && probes.length === (stop < 3 ? 0 : stop < 6 ? 1 : 2));
+    }
+  }
+
+  const firstHeaders = Promise.withResolvers();
+  const sent = [];
+  let generation = 1;
+  const deps = {
+    headersFor: ({ userAgent }) => userAgent === 'first' ? firstHeaders.promise : Promise.resolve({ 'User-Agent': userAgent }),
+    probeStream: async (_, opts) => { sent.push(opts.headers['User-Agent']); return success; },
+  };
+  const old = probeStreamWithAgents(deps, target, () => generation !== 1);
+  generation++;
+  const current = await probeStreamWithAgents(deps, { ...target, userAgents: ['current'] }, () => generation !== 2);
+  firstHeaders.resolve({ 'User-Agent': 'first' });
+  await old;
+  check('replacement can probe while old headers settle', current.res === success && sent.join() === 'current');
+}
+
 const view = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
 const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
 const wrapper = read('modules/maglev-engine/src/MaglevBrowser.tsx');
@@ -33,12 +145,17 @@ const dh = block(view, /override fun doUpdateVisitedHistory\(view: WebView, url:
 check('overridden in the browser client', dh.length > 0);
 check('reloads are ignored', /isReload/.test(dh));
 check('compares with the document comparison helper', /sameDocument\(/.test(dh));
+check('a changed route invalidates buffered discoveries even before the first visible commit',
+  dh.indexOf('historyChanged = true') > dh.indexOf('!sameDocument(prev, url)') &&
+  dh.indexOf('historyChanged = true') < dh.indexOf('if (loading && !pageCommitted'));
 check('a new document calls resetPageState', /resetPageState\(\)/.test(dh));
 check('a new document emits onPage', /emitPage\(\)/.test(dh));
 check('the scan is scheduled 600 ms later on the main thread', /mainHandler\.postDelayed\(\s*scanRunnable\s*,\s*600L?\s*\)/.test(dh));
 check('a pending scan from an earlier navigation is cancelled', /mainHandler\.removeCallbacks\(\s*scanRunnable\s*\)/.test(dh));
 const sd = block(view, /fun sameDocument\(/);
-check('comparison covers scheme, host, path and query', /scheme/.test(sd) && /host/.test(sd) && /path/.test(sd) && /query/.test(sd));
+check('comparison covers scheme, host, path and query', /scheme/.test(sd) && /host/.test(sd) && /encodedPath/.test(sd) && /encodedQuery/.test(sd));
+check('native comparison preserves encoded path and query boundaries like the top frame',
+  sd.includes('x.encodedPath') && sd.includes('y.encodedPath') && sd.includes('x.encodedQuery') && sd.includes('y.encodedQuery'));
 check('comparison ignores the fragment', !/fragment/i.test(sd.replace(/\/\/.*$/gm, '')));
 const started = block(view, /override fun onPageStarted\(/);
 const committed = block(view, /override fun onPageCommitVisible\(/);
@@ -136,10 +253,76 @@ check('registration takes a Promise', /AsyncFunction\("resetFound"\)\s*\{\s*view
 check('TS ref types resetFound as a Promise<void>', /resetFound\(\): Promise<void>/.test(wrapper));
 check('TS handle forwards resetFound', /resetFound:\s*\(\)\s*=>/.test(wrapper) && /nativeRef\.current\?\.resetFound\(\)/.test(wrapper));
 
+// Run the row hook with stable dependencies so a flag-only change has to wake the effect.
+async function provisionalRows(mk) {
+  const ts = require('typescript');
+  const { mergeFound } = await import('../components/browser/foundFilter.ts');
+  const sizes = await import('../utils/foundSize.ts');
+  const calls = [];
+  let lookup;
+  let previous;
+  const imports = {
+    react: {
+      useState: init => [init(), () => {}],
+      useEffect(effect, deps) {
+        if (!previous || deps.some((value, i) => !Object.is(previous[i], value))) effect();
+        previous = deps;
+      },
+    },
+    '../../utils/videoSites': { isVideoSiteUrl: () => false },
+    '../../utils/foundSize': {
+      ...sizes,
+      createSizeProber: () => ({
+        peek: () => ({ size: 123, estimate: true, height: 720 }),
+        run: (_, task) => {
+          calls.push('queue');
+          lookup = task();
+          return lookup;
+        },
+      }),
+      fetchFileInfo: async () => { calls.push('file'); return {}; },
+    },
+    './FoundDownload': { downloadHeaders: async () => { calls.push('headers'); return {}; } },
+  };
+  const file = 'components/browser/useFoundSize.ts';
+  const js = ts.transpileModule(read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const hook = {};
+  require('node:vm').runInNewContext(js, { exports: hook, require: name => imports[name] }, { filename: file });
+  const probe = async () => { calls.push('stream'); return { ok: true }; };
+  check('the browser bridge accepts an optional provisional flag', /provisional\?: boolean/.test(block(wrapper, /export type FoundItem =/)));
+  for (const stream of ['hls', 'dash']) {
+    const ext = stream === 'hls' ? 'm3u8' : 'mpd';
+    const observed = mk(stream, { stream, ext, url: `https://cdn.test/master.${ext}`, mime: null });
+    const declared = { ...observed, source: 'page', provisional: true };
+    const [idle] = mergeFound([], [declared, declared]);
+    check(stream + ' repeated declarations stay provisional', idle.provisional === true);
+    const [confirmed] = mergeFound([idle], [observed]);
+    check(stream + ' identical headers still confirm the row without mutating it', !confirmed.provisional && idle.provisional === true);
+    check(stream + ' explicit false also confirms', !mergeFound([idle], [{ ...observed, provisional: false }])[0].provisional);
+    check(stream + ' a later declaration cannot downgrade an observation',
+      !mergeFound([], [observed, { ...declared, referer: 'https://frame.test/' }])[0].provisional);
+    check(stream + ' stale evidence cannot confirm a new visit', mergeFound([idle], [observed], [], idle.pageUrl, 'new', 'old')[0].provisional);
+    check(stream + ' withdrawal and redeclaration start fresh', mergeFound([confirmed], [declared], [idle.id])[0].provisional);
+    lookup = undefined;
+    calls.length = 0;
+    const result = hook.useFoundSize(idle, 'ua', probe);
+    await lookup;
+    check(stream + ' a provisional row never queues a lookup or reads headers', calls.length === 0);
+    check(stream + ' cached quality and size stay hidden until confirmation',
+      result.height === null && result.size === null && hook.knownSizeOf(idle) === null);
+    calls.length = 0;
+    hook.useFoundSize(confirmed, 'ua', probe);
+    await lookup;
+    check(stream + ' confirmation alone enables the normal stream probe', calls.join() === 'queue,headers,stream');
+  }
+}
+
 async function screen() {
+  await probeOwnership();
   const d = await import('../components/browser/foundDismiss.ts');
   const mk = (id, over = {}) => ({ id, url: `https://cdn.test/${id}.mp4`, kind: 'video', mime: 'video/mp4', ext: 'mp4', name: `${id}.mp4`, size: null, width: null, height: null, source: 'network', stream: null, pageUrl: 'https://site.test/a', pageTitle: 'A', ...over });
   const items = [mk('a'), mk('b'), mk('c')];
+  await provisionalRows(mk);
 
   console.log('dismiss helpers');
   check('nothing dismissed shows everything', d.visibleFound(items, new Set()).length === 3);

@@ -460,17 +460,38 @@ fn track_of(role: TrackRole, plan: &MediaPlan) -> TrackPlan {
     TrackPlan { role, items: plan.items(), fmp4: plan.fmp4 }
 }
 
+/// A master may still advertise an unavailable quality. Only try other advertised
+/// rows during discovery. A download always resolves the exact ID the user chose.
+async fn probe_master(ctx: &fetch::ReqCtx, mut master: hls::Master, interactive: bool) -> Result<plan::StreamProbe, ResolveFail> {
+    let mut first_error = None;
+    for _ in 0..3 {
+        let Some(best) = plan::best_hls_variant(&master) else { break };
+        match fetch_media(ctx, &best.uri).await {
+            Ok(media) => {
+                if interactive {
+                    master.audio.retain(|a| master.variants.iter().any(|v| v.audio_group.as_ref() == Some(&a.group)));
+                }
+                return Ok(plan::probe_hls_master(&master, media.duration_sec, interactive));
+            }
+            Err(error @ ResolveFail::Fetch(fetch::FetchFail::Status(403 | 404 | 410, _))) if interactive => {
+                first_error.get_or_insert(error);
+                // Keep the parser's original indices, including gaps, for the next master read.
+                // A fragment is never sent to the server. Preserve query strings, which can select a rendition.
+                let unavailable = best.uri.split('#').next().unwrap_or_default().to_owned();
+                master.variants.retain(|v| v.uri.split('#').next() != Some(unavailable.as_str()));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(first_error.unwrap_or(StreamError::Unsupported.into()))
+}
+
 /// Reads the link the user is about to save: kinds, qualities, audio tracks, estimates.
-pub async fn probe(ctx: &fetch::ReqCtx, url: &str) -> Result<plan::StreamProbe, ResolveFail> {
+pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<plan::StreamProbe, ResolveFail> {
     let (text, final_url) = fetch::fetch_text(ctx, url).await?;
     match detect(&text)? {
         Detected::Hls => match hls::parse(&text, &final_url)? {
-            hls::Doc::Master(m) => {
-                // One media playlist is read for the length (and to refuse a live or encrypted stream early).
-                let best = plan::best_hls_variant(&m).ok_or(StreamError::Unsupported)?;
-                let media = fetch_media(ctx, &best.uri).await?;
-                Ok(plan::probe_hls_master(&m, media.duration_sec))
-            }
+            hls::Doc::Master(m) => probe_master(ctx, m, interactive).await,
             hls::Doc::Media(p) => Ok(plan::probe_hls_media(&p)),
         },
         Detected::Dash => {
@@ -547,6 +568,92 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Exercise the same playlist reader the Android quality sheet calls, with no external server.
+    async fn probe_ladder(statuses: &[u16], interactive: bool) -> (Result<plan::StreamProbe, ResolveFail>, Vec<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/master.m3u8", listener.local_addr().unwrap());
+        let codes = statuses.to_vec();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut lines = BufReader::new(&mut socket).lines();
+                let request = lines.next_line().await.unwrap().unwrap();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if line.is_empty() { break; }
+                }
+                let path = request.split_whitespace().nth(1).unwrap();
+                tx.send(path.to_string()).unwrap();
+                let (status, body) = if path == "/master.m3u8" {
+                    let mut master = String::from("#EXTM3U\n");
+                    for i in 0..codes.len() {
+                        let bandwidth = (codes.len() - i) * 100000;
+                        master.push_str(&format!("#EXT-X-STREAM-INF:BANDWIDTH={bandwidth}\n{i}\n"));
+                        if i == 0 {
+                            master.push_str("#EXT-X-STREAM-INF:BANDWIDTH=1\n0#alias\n");
+                        }
+                    }
+                    (200, master)
+                } else {
+                    let index = path[1..].parse::<usize>().unwrap();
+                    (codes[index], "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n".into())
+                };
+                let response = format!("HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let ctx = fetch::ReqCtx {
+            client: crate::http_dl::client::Client::new(), origin_host: "127.0.0.1".into(),
+            user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
+        };
+        let result = probe(&ctx, &url, interactive).await;
+        server.abort();
+        let mut requests = Vec::new();
+        while let Ok(path) = rx.try_recv() { requests.push(path); }
+        (result, requests)
+    }
+
+    #[tokio::test]
+    async fn quality_ladder_preserves_accessible_variant_ids() {
+        for status in [403, 404, 410] {
+            let (result, requests) = probe_ladder(&[status, 200], true).await;
+            let probe = result.unwrap();
+            assert_eq!(requests, ["/master.m3u8", "/0", "/1"]);
+            assert_eq!(probe.variants.len(), 1);
+            assert_eq!(probe.variants[0].id, "v2");
+            assert_eq!(probe.duration_sec, 4.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn quality_ladder_stops_on_auth_rate_limit_or_three_failures() {
+        for status in [401, 429, 500] {
+            let (result, requests) = probe_ladder(&[status, 200], true).await;
+            assert!(matches!(result, Err(ResolveFail::Fetch(fetch::FetchFail::Status(s, _))) if s == status));
+            assert_eq!(requests, ["/master.m3u8", "/0"]);
+        }
+        let (result, requests) = probe_ladder(&[403, 404, 410, 200], true).await;
+        assert!(matches!(result, Err(ResolveFail::Fetch(fetch::FetchFail::Status(403, _)))));
+        assert_eq!(requests, ["/master.m3u8", "/0", "/1", "/2"]);
+    }
+
+    #[tokio::test]
+    async fn quality_ladder_does_not_replace_terminal_errors_or_probe_healthy_siblings() {
+        let (result, requests) = probe_ladder(&[200, 403], true).await;
+        assert_eq!(result.unwrap().variants.len(), 3);
+        assert_eq!(requests, ["/master.m3u8", "/0"]);
+        let (result, requests) = probe_ladder(&[404, 429, 200], true).await;
+        assert!(matches!(result, Err(ResolveFail::Fetch(fetch::FetchFail::Status(429, _)))));
+        assert_eq!(requests, ["/master.m3u8", "/0", "/1"]);
+    }
+
+    #[tokio::test]
+    async fn quality_ladder_requires_interactive_opt_in() {
+        let (result, requests) = probe_ladder(&[403, 200], false).await;
+        assert!(matches!(result, Err(ResolveFail::Fetch(fetch::FetchFail::Status(403, _)))));
+        assert_eq!(requests, ["/master.m3u8", "/0"]);
+    }
 
     #[test]
     fn an_old_stream_record_with_no_chunk_count_reads_six() {

@@ -1,11 +1,18 @@
 # The code this model stands for (from README.md, "Actions and the code they stand for").
 # A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/add-download.tsx
 components/browser/FoundDownload.tsx
 components/browser/StreamSheet.tsx
 components/browser/foundFilter.ts
+components/browser/streamChoice.ts
 components/browser/streamProbe.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FoundClassifier.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/StreamLinkRefresh.kt
 modules/maglev-engine/src/MaglevBrowser.tsx
+modules/maglev-engine/src/MaglevEngine.types.ts
 native/maglev-core/src/http_dl/driver.rs
+native/maglev-core/src/http_dl/driver/options.rs
+native/maglev-core/src/http_dl/driver/stream_run.rs
+native/maglev-core/src/http_dl/stream/mod.rs
+native/maglev-core/src/http_dl/stream/plan.rs

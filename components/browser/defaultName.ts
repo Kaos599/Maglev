@@ -137,11 +137,17 @@ function isNumericId(name: string): boolean {
   return /^\d{5,}$/.test(stem) && !/^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(stem);
 }
 
-/**
- * Default display name for an HLS/DASH stream: the page title captured with the stream, then the current tab's
- * title only while that tab still shows the stream's page, then the stream's own title, then the manifest name.
- */
+/** A control label, address or manifest filename is not a player title. */
+export function usablePlayerTitle(raw?: string | null): string {
+  // The scanner already checked the player's own host. The top document can be unrelated.
+  const title = usablePageTitle(raw);
+  return /^(?:play(?: video| audio)?|(?:video|audio|media)(?: player)?|player)$/i.test(title)
+    || /\.(?:m3u8|mpd)(?:[?#]|$)/i.test(title) ? '' : title;
+}
+
+/** Use the matched player's title before the document, probe or manifest fallback. */
 export function preferredStreamName(args: {
+  playerTitle?: string | null;
   pageTitle?: string | null;
   pageUrl?: string | null;
   itemPageTitle?: string | null;
@@ -149,6 +155,8 @@ export function preferredStreamName(args: {
   probeTitle?: string | null;
   itemName?: string | null;
 }): string {
+  const player = usablePlayerTitle(args.playerTitle);
+  if (player) return player;
   const fromItemPage = usablePageTitle(args.itemPageTitle, args.itemPageUrl);
   if (fromItemPage) return fromItemPage;
   if (isSameUrl(args.pageUrl, args.itemPageUrl)) {

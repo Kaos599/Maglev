@@ -527,6 +527,19 @@ async function main() {
   const sc = await import('../components/browser/streamChoice.ts');
   const V = (id, height, bandwidth, estBytes, audio = 'muxed') => ({ id, height, width: null, bandwidth, codecs: null, estBytes, audio });
   const vs = [V('a', 720, 2e6, 1.5e9), V('b', 1080, 4e6, 1.2 * 1024 ** 3), V('c', 480, 1e6, null)];
+  const plain = V('single', null, 0, null);
+  check('a playlist with no height or bandwidth has no invented quality tier', sc.qualityLabel(plain, [plain]) === 'Stream');
+  const other = { ...plain, id: 'another' };
+  check('unknown alternatives are numbered rather than ranked', sc.qualityLabel(other, [plain, other]) === 'Stream 2');
+  const { streamBitrate } = await import('../constants/format.ts');
+  check('invalid heights are unknown for labels and selection', [0, -1, NaN, Infinity].every(height => {
+    const bad = V('bad', height, 0, null);
+    return sc.qualityName(bad, [bad]) === 'Stream' && sc.defaultVariant([bad, vs[1]]) === vs[1]
+      && sc.pickStreamVariant([bad, vs[1]], '360') === vs[1] && sc.isAudioOnly({ ...bad, codecs: 'mp4a.40.2' });
+  }));
+  check('unreported stream rates are unknown', [0, -1, NaN, Infinity].every(n => streamBitrate?.(n) === 'Bitrate unknown'));
+  check('small positive stream rates never round to zero', streamBitrate?.(32000) === '32 kbps' && streamBitrate?.(512000) === '0.5 Mbps');
+  check('the stream sheet formats the advertised bitrate', read('components/browser/StreamSheet.tsx').includes('streamBitrate(v.bandwidth)'));
   check('default is the tallest', sc.defaultVariant(vs).id === 'b' && sc.defaultVariant([]) === null);
   check('default without heights is the biggest bandwidth', sc.defaultVariant([V('x', null, 1e6, null), V('y', null, 3e6, null)]).id === 'y');
   check('label has height and size', sc.qualityLabel(vs[1], vs) === '1080p · ~1.2 GB');
@@ -553,12 +566,62 @@ async function main() {
   check('default audio is first, a valid pick is kept', sc.defaultAudio(tr) === 't1' && sc.defaultAudio(tr, 't2') === 't2' && sc.defaultAudio(tr, 'gone') === 't1' && sc.defaultAudio([]) === null);
   const sel = sc.buildSelection('hls', { audioTracks: tr }, V('s', 1, 1, 1, 'separate'), 't2');
   check('selection carries audio only when separate', sel.audioId === 't2' && sel.variantId === 's' && sel.kind === 'hls' && !('audioId' in sc.buildSelection('dash', { audioTracks: tr }, V('m', 1, 1, 1, 'muxed'), 't2')));
+  {
+    const shared = V('v2', 480, 1e6, null, 'separate');
+    const low = { ...shared, audioTrackIds: ['t2', 't3'] };
+    const high = { ...shared, id: 'v5', height: 1080, audioTrackIds: ['t1', 't2'] };
+    const one = { ...shared, audioTrackIds: ['t3'] };
+    const tracks = (v) => sc.audioTracksFor(v, tr);
+    const select = (v, id) => sc.buildSelection('hls', { audioTracks: tr }, v, id);
+    check('scoped audio shows only compatible choices', tracks(low).map(t => t.id).join() === 't2,t3' &&
+      sc.needsAudioPicker(low, tr) && !sc.needsAudioPicker(one, tr));
+    check('quality changes keep a shared choice or select the new first track',
+      sc.defaultAudio(tracks(low)) === 't2' && sc.defaultAudio(tracks(high), 't2') === 't2' &&
+      sc.defaultAudio(tracks(high), 't3') === 't1' && sc.defaultAudio(tracks(one), 't1') === 't3');
+    check('scoped selection preserves original quality and track IDs',
+      select(low)?.audioId === 't2' && select(high, 't2')?.variantId === 'v5' && select(high, 't2')?.audioId === 't2');
+    check('scoped submission rejects stale or missing tracks without substituting audio',
+      select(low, 't1') === null && select(low, 'gone') === null &&
+      select({ ...low, audioTrackIds: [] }) === null && select({ ...low, audioTrackIds: ['gone'] }) === null);
+    const muxed = { ...low, audio: 'muxed', audioTrackIds: [] };
+    check('a scoped muxed quality clears separate audio and rejects a stale explicit ID',
+      sc.defaultAudio(tracks(muxed), 't2') === null && !('audioId' in select(muxed)) && select(muxed, 't2') === null);
+    check('ask waits for a quality and a saved cap selects the surviving original ID',
+      sc.pickStreamVariant([high, low], 'ask') === null && sc.pickStreamVariant([high, low], '720')?.id === 'v2');
+    check('legacy HLS and DASH retain shared audio', tracks(shared).length === 3 &&
+      select(shared, 't1').audioId === 't1' && sc.buildSelection('dash', { audioTracks: tr }, shared, 't3').audioId === 't3');
+  }
   // MP4 is not a choice: the engine rewraps a single MPEG-TS stream by itself, so the selection never asks for it.
   const combined = V('combined', 480, 640, 700000, 'muxed');
   check('the selection has no MP4 switch', !('remuxToMp4' in sc.buildSelection('hls', { audioTracks: [] }, combined)) && !('canSaveAsMp4' in sc));
   const sheetSrc = fs.readFileSync(path.join(root, 'components/browser/StreamSheet.tsx'), 'utf8');
+  check('typed stream preflight can open the picker without enabling fallback on automatic downloads',
+    /probeStream\(input, \{ listStreamQualities: true,/.test(read('app/add-download.tsx')) &&
+    !read('utils/videoSiteStream.ts').includes('listStreamQualities') &&
+    !read('components/browser/useFoundSize.ts').includes('listStreamQualities'));
+  check('only the interactive probe opts into quality listing',
+    /probeStream\(link, \{ \.\.\.options, mediaDiagnostics, listStreamQualities: true \}\)/.test(sheetSrc) &&
+    sheetSrc.split('listStreamQualities').length === 2);
+  check('the sheet filters audio on initial pick, quality change and display',
+    /defaultAudio\(audioTracksFor\(.*res\.audioTracks/.test(sheetSrc) &&
+    /setAudioId\(\(current\) => defaultAudio\(audioTracksFor\(v, probe\.audioTracks\), current\)/.test(sheetSrc) &&
+    /audioTracksFor\(variant, probe\.audioTracks\)/.test(sheetSrc) && /\{tracks\.map\(/.test(sheetSrc));
+  check('start and queue both require a valid selection', /if \(!selection\) return;/.test(sheetSrc) &&
+    /stream: selection,/.test(sheetSrc) && (sheetSrc.match(/disabled=\{[^}]*!selection/g) ?? []).length === 2);
   check('the quality sheet shows no MP4 switch', !/Toggle/.test(sheetSrc) && !/saveAsMp4/i.test(sheetSrc));
   check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| !variant\) return;/.test(sheetSrc));
+  check('Start and Add to queue stop reading cookies when the sheet closes',
+    /await streamHeaders\([^;]+, \(\) => mine !== token.current\);\s*if \(!headers \|\| mine !== token.current\) return;/.test(sheetSrc));
+  check('quality and audio choices lock while the selection is submitted',
+    (sheetSrc.match(/<RadioCard\s+[^>]*?disabled=\{adding\}/g) ?? []).length === 2 &&
+    /<PressableScale\s+[^>]*?disabled=\{disabled\}/.test(read('components/ui/RadioCard.tsx')));
+  check('closing the sheet retires its requests before the parent renders',
+    /const closeSheet = \(\) => \{\s*token\.current\+\+;\s*onClose\(\);/.test(sheetSrc) &&
+    /<FloatingSheet[^>]+onClose=\{closeSheet\}/.test(sheetSrc));
+  check('a replacement retires the previous probe at commit time',
+    /useLayoutEffect\(\(\) => \{\s*if \(!url \|\| !item\)/.test(sheetSrc));
+  check('unmounting invalidates pending stream work without waiting for a null item',
+    /return \(\) => \{\s*token\.current\+\+;\s*\};/.test(sheetSrc.slice(sheetSrc.indexOf('await probeStreamWithAgents'), sheetSrc.indexOf('}, [url, referer, tries'))));
 
   console.log('wiring');
   const exists = (p) => fs.existsSync(path.join(root, p));

@@ -68,7 +68,7 @@ import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
-import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage } from '../components/browser/foundFilter';
+import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
 import { useListedCount } from '../components/browser/useFoundSize';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
@@ -407,7 +407,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [clearSiteOpen, setClearSiteOpen] = useState(false);
   const [target, setTarget] = useState<DownloadTarget | null>(null);
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
-  const [streamItem, setStreamItem] = useState<FoundItem | null>(null);
+  const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
   // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass.
   const [hintTab, setHintTab] = useState<string | null>(null);
   const hintShown = hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
@@ -1021,6 +1021,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     onFound: (id, e) => {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) for (const it of e.items) privateSession.note(it.url);
       patch(id, (d) => void (d.found = mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId)));
+      const data = getData(id);
+      if (e.documentId && e.documentId === data.page?.documentId && (e.removedIds?.length || e.items.some(item => item.playerTitle))) {
+        const items = data.found;
+        setStreamItem(selected => withPlayerTitle(selected, id, e.documentId, items, e.removedIds));
+      }
     },
     onBlockedCount: (id, e) => {
       // Private browsing is checked on the pref, not per tab: a block made while it was on is never counted later.
@@ -1306,12 +1311,20 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [page?.url, page?.title, page?.userAgent, probeUrl, startDownload, showNotice],
   );
 
+  // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
+  const pickTrayStream = (item: FoundItem) => {
+    setStreamItem({
+      ...item, selectedTab: activeId, selectedDocument: page?.documentId,
+      diagnosticTab: !prefs.privateBrowsing && !activeSignInSite ? activeId : undefined,
+    });
+  };
+
   const pickFile = (item: FoundItem) => {
     setTrayOpen(false);
     // A found stream (HLS or DASH) always opens the stream sheet, whatever site the page is on. Sending it back to a read
     // of the page would loop: a site that only streams answers that read with "Save this one from Maglev's browser".
     if (item.stream) {
-      setStreamItem(item);
+      pickTrayStream(item);
       return;
     }
     // A video found on a video site (YouTube, X, Instagram): its address is the page or a stream the site guards, not
@@ -1750,6 +1763,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     desktopMode={desktop}
                     textZoom={prefs.browserTextZoom}
                     privateMode={prefs.privateBrowsing && !signInForTab(t.id)}
+                    mediaInspection={!prefs.privateBrowsing && !signInForTab(t.id)}
                     popupPolicy={prefs.popupPolicy}
                     popupAllowHosts={prefs.popupAllowHosts}
                     popupBlockHosts={prefs.popupBlockHosts}
@@ -1891,11 +1905,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); setStreamItem(item); }} />
+      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued) => void runBatchFor(items, queued)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
+        mediaDiagnostics={streamItem?.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite}
         item={streamItem}
         pageTitle={page?.title}
         pageUrl={page?.url}

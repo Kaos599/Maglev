@@ -7,10 +7,32 @@ import org.json.JSONObject
  * One thing the injected page script found. [type] is `video`, `audio`, `image`, `meta-image`, `meta-video` or `link`.
  * [name] is the row's own name when the page gave one (an embed's title), else null.
  */
-data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0)
+data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0, val playerTitle: String? = null)
 
 /** What one report from the page holds. */
 data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null)
+
+// Use the same title rules before either scanner gives an item its first usable name.
+private const val PLAYER_TITLE_JS = """
+  // Compare with the document that owns the player, including when it lives in an iframe.
+  var titleHost = '';
+  try { titleHost = new URL(document.URL || document.baseURI).hostname.toLowerCase().replace(/^www\./, ''); } catch (e) {}
+  var titleSite = titleHost.split('.').slice(0, -1).join('.');
+  var titleText = /[a-z0-9\u00c0-\u1fff\u3040-\ud7ff]/i;
+  try { titleText = new RegExp('[\\p{L}\\p{N}]', 'u'); } catch (e) {}
+  function playerTitle(pt){
+    pt = typeof pt === 'string' ? pt.slice(0, 120)
+      .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, '')
+      .replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+${'$'}/g, '') : '';
+    // A player often mounts with a control label before it learns the episode name.
+    var label = pt.toLowerCase().replace(/^www\./, '');
+    if (pt && (label === titleHost || label === titleSite || !titleText.test(pt) || /^(?:[a-z0-9-]+\.)+(?:[a-z0-9-]+[/:?#]|[a-z]{2,}${'$'})/i.test(pt)
+        || /^(?:play(?: video| audio)?|(?:video|audio|media)(?: player)?|player|home|downloads?|untitled|loading|redirecting)[\s.!…]*${'$'}/i.test(pt)
+        || /^(?:https?:|about:|blob:|data:|file:|just a moment|attention required|checking your browser|one moment|please wait)/i.test(pt)
+        || /\.(?:m3u8|mpd)(?:[?#]|${'$'})/i.test(pt))) pt = '';
+    return pt;
+  }
+"""
 
 /**
  * The page scan: the script we inject and the parser for what it sends back.
@@ -53,7 +75,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     }
   } catch (e) {}
   try { document.addEventListener('encrypted', eme, true); } catch (e) {}
-  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; count = 0; budget = 200000; scriptsSeen = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
+  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; titled = {}; count = 0; budget = 200000; scriptsSeen = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
   scan();
 })();
 """
@@ -69,13 +91,14 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
         return """
   var sent = {}, known = {}, revisit = false, count = 0, MAX = $max, timer = 0, last = 0, blobSeen = false, blobSent = false;
   // Script text rarely changes: one WeakMap keeps a rescan from regexing the same bundles every second.
-  var live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
+  var titled = {}, live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
   var scriptsSeen = new WeakMap(), budget = 200000;
   var FILE = /\.(pdf|epub|mobi|djvu|docx?|xlsx?|pptx?|od[tsp]|txt|rtf|csv|md|zip|rar|7z|tar|gz|bz2|xz|iso|apk|exe|msi|dmg|bat|cmd|scr|torrent|srt|vtt|ass|mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd)([?#]|${'$'})/i;
   $post
   function abs(u){ try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
   function mediaKey(t, u){ return (t === 'meta-video' ? 'video' : t) + ' ' + u; }
-  function push(list, u, t, w, h, nm, embed){
+  $PLAYER_TITLE_JS
+  function push(list, u, t, w, h, nm, embed, pt){
     if (!u || typeof u !== 'string') return;
     if (/^blob:/i.test(u)) { if (t === 'video' || t === 'audio') blobSeen = true; return; }
     if (/^data:/i.test(u)) return;
@@ -86,17 +109,23 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     var k = mediaKey(t, u);
     // Cache only admitted keys. Reuse them while the same script still declares them.
     if ($frame && collecting && (known[k] || count < MAX)) collecting[k] = true;
-    if (sent[k]) { if ($frame) live[k] = sent[k]; return; }
+    pt = playerTitle(pt);
+    // A title may arrive after src. Allow one enrichment without consuming another URL slot.
+    if (sent[k]) {
+      if ($frame) live[k] = sent[k];
+      if (!pt || titled[k]) return;
+    }
     // Frame retries may repeat a known item but never create a second allowance.
-    if (!$frame || !known[k]) {
+    if (!sent[k] && (!$frame || !known[k])) {
       if (count >= MAX) return;
       if ($frame) known[k] = count + 1;
       count++;
     }
+    if (pt) titled[k] = true;
     sent[k] = $frame ? (live[k] = known[k]) : 1;
     // Stay below both native report limits, even with long addresses and player titles.
     if (list.length >= 50) post({ items: list.splice(0) });
-    list.push({ u: u, slot: known[k], embed: embed, t: t, w: w | 0, h: h | 0, nm: typeof nm === 'string' ? nm.slice(0, 120) : '' });
+    list.push({ u: u, slot: known[k], embed: embed, pt: pt || undefined, t: t, w: w | 0, h: h | 0, nm: typeof nm === 'string' ? nm.slice(0, 120) : '' });
   }
   function best(s){
     var out = '', bw = 0;
@@ -114,7 +143,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     if (Object.prototype.toString.call(o) === '[object Array]') { for (var i = 0; i < o.length; i++) structured(o[i], list, depth + 1); return; }
     var t = o['@type'];
     if (t === 'VideoObject' || (Object.prototype.toString.call(t) === '[object Array]' && t.indexOf('VideoObject') >= 0)) {
-      push(list, asText(o.contentUrl), 'video');
+      push(list, asText(o.contentUrl), 'video', 0, 0, null, undefined, o.name);
       var e = embedPage(asText(o.embedUrl));
       if (e) push(list, e, 'video', 0, 0, o.name, abs(asText(o.embedUrl)));
     }
@@ -142,7 +171,8 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
         /(?:^|\/)(?:ads?|advertisement|preroll|beacon|pixel)(?:[./]|${'$'})/i.test(abs(url).split(/[?#]/, 1)[0]);
       if (ad && (player.hidden || player.offsetWidth < 2 || player.offsetHeight < 2)) return;
     }
-    push(list, url, type);
+    var title = player && (player.tagName === 'VIDEO' || player.tagName === 'AUDIO') ? player.getAttribute('title') : '';
+    push(list, url, type, 0, 0, null, undefined, title);
   }
   // Only the last batch reconciles the frame. A removal without new URLs needs a report too.
   function finishFrame(list){
@@ -247,7 +277,7 @@ $after
   }
   function watch(){
     try {
-      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'hidden', 'data-maglev-hid'] });
+      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'title', 'hidden', 'data-maglev-hid'] });
     } catch (e) {}
   }
   try {
@@ -293,7 +323,10 @@ $after
             val name = (e.opt("nm") as? String)?.trim()?.replace(Regex("\\s+"), " ")?.take(120)?.takeIf { it.isNotEmpty() }
             val embed = e.opt("embed") as? String
             if (embed != null && (embed.length > MAX_URL_CHARS || FoundClassifier.normalize(embed) == null)) continue
-            out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0)), name, embed, e.optInt("slot", 0)))
+            val title = if (type == "video" || type == "audio") {
+                (e.opt("pt") as? String)?.take(120)?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotBlank() }
+            } else null
+            out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0)), name, embed, e.optInt("slot", 0), title))
         }
         return out
     }
@@ -313,7 +346,7 @@ $after
         return FoundClassifier.item(
             e.url, c, "page", pageUrl, pageTitle,
             width = e.width.takeIf { it > 0 }, height = e.height.takeIf { it > 0 },
-            referer = referer, name = e.name,
+            referer = referer, name = e.name, playerTitle = e.playerTitle,
         )
     }
 }
@@ -326,7 +359,8 @@ data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
  * Maglev the request, never the response, and players on streaming sites hide playlists behind addresses like
  * `/s/deeznuts.txt` or `/uwu/v1.<opaque>`. The page's own Resource Timing entries carry the response type, so this
  * reads them with a `PerformanceObserver` (`buffered`, so a playlist fetched before the script ran still counts).
- * It never wraps `fetch` or `XMLHttpRequest`: the page can't notice it, and a player that checks them still works.
+ * If the type is misleading, a blob player can trigger bounded prefix checks after native approval.
+ * The script leaves the player's fetch and XMLHttpRequest functions intact.
  *
  * It runs at document start in every frame. In Maglev's isolated world the page can neither see [WORLD_OBJECT] nor
  * send through it. A WebView without isolated worlds runs the same code in the page's world as [PAGE_SCRIPT]: the
@@ -334,6 +368,8 @@ data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
  * cannot see inside a cross-origin player frame.
  */
 object StreamSniff {
+    /** Keep a prefix check out of the player's own request history. */
+    const val INSPECTION_ACCEPT = "application/vnd.apple.mpegurl, application/dash+xml, */*;q=0.1"
     /** The web-message object in the isolated world. */
     const val WORLD_OBJECT = "maglevSniff"
     /** The web-message object in the page's world. Not a name a page would look for; the script removes it at once. */
@@ -372,26 +408,187 @@ object StreamSniff {
     var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
     var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt)$/i;
     function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
-    var owner = '', observer = null, detached = false, first = true;
+    var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation){
       if (!generation || generation !== owner) return;
-      if (!TYPES[t] || n >= $MAX_PER_FRAME) return;
+      if (!TYPES[t] || reported[u] || n >= $MAX_PER_FRAME) return;
+      reported[u] = true;
       n++;
       send({ t: 'm', u: u, m: t, n: generation });
     }
-    var queue = [], inFlight = 0, active = new Set();
+    var queue = [], pendingHeaders = [], inFlight = 0, active = new Set();
+    // A blob player can fetch a playlist whose address and response type both look like page assets.
+    // Reserve only a handful of small, script-requested resources. Native approval is per document.
+    var candidates = [], reserved = 0, assets = 0, inspect = false, since = 0, reported = {};
+    // A history update reaches this frame before Android can return its next binding.
+    var visit = 0, pending = '';
+    var routeStart = null, styles = 0, pages = 0;
+    function route(url){
+      var address = new URL(url);
+      return address.pathname + address.search;
+    }
+    if (window === window.top && window.navigation && window.navigation.addEventListener) {
+      window.navigation.addEventListener('currententrychange', function(event){
+        if (event.isTrusted === false || detached) return;
+        if (event.from && event.from.url && route(event.from.url) === route(window.location.href)) return;
+        routeStart = performance.now();
+        visit++;
+        release();
+      });
+    }
+    function remember(e, u, t){
+      if (n >= $MAX_PER_FRAME || reserved >= 8 || probes >= $MAX_PROBES || typeof AbortController !== 'function' ||
+          typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
+      if (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest') return;
+      if (e.decodedBodySize > 131072 || (e.responseStatus && e.responseStatus !== 200)) return;
+      if (!/^(?:text\/(?:plain|css|html|javascript)|application\/(?:javascript|octet-stream)|image\/(?:jpeg|png))?$/.test(t)) return;
+      var url;
+      try { url = new URL(u); } catch (_) { return; }
+      if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+          !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) || /\.(?:localhost|local|internal|lan|home|arpa)$/i.test(url.hostname)) return;
+      if (/\.(?:m3u8|mpd|mp4|m4s|ts|aac|webm|vtt|srt|woff2?|ttf|otf)$/i.test(url.pathname)) return;
+      // Leave room for later playlists even when a framework loads many scripts or images via fetch.
+      if (/^(?:image\/|(?:application|text)\/javascript)/.test(t) || /\.(?:m?js|png|jpe?g|webp)$/i.test(url.pathname)) {
+        if (assets >= 2) return;
+        assets++;
+      }
+      if (t === 'text/css' || /\.css$/i.test(url.pathname)) {
+        if (styles >= 2) return;
+        styles++;
+      } else if (t === 'text/html' || /\.html?$/i.test(url.pathname)) {
+        if (pages >= 1) return;
+        pages++;
+      }
+      seen[u] = 1;
+      reserved++;
+      candidates.push({ url: u, body: true });
+      if (inspect) drain();
+    }
+    function busy(url){
+      return Array.from(active).some(function(f){ return f.url === url; });
+    }
+    function drain(){
+      // Wait for an outstanding header before charging the fallback. It can already prove the playlist.
+      var waiting = [];
+      for (var i = 0; i < candidates.length && probes < $MAX_PROBES && n < $MAX_PER_FRAME; i++) {
+        var job = candidates[i];
+        if (reported[job.url]) continue;
+        if (busy(job.url)) waiting.push(job);
+        else {
+          probes++;
+          queue.push(job);
+        }
+      }
+      candidates = waiting;
+      pump();
+    }
     function probe(u){
-      if (probes >= $MAX_PROBES || typeof fetch !== 'function') return;
-      probes++;
-      queue.push(u);
+      // A burst of timing entries can precede the player signal. Admit headers only as workers become free.
+      if (probes + pendingHeaders.length >= $MAX_PROBES || typeof fetch !== 'function') return;
+      pendingHeaders.push(u);
       pump();
     }
     function pump(){
-      while (inFlight < $PROBE_CONCURRENCY && queue.length) run(queue.shift());
+      while (inFlight < $PROBE_CONCURRENCY) {
+        if (queue.length) run(queue.shift());
+        else if (pendingHeaders.length && probes < $MAX_PROBES) {
+          var next = pendingHeaders.findIndex(function(url){ return !busy(url); });
+          if (next < 0) break;
+          var url = pendingHeaders.splice(next, 1)[0];
+          if (reported[url]) continue;
+          probes++;
+          run({ url: url, body: false });
+        } else break;
+      }
     }
-    function run(u){
+    async function manifest(r){
+      if (!r.ok || !r.body || r.redirected) return '';
+      var reader = r.body.getReader(), prefix = new Uint8Array(4096), used = 0;
+      try {
+        while (used < prefix.length) {
+          var chunk = await reader.read();
+          if (chunk.done || !chunk.value.length) break;
+          var part = chunk.value.subarray(0, prefix.length - used);
+          prefix.set(part, used);
+          used += part.length;
+        }
+        var text = new TextDecoder().decode(prefix.subarray(0, used));
+        // A truncated prefix can end inside a URI. Only trust a complete line or a known end of body.
+        if (/^#EXTM3U[ \t]*\r?\n/.test(text)) {
+          var lines = text.split(/\r?\n/);
+          var range = r.status === 206 && /^bytes 0-(\d+)\/(\d+)$/i.exec(r.headers.get('content-range') || '');
+          var complete = r.status !== 206 || (range && Number(range[1]) + 1 === used && Number(range[2]) === used);
+          if (!chunk.done || !complete) lines.pop();
+          var duration = false, segment = false, variant = false;
+          for (var i = 1; i < lines.length; i++) {
+            var line = lines[i].trim();
+            if (!line) continue;
+            if (line[0] !== '#') {
+              if ((variant || (duration && segment)) && !/[<>\s]/.test(line)) return 'application/vnd.apple.mpegurl';
+              variant = segment = false;
+            } else if (/^#EXT-X-TARGETDURATION:[1-9]\d*$/.test(line)) duration = true;
+            else if (/^#EXTINF:\d+(?:\.\d+)?,/.test(line)) segment = true;
+            else if (/^#EXT-X-(?:I-FRAME-)?STREAM-INF:/.test(line)) {
+              // CODECS can contain commas. A bandwidth inside a quoted value is not an attribute.
+              var fields = line.slice(line.indexOf(':') + 1);
+              var field = /([A-Z0-9-]+)=("[^"]*"|[^",]+)(?:,|$)/y;
+              var rate = false, uri = false, parsed = 0, pair, names = new Set();
+              while (parsed < fields.length && (pair = field.exec(fields))) {
+                if (names.has(pair[1])) break;
+                names.add(pair[1]);
+                parsed = field.lastIndex;
+                if (pair[1] === 'BANDWIDTH') rate = /^[1-9]\d*$/.test(pair[2]);
+                if (pair[1] === 'URI') uri = /^"[^"<>\s]+"$/.test(pair[2]);
+              }
+              variant = rate && parsed === fields.length && !fields.endsWith(',');
+              if (line.indexOf('#EXT-X-I-FRAME-') === 0) {
+                if (variant && uri) return 'application/vnd.apple.mpegurl';
+                variant = false;
+              }
+            }
+          }
+        }
+        // Consume the root's complete attributes. An unrelated data-xmlns or a quoted example isn't evidence.
+        var root = /^\s*(?:<\?xml[^>]*>\s*)?<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*>/.exec(text);
+        if (root) {
+          var content = text.slice(root[0].length).replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)/g, ' ');
+          // Inspect direct children only. A prefix can stop before the closing MPD tag.
+          function namespace(attributes) {
+            var attrs = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, attr, ns;
+            while ((attr = attrs.exec(attributes))) {
+              if (attr[1] === 'xmlns') {
+                if (ns !== undefined) return '';
+                ns = attr[2] === undefined ? attr[3] : attr[2];
+              }
+            }
+            return ns;
+          }
+          var dash = 'urn:mpeg:dash:schema:mpd:2011';
+          if (namespace(root[1]) !== dash) return '';
+          var tags = /[^<]*<(\/?)([\w.:-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+          var stack = [], tag;
+          while ((tag = tags.exec(content))) {
+            if (tag[1]) {
+              if (stack.pop() !== tag[2]) break;
+            } else {
+              if (!stack.length && tag[2] === 'Period') {
+                var ns = namespace(tag[3]);
+                if (ns === undefined || ns === dash) return 'application/dash+xml';
+              }
+              if (!tag[4]) stack.push(tag[2]);
+            }
+          }
+        }
+        return '';
+      } finally { reader.cancel().catch(function(){}); }
+    }
+    function run(job){
+      var u = job.url;
       var generation = owner;
+      if (reported[u] || n >= $MAX_PER_FRAME) return;
       inFlight++;
+      finish.url = u;
+      finish.body = job.body;
       active.add(finish);
       var c = typeof AbortController === 'function' ? new AbortController() : null, done = false, timer;
       // Frees the slot once, whichever of answer, failure or timeout comes first.
@@ -402,15 +599,27 @@ object StreamSniff {
         clearTimeout(timer);
         if (c) c.abort();
         inFlight--;
-        pump();
+        if (inspect && candidates.length) drain();
+        else pump();
       }
       timer = setTimeout(finish, $PROBE_TIMEOUT_MS);
       try {
-        fetch(u, c ? { signal: c.signal } : {}).then(function(r){
-          var t = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-          var live = !done;
+        var options = c ? { signal: c.signal } : {};
+        // Both paths are inspections. Neither should replace the player's original request metadata.
+        options.referrerPolicy = 'no-referrer';
+        options.headers = { Accept: '$INSPECTION_ACCEPT' };
+        if (job.body) {
+          options.credentials = 'omit';
+          options.redirect = 'error';
+          options.cache = 'force-cache';
+          options.headers.Range = 'bytes=0-4095';
+        }
+        fetch(u, options).then(function(r){
+          if (done) return '';
+          return job.body ? manifest(r) : String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        }).then(function(t){
+          if (!done) report(u, t, generation);
           finish();
-          if (live) report(u, t, generation);
         }).catch(finish);
       } catch (e) { finish(); }
     }
@@ -418,42 +627,178 @@ object StreamSniff {
       if (owner !== generation) return;
       for (var i = 0; i < list.length; i++) {
         var e = list[i], u = e.name;
-        if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || seen[u]) continue;
-        if (HAS_TYPE) {
-          var t = String(e.contentType || '').split(';')[0].trim().toLowerCase();
-          if (!TYPES[t]) continue;
-          seen[u] = 1;
+        if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || reported[u]) continue;
+        // A previous route's request can finish after the new observer starts.
+        if (since && typeof e.startTime === 'number' && e.startTime < since) continue;
+        var t = String(e.contentType || '').split(';')[0].trim().toLowerCase();
+        if (TYPES[t]) {
           report(u, t, generation);
-        } else if ((e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') && !NOT_LIST.test(u.split(/[?#]/)[0])) {
+          continue;
+        }
+        if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;
+        if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
         }
+        remember(e, u, t);
       }
     }
+    // Only a granted legacy child lacks FrameScan. Read explicit DOM attributes, never resource timing or bodies.
+    var stopDeclarations = null;
+    function declare(grant){
+      if (stopDeclarations) stopDeclarations();
+      var timer = 0, changes, previous = '';
+      $PLAYER_TITLE_JS
+      function scan(){
+        if (stopDeclarations !== stop) return;
+        timer = 0;
+        var items = [], urls = new Map(), limit = 8, remaining = 64;
+        // Once full, allow a bounded look ahead for titles on duplicate sources.
+        function canRead(){ return items.length < limit || remaining-- > 0; }
+        function add(player, raw){
+          if (!raw || raw.length > 2048) return;
+          var link;
+          try { link = new URL(raw, document.baseURI); } catch (e) { return; }
+          var url = link.href, path = link.pathname.toLowerCase();
+          if ((link.protocol !== 'https:' && link.protocol !== 'http:') || link.username || link.password || url.length > 2048 ||
+              !(path.endsWith('.m3u8') || path.endsWith('.mpd'))) return;
+          // Like the main scan, allow a zero-size player waiting for Play unless it looks like an ad.
+          var label = (player.getAttribute('id') || '') + ' ' + (player.getAttribute('class') || '');
+          if ((/\b(ads?|advertisement|preroll|beacon|pixel)\b/i.test(label) ||
+               /\/(ads?|advertisement|preroll|beacon|pixel)[./]/i.test(path)) &&
+              (player.hidden || player.offsetWidth < 2 || player.offsetHeight < 2)) return;
+          // Multiple players can declare the same source before the titled one appears.
+          var row = urls.get(url);
+          if (!row) {
+            if (items.length >= limit) return;
+            row = { url: url, title: '' };
+            urls.set(url, row);
+            items.push(row);
+          }
+          if (!row.title) row.title = playerTitle(player.getAttribute('title'));
+        }
+        if (window.innerWidth >= 2 && window.innerHeight >= 2) {
+          var players = document.querySelectorAll('video,audio');
+          for (var i = 0; i < players.length && canRead(); i++) {
+            var player = players[i];
+            if (player.getAttribute('data-maglev-hid') !== null) continue;
+            add(player, player.getAttribute('src'));
+            var sources = player.querySelectorAll('source');
+            for (var j = 0; j < sources.length && canRead(); j++) add(player, sources[j].getAttribute('src'));
+          }
+        }
+        var snapshot = stringify.call(J, items);
+        if (stopDeclarations !== stop || snapshot === previous) return;
+        previous = snapshot;
+        send({ declarations: grant, items: items });
+      }
+      function schedule(){
+        if (stopDeclarations === stop && !timer) timer = setTimeout(scan, 500);
+      }
+      function stop(){
+        stopDeclarations = null;
+        if (timer) clearTimeout(timer);
+        if (changes) changes.disconnect();
+        window.removeEventListener('resize', schedule);
+      }
+      stopDeclarations = stop;
+      changes = new MutationObserver(schedule);
+      changes.observe(document, { childList: true, subtree: true, attributes: true,
+        attributeFilter: ['src', 'title', 'hidden', 'data-maglev-hid', 'id', 'class', 'style', 'href'] });
+      window.addEventListener('resize', schedule);
+      scan();
+    }
     function release(){
+      if (stopDeclarations) stopDeclarations();
+      pending = '';
       owner = '';
       queue = [];
+      pendingHeaders = [];
+      candidates = [];
+      reserved = 0;
+      assets = styles = pages = 0;
+      inspect = false;
       active.forEach(function(finish){ finish(); });
       if (observer && observer.disconnect) observer.disconnect();
       observer = null;
       seen = {};
+      reported = {};
       blobSent = false;
+      earlyBlob = false;
     }
     h.onmessage = function(event){
       var generation = event.data;
+      if (typeof generation !== 'string') return;
+      if (generation.indexOf('withdraw:') === 0) {
+        if (generation === 'withdraw:' + owner && stopDeclarations) stopDeclarations();
+        return;
+      }
+      if (generation.indexOf('declare:') === 0) {
+        var prefix = 'declare:' + owner + ':';
+        if (detached || !owner || '$obj' !== '$PAGE_OBJECT' || window === window.top || generation.indexOf(prefix) !== 0) return;
+        var grant = generation.slice(prefix.length);
+        if (grant.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}/i.test(grant)) declare(grant);
+        return;
+      }
+      if (owner && generation === 'suspend:' + owner) {
+        inspect = false;
+        queue = queue.filter(function(job){ return !job.body; });
+        active.forEach(function(finish){ if (finish.body) finish(); });
+        return;
+      }
+      if (typeof generation === 'string' && generation.indexOf('history:') === 0) {
+        // A surviving child cannot observe the parent's change. Do not trust pre-bind evidence.
+        if (first && routeStart === null) {
+          first = false;
+          earlyBlob = false;
+        }
+        generation = generation.slice(8);
+      }
+      if (typeof generation === 'string' && generation.indexOf('bind:') === 0) {
+        var end = generation.indexOf(':', 5);
+        if (window !== window.top || end < 6 || generation.slice(end + 1) !== route(window.location.href)) return;
+        var proposed = generation.slice(5, end);
+        if (detached || proposed === owner) return;
+        // Addresses repeat. Both Android's document and this frame's visit must still match.
+        pending = 'confirm:' + proposed + ':' + visit;
+        try { post.call(h, pending); } catch (_) { pending = ''; }
+        return;
+      }
+      if (typeof generation === 'string' && generation.indexOf('confirm:') === 0) {
+        if (generation !== pending) return;
+        generation = pending.split(':')[1];
+        pending = '';
+      }
+      if (typeof generation === 'string' && generation.indexOf('inspect:') === 0) {
+        if (owner && blobSent && generation === 'inspect:' + owner) { inspect = true; drain(); }
+        return;
+      }
       if (detached || typeof generation !== 'string' || !generation || generation === owner) return;
+      var pendingBlob = first && earlyBlob;
       release();
       owner = generation;
+      var recover = routeStart !== null;
+      since = recover ? routeStart : (first ? 0 : performance.now());
+      routeStart = null;
       // Resource timing spans SPA routes. Replay the buffer only on the initial binding.
       if (typeof PerformanceObserver === 'function') {
         observer = new PerformanceObserver(function(l){ check(l.getEntries(), generation); });
         observer.observe({ type: 'resource', buffered: first });
       }
       first = false;
+      // Only the top frame knows the route boundary. Recover loads completed before the new binding.
+      if (recover && window.performance && window.performance.getEntriesByType) {
+        check(window.performance.getEntriesByType('resource').filter(function(e){
+          return e.startTime >= since;
+        }), generation);
+      }
+      if (pendingBlob) notifyBlob();
     };
     window.addEventListener('pagehide', function(event){
       if (!event.isTrusted || detached) return;
       detached = true;
+      visit++;
+      routeStart = null;
       release();
       send({ gone: true });
     }, true);
@@ -463,10 +808,16 @@ object StreamSniff {
       send({ ready: true });
     }, true);
     send({ ready: true });
+    function notifyBlob(){
+      blobSent = true;
+      send({ t: 'b', n: owner });
+    }
     function media(ev){
       var v = ev.target;
-      if (!owner || blobSent || !v || v.tagName !== 'VIDEO') return;
-      if (/^blob:/i.test(String(v.currentSrc || v.src || ''))) { blobSent = true; send({ t: 'b', n: owner }); }
+      if (detached || blobSent || !v || v.tagName !== 'VIDEO') return;
+      if (!/^blob:/i.test(String(v.currentSrc || v.src || ''))) return;
+      if (owner) notifyBlob();
+      else if (first) earlyBlob = true;
     }
     document.addEventListener('loadedmetadata', media, true);
     document.addEventListener('play', media, true);
