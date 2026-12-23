@@ -113,7 +113,9 @@ export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
  * `drm`: the page uses protected video. `blob`: the player streams in a way Maglev can't save.
  * `fileBusy`, `fileFailed`, `fileTooBig`, `fileNoSpace`: copying a file the page built itself (it is working, couldn't, is over the size limit, doesn't fit).
  */
-export type BrowserNoteEvent = { note: 'drm' | 'blob' | 'fileBusy' | 'fileFailed' | 'fileTooBig' | 'fileNoSpace' };
+export type BrowserNoteEvent =
+  | { note: 'interruptedDownload'; ticket: string; expiresAt: number }
+  | { note: 'drm' | 'blob' | 'fileBusy' | 'fileFailed' | 'fileTooBig' | 'fileNoSpace' };
 
 export type PopupKind = 'window' | 'redirect' | 'app';
 /** Open `url` in a new foreground tab with this tab as its opener. `gesture` is true for a tapped link or `window.open`. */
@@ -238,6 +240,8 @@ export type MaglevBrowserRef = {
   clearHistoryList(): void;
   /** Loads a held redirect. Unlike `loadUrl` it doesn't count as typed, so the refusals still apply. */
   followRedirect(url: string): Promise<void>;
+  /** Retry an interrupted link only while its original document still owns the ticket. */
+  retryInterruptedDownload(ticket: string): Promise<boolean>;
   /** Opens an intent:, market:, tel:, mailto: or custom-scheme address in another app. Call only after the user said yes. Never rejects. */
   openApp(url: string): Promise<OpenAppResult>;
   /** Highlights matches of `query` and reports them through onFindResult. Rejects with VIEW_GONE once the view is destroyed. */
@@ -470,6 +474,7 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       resetFound: () => nativeRef.current?.resetFound() ?? Promise.resolve(),
       clearData: (options: BrowserClearOptions) => nativeRef.current?.clearData(options),
       clearHistoryList: () => nativeRef.current?.clearHistoryList(),
+      retryInterruptedDownload: (ticket: string) => nativeRef.current?.retryInterruptedDownload(ticket) ?? Promise.resolve(false),
       followRedirect: (url: string) => nativeRef.current?.followRedirect(url) ?? Promise.resolve(),
       findInPage: (query: string) => nativeRef.current?.findInPage(query) ?? Promise.resolve(),
       findNext: (forward: boolean) => nativeRef.current?.findNext(forward) ?? Promise.resolve(),

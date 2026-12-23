@@ -995,6 +995,7 @@ class MaglevEngineModule : Module() {
             AsyncFunction("clearData") { view: MaglevBrowserView, options: Map<String, Any?> ->
                 view.clearData(options["cookies"] == true, options["cache"] == true)
             }
+            AsyncFunction("retryInterruptedDownload") { view: MaglevBrowserView, ticket: String -> view.retryInterruptedDownload(ticket) }
             AsyncFunction("followRedirect") { view: MaglevBrowserView, url: String, promise: Promise -> view.followRedirect(url, promise) }
             AsyncFunction("openApp") { view: MaglevBrowserView, url: String, promise: Promise -> view.openApp(url, promise) }
             AsyncFunction("clearHistoryList") { view: MaglevBrowserView -> view.clearHistoryList() }

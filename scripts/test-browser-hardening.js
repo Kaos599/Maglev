@@ -198,11 +198,14 @@ check('kotlin: https-first on typed loads and link or redirect navigations', /ht
 // loadUrl never reaches shouldOverrideUrlLoading, so a typed, deep-linked or held-redirect load is cleaned where the
 // view starts it, before the https try; a link or a server redirect is cleaned in shouldOverrideUrlLoading.
 check('kotlin: $removeparam cleans every top-level load the view starts, before the https try', (() => {
-  const start = /private fun startLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
-  const begin = /private fun beginLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
+  const start = /private fun startLoad\(url: String, retry: ArchiveHandoff\.Link\? = null\): Boolean \{[\s\S]*?\n    \}/.exec(view);
+  const begin = /private fun beginLoad\(url: String, retry: ArchiveHandoff\.Link\? = null\) \{[\s\S]*?\n    \}/.exec(view);
   const follow = /fun followRedirect\(raw: String, promise: Promise\) \{[\s\S]*?\n    \}/.exec(view);
   if (!start || !begin || !follow) return false;
   return /beginLoad\(withoutTracking\(url\)\)/.test(start[0]) &&
+    /beginLoad\(withoutTracking\(url\), retry\)/.test(start[0]) &&
+    /if \(retry != null\) return false[\s\S]*?FilterStore\.awaitPage/.test(start[0]) &&
+    /val https = httpsTryFor\(url\)[\s\S]*?loadMain\(https \?: url, retry = retry\)/.test(begin[0]) &&
     // Right after a cold start the lists may still be loading: the load waits for them off the main thread.
     /if \(cleanable\(url\) && !FilterStore\.ready\(\)\) \{[\s\S]*?FilterStore\.awaitPage\(context\)[\s\S]*?token == startToken/.test(start[0]) &&
     /httpsTryFor\(url\)/.test(begin[0]) &&

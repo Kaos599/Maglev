@@ -1098,6 +1098,23 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     onCrashed: (id) => patch(id, (d) => void (d.crashed = true)),
     onPageNote: (id, e) => {
+      if (e.note === 'interruptedDownload') {
+        const remaining = e.expiresAt - Date.now();
+        if (id !== activeIdRef.current || !e.ticket || !Number.isFinite(e.expiresAt) || remaining < 1000) return;
+        showNotice({
+          message: notices.browser.interruptedDownload,
+          actionLabel: browserTabs.retryDownload,
+          expiresAt: e.expiresAt,
+          onAction: async () => {
+            if (id !== activeIdRef.current) return;
+            const started = await view(id)?.retryInterruptedDownload(e.ticket).catch(() => false);
+            if (!started && id === activeIdRef.current) {
+              showNotice({ message: notices.browser.retryExpired }, 4000);
+            }
+          },
+        }, Math.min(8000, remaining));
+        return;
+      }
       const d = getData(id);
       // The two notes about the player show once per tab; a file the user just asked for always says how it went.
       const once = e.note === 'drm' || e.note === 'blob';

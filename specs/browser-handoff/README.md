@@ -1,0 +1,40 @@
+# Retrying an interrupted download
+
+A trusted tap can start a main-frame HTTP(S) GET whose archive or `.bin`
+path looks like a file. If the menu immediately goes back one history entry
+to the exact same visible URL before a response arrives, the active browser
+view can offer a retry. At this point the content type is unverified.
+
+The browser captures the request only after navigation checks and main-frame
+filter approval. It retains the address and the observed Referer and
+User-Agent in native memory. The offer contains a random ticket and its expiry. It
+makes no request. A tap on Retry consumes that ticket once and submits the
+address through ordinary WebView link navigation. WebView still applies URL
+cleanup, list rules, redirect restrictions, and HTTPS handling. The typed
+address exception for LAN hosts does not apply.
+
+| Model action | Kotlin |
+| --- | --- |
+| Start, Filter | `shouldOverrideUrlLoading` arms the candidate, and `shouldInterceptRequest` records approval |
+| Back, Offer | `doUpdateVisitedHistory` checks the exact history step and queues the note for the next main-thread turn |
+| Listener | `onDownload` retires a matching candidate or ticket before handling the response normally |
+| Retire | A new navigation or document, explicit history action, tab switch, refusal, error, expiry or teardown revokes the ticket |
+| Retry | `retryInterruptedDownload` validates ownership, age and address policy, then uses `loadFromLink` |
+
+A matching, filtered `net::ERR_ABORTED` callback may leave the candidate
+pending for the same-URL history proof. Other failures disqualify it. The
+ticket expires after 30 seconds and stays tied to the same history position.
+The matching listener can invalidate a ticket even after the note appears. An unrelated response leaves it valid.
+
+Run `npm run models -- specs/browser-handoff --jobs 1`. The five rejected
+designs demonstrate early offers, stale ownership, repeated retry, automatic
+requests and a listener that fails to revoke. `ArchiveHandoffTest` covers
+history and request identity, revocation, metadata, expiry and the URL
+allowlist. The browser lifecycle contracts check callback gating and the
+native retry entry point.
+
+Android's download listener gives the URL without a navigation ID. A real response
+for the exact same address in the current view takes priority over an outstanding
+retry for that address, even if two clicks requested it. This can retire a later
+offer, but avoids asking the user to start the same file twice. A response for
+a different address does not consume the ticket.

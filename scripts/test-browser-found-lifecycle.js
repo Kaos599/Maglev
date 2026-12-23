@@ -141,9 +141,29 @@ function block(src, re) {
 }
 
 console.log('doUpdateVisitedHistory');
-const dh = block(view, /override fun doUpdateVisitedHistory\(view: WebView, url: String\?, isReload: Boolean\)/);
-check('overridden in the browser client', dh.length > 0);
+const historyCallback = block(view, /override fun doUpdateVisitedHistory\(view: WebView, url: String\?, isReload: Boolean\)/);
+const dh = block(view, /private fun updateVisitedHistory\(view: WebView, url: String\?, isReload: Boolean\)/);
+check('history callback runs ordinary document handling before considering a recovery',
+  /updateVisitedHistory\(view, url, isReload\)[\s\S]*if \(currentView\(view\) && !isReload && url != null\) offerInterruptedDownload\(view, url\)/.test(historyCallback));
 check('reloads are ignored', /isReload/.test(dh));
+const offer = block(view, /private fun offerInterruptedDownload\(/);
+const retry = block(view, /fun retryInterruptedDownload\(/);
+check('offering publishes only a native ticket and its expiry after rechecking the selected document',
+  /mainHandler.post \{\s*if \(!currentView\(view\) \|\| !active \|\| docEpoch != epoch[\s\S]*archiveHandoff.offer\(recovery, SystemClock.uptimeMillis\(\)\) \?: return@post\s*onPageNote\(mapOf\(\s*"note" to "interruptedDownload",\s*"ticket" to ticket,\s*"expiresAt" to \(System.currentTimeMillis\(\) \+ ArchiveHandoff.TICKET_MS\)\.toDouble\(\),\s*\)\)/.test(offer) &&
+  !/loadUrl|loadFromLink|onDownloadRequest/.test(offer));
+check('retry consumes a current ticket and enters the link path after checking the address',
+  /if \(!currentView\(view\) \|\| !active[\s\S]*archiveHandoff.take\(ticket, owner, url, index, SystemClock.uptimeMillis\(\)\) \?: return false\s*if \(!retryAddressAllowed\(link.url\)\) return false\s*return loadFromLink\(link.url, retry = link\)/.test(retry));
+check('forward, reload and clear history revoke recovery before WebView can act',
+  [[/fun goForward\(/, 'webView.goForward()'],
+    [/fun reload\(/, 'recoverWebView()'],
+    [/fun clearHistoryList\(/, 'webView.clearHistory()']].every(([method, operation]) => {
+    const body = block(view, method);
+    const clear = body.indexOf('archiveHandoff.clear()');
+    return clear >= 0 && clear < body.indexOf(operation);
+  }));
+check('a download listener passes the current request owner and response address to recovery',
+  /val owner = synchronized\(tracker\) \{ mainRequests.current \}\s*archiveHandoff.listener\(owner, url\)/.test(
+    block(view, /private fun onDownload\(/)));
 check('compares with the document comparison helper', /sameDocument\(/.test(dh));
 check('a changed route invalidates buffered discoveries even before the first visible commit',
   dh.indexOf('historyChanged = true') > dh.indexOf('!sameDocument(prev, url)') &&
@@ -222,7 +242,7 @@ console.log('a failed load (view)');
   check('main and child requests recheck ownership under the tracker lock after filtering',
     /synchronized\(tracker\)[\s\S]*pageNonce = nonce[\s\S]*navigation = mainRequests.current[\s\S]*if \(request.isForMainFrame\)[\s\S]*FilterStore.awaitPage/.test(intercept) &&
     (intercept.match(/noteNetwork\(/g) ?? []).length === 1 &&
-    /} else \{\s*val page = pageHost[\s\S]*blockedAnswer[\s\S]*}\s*}\s*synchronized\(tracker\)\s*\{\s*if \(!currentView\(view\)\) return null[\s\S]*if \(request.isForMainFrame\)[\s\S]*mainRequests.filtered\(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed\)[\s\S]*else pageNonce == nonce && !loadFailed[\s\S]*if \(accepted\) noteNetwork\(url, request.requestHeaders, mainFrame = request.isForMainFrame\)/.test(intercept));
+    /} else \{\s*val page = pageHost[\s\S]*blockedAnswer[\s\S]*}\s*}\s*synchronized\(tracker\)\s*\{\s*if \(!currentView\(view\)\) return null[\s\S]*if \(request.isForMainFrame\)[\s\S]*mainRequests.filtered\(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed\)[\s\S]*else pageNonce == nonce && !loadFailed[\s\S]*if \(accepted\) \{\s*if \(navigation != null && request.isForMainFrame && request.method == "GET"\) \{[\s\S]*archiveHandoff.allowed\(navigation, url,[\s\S]*\n\s*\}\s*noteNetwork\(url, request.requestHeaders, mainFrame = request.isForMainFrame\)\s*\}\s*\}/.test(intercept));
   check('callbacks from a replaced view cannot invalidate or authorize the current document',
     [started, committed, finished, dh, block(view, /override fun onReceivedError\(/)].every(body =>
       /if \(!currentView\(view\)\) return/.test(body)) &&
