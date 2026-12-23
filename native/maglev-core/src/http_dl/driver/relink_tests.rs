@@ -52,6 +52,10 @@ async fn answer(mut sock: TcpStream) -> std::io::Result<()> {
             IF_RANGES.lock().unwrap().push(path.clone());
         }
     }
+    if path == "/late-size.bin" && range.as_deref() == Some("bytes=0-0") {
+        sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n").await?;
+        return sock.shutdown().await;
+    }
     let (len, tag, ranges, fill) = match path.as_str() {
         "/other.bin" => (LEN + 7, "ETag: \"v2\"", true, 7u8),
         "/stuck.bin" => (LEN, "ETag: \"v1\"", false, 7),
@@ -191,6 +195,106 @@ async fn a_server_that_cannot_continue_is_refused_like_another_file() {
     assert!(r.url.ends_with("/old.bin"));
     assert_eq!(r.held, 1000);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refreshed_confirmed_link_keeps_its_bytes_while_its_destination_is_full() {
+    let (dir, port) = (tmp("confirmed-full"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::NeedsLink);
+    d.update("dl_a", |r, _| r.delivery_tree = Some("tree-a".into()));
+    *d.space_test.lock() = Some(Space { free: 8 << 30, total: 64 << 30 });
+    d.set_target_snapshot(TARGET_NOT_STAGING, TargetSpaces {
+        free: HashMap::from([("download:tree-a".into(), 0)]),
+        drives: HashMap::from([("download:tree-a".into(), "a".into())]),
+        ..Default::default()
+    });
+
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap();
+
+    let r = rec(&d);
+    assert_eq!(r.state, State::Paused(PauseReason::Storage));
+    assert_eq!(r.held, 1000);
+    assert!(r.url.ends_with("/same.bin"));
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirmed_link_start_over_waits_for_its_destination_before_probing_again() {
+    let (dir, port) = (tmp("confirmed-start-over-full"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| r.delivery_tree = Some("tree-a".into()));
+    *d.space_test.lock() = Some(Space { free: 8 << 30, total: 64 << 30 });
+    d.set_target_snapshot(TARGET_NOT_STAGING, TargetSpaces {
+        free: HashMap::from([("download:tree-a".into(), 0)]),
+        drives: HashMap::from([("download:tree-a".into(), "a".into())]),
+        ..Default::default()
+    });
+
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
+
+    let r = rec(&d);
+    assert_eq!(r.state, State::Paused(PauseReason::Storage));
+    assert_eq!(r.held, 0);
+    assert_eq!(r.delivery_tree.as_deref(), Some("tree-a"));
+    assert!(r.url.ends_with("/other.bin"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_over_rechecks_destination_when_the_size_becomes_known() {
+    let port = serve().await;
+    for (label, path, blocked) in [
+        ("start-over-probe-size", "old.bin", &[][..]),
+        ("start-over-deferred-probe-size", "old.bin", &["wifi_only"][..]),
+        ("start-over-response-size", "late-size.bin", &[][..]),
+    ] {
+        let dir = tmp(label);
+        let d = build(&dir, blocked);
+        put(&d, &dir, port, State::NeedsLink);
+        d.update("dl_a", |r, _| {
+            r.unproven_whole = true;
+            r.delivery_tree = Some("tree-a".into());
+            r.url = format!("http://127.0.0.1:{port}/{path}");
+        });
+        let total = 64 << 30;
+        *d.space_test.lock() = Some(Space { free: 8 << 30, total });
+        let reserve = crate::storage_guard::reserve_bytes(total) as i64;
+        let snapshot = |free| TargetSpaces {
+            free: HashMap::from([("download:tree-a".into(), free)]),
+            drives: HashMap::from([("download:tree-a".into(), "a".into())]),
+            ..Default::default()
+        };
+        d.set_target_snapshot(8 << 30, snapshot(reserve + LEN as i64 - 1));
+
+        d.retry("dl_a").unwrap();
+        if !blocked.is_empty() {
+            assert_eq!(rec(&d).state, State::Paused(PauseReason::Network));
+            assert_eq!(rec(&d).size, None);
+            d.set_blocked(&[]);
+        }
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let r = rec(&d);
+                if matches!(r.state, State::Paused(_) | State::Finished | State::Error(_) | State::NeedsLink) {
+                    assert_eq!(r.state, State::Paused(PauseReason::Storage), "{label}");
+                    assert_eq!(r.size, Some(LEN as u64), "{label}");
+                    assert_eq!(r.held, 0, "{label}");
+                    let len = std::fs::metadata(part_path(&dir, &r.name)).map_or(0, |m| m.len());
+                    assert_eq!(len, 0, "{label}");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap_or_else(|_| panic!("{label}: Start over should pause when the size becomes known"));
+
+        d.set_target_snapshot(0, snapshot(reserve + LEN as i64));
+        assert_eq!(wait_for(&d, State::Finished).await.held, LEN as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// A download you paused (by hand, or with Stop Maglev) that a restart sent to wait for its link: the fresh link (the

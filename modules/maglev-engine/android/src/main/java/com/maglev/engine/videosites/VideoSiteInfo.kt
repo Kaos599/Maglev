@@ -32,7 +32,10 @@ object VideoSiteInfo {
          * saves, but the phone's own player can't play it. [pick] never takes such a row while another one plays.
          */
         val wontPlay: Boolean = false,
-    )
+    ) {
+        /** Only an unchanged file has a known destination size before the download. */
+        val outputBytes: Long? get() = if (sizeExact && !extractAudio && stream == null && audio == null) estBytes else null
+    }
 
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>,
         /** "German" when the video has more than one sound track and this one is the track the rows use; else null. As the Download options "You'll get" line names it. */

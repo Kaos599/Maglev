@@ -43,14 +43,24 @@ impl Downloads {
     /// folder's volume, the one the guard reads too. While the guard's `storage_full` tag holds, the guard's release
     /// level counts instead, so the two agree. The caller holds `admission()` until it has written the outcome.
     pub(super) fn resume_admission(&self, id: &str) -> Admitted {
-        let Some((folder, size, held)) =
-            self.inner.lock().records.get(id).map(|r| (PathBuf::from(&r.folder), r.size, r.held))
-        else {
+        let Some((folder, size, held, binding)) = self.inner.lock().records.get(id).map(|r| {
+            (PathBuf::from(&r.folder), r.size, r.held, r.delivery_tree.clone())
+        }) else {
             return Admitted::GO;
         };
         let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
-        let others = self.others_need(&folder, Some(id));
-        resume_room(size, held, others, self.admission_space(&folder), guard)
+        let target = self.download_target(binding.as_deref());
+        let others = self.others_need(&folder, Some(id), target.as_ref());
+        self.resume_bound(&folder, size, held, others, guard, target.as_ref())
+    }
+
+    /// Staged downloads need room for the complete copy as well as the bytes still to write.
+    /// Hold admission through the check and its state transition.
+    pub(super) fn copy_start_blocked(&self, id: &str) -> bool {
+        let staged = self.update(id, |r, _| {
+            r.delivery_tree.is_some() || self.target_bytes(Path::new(&r.folder)).is_some()
+        }).unwrap_or(false);
+        staged && self.resume_admission(id).held
     }
 
     /// The resume admission's lock (see the `admission` field). Never taken while holding the download list's lock.
@@ -58,13 +68,26 @@ impl Downloads {
         self.admission.lock()
     }
 
-    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode, `TARGET_NOT_STAGING` (-1) when not
-    /// staging or when the target's free space can't be read (the guard then counts the folder's own too). A failed
-    /// read sends nothing, so the last figure stays.
-    /// A changed figure runs a governance pass, which lets go the downloads a resume held as Storage full while the
-    /// figure was unknown or smaller, once their room is there.
+    #[cfg(test)]
     pub fn set_target_free(self: &Arc<Self>, bytes: i64) {
-        if self.target_free.swap(bytes, Ordering::SeqCst) != bytes {
+        self.set_target_spaces(bytes, HashMap::new());
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_target_spaces(self: &Arc<Self>, bytes: i64, free: HashMap<String, i64>) {
+        self.set_target_snapshot(bytes, TargetSpaces { free, ..Default::default() });
+    }
+
+    /// Keep drive identities and figures stable across debt calculation and admission.
+    pub fn set_target_snapshot(self: &Arc<Self>, bytes: i64, picked: TargetSpaces) {
+        let changed = {
+            let _guard = self.admission();
+            let mut last = self.targets.lock();
+            let changed = *last != picked;
+            *last = picked;
+            (bytes != -3 && self.target_free.swap(bytes, Ordering::SeqCst) != bytes) || changed
+        };
+        if changed {
             self.pump();
         }
     }
@@ -75,46 +98,177 @@ impl Downloads {
     }
 
     /// Lets the resume admission of a link download count the torrents that will write soon (the engine sets it once).
-    pub fn set_torrent_writers(&self, f: Box<dyn Fn() -> Vec<(PathBuf, u64)> + Send + Sync>) {
+    pub(crate) fn set_torrent_writers(&self, f: Box<dyn Fn() -> Vec<Writer> + Send + Sync>) {
         let _ = self.torrent_writers.set(f);
     }
 
-    /// Free space a resume on `folder` can count on: its volume's, and in staging mode for a folder under the download
-    /// folder, no more than the SAF target's, where the files are copied when they finish. The storage guard reads
-    /// the same smaller free space. While the engine doesn't know yet whether it stages (Kotlin hasn't sent a figure
-    /// since the engine started), a folder under the download folder counts as having no
-    /// room: counting its own free space alone could let a resume fill a target that is fuller. The resume is held as
-    /// Storage full and goes on by itself once a figure comes (`MaglevEngine::set_target_free` runs a pass).
-    pub(crate) fn admission_space(&self, folder: &Path) -> Option<Space> {
-        let s = self.space_of(folder)?;
-        if !folder.starts_with(&self.default_dir) {
-            return Some(s);
-        }
-        match self.target_free.load(Ordering::SeqCst) {
-            TARGET_UNKNOWN => Some(Space { free: 0, total: s.total }),
-            target if target >= 0 => Some(Space { free: s.free.min(target as u64), total: s.total }),
-            _ => Some(s),
+    /// The binding belongs to Staging/.picked/<id>, including nested torrent output folders.
+    pub(crate) fn picked_root(folder: &Path) -> Option<&Path> {
+        folder.ancestors().find(|root| root.parent().is_some_and(|p| p.ends_with("Staging/.picked")))
+    }
+
+    /// Picked roots override the default, including when Settings changes during a pause.
+    pub(crate) fn target_bytes(&self, folder: &Path) -> Option<u64> {
+        let bytes = if let Some(root) = Self::picked_root(folder) {
+            self.targets.lock().free.get(root.to_string_lossy().as_ref()).copied().unwrap_or(TARGET_UNKNOWN)
+        } else if folder.starts_with(&self.default_dir) {
+            self.target_free.load(Ordering::SeqCst)
+        } else {
+            return None;
+        };
+        match bytes {
+            TARGET_UNKNOWN => Some(0),
+            n => u64::try_from(n).ok(),
         }
     }
 
-    /// The link downloads that will write soon, as `(folder, bytes still to write)`, leaving out `exclude`: the ones
+    fn copy_drive<'a>(&self, folder: &Path, targets: &'a TargetSpaces) -> Option<&'a str> {
+        let key = if let Some(root) = Self::picked_root(folder) {
+            root.to_str()?
+        } else if folder.starts_with(&self.default_dir) && self.target_free.load(Ordering::SeqCst) >= 0 {
+            ""
+        } else {
+            return None;
+        };
+        targets.drives.get(key).map(String::as_str)
+    }
+
+    /// Android primary external storage and private data share the internal drive.
+    fn local_drive(folder: &Path) -> Option<&str> {
+        let path = folder.to_str()?;
+        if Self::picked_root(folder).is_some() || folder.starts_with("/data") || folder.starts_with("/sdcard") {
+            return Some("internal");
+        }
+        match path.strip_prefix("/storage/").or_else(|| path.strip_prefix("/mnt/media_rw/"))?.split('/').next()? {
+            "emulated" | "self" => Some("internal"),
+            drive => Some(drive),
+        }
+    }
+
+    pub(crate) fn staged_folder(&self, folder: &Path) -> bool {
+        Self::picked_root(folder).is_some()
+            || self.targets.lock().staging.as_ref().is_some_and(|root| folder.starts_with(root))
+    }
+
+    /// The receipt pins both the destination and its measurement across Settings changes.
+    pub(crate) fn reopened_target(&self, id: &str, folder: &Path) -> Option<(String, i64)> {
+        let targets = self.targets.lock();
+        let key = format!("{id}|{}", folder.display());
+        let drive = targets.reopened.get(&key)?;
+        Some((drive.clone(), targets.reopened_free.get(&key).copied().unwrap_or(TARGET_UNKNOWN)))
+    }
+
+    /// A confirmed link can outlive both the staging default and the native session.
+    pub(super) fn download_target(&self, binding: Option<&str>) -> Option<(String, i64)> {
+        let key = format!("download:{}", binding?);
+        let targets = self.targets.lock();
+        let drive = targets.drives.get(&key).cloned().unwrap_or_default();
+        let free = targets.free.get(&key).copied().unwrap_or(TARGET_UNKNOWN);
+        Some((drive, free))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resume_at(
+        &self, folder: &Path, size: Option<u64>, held: u64, others: (u64, u64), guard: bool,
+    ) -> Admitted {
+        self.resume_bound(folder, size, held, others, guard, None)
+    }
+
+    /// The phone and the copy destination have different debts. A blocked volume
+    /// is attributable to other writers only when the transfer alone fits both.
+    pub(crate) fn resume_bound(
+        &self, folder: &Path, size: Option<u64>, held: u64, others: (u64, u64), guard: bool,
+        bound: Option<&(String, i64)>,
+    ) -> Admitted {
+        let local = self.space_of(folder).or_else(|| Self::picked_root(folder).map(|_| Space { free: 0, total: 0 }));
+        let phone = resume_room(size, held, others.0, local, guard);
+        let free = match bound {
+            Some((_, TARGET_UNKNOWN)) => Some(0),
+            Some((_, bytes)) => u64::try_from(*bytes).ok(),
+            None => self.target_bytes(folder),
+        };
+        let Some(free) = free else { return phone };
+        let target = Space { free, total: local.map_or(0, |s| s.total) };
+        let shared_volume = bound.map_or_else(
+            || self.copy_drive(folder, &self.targets.lock()) == Some("internal"),
+            |(drive, _)| drive == "internal",
+        );
+        if shared_volume {
+            // Staging lives on primary storage. Its bytes coexist with the complete published file.
+            let need = size.map(|z| z.saturating_add(z.saturating_sub(held)));
+            let shared = Space { free: local.map_or(free, |s| s.free.min(free)), ..target };
+            return resume_room(need, 0, others.0.saturating_add(others.1), Some(shared), guard);
+        }
+        let card = resume_room(size, 0, others.1, Some(target), guard);
+        let held = phone.held || card.held;
+        Admitted { held, for_others: held && (!phone.held || phone.for_others) && (!card.held || card.for_others) }
+    }
+
+    /// Only Android has the publication receipts. A finished row without one still owes
+    /// the complete copy, even when stopped, outside the download slots or just restored.
+    pub(crate) fn pending_copy_drive(&self, id: &str, folder: &Path, tree: Option<&str>) -> Option<String> {
+        let targets = self.targets.lock();
+        let root = Self::picked_root(folder);
+        if tree.is_none() && root.is_none() && !targets.staging.as_ref().is_some_and(|dir| folder.starts_with(dir)) {
+            return None;
+        }
+        let key = format!("{id}|{}", folder.display());
+        if targets.published.contains(&key) {
+            return None;
+        }
+        let confirmed = tree.map(|key| format!("download:{key}"));
+        let binding = confirmed.as_deref().or_else(|| root.and_then(Path::to_str)).unwrap_or("");
+        let reopened = targets.reopened.get(&key);
+        let refusal = if reopened.is_some() {
+            format!("{id}|expanded:{}", folder.display())
+        } else {
+            format!("{id}|{binding}")
+        };
+        if targets.rejected.contains(&refusal) {
+            return None;
+        }
+        Some(reopened.or_else(|| targets.drives.get(binding)).cloned().unwrap_or_default())
+    }
+
+    /// The link downloads that will write soon, with local and destination debts, leaving out `exclude`: the ones
     /// writing now or with an automatic retry scheduled (`writes_on_its_own`, `nativeSetRetrying`), and the queued ones that take the slots free now,
     /// oldest first, as the governance pass starts them. A queued one past the slot limit, and one a rule other than
     /// storage holds (Wi-Fi only, a schedule, battery), write nothing until a slot frees or the rule clears, which may
     /// be never: counting them would hold every resume on the volume back that long. When one starts later the
     /// storage guard catches it. One paused by you or for storage goes through the resume admission itself. One the
     /// engine's startup hold pauses counts like a queued one: it was running when the app closed, and the hold's
-    /// lift, moments after the engine starts, puts it back with no check of the room. An unknown size counts as
-    /// nothing.
-    pub(crate) fn writer_rows(&self, exclude: Option<&str>) -> Vec<(PathBuf, u64)> {
+    /// lift rechecks staged destinations. An unknown size counts as nothing.
+    pub(crate) fn writer_rows(&self, exclude: Option<&str>) -> Vec<Writer> {
         let blocked = self.blocked.lock().clone();
         let retrying = self.retrying.lock().clone();
         let inner = self.inner.lock();
-        let need = |r: &DlRecord| (PathBuf::from(&r.folder), r.size.map(|s| s.saturating_sub(r.held)).unwrap_or(0));
+        let need = |r: &DlRecord| {
+            let folder = PathBuf::from(&r.folder);
+            let pinned = self.download_target(r.delivery_tree.as_deref());
+            let size = r.size.unwrap_or(0);
+            // Keep charging a legacy staged file to its delivery drive even when the default writes directly.
+            let pending_drive = match pinned {
+                Some((drive, _)) => Some(drive),
+                None => self.pending_copy_drive(&format!("dl:{}", r.id), &folder, None).filter(|drive| !drive.is_empty()),
+            };
+            // Without a confirmed drive identity we cannot assign its copy debt to a measured volume.
+            let total = if pending_drive.as_deref() == Some("") { 0 } else { size };
+            Writer {
+                pending_drive,
+                folder,
+                remaining: size.saturating_sub(r.held),
+                total,
+            }
+        };
         let mut rows = Vec::new();
         let mut queued: Vec<&DlRecord> = Vec::new();
         for r in inner.records.values().filter(|r| Some(r.id.as_str()) != exclude) {
-            if writes_on_its_own(r.state, r.status, retrying.contains(&r.id)) {
+            if matches!(r.state, State::Finished | State::Verifying) {
+                let copy = self.pending_copy_drive(&format!("dl:{}", r.id), Path::new(&r.folder), r.delivery_tree.as_deref());
+                if let Some(drive) = copy {
+                    rows.push(Writer { remaining: 0, pending_drive: Some(drive), ..need(r) });
+                }
+            } else if writes_on_its_own(r.state, r.status, retrying.contains(&r.id)) {
                 rows.push(need(r));
             } else if r.state == State::Queued && effective_blocked(r.allowed_anyway, &blocked).is_empty() {
                 // A queued one a rule still blocks is paused for it by the governance pass, not started.
@@ -127,18 +281,72 @@ impl Downloads {
         let max = self.max_active.load(Ordering::Relaxed);
         let free = if max == 0 { usize::MAX } else { (max as usize).saturating_sub(Self::active_count(&inner)) };
         rows.extend(queued.into_iter().take(free).map(need));
-        rows.retain(|(_, n)| *n > 0);
+        rows.retain(|row| row.total > 0 || row.remaining > 0);
         rows
     }
 
     /// The torrents that will write soon (`set_torrent_writers`), as rows like [`Self::writer_rows`].
-    pub(super) fn torrent_rows(&self) -> Vec<(PathBuf, u64)> {
+    pub(super) fn torrent_rows(&self) -> Vec<Writer> {
         self.torrent_writers.get().map(|f| f()).unwrap_or_default()
     }
 
     /// Every transfer writing on `folder`'s volume now or next: link downloads and torrents.
-    pub(super) fn others_need(&self, folder: &Path, exclude: Option<&str>) -> u64 {
-        need_on_volume(&self.writer_rows(exclude), folder).saturating_add(need_on_volume(&self.torrent_rows(), folder))
+    pub(super) fn others_need(&self, folder: &Path, exclude: Option<&str>, bound: Option<&(String, i64)>) -> (u64, u64) {
+        self.bound_debt(folder, self.writer_rows(exclude).iter().chain(self.torrent_rows().iter()), bound)
+    }
+
+    /// Charge each pending write and each complete copy once to the physical volume that receives it.
+    #[cfg(test)]
+    pub(crate) fn writer_debt<'a>(&self, folder: &Path, rows: impl Iterator<Item = &'a Writer>) -> (u64, u64) {
+        self.bound_debt(folder, rows, None)
+    }
+
+    pub(crate) fn bound_debt<'a>(
+        &self, folder: &Path, rows: impl Iterator<Item = &'a Writer>, bound: Option<&(String, i64)>,
+    ) -> (u64, u64) {
+        let targets = self.targets.lock();
+        let destination = bound.map(|(drive, _)| drive.as_str()).or_else(|| self.copy_drive(folder, &targets));
+        let own = Self::local_drive(folder).or(destination.map(|_| "internal"));
+        let root = Self::picked_root(folder);
+        let mut local = 0u64;
+        let mut target = 0u64;
+        for row in rows {
+            if let Some(drive) = &row.pending_drive {
+                // A selection with a fixed copy drive still writes its missing bytes to private staging.
+                if own == Some("internal") || (own.is_none() && same_volume(&row.folder, folder)) {
+                    local = local.saturating_add(row.remaining);
+                } else if destination == Some("internal") {
+                    target = target.saturating_add(row.remaining);
+                }
+                // Shared staging and destination consume the same budget. Charge the copy once.
+                if drive.is_empty() || own.is_some_and(|d| d.eq_ignore_ascii_case(drive)) {
+                    local = local.saturating_add(row.total);
+                }
+                if destination != own && (drive.is_empty() || destination.is_some_and(|d| d.eq_ignore_ascii_case(drive))) {
+                    target = target.saturating_add(row.total);
+                }
+                continue;
+            }
+            let drive = Self::local_drive(&row.folder);
+            let copy = self.copy_drive(&row.folder, &targets);
+            let writes_here = match (own, drive) {
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                _ => same_volume(&row.folder, folder),
+            };
+            if writes_here {
+                local = local.saturating_add(row.remaining);
+            } else if drive.zip(destination).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)) {
+                target = target.saturating_add(row.remaining);
+            }
+            let same_binding = Self::picked_root(&row.folder) == root
+                && (root.is_some() || row.folder.starts_with(&self.default_dir));
+            if destination.map_or(same_binding, |drive| Some(drive) == copy) {
+                target = target.saturating_add(row.total);
+            } else if own.zip(copy).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)) {
+                local = local.saturating_add(row.total);
+            }
+        }
+        (local, target)
     }
 
     pub(super) fn is_offline(&self) -> bool {

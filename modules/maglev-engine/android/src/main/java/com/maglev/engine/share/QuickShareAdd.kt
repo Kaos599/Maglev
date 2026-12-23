@@ -7,7 +7,6 @@ import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
-import com.maglev.engine.service.StorageGuard
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.util.Json
 import java.io.File
@@ -23,10 +22,19 @@ object QuickShareAdd {
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
     private val BUSY_STATUSES = setOf(429, 503)
 
-    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?, val mime: String? = null, val plan: String? = null, val queueOnly: Boolean = false)
+    data class Info(
+        val name: String?,
+        val sizeBytes: Long?,
+        val fileCount: Int?,
+        val infoHash: String?,
+        val mime: String? = null,
+        val plan: String? = null,
+        val queueOnly: Boolean = false,
+        val largestFile: Long? = sizeBytes,
+    )
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
-    data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean)
+    data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean, val tooBigForCard: Boolean = false)
     data class Outcome(
         val ok: Boolean,
         val code: String?,
@@ -98,36 +106,42 @@ object QuickShareAdd {
     }
 
     /** Name, size and file count from the core. A failure leaves the fields null (shown as unknown). */
-    fun inspect(cls: ShareClass, localTorrent: String?): Info = when (cls.kind) {
-        ShareKind.MAGNET, ShareKind.TORRENT_FILE -> {
-            val src = localTorrent ?: cls.source ?: return Info(null, null, null, null)
-            val meta = EngineHost.resolveMetadata(src, METADATA_MS)
-            if (meta["ok"] != true) Info(null, null, null, cls.infoHash)
-            else Info(
-                (meta["name"] as? String)?.ifEmpty { null },
-                Json.long(meta["total_bytes"]).takeIf { it > 0 },
-                Json.list(meta["files"]).size.takeIf { it > 0 },
-                (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
-            )
-        }
-        ShareKind.FILE_LINK -> {
-            // The general probe permits offline attempts. A direct share can reserve
-            // its local name without one. Never use that fallback for a refused link.
-            val url = cls.source.orEmpty()
-            val blocked = EngineHost.activeBlocksList().any {
-                when (it["tag"]) {
-                    "offline", "wifi_only", "vpn_required", "network_unvalidated" -> true
-                    else -> false
+    fun inspect(cls: ShareClass, localTorrent: String?): Info {
+        return when (cls.kind) {
+            ShareKind.MAGNET, ShareKind.TORRENT_FILE -> {
+                val src = localTorrent ?: cls.source ?: return Info(null, null, null, null)
+                val meta = EngineHost.resolveMetadata(src, METADATA_MS)
+                if (meta["ok"] != true) Info(null, null, null, cls.infoHash)
+                else {
+                    val files = Json.list(meta["files"])
+                    Info(
+                        (meta["name"] as? String)?.ifEmpty { null },
+                        Json.long(meta["total_bytes"]).takeIf { it > 0 },
+                        files.size.takeIf { it > 0 },
+                        (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
+                        largestFile = Admission.largestFile(files),
+                    )
                 }
-            } || EngineHost.networkState()["connected"] == false
-            val probe = if (blocked) null else EngineHost.probeUrl(url, emptyMap(), PROBE_MS)
-            if (probe == null || probe["code"] == "BLOCKED") {
-                val name = cls.name?.takeIf { it.isNotBlank() }
-                    ?: Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "download"
-                Info(name, null, null, null, queueOnly = true)
-            } else (answerOf(probe) as? Answer.File)?.info ?: Info(null, null, null, null)
+            }
+            ShareKind.FILE_LINK -> {
+                // The general probe permits offline attempts. A direct share can reserve
+                // its local name without one. Never use that fallback for a refused link.
+                val url = cls.source.orEmpty()
+                val blocked = EngineHost.activeBlocksList().any {
+                    when (it["tag"]) {
+                        "offline", "wifi_only", "vpn_required", "network_unvalidated" -> true
+                        else -> false
+                    }
+                } || EngineHost.networkState()["connected"] == false
+                val probe = if (blocked) null else EngineHost.probeUrl(url, emptyMap(), PROBE_MS)
+                if (probe == null || probe["code"] == "BLOCKED") {
+                    val name = cls.name?.takeIf { it.isNotBlank() }
+                        ?: Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "download"
+                    Info(name, null, null, null, queueOnly = true)
+                } else (answerOf(probe) as? Answer.File)?.info ?: Info(null, null, null, null)
+            }
+            else -> Info(null, null, null, null)
         }
-        else -> Info(null, null, null, null)
     }
 
     /** What the server said when asked about a link. See [askServer]. */
@@ -242,19 +256,12 @@ object QuickShareAdd {
      * utils/admissionCopy.ts uses the same rule). The card shows no "free" figure: part of the phone's free space
      * is kept for the phone, so such a figure would disagree with Android's Settings.
      */
-    fun lowSpace(needBytes: Long): LowSpace? {
-        val space = EngineHost.freeSpace()
-        if (space["ok"] != true) return null
-        val staged = space["mode"] == "staging"
-        val ownFree = Json.long(space["freeBytes"])
-        val free = if (staged) (space["targetFreeBytes"] as? Number)?.toLong()?.coerceAtMost(ownFree) ?: ownFree else ownFree
-        val list = EngineHost.call { NativeCore.nativeListTorrents() }
-        // Torrents and link downloads both still need space.
-        val pending = if (list["ok"] == true) Admission.pendingNeedFromList(list) else 0L
-        // Judge against what the storage rule keeps free (StorageGuard), or the card offers Download for a
-        // transfer that is paused as Storage full the moment it starts. The text shows the space Maglev can use.
-        val usable = StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
-        val out = Admission.admit(usable, pending, if (staged) 2 else 1, needBytes)
+    fun lowSpace(needBytes: Long, largestFile: Long? = needBytes, folder: String? = null): LowSpace? {
+        // Judged against what the storage rule keeps free (StorageGuard), or the card offers Download for a transfer
+        // that is paused as Storage full the moment it starts; staged to an SD card, the card is judged on its own.
+        val (out, pending, tooBig) = EngineHost.admitNew(needBytes, largestFile, folder) ?: return null
+        // A FAT32 card can't hold it at all: freeing space would not help, so the card says why instead.
+        if (tooBig) return LowSpace(0L, false, tooBigForCard = true)
         if (out.result != Admission.Result.DoesntFit) return null
         val mib = 1024L * 1024
         val shortfall = (out.need - out.budget).coerceAtLeast(1L)

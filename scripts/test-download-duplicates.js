@@ -155,7 +155,7 @@ async function checkDuplicates() {
   const host = read(root + 'EngineHost.kt');
   assert.match(panel, /duplicateTicket: hit.ticket, duplicatePlan: plan/);
   const copies = host.slice(host.indexOf('private fun copyStagedDownloads('), host.indexOf('private fun announceCopyFailed('));
-  assert.ok(copies.includes('StorageManager.downloadTree(c, d)'));
+  assert.ok(copies.includes('stagedDownloadTree(c, d, id, folder)'));
   assert.ok(copies.includes('freeStagedDownload(c, folder, name, copiedRel, tree)'));
   assert.ok(!copies.includes('StorageManager.customUri(c)'));
   const staged = host.slice(host.indexOf('private fun stagedConflict('), host.indexOf('fun addDownload('));
@@ -201,6 +201,11 @@ async function checkDuplicates() {
   assert.match(activity, /info.queueOnly -> CardState\([^)]*folderName\(\)[\s\S]*?addButton\(CardAction.ADD_TO_QUEUE/);
   assert.ok(activity.indexOf('FILE_LINK && e != null') < activity.indexOf('info.queueOnly ->'));
   assert.ok(activity.includes('QuickShareAdd.checkedFile(c, got)'));
+  const settle = activity.split('private fun settle(')[1].split('\n    }')[0];
+  assert.match(settle, /QuickShareAdd\.checkedFile\(c, got\)[\s\S]*?info = checked[\s\S]*?checked\.sizeBytes\?\.let \{ QuickShareAdd\.lowSpace\(it, checked\.largestFile\) \}/,
+    'the share card keeps the duplicate plan and checks the largest file against the card limit');
+  assert.match(share, /largestFile: Long\? = sizeBytes/);
+  assert.match(share, /largestFile = Admission\.largestFile\(files\)/);
   assert.ok(activity.includes('checkLink || info.plan == null'));
   assert.ok(share.includes('if (knownInfo?.plan != null && knownInfo.plan != got.plan) return Outcome(false, "CHECK_LINK"'));
   assert.ok(host.includes('StorageManager.bindDownloadTree('));

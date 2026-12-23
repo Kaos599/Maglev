@@ -687,7 +687,8 @@ class QuickShareActivity : Activity() {
                     e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open, null)
                     // Add to queue downloads nothing, so a full phone still allows it.
                     low != null -> CardState(
-                        Glyph.WARNING, title, detail, folderName(), QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
+                        Glyph.WARNING, title, detail, folderName(),
+                        if (low.tooBigForCard) QuickShareText.TOO_BIG_FOR_CARD else QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
                         addButton(CardAction.DOWNLOAD_ANYWAY, QuickShareText.DOWNLOAD_ANYWAY, queued = false),
                         CardButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE),
                         queue = addButton(CardAction.ADD_TO_QUEUE, QuickShareText.ADD_TO_QUEUE, queued = true),
@@ -737,7 +738,7 @@ class QuickShareActivity : Activity() {
             else got to QuickShareAdd.findExisting(c, got)
         info = checked
         existing = match
-        lowSpace = if (existing == null) got.sizeBytes?.let { QuickShareAdd.lowSpace(it) } else null
+        lowSpace = if (existing == null) checked.sizeBytes?.let { QuickShareAdd.lowSpace(it, checked.largestFile) } else null
         loaded = true
     }
 

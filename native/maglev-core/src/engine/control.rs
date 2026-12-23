@@ -2,7 +2,7 @@
 
 use super::*;
 pub use crate::http_dl::rules::Admitted;
-use crate::http_dl::driver::need_on_volume;
+use crate::http_dl::driver::Writer;
 
 impl MaglevEngine {
     // ---- user actions ---------------------------------------------------------------------------
@@ -228,8 +228,8 @@ impl MaglevEngine {
 
     /// Resume admission for a torrent (`rules::resume_room`): the bytes its included files still need, plus what the
     /// transfers writing on its volume now or next still need (`torrent_writer_rows`, `Downloads::writer_rows`), must
-    /// leave the storage guard's reserve free on its folder's volume (the smaller of it and the SAF target in staging
-    /// mode), with the guard's release level while the guard's `storage_full` tag holds. Skipped only when the meta
+    /// leave the storage guard's reserve free on its folder's volume and cover the full staged selection on the target.
+    /// Use the release level while the guard holds `storage_full`. Skipped only when the meta
     /// has no `paused_by` and no Storage full hold: nobody stopped that torrent, so the planner starts it whatever this
     /// resume does. Not on librqbit's state: a torrent the tick is pausing for a rule still runs for a moment, and its
     /// resume must be checked like any other. A finished torrent writes nothing. The caller holds the admission lock.
@@ -247,21 +247,25 @@ impl MaglevEngine {
         if real_finished(h, &stats) {
             return Admitted::GO;
         }
-        let need = torrent_remaining(h, &stats);
-        let folder = h.output_folder().to_path_buf();
-        let others = need_on_volume(&self.torrent_writer_rows(Some(id)), &folder)
-            .saturating_add(need_on_volume(&self.downloads.writer_rows(None), &folder));
-        let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
-        crate::http_dl::rules::resume_room(Some(need), 0, others, self.downloads.admission_space(&folder), guard)
+        let (total, progress) = torrent_selection(h, &stats);
+        self.selection_room(id, h.output_folder(), total, progress)
     }
 
-    /// The torrents that will write soon, as `(folder, bytes still to write)`, leaving out `exclude`: the unfinished
+    /// Caller holds admission. A live change must count the proposed selection, even on a finished seed.
+    fn selection_room(&self, id: &str, folder: &Path, total: u64, progress: u64) -> Admitted {
+        let reopened = self.downloads.reopened_target(id, folder);
+        let others = self.downloads.bound_debt(folder,
+            self.torrent_writer_rows(Some(id)).iter().chain(self.downloads.writer_rows(None).iter()), reopened.as_ref());
+        let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
+        self.downloads.resume_bound(folder, Some(total), progress, others, guard, reopened.as_ref())
+    }
+
+    /// The torrents that will write soon, with both storage debts, leaving out `exclude`: the unfinished
     /// ones in a download slot or next in line for one, in the planner's order (`added_at`, then id) and up to
     /// `max_active_downloads` (`scheduler::download_slots`). A torrent is in that line when nobody stopped it (running
     /// or queued), the storage guard paused it (`paused_by` storage_full with no health tag): the guard lets it go
     /// at the same free space a resume is checked against, and the planner then starts it without a check, or the
-    /// engine's startup hold paused it: it was running when the app closed, and the hold's lift puts it back with no
-    /// check (a link download's rule lift in the same pass is checked before the tick plans that). Left out:
+    /// engine's startup hold paused it. Startup restores previous writers after checking staged targets. Left out:
     /// one you paused, one a health tag holds (Storage full from a resume or a full disk, missing or changed files,
     /// no peers after the stall clock gave up), one in an error, and one held by another rule (Wi-Fi only, a schedule,
     /// battery): those write nothing until a resume, a check or a rule that may never clear lets them, and counting
@@ -269,18 +273,36 @@ impl MaglevEngine {
     /// them out of the plan: one whose files are moving, one whose check of files already on disk hasn't ended (a
     /// non-empty `gate`) and one with no file ticked. Taking a slot here for one of those would push a real writer
     /// past `max_active_downloads` and out of the count. One that starts later on its own is the storage guard's to
-    /// catch. Stats are read only until the slots are full.
-    pub(crate) fn torrent_writer_rows(&self, exclude: Option<&str>) -> Vec<(PathBuf, u64)> {
+    /// catch. Pending staged copies also need a completion check outside the slots.
+    pub(crate) fn torrent_writer_rows(&self, exclude: Option<&str>) -> Vec<Writer> {
         let max = self.config.lock().scheduler().max_active_downloads;
         let handles = self.handles();
         let moving: HashSet<String> = self.moves.lock().keys().cloned().collect();
+        // A completed copy is independent of scheduler slots and pause tags. Gather it
+        // before filtering the line, without holding the metadata lock while reading stats.
+        let mut pending = Vec::new();
+        let mut finished = HashSet::new();
+        for h in &handles {
+            let id = h.info_hash().as_string();
+            if Some(id.as_str()) == exclude {
+                continue;
+            }
+            let folder = h.output_folder();
+            let Some(drive) = self.downloads.pending_copy_drive(&id, folder, None) else { continue };
+            let stats = h.stats();
+            if real_finished(h, &stats) {
+                let (total, _) = torrent_selection(h, &stats);
+                pending.push(Writer { folder: folder.to_path_buf(), remaining: 0, total, pending_drive: Some(drive) });
+                finished.insert(id);
+            }
+        }
         let mut line: Vec<(i64, String, Handle20)> = {
             let meta = self.meta.lock();
             handles
                 .into_iter()
                 .filter_map(|h| {
                     let id = h.info_hash().as_string();
-                    if Some(id.as_str()) == exclude {
+                    if Some(id.as_str()) == exclude || finished.contains(&id) {
                         return None;
                     }
                     let planned = !moving.contains(&id) && !nothing_selected(&h);
@@ -290,14 +312,17 @@ impl MaglevEngine {
                 .collect()
         };
         line.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        crate::scheduler::download_slots(line, max, |(_, _, h)| {
+        pending.extend(crate::scheduler::download_slots(line, max, |(_, id, h)| {
             let stats = h.stats();
             if real_finished(h, &stats) || rq_state(&stats) == RqState::Error {
                 None
             } else {
-                Some((h.output_folder().to_path_buf(), torrent_remaining(h, &stats)))
+                let (total, progress) = torrent_selection(h, &stats);
+                let pending_drive = self.downloads.reopened_target(id, h.output_folder()).map(|t| t.0);
+                Some(Writer { pending_drive, folder: h.output_folder().to_path_buf(), remaining: total.saturating_sub(progress), total })
             }
-        })
+        }));
+        pending
     }
 
     /// Adds a torrent back (paused, reusing the files on disk) after a forget, and gives the new handle
@@ -521,7 +546,10 @@ impl MaglevEngine {
         let indices: Vec<u32> = serde_json::from_str(indices_json)
             .map_err(|_| EngineError::internal("The file selection couldn't be read"))?;
         let set: HashSet<usize> = indices.into_iter().map(|i| i as usize).collect();
-        let was_finished = h.stats().finished;
+        let admission = self.downloads.admission();
+        let stats = h.stats();
+        let was_finished = stats.finished;
+        self.check_expansion(&id, &h, h.only_files().as_deref(), &set, &stats)?;
         self.run(OP_TIMEOUT, async {
             self.session.update_only_files(&h, &set).await.map_err(|e| {
                 let raw = format!("{e:#}");
@@ -532,8 +560,33 @@ impl MaglevEngine {
                 }
             })
         })??;
+        drop(admission);
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
         self.reannounce_if_reopened(&id, &h, was_finished);
+        Ok(())
+    }
+
+    /// Both selection APIs can reconnect peers in update_only_files. Hold admission
+    /// through that call, but never block a shrink or a change of order for lack of space.
+    fn check_expansion(
+        &self, id: &str, h: &Handle20, current: Option<&[usize]>, included: &HashSet<usize>, stats: &TorrentStats,
+    ) -> Result<(), EngineError> {
+        let Some(indices) = current else { return Ok(()) };
+        let folder = h.output_folder();
+        if !self.downloads.staged_folder(folder) || included.is_subset(&indices.iter().copied().collect()) {
+            return Ok(());
+        }
+        let proposed = h.with_metadata(|md| {
+            torrent_bytes(md.file_infos.iter().enumerate().map(|(i, fi)| FileBytes {
+                len: fi.len,
+                padding: fi.attrs.padding,
+                included: included.contains(&i),
+                have: stats.file_progress.get(i).copied().unwrap_or(0),
+            }))
+        }).map_err(|_| EngineError::not_found())?;
+        if self.selection_room(id, folder, proposed.total, proposed.progress).held {
+            return Err(EngineError::new(ErrorCode::DiskFull, "Free up space or choose fewer files."));
+        }
         Ok(())
     }
 
@@ -597,9 +650,12 @@ impl MaglevEngine {
         // Nothing is changed until the whole list has been checked.
         let plan = plan_priorities(&entries, &valid, file_count)?;
 
+        let _admission = self.downloads.admission();
         let current = h.only_files();
-        let was_finished = h.stats().finished;
+        let stats = h.stats();
+        let was_finished = stats.finished;
         if include_set_changed(current.as_deref(), &valid, &plan.included) {
+            self.check_expansion(&id, &h, current.as_deref(), &plan.included, &stats)?;
             self.run(OP_TIMEOUT, async {
                 self.session
                     .update_only_files(&h, &plan.included)
@@ -619,6 +675,7 @@ impl MaglevEngine {
                     })
             })??;
         }
+        drop(_admission);
         // Only reached when the include set is in place, so the two never disagree.
         h.set_file_priority_order(plan.order);
         self.remember_first_files(&id, plan.first);
@@ -759,9 +816,9 @@ impl MaglevEngine {
 }
 
 
-/// What a torrent's included files still need, counted per file as its snapshot counts them; librqbit's totals when
+/// Selected size and held bytes, counted per file as its snapshot counts them; librqbit's totals when
 /// the per-file progress isn't there yet.
-pub(super) fn torrent_remaining(h: &Handle20, stats: &TorrentStats) -> u64 {
+fn torrent_selection(h: &Handle20, stats: &TorrentStats) -> (u64, u64) {
     let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
     let exact = if stats.file_progress.is_empty() {
         None
@@ -776,11 +833,10 @@ pub(super) fn torrent_remaining(h: &Handle20, stats: &TorrentStats) -> u64 {
         })
         .ok()
     };
-    let (total, progress) = match exact {
+    match exact {
         Some(b) => (b.total, b.progress),
         None => (stats.total_bytes, stats.progress_bytes.min(stats.total_bytes)),
-    };
-    total.saturating_sub(progress)
+    }
 }
 
 /// A torrent's place in the planner's download line for `torrent_writer_rows`: its `added_at`, or `None` when it is not

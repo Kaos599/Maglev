@@ -783,6 +783,11 @@ impl Downloads {
         link: Option<(&NewLinkBind<'_>, &ProbeReply)>,
         same_link: Option<(&str, bool)>,
     ) -> Result<(), EngineError> {
+        // Start over can go directly to a probe. Reserve its confirmed destination before the probe can
+        // start writing, using zero retained bytes and the size of the replacement, if we know it.
+        let _admission = self.admission();
+        let writers = self.writer_rows(Some(id));
+        let torrents = self.torrent_rows();
         // A user pause is lifted by Start over; a rule that holds the download still holds it.
         let tag = top_block(&self.blocked_for(id)).cloned();
         let ev = match tag.as_deref() {
@@ -806,6 +811,22 @@ impl Downloads {
             if !may {
                 return None;
             }
+            let keep_paused = same_link.is_some_and(|(_, keep)| (keep && rec.resume_paused) || queued);
+            let event = if keep_paused {
+                Event::UserStartOverBlocked(PauseReason::User)
+            } else if tag.is_none() && rec.delivery_tree.is_some() {
+                let target = self.download_target(rec.delivery_tree.as_deref());
+                let folder = Path::new(&rec.folder);
+                let others = self.bound_debt(folder, writers.iter().chain(torrents.iter()), target.as_ref());
+                let size = link.and_then(|(_, reply)| reply.info.size);
+                if self.resume_bound(folder, size, 0, others, false, target.as_ref()).held {
+                    Event::UserStartOverBlocked(PauseReason::Storage)
+                } else {
+                    ev
+                }
+            } else {
+                ev
+            };
             Self::reset_partial(rec);
             rec.timing.reset();
             live.acct = Some(0);
@@ -832,10 +853,7 @@ impl Downloads {
                 }
             }
             moved_on = true;
-            if same_link.is_some_and(|(_, keep)| (keep && rec.resume_paused) || queued) {
-                return Some(Event::UserStartOverBlocked(PauseReason::User));
-            }
-            Some(ev)
+            Some(event)
         });
         match stepped {
             Some(_) if moved_on => Ok(()),

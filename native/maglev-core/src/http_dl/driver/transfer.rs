@@ -41,6 +41,7 @@ impl Downloads {
                     return;
                 }
                 let held = self.is_held(&id);
+                let _admission = self.admission();
                 // The hold is read, acted on and cleared under one lock, so a resume can't land between the read and
                 // the pause and be lost (`resume` takes the same lock).
                 let _start = self.start_lock.lock();
@@ -56,6 +57,7 @@ impl Downloads {
                         // itself once there is room, and start a download the user asked to keep waiting.
                         Event::ProbeOk { slot_free: false, gov_allows: true, space_ok: true }
                     } else {
+                        let space_ok = space_ok && !self.copy_start_blocked(&id);
                         Event::ProbeOk { slot_free, gov_allows, space_ok }
                     };
                     self.dispatch(&id, ev)
@@ -287,6 +289,12 @@ impl Downloads {
             if self.hold_if_existing(&id) {
                 return;
             }
+            // A restored or deferred download may already own a slot when its probe learns the size.
+            let _admission = self.admission();
+            if self.copy_start_blocked(&id) {
+                self.dispatch_if(&id, None, None, |r, _| (r.state == State::Downloading).then_some(Event::Enospc));
+                return;
+            }
         }
         // An allowed host is pinned before the first request (a restored download may not be yet).
         while self.pin_lan_host(&id).await.is_err() {
@@ -506,23 +514,41 @@ impl Downloads {
                     if offset == 0 {
                         held = 0;
                     }
-                    self.update(&id, |rec, _| {
-                        if learned.is_some() && rec.size != learned {
-                            rec.size = learned;
+                    if let Some(learned) = learned.filter(|size| Some(*size) != total) {
+                        // Some servers reveal the size only on the request that sends the file.
+                        let _admission = self.admission();
+                        self.update(&id, |rec, _| rec.size = Some(learned));
+                        if self.copy_start_blocked(&id) {
+                            self.dispatch_if(&id, None, None, |r, _| (r.state == State::Downloading).then_some(Event::Enospc));
+                            return;
                         }
-                    });
+                    }
                     let size = learned.or(total);
                     if let Some(sz) = size {
+                        // A FAT32 card can never hold a file over 4 GB: say so now, not when the write stops there.
+                        if too_big_for_card(sz, tokio::task::block_in_place(|| card_fat(&folder))) {
+                            // Nothing was written yet: the empty part file and its sidecar go, so nothing is left on
+                            // the card (Remove that keeps files would keep them for good).
+                            if offset == 0 && file.metadata().map(|m| m.len() == 0).unwrap_or(false) {
+                                if let Some(name) = self.update(&id, |r, _| r.name.clone()) {
+                                    let _ = std::fs::remove_file(part_path(&folder, &name));
+                                    let _ = std::fs::remove_file(sidecar_path(&folder, &name));
+                                }
+                            }
+                            self.dispatch(&id, Event::FileTooLarge);
+                            return;
+                        }
                         // The size is known now: stop before allocating more than the storage can hold.
                         let free = tokio::task::block_in_place(|| free_space(&folder));
                         if !fits(Some(sz), offset, free) {
                             self.dispatch(&id, Event::Enospc);
                             return;
                         }
-                        // Pre-allocate once for a fresh file.
+                        // Pre-allocate once for a fresh file. On a card it is only emptied: sizing it there writes
+                        // zeros over the whole file first (`on_removable_card`).
                         let alloc = tokio::task::block_in_place(|| {
                             if file.metadata().map(|m| m.len()).unwrap_or(0) != sz && offset == 0 {
-                                file.set_len(sz)
+                                file.set_len(if on_removable_card(&folder) { 0 } else { sz })
                             } else {
                                 Ok(())
                             }
@@ -751,7 +777,8 @@ impl Downloads {
         let Some((ticket, mut next)) = self.side_ticket(id, Clone::clone) else { return Ok(false) };
         if next.state != State::Downloading { return Ok(false); }
         Self::retire_checkpoint(&mut next);
-        let path = sidecar_path(Path::new(&next.folder), &next.name);
+        let folder = Path::new(&next.folder);
+        let path = sidecar_path(folder, &next.name);
         let mut zero = Sidecar::new(&sidecar_url(&next), &next.name, next.size, next.validator.clone());
         zero.origin = Self::keep_stamp(&next, &zero.segments).or_else(|| sidecar_origin(&next));
         let failed = |e: io::Error| io_event(&e, MAX_ATTEMPTS);
@@ -771,7 +798,8 @@ impl Downloads {
         if !self.save() { return Err(Event::StorageGone); }
         if self.side_ticket(id, |r| r.state) != Some((epoch, State::Downloading)) { return Ok(false); }
         file.set_len(0).map_err(failed)?;
-        if let Some(size) = next.size {
+        // Growing a file on removable storage writes zeros over the entire file.
+        if let Some(size) = next.size.filter(|_| !on_removable_card(folder)) {
             file.set_len(size).map_err(failed)?;
         }
         Ok(true)
@@ -786,6 +814,11 @@ impl Downloads {
                 (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r), checked)
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
+        // A FAT32 card can never hold a file over 4 GB: refused before the part file is made, not when the write stops
+        // at 4 GB, so nothing is left on the card.
+        if total.is_some_and(|t| too_big_for_card(t, card_fat(&folder))) {
+            return Err(Event::FileTooLarge);
+        }
         std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
         let part = part_path(&folder, &name);
         let side_path = sidecar_path(&folder, &name);
@@ -818,7 +851,10 @@ impl Downloads {
                 if !fits(Some(t), 0, free_space(&folder)) {
                     return Err(Event::Enospc);
                 }
-                file.set_len(t).map_err(|e| io_event(&e, 0))?;
+                // Not on a card: sizing the file there writes zeros over all of it first (`on_removable_card`).
+                if !on_removable_card(&folder) {
+                    file.set_len(t).map_err(|e| io_event(&e, 0))?;
+                }
             }
         }
         if can_resume(resumable, validator.as_deref(), total) {

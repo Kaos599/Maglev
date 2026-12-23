@@ -74,12 +74,237 @@ check('an earlier run\'s copy is checked only at the document Maglev made, in th
   && !/findFile\(pending/.test(saf));
 // A cut-off copy over 4 GB is not retried every minute (each try would write up to 4 GB to the card): it waits for the
 // folder to be picked again, a remove or a download again.
-check('a cut-off copy over 4 GB waits for the folder to be picked again',
-  /if \(copyNoAutoRetry\.contains\(id\)\) continue/.test(host) && /if \(copyNoAutoRetry\.contains\(key\)\) continue/.test(host)
-  && /if \(outcome\.notWhole && source\.length\(\) > FAT32_MAX_FILE\) \{\s*copyNoAutoRetry\.add\(key\)/.test(host)
-  && /if \(cutOffBig\) \{\s*copyNoAutoRetry\.add\(id\)/.test(host)
+check('a cut-off copy over 4 GB waits for a new pick unless freeing space can fix it',
+  ['id', 'key'].every((key) => host.includes(`if (copyFailures.waiting(${key}, SystemClock.elapsedRealtime())) continue`))
+  && host.includes('val waitForPick = outcome.notWhole && source.length() > FAT32_MAX_FILE && error != SafCopyTemp.NO_SPACE')
+  && host.includes('val waitForPick = cutOffBig && error != SafCopyTemp.NO_SPACE')
+  && host.includes('key, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (waitForPick) tree.toString() else null,')
+  && host.includes('id, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (waitForPick) treeStr else null,')
+  && host.split('oneOff = StorageManager.pickedKey(c, folder) != null').length === 3
   && /short = after == Landed\.SHORT/.test(saf)
   && (read(kt + 'MaglevEngineModule.kt').match(/EngineHost\.forgetCopyNoAutoRetry\(\)/g) || []).length === 2);
 
+check('both copy workers reject a lost grant before opening the picked tree',
+  host.includes('!StorageManager.pickedWritable(c, folder)') &&
+  host.includes('StorageManager.deliveryTree(c, id, folder) ?: continue') &&
+  /fun copyOneDownload[\s\S]*?!SafStorageManager\.hasPersistedPermission\(c, tree\)[\s\S]*?FOLDER_GONE[\s\S]*?copyNewFileIntoTree\(/.test(host));
+check('one-off paths reach both add calls, are checked on add and stay out of saved folders',
+  host.includes('!StorageManager.pickedWritable(c, opts["output_folder"] as String)') &&
+  host.includes('!StorageManager.pickedWritable(c, rawFolder)') &&
+  /!choice\.stagedLabel\) save/.test(read('components/add/useSaveTo.ts')));
+check('Settings restores a confirmed matching one-off grant as well as the default',
+  /if \(saves\) EngineHost\.forgetCopyNoAutoRetry\(\)\s+if \(persisted && \(saves \|\| direct \|\| stagingPath != null\)\) EngineHost\.retryPickedCopies\(tree\.toString\(\)\)/.test(module_.replace(/\/\/[^\n]*/g, '')));
+check('re-picking a persisted one-off tree lifts only its own short-copy hold',
+  module_.includes('EngineHost.retryPickedCopies(tree.toString())') &&
+  host.includes('copyFailures.picked(tree)') && module_.includes('persisted && (saves || direct || stagingPath != null)'));
+check('a running retry shows finishing progress before failure history',
+  host.includes('copyFailures.showFailure(DL_PREFIX + id, retrying)') && host.includes('val retrying = id != null && copying.contains(DL_PREFIX + id)'));
+check('phone recovery requires a durable destination before moving the source',
+  host.includes('StorageManager.moveRecorded(') && host.includes('StorageManager.recordPhoneMove(') &&
+  host.includes('StorageManager.movedTo(c, key) != null'));
+check('per-row copy destinations reach both lists and torrent telemetry',
+  (host.match(/it\["copy_target_path"\]/g) || []).length === 2 &&
+  read('modules/maglev-engine/src/snapshotMapping.ts').includes('copyTargetPath: s.copyTargetPath'));
+const publication = host.slice(host.indexOf('private fun withFileMissing('), host.indexOf('private fun ', host.indexOf('private fun withFileMissing(') + 12));
+check('Settings reset leaves unpublished staged links and torrents in recoverable failure',
+  !publication.includes('!hasTree') && publication.includes('StorageManager.destinationLost(DL_PREFIX + id') &&
+  publication.includes('StorageManager.destinationLost(id,') &&
+  publication.includes('val copyFailed = failedBefore || stuck || lostDestination') &&
+  publication.includes('val copyFailed = lostDestination ||'));
+check('a lost destination cannot trigger a Saved notice for a link or torrent',
+  /val lost = c != null && reportLostDestination[\s\S]*?if \(!lost && c != null && CompletionPolicy/.test(host) &&
+  /val lost = reportLostDestination\(c, DL_PREFIX \+ id, folder, key, id, name\) \{\s+stagedDownloadTree\(c, d, id, it\)\s+\}\s+if \(lost\) continue\s+batchDoneLock.register\(key\) \{\s+noticeBatch.recordSaved/.test(host));
+const poll = host.slice(host.indexOf('private fun pollLocked'), host.indexOf('private fun copyCannotStart'));
+check('claim both copy kinds before service reconciliation and start only afterward',
+  /copyStagedTorrents\(torrents\)[\s\S]*copyStagedDownloads\(downloads\)[\s\S]*driveService\([\s\S]*copies\.forEach \{ it\.start\(\) \}/.test(poll) &&
+  (host.match(/ioScope\.launch\(start = CoroutineStart\.LAZY\)/g) || []).length >= 2);
+check('copy work holds the service and defers auto exit',
+  /val realWork = .*copying\.isNotEmpty\(\)/.test(host) && /fun checkAutoExit[\s\S]{0,180}copying\.isNotEmpty\(\)/.test(host));
+check('both completion edges wait for publication even with a retained URI',
+  /val finished = isFinished\(t\) && !awaitingPublication/.test(host) &&
+  /st == "finished" && awaitingPublication[\s\S]*?prevDownloadState\[id\] = "copying"\s+continue/.test(host) &&
+  /fun awaitingPublication[\s\S]{0,500}StorageManager\.publishedTree/.test(host));
+check('a published folder wins over Settings for both telemetry and copy dispatch',
+  (host.match(/StorageManager\.deliveryTree\(/g) || []).length >= 4 &&
+  /fun deliveryTree[\s\S]{0,200}receiptTree\(context, id, folder\) \?: copyTree\(context, folder\)/.test(storageMgr));
+const downloadTree = host.split('private fun stagedDownloadTree(')[1]?.split('\n    }')[0] ?? '';
+const downloadCopies = host.split('private fun copyStagedDownloads(').at(-1).split('private fun copyOneDownload(')[0];
+check('staged links preserve receipts and one-off picks, and never fall back from a missing pinned destination',
+  /if \(d\["delivery_tree"\] == null\) return StorageManager\.deliveryTree\(c, key, folder\)/.test(downloadTree) &&
+  /StorageManager\.publishedTree\(c, key, folder\) \?: StorageManager\.downloadTree\(c, d\)/.test(downloadTree) &&
+  publication.includes('stagedDownloadTree(c, d, id, it)') &&
+  downloadCopies.includes('stagedDownloadTree(c, d, id, folder) ?: continue'));
+const downloadAdd = host.split('fun addDownload(')[1].split('\n    }')[0];
+check('a checked one-off link add validates the grant before binding its duplicate plan',
+  /!StorageManager\.pickedWritable[\s\S]*?return Json\.failure\("STORAGE_UNAVAILABLE"[\s\S]*?downloadDestination\(c, opts\)[\s\S]*?bindDownloadTree[\s\S]*?checkDownload\(c, url, opts, null, tree\)[\s\S]*?nativeAddDownload/.test(downloadAdd));
+const transfer = read('native/maglev-core/src/http_dl/driver/transfer.rs');
+const restartWhole = transfer.split('fn restart_whole(')[1].split('\n    }')[0];
+check('a server-sent whole file resets the durable checkpoint and leaves removable cards unallocated',
+  /Effect::TruncatePart\) \{\s*match tokio::task::block_in_place\(\|\| self\.restart_whole/.test(transfer) &&
+  /staged\.commit\(\)[\s\S]*?if !self\.save\(\)[\s\S]*?file\.set_len\(0\)[\s\S]*?next\.size\.filter\(\|_\| !on_removable_card\(folder\)\)[\s\S]*?file\.set_len\(size\)/.test(restartWhole));
+check('a late claim rechecks the durable receipt before starting another copy',
+  ['key', 'id'].every(key => {
+    const claim = host.slice(host.indexOf('if (!copying.add(' + key + '))'), host.indexOf('if (!copying.add(' + key + '))') + 360);
+    const checkAt = claim.indexOf('if (StorageManager.publishedTree(c, ' + key + ', folder) != null) return@launch');
+    return checkAt > 0 && checkAt < claim.indexOf('copyOne');
+  }));
+check('save the publication and exact document in one durable edit before staged cleanup',
+  /fun markCopied\([\s\S]{0,650}copiedUriKey\(id\)[\s\S]{0,120}\.commit\(\)/.test(storageMgr) &&
+  host.includes('markCopied(c, key, folder, tree.toString(), created.toString())'));
+check('Open folder uses the published tree after Settings changes for links and torrents',
+  host.includes('FileActions.openFolder(c, folder, id)') && host.includes('FileActions.openFolder(c, at, DL_PREFIX + id)') &&
+  files.includes('StorageManager.deliveryTree(context, id, outputFolder)'));
+check('a copy-only service shows Finishing and keeps the last worker visible',
+  host.includes('copying.isNotEmpty() && summary.active == 0') && host.includes('DownloadNoticeText.CHILD_FINISHING'));
+check('torrent removal and seed cleanup keep the published folder',
+  host.includes('val treeStr = StorageManager.deliveryTree(c, id, folder)\n') &&
+  storageMgr.includes('val tree = deliveryTree(context, id, outputFolder)') &&
+  storageMgr.includes('copy.tree') && storageMgr.includes('copy.name(rel)'));
+const restart = host.slice(host.indexOf('private fun headlessStartLocked'), host.indexOf('// region', host.indexOf('private fun headlessStartLocked')));
+check('headless restart counts both kinds of unfinished publication before the zero-work veto',
+  /val counted = .*deliveryWork[\s\S]*RestartPolicy.decide\(intent.copy/.test(restart) &&
+  /fun deliveryWork[\s\S]{0,900}awaitingPublication[\s\S]{0,450}DL_PREFIX/.test(host) &&
+  /RestartPrefs.recordTick.*copying/.test(host));
+check('a new selection retires the receipt durably before the include set changes and keeps the original tree',
+  /fun changeSelection[\s\S]{0,1600}reopenPublication[\s\S]{0,400}refreshTargetSpace\(\)[\s\S]{0,150}call\(update\)/.test(host) &&
+  /fun reopenPublication[\s\S]{0,700}\.commit\(\)/.test(storageMgr) && storageMgr.includes('pendingTreeKey'));
+check('a stale copy cannot commit the new selection',
+  /synchronized\(selectionLock\)[\s\S]{0,350}selectionVersion[\s\S]{0,300}markCopied\(c, id, folder, treeStr/.test(host));
+check('the pending Saved edge survives process death and is consumed after delivery',
+  /rememberDelivery[\s\S]{0,2000}noticeBatch.recordSaved/.test(host) &&
+  /NoticePoster.postBatchDone\(done, open\)[\s\S]{0,200}acknowledgeDeliveries/.test(host) &&
+  /fun acknowledgeDeliveries[\s\S]{0,500}forgetDelivery/.test(host) &&
+  host.includes('StorageManager.deliveryPending('));
+check('failed subtitle fetch waits for publication before saying Saved',
+  /if \(staged && copied == null\) return[\s\S]{0,150}if \(!failed\)/.test(read(kt + 'videosites/SubtitleStaging.kt')));
+for (const name of ['SubtitleStaging', 'LyricsStaging']) {
+  const source = read(kt + 'videosites/' + name + '.kt');
+  check(name + ' waits for the exact copied URI even without a default tree',
+    !source.includes('StorageManager.customUri(context)') &&
+    /StorageManager.isStagingPath\(context, folder\)[\s\S]{0,300}if \(staged && copied == null\) return/.test(source));
+}
+check('seed cleanup reserves only a still-published selection under the selection lock',
+  /synchronized\(selectionLock\)[\s\S]{0,180}isCopied\(c, id, folder, treeStr\)[\s\S]{0,170}freeingAtStop.add\(id\)/.test(host));
+check('restart bookkeeping still counts delivery while the Saved action is prepared',
+  /RestartPrefs.recordTick.*pendingSaved/.test(host) && /fun pendingSaved[\s\S]{0,350}deliveryPending/.test(host));
+check('a published phone recovery also gives sidecars a final path',
+  (host.match(/copiedUri\(c, DL_PREFIX \+ it\) \?: StorageManager.movedTo/g) || []).length >= 2);
+const linkDetect = host.split('private fun detectDownloadCompletions')[1].split('// endregion')[0];
+check('headless link delivery restores an owed notice after a successful publication',
+  /fun deliveryWork[\s\S]{0,1100}deliveryPending\(c, DL_PREFIX \+ id/.test(host) &&
+  linkDetect.includes('StorageManager.deliveryPending(c, key, folder)') && linkDetect.includes('StorageManager.linkCompleted('));
+check('link copy persists its notice before publishing and the batch acknowledges video and link keys',
+  /fun copyOneDownload[\s\S]{0,700}rememberDelivery\(c, key, folder\)[\s\S]{0,260}return\s*\}[\s\S]{0,700}copyNewFileIntoTree\(/.test(host) &&
+  host.includes('DL_PREFIX + item.key.removePrefix(DownloadNoticeModel.keyOfDownload(""))') &&
+  host.includes('forgetDelivery(c, deliveryKey(item))'));
+check('a known size limit never arms an ordinary retry on either path',
+  (host.match(/val waitForPick = .*\|\| error == SafCopyTemp\.TOO_BIG/g) || []).length === 2);
+check('retry timers hold the service, background restart and auto exit',
+  /val realWork = [\s\S]{0,220}hasTimedRetry/.test(host) &&
+  /RestartPrefs.recordTick[\s\S]{0,200}hasTimedRetry/.test(host) &&
+  /fun checkAutoExit[\s\S]{0,200}hasTimedRetry/.test(host));
+const healthDriver = read(kt + 'service/StorageHealthDriver.kt');
+check('the space snapshot carries both drive identities and free figures across JNI',
+  storageMgr.includes('mapOf("free" to free, "drives" to drives, "staging" to root,') &&
+  storageMgr.includes('"published" to published.toList(), "reopened" to reopened') &&
+  host.includes('nativeSetTargetFree(bytes ?: -3L, Json.toJson(picked))'));
+check('picked space reaches the engine before governance and on later guard polls',
+  healthDriver.includes('val fs = EngineHost.refreshTargetSpace()') &&
+  /fun pushTargetFree\(\)[\s\S]{0,300}EngineHost.refreshTargetSpace\(\)/.test(healthDriver) &&
+  host.includes('StorageManager.pickedSpaces(') && host.includes('nativeSetTargetFree(bytes ?: -3L,'));
+check('default and picked cards are measured before manual and automatic resumes and retries',
+  ['resumeDownload', 'resumeTorrent', 'resumeAll', 'resumeExempt', 'retryDownload', 'retryOnControl'].every(name => {
+    const body = host.split('fun ' + name + '(')[1].split('\n    }')[0];
+    return body.includes('refreshTargetSpace()') && !/native(?:Resume|RetryDownload)[\s\S]*refreshTargetSpace/.test(body);
+  }));
+const refresh = host.split('fun refreshTargetSpace()')[1].split('\n    }')[0];
+const publish = host.split('fun setTargetFree(')[1].split('\n    }')[0];
+check('manual resumes and retries pass through the restart code even if the engine stops during publication',
+  ['resumeDownload', 'resumeTorrent', 'resumeAll', 'resumeExempt', 'retryDownload'].every(name => {
+    const body = host.split('fun ' + name + '(')[1].split('\n    }')[0];
+    return body.includes('refreshTargetSpace().let { if (!isOk(it)) return it }');
+  }) &&
+  refresh.includes('val sent = setTargetFree(StorageGuard.targetFreeUpdate(fs))') &&
+  refresh.includes('if (isOk(sent) && isOk(fs)) fs else sent') &&
+  publish.includes('if (!initialized) return Json.failure("NOT_INITIALIZED"') &&
+  publish.includes('return call { NativeCore.nativeSetTargetFree(bytes ?: -3L, Json.toJson(picked)) }'));
+check('both startup lifts recheck picked destinations',
+  read('native/maglev-core/src/engine/tick.rs').includes('picked_root(') &&
+  read('native/maglev-core/src/http_dl/driver/govern.rs').includes('picked_root('));
+const posterSource = read(kt + 'service/NoticePoster.kt');
+check('enqueue alone never retires Saved or removes the last service work',
+  /NoticePoster.postBatchDone\(done, open\) \{[\s\S]{0,100}acknowledgeDeliveries/.test(host) &&
+  /fun pendingSaved[\s\S]{0,230}pendingBatchPosts/.test(host) &&
+  /Notifications.post\(c, e.id, notice\)[\s\S]{0,260}req.delivery/.test(posterSource));
+check('both copy paths wait for a pick on a confirmed missing grant',
+  (host.match(/val waitForPick = .*grantRevoked\(c, tree\)/g) || []).length === 2 &&
+  /fun grantRevoked[\s\S]{0,200}hasPersistedPermission/.test(host));
+const dispatchSource = read('native/maglev-core/src/http_dl/driver/dispatch.rs');
+const torrentControl = read('native/maglev-core/src/engine/control.rs');
+check('completed staged selections are reserved even outside the download slots',
+  torrentControl.indexOf('self.downloads.pending_copy_drive(') >= 0 &&
+  torrentControl.indexOf('self.downloads.pending_copy_drive(') < torrentControl.indexOf('crate::scheduler::download_slots(') &&
+  /State::Finished \| State::Verifying[\s\S]{0,120}pending_copy_drive/.test(dispatchSource) &&
+  dispatchSource.includes('targets.published.contains(&key)'));
+check('a batch cancellation before dispatch checks its own delivery',
+  posterSource.includes('batches.cancelLatest()') && posterSource.includes('req.delivery?.cancelled == true') &&
+  posterSource.includes('e.wanted?.delivery?.batch === batch'));
+const downloadGovern = read('native/maglev-core/src/http_dl/driver/govern.rs');
+check('manual, startup and automatic resumes charge the whole selection to the target',
+  dispatchSource.includes('self.resume_bound(&folder, size, held, others, guard, target.as_ref())') &&
+  torrentControl.includes('self.selection_room(id, h.output_folder(), total, progress)') &&
+  torrentControl.includes('self.downloads.resume_bound(folder, Some(total), progress, others, guard, reopened.as_ref())') &&
+  (downloadGovern.match(/self.resume_bound\(folder, f.size, f.held, others, (?:tagged|false), target.as_ref\(\)\)/g) || []).length === 2);
+check('confirmed link trees reach capacity and debt checks independently of the current folder',
+  storageMgr.includes('DownloadTree.resolve(key, null) { tree }?.let { "download:$key" }') &&
+  storageMgr.includes('bindings.keys.any { it.startsWith(DOWNLOAD_TREE_PREFIX) }') &&
+  dispatchSource.includes('self.download_target(r.delivery_tree.as_deref())') &&
+  dispatchSource.includes('Path::new(&r.folder), r.delivery_tree.as_deref())') &&
+  downloadGovern.includes('self.download_target(f.delivery_tree.as_deref())') &&
+  downloadGovern.includes('!startup || target.is_some()'));
+check('both automatic and manual torrent recovery pass separate copy space',
+  healthDriver.includes('targetFree = { id, folder -> targetFor(id, folder, fs) }') &&
+  healthDriver.includes('reserveBlocked, targetFor(id, folder, fs)') &&
+  !healthDriver.includes('minOf(free, picked)'));
+check('old and partial Saved batches are edited before dispatch',
+  host.includes('NoticePoster.forgetBatchItem(key)') && posterSource.includes('batches.forget(key)') &&
+  posterSource.includes('val content = delivery?.content') && posterSource.includes('req.delivery?.cancelled == true || req.quiet'));
+check('active writers and startup use the expanded tree and finished rows honor scoped refusals',
+  torrentControl.includes('reopened_target(id, h.output_folder())') &&
+  read('native/maglev-core/src/engine/tick.rs').includes('reopened_target(id, handle.output_folder())') &&
+  dispatchSource.includes('targets.rejected.contains('));
+check('removal cannot slip between draining the open batch and tracking the poster request',
+  ['observe', 'flush', 'forget'].every(method =>
+    host.includes('synchronized(batchDoneLock) {\n            noticeBatch.' + method + '(')));
+const selection = torrentControl.split('pub fn set_file_priorities(')[1].split('// ---- remove')[0];
+check('live expansions check proposed bytes under admission before peer writes',
+  [selection, torrentControl.split('pub fn set_included_files(')[1].split('fn check_expansion(')[0]].every(body =>
+    /downloads.admission\(\)[\s\S]*self.check_expansion\([\s\S]*\.update_only_files[\s\S]*drop\(_?admission\)/.test(body)) &&
+  /fn check_expansion\([\s\S]*included.contains[\s\S]*selection_room[\s\S]*ErrorCode::DiskFull/.test(torrentControl) &&
+  /call\(update\)[\s\S]{0,300}DISK_FULL[\s\S]{0,300}restorePublication/.test(host));
+check('changing Settings never clears tree-scoped size refusals',
+  !storageMgr.includes('clearAllCopyTooBig') && host.includes('copyTooBigTree(c, key) != treeStr'));
+check('a removed row cannot register a completion from a captured poll',
+  /batchDoneLock.beginPoll\(\)[\s\S]{0,150}transferList\(\)/.test(host) &&
+  host.includes('batchDoneLock.invalidate(key)') &&
+  (host.match(/batchDoneLock.register\(key\) [\s\S]{0,250}noticeBatch.recordSaved/g) || []).length === 2);
+check('a removed row cannot recreate a missing-destination alert from the old poll',
+  /batchDoneLock.register\(notice\) \{\s+if \(copyFailures.restore\(key\)\) announceCopyFailed/.test(host));
+const change = host.split('private fun changeSelection(')[1].split('fun removeFiles(')[0];
+check('a committed smaller selection rechecks a size refusal and retires the old worker',
+  /call\(update\)[\s\S]*isOk\(result\)[\s\S]*selectionShrinks[\s\S]*selectionVersion.remove\(id\)[\s\S]*forgetCopyFailure\(id\)[\s\S]*setTargetFree/.test(change));
+const removal = host.split('fun removeFiles(')[1].split('fun reannounce(')[0];
+check('the poll cannot acquire a completion while removal retires its notice',
+  /synchronized\(pollLock\) \{[\s\S]*nativeRemoveFiles[\s\S]*dropFinishedNotice/.test(removal));
+check('only a successful reduction in largest file retires the size hold',
+  /nativeRemoveFiles[\s\S]*isOk\([\s\S]*removedLargest[\s\S]*forgetCopyFailure/.test(removal));
+check('both selection routes share the receipt and check current default and picked capacity',
+  module_.includes('EngineHost.setIncludedFiles(id, indices)') &&
+  (host.match(/changeSelection\(id,/g) || []).length === 2 &&
+  /reopenPublication[\s\S]{0,450}refreshTargetSpace\(\)/.test(host) &&
+  /fun refreshTargetSpace\(\)[\s\S]{0,100}synchronized\(targetSpaceLock\)[\s\S]{0,120}freeSpace\(\)[\s\S]{0,150}targetFreeUpdate\(fs\)/.test(host));
+check('removal reads the affected selection inside the lock and stale workers cannot restore its refusal',
+  /synchronized\(selectionLock\)[\s\S]*nativeGetDetail[\s\S]*nativeRemoveFiles/.test(removal) &&
+  /grantRevoked\(c, tree\)[\s\S]{0,170}synchronized\(selectionLock\)[\s\S]{0,180}selectionVersion\[id\] !== version[\s\S]{0,380}noteCopyFailure\(id/.test(host));
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nAll download-native checks passed');

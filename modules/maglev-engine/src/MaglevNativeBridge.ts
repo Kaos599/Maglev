@@ -198,7 +198,7 @@ const USER_ACTION_METHODS: readonly string[] = [
   // Limits
   'setGlobalLimits', 'setTorrentLimits', 'setTorrentStopWhenDone', 'setDownloadLimits',
   // Link downloads
-  'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'resolveExistingDownload', 'retryDownload', 'removeDownload',
+  'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'resolveExistingDownload', 'retryDownload', 'removeDownload', 'moveToPhoneStorage',
   'allowLanHost', 'refreshDownloadUrl',
   // Debrid: sign-in, lookups and everything that changes a job
   'debridConnectStart', 'debridConnectPoll', 'debridSaveKey', 'debridCheck', 'addDebridTorrent', 'debridJobAction',
@@ -1037,6 +1037,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public shareDownload(id: string): Promise<EngineResult> {
     return this.route('shareDownload', id);
+  }
+  public moveToPhoneStorage(id: string): Promise<EngineResult<{ folder: string; name?: string }>> {
+    return this.route('moveToPhoneStorage', id);
   }
   /** Never throws: any failure is an empty list. Unknown tags are dropped. */
   public async getActiveBlocks(): Promise<ActiveBlock[]> {

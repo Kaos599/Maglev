@@ -348,9 +348,20 @@ async function main() {
   check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
   check('video card: a height the phone can\'t play is not a chip while another plays, and the card says when one was skipped',
     /\.filter \{ !\(plays && it\.value\.wontPlay\) \}/.test(flow) && /QuickShareText\.WONT_PLAY else if \(skipped\) lines \+= QuickShareText\.TALLER_WONT_PLAY/.test(flow) && /\(want == null \|\| it\.height <= want\)/.test(flow));
-  check('video card: Download anyway passes anyway to the job, which saves it and skips its space check, as a queued job does',
+  check('a known card size limit offers More options without a free-space or queue override',
+    /val row = if \(tooBig\) \{\s*listOf\(VButton\(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = true, enabled = !leaving\)\)\s*\} else if \(low != null\)/.test(flow) &&
+    /if \(tooBig\) emptyList\(\) else if \(low != null\)/.test(flow));
+  check('a stale card tap cannot bypass the selected audio or video file limit',
+    /if \(phase == Phase.VIDEO && selectedSpace\(\)\?\.tooBigForCard == true\) return false/.test(flow) &&
+    /if \(!asks\) return if \(audio\) v.lowAudio else v.lowVideo/.test(flow) &&
+    /picked == null[\s\S]{0,100}VideoSiteInfo.pick\(v.info, jobQuality\(\)\)[\s\S]{0,100}Admission.tooBigForCard\(row.outputBytes, v.askFat\)/.test(flow) &&
+    flow.includes('EngineHost.freeSpace()["fatCard"] == true') &&
+    flow.includes('low(row?.estBytes, row?.outputBytes)') && flow.includes('low(audioChoice?.needBytes, audioChoice?.outputBytes)') &&
+    /fun download\(anyway: Boolean = false, queued: Boolean = false\) \{\s*if \(!downloadEnabled\(\)\) return/.test(flow));
+  check('video card: Download anyway passes anyway to the job, which saves it and skips only the temporary shortage, as a queued job does',
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
-      && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /if \(!j\.optBoolean\("anyway"\) && !j\.optBoolean\("queued"\)\) \(audio\?\.needBytes \?: option\?\.estBytes\)/.test(jobs));
+      && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /val checkRoom = !j\.optBoolean\("anyway"\) && !j\.optBoolean\("queued"\)/.test(jobs)
+      && /val low = QuickShareAdd.lowSpace\(need, output\)\s*if \(low != null && \(low.tooBigForCard \|\| checkRoom\)\)/.test(jobs));
   check('video card: a JioSaavn album or list is a playlist on the card and in its job (Choose videos, not the first song)',
     /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(c, url\)\) \{ playlist\(c, id\)/.test(jobs));
   const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');

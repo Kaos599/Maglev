@@ -27,7 +27,7 @@ object FileActions {
             }
         }
         // [treeUri] is the folder a copy was saved in, which may not be the one picked now.
-        val tree = treeUri ?: StorageManager.customUri(context) ?: return null
+        val tree = treeUri ?: StorageManager.copyTree(context, outputFolder) ?: return null
         val parsed = Uri.parse(tree)
         if (!altSafPath.isNullOrEmpty()) {
             SafStorageManager.findInTree(context, parsed, altSafPath)?.uri?.let { return it }
@@ -62,7 +62,7 @@ object FileActions {
     /** The file isn't on a POSIX path and the folder it would be in is a picked folder Maglev no longer holds a grant for. */
     private fun folderGrantLost(context: Context, outputFolder: String, relPath: String, treeUri: String?): Boolean {
         if (File(outputFolder, relPath).exists()) return false
-        val tree = treeUri ?: StorageManager.customUri(context) ?: return false
+        val tree = treeUri ?: StorageManager.copyTree(context, outputFolder) ?: return false
         return !SafStorageManager.hasPersistedPermission(context, Uri.parse(tree))
     }
 
@@ -130,8 +130,8 @@ object FileActions {
      * ("Invalid URI") and drops the user on the launcher. That happens after startActivity returns, so it cannot be
      * caught; those versions go straight to the Downloads list, which always opens.
      */
-    fun openFolder(context: Context, outputFolder: String): String? {
-        val docUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) folderDocumentUri(context, outputFolder) else null
+    fun openFolder(context: Context, outputFolder: String, id: String? = null): String? {
+        val docUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) folderDocumentUri(context, outputFolder, id) else null
         if (docUri != null) {
             val view = Intent(Intent.ACTION_VIEW)
                 .setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
@@ -143,8 +143,8 @@ object FileActions {
         return if (start(context, fallback, "") == null) null else "No file manager could open this folder"
     }
 
-    private fun folderDocumentUri(context: Context, outputFolder: String): Uri? {
-        val tree = StorageManager.customUri(context)
+    private fun folderDocumentUri(context: Context, outputFolder: String, id: String?): Uri? {
+        val tree = if (id == null) StorageManager.copyTree(context, outputFolder) else StorageManager.deliveryTree(context, id, outputFolder)
         if (tree != null && StorageManager.isStagingPath(context, outputFolder)) {
             val t = Uri.parse(tree)
             return DocumentsContract.buildDocumentUriUsingTree(t, DocumentsContract.getTreeDocumentId(t))

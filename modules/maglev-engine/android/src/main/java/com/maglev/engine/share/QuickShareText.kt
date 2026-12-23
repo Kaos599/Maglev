@@ -44,6 +44,9 @@ object QuickShareText {
     const val ENGINE_FAILED = "Maglev couldn't start. Open the app and try again."
 
     /** The low-space line: the space to free, as formatted by the card. Mirrors `quickShareCopy.notEnoughSpace`. */
+    /** A file over 4 GB for a folder on a FAT32 SD card. Same words as the engine's FILE_TOO_LARGE and the app's sheets (CARD_TOO_BIG_TEXT in utils/downloadCopy.ts). */
+    const val TOO_BIG_FOR_CARD = "This file is bigger than the card's format allows (4 GB). Use phone storage."
+
     fun notEnoughSpace(shortfall: String, othersPending: Boolean) =
         "Not enough space. Free up $shortfall to download this." + if (othersPending) " Your other downloads are using the rest." else ""
 
@@ -285,7 +288,7 @@ object VideoErrorSteps {
     fun jobAction(code: String?): String = when (code) {
         "SITE_UPCOMING" -> "try_again"
         "SITE_PROTECTED", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE", "SITE_RATE_LIMITED" -> "show"
-        "PERMISSION", "DISK_FULL" -> "storage"
+        "PERMISSION", "DISK_FULL", "FILE_TOO_LARGE" -> "storage"
         else -> {
             val (main, second) = of(code)
             when (if (main != ErrorStep.CLOSE) main else second ?: ErrorStep.CLOSE) {

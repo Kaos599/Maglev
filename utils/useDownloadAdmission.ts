@@ -3,7 +3,8 @@ import { AppState } from 'react-native';
 import { useFocusEffect, useIsFocused } from 'expo-router';
 import { maglevEngine, type FreeSpace } from 'maglev-engine';
 import { useEngineTelemetry } from '../context/EngineContext';
-import { admissionFree, admit, biggestPending, pendingNeedOf, pendingOnDrive, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';
+import { admissionSpace, admit, biggestPending, cardOwedOf, pendingNeedOf, pendingOnDrive, tooBigForCard, usableEstimate, type AdmissionOutcome, type AdmissionSample, type PendingHolder } from './admission';
+import { CARD_TOO_BIG_TEXT } from './downloadCopy';
 import { noSpaceBody } from './admissionCopy';
 
 /** How often a sheet that says "Not enough space" looks again, so space freed in another app lets the download go. */
@@ -15,18 +16,22 @@ export const SPACE_RECHECK_MS = 5000;
  * Free up space). The last answer is kept while `active` is off, so a preview that is starting still shows it.
  * `recheck` reads it at once; only the newest read's answer is kept.
  */
-export function useFreeSpace(active: boolean, folder?: string): { free: FreeSpace | null; recheck: () => Promise<void> } {
-  const [free, setFree] = useState<FreeSpace | null>(null);
+export function useFreeSpace(active: boolean, folder?: string): { free: FreeSpace | null; sample?: AdmissionSample; recheck: () => Promise<void> } {
+  const { telemetry, downloads } = useEngineTelemetry();
+  const rows = useRef<AdmissionSample>({ torrents: telemetry.torrents, downloads });
+  rows.current = { torrents: telemetry.torrents, downloads };
+  const [reading, setReading] = useState<{ free: FreeSpace; sample: AdmissionSample; folder?: string } | null>(null);
   const seq = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
   const recheck = useCallback(async () => {
     const n = ++seq.current;
     try {
+      const sample = rows.current;
       const res = await maglevEngine.getFreeSpace(folder ?? null);
-      if (n === seq.current) setFree(res.ok ? res : null);
+      if (n === seq.current) setReading(res.ok ? { free: res, sample, folder } : null);
     } catch {
-      if (n === seq.current) setFree(null);
+      if (n === seq.current) setReading(null);
     }
   }, [folder]);
   useEffect(() => {
@@ -45,7 +50,7 @@ export function useFreeSpace(active: boolean, folder?: string): { free: FreeSpac
       if (activeRef.current) void recheck();
     }, [recheck]),
   );
-  return { free, recheck };
+  return reading && reading.folder === folder ? { ...reading, recheck } : { free: null, recheck };
 }
 
 /**
@@ -73,6 +78,8 @@ export interface DownloadAdmission {
   holder: PendingHolder | null;
   /** Reads free space again now (the banner's Check again). */
   recheck: () => Promise<void>;
+  /** The file is over 4 GB and the folder is on a FAT32 SD card: no amount of freed space lets it in. */
+  tooBigForCard?: boolean;
 }
 
 /**
@@ -81,30 +88,39 @@ export interface DownloadAdmission {
  * treated as unknown rather than refused (`usableEstimate`). `folder`: the folder picked for this one download. While the selection doesn't fit, free space is read
  * again every few seconds, so the Start button turns on as soon as there is room.
  */
-export function useDownloadAdmission(size: number | null | undefined, active: boolean, opts?: { estimate?: boolean; folder?: string }): DownloadAdmission {
+export function useDownloadAdmission(
+  size: number | null | undefined,
+  active: boolean,
+  opts?: { estimate?: boolean; folder?: string; largestFile?: number | null },
+): DownloadAdmission {
   const { telemetry, downloads } = useEngineTelemetry();
-  const { free, recheck } = useFreeSpace(active, opts?.folder);
-  const freeBytes = free ? admissionFree(free) : null;
+  const { free, sample, recheck } = useFreeSpace(active, opts?.folder);
   const pending = useMemo(() => pendingOnDrive(free?.path, telemetry.torrents, downloads, free), [free, telemetry.torrents, downloads]);
-  const pendingNeed = pendingNeedOf(pending.torrents, pending.downloads);
+  // Staged to an SD card, the card is judged on its own: what is still to be copied there (cardOwedOf).
+  const space = free ? admissionSpace(free, pendingNeedOf(pending.torrents, pending.downloads, free.path, sample), cardOwedOf(free, telemetry.torrents, downloads, sample)) : null;
+  const pendingNeed = space?.pendingNeed ?? 0;
   const holder = useMemo(() => biggestPending(pending.torrents, pending.downloads), [pending]);
   const selection = opts?.estimate ? usableEstimate(size, free?.totalBytes) : size;
   const outcome =
-    freeBytes !== null && selection
+    space && selection
       ? admit({
-          freeBytes,
+          freeBytes: space.freeBytes,
           pendingNeed,
-          stagingFactor: free?.mode === 'staging' ? 2 : 1,
+          stagingFactor: space.stagingFactor,
           selectionBytes: selection,
         })
       : null;
-  const doesntFit = outcome?.result === 'DoesntFit';
+  // A FAT32 card can never hold a file over 4 GB. Only a known size is held to it: a guess could refuse a file that fits.
+  // `largestFile`: the biggest file when `size` sums several (a batch); one file's sheet is that file.
+  const cardTooBig = !opts?.estimate && tooBigForCard(free, opts && 'largestFile' in opts ? opts.largestFile : size);
+  const doesntFit = outcome?.result === 'DoesntFit' || cardTooBig;
   useSpaceRecheck(active && doesntFit, recheck);
   return {
     free,
     outcome,
     doesntFit,
-    noSpace: doesntFit && outcome ? noSpaceBody(outcome, pendingNeed, holder) : undefined,
+    tooBigForCard: cardTooBig,
+    noSpace: cardTooBig ? CARD_TOO_BIG_TEXT : doesntFit && outcome ? noSpaceBody(outcome, pendingNeed, holder) : undefined,
     holder,
     recheck,
   };

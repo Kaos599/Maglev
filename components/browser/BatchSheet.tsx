@@ -48,7 +48,12 @@ export function BatchSheet({ items, onClose, onStart }: { items: FoundItem[] | n
     }
   };
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
-  const space = useDownloadAdmission(totals.knownBytes, items != null);
+  // The FAT32 card limit is per file: the biggest known one, not the batch's total.
+  const largestFile = useMemo(() => list.reduce<number | null>((m, i) => {
+    const s = knownSizeOf(i);
+    return typeof s === 'number' && (m === null || s > m) ? s : m;
+  }, null), [list]);
+  const space = useDownloadAdmission(totals.knownBytes, items != null, { largestFile });
   const { doesntFit } = space;
   const installers = list.some((i) => isInstaller(i));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
