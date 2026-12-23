@@ -317,6 +317,11 @@ async function main() {
     found({ ...player, mime: 'video/mp4; charset=binary' }) === 'Orchard episode 3.mp4'
     && found({ ...player, mime: 'video/webm' }) === 'Orchard episode 3.webm'
     && f.foundDetail(mk('token', { name: coded, ext: 'pqazxcv' })) === 'MP4');
+  check('a native probe may append the confirmed container to the identifier',
+    found({ ...player, probeName: coded + '.mp4', mime: 'video/mp4' }) === 'Orchard episode 3.mp4'
+    && found({ ...player, probeName: coded + '.WEBM', mime: 'video/webm' }) === 'Orchard episode 3.webm'
+    && found({ ...player, probeName: coded + '.mp4', mime: 'video/mp4', titleFirst: false }) === coded + '.mp4'
+    && found({ ...player, probeName: coded + '.pdf', mime: 'video/mp4' }) === coded + '.pdf');
   check('keep meaningful names, non-video identifiers, opt-out and unrelated file types',
     !d.isMeaninglessFileName(coded)
     && found({ ...player, mime: 'video/mp4', titleFirst: false }) === coded

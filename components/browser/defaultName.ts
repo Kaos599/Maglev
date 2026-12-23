@@ -202,11 +202,14 @@ export function foundMediaType(probed?: string | null, detected?: string | null)
  * a file type. Null means an ordinary name. An empty string means the type is still unknown.
  */
 export function tokenVideoExtension(name: string, mime?: string | null): string | null {
-  if (name.endsWith('.MASTER')) return null;
-  const id = /^([A-Za-z0-9_-]{20,})\.\d+\.[A-Z0-9_-]{6,}$/.exec(name)?.[1];
+  const ext = /^\s*video\//i.test(mime ?? '') ? mimeExt(mime) : '';
+  // The native probe can already have appended the confirmed container to the URL segment.
+  const segment = ext && name.toLowerCase().endsWith(ext) ? name.slice(0, -ext.length) : name;
+  if (segment.endsWith('.MASTER')) return null;
+  const id = /^([A-Za-z0-9_-]{20,})\.\d+\.[A-Z0-9_-]{6,}$/.exec(segment)?.[1];
   // A year in a release name is not evidence of an identifier.
   if (!id || !/[a-z]/.test(id) || !/[A-Z]/.test(id) || !/[a-zA-Z]\d[a-zA-Z]/.test(id)) return null;
-  return /^\s*video\//i.test(mime ?? '') ? mimeExt(mime) : '';
+  return ext;
 }
 
 /**

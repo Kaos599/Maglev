@@ -71,6 +71,9 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
     });
     await startFound(deps, video, { queued: true }, choose);
     check('queued batch resolves titles after learning a video type', seen.name === 'Orchard episode 3.mp4' && seen.queued);
+    deps.probeUrl = async () => ({ ok: true, name: token + '.mp4', contentType: 'video/mp4' });
+    await startFound(deps, video, {}, choose);
+    check('batch recognizes a token after the native probe appends the container', seen.name === 'Orchard episode 3.mp4');
     await startFound(deps, video, { name: 'Custom.mp4' }, choose);
     check('explicit name wins over a batch suggestion', seen.name === 'Custom.mp4');
     await startFound(deps, video);
