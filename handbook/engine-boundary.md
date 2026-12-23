@@ -176,16 +176,29 @@ For a staging-only tree, `pickFolder` can return `permissionPersisted: true` and
 `stagingPath` alongside a null `path`. Only Save to passes this private directory
 as the explicit folder. Android binds it to the picked tree before returning it.
 The directory survives in the engine record and never follows Settings. A lost
-grant blocks a new add or leaves the completed source for retry. While copying,
-`copy_progress` (`copyProgress`) is the fraction written, absent until known. An active retry takes precedence over the previous failure.
-A successful one-off pick re-enables cut-off copies for that tree only.
+grant blocks a new add or leaves the completed source for retry. An active retry
+takes precedence over the previous failure. A successful one-off pick re-enables
+cut-off copies for that tree only.
 
 Staged downloads and torrents in `listTorrents` and `onTelemetry` carry
 `copy_target_path` (`copyTargetPath`), resolved from each row’s bound tree.
-Null means an unknown volume. Direct rows omit it. Count remaining writes against
-the source drive and the whole outstanding copy against its destination, including
-when a new selection writes directly to that drive. Unknown destinations count
-conservatively. A verified phone move supersedes the old staging obligation.
+An active link copy keeps the tree captured when its worker was claimed, even
+when Settings changes. Null means an unknown volume. Direct rows omit the field.
+
+While a link copy is pending, `copy_progress` (`copyProgress`) is the fraction
+written in the current pass for Finishing, absent until known.
+`copy_admission_progress` (`copyAdmissionProgress`) is the fraction that can
+reduce the reservation. Explicit zero keeps the full reservation, including
+while writing a temporary file that may need a full second write.
+Older rows with no admission field use their copy progress. A running worker
+also carries `copy_attempt` (`copyAttempt`), a process-local number that changes
+on retry. Free-space samples credit progress only for the same attempt and
+destination. An unknown destination receives no credit.
+
+Count remaining writes against the source drive and the outstanding copy against
+its destination, including when a new selection writes directly to that drive.
+Unknown destinations count conservatively. A verified phone move supersedes the
+old staging obligation.
 
 Direct writes still require a writable filesystem path. The HTTP driver skips full-size preallocation on removable cards. A tree with only document access uses phone space for the full download, even when a provider might supply a seekable descriptor. The driver opens paths for parts and sidecars and reopens them after restart.
 
@@ -678,6 +691,8 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 **MP4 from a single MPEG-TS stream.** There is no switch. When the first probe of an HLS video stream finds one MPEG-TS track (`Resolved::remuxable_ts`: what used to end as `.ts`), Rust names it `.mp4` and saves `remux_to_mp4` on the record (`remuxToMp4` in the snapshot; a record from before the field loads as false and still finishes as `.ts`). An audio save (`extractAudio`) never sets it, and an fMP4 stream or separate video and audio don't need it. When its bytes are in, it waits in `verifying` with `muxNeeded: true` like a join. Kotlin (`MuxJob.remux`) rewraps `<name>.part` into `<name>` with `StreamMuxer.remux`: the join's `writeJoin` with the one file as both inputs, no re-encoding, the same temp-file-then-rename routes. It takes H.264 or H.265 with AAC or no sound (`canRewrap`) and stops when a track's clock steps back more than a second or ahead more than ten (`timeJumps`, an ad break spliced in at an `#EXT-X-DISCONTINUITY`). A rewrap that fails for any reason is reported as `nativeFinishMux(id, false, …)`, and Rust then finishes the download as the `.ts` it is (`keep_as_ts`): the wait is cleared and `<name>.part` is renamed to the `.ts` name (a free one if taken) under one lock, state `finished`, no error, so Retry has nothing to repeat. Only a rewrap whose `<name>.part` is gone ends `MUX_FAILED`. Killed mid-rewrap, the next start finds the same wait and rewraps again; an `<name>` already in place is reported as done, as for a join.
 
 **Publication.** A finished staged transfer remains in progress until its verified copy is recorded. The foreground service covers claimed copies. A failed attempt releases the worker while preserving the staged source. The Saved notification waits for publication. A completed group with any pending or failed child stays out of Clear finished. A receipt for the same transfer and staging folder retains its destination across restart, Settings changes and lost access. Restoring access allows opening that copy without publishing another.
+
+**Cancellation during a link copy.** Remove keeps a document already created in the picked folder. Delete file targets only a document identified as created by the current copy attempt, even when read-back fails. A failed or ambiguous deletion keeps a durable unresolved record. After process death that record is not automatically deleted by URI alone: a provider may reuse a document ID for somebody else's file.
 
 **Destination loss.** Clearing Settings after admission leaves the staged bytes in app storage. A finished link or torrent with no tree and no publication receipt for its ID and staging folder reports `copy_failed` even after restart. Picking a usable default lets ordinary staged transfers retry. One-off picks retain their own tree. A completed phone move or recorded publication stays complete.
 

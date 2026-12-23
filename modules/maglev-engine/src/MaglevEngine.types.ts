@@ -995,8 +995,12 @@ export interface DownloadSnapshot {
   copyPending?: boolean;
   /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
   copyTargetPath?: string | null;
-  /** While `copyPending`: how far the copy into the chosen folder is, 0 to 1. Absent when it hasn't started or can't be told. */
+  /** Fraction written in the current copy pass for Finishing. Absent until known. */
   copyProgress?: number;
+  /** Fraction of the copy that can reduce its reservation. Zero keeps the full reservation. */
+  copyAdmissionProgress?: number;
+  /** Process-local identity of the copy attempt that owns this progress and destination. */
+  copyAttempt?: number;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */

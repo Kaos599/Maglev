@@ -71,6 +71,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 import java.nio.ByteBuffer
@@ -308,8 +309,15 @@ object EngineHost {
     private var lastHeartbeat = 0L
 
     private val copying = ConcurrentHashMap.newKeySet<String>()
-    /** How far the running copy of a key is, 0 to 1, so a long Finishing shows its progress instead of a full bar. */
-    private val copyProgress = ConcurrentHashMap<String, Double>()
+    /** The claimed tree and both progress fractions travel together in every poll. */
+    private data class CopyProgress(
+        val tree: String,
+        val attempt: Long,
+        val display: Double? = null,
+        val admission: Double = 0.0,
+    )
+    private val nextCopyAttempt = AtomicLong()
+    private val copyProgress = ConcurrentHashMap<String, CopyProgress>()
     private val copyFailures = CopyFailures()
     // A worker can publish between completion detection and the service decision.
     @Volatile private var copyObserved = false
@@ -1349,7 +1357,8 @@ object EngineHost {
         if (res["downloads"] != null) {
             out["downloads"] = downloads.map { d ->
                 val id = d["id"] as? String
-                val stagingTree = if (c != null && id != null) (d["folder"] as? String)?.takeIf { staged(it) }?.let {
+                val progress = id?.let { copyProgress[DL_PREFIX + it] }
+                val stagingTree = progress?.tree ?: if (c != null && id != null) (d["folder"] as? String)?.takeIf { staged(it) }?.let {
                     StorageManager.deliveryTree(c, DL_PREFIX + id, it)
                 } else null
                 val missing = d["state"] == "finished" && id != null && missingDownloads.contains(id)
@@ -1390,7 +1399,9 @@ object EngineHost {
                         if (copyFailed) id?.let { k -> copyFailedWhy[DL_PREFIX + k] }?.let { w -> it["copy_failed_reason"] = w }
                         if (copyPending) {
                             it["copy_pending"] = true
-                            id?.let { k -> copyProgress[DL_PREFIX + k]?.let { p -> it["copy_progress"] = p } }
+                            progress?.display?.let { fraction -> it["copy_progress"] = fraction }
+                            if (progress != null) it["copy_attempt"] = progress.attempt
+                            it["copy_admission_progress"] = progress?.admission ?: 0.0
                         }
                     }
                 } else {
@@ -4239,8 +4250,10 @@ object EngineHost {
             DownloadFileCheck.Seen.ABSENT -> {}
         }
         val key = DL_PREFIX + id
-        StorageManager.clearCopied(c, key)
-        StorageManager.clearMovedTo(c, key)
+        synchronized(downloadReceiptLock) {
+            StorageManager.clearCopied(c, key)
+            StorageManager.clearMovedTo(c, key)
+        }
         mediaScanned.remove(key)
         forgetCopyFailure(key)
         val res = call { NativeCore.nativeRetryDownload(id, false) }
@@ -4288,6 +4301,8 @@ object EngineHost {
     fun removeDownload(id: String, deleteFiles: Boolean): Map<String, Any?> = removeDownload(id, deleteFiles, onlyUnfinished = false)
 
     private val changingFile = ConcurrentHashMap.newKeySet<String>()
+    // Keep a folder snapshot from straddling a receipt write or clear. Provider work runs outside this lock.
+    private val downloadReceiptLock = Any()
 
     /** Keep removal and phone recovery from consuming the same source or clearing each other's record. */
     private inline fun changeFile(id: String, action: () -> Map<String, Any?>): Map<String, Any?> {
@@ -4300,30 +4315,57 @@ object EngineHost {
      * finished. The engine then refuses, under the same lock the finish takes, and the finished file stays.
      */
     private fun removeDownload(id: String, deleteFiles: Boolean, onlyUnfinished: Boolean): Map<String, Any?> = changeFile(id) {
-        // The document this download's copy created, read before the marker goes. Delete file removes only it.
-        val copyUri = if (deleteFiles && !onlyUnfinished) ctx?.let { StorageManager.copiedUri(it, DL_PREFIX + id) } else null
-        // The file "Move to phone storage" put in Download/Maglev, which Rust no longer knows about.
-        val movedFile = if (deleteFiles && !onlyUnfinished) ctx?.let { StorageManager.movedTo(it, DL_PREFIX + id) } else null
+        val c = ctx
+        val key = DL_PREFIX + id
         val markKey = DownloadNoticeModel.keyOfDownload(id)
-        val res = clearedFirst(markKey) {
-            if (onlyUnfinished) call { NativeCore.nativeCancelDownload(id) } else call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
+        var copyUri: String? = null
+        var movedFile: String? = null
+        var cleanupRecorded = true
+        var cleanupRequired = false
+        // A poll with the old row must reserve its copy before removal checks for a worker.
+        val res = synchronized(pollLock) {
+            if (deleteFiles && !onlyUnfinished && c != null) {
+                val uri = StorageManager.copiedUri(c, key)
+                cleanupRequired = key in copying || uri != null || StorageManager.pendingFinal(c, key) != null
+                if (cleanupRequired && !StorageManager.rememberCancelledCopyDelete(c, key, uri)) {
+                    return@changeFile Json.failure("INTERNAL", "Couldn't record the file removal. Try again.")
+                }
+            }
+            val removed = clearedFirst(markKey) {
+                if (onlyUnfinished) call { NativeCore.nativeCancelDownload(id) } else call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
+            }
+            if (isOk(removed)) synchronized(downloadReceiptLock) {
+                // If the worker committed first, take its exact document. Otherwise it handles cancellation.
+                if (c != null && deleteFiles && !onlyUnfinished) {
+                    copyUri = StorageManager.copiedUri(c, key)
+                    movedFile = StorageManager.movedTo(c, key)
+                    if (copyUri != null) cleanupRecorded = StorageManager.rememberCancelledCopyDelete(c, key, copyUri)
+                }
+                if (copying.contains(key)) {
+                    cancelledCopies.add(key)
+                    if (deleteFiles) deleteCopyTargets.add(key)
+                }
+                if (c != null) {
+                    if (cleanupRecorded) StorageManager.clearCopied(c, key, preservePending = deleteFiles && !onlyUnfinished)
+                    StorageManager.clearMovedTo(c, key)
+                }
+            }
+            if (!isOk(removed) && cleanupRequired && c != null) {
+                StorageManager.forgetCancelledCopyDelete(c, key)
+            }
+            removed
         }
         if (isOk(res)) {
-            dropFinishedNotice(DownloadNoticeModel.keyOfDownload(id), id)
+            dropFinishedNotice(markKey, id)
             // Its MP3 cover picture goes too, not only after a finished conversion.
-            ctx?.let { c -> Mp3Converter.deleteCover(c, coverByDownload.remove(id)) }
-            val key = DL_PREFIX + id
-            ctx?.let { StorageManager.clearCopied(it, key) }
-            ctx?.let { StorageManager.clearMovedTo(it, key) }
-            if (movedFile != null && !File(movedFile).delete()) Log.w(TAG, "could not delete the moved file")
-            // Delete file also removes the copy in the chosen folder.
-            if (copyUri != null) {
-                try { ctx?.let { SafStorageManager.deleteDocument(it, android.net.Uri.parse(copyUri)) } }
-                catch (t: Throwable) { Log.w(TAG, "could not delete the copy", t) }
-            }
-            if (copying.contains(key)) {
-                cancelledCopies.add(key)
-                if (deleteFiles) deleteCopyTargets.add(key)
+            c?.let { Mp3Converter.deleteCover(it, coverByDownload.remove(id)) }
+            movedFile?.let { if (!File(it).delete()) Log.w(TAG, "could not delete the moved file") }
+            val publishedUri = copyUri
+            if (cleanupRecorded && publishedUri != null && c != null) {
+                val removed = SafStorageManager.deleteDocument(c, android.net.Uri.parse(publishedUri))
+                if (removed && !copying.contains(key) && StorageManager.pendingFinal(c, key) == null) {
+                    StorageManager.forgetCancelledCopyDelete(c, key)
+                }
             }
             forgetCopyFailure(key)
             copyPendingSince.remove(key)
@@ -4665,12 +4707,11 @@ object EngineHost {
         }
         synchronized(selectionLock) {
             if (cancelledCopies.remove(id) || selectionVersion[id] !== version) return
-            if (error == null && !StorageManager.markCopied(c, id, folder, treeStr)) {
+            if (error == null && !StorageManager.markCopied(c, id, folder, treeStr, prefix = prefix)) {
                 error = "Couldn't record the saved files."
             }
         }
         if (error == null) {
-            if (prefix.isNotEmpty()) StorageManager.markCopiedPrefix(c, id, prefix)
             if (fellBack) {
                 StorageManager.markSortFallback(c, id)
                 forceEmit = true
@@ -4726,13 +4767,21 @@ object EngineHost {
             if (gaveUp(c, key, treeStr)) continue
             val tree = android.net.Uri.parse(treeStr)
             if (!copying.add(key)) continue
+            val claimed = CopyProgress(treeStr, nextCopyAttempt.incrementAndGet())
+            copyProgress[key] = claimed
             jobs += ioScope.launch(start = CoroutineStart.LAZY) {
                 try {
                     // The previous worker may have committed between lookup and reservation.
                     if (StorageManager.publishedTree(c, key, folder) != null) return@launch
-                    copyOneDownload(c, tree, key, folder, name, sortedInto)
+                    copyOneDownload(c, tree, key, folder, name, sortedInto, claimed)
                 } finally {
-                    copying.remove(key)
+                    copyProgress.remove(key)
+                    synchronized(downloadReceiptLock) {
+                        copying.remove(key)
+                        val cancelled = cancelledCopies.remove(key)
+                        if (cancelled && !deleteCopyTargets.contains(key)) StorageManager.clearPendingFinal(c, key)
+                        deleteCopyTargets.remove(key)
+                    }
                     if (StorageManager.isCopied(c, key, folder, treeStr)) pollNow()
                 }
             }
@@ -4746,10 +4795,15 @@ object EngineHost {
         key: String,
         folder: String,
         name: String,
-        sortedInto: String? = null,
+        sortedInto: String?,
+        claimed: CopyProgress,
     ) {
         // A receipt prevents recopy after a crash. Save the notice debt before that is possible.
-        if (!StorageManager.deliveryPending(c, key, folder) && !StorageManager.rememberDelivery(c, key, folder)) {
+        val pending = synchronized(downloadReceiptLock) {
+            if (cancelledCopies.contains(key)) return
+            StorageManager.deliveryPending(c, key, folder) || StorageManager.rememberDelivery(c, key, folder)
+        }
+        if (!pending) {
             copyFailures.note(key, SystemClock.elapsedRealtime() + COPY_RETRY_MS, null)
             Log.w(TAG, "Could not persist the pending link completion notice")
             return
@@ -4765,40 +4819,66 @@ object EngineHost {
             try {
                 SafStorageManager.copyNewFileIntoTree(
                     c, tree, name, source, pendingKey = key, subfolder = sortedInto,
-                    onProgress = { done -> if (total > 0) copyProgress[key] = (done.toDouble() / total).coerceIn(0.0, 1.0) },
+                    onProgress = { written, admissionCredit ->
+                        if (total > 0) {
+                            copyProgress[key] = claimed.copy(
+                                display = (written.toDouble() / total).coerceIn(0.0, 1.0),
+                                admission = (admissionCredit.toDouble() / total).coerceIn(0.0, 1.0),
+                            )
+                        }
+                    },
                 )
             } finally {
-                copyProgress.remove(key)
+                copyProgress[key] = claimed
             }
         }
         var error = outcome.error
-        if (cancelledCopies.remove(key)) {
-            // Removed while copying. A failed copy already removed what it created. A complete one stays unless
-            // Delete file was asked, and then exactly the document this copy created goes.
-            val deleteAsked = deleteCopyTargets.remove(key)
-            val created = outcome.uri
-            if (deleteAsked && created != null) {
-                try { SafStorageManager.deleteDocument(c, created) } catch (t: Throwable) { Log.w(TAG, "could not delete the copy", t) }
-            }
-            return
-        }
         val created = outcome.uri
-        if (error == null && created != null && !StorageManager.markCopied(c, key, folder, tree.toString(), created.toString())) {
-            error = "Couldn't record the saved file."
+        val prefix = if (outcome.fellBackToRoot) "" else outcome.resolvedSubfolder.orEmpty()
+        var deleteCreated = false
+        val cancelled = synchronized(downloadReceiptLock) {
+            val cancelled = cancelledCopies.remove(key)
+            if (cancelled) {
+                deleteCreated = deleteCopyTargets.remove(key)
+                if (!deleteCreated) StorageManager.clearPendingFinal(c, key)
+            }
+            if (!cancelled && error == null && created != null) {
+                if (!StorageManager.markCopied(c, key, folder, tree.toString(), created.toString(), prefix)) {
+                    error = "Couldn't record the saved file."
+                } else {
+                    StorageManager.clearPendingFinal(c, key)
+                    if (outcome.fellBackToRoot) {
+                        StorageManager.markSortFallback(c, key)
+                        forceEmit = true
+                    }
+                }
+            }
+            cancelled
+        }
+        if (cancelled) {
+            val unresolved = outcome.unresolvedThisAttempt
+            val unresolvedSaved = !deleteCreated || unresolved == null ||
+                StorageManager.rememberCancelledCopyDelete(c, key, unresolved.toString(), outcome.unresolvedFallback?.toString())
+            val owned = StorageManager.cancelledCopyTargets(
+                deleteCreated, outcome.createdThisAttempt?.toString(),
+            ).singleOrNull()
+            val recorded = owned != null && unresolvedSaved && if (unresolved == null) {
+                StorageManager.rememberCancelledCopyDelete(c, key, owned)
+            } else {
+                StorageManager.pendingFinal(c, key)?.doc == owned
+            }
+            if (owned != null && recorded && SafStorageManager.deleteDocument(c, android.net.Uri.parse(owned))) {
+                if (outcome.unresolvedThisAttempt == null) StorageManager.forgetCancelledCopyDelete(c, key)
+                if (unresolved != null || key !in StorageManager.cancelledCopyDeletes(c)) {
+                    StorageManager.clearPendingFinal(c, key)
+                }
+            }
+            // An older or ambiguous URI stays recorded; it is never deleted automatically after restart.
+            return
         }
         if (error == null && created != null) {
             val target = outcome.name ?: name
-            val actualSub = outcome.resolvedSubfolder?.takeIf { it.isNotEmpty() }
-                ?: sortedInto?.takeIf { !it.isNullOrBlank() }
-            val copiedRel = if (!outcome.fellBackToRoot && actualSub != null) "$actualSub/$target" else target
-            if (!outcome.fellBackToRoot && actualSub != null) {
-                StorageManager.markCopiedPrefix(c, key, actualSub)
-            }
-            StorageManager.clearPendingFinal(c, key)
-            if (outcome.fellBackToRoot) {
-                StorageManager.markSortFallback(c, key)
-                forceEmit = true
-            }
+            val copiedRel = if (prefix.isEmpty()) target else "$prefix/$target"
             val downloadId = key.removePrefix(DL_PREFIX)
             val noticeKey = DownloadNoticeModel.keyOfDownload(downloadId)
             val safOpen = try {
@@ -5025,37 +5105,42 @@ object EngineHost {
         return linkedMapOf("ok" to true, "metered" to (caps != null && !unmetered), "connected" to (caps != null))
     }
 
-    fun openFolder(id: String): Map<String, Any?> {
-        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-        val d = call { NativeCore.nativeGetDetail(id) }
-        if (!isOk(d)) return d
-        @Suppress("UNCHECKED_CAST")
-        val folder = (d["snapshot"] as? Map<String, Any?>)?.get("output_folder") as? String
-            ?: return Json.failure("NOT_FOUND", "Folder not found")
-        val err = FileActions.openFolder(c, folder, id)
-        return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
-    }
+    suspend fun openFolder(id: String): Map<String, Any?> = openTorrentFolder(id, old = false)
 
     /** Opens the folder a "Pick a folder" answer left a torrent's old files in (`old_folder` in the snapshot). */
-    fun openOldFolder(id: String): Map<String, Any?> {
+    suspend fun openOldFolder(id: String): Map<String, Any?> = openTorrentFolder(id, old = true)
+
+    private suspend fun openTorrentFolder(id: String, old: Boolean): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-        val d = call { NativeCore.nativeGetDetail(id) }
-        if (!isOk(d)) return d
-        @Suppress("UNCHECKED_CAST")
-        val folder = (d["snapshot"] as? Map<String, Any?>)?.get("old_folder") as? String
-            ?: return Json.failure("NOT_FOUND", "The old folder isn't there any more")
-        val err = FileActions.openFolder(c, folder, id)
-        return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
+        val location = synchronized(selectionLock) {
+            val d = call { NativeCore.nativeGetDetail(id) }
+            if (!isOk(d)) return d
+            val field = if (old) "old_folder" else "output_folder"
+            val folder = (d["snapshot"] as? Map<*, *>)?.get(field) as? String
+                ?: return Json.failure("NOT_FOUND", if (old) "The old folder isn't there any more" else "Folder not found")
+            FileActions.captureFolder(c, folder, id, old)
+        }
+        return revealFolder(c, location)
     }
 
     /**
      * Opens the folder new downloads go to: the chosen folder, or the default Download/Maglev. Needs no download id,
      * so the Transfers menu can offer it even when the list is empty. Same result shape as [openFolder].
      */
-    fun openDefaultFolder(): Map<String, Any?> {
+    suspend fun openDefaultFolder(): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-        val err = FileActions.openFolder(c, StorageManager.activeTarget(c).path)
-        return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
+        val selected = StorageManager.customUri(c)
+        val location = withContext(Dispatchers.IO) {
+            selected?.let { FileActions.FolderLocation.Tree(it, "") }
+                ?: FileActions.FolderLocation.Local(StorageManager.publicDownloadDir().absolutePath)
+        }
+        return revealFolder(c, location)
+    }
+
+    /** Provider queries and the Android handoff may block. The engine snapshot is already captured. */
+    private suspend fun revealFolder(c: Context, location: FileActions.FolderLocation?): Map<String, Any?> = withContext(Dispatchers.IO) {
+        val err = FileActions.openFolder(c, location)
+        if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
     /**
@@ -5110,7 +5195,9 @@ object EngineHost {
             return Json.failure("INTERNAL", "Couldn't move the file. It's still in Maglev.")
         }
         // Its copy into the picked folder is settled: the sweep leaves it, and the row is a plain finished one.
-        StorageManager.copyTree(c, folder)?.let { StorageManager.markCopied(c, key, folder, it) }
+        synchronized(downloadReceiptLock) {
+            StorageManager.copyTree(c, folder)?.let { StorageManager.markCopied(c, key, folder, it) }
+        }
         forgetCopyFailure(key)
         Notifications.cancel(c, Notifications.copyFailedId(id))
         try { scanPaths(c, dir.absolutePath, listOf(dest.name)) } catch (t: Throwable) { Log.w(TAG, "media scan failed", t) }
@@ -5128,17 +5215,19 @@ object EngineHost {
     }
 
     /** Opens the folder of a link download in any state. Same result shape as [openFolder]. */
-    fun openDownloadFolder(id: String): Map<String, Any?> {
+    suspend fun openDownloadFolder(id: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-        val res = call { NativeCore.nativeListTorrents() }
-        if (!isOk(res)) return res
-        val d = Json.list(res["downloads"]).firstOrNull { it["id"] == id }
-            ?: return Json.failure("NOT_FOUND", "That download isn't in your list")
-        val folder = d["folder"] as? String
-        if (folder.isNullOrEmpty()) return Json.failure("NOT_FOUND", "Folder not found")
-        val at = downloadFileOf(c, id, folder, d["name"] as? String ?: "").first
-        val err = FileActions.openFolder(c, at, DL_PREFIX + id)
-        return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
+        val location = synchronized(downloadReceiptLock) {
+            val res = call { NativeCore.nativeListTorrents() }
+            if (!isOk(res)) return res
+            val d = Json.list(res["downloads"]).firstOrNull { it["id"] == id }
+                ?: return Json.failure("NOT_FOUND", "That download isn't in your list")
+            val folder = (d["folder"] as? String)?.takeIf { it.isNotEmpty() }
+                ?: return Json.failure("NOT_FOUND", "Folder not found")
+            val at = downloadFileOf(c, id, folder, d["name"] as? String ?: "").first
+            FileActions.captureFolder(c, at, DL_PREFIX + id)
+        }
+        return revealFolder(c, location)
     }
 
     // endregion

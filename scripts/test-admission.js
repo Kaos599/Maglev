@@ -110,6 +110,34 @@ async function main() {
     check('failed or invalid progress gets no credit', pendingNeedOf([], [{ ...activeCopy, ...change }], '/storage/A') === 8 * GiB);
   }
   check('partial bytes round down before credit', pendingNeedOf([], [{ ...activeCopy, size: 7, copyProgress: 0.5 }], '/storage/A') === 4);
+  const progressRow = camelizeKeys({
+    id: 'active-copy', state: 'finished', size: 8 * GiB, downloaded: 8 * GiB,
+    folder: '/data/Staging', copy_pending: true, copy_target_path: '/storage/A/Movies',
+    copy_progress: 0.75, copy_admission_progress: 0, copy_attempt: 7,
+  });
+  const cardA = { targetPath: '/storage/A' };
+  const cardB = { targetPath: '/storage/B' };
+  const sampleOf = (download) => ({ torrents: [], downloads: [download] });
+  check('visible temporary progress with explicit zero credit keeps the full reservation',
+    cardOwedOf(cardA, [], [progressRow], sampleOf(progressRow)) === 8 * GiB);
+  const directCopy = { ...progressRow, copyAdmissionProgress: 0.75 };
+  check('the same copy attempt with known destination can credit completed writes',
+    cardOwedOf(cardA, [], [directCopy], sampleOf(directCopy)) === 2 * GiB);
+  check('an active copy of A is never deducted from B after Settings changes',
+    cardOwedOf(cardB, [], [directCopy], sampleOf(directCopy)) === 0);
+  const retryOnB = { ...directCopy, copyTargetPath: '/storage/B/Movies', copyAttempt: 8 };
+  check('a measurement with a copy of A gives no credit to its retry on B',
+    cardOwedOf(cardB, [], [retryOnB], sampleOf(directCopy)) === 8 * GiB);
+  const retryOnA = { ...directCopy, copyAttempt: 9 };
+  check('a new attempt on the same card cannot use an older attempt to credit later writes',
+    cardOwedOf(cardA, [], [retryOnA], sampleOf(directCopy)) === 8 * GiB);
+  const newTreeOnA = { ...directCopy, copyTargetPath: '/storage/A/Documents' };
+  check('a changed tree on the same card cannot reuse the older tree’s sample',
+    cardOwedOf(cardA, [], [newTreeOnA], sampleOf(directCopy)) === 8 * GiB);
+  const unknownTarget = { ...directCopy, copyTargetPath: null };
+  check('an unknown copy destination reserves space without credit on any measured card',
+    cardOwedOf(cardA, [], [unknownTarget], sampleOf(unknownTarget)) === 8 * GiB &&
+    cardOwedOf(cardB, [], [unknownTarget], sampleOf(unknownTarget)) === 8 * GiB);
   const copy = { ...activeCopy, id: 'copy' };
   const before = { torrents: [], downloads: [{ ...copy, copyProgress: 0 }] };
   const during = { torrents: [], downloads: [copy] };
@@ -146,6 +174,14 @@ async function main() {
     check(`${f}: admission gets admissionFree, not the raw free space`, /admission(Free|Space)\(/.test(src) && !/admit\(\{\s*freeBytes: Math\.min\(/.test(src) && (!f.includes('toolRunner') || /admit\(\{ freeBytes: s\.usableBytes/.test(src)));
   }
   const feed = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt'), 'utf8');
+  const copyWorker = feed.slice(feed.indexOf('private fun copyStagedDownloads'), feed.indexOf('private fun copyOneDownload'));
+  const copyRows = feed.slice(feed.indexOf('private fun withFileMissing'), feed.indexOf('if (c != null && res["torrents"] != null)'));
+  check('the worker records the captured tree before launching and polls use it for the copy row',
+    /val claimed = CopyProgress\(treeStr,/.test(copyWorker) &&
+    copyWorker.includes('copyProgress[key] = claimed') &&
+    copyWorker.indexOf('copyProgress[key] = claimed') < copyWorker.indexOf('ioScope.launch') &&
+    /val stagingTree = progress\?\.tree \?:/.test(copyRows) &&
+    copyRows.includes('it["copy_target_path"] = targetPath(stagingTree)'));
   check('feed admission takes off the storage reserve too', /StorageGuard\.shareCardFree\(Json\.long\(space\["freeBytes"\]\), total\)/.test(feed) && /StorageGuard\.shareCardFree\(it, total\)/.test(feed));
   // A staged file on the phone and its copy on an SD card each need the size once, not twice on the smaller drive
   // (a 50 GB file with 60 GB on the phone and 200 GB on the card was refused). Every caller asks the one rule.

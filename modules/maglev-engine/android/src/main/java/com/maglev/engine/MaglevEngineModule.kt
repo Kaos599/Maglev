@@ -75,8 +75,8 @@ class MaglevEngineModule : Module() {
     private val context: Context?
         get() = appContext.reactContext?.applicationContext
 
-    /** Runs [block] on the serialized engine thread and resolves the camelCased result. */
-    private fun engine(promise: Promise, block: () -> Map<String, Any?>) {
+    /** Starts [block] on the serialized engine thread and resolves the camelCased result. */
+    private fun engine(promise: Promise, block: suspend () -> Map<String, Any?>) {
         EngineHost.scope.launch {
             val result = try {
                 block()

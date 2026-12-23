@@ -3,6 +3,7 @@ package com.maglev.engine.storage
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
@@ -487,29 +488,29 @@ object SafStorageManager {
         false
     }
 
-    /**
-     * `primary:Movies/X` becomes `/storage/emulated/0/Movies/X`. Other volumes map to `/storage/<id>/...`. Only for the
-     * system storage provider: another provider's ids (the Downloads provider's `raw:`, `msd:`) are not volumes, so
-     * they have no path here.
-     */
+    /** Only the system storage provider uses volume-relative ids. Never interpret opaque provider ids as paths. */
+    @Suppress("DEPRECATION")
     fun treeToPosixPath(treeUri: Uri): String? {
         if (treeUri.authority != EXTERNAL_STORAGE_AUTHORITY) return null
         return try {
-            val docId = DocumentsContract.getTreeDocumentId(treeUri)
-            val idx = docId.indexOf(':')
-            if (idx < 0) return null
-            val volume = docId.substring(0, idx)
-            val rel = docId.substring(idx + 1)
-            // `home` is the provider's Documents root on the phone's own storage.
-            val root = when (volume) {
-                "primary" -> "/storage/emulated/0"
-                "home" -> "/storage/emulated/0/Documents"
-                else -> "/storage/$volume"
-            }
-            if (rel.isEmpty()) root else "$root/$rel"
+            pathForDocumentId(DocumentsContract.getTreeDocumentId(treeUri), Environment.getExternalStorageDirectory().absolutePath)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** The Documents shortcut and primary volume both belong to the current Android user. */
+    internal fun pathForDocumentId(id: String, primary: String): String? {
+        val volume = id.substringBefore(':', "")
+        val rel = id.substringAfter(':', "")
+        if (volume.isEmpty() || '/' in volume || volume in setOf(".", "..", "self", "emulated")) return null
+        val root = when (volume) {
+            "primary" -> primary.trimEnd('/')
+            "home" -> primary.trimEnd('/') + "/Documents"
+            else -> "/storage/$volume"
+        }
+        val path = if (rel.isEmpty()) root else "$root/$rel"
+        return path.takeIf { documentIdForPath(it, primary) != null }
     }
 
     /**
@@ -517,25 +518,41 @@ object SafStorageManager {
      * becomes `primary:Download/X`, and `/storage/1234-ABCD/X` (an SD card) becomes `1234-ABCD:X`. Null for a path on no
      * shared volume (app-private folders), which the picker can't open at.
      */
-    fun documentUriForPath(path: String): Uri? {
-        val clean = path.trimEnd('/')
-        val primary = "/storage/emulated/0"
-        val docId = when {
-            clean == primary -> "primary:"
-            clean.startsWith("$primary/") -> "primary:" + clean.removePrefix("$primary/")
-            clean.startsWith("/storage/") -> {
-                val rest = clean.removePrefix("/storage/")
-                val volume = rest.substringBefore('/')
-                if (volume.isEmpty() || volume == "emulated" || volume == "self") return null
-                "$volume:" + rest.substringAfter('/', "")
-            }
-            else -> return null
-        }
+    @Suppress("DEPRECATION") // The per-user primary root; Environment has no undeprecated getter for it.
+    fun documentUriForPath(path: String, primary: String = Environment.getExternalStorageDirectory().absolutePath): Uri? {
+        val docId = documentIdForPath(path, primary) ?: return null
         return try {
             DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * The document id [documentUriForPath] builds: `primary:Download/X` under [primary] (the current user's
+     * emulated storage, not always /storage/emulated/0), `1234-ABCD:X` on a card, and null for a path on no
+     * shared volume. Pure, so the mapping can be tested off-device.
+     */
+    fun documentIdForPath(path: String, primary: String): String? {
+        val clean = path.trimEnd('/')
+        val root = primary.trimEnd('/')
+        if (root.isEmpty() || clean.split('/').any { it == "." || it == ".." } || "//" in clean) return null
+        val id = when {
+            clean == root -> "primary:"
+            clean.startsWith("$root/") -> "primary:" + clean.removePrefix("$root/")
+            clean.startsWith("/storage/") -> {
+                val rest = clean.removePrefix("/storage/")
+                val volume = rest.substringBefore('/')
+                if (volume.isEmpty() || volume == "emulated" || volume == "self" || ':' in volume) null
+                else "$volume:" + rest.substringAfter('/', "")
+            }
+            else -> null
+        } ?: return null
+        // External app storage is under the primary mount too. It must never become a public folder intent.
+        val parts = id.substringAfter(':').split('/', limit = 3)
+        if (parts.first().equals("Android", ignoreCase = true) &&
+            parts.getOrNull(1)?.lowercase(Locale.ROOT) in setOf("data", "obb")) return null
+        return id
     }
 
     fun displayName(context: Context, treeUri: Uri): String =
@@ -689,7 +706,16 @@ object SafStorageManager {
         val createFailed: Boolean = false,
         /** The copy was cut off: the folder held less than the whole file (a FAT32 card stops at 4 GB). */
         val notWhole: Boolean = false,
+        /** A document created by this attempt; a recovered pending URI does not prove current ownership. */
+        val createdThisAttempt: Uri? = null,
+        /** A second retained document when rename and its direct-write fallback both failed. */
+        val unresolvedThisAttempt: Uri? = null,
+        val unresolvedFallback: Uri? = null,
     )
+
+    /** A deletion attempt, even a failed one, ends this attempt's proof of ownership. */
+    internal fun <T> currentAttemptDocument(document: T?, removed: Boolean, deletionAttempted: Boolean): T? =
+        document.takeIf { !removed && !deletionAttempted }
 
     /** Resolves `<tree>/<subfolder>` when writable, or returns `"" to true` (fall back to tree root) if blocked. */
     fun prepareSubfolderInTree(
@@ -708,8 +734,8 @@ object SafStorageManager {
 
     /**
      * Copies [source] into `<tree>/<subfolder>` when usable, or the root of the tree otherwise if that subfolder is
-     * missing/blocked. Never falls back on write errors inside a usable subfolder so storage-full and transient errors
-     * surface directly.
+     * missing/blocked. Write errors inside a usable subfolder surface directly. [onProgress] reports the bytes
+     * written in the current pass for display and the separate number of bytes that can reduce admission debt.
      */
     fun copyNewFileIntoTree(
         context: Context,
@@ -718,7 +744,7 @@ object SafStorageManager {
         source: File,
         pendingKey: String? = null,
         subfolder: String? = null,
-        onProgress: ((Long) -> Unit)? = null,
+        onProgress: ((written: Long, admissionCredit: Long) -> Unit)? = null,
     ): CopyOutcome {
         if (!source.exists()) return CopyOutcome("Missing file: $name", null, null)
         val root = DocumentFile.fromTreeUri(context, treeUri) ?: return CopyOutcome(FOLDER_GONE, null, null)
@@ -787,6 +813,7 @@ object SafStorageManager {
                 source.inputStream().use { input ->
                     val buf = ByteArray(256 * 1024)
                     var done = 0L
+                    onProgress?.invoke(done)
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
@@ -948,21 +975,37 @@ object SafStorageManager {
         val actualName = target.name ?: name
         cache?.putChild(dirKey, actualName, target)
         // Marked as Maglev's own before any byte goes in, so a run after process death checks this exact document.
-        if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, actualName, dir.uri.toString(), target.uri.toString())
+        if (pendingKey != null && !StorageManager.markPendingFinal(context, pendingKey, actualName, dir.uri.toString(), target.uri.toString())) {
+            val removed = deleteDocument(context, target.uri)
+            return CopyOutcome("Couldn't record the file in your folder.", null, null,
+                unresolvedThisAttempt = target.uri.takeUnless { removed })
+        }
         val written = writeVerified(context, target, source, name, onProgress)
         if (written.error != null) {
             // A copy written in full that can't be read back may well be whole, so it stays, with its mark when it has
             // one, so the next run checks this same document and makes no second copy. Any other failure goes.
+            var retained = true
             if (!written.unreadable) {
                 val deleted = try { target.delete() } catch (_: Exception) { false }
                 if (deleted) {
+                    retained = false
                     cache?.removeChild(dirKey, actualName)
                     pendingKey?.let { StorageManager.clearPendingFinal(context, it) }
                 }
             }
-            return CopyOutcome(written.error, null, null, notWhole = written.short)
+            return CopyOutcome(written.error, null, null, notWhole = written.short,
+                createdThisAttempt = currentAttemptDocument(target.uri, removed = !retained, deletionAttempted = !written.unreadable),
+                unresolvedThisAttempt = target.uri.takeIf { retained && !written.unreadable })
         }
-        return CopyOutcome(null, target.uri, actualName)
+        return CopyOutcome(null, target.uri, actualName, createdThisAttempt = target.uri)
+    }
+
+    /** A temp may need a second full write. Keep its reservation until the final copy is published. */
+    internal fun copyProgressReporter(
+        mayNeedFallback: Boolean,
+        onProgress: ((written: Long, admissionCredit: Long) -> Unit)?,
+    ): ((Long) -> Unit)? = onProgress?.let { report ->
+        { written -> report(written, if (mayNeedFallback) 0L else written) }
     }
 
     /**
@@ -981,7 +1024,7 @@ object SafStorageManager {
         onTarget: ((String) -> Unit)? = null,
         cache: SafDocumentCache? = null,
         dirKey: String = "",
-        onProgress: ((Long) -> Unit)? = null,
+        onProgress: ((written: Long, admissionCredit: Long) -> Unit)? = null,
     ): CopyOutcome {
         // [ownName] is Maglev's own earlier copy of this file: the one existing file that may be replaced.
         fun targetName(): String = when {
@@ -1021,21 +1064,26 @@ object SafStorageManager {
         val actualTmpName = tmp.name ?: tmpName
         cache?.putChild(dirKey, actualTmpName, tmp)
         val tmpKey = tmp.uri.toString()
-        StorageManager.recordTemp(context, tmpKey)
+        StorageManager.recordTemp(context, tmpKey, pendingKey)
 
-        if (!renameSupported(context, tmp.uri)) {
-            if (removeTemp(context, tmpKey)) cache?.removeChild(dirKey, actualTmpName)
+        val canRename = renameSupported(context, tmp.uri)
+        val reportProgress = copyProgressReporter(canRename, onProgress)
+        if (!canRename) {
+            if (!removeTemp(context, tmpKey)) return CopyOutcome(
+                "Couldn't remove the temporary file. Check your folder.", null, null, unresolvedThisAttempt = tmp.uri,
+            )
+            cache?.removeChild(dirKey, actualTmpName)
             return synchronized(lockFor(dir.uri)) {
                 // Refresh this directory's listing under the lock so concurrent jobs can't leave stale entries.
                 cache?.invalidateChildren(dirKey)
                 val target = targetName()
                 onTarget?.invoke(target)
                 clearTarget(target)?.let { return CopyOutcome(it, null, null) }
-                writeDirect(context, dir, target, source, cache, dirKey, pendingKey, onProgress)
+                writeDirect(context, dir, target, source, cache, dirKey, pendingKey, reportProgress)
             }
         }
 
-        val written = writeVerified(context, tmp, source, first, onProgress)
+        val written = writeVerified(context, tmp, source, first, reportProgress)
         if (written.error != null) {
             // Even a temp that can't be read back goes: it holds nothing the phone copy doesn't, and keeping one per
             // try would fill the folder with copies that never get a real name.
@@ -1053,7 +1101,11 @@ object SafStorageManager {
             // The temp now holds every byte. From here it is deleted only once the final name holds them too.
             val target = targetName()
             // The folder and the document go with the name, so a later run only ever looks at this exact file.
-            if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, target, dir.uri.toString(), tmp.uri.toString())
+            if (pendingKey != null && !StorageManager.markPendingFinal(context, pendingKey, target, dir.uri.toString(), tmp.uri.toString())) {
+                val removed = removeTemp(context, tmpKey)
+                return@synchronized CopyOutcome("Couldn't record the file in your folder.", null, null,
+                    unresolvedThisAttempt = tmp.uri.takeUnless { removed })
+            }
             onTarget?.invoke(target)
             clearTarget(target)?.let {
                 // The old file is still there, so nothing was lost; the source also stays until a copy succeeds.
@@ -1062,48 +1114,63 @@ object SafStorageManager {
             }
             val renamed = try { DocumentsContract.renameDocument(context.contentResolver, tmp.uri, target) } catch (_: Exception) { null }
             if (renamed != null) {
-                StorageManager.forgetTemp(context, tmpKey)
+                if (!StorageManager.forgetTemp(context, tmpKey)) return@synchronized CopyOutcome(
+                    "Couldn't record the saved file. Check your folder.", null, null, unresolvedThisAttempt = renamed,
+                )
                 val finalDoc = DocumentFile.fromSingleUri(context, renamed)
                 val finalName = finalDoc?.name ?: target
                 cache?.removeChild(dirKey, actualTmpName)
                 if (finalDoc != null) cache?.putChild(dirKey, finalName, finalDoc) else cache?.invalidateChildren(dirKey)
-                return@synchronized CopyOutcome(null, renamed, finalName)
+                return@synchronized CopyOutcome(null, renamed, finalName, createdThisAttempt = renamed)
             }
             // A provider can fail the call after doing the rename: the temp then already has its final name.
             val now = DocumentFile.fromSingleUri(context, tmp.uri)
             val nowName = now?.name
             if (now != null && nowName != null && !SafCopyTemp.isTempName(nowName)) {
-                StorageManager.forgetTemp(context, tmpKey)
+                if (!StorageManager.forgetTemp(context, tmpKey)) return@synchronized CopyOutcome(
+                    "Couldn't record the saved file. Check your folder.", null, null, unresolvedThisAttempt = now.uri,
+                )
                 cache?.removeChild(dirKey, actualTmpName)
                 cache?.putChild(dirKey, nowName, now)
-                return@synchronized CopyOutcome(null, now.uri, nowName)
+                return@synchronized CopyOutcome(null, now.uri, nowName, createdThisAttempt = now.uri)
             }
-            val direct = writeDirect(context, dir, target, source, cache, dirKey, pendingKey, onProgress)
+            val direct = writeDirect(context, dir, target, source, cache, dirKey, pendingKey, reportProgress)
             if (direct.error == null) {
-                if (removeTemp(context, tmpKey)) cache?.removeChild(dirKey, actualTmpName)
-                return@synchronized direct
+                val removedTemp = removeTemp(context, tmpKey)
+                if (removedTemp) cache?.removeChild(dirKey, actualTmpName)
+                return@synchronized if (removedTemp) direct else direct.copy(unresolvedThisAttempt = tmp.uri)
             }
             // Neither the rename nor a direct write worked. The verified temp stays so the bytes are not lost, and it is
             // taken off the startup cleanup record so nothing deletes it behind the user's back.
             StorageManager.forgetTemp(context, tmpKey)
-            return@synchronized CopyOutcome("Couldn't finish saving $target in your folder. The copy is kept as $actualTmpName.", null, null)
+            return@synchronized CopyOutcome("Couldn't finish saving $target in your folder. The copy is kept as $actualTmpName.", null, null,
+                createdThisAttempt = direct.createdThisAttempt, unresolvedThisAttempt = tmp.uri,
+                unresolvedFallback = direct.unresolvedThisAttempt)
         }
         // Checked again under its final name before the caller frees the phone copy or marks it copied, outside the
         // folder lock, since reading a card can be slow.
         val placedUri = placed.uri
         if (placed.error != null || placedUri == null) return placed
         // The document under its final name (a rename can give it a new address), for a run after process death.
-        if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, placed.name ?: first, dir.uri.toString(), placedUri.toString())
+        if (pendingKey != null && !StorageManager.markPendingFinal(context, pendingKey, placed.name ?: first, dir.uri.toString(), placedUri.toString())) {
+            return CopyOutcome("Couldn't record the file in your folder.", null, null,
+                createdThisAttempt = placed.createdThisAttempt, unresolvedThisAttempt = placed.unresolvedThisAttempt)
+        }
         val found = landed(context, placedUri, source.length())
         if (found == Landed.WHOLE) return placed
         val label = placed.name ?: first
         // Proven cut off, and Maglev just made it, so it goes; when it can't be deleted, the mark stays and the next run
         // checks it again. One that can't be read back may well be whole, so it stays with its mark for the next run.
-        if (found == Landed.SHORT && deleteDocument(context, placedUri)) {
+        val removed = found == Landed.SHORT && deleteDocument(context, placedUri)
+        if (removed) {
             pendingKey?.let { StorageManager.clearPendingFinal(context, it) }
             cache?.invalidateChildren(dirKey)
         }
-        return CopyOutcome(if (found == Landed.SHORT) notWhole(label) else unreadable(label), null, null, notWhole = found == Landed.SHORT)
+        return CopyOutcome(if (found == Landed.SHORT) notWhole(label) else unreadable(label), null, null,
+            notWhole = found == Landed.SHORT,
+            createdThisAttempt = currentAttemptDocument(placed.createdThisAttempt, removed, deletionAttempted = found == Landed.SHORT),
+            unresolvedThisAttempt = placed.unresolvedThisAttempt
+                ?: placed.createdThisAttempt.takeIf { found == Landed.SHORT && !removed })
     }
 
     /**
@@ -1114,13 +1181,13 @@ object SafStorageManager {
         val uri = Uri.parse(uriStr)
         val doc = try { DocumentFile.fromSingleUri(context, uri) } catch (_: Exception) { null }
         val name = try { doc?.name } catch (_: Exception) { null }
-        val gone = when {
+        // A provider can reuse this URI even when delete reports failure. Consume the cleanup right first.
+        if (!StorageManager.forgetTemp(context, uriStr)) return false
+        return when {
             doc == null || name == null -> true // no such document any more
             !SafCopyTemp.isTempName(name) -> true // renamed into a real file: leave it
             else -> deleteDocument(context, uri)
         }
-        if (gone) StorageManager.forgetTemp(context, uriStr)
-        return gone
     }
 
     /**

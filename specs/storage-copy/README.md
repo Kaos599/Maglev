@@ -1,5 +1,12 @@
 # Copy to a picked folder
 
+CancelledDocument models a link copy finishing after its row is removed. Keep
+leaves the document. Delete retains an unresolved record after failure or
+restart. Either can lose ownership proof; a provider may then reassign the URI
+to a foreign file. The unsafe configuration retries by URI and violates
+NoForeignDelete. The model assumes the current attempt's ownership proof is
+valid until failure or restart and does not model a URI-changing rename.
+
 Run `node scripts/check-models.js specs/storage-copy --jobs 1`. Two jobs have distinct destinations and independently revocable grants.
 
 ```mermaid
@@ -88,6 +95,15 @@ Publication models one staged transfer that can also be the last child in a grou
 | GroupClear, Retained | The transfer filters retain groups with pending or failed children. GroupClearEarly clears them at network completion. |
 
 Delivered assumes access eventually stays available, fair dispatch and eventual successful writing. The model treats the destination as the tree captured for the worker and a successful commit as durable. It abstracts Android service startup, provider behavior, physical media and user stops. SafCopyTempTest checks receipt lookup after reload, test-download-native checks wiring and test-transfer-filters exercises grouped rows.
+
+ReceiptRemoval starts with one completed SAF document and a link worker ready to publish.
+Commit and Cancel map to the final check in EngineHost.copyOneDownload. Remove maps to
+the receipt lock in EngineHost.removeDownload, which captures the exact URI, signals the
+worker and clears the receipt after successful native removal. DeleteCaptured models
+provider deletion outside that lock. The two split-design configs show how an early
+worker check can restore a receipt and an early URI read can leave the document behind.
+CorrectFile assumes a successful provider delete. The model abstracts file copying,
+removal failures and process death.
 
 ResumeCopy bounds a transfer to two successive selections, one writer, one pending Saved
 edge and an 8 GiB staged link. Kill can interrupt any step. Progress assumes that polling
