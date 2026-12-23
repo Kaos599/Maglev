@@ -222,3 +222,11 @@ SafCopyTempTest and removalAfterCollectionBlocksBothKindsUntilTheNextPoll in
 BatchPostTest. The native download contract checks the order of admission,
 receipt restoration and both registration paths. A timeout after a native
 mutation is ambiguous, so only a definite refusal restores a verified receipt.
+
+LinkAddBinding checks that a staged link publishes to the tree selected at
+add time even when Settings changes or is cleared. EngineHost captures the
+active tree or the one-off binding and StorageManager persists it before
+native admission. A direct download writes to its selected filesystem path.
+The interactive-only variant skips binding a noninteractive add. The unpin
+variant clears an existing binding on a Settings change. Both can publish
+to the wrong destination or lose the destination.

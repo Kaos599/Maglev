@@ -213,6 +213,14 @@ async function main() {
     check('lookup reads the copy in the folder the record names', /copiedFilesTree\(c, key\) else null\) \?: StorageManager\.copyTree\(c, folder\)/.test(vu));
     check('Open and Share resolve in the record\'s folder', /copiedFilesTree\(c, id\)/.test(host) && /treeUri: String\? = null/.test(fa) && /treeUri \?: StorageManager\.copyTree\(context, outputFolder\)/.test(fa));
     const dl = host.slice(host.indexOf('private fun copyOneDownload('), host.indexOf('/** Resolves (outputFolder, relPath, sortedInto)'));
+    const binding = sm.slice(sm.indexOf('fun bindDownloadTree('), sm.indexOf('fun customName('));
+    const putDefault = sm.slice(sm.indexOf('fun saveCustomFolder('), sm.indexOf('fun bindPicked('));
+    check('changing or clearing Settings leaves staged link bindings and their drive measurements intact',
+      /putString\(DOWNLOAD_TREE_PREFIX \+ DownloadTree\.key\(tree\), tree\)\.commit\(\)/.test(binding) &&
+      /DownloadTree\.resolve\(row\["delivery_tree"\] as\? String, customUri\(context\)\)/.test(binding) &&
+      !/DOWNLOAD_TREE_PREFIX|\.clear\(/.test(putDefault) &&
+      /name\.startsWith\(DOWNLOAD_TREE_PREFIX\)[\s\S]*?"download:\$key"/.test(sm) &&
+      /fun pickedSpaces\(root:[\s\S]*?targetBinding\(root, name, tree\)/.test(sm));
     check('link downloads already copy under a free name', /copyNewFileIntoTree\(/.test(dl) && /replaceExisting = false/.test(saf.slice(saf.indexOf('fun copyNewFileIntoTree('))));
   }
 

@@ -135,6 +135,16 @@ check('staged links preserve receipts and one-off picks, and never fall back fro
   publication.includes('stagedDownloadTree(c, d, id, it)') &&
   downloadCopies.includes('stagedDownloadTree(c, d, id, folder) ?: continue'));
 const downloadAdd = host.split('fun addDownload(')[1].split('\n    }')[0];
+const downloadDestination = host.split('private fun downloadDestination(')[1].split('\n    }')[0];
+check('a noninteractive link add binds its staged target before native admission',
+  !/duplicate_action|duplicate_ticket/.test(downloadDestination) &&
+  /if \(!StorageManager\.isStagingPath\(c, folder\)\) return null/.test(downloadDestination) &&
+  /target\?\.treeUri \?: StorageManager\.selectedDownloadTree\(c, folder\)/.test(downloadDestination) &&
+  /opts\["duplicate_tree"\] = DownloadTree\.key\(tree\)/.test(downloadDestination) &&
+  /if \(c != null && opts\["duplicate_staged"\] == true\) \{[\s\S]*?!StorageManager\.bindDownloadTree\(c, tree\)[\s\S]*?setTargetFree\(null\)[\s\S]*?nativeAddDownload/.test(downloadAdd));
+check('binding a staged link does not opt it into duplicate prompts',
+  !/opts\["duplicate_action"\]\s*=(?!=)/.test(downloadDestination + downloadAdd) &&
+  /if \(c != null && opts\["duplicate_action"\] == "check" && opts\["duplicate_staged"\] == true\) \{[\s\S]*?checkDownload/.test(downloadAdd));
 check('a checked one-off link add validates the grant before binding its duplicate plan',
   /!StorageManager\.pickedWritable[\s\S]*?return Json\.failure\("STORAGE_UNAVAILABLE"[\s\S]*?downloadDestination\(c, opts\)[\s\S]*?bindDownloadTree[\s\S]*?checkDownload\(c, url, opts, null, tree\)[\s\S]*?nativeAddDownload/.test(downloadAdd));
 const transfer = read('native/maglev-core/src/http_dl/driver/transfer.rs');

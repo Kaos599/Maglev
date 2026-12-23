@@ -4021,10 +4021,10 @@ object EngineHost {
         val target = if (!explicit && c != null) StorageManager.activeTarget(c) else null
         if (target != null) opts["folder"] = target.path
         if (opts["sort"] == null) opts["sort"] = if (explicit) false else currentSortEnabled()
-        // Ignore caller-supplied tree identities. Use one selection for both lookup and the plan.
+        // Use the selected tree for staged delivery and any interactive lookup. Ignore caller-supplied identities.
         opts.remove("duplicate_tree")
         opts.remove("duplicate_staged")
-        if (c == null || (opts["duplicate_action"] == null && opts["duplicate_ticket"] == null)) return null
+        if (c == null) return null
         val folder = opts["folder"] as? String ?: return null
         if (!StorageManager.isStagingPath(c, folder)) return null
         opts["duplicate_staged"] = true
