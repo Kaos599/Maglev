@@ -178,3 +178,41 @@ port, or carry another query. Matches maps to the navigation address used
 by expect, filtered and start. LiteralAddress loses a matching request in
 two steps. The JVM fixtures check the concrete HTTP and HTTPS spellings,
 including raw query differences that file deduplication would discard.
+
+### Late main-frame callbacks
+
+PageCallbacks bounds a WebView to two distinct main addresses, A then B,
+one same-document history change H, a possible stop and one delayed event.
+Late represents an old failure, commit, finish or visited-history callback.
+Deliver covers the current error, commit and finish. PageCallbacks.begin
+sets the target in expectMain and onPageStarted. Stop retires it. History
+accepts the WebView's current route without losing the original document.
+Isolated forbids a stale change. Accepted and Settled require delivery
+for the current load under weak fairness. LateMainCallback demonstrates
+why checking the view alone is insufficient. RouteOnlyCallback loses a
+valid finish after history changes. The model assumes the history address
+is the one WebView reports. Android supplies no navigation ID on these
+callbacks, so two loads with identical addresses are indistinguishable.
+The generation check applies to app-posted work, which can carry a token.
+
+CallbackHistory separates a pending B with A still visible from a committed
+B and models one different history address. Commit is the successful commit
+or finish, Stop retires load callbacks only, and Visit calls history with
+WebView's current address. VisibleOnlyHistory lets A reclaim a pending B.
+DropStoppedHistory prevents a surviving B from updating its route after Stop.
+WaitCommitHistory rejects a new visible route after the current page starts.
+LoseTraversalHistory rejects the next route after a matching history-only
+Back or Forward. The Kotlin fixtures cover these plus a late outgoing start
+that must leave the generation of a posted replacement untouched.
+
+PostedLoad covers one replacement A to B. Dispatch repeats begin(B) when
+the main queue runs. Start rejects the outgoing A. Commit accepts A only
+when the current visible page is A with original request B, as checked by
+confirmRedirect. ReplaceOutgoing loses A on dispatch. DropRedirect strands
+a confirmed redirect. ForgetRedirect forgets that destination after a history
+change and loses the finish. The Kotlin tests additionally cover history
+arriving before commit and a failed redirect with only the initial address
+visible. That failure requires a started request, an explicit redirect flag,
+a matching original address and a destination outside the outgoing page.
+It cannot promote a failed address to a document. This checks distinct normalized addresses, not the
+ordering guarantees of a particular Android WebView.

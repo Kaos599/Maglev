@@ -555,3 +555,89 @@ internal class MainRequests {
         return owner.early.also { owner.early = null }
     }
 }
+
+/** Main-thread callbacks can outlive their document even when the WebView is reused. */
+internal class PageCallbacks {
+    private var target: String? = null
+    private var route: String? = null
+    private var committed = false
+    private var started = false
+    private var outgoing = emptySet<String>()
+    var generation = 0L
+        private set
+
+    /** A redirect replaces the target. A view replacement retires it. */
+    fun begin(url: String?) {
+        generation++
+        val next = url?.let(FoundClassifier::navigationAddress)
+        // Posting a rewrite and dispatching it approve the same target twice.
+        if (next != target || committed) outgoing = setOfNotNull(target, route)
+        target = next
+        started = false
+        route = null
+        committed = false
+    }
+
+    /** An outgoing start cannot replace an approved rewrite still waiting on the main queue. */
+    fun start(url: String?): Boolean {
+        val address = url?.let(FoundClassifier::navigationAddress) ?: return false
+        if (!committed && address != target && address in outgoing) return false
+        if (address != target || committed) begin(url)
+        started = true
+        return true
+    }
+
+    /** Called after a matching commit or successful finish on providers without a commit callback. */
+    fun commit() {
+        committed = true
+    }
+
+    /** Stopping the network load does not disable the visible page's history API. */
+    fun stop() {
+        generation++
+        outgoing = setOfNotNull(target, route)
+        target = null
+        started = false
+        route = null
+    }
+
+    /** A document may finish under its original address after pushState changed the visible URL. */
+    fun owns(url: String?): Boolean {
+        val address = url?.let(FoundClassifier::navigationAddress) ?: return false
+        return address == target || address == route
+    }
+
+    /** WebView may follow a redirect without an override callback, for instance after POST.
+     * Require both the visible destination and the original request for this page.
+     * https://developer.android.com/reference/android/webkit/WebView#getOriginalUrl()
+     */
+    fun matchesRedirect(url: String?, visible: String?, original: String?, redirectedFailure: Boolean = false): Boolean {
+        if (committed || target == null || url == null || visible == null || original == null) return false
+        val address = FoundClassifier.navigationAddress(url)
+        if (address == target || target != FoundClassifier.navigationAddress(original)) return false
+        val shown = FoundClassifier.navigationAddress(visible)
+        // A redirected request may fail while the initial address is still visible.
+        return address == shown || (redirectedFailure && started && shown == target && address !in outgoing)
+    }
+
+    /** Only a successful document replaces the original target. History may change again before finish. */
+    fun confirmRedirect(url: String?, visible: String?, original: String?): Boolean {
+        if (!matchesRedirect(url, visible, original)) return false
+        target = url?.let(FoundClassifier::navigationAddress)
+        route = null
+        return true
+    }
+
+    /** A late history callback cannot make an old address current again. */
+    fun history(url: String?, visible: String?): Boolean {
+        if (url == null || visible == null) return false
+        val address = FoundClassifier.navigationAddress(url)
+        if (address != FoundClassifier.navigationAddress(visible)) return false
+        // The outgoing page can still be visible while a different document is pending.
+        if (!committed && address != target && (!started || address in outgoing)) return false
+        // Back and Forward may deliver only this event for an already displayed document.
+        if (!started && address == target) committed = true
+        if (target != null) route = address
+        return true
+    }
+}

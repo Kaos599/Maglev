@@ -216,6 +216,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var popupBlockHosts: List<String> = emptyList()
     private var redirectBlockHosts: Set<String> = emptySet()
     private var redirectAllowPairs: Set<Pair<String, String>> = emptySet()
+    private val pageCallbacks = PageCallbacks()
     // A server hop can arrive before WebView's visible URL changes. Keep the last main-frame request for its source.
     private var navigationUrl: String? = null
     // The current document has finished loading at least once. Redirects during its first load are part of the page.
@@ -567,7 +568,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** Bind discovery before WebView can dispatch a request on its background thread. */
     private fun expectMain(url: String?) {
         navigationUrl = url
+        pageCallbacks.begin(url)
         synchronized(tracker) { mainRequests.expect(url) }
+    }
+
+    /** Never let a queued rewrite or HTTP fallback replace a newer user navigation. */
+    private fun postNavigation(url: String, load: () -> Unit) {
+        pageCallbacks.begin(url)
+        val generation = pageCallbacks.generation
+        val token = startToken
+        mainHandler.post {
+            if (!destroyed && token == startToken && generation == pageCallbacks.generation) load()
+        }
     }
 
     /**
@@ -971,6 +983,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     fun forgetPage() {
         pageForgotten = true
+        pageCallbacks.begin(null)
         synchronized(tracker) { mainRequests.expect(null) }
     }
 
@@ -1061,6 +1074,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (destroyed) return
         startToken++
         navigationUrl = null
+        pageCallbacks.stop()
         synchronized(tracker) { mainRequests.expect(null) }
         clearTypedLoad()
         webView.stopLoading()
@@ -1590,6 +1604,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         loadedOnce = false
         redirectInFlight = false
         navigationUrl = null
+        pageCallbacks.begin(null)
         history.clear()
         pendingUserNav = false
         upgrade = null
@@ -2234,8 +2249,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         fallbackHttpPending = HttpsFirst.historyKey(up.httpUrl)
         failedTryKey = HttpsFirst.historyKey(failedUrl ?: up.lastHttps)
         pendingUserNav = true
-        mainHandler.post {
-            if (destroyed) return@post
+        postNavigation(up.httpUrl) {
             // The https try used the first-load Referer up; the http address is the same request, so it carries it too
             // (referrerFor still drops it for any other address and never sends it from https to http).
             referrerSent = false
@@ -2480,6 +2494,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     // region Clients
 
+    /** Some redirects commit without another page start. Keep scanner ownership on the visible page. */
+    private fun acceptDocument(view: WebView, url: String?): Boolean {
+        // History may already name the redirect before the document commits.
+        if (!pageCallbacks.confirmRedirect(url, view.url, view.originalUrl)) return pageCallbacks.owns(url)
+        docUrl = url
+        pageHost = url?.let { Uri.parse(it).host?.lowercase() }
+        navigationUrl = url
+        return true
+    }
+
     private fun currentView(view: WebView) = view === requestView && !destroyed && !pageForgotten
 
     private fun browserClient() = object : WebViewClient() {
@@ -2651,7 +2675,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         redirectInFlight = false
                         // The upgraded address is what loads, so a failure there still belongs to the redirect.
                         redirectTarget = https
-                        mainHandler.post { if (!destroyed) loadMain(https, typed = false) }
+                        postNavigation(https) { loadMain(https, typed = false) }
                         return true
                     }
                     // A hop that can't be upgraded (excluded host) loads as http; the try ends because the page went elsewhere.
@@ -2659,7 +2683,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     if (rewritten != null) {
                         redirectInFlight = false
                         redirectTarget = rewritten
-                        mainHandler.post { if (!destroyed) loadMain(rewritten, typed = false) }
+                        postNavigation(rewritten) { loadMain(rewritten, typed = false) }
                         return true
                     }
                     expectMain(url)
@@ -2673,7 +2697,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     armUpgradeTimeout()
                     redirectInFlight = false
                     if (request.isRedirect) redirectTarget = https
-                    mainHandler.post { if (!destroyed) loadMain(https, typed = false) }
+                    postNavigation(https) { loadMain(https, typed = false) }
                     return true
                 }
             }
@@ -2687,7 +2711,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 redirectInFlight = false
                 // The cleaned address is what loads, so a failure there still belongs to the redirect.
                 if (request.isRedirect) redirectTarget = clean
-                mainHandler.post { if (!destroyed) loadMain(clean, typed = false) }
+                postNavigation(clean) { loadMain(clean, typed = false) }
                 return true
             }
             expectMain(url)
@@ -2699,9 +2723,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!request.isForMainFrame) return
             if (!currentView(view)) return
             val failed = request.url?.toString()
+            if (!pageCallbacks.owns(failed) && !pageCallbacks.matchesRedirect(failed, view.url, view.originalUrl, request.isRedirect)) return
             val lookup = error.errorCode == WebViewClient.ERROR_HOST_LOOKUP
             val pending = upgrade
-            val viaRedirect = lookup && failed != null && redirectTarget?.substringBefore('#') == failed.substringBefore('#')
+            val viaRedirect = lookup && failed != null && (request.isRedirect || redirectTarget?.substringBefore('#') == failed.substringBefore('#'))
             if (pending != null && pending.owns(failed)) {
                 // Like Chrome, any main-frame failure of the try falls back, whatever the error code (an empty reply
                 // arrives as ERROR_UNKNOWN). An http error status never gets here: the server answered.
@@ -2752,6 +2777,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (!currentView(view)) return
+            if (!pageCallbacks.start(url)) return
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
             if (url != null) mainRequestUrl = url
             // The address WebView itself reports for the typed load (after its own rewriting and any redirects) is the typed
@@ -2797,8 +2823,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
             if (!currentView(view)) return
+            if (!acceptDocument(view, url)) return
             // The error page WebView draws can commit too, but loadFailed is already set by then.
             if (!loadFailed) pageCommitted = true
+            if (!loadFailed) pageCallbacks.commit()
             // A load that shows a page is no longer a typed file: its later downloads carry the page as Referer.
             // A load that turns into a download never shows a page (older WebViews still report a page start for it).
             // Only the typed load's own commit counts: an earlier page or an error page committing late must not clear it.
@@ -2812,6 +2840,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (!currentView(view)) return
+            if (!acceptDocument(view, url)) return
+            if (!loadFailed) pageCallbacks.commit()
             titleStale = false
             loading = false
             progress = 100
@@ -2835,6 +2865,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             if (!currentView(view)) return
+            if (!pageCallbacks.history(url, view.url)) return
             if (url != null && !isReload) recordHistory(url)
             pageHost = url?.let { Uri.parse(it).host?.lowercase() } ?: pageHost
             // A redirect or the load committing can change the host while the tally is still empty; keep the label current.
@@ -2868,6 +2899,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
+            if (!currentView(view) || !pageCallbacks.owns(error.url)) return
             // A certificate problem on the https try is not shown as a refusal; the http address loads instead.
             if (upgrade?.owns(error.url) == true) {
                 fallBackToHttp(error.url)

@@ -215,7 +215,10 @@ check('kotlin: the fallback runs before the SSL refusal and only for the upgrade
   const body = view.slice(i, i + 700);
   return body.indexOf('fallBackToHttp(') > 0 && body.indexOf('fallBackToHttp(') < body.indexOf('refuse(failed');
 })());
-check('kotlin: main-frame errors fall back only for the pending upgrade', /override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\)/.test(view) && /if \(!request\.isForMainFrame\) return[\s\S]{0,400}pending\.owns\(failed\)/.test(view));
+check('kotlin: only a current main-frame error can trigger fallback for a pending upgrade', (() => {
+  const body = /override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\)[\s\S]*?\n        \}/.exec(view)?.[0] ?? '';
+  return /if \(!request\.isForMainFrame\) return[\s\S]*?if \(!currentView\(view\)\) return[\s\S]*?if \(!pageCallbacks\.owns\(failed\) && !pageCallbacks\.matchesRedirect\(failed, view\.url, view\.originalUrl, request\.isRedirect\)\) return[\s\S]*?if \(pending != null && pending\.owns\(failed\)\)/.test(body);
+})());
 check('kotlin: a host that does not exist is reported plainly, never as a certificate problem, and a redirect hop never falls back to http', (() => {
   const i = view.indexOf('override fun onReceivedError');
   const body = view.slice(i, view.indexOf('override fun onPageStarted', i));

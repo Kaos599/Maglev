@@ -227,6 +227,22 @@ console.log('a failed load (view)');
     [started, committed, finished, dh, block(view, /override fun onReceivedError\(/)].every(body =>
       /if \(!currentView\(view\)\) return/.test(body)) &&
     /fun currentView\(view: WebView\) = view === requestView && !destroyed && !pageForgotten/.test(view));
+  const failedPage = block(view, /override fun onReceivedError\(/);
+  const guarded = (body, guard, effect) => body.includes(guard) && body.indexOf(guard) < body.indexOf(effect);
+  check('same-view callbacks cannot change another navigation before checking its address',
+    guarded(started, 'if (!pageCallbacks.start(url)) return', 'pageHost =') &&
+    block(view, /private fun expectMain\(/).includes('pageCallbacks.begin(url)') &&
+    block(view, /fun stop\(\)/).includes('pageCallbacks.stop()') &&
+    [committed, finished].every(body => body.includes('if (!loadFailed) pageCallbacks.commit()')) &&
+    guarded(failedPage, 'if (!pageCallbacks.owns(failed) && !pageCallbacks.matchesRedirect(failed, view.url, view.originalUrl, request.isRedirect)) return', 'fallBackToHttp(') &&
+    guarded(committed, 'if (!acceptDocument(view, url)) return', 'pageCommitted = true') &&
+    guarded(finished, 'if (!acceptDocument(view, url)) return', 'loading = false') &&
+    guarded(dh, 'if (!pageCallbacks.history(url, view.url)) return', 'recordHistory('));
+  const acceptDocument = block(view, /private fun acceptDocument\(/);
+  check('a confirmed redirect binds discovery to its visible destination before commit or finish',
+    guarded(acceptDocument, 'if (!pageCallbacks.confirmRedirect(url, view.url, view.originalUrl)) return pageCallbacks.owns(url)', 'docUrl = url') &&
+    !acceptDocument.includes('if (pageCallbacks.owns(url)) return true') &&
+    [committed, finished].every(body => guarded(body, 'if (!acceptDocument(view, url)) return', 'bindSniffers()')));
   check('a replacement or forgotten WebView cannot publish late network headers',
     /requestView = w/.test(block(view, /private fun configureWebView\(/)) &&
     /requestView = null/.test(block(view, /private fun tearDown\(/)) &&
