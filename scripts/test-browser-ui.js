@@ -561,10 +561,48 @@ async function main() {
   check('default audio is first, a valid pick is kept', sc.defaultAudio(tr) === 't1' && sc.defaultAudio(tr, 't2') === 't2' && sc.defaultAudio(tr, 'gone') === 't1' && sc.defaultAudio([]) === null);
   const sel = sc.buildSelection('hls', { audioTracks: tr }, V('s', 1, 1, 1, 'separate'), 't2');
   check('selection carries audio only when separate', sel.audioId === 't2' && sel.variantId === 's' && sel.kind === 'hls' && !('audioId' in sc.buildSelection('dash', { audioTracks: tr }, V('m', 1, 1, 1, 'muxed'), 't2')));
+  {
+    const shared = V('v2', 480, 1e6, null, 'separate');
+    const low = { ...shared, audioTrackIds: ['t2', 't3'] };
+    const high = { ...shared, id: 'v5', height: 1080, audioTrackIds: ['t1', 't2'] };
+    const one = { ...shared, audioTrackIds: ['t3'] };
+    const tracks = (v) => sc.audioTracksFor(v, tr);
+    const select = (v, id) => sc.buildSelection('hls', { audioTracks: tr }, v, id);
+    check('scoped audio shows only compatible choices', tracks(low).map(t => t.id).join() === 't2,t3' &&
+      sc.needsAudioPicker(low, tr) && !sc.needsAudioPicker(one, tr));
+    check('quality changes keep a shared choice or select the new first track',
+      sc.defaultAudio(tracks(low)) === 't2' && sc.defaultAudio(tracks(high), 't2') === 't2' &&
+      sc.defaultAudio(tracks(high), 't3') === 't1' && sc.defaultAudio(tracks(one), 't1') === 't3');
+    check('scoped selection preserves original quality and track IDs',
+      select(low)?.audioId === 't2' && select(high, 't2')?.variantId === 'v5' && select(high, 't2')?.audioId === 't2');
+    check('scoped submission rejects stale or missing tracks without substituting audio',
+      select(low, 't1') === null && select(low, 'gone') === null &&
+      select({ ...low, audioTrackIds: [] }) === null && select({ ...low, audioTrackIds: ['gone'] }) === null);
+    const muxed = { ...low, audio: 'muxed', audioTrackIds: [] };
+    check('a scoped muxed quality clears separate audio and rejects a stale explicit ID',
+      sc.defaultAudio(tracks(muxed), 't2') === null && !('audioId' in select(muxed)) && select(muxed, 't2') === null);
+    check('ask waits for a quality and a saved cap selects the surviving original ID',
+      sc.pickStreamVariant([high, low], 'ask') === null && sc.pickStreamVariant([high, low], '720')?.id === 'v2');
+    check('legacy HLS and DASH retain shared audio', tracks(shared).length === 3 &&
+      select(shared, 't1').audioId === 't1' && sc.buildSelection('dash', { audioTracks: tr }, shared, 't3').audioId === 't3');
+  }
   // MP4 is not a choice: the engine rewraps a single MPEG-TS stream by itself, so the selection never asks for it.
   const combined = V('combined', 480, 640, 700000, 'muxed');
   check('the selection has no MP4 switch', !('remuxToMp4' in sc.buildSelection('hls', { audioTracks: [] }, combined)) && !('canSaveAsMp4' in sc));
   const sheetSrc = fs.readFileSync(path.join(root, 'components/browser/StreamSheet.tsx'), 'utf8');
+  check('typed stream preflight can open the picker without enabling fallback on automatic downloads',
+    /probeStream\(input, \{ listStreamQualities: true,/.test(read('app/add-download.tsx')) &&
+    !read('utils/videoSiteStream.ts').includes('listStreamQualities') &&
+    !read('components/browser/useFoundSize.ts').includes('listStreamQualities'));
+  check('only the interactive probe opts into quality listing',
+    /probeStream\(link, \{ \.\.\.options, mediaDiagnostics, listStreamQualities: true \}\)/.test(sheetSrc) &&
+    sheetSrc.split('listStreamQualities').length === 2);
+  check('the sheet filters audio on initial pick, quality change and display',
+    /defaultAudio\(audioTracksFor\(.*res\.audioTracks/.test(sheetSrc) &&
+    /setAudioId\(\(current\) => defaultAudio\(audioTracksFor\(v, probe\.audioTracks\), current\)/.test(sheetSrc) &&
+    /audioTracksFor\(variant, probe\.audioTracks\)/.test(sheetSrc) && /\{tracks\.map\(/.test(sheetSrc));
+  check('start and queue both require a valid selection', /if \(!selection\) return;/.test(sheetSrc) &&
+    /stream: selection,/.test(sheetSrc) && (sheetSrc.match(/disabled=\{[^}]*!selection/g) ?? []).length === 2);
   check('the quality sheet shows no MP4 switch', !/Toggle/.test(sheetSrc) && !/saveAsMp4/i.test(sheetSrc));
   check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| !variant\) return;/.test(sheetSrc));
   check('Start and Add to queue stop reading cookies when the sheet closes',

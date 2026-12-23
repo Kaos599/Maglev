@@ -290,6 +290,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var nonce: String = ""
     // Sniffers can run in the page world. Never give them the scanner bridge nonce.
     private var documentId = java.util.UUID.randomUUID().toString()
+    private val declarations = LegacyPlaylists<JavaScriptReplyProxy>()
+    private var legacySniff = false
+    // A WebView without profiles can retain its private document when the setting changes.
+    private var privateDocument = false
     private val sniffers = mutableMapOf<JavaScriptReplyProxy, Boolean>()
     // Retain issued slots until the document changes. Replacing iframes cannot replenish this budget.
     private val inspections = mutableSetOf<JavaScriptReplyProxy>()
@@ -626,6 +630,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Drop what a private page counted before the flag flips, so nothing from it can reach the log afterwards.
         if (privateMode) clearBlockedTally()
         privateMode = value
+        if (value) privateDocument = true
         syncInspections()
         privateFallbackHosts.clear()
         if (destroyed) return
@@ -1279,6 +1284,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             scheduleFlush()
         }
         if (pageCommitted) bindFrameScanners(rescan = true)
+        if (legacySniff) for ((reply, main) in sniffers) {
+            if (!main) syncDeclarations(reply, rescan = true)
+        }
         if (loading) scanAfterLoad = true else scan()
         promise.resolve(null)
     }
@@ -1523,6 +1531,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         requestView = null
         frameScanners.clear()
         sniffers.clear()
+        declarations.clear()
+        legacySniff = false
         try {
             w.stopLoading()
             w.removeJavascriptInterface(PageScan.BRIDGE_NAME)
@@ -1675,6 +1685,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun newNonce(): String {
         inspections.clear()
+        declarations.clear()
         documentId = java.util.UUID.randomUUID().toString()
         val n = java.util.UUID.randomUUID().toString().replace("-", "")
         nonce = n
@@ -1800,6 +1811,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             listener = true
             WebViewCompat.addDocumentStartJavaScript(w, StreamSniff.PAGE_SCRIPT, rules)
+            legacySniff = true
         } catch (t: Throwable) {
             Log.w("MaglevBrowserView", "page-world stream sniff not registered: ${t.message}")
             if (listener) try { WebViewCompat.removeWebMessageListener(w, StreamSniff.PAGE_OBJECT) } catch (_: Throwable) {}
@@ -1894,14 +1906,59 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             "bind:$documentId:$path$query"
         } else documentId
         runCatching { reply.postMessage(if (historyChanged) "history:$message" else message) }
+        if (!main && legacySniff) syncDeclarations(reply)
+    }
+
+    private fun mayDeclare(reply: JavaScriptReplyProxy) =
+        legacySniff && sniffers[reply] == false && active && mediaInspection && !privateMode && !privateDocument &&
+            pageCommitted && canScan(webView)
+
+    private fun withdrawDeclarations(reply: JavaScriptReplyProxy) {
+        if (declarations.revoke(reply) && tracker.reconcile(reply, emptySet())) scheduleFlush()
+    }
+
+    /** Reissue a fresh grant after a pause or rescan so queued snapshots cannot restore old rows. */
+    private fun syncDeclarations(reply: JavaScriptReplyProxy, rescan: Boolean = false) {
+        if (!mayDeclare(reply)) {
+            if (!declarations.granted(reply)) return
+            withdrawDeclarations(reply)
+            runCatching { reply.postMessage("withdraw:$documentId") }
+        } else if (rescan || !declarations.granted(reply)) {
+            val grant = declarations.grant(reply)
+            runCatching { reply.postMessage("declare:$documentId:$grant") }
+                .onFailure { withdrawDeclarations(reply) }
+        }
+    }
+
+    private fun acceptDeclarations(reply: JavaScriptReplyProxy, origin: Uri?, data: String) {
+        if (!mayDeclare(reply)) return
+        val referer = origin?.toString()?.trimEnd('/')?.takeIf { FoundClassifier.normalize(it) != null }?.plus("/") ?: return
+        val entries = declarations.read(reply, data) ?: return
+        val live = mutableSetOf<Int>()
+        var changed = false
+        if (!blockingOn(pageHost) || FilterStore.check(referer, curUrl, "subdocument", "GET") != 1) {
+            for (entry in entries) {
+                val item = PageScan.toItem(entry, curUrl, curTitle, referer) ?: continue
+                if (item.stream == null) continue
+                live.add(entry.slot)
+                if (tracker.add(item.copy(provisional = true), reply, entry.slot)) changed = true
+            }
+        }
+        if (tracker.reconcile(reply, live) || changed) {
+            if (prBuild) Log.i("MaglevMedia", "legacy player declarations live=${live.size}")
+            scheduleFlush()
+        }
     }
 
     /** Visibility pauses inspections immediately, even if WebView playback pauses after the first load. */
     private fun syncInspections() {
         if (destroyed) return
+        if (legacySniff) for ((reply, main) in sniffers) {
+            if (!main) syncDeclarations(reply)
+        }
         for (reply in inspections) {
             if (reply !in sniffers) continue
-            if (active && mediaInspection && !privateMode) {
+            if (active && mediaInspection && !privateMode && !privateDocument) {
                 runCatching { reply.postMessage("inspect:$documentId") }
             } else {
                 runCatching { reply.postMessage("suspend:$documentId") }
@@ -1913,6 +1970,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun onSniffMessage(sender: WebView, data: String?, origin: Uri?, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
         if (destroyed || sender !== webView || pageForgotten || loadFailed) return
         if (data == """{"gone":true}""") {
+            withdrawDeclarations(reply)
             sniffers.remove(reply)
             return
         }
@@ -1933,9 +1991,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             return
         }
+        if (!isMainFrame && data != null && data.startsWith("""{"declarations":""")) {
+            acceptDeclarations(reply, origin, data)
+            return
+        }
         val m = StreamSniff.parse(data, documentId) ?: return
         if (m.blob) {
-            if (mediaInspection && !privateMode && inspections.size < 2 && inspections.add(reply)) {
+            if (mediaInspection && !privateMode && !privateDocument && inspections.size < 2 && inspections.add(reply)) {
                 if (active) syncInspections()
                 if (prBuild && active) Log.i("MaglevMedia", "blob main=$isMainFrame")
             }
@@ -1960,7 +2022,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val referer = StreamSniff.refererFor(seen, origin?.toString(), curUrl)
         val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua, noReferer = seen != null && referer == null) ?: return
-        if (prBuild && active && mediaInspection && !privateMode) Log.i("MaglevMedia", "stream found by type kind=${c.stream} main=$isMainFrame")
+        if (prBuild && active && mediaInspection && !privateMode && !privateDocument) Log.i("MaglevMedia", "stream found by type kind=${c.stream} main=$isMainFrame")
         if (loadFailed) return
         tracker.setPageUserAgents(null, currentUserAgent)
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
@@ -2700,6 +2762,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val freshLoad = !redirectInFlight
             if (url == null || HttpsFirst.historyKey(url) != failedTryKey) failedTryKey = null
             pageCommitted = false
+            privateDocument = privateMode
             frameScanners.clear()
             sniffers.clear()
             historyChanged = false

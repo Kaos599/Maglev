@@ -15,6 +15,12 @@ function check(name, cond, extra) {
   }
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+// Expand the shared title function before extracting either Kotlin script template.
+function pageScanSource() {
+  const source = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+  const title = /const val PLAYER_TITLE_JS = """([\s\S]*?)"""/.exec(source)[1].split("${'$'}").join('$');
+  return source.replaceAll('$PLAYER_TITLE_JS', () => title);
+}
 const mk = (id, over = {}) => ({
   id, url: `https://cdn.test/${id}.mp4`, kind: 'video', mime: 'video/mp4', ext: 'mp4', name: `${id}.mp4`,
   size: null, width: null, height: null, source: 'network', stream: null, pageUrl: 'https://site.test/a', pageTitle: 'A', ...over,
@@ -59,6 +65,35 @@ async function main() {
       url, name: url.split('?')[0].split('/').pop(), kind: 'video', mime: 'application/vnd.apple.mpegurl', ext: 'm3u8', stream: 'hls',
       source: 'stream-sniff', pageUrl: 'https://animex.test/watch/dandadan-1', pageTitle: 'Dandadan Episode 1 - AnimeX', ...over,
     });
+    const network = sniff('a', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Video Player' });
+    const player = { ...network, source: 'page', playerTitle: 'Orchard reel' };
+    for (const hits of [[network, player], [player, network]]) {
+      const rows = f.mergeFound([], hits);
+      check('one stream keeps its player title regardless of discovery order',
+        rows.length === 1 && rows[0].playerTitle === 'Orchard reel' && rows[0].name === 'master.m3u8');
+    }
+    check('the player identifies the video even on a generic page',
+      d.preferredStreamName({ playerTitle: player.playerTitle, itemPageTitle: 'Video Player' }) === 'Orchard reel');
+    check('a URL or generic player label cannot replace the actual page title',
+      ['Video Player', 'https://cdn.test/secret', 'Play video'].every(playerTitle =>
+        d.preferredStreamName({ playerTitle, itemPageTitle: 'Orchard' }) === 'Orchard'));
+    check('a removed item leaves no stale player title',
+      !f.mergeFound([player], [network], ['a'])[0].playerTitle);
+    const selected = { ...network, selectedTab: 'a', selectedDocument: 'doc1', referer: 'kept' };
+    const refresh = (tab, doc, item = selected) => f.withPlayerTitle?.(item, tab, doc, [player]);
+    check('only the selected document and tab supply a late title',
+      refresh('a', 'doc1')?.playerTitle === 'Orchard reel' && refresh('a', 'doc1')?.referer === 'kept'
+        && refresh('b', 'doc1') === selected && refresh('a', 'doc2') === selected
+        && refresh('a', undefined) === selected && !refresh('a', 'doc1', { ...selected, id: 'other' }).playerTitle);
+    for (const batch of [[], [player]]) {
+      const retired = f.withPlayerTitle(selected, 'a', 'doc1', batch, [selected.id]);
+      check('a replacement frame cannot rename an earlier selection, even within one batch',
+        !retired.playerTitle && !refresh('a', 'doc1', retired).playerTitle && retired.referer === 'kept');
+    }
+    check('a competing name cannot overwrite an accepted title',
+      refresh('a', 'doc1', { ...selected, playerTitle: 'Original' })?.playerTitle === 'Original');
+    check('a placeholder gives way to a later title',
+      f.mergeFound([{ ...network, playerTitle: 'Video Player' }], [player])[0].playerTitle === 'Orchard reel');
     const megaMaster = sniff('mm', 'https://s-91.megavid.test/i/a/b/s/deeznuts.txt');
     const megaVariant = sniff('mv', 'https://s-91.megavid.test/i/a/b/s/1080p/nut-1.txt');
     const opaque = sniff('cx', 'https://cdnx.test/uwu/v1.FuVKDycOKxSMSkIRF6xJFDEISycpGjupGjVOKSgsQxuSKkV');
@@ -90,7 +125,7 @@ async function main() {
     check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
   }
   {
-    const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+    const scanKt = pageScanSource();
     const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
     const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
     check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
@@ -98,6 +133,142 @@ async function main() {
         && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
     check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
     {
+      const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(scanKt)[1];
+      const assembleSniff = (objName) => sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
+        .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
+        .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+      {
+        const grant = '12345678-0000-4000-8000-000000000001';
+        const declare = 'declare:A:' + grant;
+        const player = (tagName, attrs, sources = []) => ({
+          tagName, getAttribute: k => attrs[k] ?? null, hidden: !!attrs.hidden, offsetWidth: 320, offsetHeight: 180,
+          currentSrc: 'https://ignored.test/current.m3u8',
+          querySelectorAll: selector => selector === 'source' ? sources.map(src => ({ getAttribute: k => k === 'src' ? src : null })) : [],
+        });
+        const frame = (name = pageObject, top = false) => {
+          const sent = [], players = [], events = {}, timers = new Map();
+          let observer, reads = 0, fetches = 0, bindings = 0, id = 0;
+          const channel = { postMessage: raw => sent.push(JSON.parse(raw)) };
+          const win = { [name]: channel, innerWidth: 640, innerHeight: 360,
+            addEventListener(k, fn) { events[k] = fn; }, removeEventListener(k, fn) { if (events[k] === fn) delete events[k]; } };
+          win.top = top ? win : {};
+          const doc = { baseURI: 'https://player.test/path/', addEventListener() {},
+            querySelectorAll(selector) { reads++; return selector === 'video,audio' ? players : []; } };
+          class Mutations {
+            constructor(fn) { this.fn = fn; }
+            observe() { observer = this; }
+            disconnect() { if (observer === this) observer = null; }
+          }
+          class Timing { observe() { bindings++; } disconnect() {} }
+          new Function('window', 'document', 'PerformanceObserver', 'MutationObserver', 'setTimeout', 'clearTimeout', 'fetch', assembleSniff(name))(
+            win, doc, Timing, Mutations, (fn, ms) => { timers.set(++id, { fn, ms }); return id; }, key => timers.delete(key), () => { fetches++; });
+          const bind = data => channel.onmessage({ data });
+          const flush = () => { const batch = [...timers.values()]; timers.clear(); batch.forEach(t => t.fn()); };
+          bind('A');
+          return { win, players, timers, events, bind, flush, mutate: () => observer?.fn([]),
+            reports: () => sent.filter(m => m.declarations), reads: () => reads, bindings: () => bindings,
+            watching: () => !!observer, fetches: () => fetches };
+        };
+        for (const blocked of [frame('maglevSniff'), frame(pageObject, true)]) {
+          blocked.bind(declare);
+          check('legacy DOM ignores top and isolated grants without rebinding', !blocked.watching() && !blocked.reads() && blocked.bindings() === 1);
+        }
+        {
+          const late = frame();
+          const attrs = { src: '/reel.m3u8', title: 'Video Player' };
+          late.players.push(player('VIDEO', attrs));
+          late.bind(declare);
+          const original = late.reports().at(-1).items[0];
+          check('legacy iframe leaves room for a real title after a generic control', original.title === '');
+          for (const label of ['Loading…', 'play audio', 'player.test', 'index.m3u8', 'https://host.test/title']) {
+            attrs.title = label;
+            late.mutate(); late.flush();
+          }
+          check('placeholder changes do not send new playlist declarations', late.reports().length === 1);
+          attrs.title = '  Orchard   at Sunrise  ';
+          late.mutate(); late.flush();
+          const update = late.reports().at(-1).items[0];
+          check('a late iframe title keeps its URL and requires no network read',
+            update.url === original.url && update.title === 'Orchard at Sunrise' && !late.fetches());
+        }
+        {
+          const dup = frame();
+          dup.players.push(player('VIDEO', { src: '/same.m3u8', title: 'Video Player' }),
+            player('VIDEO', { hidden: true, class: 'ad', src: '/same.m3u8', title: 'Advertisement' }),
+            player('VIDEO', { src: '/same.m3u8', title: 'Episode 3' }),
+            player('VIDEO', { src: '/same.m3u8', title: 'Episode 4' }));
+          dup.bind(declare);
+          const rows = dup.reports().at(-1).items;
+          check('duplicate iframe sources keep the first usable non-ad title in one row',
+            rows.length === 1 && rows[0].title === 'Episode 3' && !dup.fetches());
+        }
+        {
+          const full = frame();
+          for (let i = 0; i < 9; i++) full.players.push(player('VIDEO', { src: '/' + i + '.mpd' }));
+          full.players.push(player('VIDEO', { src: '/7.mpd', title: 'Final chapter' }));
+          full.bind(declare);
+          const rows = full.reports().at(-1).items;
+          check('a full iframe snapshot accepts a title for the eighth URL without adding a ninth',
+            rows.length === 8 && rows[7].url.endsWith('/7.mpd') && rows[7].title === 'Final chapter');
+        }
+        const f = frame();
+        f.bind('declare:old:' + grant);
+        f.bind('declare:A:invalid');
+        f.bind('withdraw:old');
+        check('legacy DOM waits for the current owner and a UUID', !f.watching() && !f.reads() && f.bindings() === 1);
+        f.bind(declare);
+        f.players.push(player('VIDEO', { src: 'main.M3U8?x=1', title: 'Film' }, ['main.M3U8?x=1', '/alt.mpd']),
+          player('AUDIO', { src: '/sound.mpd', title: 'Radio' }, ['//cdn.test/s.m3u8']),
+          player('VIDEO', { src: 'blob:https://player.test/a.mpd' }, ['movie.mp4?x=.mpd', 'data:,a.mpd', 'opaque', 'https://user@cdn.test/private.mpd']),
+          player('VIDEO', { hidden: true, class: 'ad', src: 'ad.m3u8' }),
+          player('AUDIO', { 'data-maglev-hid': '1' }, ['hidden.mpd']));
+        for (let i = 0; i < 100; i++) f.mutate();
+        check('legacy DOM coalesces delayed mutations', f.timers.size === 1 && [...f.timers.values()][0].ms > 0 && f.reads() === 1);
+        f.flush();
+        const expected = ['https://player.test/path/main.M3U8?x=1', 'https://player.test/alt.mpd', 'https://player.test/sound.mpd', 'https://cdn.test/s.m3u8'];
+        check('legacy DOM reports unique explicit child playlists and player titles only', JSON.stringify(f.reports().at(-1)) ===
+          JSON.stringify({ declarations: grant, items: expected.map((url, i) => ({ url, title: i < 2 ? 'Film' : 'Radio' })) }));
+        const count = f.reports().length;
+        f.bind(declare);
+        check('legacy DOM repeats the full snapshot on Scan again', f.reports().length === count + 1 && f.reports().at(-1)?.items.length === 4);
+        f.bind('withdraw:old');
+        f.players.length = 0;
+        f.mutate(); f.flush();
+        check('legacy DOM removal sends an empty snapshot', f.reports().length === count + 2 && f.reports().at(-1)?.items.length === 0);
+        f.players.push(player('VIDEO', { src: '/' + 'x'.repeat(2040) + '.mpd', title: 'x'.repeat(150) },
+          Array.from({ length: 12 }, (_, i) => i + '.mpd')));
+        f.mutate(); f.flush();
+        const rows = f.reports().at(-1)?.items;
+        check('legacy DOM bounds absolute URLs, titles and rows without fetching', rows?.length === 8 &&
+          rows.every((row, i) => row.url === 'https://player.test/path/' + i + '.mpd' && row.title.length === 120) && !f.fetches());
+        f.win.innerWidth = 1;
+        f.events.resize?.(); f.flush();
+        check('legacy DOM withdraws rows in a tiny frame', f.reports().at(-1)?.items.length === 0);
+        const rotated = frame();
+        rotated.bind(declare);
+        rotated.mutate();
+        const stale = [...rotated.timers.values()][0];
+        const nextGrant = grant.slice(0, -1) + '2';
+        rotated.bind('declare:A:' + nextGrant);
+        stale?.fn();
+        check('legacy DOM a fresh grant invalidates pending scans', rotated.reads() === 2 &&
+          rotated.reports().length === 2 && rotated.reports().at(-1).declarations === nextGrant);
+        rotated.mutate(); rotated.flush();
+        check('legacy DOM unchanged mutations do not repeat the snapshot', rotated.reads() === 3 && rotated.reports().length === 2);
+        for (const stop of ['withdraw:A', 'B', 'pagehide']) {
+          const session = frame();
+          session.bind(declare);
+          session.mutate();
+          const pending = [...session.timers.values()][0];
+          if (stop === 'pagehide') session.events.pagehide({ isTrusted: true });
+          else session.bind(stop);
+          const before = session.reads();
+          pending?.fn();
+          session.mutate(); session.flush();
+          check('legacy DOM cancels pending work on ' + stop, !!pending && !session.watching() && !session.events.resize &&
+            session.reads() === before && session.bindings() === (stop === 'B' ? 2 : 1));
+        }
+      }
       // Runs the real script against a fake page whose WebView leaves contentType off resource timing, so every
       // fetched address is probed with a header-only fetch.
       const run = async (typeFor, hang, objName = 'maglevSniff') => {
@@ -120,9 +291,7 @@ async function main() {
         const win = { [objName]: channel, addEventListener(k, fn) { events[k] = fn; } };
         const doc = { addEventListener(k, fn) { events[k] = fn; } };
         const fakeTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
-        const body = sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
-          .replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
-          .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        const body = assembleSniff(objName);
         new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
           win, doc, Observer, Timing, fetchFake, Abort, fakeTimeout, () => {});
         const bind = data => channel.onmessage?.({ data });
@@ -156,9 +325,7 @@ async function main() {
           calls.push({ url, init });
           return new Response(response(url), { headers: { 'content-type': 'text/plain' } });
         };
-        const body = sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
-          .replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
-          .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        const body = assembleSniff(objName);
         new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', body)(
           win, doc, Observer, legacy ? class {} : Timing, get);
         const play = () => events.play({ target: { tagName: 'VIDEO', currentSrc: 'blob:player' } });
@@ -378,12 +545,16 @@ async function main() {
         && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt)
         && /WEB_MESSAGE_LISTENER/.test(viewKt) && /addWebMessageListener\(w, StreamSniff\.PAGE_OBJECT, rules\)/.test(viewKt)
         && /addDocumentStartJavaScript\(w, StreamSniff\.PAGE_SCRIPT, rules\)/.test(viewKt));
+    check('leaving private mode cannot grant an old child a scan until a fresh public navigation',
+      viewKt.includes('if (value) privateDocument = true') &&
+      /pageCommitted = false\s+privateDocument = privateMode/.test(viewKt) &&
+      /legacySniff && sniffers\[reply\] == false && active && mediaInspection && !privateMode && !privateDocument/.test(viewKt));
     const mediaLogs = viewKt.split('\n').filter(line => line.includes('Log.i("MaglevMedia"'));
     check('PR reports identify the source and stream type without logging even a partial playback URL',
       /"stream-sniff"/.test(viewKt) && mediaLogs.some(line => line.includes('stream found by type')) &&
       mediaLogs.every(line => /prBuild/.test(line) && !/url|origin|referer|header|\.message/i.test(line)) &&
-      /mediaInspection && !privateMode && inspections\.size < 2 && inspections\.add\(reply\)\) \{\s*if \(active\) syncInspections/.test(viewKt) &&
-      /active && mediaInspection && !privateMode\) \{\s*runCatching \{ reply.postMessage\("inspect:\$documentId"\)/.test(viewKt));
+      /mediaInspection && !privateMode && !privateDocument && inspections\.size < 2 && inspections\.add\(reply\)\) \{\s*if \(active\) syncInspections/.test(viewKt) &&
+      /active && mediaInspection && !privateMode && !privateDocument\) \{\s*runCatching \{ reply.postMessage\("inspect:\$documentId"\)/.test(viewKt));
     check('visibility changes suspend pending inspections before delayed WebView pause',
       /active = value\s*if \(destroyed\) return\s*syncInspections\(\)\s*applyActive/.test(viewKt) &&
       viewKt.includes('reply.postMessage("suspend:$documentId")') && viewKt.includes('if (historyChanged) "history:$message"'));
@@ -400,7 +571,7 @@ async function main() {
 
   {
     // The every-frame scan: the real script text, assembled the way Kotlin assembles it, run against a fake page.
-    const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+    const scanKt = pageScanSource();
     const frameKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FrameScan.kt');
     const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
     const sourcesTpl = /internal fun sources\(max: Int[\s\S]*?return """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
@@ -438,6 +609,38 @@ async function main() {
     };
     const items = (r) => r.sent.flatMap((m) => m.items);
     const video = (attrs) => el('video', attrs);
+    {
+      for (const title of ['Ep.12', 'S01.E02', 'Part.2', '第十二集']) {
+        const row = run(undefined, { selectors: { 'video,audio': [video({ src: '/a/master.m3u8', title })] } });
+        check('episode titles remain usable: ' + title, items(row)[0].pt === title);
+      }
+      for (const title of ['…', 'Blog', 'www.blog', 'Video Player\u200B', '192.0.2.1/watch', '.Video Player.', 'blog.test', 'blog.test/path', 'Loading...', 'Video Player', 'blob:https://blog.test/id']) {
+        const attrs = { src: '/a/master.m3u8', title };
+        const row = run(undefined, { selectors: { 'video,audio': [video(attrs)] } });
+        attrs.title = 'Episode 12';
+        row.rescan();
+        check('ignored hint does not consume a title slot: ' + title,
+          !items(row)[0].pt && items(row)[1]?.pt === 'Episode 12');
+      }
+      const attrs = { src: '/a/master.m3u8', title: 'Video Player' };
+      const player = video(attrs);
+      const row = run(undefined, { selectors: { 'video,audio': [player] } });
+      attrs.title = 'Orchard reel';
+      row.rescan();
+      attrs.title = 'Competitor';
+      row.rescan();
+      check('a late player title reuses the slot and is sent once',
+        items(row).length === 2 && !items(row)[0].pt && items(row)[1].pt === 'Orchard reel' && items(row)[0].slot === items(row)[1].slot);
+      const source = el('source', { src: '/b/master.m3u8' });
+      source.parentElement = player;
+      player.querySelectorAll = () => [source];
+      row.rescan();
+      check('a source inherits the owning player title', items(row).at(-1).pt === attrs.title);
+      const ld = el('script', { type: 'application/ld+json' }, JSON.stringify({ '@type': 'VideoObject', name: 'Night walk', contentUrl: '/c/index.m3u8' }));
+      const structured = run(undefined, { selectors: { script: [ld] } });
+      check('structured video names stay on their content URL', items(structured)[0]?.pt === 'Night walk');
+    }
+
 
     {
       // A load can start while evaluateJavascript still sees the outgoing DOM.

@@ -68,9 +68,16 @@ export function audioLabel(t: StreamAudioTrack, index: number): string {
   return t.name?.trim() || t.lang?.trim() || `Track ${index + 1}`;
 }
 
+/** Keep probe order and original IDs. An empty HLS group shares no tracks. */
+export function audioTracksFor(v: StreamVariant | null | undefined, tracks: readonly StreamAudioTrack[]): readonly StreamAudioTrack[] {
+  if (!v?.audioTrackIds) return tracks;
+  const ids = new Set(v.audioTrackIds);
+  return tracks.filter((t) => ids.has(t.id));
+}
+
 /** True when the sheet should ask for an audio language. */
 export function needsAudioPicker(v: StreamVariant | null | undefined, tracks: readonly StreamAudioTrack[]): boolean {
-  return !!v && v.audio === 'separate' && tracks.length > 1;
+  return !!v && v.audio === 'separate' && audioTracksFor(v, tracks).length > 1;
 }
 
 /** The first track, unless the user picked one that still exists. Null when there are none. */
@@ -79,9 +86,14 @@ export function defaultAudio(tracks: readonly StreamAudioTrack[], pickedId?: str
 }
 
 /** What startDownload receives as `stream`. Audio is sent only for a variant whose audio is separate. */
-export function buildSelection(kind: StreamKind, probe: Pick<StreamProbe, 'audioTracks'>, v: StreamVariant, pickedAudio?: string | null): StreamSelection {
+export function buildSelection(kind: StreamKind, probe: Pick<StreamProbe, 'audioTracks'>, v: StreamVariant, pickedAudio?: string | null): StreamSelection | null {
   const sel: StreamSelection = { kind, variantId: v.id };
-  if (v.audio === 'separate') sel.audioId = defaultAudio(probe.audioTracks, pickedAudio);
+  if (v.audio === 'separate') {
+    sel.audioId = defaultAudio(audioTracksFor(v, probe.audioTracks), pickedAudio);
+    if (v.audioTrackIds && sel.audioId == null) return null;
+  }
+  // Only a visible quality change may replace a pick. Never submit a different track or drop one.
+  if (v.audioTrackIds && pickedAudio != null && sel.audioId !== pickedAudio) return null;
   return sel;
 }
 

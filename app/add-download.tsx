@@ -361,7 +361,7 @@ export default function AddDownloadScreen() {
       linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
-        const sp = await probeStream(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
+        const sp = await probeStream(input, { listStreamQualities: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
         if (mine !== token.current) return;
         if (sp.ok || (sp.code ?? '').toUpperCase().startsWith('STREAM_')) {
           setStreamItem({

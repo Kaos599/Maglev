@@ -276,11 +276,90 @@ class FoundClassifierTest {
         assertNull(FrameScan.parse(empty.replace("[]}", "[101]}"), "B"))
     }
 
+    @Test fun confirmationAloneReemitsTheRowAndSurvivesFrameWithdrawal() {
+        val url = "https://cdn.test/idle.m3u8"
+        val idle = FoundClassifier.item(url, net(url)!!, "page", "https://site.test/", "")!!.copy(provisional = true)
+        for (source in listOf("page", "network", "stream-sniff")) {
+            val tracker = FoundTracker()
+            tracker.add(idle, "child", 1)
+            assertEquals(true, tracker.drain().single().toMap()["provisional"])
+            assertFalse(tracker.add(idle, "child", 1))
+            val confirmed = FoundClassifier.item(url, net(url)!!, source, idle.pageUrl, "")!!
+            assertTrue(source, tracker.add(confirmed))
+            assertEquals(false, tracker.drain().single().toMap()["provisional"])
+            assertFalse(tracker.add(idle, "child", 1))
+            assertFalse(tracker.reconcile("child", emptySet()))
+            assertTrue(tracker.drainRemoved().isEmpty())
+            assertFalse(tracker.snapshot().single().provisional)
+        }
+    }
+
+    @Test fun provisionalFrameCannotReplaceNetworkHeadersOrUndoConfirmation() {
+        val url = "https://cdn.test/stream.mpd"
+        val request = FoundClassifier.item(url, net(url)!!, "network", "https://site.test/", "",
+            referer = "https://player.test/watch", userAgent = "Request UA")!!
+        val idle = FoundClassifier.item(url, net(url)!!, "page", request.pageUrl, "",
+            referer = "https://child.test/", playerTitle = "Episode 3")!!.copy(provisional = true)
+        for (frameFirst in listOf(true, false)) {
+            val tracker = FoundTracker()
+            if (frameFirst) tracker.add(idle, "child", 1)
+            tracker.add(request)
+            tracker.add(idle, "child", 1)
+            val row = tracker.drain().single()
+            assertFalse(row.provisional)
+            assertEquals(request.referer, row.referer)
+            assertEquals(request.userAgents, row.userAgents)
+            assertEquals(request.userAgent, row.userAgent)
+            assertEquals(idle.playerTitle, row.playerTitle)
+            tracker.clear(forRescan = true)
+            assertEquals(row, tracker.drain().single())
+        }
+    }
+
+    @Test fun changingFrameOwnersAndPageHeadersDoesNotConfirmIdleStreams() {
+        val url = "https://cdn.test/idle.m3u8"
+        val idle = FoundClassifier.item(url, net(url)!!, "page", "https://site.test/", "",
+            referer = "https://left.test/")!!.copy(provisional = true)
+        val tracker = FoundTracker()
+        tracker.add(idle, "left", 1)
+        tracker.add(idle.copy(referer = "https://right.test/"), "right", 1)
+        tracker.setPageUserAgents("Page UA", null)
+        assertTrue(tracker.reconcile("left", emptySet()))
+        val remaining = tracker.drain().single()
+        assertTrue(remaining.provisional)
+        assertEquals("https://right.test/", remaining.referer)
+        assertTrue(tracker.reconcile("right", emptySet()))
+        assertEquals(listOf(idle.id), tracker.drainRemoved())
+        assertTrue(tracker.snapshot().isEmpty())
+    }
+
     @Test fun trackerDedupesById() {
         val t = FoundTracker()
         assertTrue(t.add(it(1)))
         assertFalse(t.add(it(1)))
         assertEquals(1, t.size())
+    }
+
+    @Test fun titleAndRequestJoinByExactUrlInEitherOrder() {
+        val url = "https://cdn.test/file/master.m3u8"
+        val page = "https://site.test/watch"
+        val json = """{"n":"A","documentUrl":"$page","items":[{"u":"$url","t":"video","pt":" Orchard  reel "}]}"""
+        val entry = PageScan.parse(json, "A", page)!!.entries.single()
+        val player = PageScan.toItem(entry, page, "Library")!!
+        val network = player.copy(source = "network", playerTitle = null, userAgent = "Agent")
+        for (order in listOf(listOf(player, network), listOf(network, player))) {
+            val tracker = FoundTracker()
+            order.forEach { tracker.add(it) }
+            val item = tracker.drain().single()
+            assertEquals("Orchard reel", item.toMap()["playerTitle"])
+            assertEquals("master.m3u8", item.name)
+            assertEquals("Library", item.pageTitle)
+            assertEquals("Agent", item.userAgent)
+            assertFalse(tracker.add(player.copy(playerTitle = "Replacement")))
+            tracker.clear()
+            tracker.add(network)
+            assertNull(tracker.drain().single().playerTitle)
+        }
     }
 
     @Test fun trackerDrainReturnsOnlyNewItemsOnce() {

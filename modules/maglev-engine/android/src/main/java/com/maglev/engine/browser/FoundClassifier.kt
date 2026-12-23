@@ -31,12 +31,15 @@ data class FoundItem(
     val installer: Boolean = false,
     /** A typed file address: the download sends no Referer, even though another page was showing. */
     val noReferer: Boolean = false,
+    val playerTitle: String? = null,
+    /** An idle child declared this playlist. Wait for selection or independent evidence before probing. */
+    val provisional: Boolean = false,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "id" to id, "url" to url, "kind" to kind, "mime" to mime, "ext" to ext, "name" to name,
         "size" to size?.toDouble(), "width" to width, "height" to height, "source" to source, "stream" to stream,
         "pageUrl" to pageUrl, "pageTitle" to pageTitle, "referer" to referer, "userAgent" to userAgent, "userAgents" to userAgents,
-        "noReferer" to noReferer,
+        "noReferer" to noReferer, "playerTitle" to playerTitle, "provisional" to provisional,
     )
 }
 
@@ -251,12 +254,13 @@ object FoundClassifier {
         userAgent: String? = null,
         noReferer: Boolean = false,
         name: String? = null,
+        playerTitle: String? = null,
     ): FoundItem? {
         val n = normalize(url) ?: return null
         return FoundItem(
             id = idOf(n), url = n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
             size = size, width = width, height = height, source = source, stream = c.stream,
-            pageUrl = pageUrl, pageTitle = pageTitle,
+            pageUrl = pageUrl, pageTitle = pageTitle, playerTitle = playerTitle,
             referer = httpHeaderUrl(referer),
             userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
             userAgents = listOfNotNull(userAgent?.trim()?.takeIf { it.isNotEmpty() }),
@@ -345,9 +349,17 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
             val list = candidates(item.id)
             val nextUserAgent = list.firstOrNull() ?: prev.userAgent ?: item.userAgent
             val nextNoReferer = prev.noReferer || item.noReferer
-            if (!promote && nextNoReferer == prev.noReferer && nextReferer == prev.referer && list == prev.userAgents && nextUserAgent == prev.userAgent) return false
+            val playerTitle = prev.playerTitle ?: item.playerTitle
+            // A later idle declaration cannot undo independent confirmation of this URL.
+            val provisional = prev.provisional && item.provisional
+            if (!promote && provisional == prev.provisional && playerTitle == prev.playerTitle &&
+                nextNoReferer == prev.noReferer && nextReferer == prev.referer &&
+                list == prev.userAgents && nextUserAgent == prev.userAgent) return false
             val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source) else prev
-            val merged = base.copy(noReferer = nextNoReferer, referer = nextReferer, userAgent = nextUserAgent, userAgents = list)
+            val merged = base.copy(
+                provisional = provisional, playerTitle = playerTitle, noReferer = nextNoReferer,
+                referer = nextReferer, userAgent = nextUserAgent, userAgents = list,
+            )
             items[item.id] = merged
             pending.removeAll { it.id == item.id }
             pending.add(merged)
