@@ -243,7 +243,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (queuedTraversal != generation) return@post
             queuedTraversal = null
             if (currentView(view) && generation == pageCallbacks.generation && served != desktopMode &&
-                !loading && !navigationPending && view.progress == 100 && view.url != null) {
+                !loading && !navigationPending && view.progress == 100 &&
+                historyMode.canReload(view.copyBackForwardList().currentIndex, view.url)) {
                 reloadMainFrame()
             }
         }
@@ -542,12 +543,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (value == desktopMode) return
         desktopMode = value
         if (destroyed) return
+        historyMode.cancelFit()
         // Changing the agent restarts a pending load. Reload only a settled document.
-        val idle = !loading && !navigationPending && webView.progress == 100 && webView.url != null
+        val url = webView.url
+        val idle = !loading && !navigationPending && webView.progress == 100 && url != null
+        if (idle && !loadFailed && url != null) {
+            historyMode.recordSettledLayout(webView.copyBackForwardList().currentIndex, url, value)
+        }
         if (loading || navigationPending || webView.url != null) applyViewport(webView)
         applyDesktopMode(webView)
         if (queuedTraversal == pageCallbacks.generation) return
-        if (idle) reloadMainFrame()
+        if (idle && historyMode.canReload(webView.copyBackForwardList().currentIndex, webView.url)) reloadMainFrame()
     }
 
     /** 28: text size in percent. Clamped to 50..200. Pinch zoom is separate and stays on. */
@@ -1125,19 +1131,20 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     reloadMainFrame(historyCorrection = true)
                 }
             }
-        } else if (historyMode.awaitingFit) {
-            // A reload updates the response but Chromium can still restore the old mobile zoom.
-            view.postVisualStateCallback(generation, object : WebView.VisualStateCallback() {
-                override fun onComplete(requestId: Long) {
-                    if (!settled()) return
-                    view.evaluateJavascript("window.visualViewport && window.visualViewport.width / window.innerWidth") { result ->
-                        if (!settled() || !historyMode.consumeFit(view.copyBackForwardList().currentIndex, view.url, desktopMode)) return@evaluateJavascript
-                        val factor = result?.toFloatOrNull() ?: return@evaluateJavascript
-                        if (factor in 0.01f..0.99f) view.zoomBy(factor)
-                    }
-                }
-            })
+            return
         }
+        val fit = historyMode.readyFit ?: return
+        // Chromium can retain mobile zoom even after the desktop viewport script has run.
+        view.postVisualStateCallback(generation, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                if (!settled() || !historyMode.canFit(fit, view.copyBackForwardList().currentIndex, view.url, desktopMode)) return
+                view.evaluateJavascript("window.visualViewport && window.visualViewport.width / window.innerWidth") { result ->
+                    if (!settled() || !historyMode.consumeFit(fit, view.copyBackForwardList().currentIndex, view.url, desktopMode)) return@evaluateJavascript
+                    val factor = result?.toFloatOrNull() ?: return@evaluateJavascript
+                    if (factor in 0.01f..0.99f) view.zoomBy(factor)
+                }
+            }
+        })
     }
 
     private fun reloadMainFrame(historyCorrection: Boolean = false) {
@@ -1606,6 +1613,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                 selectionHold = false
                 historyMode.touch()
+            } else if (ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN && currentView(w)) {
+                historyMode.pinch(w.copyBackForwardList().currentIndex, w.url)
             }
             noteTouch(ev.actionMasked)
             false
@@ -2942,7 +2951,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = false
             progress = 100
             loadedOnce = true
-            if (!loadFailed) finishHistoryMode(view, url)
             FilterStore.pageFinished()
             if (referrerSent) firstReferrer = null
             endTryIfCommitted(url)
@@ -2951,6 +2959,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 if (!active && pausePending) pauseNow()
             }
             injectScripts(view)
+            if (!loadFailed) finishHistoryMode(view, url)
             bindSniffers()
             traceFileHook(view)
             if (scanAfterLoad) {

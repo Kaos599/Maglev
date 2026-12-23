@@ -9,7 +9,7 @@ applies the saved mode before loading.
 | --- | --- |
 | Init, Toggle, ImmediateOff | setDesktopMode calls applyViewport on the current page before changing identity. Chromium checks restoration without a reload, including a page with no author tag. |
 | Navigate, NoSecondLoad | navigationUrl marks a requested load before progress arrives. The browser contract checks the idle guard and cached agent, hints and UA ordering. Chromium follows a redirect. |
-| Traverse, History, HistorySettles, ReloadIdle | goBack and goForward store the target. The browser contract checks that doUpdateVisitedHistory clears navigationPending for a matching non-reload URL before any early return. A stale URL leaves the request pending. Once loading ends at 100%, setDesktopMode reloads with the new agent. |
+| Traverse, History, HistorySettles, ReloadIdle | goBack and goForward store the target. The browser contract checks that doUpdateVisitedHistory clears navigationPending for a matching non-reload URL before any early return. A stale URL leaves the request pending. Once a confirmed GET has finished, setDesktopMode can reload it with the new agent. |
 | Override, Repair, AdoptionSurvives | A page that writes its own viewport content takes ownership of the injected tag. Chromium checks the same node and exact content at 390 px when switched off before observation or after repair. The model tracks one adopted tag until removal or document replacement. |
 | RemoveTag, ImmediateOff | Chromium removes either the injected tag or the author tag during backoff. RESTORE cancels the timer and briefly attaches an empty viewport when no replacement exists. The test checks the original width and zero remaining tags without a reload. |
 | Pinch, OverviewOn, ZoomMatches | VIEWPORT removes restrictive scale settings. Chromium checks a 1280 px visual viewport on a 390 px screen, a touch pinch and exact restoration of author settings for early and late scripts. The model distinguishes author settings, overview and one pinch. It abstracts scale values and gesture timing. |
@@ -53,13 +53,15 @@ traversalMode, even if the previous gesture has already queued a reload.
 A matching history event consumes this snapshot. When the preference differs,
 the posted reload checks the view, generation, current preference and idle
 state again. A stop, replacement or network start invalidates the old post.
-The model treats a dispatched reload as a network start and assumes the
-document remains idle unless a cancellation occurs. The negative cases cover
+The model assumes a confirmed GET and treats a dispatched reload as a network
+start. The document remains idle unless a cancellation occurs. The negative cases cover
 lost, early, duplicate, stale, mismatched and superseded reloads, plus taking
 the second snapshot from the preference before the first reload runs.
 
-HistoryMode models A → B → C on mobile, then a desktop reload of C.
-Each history entry retains its served mode, request method and pinch state.
+HistoryMode models a mobile GET of A, a POST to B and a GET of C, then a
+desktop reload of C. Each entry retains its request method, pinch state and
+mode. For POST and responses without a confirmed GET, the mode records the
+last layout shown for that cached response.
 The bounded continuation includes Back/Forward, repeated URLs, fresh GET/POST
 navigations, preference toggles during traversal, and cancellation.
 
@@ -67,17 +69,22 @@ navigations, preference toggles during traversal, and cancellation.
 | --- | --- |
 | SeedNext, SeedDesktop | HistoryMode.request and HistoryMode.finish establish the three entries and the desktop preference on C. |
 | Traverse, Started | HistoryMode.begin captures the target entry and a new generation. A page-start callback alone does not establish a fresh response or its mode. |
-| FinishEvent, Finished | finishHistoryMode and HistoryMode.finish accept only the current generation and target. Compare the target's saved mode with the preference. Queue a reload only for a mismatched GET. |
-| Dispatch, Discard | HistoryMode.dispatch and the posted callback recheck generation, entry, method, idle state and preference before dispatch. Discard stale posts after Stop, replacement, a new navigation or a return to the served mode. |
+| FinishEvent, Finished | finishHistoryMode and HistoryMode.finish compare the matching target's saved mode with the preference. A mismatched confirmed GET can queue a reload. A cached POST or unconfirmed response switching to desktop can queue a visual fit without making a request. |
+| Dispatch, Discard | HistoryMode.dispatch and the posted callback recheck generation, entry, method, idle state and preference before dispatch. Desktop toggle and same-document automatic reloads also require a confirmed GET for the current entry. |
 | ReloadFinished | HistoryMode.finish saves the newly served mode. The same generation cannot dispatch twice. |
-| ApplyFit, DiscardFit, Touch | A visual-state callback checks the generation, entry and current preference. HistoryMode.touch cancels a pending fit before a gesture can change the zoom. |
+| ApplyFit, DiscardFit, Touch | After viewport injection, the visual-state and JavaScript callbacks both check the current view, generation, entry and fit token. A touch cancels the token, and a successful fit consumes it before zooming out. |
 | Navigate, Replace, ManualReload, Cancel, Toggle, Pinch | New navigation and cancellation retire pending work. Same-mode history keeps the entry's zoom. POST is never replayed by the guard. |
 
-HistoryModeOutgoing.cfg rejects treating the outgoing document or a page-start
+HistoryModeOutgoing.cfg rejects treating the outgoing document or a page start
 as proof of the target's served identity. HistoryModeStale.cfg rejects
-dispatching an invalidated post. Both must violate NoBad. The positive model
-bounds navigation generations at three and history length at four. HistoryModeTest exercises duplicate finishes, replacement, stale interception and zoom cancellation. The browser contract checks the WebView bindings. It abstracts callback
-ordering and successful reload completion. Real WebView behavior, especially
-visual viewport scale and tappable link bounds after Back/Forward, still needs
-an Android emulator check. Deliberate pinch zoom must remain intact for
-same-mode history entries.
+dispatching an invalidated reload. HistoryModeNoVisualFit.cfg rejects leaving
+the POST at its old scale after restoring it into desktop layout. Each must
+violate NoBad. The positive model bounds navigation generations at three and
+history length at four. It uses POST to represent responses without confirmed
+GET permission and abstracts callback ordering and successful reload
+completion. HistoryModeTest covers duplicate finishes, replacement, stale
+interception and fit tokens, and touch cancellation. The browser contract
+checks the WebView bindings. On Android, submit a form on mobile, continue to a
+GET, toggle desktop and go Back to the receipt. Check that the receipt fits and
+its links are tappable, the server saw one submission, and same-mode history
+keeps deliberate pinch zoom.

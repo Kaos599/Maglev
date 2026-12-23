@@ -2,14 +2,16 @@ package com.maglev.engine.browser
 
 /** WebView can report a new page start while restoring a cached response and its zoom. */
 internal class HistoryMode {
-    private data class Entry(val url: String, val desktop: Boolean)
+    // For entries we cannot reload, desktop records the last layout shown for that cached response.
+    private data class Entry(val url: String, val desktop: Boolean, val confirmedGet: Boolean, val pinched: Boolean = false)
     class Action(val index: Int, val url: String, val desktop: Boolean)
+    class Fit(val index: Int, val url: String)
 
     private val entries = mutableMapOf<Int, Entry>()
     private var target: Int? = null
     private var queued: Action? = null
-    private var fit: Action? = null
-    val awaitingFit: Boolean get() = fit != null
+    private var fit: Fit? = null
+    val readyFit: Fit? get() = fit?.takeIf { finished == (it.index to it.url) }
     private var touched = false
     private var current = -1
 
@@ -46,7 +48,33 @@ internal class HistoryMode {
 
     fun touch() {
         touched = true
+        cancelFit()
+    }
+
+    fun cancelFit() {
         fit = null
+    }
+
+    /** Only a confirmed GET for this exact history item can be reloaded automatically. */
+    @Synchronized
+    fun canReload(index: Int, url: String?): Boolean =
+        observed == null && entries[index]?.let { it.url == url && it.confirmedGet } == true
+
+    /** Record the viewport change on a settled response that cannot be reloaded. */
+    @Synchronized
+    fun recordSettledLayout(index: Int, url: String, desktop: Boolean) {
+        if (observed != null || finished != (index to url)) return
+        val entry = entries[index]?.takeIf { it.url == url && !it.confirmedGet } ?: return
+        entries[index] = entry.copy(desktop = desktop)
+    }
+
+    /** Keep manual zoom protection with the response across navigation. */
+    @Synchronized
+    fun pinch(index: Int, url: String?) {
+        touch()
+        if (url == null || observed != null || finished != (index to url)) return
+        val entry = entries[index]?.takeIf { it.url == url } ?: return
+        entries[index] = entry.copy(pinched = true)
     }
 
     /** Index distinguishes repeated URLs. A new navigation may replace the forward list. */
@@ -56,26 +84,39 @@ internal class HistoryMode {
         val request = observed
         owner = Any()
         observed = null
-        if (request == null && finished == (index to url)) return null
-        finished = index to url
+        val destination = index to url
+        val confirmedGet = request?.let { it.get && it.url == url }
+        if (finished == destination) {
+            if (request != null) {
+                cancelFit()
+                queued = null
+            }
+            if (confirmedGet == false) {
+                val pinched = entries[index]?.takeIf { it.url == url }?.pinched == true
+                entries[index] = Entry(url, desktop, confirmedGet = false, pinched = pinched)
+            }
+            return null
+        }
+        finished = destination
         val traversing = target == index
+        val requestedTraversal = target != null
         target = null
         if (!traversing && index > current) entries.keys.removeAll { it >= index }
         current = index
-        val previous = entries[index]
-        // Interception runs before Chromium decides whether to reuse a cached GET.
-        if (request != null && (!request.get || request.url != url)) {
-            entries.remove(index)
-            queued = null
-            fit = null
-        } else if (traversing && previous?.url == url) {
-            if (previous.desktop != desktop) {
-                return Action(index, url, desktop).also { queued = it }
+        val previous = entries[index]?.takeIf { it.url == url }
+        queued = null
+        if (traversing && previous != null && (request == null || request.url == url)) {
+            // Interception can precede cache reuse. A GET reported during traversal cannot
+            // turn a cached POST or an unobserved response into a replayable entry.
+            if (previous.confirmedGet && confirmedGet != false) {
+                if (previous.desktop != desktop) return Action(index, url, desktop).also { queued = it }
+            } else {
+                entries[index] = previous.copy(desktop = desktop, confirmedGet = false)
+                if (desktop && !previous.desktop && !previous.pinched && !touched) fit = Fit(index, url)
             }
-        } else if (request != null) {
-            entries[index] = Entry(url, desktop)
         } else {
-            entries.remove(index)
+            entries[index] = Entry(url, desktop, confirmedGet = !requestedTraversal && confirmedGet == true)
+            if (confirmedGet == false || fit?.index != index || fit?.url != url || !desktop) cancelFit()
         }
         return null
     }
@@ -85,15 +126,20 @@ internal class HistoryMode {
     fun dispatch(action: Action, index: Int, url: String?, desktop: Boolean): Boolean {
         if (queued !== action) return false
         queued = null
-        if (observed != null || index != action.index || url != action.url || desktop != action.desktop) return false
+        if (index != action.index || url != action.url || desktop != action.desktop || !canReload(index, url)) return false
         finished = null
-        if (desktop && !touched) fit = action
+        if (desktop && !touched) fit = Fit(index, action.url)
         return true
     }
 
-    fun consumeFit(index: Int, url: String?, desktop: Boolean): Boolean {
-        val action = fit ?: return false
+    @Synchronized
+    fun canFit(ticket: Fit, index: Int, url: String?, desktop: Boolean): Boolean =
+        readyFit === ticket && ticket.index == index && ticket.url == url && desktop && !touched && observed == null
+
+    @Synchronized
+    fun consumeFit(ticket: Fit, index: Int, url: String?, desktop: Boolean): Boolean {
+        if (!canFit(ticket, index, url, desktop)) return false
         fit = null
-        return action.index == index && action.url == url && desktop && !touched
+        return true
     }
 }

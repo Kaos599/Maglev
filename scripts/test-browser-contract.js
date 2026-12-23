@@ -57,7 +57,7 @@ check('shared desktop preference reconciles current and stale documents without 
   assert(view.includes('FoundClassifier.navigationAddress(url) == FoundClassifier.navigationAddress(expected)'));
   assert(view.includes('if (loading || navigationPending || webView.url != null) applyViewport(webView)'));
   assert(view.includes('val idle = !loading && !navigationPending && webView.progress == 100'));
-  assert(/applyViewport\(webView\)\s*applyDesktopMode\(webView\)\s*if \(queuedTraversal == pageCallbacks\.generation\) return\s+if \(idle\) reloadMainFrame/.test(view));
+  assert.match(view, /applyViewport\(webView\)\s*applyDesktopMode\(webView\)\s*if \(queuedTraversal == pageCallbacks\.generation\) return\s+if \(idle && historyMode\.canReload\(webView\.copyBackForwardList\(\)\.currentIndex, webView\.url\)\) reloadMainFrame/);
   assert(/stopLoading\(\)\s*applyViewport\(webView\)/.test(view));
   assert(/fun injectScripts\(view: WebView\)\s*\{\s*applyViewport\(view\)/.test(view));
   assert(view.includes('if (desktopMode) BrowserDesktop.VIEWPORT else BrowserDesktop.RESTORE'));
@@ -77,7 +77,7 @@ check('only a settled traversal with a changed identity can request one reload',
   const settle = view.split('private fun settleTraversal')[1].split('\n    }')[0];
   assert.match(settle, /navigationPending = false\s+val served = traversalMode \?: return\s+traversalMode = null/);
   assert(settle.includes('served == desktopMode'));
-  assert.match(settle, /mainHandler\.post[\s\S]*currentView\(view\)[\s\S]*generation == pageCallbacks\.generation[\s\S]*served != desktopMode[\s\S]*!loading && !navigationPending[\s\S]*reloadMainFrame\(\)/);
+  assert.match(settle, /mainHandler\.post[\s\S]*currentView\(view\)[\s\S]*generation == pageCallbacks\.generation[\s\S]*served != desktopMode[\s\S]*!loading && !navigationPending[\s\S]*historyMode\.canReload\(view\.copyBackForwardList\(\)\.currentIndex, view\.url\)[\s\S]*reloadMainFrame\(\)/);
   assert.match(view, /field = value\s+traversalMode = null/);
   assert.match(view, /if \(!pageCallbacks\.start\(url\)\) return\s+documentMode = desktopMode\s+traversalMode = null/);
 });
@@ -87,13 +87,15 @@ check('cached desktop history uses the destination entry and waits for a visible
     assert(view.includes('historyMode.begin(backForward.currentIndex ' + step + ')'));
   }
   const finish = view.split('override fun onPageFinished')[1].split('override fun doUpdateVisitedHistory')[0];
-  assert.match(finish, /acceptDocument[\s\S]*if \(!loadFailed\) finishHistoryMode\(view, url\)/);
+  assert.match(finish, /acceptDocument[\s\S]*injectScripts\(view\)\s+if \(!loadFailed\) finishHistoryMode\(view, url\)/);
   assert.match(view, /historyOwner = historyMode.owner[\s\S]*historyMode.request\(url, request.method, historyOwner\)/);
   assert(view.includes('historyMode.touch()'));
-  assert(view.includes('historyMode.dispatch('));
-  assert(view.includes('historyMode.consumeFit('));
-  assert(view.includes('window.visualViewport.width'));
-  assert(view.includes('view.zoomBy('));
+  const correction = view.split('private fun finishHistoryMode')[1].split('private fun reloadMainFrame')[0];
+  const [reload, fit] = correction.split('val fit = historyMode.readyFit ?: return');
+  assert.match(reload, /if \(settled\(\) && historyMode\.dispatch\([^\n]+\)\) \{\s+reloadMainFrame\(historyCorrection = true\)/);
+  assert.match(fit, /view\.postVisualStateCallback[\s\S]*if \(!settled\(\) \|\| !historyMode\.canFit\(fit,[^\n]+ return\s+view\.evaluateJavascript\("window\.visualViewport && window\.visualViewport\.width \/ window\.innerWidth"\)/);
+  assert.match(fit, /if \(!settled\(\) \|\| !historyMode\.consumeFit\(fit,[^\n]+ return@evaluateJavascript[\s\S]*view\.zoomBy\(factor\)/);
+  assert.doesNotMatch(fit, /\b(?:reloadMainFrame|reload|loadMain|loadUrl|postUrl)\s*\(/);
 });
 
 check('only a matching finish from the current WebView settles navigation', () => {
