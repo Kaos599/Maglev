@@ -215,19 +215,23 @@ check('kotlin: the fallback runs before the SSL refusal and only for the upgrade
   const body = view.slice(i, i + 700);
   return body.indexOf('fallBackToHttp(') > 0 && body.indexOf('fallBackToHttp(') < body.indexOf('refuse(failed');
 })());
+// Match the closing brace at the callback's indentation so nested blocks and adjacent callbacks stay distinct.
+const receivedError = view.match(/^([ \t]*)override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\) \{[\s\S]*?^\1\}/m)?.[0] ?? '';
+const pageStarted = view.match(/^([ \t]*)override fun onPageStarted\(view: WebView, url: String\?, favicon: Bitmap\?\) \{[\s\S]*?^\1\}/m)?.[0] ?? '';
 check('kotlin: only a current main-frame error can trigger fallback for a pending upgrade', (() => {
-  const body = /override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\)[\s\S]*?\n        \}/.exec(view)?.[0] ?? '';
+  const body = receivedError;
   return /if \(!request\.isForMainFrame\) return[\s\S]*?if \(!currentView\(view\)\) return[\s\S]*?if \(!pageCallbacks\.owns\(failed\) && !pageCallbacks\.matchesRedirect\(failed, view\.url, view\.originalUrl, request\.isRedirect\)\) return[\s\S]*?if \(pending != null && pending\.owns\(failed\)\)/.test(body);
 })());
 check('kotlin: a host that does not exist is reported plainly, never as a certificate problem, and a redirect hop never falls back to http', (() => {
-  const i = view.indexOf('override fun onReceivedError');
-  const body = view.slice(i, view.indexOf('override fun onPageStarted', i));
+  const body = receivedError;
   return /ERROR_HOST_LOOKUP/.test(body) && /!lookup \|\| \(!viaRedirect && HttpsFirst\.isUpgradeFailure\(pending\.host, failed\)\)/.test(body) && /onLoadError\(mapOf\("url" to failed, "kind" to kind\)\)/.test(body) && /lookup -> HttpsFirst\.notFoundReason\(viaRedirect\)/.test(body) && !/"ssl"/.test(body) && /redirectTarget = if \(request\.isRedirect\) uri\.toString\(\) else null/.test(view) &&
     /private fun beginLoad[\s\S]{0,400}redirectTarget = null/.test(view) && /redirectTarget = https\b/.test(view) && /redirectTarget = clean\b/.test(view);
 })());
 check('screen: a certificate refusal still shows the security banner and the dead not-found notices are gone', /e\.reason === 'ssl' \|\| e\.reason === 'local'/.test(read('app/browser.tsx')) && /sslRefused: \{ title: "Couldn't open this page securely"/.test(read('constants/copy.ts')) && !/notices\.browser\.notFound|notices\.browser\.redirectNotFound|d\.missing/.test(read('app/browser.tsx')) && !/redirectNotFound: "This site sent you/.test(read('constants/copy.ts')));
+check('desktop: only the failed navigation settles and restores the viewport before notifying the screen',
+  /if \(!pageCallbacks\.owns\(failed\) && !pageCallbacks\.matchesRedirect\([^\n]+\)\) return[\s\S]*?scanAfterLoad = false\s+navigationPending = false\s+applyViewport\(webView\)\s+onLoadError\(mapOf\("url" to failed, "kind" to kind\)\)\s+emitPage\(\)/.test(receivedError));
 check('screen: a failed load is never recorded in History, and its error page clears when the next load starts', (() => {
-  const start = view.slice(view.indexOf('override fun onPageStarted'), view.indexOf('override fun onPageCommitVisible'));
+  const start = pageStarted;
   const reset = /private fun resetPageState\([\s\S]*?\n    \}/.exec(view)?.[0] ?? '';
   return /skipRecord = [^;]*e\.loadFailed === true;/.test(read('app/browser.tsx')) &&
     /e\.loadFailed === false && \(!d\.loadRetrying \|\| e\.committed === true \|\| !e\.loading\)\) \{\s+d\.loadError = null;/.test(read('app/browser.tsx')) &&

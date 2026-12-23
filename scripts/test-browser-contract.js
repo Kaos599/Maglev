@@ -40,6 +40,52 @@ const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
 const MODULE_FUNCTIONS = ['clearBrowserData'];
 const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
 
+check('desktop request identity is ready before a UA-triggered restart', () => {
+  const helper = stripKotlinComments(read(BROWSER + '/BrowserDesktop.kt'));
+  assert(/setUserAgentMetadata\(settings, hints\)[\s\S]*settings.userAgentString = agent/.test(helper));
+  assert(/currentUserAgent = browserDesktop.agent\(desktopMode\)\s*browserDesktop.applyTo\(w, desktopMode, currentUserAgent\)/.test(view));
+  assert(helper.includes('if (desktop) desktopHints(original) else original'));
+});
+
+check('shared desktop preference reconciles current and stale documents without racing navigation', () => {
+  assert(read('app/browser.tsx').includes('desktopMode={desktop}'));
+  assert(read('components/browser/TabWebView.tsx').includes('desktopMode={desktopMode}'));
+  assert(view.includes('navigationPending = value != null'));
+  const failure = view.split('override fun onReceivedError')[1].split('override fun onPageStarted')[0];
+  assert.match(failure, /if \(!pageCallbacks\.owns\(failed\) && !pageCallbacks\.matchesRedirect\([^\n]+\)\) return[\s\S]*?scanAfterLoad = false\s+navigationPending = false/);
+  assert(view.includes('if (matchesNavigation(url)) navigationPending = false'));
+  assert(view.includes('FoundClassifier.navigationAddress(url) == FoundClassifier.navigationAddress(expected)'));
+  assert(view.includes('if (loading || navigationPending || webView.url != null) applyViewport(webView)'));
+  assert(view.includes('val idle = !loading && !navigationPending && webView.progress == 100'));
+  assert(/applyViewport\(webView\)\s*applyDesktopMode\(webView\)\s*if \(queuedTraversal == pageCallbacks\.generation\) return\s+if \(idle\) reloadMainFrame/.test(view));
+  assert(/stopLoading\(\)\s*applyViewport\(webView\)/.test(view));
+  assert(/fun injectScripts\(view: WebView\)\s*\{\s*applyViewport\(view\)/.test(view));
+  assert(view.includes('if (desktopMode) BrowserDesktop.VIEWPORT else BrowserDesktop.RESTORE'));
+});
+
+check('Back and Forward settle on matching history commits without a page finish', () => {
+  for (const method of ['goBack', 'goForward']) {
+    const body = view.split('fun ' + method + '() {')[1].split('\n    }')[0];
+    assert.match(body, /expectMain\(backForward\.getItemAtIndex.*\?\.url\)\s+traversalMode = documentMode\s+.*webView\.go/);
+  }
+  assert.match(view, /private fun expectMain\(url: String\?\)\s*\{\s*navigationUrl = url\s+pageCallbacks\.begin\(url\)\s+synchronized\(tracker\) \{ mainRequests\.expect\(url\) \}/);
+  const history = view.split('override fun doUpdateVisitedHistory')[1].split('if (loading)')[0];
+  assert.match(history, /\{\s*if \(!currentView\(view\)\) return\s+if \(!pageCallbacks\.history\(url, view\.url\)\) return\s+(?:\/\/[^\n]*\s+)*if \(!isReload && matchesNavigation\(url\)\) settleTraversal\(view\)/);
+});
+
+check('only a settled traversal with a changed identity can request one reload', () => {
+  const settle = view.split('private fun settleTraversal')[1].split('\n    }')[0];
+  assert.match(settle, /navigationPending = false\s+val served = traversalMode \?: return\s+traversalMode = null/);
+  assert(settle.includes('served == desktopMode'));
+  assert.match(settle, /mainHandler\.post[\s\S]*currentView\(view\)[\s\S]*generation == pageCallbacks\.generation[\s\S]*served != desktopMode[\s\S]*!loading && !navigationPending[\s\S]*reloadMainFrame\(\)/);
+  assert.match(view, /field = value\s+traversalMode = null/);
+  assert.match(view, /if \(!pageCallbacks\.start\(url\)\) return\s+documentMode = desktopMode\s+traversalMode = null/);
+});
+
+check('only a matching finish from the current WebView settles navigation', () => {
+  assert.match(view, /override fun onPageFinished\(view: WebView, url: String\?\) \{\s*if \(!currentView\(view\)\) return\s+if \(!acceptDocument\(view, url\)\) return\s+if \(!loadFailed\) pageCallbacks\.commit\(\)\s+navigationPending = false/);
+});
+
 check('view is registered in MaglevEngineModule', () => {
   assert(/View\(MaglevBrowserView::class\)\s*\{/.test(mod), 'View(MaglevBrowserView::class) missing');
   assert(/class MaglevBrowserView\([^)]*\)\s*:\s*ExpoView\(/.test(view), 'MaglevBrowserView must extend ExpoView');

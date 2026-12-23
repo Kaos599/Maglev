@@ -144,7 +144,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     // Set in init. Never read once [destroyed] is true without it: a view whose WebView couldn't be made starts destroyed.
     private lateinit var webView: WebView
-    private var defaultUserAgent: String = ""
+    private lateinit var browserDesktop: BrowserDesktop
     // Cached so shouldInterceptRequest (background thread) never touches webView.settings.
     @Volatile private var currentUserAgent: String = ""
     @Volatile private var destroyed = false
@@ -219,6 +219,42 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val pageCallbacks = PageCallbacks()
     // A server hop can arrive before WebView's visible URL changes. Keep the last main-frame request for its source.
     private var navigationUrl: String? = null
+        set(value) {
+            field = value
+            traversalMode = null
+            navigationPending = value != null
+        }
+    // Covers the gap between requesting a navigation and WebView reporting progress.
+    private var navigationPending = false
+    // A second traversal can supersede the first before its queued reload runs.
+    private var documentMode = false
+    private var traversalMode: Boolean? = null
+    private var queuedTraversal: Long? = null
+
+    /** Back and Forward within a document have no network start to apply a changed user agent. */
+    private fun settleTraversal(view: WebView) {
+        navigationPending = false
+        val served = traversalMode ?: return
+        traversalMode = null
+        if (served == desktopMode || loading) return
+        val generation = pageCallbacks.generation
+        queuedTraversal = generation
+        mainHandler.post {
+            if (queuedTraversal != generation) return@post
+            queuedTraversal = null
+            if (currentView(view) && generation == pageCallbacks.generation && served != desktopMode &&
+                !loading && !navigationPending && view.progress == 100 && view.url != null) {
+                reloadMainFrame()
+            }
+        }
+    }
+
+    /** Downloads and history changes can also arrive outside the pending navigation. */
+    private fun matchesNavigation(url: String?): Boolean {
+        val expected = navigationUrl ?: return false
+        return url != null && FoundClassifier.navigationAddress(url) == FoundClassifier.navigationAddress(expected)
+    }
+
     // The current document has finished loading at least once. Redirects during its first load are part of the page.
     private var loadedOnce = false
     // A view mounted hidden finishes its first load before it is paused (a paused WebView may not load).
@@ -504,8 +540,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     fun setDesktopMode(value: Boolean) {
         if (value == desktopMode) return
         desktopMode = value
-        applyUserAgent()
-        if (!destroyed && webView.url != null) reloadMainFrame()
+        if (destroyed) return
+        // Changing the agent restarts a pending load. Reload only a settled document.
+        val idle = !loading && !navigationPending && webView.progress == 100 && webView.url != null
+        if (loading || navigationPending || webView.url != null) applyViewport(webView)
+        applyDesktopMode(webView)
+        if (queuedTraversal == pageCallbacks.generation) return
+        if (idle) reloadMainFrame()
     }
 
     /** 28: text size in percent. Clamped to 50..200. Pinch zoom is separate and stays on. */
@@ -1010,6 +1051,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val backForward = webView.copyBackForwardList()
         val steps = BackRules.steps(history.flags(), backForward.currentIndex)
         expectMain(backForward.getItemAtIndex(backForward.currentIndex - steps)?.url)
+        traversalMode = documentMode
         if (steps > 1) webView.goBackOrForward(-steps) else webView.goBack()
     }
 
@@ -1020,6 +1062,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         cancelUpgrade()
         val backForward = webView.copyBackForwardList()
         expectMain(backForward.getItemAtIndex(backForward.currentIndex + 1)?.url)
+        traversalMode = documentMode
         webView.goForward()
     }
 
@@ -1078,6 +1121,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         synchronized(tracker) { mainRequests.expect(null) }
         clearTypedLoad()
         webView.stopLoading()
+        applyViewport(webView)
         // stopLoading does not always end with onPageFinished; the bar must not stay on Stop.
         loading = false
         cancelUpgrade()
@@ -1493,10 +1537,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             prBuild = true
             WebView.setWebContentsDebuggingEnabled(true)
         }
-        if (defaultUserAgent.isEmpty()) defaultUserAgent = s.userAgentString
-        val ua = if (desktopMode) desktopUserAgent(defaultUserAgent) else defaultUserAgent
-        s.userAgentString = ua
-        currentUserAgent = ua
+        browserDesktop = BrowserDesktop(s.userAgentString)
+        applyDesktopMode(w)
 
         WebViewSupport.cookieManager()?.let { cookies ->
             cookies.setAcceptCookie(true)
@@ -1531,14 +1573,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
-    private fun desktopUserAgent(ua: String): String =
-        ua.replace(Regex("\\(Linux; Android[^)]*\\)"), "(X11; Linux x86_64)").replace(" Mobile", "")
-
-    private fun applyUserAgent() {
-        if (destroyed) return
-        val ua = if (desktopMode) desktopUserAgent(defaultUserAgent) else defaultUserAgent
-        webView.settings.userAgentString = ua
-        currentUserAgent = ua
+    /** Keep request capture in sync with this tab's WebView. */
+    private fun applyDesktopMode(w: WebView) {
+        currentUserAgent = browserDesktop.agent(desktopMode)
+        browserDesktop.applyTo(w, desktopMode, currentUserAgent)
     }
 
     private fun tearDown(w: WebView) {
@@ -1599,6 +1637,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** Puts [fresh] in the holder as this view's WebView with a blank page state. Main thread. */
     private fun adoptWebView(fresh: WebView) {
         webView = fresh
+        documentMode = desktopMode
         webHolder.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         endReload()
         loadedOnce = false
@@ -1783,7 +1822,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
+    /** A cancelled load or late commit can leave either document on screen. */
+    private fun applyViewport(view: WebView) {
+        view.evaluateJavascript(if (desktopMode) BrowserDesktop.VIEWPORT else BrowserDesktop.RESTORE, null)
+    }
+
     private fun injectScripts(view: WebView) {
+        applyViewport(view)
         // Main frame only: evaluateJavascript does not reach sub-frames.
         if (canScan(view)) view.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }), null)
         injectPageTools(view)
@@ -2067,6 +2112,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun onDownload(url: String?, userAgent: String?, disposition: String?, mime: String?, length: Long) {
         if (destroyed || url == null) return
+        if (matchesNavigation(url)) navigationPending = false
         // A file the page built itself has no address to fetch: it is copied out of the page (blob:) or decoded (data:).
         val isBlob = url.startsWith("blob:", ignoreCase = true)
         if (isBlob || url.startsWith("data:", ignoreCase = true)) {
@@ -2771,6 +2817,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             synchronized(sniffed) { sniffed.clear() }
             mainHandler.removeCallbacks(scanRunnable)
             scanAfterLoad = false
+            navigationPending = false
+            applyViewport(webView)
             onLoadError(mapOf("url" to failed, "kind" to kind))
             emitPage()
         }
@@ -2778,6 +2826,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (!currentView(view)) return
             if (!pageCallbacks.start(url)) return
+            documentMode = desktopMode
+            traversalMode = null
+            queuedTraversal = null
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
             if (url != null) mainRequestUrl = url
             // The address WebView itself reports for the typed load (after its own rewriting and any redirects) is the typed
@@ -2842,6 +2893,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!currentView(view)) return
             if (!acceptDocument(view, url)) return
             if (!loadFailed) pageCallbacks.commit()
+            navigationPending = false
             titleStale = false
             loading = false
             progress = 100
@@ -2866,6 +2918,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             if (!currentView(view)) return
             if (!pageCallbacks.history(url, view.url)) return
+            // Back/Forward within a document can commit without page start or finish.
+            // A different URL may still be waiting to start. Loading and progress guard active loads.
+            if (!isReload && matchesNavigation(url)) settleTraversal(view)
             if (url != null && !isReload) recordHistory(url)
             pageHost = url?.let { Uri.parse(it).host?.lowercase() } ?: pageHost
             // A redirect or the load committing can change the host while the tally is still empty; keep the label current.
