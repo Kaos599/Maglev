@@ -118,10 +118,25 @@ The `StoreWins` path needs Android to close Maglev in the moment between the car
 
 ### Local torrent recovery
 
-LocalTorrent covers a single file URI with stable access and a responsive parser.
-Localize maps to QuickShareAdd.localize and EngineHost.localizeSource. Resolve
-maps to the metadata result in Add torrent. PickUnreadable prevents handing an
-unreadable path to the parser. Correct requires the picker for a missing file,
-the invalid state for a readable malformed file and Add for a valid one.
-AssumeReadable reproduces the old failure. Access changes between checks,
-duplicate detection and engine availability are outside this small model.
+LocalTorrent covers a file URI or cached copy and a responsive parser. The
+modes are Download, Add to queue, add without a card and Open in Maglev. It
+includes a missing cache copy, dismissal before the result, a grant-free
+recovery request, a failed store write that leaves the card visible for a
+retry, and the retained queue choice. The replacement cannot be
+added without the explicit choice modelled by ChooseReplacement. Localize
+abstracts the worker's open check and routing; Resolve abstracts parsing.
+AssumeReadable reproduces the old failure. The model assumes access stays
+stable after the final check; duplicate detection and engine availability are
+outside its bounds.
+
+PendingHandoff separates removal of the previous entry, replacement, restart
+and taking. A failed removal leaves the previous durable entry possible; a
+confirmed removal prevents its return after restart even if replacement fails.
+A take returns the entry only after its own removal succeeds; a later take can
+retry a failed removal in the same process. It abstracts
+storage commits as either confirmed or failed without proving disk hardware.
+
+If even the first removal fails, the new share was never accepted. Keep
+the card open for retry and suppress reads in that process. After a restart
+only the last durable, unexpired entry can still be delivered, and only if
+its removal succeeds. Never report the failed replacement as saved.
