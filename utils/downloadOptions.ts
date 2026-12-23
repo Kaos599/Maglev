@@ -2,7 +2,7 @@ import { sha256Hex } from './search/sha256.ts';
 import { sizeLabel } from '../constants/format.ts';
 import { photoCopy } from '../constants/copy.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
-import { languageName, photoIdentity, photoPage, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
+import { isMusicLink, languageName, photoIdentity, photoPage, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
 
 /**
  * What one download is: the picture and sound, the sound alone, a post's photos, or every item of a post with photos
@@ -165,12 +165,18 @@ export function splitSubtitles(all: readonly VideoSiteSubtitle[]): { own: VideoS
 /** `maglev://download-options?url=&holder=&since=` as the router path. The holder is the read the Quick card handed over, `since` when it began (epoch ms). */
 export const OPTIONS_COPY = {
   title: 'Download options',
-  reading: 'Reading the video…',
-  readAgain: 'Checking the video again…',
-  readThis: 'Read this video',
+  /** A video saved as audio is still a video. Only music links get song labels. */
+  readingFor(url: string, again: boolean): string {
+    if (isMusicLink(url)) return again ? 'Checking the song again…' : 'Reading the song…';
+    return again ? 'Checking the video again…' : 'Reading the video…';
+  },
+  /** Show the host before the user chooses to read a link. */
+  readPrompt(url: string, host: string) {
+    const song = isMusicLink(url);
+    const label = song ? 'Read this song' : 'Read this video';
+    return { label, title: `${label} from ${host}`, icon: song ? 'file-audio' : 'file-video' } as const;
+  },
   readThisBody: 'Maglev reads the page to find the sizes you can pick.',
-  /** The site's address is on the card, so the one tap reads a link you have seen. */
-  readThisFrom: (host: string) => `Read this video from ${host}`,
   pickLanguage: 'Pick a subtitle language, or turn Save subtitles off.',
   updated: 'Updated. Tap Download again.',
   video: 'Video',

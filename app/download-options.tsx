@@ -331,7 +331,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         }
         setRefresh(null);
         setErrorCode(code);
-        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url)));
+        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url)));
         setErrorDetails(details ?? null);
         setPhase('error');
       };
@@ -711,9 +711,10 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
 
   // ---------- Waiting for a tap ----------
   if (phase === 'ask') {
+    const prompt = C.readPrompt(url, hostOf(url) || url);
     return (
       <Screen title={C.title} onBack={close}>
-        <EmptyBlock icon="file-video" title={C.readThisFrom(hostOf(url) || url)} body={C.readThisBody} primary={{ label: C.readThis, onPress: () => void startRead(false, null) }} />
+        <EmptyBlock icon={prompt.icon} title={prompt.title} body={C.readThisBody} primary={{ label: prompt.label, onPress: () => void startRead(false, null) }} />
       </Screen>
     );
   }
@@ -723,7 +724,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     return (
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{raw ? C.readAgain : C.reading}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, fresh || !!errorCode || !!raw)}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -758,8 +759,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         <EmptyBlock
           icon="warning"
           error
-          title={url ? videoReadErrorTitle(errorCode, isPostLink(url)) : empty.addDownload.badLink.title}
-          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url))}
+          title={url ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : empty.addDownload.badLink.title}
+          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
           primary={
             canRetry
               ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
@@ -1006,7 +1007,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
 
         {spotlight && !privateOpen ? <SpotlightNotice url={url} page={spotlight} sound={audioMode} /> : null}
         {accountControls}
-        {refresh === 'checking' ? <Banner tone="info" title={signInCopy.checkingAgain} /> : null}
+        {refresh === 'checking' ? <Banner tone="info" title={C.readingFor(url, true)} /> : null}
 
         {switchControl}
 

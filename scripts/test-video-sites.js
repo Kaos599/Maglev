@@ -397,7 +397,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.map((x) => x.host);
     const postHosts = hosts.filter((h) => V.isPostLink(`https://${h}/x`));
     check('Kotlin names every post site host', postHosts.length > 0 && postHosts.every((h) => hostsKt.includes(`"${h}"`)), postHosts.join(' '));
-    check('QuickShareText says post for a post link', quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false)') && quickText.includes('Couldn\'t read this post. Try again.') && quickText.includes('if (post) "Couldn\'t read this post" else "Couldn\'t read this video"'));
+    check('QuickShareText distinguishes failed songs, posts and videos',
+      quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false)')
+        && quickText.includes("Couldn't read this post. Try again.")
+        && /song -> "Couldn't read this song"\s+post -> "Couldn't read this post"\s+else -> "Couldn't read this video"/.test(quickText));
   }
   const Q = await import('../constants/copy.ts');
   const titles = Q.quickShareCopy.video.errorTitles;
@@ -1033,6 +1036,46 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('jiosaavn: a list starts on Audio whatever the Video setting', PLs.defaultPlaylistQuality('1080', 'video', lists[0]) === 'audio' && PLs.defaultPlaylistQuality('1080', 'video', 'https://www.youtube.com/playlist?list=PL1') === 'best');
     const song = V.buildVideoSiteInfo({ title: 'Leja Re', id: 'OQsEfQFVUXk', extractor_key: 'JioSaavnSong', duration: 224, formats: [128, 320].map((k) => ({ format_id: String(k), url: `https://aac.saavncdn.com/${k}.mp4`, ext: 'm4a', abr: k, vcodec: 'none', protocol: 'https' })) });
     check('jiosaavn: a song is Audio only, from the 320 kbps file', song.options.length > 0 && song.options.every((o) => o.audioOnly) && song.audioSources.some((x) => x.kbps === 320 && x.codec === 'aac'), song.options.map((o) => o.id));
+    const labels = (await import('../utils/downloadOptions.ts')).OPTIONS_COPY;
+    const musicUrl = 'https://michips.bandcamp.com/track/bgm-pack-i-nano';
+    check('The page prompt identifies the host and media and offers a tap to read',
+      labels.readPrompt(musicUrl, 'michips.bandcamp.com').title === 'Read this song from michips.bandcamp.com'
+        && labels.readPrompt(musicUrl, 'michips.bandcamp.com').icon === 'file-audio'
+        && labels.readPrompt('https://youtu.be/aqz-KE-bpKQ', 'youtu.be').icon === 'file-video'
+        && labels.readPrompt(musicUrl, 'michips.bandcamp.com').label === 'Read this song'
+        && labels.readPrompt('https://youtu.be/aqz-KE-bpKQ', 'youtu.be').title === 'Read this video from youtu.be'
+        && read('app/download-options.tsx').includes('onPress: () => void startRead(false, null)'));
+    check('Download options names a song during the first read and retry, leaving videos unchanged',
+      labels.readingFor?.(musicUrl, false) === 'Reading the song…'
+        && labels.readingFor(musicUrl, true) === 'Checking the song again…'
+        && labels.readingFor('https://youtu.be/aqz-KE-bpKQ', false) === 'Reading the video…'
+        && /accessibilityLiveRegion="polite">\{C\.readingFor\(url,/.test(read('app/download-options.tsx')));
+    check('A quiet refresh checks the song or video again using the same link as the full screen',
+      labels.readingFor(musicUrl, true) === 'Checking the song again…'
+        && labels.readingFor('https://youtu.be/aqz-KE-bpKQ', true) === 'Checking the video again…'
+        && /refresh === 'checking'\s*\?\s*<Banner\b[^>]*title=\{C\.readingFor\(url, true\)\}/.test(read('app/download-options.tsx')));
+    check('The heading checks Add a link retries, previous errors and earlier answers',
+      read('app/download-options.tsx').includes('C.readingFor(url, fresh || !!errorCode || !!raw)'));
+    check('Transfers uses the job link for a song read and gives playlists priority',
+      /j\.state === 'reading'\s*\?\s*isPlaylistUrl\(j\.url\) \? C\.reading : OPTIONS_COPY\.readingFor\(j\.url, false\)/.test(read('components/transfers/WorkRows.tsx')));
+    const readingFlow = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
+    const failureTitle = (await import('../constants/copy.ts')).videoReadErrorTitle;
+    check('A failed song read names the song and preserves specific errors and other media',
+      failureTitle('SITE_FAILED', false, true) === "Couldn't read this song"
+        && V.videoSiteErrorMessage('SITE_FAILED', null, false, true) === "Couldn't read this song. Try again."
+        && failureTitle('SITE_FAILED', true) === "Couldn't read this post"
+        && failureTitle('SITE_FAILED') === "Couldn't read this video"
+        && failureTitle('NETWORK', false, true) === failureTitle('NETWORK')
+        && V.videoSiteErrorMessage('SITE_BLOCKS_READER', null, false, true) === V.videoSiteErrorMessage('SITE_BLOCKS_READER'));
+    const songForm = read('app/download-options.tsx');
+    check('The error uses the link type on both the form and the share card, excluding playlists',
+      songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))')
+        && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url))')
+        && readingFlow.includes('song = !isPlaylistLink && VideoHosts.isMusic(app, url)')
+        && quickText.includes("Couldn't read this song"));
+    check('Quick Share gives playlists priority and calls a music link a song while reading',
+      /list -> QuickShareText\.READING_PLAYLIST\s+VideoHosts\.isMusic\(app, url\) -> QuickShareText\.READING_SONG/.test(readingFlow)
+        && read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt').includes('READING_SONG = "Reading the song…"'));
     const ktHosts = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
     check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(c, url)') && ktHosts.includes('fun isSongList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
     check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /val soundOnly = postVideo == null && info != null && info\.options\.isNotEmpty\(\) && info\.options\.none \{ !it\.audioOnly \}\s*val quality = if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));

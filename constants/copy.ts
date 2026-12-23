@@ -2114,7 +2114,6 @@ export const PLAYLIST_COPY = {
   dismiss: 'Dismiss',
   openJob: 'Open',
   jobWaiting: 'Waiting to start…',
-  jobReading: 'Reading the video…',
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
   /** On a job's banner while it waits, reads or adds: stops it. */
@@ -2161,7 +2160,6 @@ export const signInCopy = {
   optionsRow: 'Your account',
   optionsDontUse: "Don't use",
   optionsUse: 'Use my account',
-  checkingAgain: 'Checking the video again…',
   tabBar: 'Signed in? Back to the video',
   tabNotPrivate: "This tab isn't private, so you stay signed in. Your private tabs stay private.",
   privateSignInTitle: 'Private browsing is on',
@@ -2269,7 +2267,7 @@ export const signInCopy = {
  * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
  * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
  */
-export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
+export function videoReadErrorTitle(code: string | null | undefined, post = false, song = false): string {
   switch (code) {
     case 'NETWORK':
       return "You're offline";
@@ -2318,7 +2316,7 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
     case 'LAN_ADDRESS':
       return empty.addDownload.badLink.title;
     default:
-      // A photo post is not a video: the general title names the post instead.
+      if (song) return "Couldn't read this song";
       return post ? "Couldn't read this post" : "Couldn't read this video";
   }
 }

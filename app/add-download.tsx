@@ -306,7 +306,7 @@ export default function AddDownloadScreen() {
     setReaderOld(offersReaderUpdate(res.code));
     // A site that blocks the reader says so in the title too: "Can't use this link" would blame the link.
     const title = res.code === 'SITE_BLOCKS_READER' ? videoReadErrorTitle(res.code) : undefined;
-    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input)), primary: 'retry', ...(title ? { title } : {}) });
+    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input), isMusicLink(input)), primary: 'retry', ...(title ? { title } : {}) });
     setPhase('error');
     return true;
   }, [router]);

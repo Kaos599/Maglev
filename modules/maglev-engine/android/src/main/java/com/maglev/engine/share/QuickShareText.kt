@@ -55,6 +55,7 @@ object QuickShareText {
 
     // The Quick card for a video link. Mirrors `quickShareCopy.video`.
     const val EXPERIMENTAL = "Experimental"
+    const val READING_SONG = "Reading the song…"
     const val READING_VIDEO = "Reading the video…"
     const val LOOKING_FOR_VIDEO = "Looking for a video on this page…"
     const val READING_PLAYLIST = "Reading the playlist…"
@@ -182,7 +183,7 @@ object QuickShareText {
      * Error titles (banner style) per read error code. An unknown code is "Couldn't read this video". [source] only
      * matters for a missing sign-in: the cookies file has nothing for the site, or the browser isn't signed in.
      */
-    fun errorTitle(code: String?, source: String? = null, post: Boolean = false): String = when (code) {
+    fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false): String = when (code) {
         "SITE_NOT_SUPPORTED" -> "No video Maglev can read here"
         "SITE_STREAM_ONLY" -> "Save this one from Maglev's browser"
         "SITE_NO_FORMAT" -> "Maglev can't save this video"
@@ -203,6 +204,7 @@ object QuickShareText {
         "STREAM_LIVE" -> "This is a live stream"
         "SITE_UPCOMING" -> "This video hasn't started yet"
         "NETWORK" -> "You're offline"
+        "READ_TIMEOUT" -> "The site took too long"
         "VIDEO_SITES_OUTDATED" -> "Video support needs an update"
         "SITE_RESTORE_PENDING" -> "Restart Maglev"
         "SITE_READER_FAILED" -> "Video reader couldn't start"
@@ -212,7 +214,11 @@ object QuickShareText {
         "PLAYLIST_EMPTY" -> "Nothing to download in this playlist"
         "LAN_ADDRESS" -> "This address is on your own network"
         // A photo post is not a video: the general title names the post instead. As `videoReadErrorTitle` in constants/copy.ts.
-        else -> if (post) "Couldn't read this post" else "Couldn't read this video"
+        else -> when {
+            song -> "Couldn't read this song"
+            post -> "Couldn't read this post"
+            else -> "Couldn't read this video"
+        }
     }
 
     /**

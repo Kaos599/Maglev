@@ -775,7 +775,12 @@ class QuickVideoFlow(
             )
             Phase.READING, Phase.SLOW -> {
                 val list = isPlaylistLink
-                val waiting = if (list) QuickShareText.READING_PLAYLIST else if (via == "page") QuickShareText.LOOKING_FOR_VIDEO else QuickShareText.READING_VIDEO
+                val waiting = when {
+                    list -> QuickShareText.READING_PLAYLIST
+                    VideoHosts.isMusic(app, url) -> QuickShareText.READING_SONG
+                    via == "page" -> QuickShareText.LOOKING_FOR_VIDEO
+                    else -> QuickShareText.READING_VIDEO
+                }
                 val known = if (list) sharedTitle else peeked?.title ?: sharedTitle
                 val title = known ?: waiting
                 val status = when {
@@ -881,7 +886,8 @@ class QuickVideoFlow(
                 "SITE_PROTECTED", "SITE_UNAVAILABLE" -> Icon.LOCK
                 else -> Icon.WARNING
             }
-            notice = Notice(icon, QuickShareText.errorTitle(code, errSource, post), QuickShareText.errorBody(code, errSite, errSource, post = post), shown, error = true)
+            val title = QuickShareText.errorTitle(code, errSource, post, song = !isPlaylistLink && VideoHosts.isMusic(app, url))
+            notice = Notice(icon, title, QuickShareText.errorBody(code, errSite, errSource, post = post), shown, error = true)
             stack = listOfNotNull(stepButton(main, true), second?.let { stepButton(it, false) })
         }
         return VideoCardState(
