@@ -133,13 +133,13 @@ export function defaultBatchName(
 const RESERVED_OR_INVISIBLE = /[\u0000-\u001f\u007f:*?"<>|\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const COMPOUND_EXT = /^(.+?)(\.tar\.(?:gz|bz2|xz|zst|lz|lz4)|\.part\d+\.rar|\.user\.js)$/i;
 
-/** Extracts the file extension (including dot), matching defaultName.ts and respecting compound extensions. */
+/** Extracts the file extension (including dot), respecting compound extensions and long extensions. */
 function fileExtension(name: string): string {
   const trimmed = name.trim();
   const compound = COMPOUND_EXT.exec(trimmed);
   if (compound) return compound[2];
   const i = trimmed.lastIndexOf('.');
-  if (i <= 0 || trimmed.length - i > 9 || /\s/.test(trimmed.slice(i))) return '';
+  if (i <= 0 || i >= trimmed.length - 1 || /\s/.test(trimmed.slice(i))) return '';
   return trimmed.slice(i);
 }
 
@@ -147,13 +147,13 @@ function fileExtension(name: string): string {
 function hasRealFileName(raw: string): boolean {
   const last = raw.split(/[/\\]/).pop() ?? '';
   const stripped = last.replace(RESERVED_OR_INVISIBLE, '').replace(/^[ .]+|[ .]+$/g, '');
-  return /[\p{L}\p{N}]/u.test(stripped);
+  return stripped.length > 0;
 }
 
 /**
  * Resolves the filename to pass to `startFound` for a batch item. A valid user-entered name overrides the
  * default (sanitized), preserving the original extension when the user omits one. Empty, dot-only, traversal-only,
- * or punctuation-only inputs fall back to `defaultName` (returning `undefined` when it matches `item.name`).
+ * or reserved/invisible-only inputs fall back to `defaultName` (returning `undefined` when it matches `item.name`).
  */
 export function resolveBatchName(
   item: Pick<FoundItem, 'id' | 'name'>,

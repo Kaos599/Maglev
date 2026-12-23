@@ -138,6 +138,18 @@ async function main() {
     b.resolveBatchName(genericVideo, { vid1: 'my clip.webm' }, 'Cool Video.mp4', clean) === 'my clip.webm',
   );
   check(
+    'resolveBatchName keeps long explicit extension without appending default',
+    b.resolveBatchName(item('a'), { a: 'model.safetensors' }, 'a.pdf', clean) === 'model.safetensors',
+  );
+  check(
+    'resolveBatchName preserves long extension when user omits extension',
+    b.resolveBatchName(item('m', { name: 'model.safetensors', ext: 'safetensors' }), { m: 'backup' }, 'model.safetensors', clean) === 'backup.safetensors',
+  );
+  check(
+    'resolveBatchName allows emoji-only name and preserves extension',
+    b.resolveBatchName(item('a'), { a: '🎉' }, 'a.pdf', clean) === '🎉.pdf',
+  );
+  check(
     'resolveBatchName strips path traversal and preserves basename',
     b.resolveBatchName(genericVideo, { vid1: '../../evil.mp4' }, 'Cool Video.mp4', clean) === 'evil.mp4',
   );
