@@ -274,8 +274,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             <View style={styles.cards} accessibilityRole="radiogroup">
               {probe.variants.map((v) => (
                 <RadioCard
-                  key={v.id}
                   disabled={adding}
+                  key={v.id}
                   title={qualityLabel(v, probe.variants)}
                   description={v.audio === 'none' ? 'No sound' : streamBitrate(v.bandwidth)}
                   icon="file"
@@ -293,8 +293,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                 <View style={styles.cards} accessibilityRole="radiogroup">
                   {probe.audioTracks.map((t, i) => (
                     <RadioCard
-                      key={t.id}
                       disabled={adding}
+                      key={t.id}
                       title={audioLabel(t, i)}
                       description=""
                       icon="play"

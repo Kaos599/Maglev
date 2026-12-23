@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Found-list lifecycle, native side: resetFound, and same-document navigation resets the tracker.
-// Checks native and screen wiring and runs the dismissal and stream probe helpers.
+// Checks source wiring and runs the merge, row lookup and dismiss logic.
 process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
@@ -11,6 +11,118 @@ function check(name, cond) {
   else { failed++; console.error(`  FAIL ${name}`); }
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+async function probeOwnership() {
+  const { probeStreamWithAgents } = await import('../components/browser/streamProbe.ts');
+  const target = { url: 'https://cdn.test/a.m3u8', pageUrl: 'https://page.test/', referer: 'https://frame.test/',
+    userAgents: ['first', 'retry'], settingsUa: 'webview', allowLan: true };
+  const fresh = 'https://cdn.test/b.m3u8';
+  const order = ['headers first', 'probe first', 'headers retry', 'probe retry', 'cookie', 'refresh', 'headers new', 'probe new'];
+  const refused = { ok: false, code: 'LINK_REFUSED', httpStatus: 403, debugMessage: 'refused' };
+  const success = { ok: true, kind: 'hls', variants: [], audioTracks: [], durationSec: 10 };
+
+  for (const pause of ['before', ...order, 'active']) {
+    const reached = Promise.withResolvers(), release = Promise.withResolvers();
+    const calls = [];
+    let stale = pause === 'before';
+    const step = async (name, result) => {
+      calls.push(name);
+      if (name === pause) {
+        reached.resolve();
+        await release.promise;
+      }
+      return result;
+    };
+    const deps = {
+      headersFor: ({ userAgent }) => step('headers ' + userAgent, { 'User-Agent': userAgent }),
+      probeStream: (url, opts) => {
+        const agent = opts.headers['User-Agent'];
+        check('probe keeps LAN consent and the matching link', opts.allowLan && url === (agent === 'new' ? fresh : target.url));
+        return step('probe ' + agent, url === fresh ? success : refused);
+      },
+      cookieFor: url => step('cookie', url === target.referer ? 'session' : null),
+      resolveFreshStreamLink: (frame, url, ua, opts) => {
+        check('refresh keeps frame, page, agent and cookie', frame === target.referer && url === target.url &&
+          ua === target.settingsUa && opts.cookie === 'session' && opts.referer === target.pageUrl);
+        return step('refresh', { ok: true, url: fresh, userAgent: 'new' });
+      },
+    };
+    const pending = probeStreamWithAgents(deps, target, () => stale);
+    if (order.includes(pause)) {
+      await Promise.race([reached.promise, pending]);
+      stale = true;
+      release.resolve();
+    }
+    const result = await pending;
+    const expected = pause === 'active' ? order : order.slice(0, order.indexOf(pause) + 1);
+    check(pause === 'active' ? 'active round tries each agent before refreshing once' : 'no more calls after cancellation at ' + pause,
+      calls.join() === expected.join());
+    if (pause !== 'active') check('a stale generation has no probe answer at ' + pause, result === null);
+    if (pause === 'active') {
+      check('active probe keeps the accepted refreshed pair', result.res === success && result.url === fresh && result.userAgent === 'new');
+    }
+  }
+  // Exercise the sheet's real wrapper and builder, deferring only the WebView cookie calls.
+  const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
+  const ts = require('typescript');
+  const wrapperSource = read('components/browser/FoundDownload.tsx').match(/export function streamHeaders\([\s\S]*?\n}/)[0];
+  const wrapperJs = ts.transpileModule(wrapperSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const hosts = [target.url, target.referer, target.pageUrl];
+  const sequence = [...hosts, ...hosts, target.referer, fresh, target.referer, target.pageUrl];
+  for (const stop of [0, 1, 2, 3, 4, 5, 7, 8, 9, -1]) {
+    const reached = Promise.withResolvers(), release = Promise.withResolvers();
+    const reads = [], probes = [];
+    let stale = false;
+    const getCookies = async url => {
+      if (reads.push(url) - 1 === stop) {
+        reached.resolve();
+        await release.promise;
+      }
+      return 'session';
+    };
+    const api = {};
+    require('node:vm').runInNewContext(wrapperJs, { exports: api, buildDownloadHeaders, getCookies });
+    const pending = probeStreamWithAgents({
+      headersFor: api.streamHeaders, cookieFor: getCookies,
+      resolveFreshStreamLink: async () => ({ ok: true, url: fresh, userAgent: 'new' }),
+      probeStream: async (url, { headers }) => {
+        probes.push(headers['User-Agent']);
+        check('active headers keep all three cookie hosts and origin', headers.Cookies.length === 3 && headers.Origin === new URL(target.referer).origin);
+        return url === fresh ? success : refused;
+      },
+    }, target, () => stale);
+    if (stop >= 0) {
+      await Promise.race([reached.promise, pending]);
+      stale = true;
+      release.resolve();
+    }
+    const result = await pending;
+    if (stop < 0) {
+      check('active header builds complete through refresh', reads.join() === sequence.join() &&
+        probes.join() === 'first,retry,new' && result?.res === success);
+    } else {
+      check('closing during cookie read ' + stop + ' prevents later lookups and probes',
+        result === null && reads.join() === sequence.slice(0, stop + 1).join() && probes.length === (stop < 3 ? 0 : stop < 6 ? 1 : 2));
+    }
+  }
+
+  const firstHeaders = Promise.withResolvers();
+  const sent = [];
+  let generation = 1;
+  const deps = {
+    headersFor: ({ userAgent }) => userAgent === 'first' ? firstHeaders.promise : Promise.resolve({ 'User-Agent': userAgent }),
+    probeStream: async (_, opts) => { sent.push(opts.headers['User-Agent']); return success; },
+  };
+  const old = probeStreamWithAgents(deps, target, () => generation !== 1);
+  generation++;
+  const current = await probeStreamWithAgents(deps, { ...target, userAgents: ['current'] }, () => generation !== 2);
+  firstHeaders.resolve({ 'User-Agent': 'first' });
+  await old;
+  check('replacement can probe while old headers settle', current.res === success && sent.join() === 'current');
+}
+
 const view = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
 const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
 const wrapper = read('modules/maglev-engine/src/MaglevBrowser.tsx');
@@ -140,117 +252,6 @@ check('module registers resetFound on the browser view', /AsyncFunction\("resetF
 check('registration takes a Promise', /AsyncFunction\("resetFound"\)\s*\{\s*view: MaglevBrowserView,\s*promise: Promise/.test(reg));
 check('TS ref types resetFound as a Promise<void>', /resetFound\(\): Promise<void>/.test(wrapper));
 check('TS handle forwards resetFound', /resetFound:\s*\(\)\s*=>/.test(wrapper) && /nativeRef\.current\?\.resetFound\(\)/.test(wrapper));
-
-async function probeOwnership() {
-  const { probeStreamWithAgents } = await import('../components/browser/streamProbe.ts');
-  const target = { url: 'https://cdn.test/a.m3u8', pageUrl: 'https://page.test/', referer: 'https://frame.test/',
-    userAgents: ['first', 'retry'], settingsUa: 'webview', allowLan: true };
-  const fresh = 'https://cdn.test/b.m3u8';
-  const order = ['headers first', 'probe first', 'headers retry', 'probe retry', 'cookie', 'refresh', 'headers new', 'probe new'];
-  const refused = { ok: false, code: 'LINK_REFUSED', httpStatus: 403, debugMessage: 'refused' };
-  const success = { ok: true, kind: 'hls', variants: [], audioTracks: [], durationSec: 10 };
-
-  for (const pause of ['before', ...order, 'active']) {
-    const reached = Promise.withResolvers(), release = Promise.withResolvers();
-    const calls = [];
-    let stale = pause === 'before';
-    const step = async (name, result) => {
-      calls.push(name);
-      if (name === pause) {
-        reached.resolve();
-        await release.promise;
-      }
-      return result;
-    };
-    const deps = {
-      headersFor: ({ userAgent }) => step('headers ' + userAgent, { 'User-Agent': userAgent }),
-      probeStream: (url, opts) => {
-        const agent = opts.headers['User-Agent'];
-        check('probe keeps LAN consent and the matching link', opts.allowLan && url === (agent === 'new' ? fresh : target.url));
-        return step('probe ' + agent, url === fresh ? success : refused);
-      },
-      cookieFor: url => step('cookie', url === target.referer ? 'session' : null),
-      resolveFreshStreamLink: (frame, url, ua, opts) => {
-        check('refresh keeps frame, page, agent and cookie', frame === target.referer && url === target.url &&
-          ua === target.settingsUa && opts.cookie === 'session' && opts.referer === target.pageUrl);
-        return step('refresh', { ok: true, url: fresh, userAgent: 'new' });
-      },
-    };
-    const pending = probeStreamWithAgents(deps, target, () => stale);
-    if (order.includes(pause)) {
-      await Promise.race([reached.promise, pending]);
-      stale = true;
-      release.resolve();
-    }
-    const result = await pending;
-    const expected = pause === 'active' ? order : order.slice(0, order.indexOf(pause) + 1);
-    check(pause === 'active' ? 'active round tries each agent before refreshing once' : 'no more calls after cancellation at ' + pause,
-      calls.join() === expected.join());
-    if (pause !== 'active') check('a stale generation has no probe answer at ' + pause, result === null);
-    if (pause === 'active') {
-      check('active probe keeps the accepted refreshed pair', result.res === success && result.url === fresh && result.userAgent === 'new');
-    }
-  }
-  // Exercise the sheet's real wrapper and builder, deferring only the WebView cookie calls.
-  const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
-  const ts = require('typescript');
-  const wrapperSource = read('components/browser/FoundDownload.tsx').match(/export function streamHeaders\([\s\S]*?\n}/)[0];
-  const wrapperJs = ts.transpileModule(wrapperSource, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const hosts = [target.url, target.referer, target.pageUrl];
-  const sequence = [...hosts, ...hosts, target.referer, fresh, target.referer, target.pageUrl];
-  for (const stop of [0, 1, 2, 3, 4, 5, 7, 8, 9, -1]) {
-    const reached = Promise.withResolvers(), release = Promise.withResolvers();
-    const reads = [], probes = [];
-    let stale = false;
-    const getCookies = async url => {
-      if (reads.push(url) - 1 === stop) {
-        reached.resolve();
-        await release.promise;
-      }
-      return 'session';
-    };
-    const api = {};
-    require('node:vm').runInNewContext(wrapperJs, { exports: api, buildDownloadHeaders, getCookies });
-    const pending = probeStreamWithAgents({
-      headersFor: api.streamHeaders, cookieFor: getCookies,
-      resolveFreshStreamLink: async () => ({ ok: true, url: fresh, userAgent: 'new' }),
-      probeStream: async (url, { headers }) => {
-        probes.push(headers['User-Agent']);
-        check('active headers keep all three cookie hosts and origin', headers.Cookies.length === 3 && headers.Origin === new URL(target.referer).origin);
-        return url === fresh ? success : refused;
-      },
-    }, target, () => stale);
-    if (stop >= 0) {
-      await Promise.race([reached.promise, pending]);
-      stale = true;
-      release.resolve();
-    }
-    const result = await pending;
-    if (stop < 0) {
-      check('active header builds complete through refresh', reads.join() === sequence.join() &&
-        probes.join() === 'first,retry,new' && result?.res === success);
-    } else {
-      check('closing during cookie read ' + stop + ' prevents later lookups and probes',
-        result === null && reads.join() === sequence.slice(0, stop + 1).join() && probes.length === (stop < 3 ? 0 : stop < 6 ? 1 : 2));
-    }
-  }
-
-  const firstHeaders = Promise.withResolvers();
-  const sent = [];
-  let generation = 1;
-  const deps = {
-    headersFor: ({ userAgent }) => userAgent === 'first' ? firstHeaders.promise : Promise.resolve({ 'User-Agent': userAgent }),
-    probeStream: async (_, opts) => { sent.push(opts.headers['User-Agent']); return success; },
-  };
-  const old = probeStreamWithAgents(deps, target, () => generation !== 1);
-  generation++;
-  const current = await probeStreamWithAgents(deps, { ...target, userAgents: ['current'] }, () => generation !== 2);
-  firstHeaders.resolve({ 'User-Agent': 'first' });
-  await old;
-  check('replacement can probe while old headers settle', current.res === success && sent.join() === 'current');
-}
 
 async function screen() {
   await probeOwnership();

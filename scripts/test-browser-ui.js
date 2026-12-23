@@ -565,6 +565,8 @@ async function main() {
   const combined = V('combined', 480, 640, 700000, 'muxed');
   check('the selection has no MP4 switch', !('remuxToMp4' in sc.buildSelection('hls', { audioTracks: [] }, combined)) && !('canSaveAsMp4' in sc));
   const sheetSrc = fs.readFileSync(path.join(root, 'components/browser/StreamSheet.tsx'), 'utf8');
+  check('the quality sheet shows no MP4 switch', !/Toggle/.test(sheetSrc) && !/saveAsMp4/i.test(sheetSrc));
+  check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| !variant\) return;/.test(sheetSrc));
   check('Start and Add to queue stop reading cookies when the sheet closes',
     /await streamHeaders\([^;]+, \(\) => mine !== token.current\);\s*if \(!headers \|\| mine !== token.current\) return;/.test(sheetSrc));
   check('quality and audio choices lock while the selection is submitted',
@@ -577,8 +579,6 @@ async function main() {
     /useLayoutEffect\(\(\) => \{\s*if \(!url \|\| !item\)/.test(sheetSrc));
   check('unmounting invalidates pending stream work without waiting for a null item',
     /return \(\) => \{\s*token\.current\+\+;\s*\};/.test(sheetSrc.slice(sheetSrc.indexOf('await probeStreamWithAgents'), sheetSrc.indexOf('}, [url, referer, tries'))));
-  check('the quality sheet shows no MP4 switch', !/Toggle/.test(sheetSrc) && !/saveAsMp4/i.test(sheetSrc));
-  check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| !variant\) return;/.test(sheetSrc));
 
   console.log('wiring');
   const exists = (p) => fs.existsSync(path.join(root, p));
