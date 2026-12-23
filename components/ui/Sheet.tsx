@@ -149,6 +149,7 @@ function SheetContent({
 
   // Points below the resting place. Starts off screen; the first layout slides it in.
   const offset = useSharedValue(height);
+  const closing = useSharedValue(!visible);
   const sheetH = useSharedValue(0);
   const pendingOpen = useRef(true);
   const [lockedH, setLockedH] = useState(0);
@@ -243,6 +244,8 @@ function SheetContent({
   }, [onUnmounted]);
 
   useEffect(() => {
+    // A gesture already in flight can outlive its enabled flag and interrupt the exit animation.
+    closing.value = !visible;
     if (visible) {
       openerRef.current = recentlyPressed();
       if (overlayRef.current === null) overlayRef.current = overlayOpened();
@@ -293,6 +296,7 @@ function SheetContent({
   const easing = m.easing;
   // A sheet whose owner ignores onClose while busy must not be left invisible over a live Modal; wait out the slide-out first.
   const requestCloseFromDrag = useCallback(() => {
+    if (!visibleRef.current) return;
     onClose();
     if (snapBackTimer.current) clearTimeout(snapBackTimer.current);
     snapBackTimer.current = setTimeout(() => {
@@ -312,10 +316,12 @@ function SheetContent({
     failOffsetX: [-24, 24],
     onUpdate: (e) => {
       'worklet';
+      if (closing.value) return;
       offset.value = sheetDragOffset(e.translationY);
     },
     onDeactivate: (e) => {
       'worklet';
+      if (closing.value) return;
       const h = sheetH.value;
       if (!e.canceled && shouldDismissSheet(offset.value, e.velocityY, h)) {
         const to = h > 0 ? h + bottomMarginSV.value : height;

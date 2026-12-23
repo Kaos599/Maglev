@@ -136,7 +136,7 @@ async function scenario(action) {
 })();
 
 /** Render the real sheet tree without a native window. The keyboard covers 200 of 360 dp. */
-function sheet(variant, bottom, keyboard, reduce) {
+function sheet(variant, bottom, keyboard, reduce, order) {
   const source = read('components/ui/Sheet.tsx') + '\nexport {SheetContent};';
   const code = ts.transpileModule(source, {
     fileName: 'Sheet.tsx',
@@ -158,16 +158,46 @@ function sheet(variant, bottom, keyboard, reduce) {
   };
   const exports = {};
   vm.runInNewContext(code, { exports, require: () => mock, setTimeout: noop });
-  let closes = 0;
-  const tree = exports.SheetContent({
-    visible: true, title: 'Title', variant, testID: 'card', children: 'body', footer: 'actions',
-    onClose: () => closes++,
+  let closes = 0, unmounted = 0, slot = 0;
+  const shared = [], effects = [];
+  Object.assign(mock, {
+    useSharedValue: value => shared[slot++] ??= { value },
+    useEffect: effect => effects.push(effect),
+    recentlyPressed: noop, overlayOpened: noop, cancelAnimation: noop,
+    focusTarget: noop, returnFocusTo: noop, sheetDragOffset: y => y,
+    withTiming: (target, options, finish) => ({ target, finish }),
   });
+  function render(visible) {
+    slot = 0;
+    effects.length = 0;
+    const tree = exports.SheetContent({
+      visible, title: 'Title', variant, testID: 'card', children: 'body', footer: 'actions',
+      onClose: () => closes++, onUnmounted: () => unmounted++,
+    });
+    for (const effect of effects) effect();
+    return tree;
+  }
+  const tree = render(true);
   function nodes(node) {
     return [node, ...(node?.children ?? []).flatMap(nodes)];
   }
   const all = nodes(tree);
   const pan = all.find(n => n?.gesture).gesture;
+  if (order) {
+    const cancel = () => pan.onDeactivate({ canceled: true, velocityY: 1000 });
+    pan.onUpdate({ translationY: 60 });
+    if (order === 'before') cancel();
+    all.find(n => n?.type === 'modal').onRequestClose();
+    render(false);
+    // The old native gesture can report again after the owner has hidden the sheet.
+    if (order === 'after') cancel();
+    if (order === 'update') pan.onUpdate({ translationY: 40 });
+    if (order === 'release') pan.onDeactivate({ canceled: false, velocityY: 1000 });
+    for (const cell of shared) cell.value?.finish?.(true);
+    assert.equal(unmounted, 1, 'exit must survive gesture callback ' + order);
+    assert.equal(closes, 1, 'Back must be the only close request');
+    return;
+  }
   // A large title can fill the entire viewport. Swiping up there must still reach the actions.
   if (variant !== 'docked') assert.equal(pan.activeOffsetY, 8);
   pan.onDeactivate({ canceled: true, velocityY: 1000 });
@@ -189,3 +219,6 @@ assert.equal(sheet('floating', 32, 360, true).maxHeight, 0);
 sheet('full', 32, 200, false);
 sheet('docked', 32, 200, true);
 console.log('PASS keyboard, insets, scroll boundaries, Back and drag with and without motion');
+
+for (const order of ['before', 'after', 'update', 'release']) sheet('floating', 32, 0, false, order);
+console.log('PASS Back during header drag keeps the exit animation until unmount');

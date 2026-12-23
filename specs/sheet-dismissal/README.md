@@ -28,3 +28,12 @@ Run `node scripts/test-sheet-dismissal.js`, `node scripts/test-browser-overlay.j
 fixture exercises callbacks and the render tree. On Android verify scrolling
 and header drag separately, including a narrow window with the keyboard up,
 200% text, stacked timeout actions, reduced motion and TalkBack focus return.
+
+SheetExit models a single mounted sheet during an active drag. Close is the
+visibility effect starting an exit. Pan covers a late update or release,
+including cancellation. Finish assumes an uninterrupted animation eventually
+calls its completion. ExitOwnsOffset requires both gesture callbacks to leave
+the exit alone. Unmounts checks eventual removal under that assumption.
+InterruptedExit removes the guard and fails after Close then Pan. The sheet
+test runs both callback orders, a late update and an uncanceled release.
+The model does not cover reopening or native scheduling delays.
