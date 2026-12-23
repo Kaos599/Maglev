@@ -58,3 +58,41 @@ python3 scripts/device/check-hls-frames.py "$work/source.mp4" "$work/web/index.m
 This source should generate 144 frames over six seconds. The verifier uses the actual
 source frame count for comparison. It also checks the last frame,
 one sample per picture, the track duration and the exact AAC payload.
+
+## Repeat with a late title in a cross-origin frame
+
+Use the same media with these two extra pages. Serve them from the same
+directory and restore the port mapping above. Open
+`http://127.0.0.1:18873/late.html` with page-based naming enabled. The
+player uses `localhost` so its origin differs from the outer page.
+
+```sh
+cat > "$work/web/late.html" <<'HTML'
+<!doctype html><meta name="viewport" content="width=device-width">
+<title>Archive</title>
+<iframe width="300" height="220" src="http://localhost:18873/child.html"></iframe>
+<button onclick="document.querySelector('iframe').contentWindow.postMessage('title','http://localhost:18873')">Update title</button>
+HTML
+cat > "$work/web/child.html" <<'HTML'
+<!doctype html><title>Video Player</title>
+<video muted controls preload="none" title="Video Player">
+  <source src="index.m3u8" type="application/vnd.apple.mpegurl">
+</video>
+<p>Video Player</p>
+<script>
+onmessage = event => {
+  if (event.origin !== 'http://127.0.0.1:18873' || event.data !== 'title') return;
+  document.querySelector('video').title = 'Orchard at Sunrise';
+  document.querySelector('p').textContent = document.querySelector('video').title;
+};
+</script>
+HTML
+```
+
+1. Open Files and wait for one result. Close Files, tap Update title and
+   wait a second after the player caption changes. Keep playback idle.
+2. Reopen Files. Expect one row named “Orchard at Sunrise”. Open it and
+   check that the suggested name uses the same title. Save without editing.
+3. Check the filename in Transfers. Pull this new file to a separate path
+   and repeat the frame and audio check above. A correct filename alone
+   cannot establish that the saved video decodes.
