@@ -273,6 +273,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Back-button hijacking: what made each history entry, whether the navigation in flight is the user's, and
     // how many entries and downloads the current tap has already vouched for.
     private val history = HistoryFlags()
+    private val historyMode = HistoryMode()
     private var pendingUserNav = false
     private var entryTapUses = 0
     private var dlTapUses = 0
@@ -629,6 +630,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * header is not sent: it is deprecated and only adds a fingerprinting signal.
      */
     private fun loadMain(url: String, typed: Boolean = true) {
+        historyMode.begin()
         expectMain(url)
         val headers = linkedMapOf<String, String>()
         if (globalPrivacyControl) headers += "Sec-GPC" to "1"
@@ -1050,6 +1052,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Back steps over entries the page added without a tap, to the last one the user made.
         val backForward = webView.copyBackForwardList()
         val steps = BackRules.steps(history.flags(), backForward.currentIndex)
+        historyMode.begin(backForward.currentIndex - steps)
         expectMain(backForward.getItemAtIndex(backForward.currentIndex - steps)?.url)
         traversalMode = documentMode
         if (steps > 1) webView.goBackOrForward(-steps) else webView.goBack()
@@ -1061,6 +1064,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         clearTypedLoad()
         cancelUpgrade()
         val backForward = webView.copyBackForwardList()
+        historyMode.begin(backForward.currentIndex + 1)
         expectMain(backForward.getItemAtIndex(backForward.currentIndex + 1)?.url)
         traversalMode = documentMode
         webView.goForward()
@@ -1107,7 +1111,37 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         onReloadState(mapOf("state" to "end"))
     }
 
-    private fun reloadMainFrame() {
+    /** A cached history entry can retain both its mobile response and its old visual scale. */
+    private fun finishHistoryMode(view: WebView, url: String?) {
+        if (url == null || view.url != url) return
+        val index = view.copyBackForwardList().currentIndex
+        val action = historyMode.finish(index, url, desktopMode)
+        val generation = pageCallbacks.generation
+        fun settled() = currentView(view) && generation == pageCallbacks.generation &&
+            !loading && !loadFailed && !navigationPending && view.url == url
+        if (action != null) {
+            mainHandler.post {
+                if (settled() && historyMode.dispatch(action, view.copyBackForwardList().currentIndex, view.url, desktopMode)) {
+                    reloadMainFrame(historyCorrection = true)
+                }
+            }
+        } else if (historyMode.awaitingFit) {
+            // A reload updates the response but Chromium can still restore the old mobile zoom.
+            view.postVisualStateCallback(generation, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (!settled()) return
+                    view.evaluateJavascript("window.visualViewport && window.visualViewport.width / window.innerWidth") { result ->
+                        if (!settled() || !historyMode.consumeFit(view.copyBackForwardList().currentIndex, view.url, desktopMode)) return@evaluateJavascript
+                        val factor = result?.toFloatOrNull() ?: return@evaluateJavascript
+                        if (factor in 0.01f..0.99f) view.zoomBy(factor)
+                    }
+                }
+            })
+        }
+    }
+
+    private fun reloadMainFrame(historyCorrection: Boolean = false) {
+        if (!historyCorrection) historyMode.begin()
         clearTypedLoad()
         expectMain(webView.url)
         webView.reload()
@@ -1117,6 +1151,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (destroyed) return
         startToken++
         navigationUrl = null
+        historyMode.begin()
         pageCallbacks.stop()
         synchronized(tracker) { mainRequests.expect(null) }
         clearTypedLoad()
@@ -1368,6 +1403,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** Forgets this screen's back/forward list (history is cleared from the history screen's side too). Main thread. */
     fun clearHistoryList() {
         if (destroyed) return
+        historyMode.clear()
         webView.clearHistory()
     }
 
@@ -1567,7 +1603,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         w.setOnTouchListener { _, ev ->
             requestDisallowInterceptTouchEvent(true)
             // A new touch ends the hold a long press put on pull to reload (the selection is gone or being edited with handles).
-            if (ev.actionMasked == MotionEvent.ACTION_DOWN) selectionHold = false
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                selectionHold = false
+                historyMode.touch()
+            }
             noteTouch(ev.actionMasked)
             false
         }
@@ -1645,6 +1684,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         navigationUrl = null
         pageCallbacks.begin(null)
         history.clear()
+        historyMode.clear()
         pendingUserNav = false
         upgrade = null
         mainHandler.removeCallbacks(upgradeTimeout)
@@ -2557,10 +2597,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // Snapshot before filtering, which can outlive the document even for a main request.
             val pageNonce: String
             val navigation: MainRequests.Navigation?
+            val historyOwner: Any
             synchronized(tracker) {
                 if (!currentView(view)) return null
                 pageNonce = nonce
                 navigation = mainRequests.current
+                historyOwner = historyMode.owner
             }
             val uri = request.url ?: return null
             val scheme = uri.scheme?.lowercase()
@@ -2568,6 +2610,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val host = uri.host
             val url = uri.toString()
             if (request.isForMainFrame) {
+                historyMode.request(url, request.method, historyOwner)
                 mainRequestUrl = url
                 if (blockingOn(host)) {
                     // A page waits (at most one budget, silently) for an engine built from the lists on now, so it never
@@ -2760,6 +2803,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 postNavigation(clean) { loadMain(clean, typed = false) }
                 return true
             }
+            if (request.hasGesture()) historyMode.begin()
             expectMain(url)
             return false
         }
@@ -2898,6 +2942,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = false
             progress = 100
             loadedOnce = true
+            if (!loadFailed) finishHistoryMode(view, url)
             FilterStore.pageFinished()
             if (referrerSent) firstReferrer = null
             endTryIfCommitted(url)

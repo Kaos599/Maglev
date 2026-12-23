@@ -57,3 +57,27 @@ The model treats a dispatched reload as a network start and assumes the
 document remains idle unless a cancellation occurs. The negative cases cover
 lost, early, duplicate, stale, mismatched and superseded reloads, plus taking
 the second snapshot from the preference before the first reload runs.
+
+HistoryMode models A → B → C on mobile, then a desktop reload of C.
+Each history entry retains its served mode, request method and pinch state.
+The bounded continuation includes Back/Forward, repeated URLs, fresh GET/POST
+navigations, preference toggles during traversal, and cancellation.
+
+| Model action | Production behavior |
+| --- | --- |
+| SeedNext, SeedDesktop | HistoryMode.request and HistoryMode.finish establish the three entries and the desktop preference on C. |
+| Traverse, Started | HistoryMode.begin captures the target entry and a new generation. A page-start callback alone does not establish a fresh response or its mode. |
+| FinishEvent, Finished | finishHistoryMode and HistoryMode.finish accept only the current generation and target. Compare the target's saved mode with the preference. Queue a reload only for a mismatched GET. |
+| Dispatch, Discard | HistoryMode.dispatch and the posted callback recheck generation, entry, method, idle state and preference before dispatch. Discard stale posts after Stop, replacement, a new navigation or a return to the served mode. |
+| ReloadFinished | HistoryMode.finish saves the newly served mode. The same generation cannot dispatch twice. |
+| ApplyFit, DiscardFit, Touch | A visual-state callback checks the generation, entry and current preference. HistoryMode.touch cancels a pending fit before a gesture can change the zoom. |
+| Navigate, Replace, ManualReload, Cancel, Toggle, Pinch | New navigation and cancellation retire pending work. Same-mode history keeps the entry's zoom. POST is never replayed by the guard. |
+
+HistoryModeOutgoing.cfg rejects treating the outgoing document or a page-start
+as proof of the target's served identity. HistoryModeStale.cfg rejects
+dispatching an invalidated post. Both must violate NoBad. The positive model
+bounds navigation generations at three and history length at four. HistoryModeTest exercises duplicate finishes, replacement, stale interception and zoom cancellation. The browser contract checks the WebView bindings. It abstracts callback
+ordering and successful reload completion. Real WebView behavior, especially
+visual viewport scale and tappable link bounds after Back/Forward, still needs
+an Android emulator check. Deliberate pinch zoom must remain intact for
+same-mode history entries.

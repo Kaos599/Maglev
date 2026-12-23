@@ -82,6 +82,20 @@ check('only a settled traversal with a changed identity can request one reload',
   assert.match(view, /if \(!pageCallbacks\.start\(url\)\) return\s+documentMode = desktopMode\s+traversalMode = null/);
 });
 
+check('cached desktop history uses the destination entry and waits for a visible, untouched page', () => {
+  for (const step of ['- steps', '+ 1']) {
+    assert(view.includes('historyMode.begin(backForward.currentIndex ' + step + ')'));
+  }
+  const finish = view.split('override fun onPageFinished')[1].split('override fun doUpdateVisitedHistory')[0];
+  assert.match(finish, /acceptDocument[\s\S]*if \(!loadFailed\) finishHistoryMode\(view, url\)/);
+  assert.match(view, /historyOwner = historyMode.owner[\s\S]*historyMode.request\(url, request.method, historyOwner\)/);
+  assert(view.includes('historyMode.touch()'));
+  assert(view.includes('historyMode.dispatch('));
+  assert(view.includes('historyMode.consumeFit('));
+  assert(view.includes('window.visualViewport.width'));
+  assert(view.includes('view.zoomBy('));
+});
+
 check('only a matching finish from the current WebView settles navigation', () => {
   assert.match(view, /override fun onPageFinished\(view: WebView, url: String\?\) \{\s*if \(!currentView\(view\)\) return\s+if \(!acceptDocument\(view, url\)\) return\s+if \(!loadFailed\) pageCallbacks\.commit\(\)\s+navigationPending = false/);
 });
