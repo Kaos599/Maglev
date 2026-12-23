@@ -340,10 +340,10 @@ async function main() {
   check('video card: the switch lists All, Video, Audio, Photo in that order, each only when the read has it',
     !!kindsFn && /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(kindsFn[1]));
   check('video card: Photo needs photos in the read (a video\'s thumbnail never counts), All needs photos and videos',
-    /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow) && /private fun isMixed\(\): Boolean = video\?\.info\?\.mixed == true && hasVideo\(\)/.test(flow)
+    /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow) && /private fun isMixed\(\): Boolean = video\?\.info\?\.mixed == true$/m.test(flow)
       && /val mixed: Boolean get\(\) = photos\.isNotEmpty\(\) && videoItems\.isNotEmpty\(\)/.test(read(ENGINE_KT + 'videosites/VideoSiteInfo.kt')));
   check('video card: photos only open on Photo, photos and videos on All, a video or a sound as before',
-    /!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)\s*isMixed\(\) -> setKind\(Kind\.ALL\)/.test(flow));
+    /isMixed\(\) -> setKind\(Kind\.ALL\)\s*!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)/.test(flow));
   check('video card: Photo and All are never "Ask each time"', /private val asks get\(\) = quality == "ask" && !audio && !photo && !all/.test(flow));
   check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
   check('video card: a height the phone can\'t play is not a chip while another plays, and the card says when one was skipped',

@@ -124,14 +124,21 @@ object QuickShareText {
     const val VIDEO = "Video"
     const val AUDIO = "Audio"
     const val PHOTO = "Photo"
-    /** On Photo: one photo with its size when the read gave one, or every photo of a carousel. As `photoCopy` in constants/copy.ts. */
+    /** On Photo: a single photo with its size, or a count for the selected items. As `photoCopy` in constants/copy.ts. */
     fun youllGetPhoto(width: Int?, height: Int?) = if (width != null && height != null) "You'll get the photo · $width × $height" else "You'll get the photo"
-    fun youllGetAllPhotos(n: Int) = "You'll get all $n photos"
+    const val SELECT_ALL = "Select all"
+    const val CLEAR_ALL = "Clear all"
+    const val PREVIOUS_ITEMS = "Previous"
+    const val NEXT_ITEMS = "Next"
+    fun itemRange(first: Int, last: Int, total: Int) = "Items $first–$last of $total"
+    const val NO_PREVIEW = "No preview"
+    const val UNKNOWN_VIDEO = "This video is unavailable."
+    fun picked(n: Int, total: Int) = "$n of $total picked"
+    fun enlarge(name: String) = "Enlarge $name"
+    fun tileName(photo: Boolean, index: Int, total: Int) = "${if (photo) PHOTO else VIDEO} $index of $total"
     const val PHOTOS_ONE_BY_ONE = "Full size, saved one after another."
     /** All, for a post of photos and videos: every item, photos as photos and videos as video. As `photoCopy` in constants/copy.ts. */
     const val ALL = "All"
-    fun youllGetEverything(photos: Int, videos: Int) =
-        "You'll get " + (if (photos == 1) "1 photo" else "$photos photos") + " and " + (if (videos == 1) "1 video" else "$videos videos")
     fun allOneByOne(quality: String) =
         if (quality == "best") "Photos full size, videos at their best, saved one after another." else "Photos full size, videos up to $quality, saved one after another."
 
@@ -190,7 +197,7 @@ object QuickShareText {
         "SIGN_IN_MISSING" -> if (source == "file") "Not in your cookies file" else "Needs your account"
         "SIGN_IN_FILE_UNREADABLE" -> "Import your cookies file again"
         "SIGN_IN_UNAVAILABLE" -> "Couldn't use your account"
-        "SITE_NO_VIDEO" -> "No video in this post"
+        "SITE_NO_VIDEO" -> if (post) "Couldn't read this post" else "No video in this post"
         "SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"
         "SITE_SNAPCHAT_STORY" -> "Maglev can't save this from Snapchat"
         "STREAM_LIVE" -> "This is a live stream"
@@ -233,7 +240,8 @@ object QuickShareText {
             if (source == "file") "The cookies file you imported has nothing for ${site ?: "this site"}." else "${siteOr(site)} only shows this ${if (post) "post" else "video"} to people who are signed in."
         "SIGN_IN_FILE_UNREADABLE" -> "Maglev can't open the cookies file you imported any more."
         "SIGN_IN_UNAVAILABLE" -> "Maglev couldn't use your account just now. Try again."
-        "SITE_NO_VIDEO" -> "There's no video in this post. Open it in Maglev's browser to see it."
+        "SITE_NO_VIDEO" -> if (post) "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser."
+            else "There's no video in this post. Open it in Maglev's browser to see it."
         "SITE_SNAPCHAT_DOWN" -> "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later."
         "SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved."
         "STREAM_LIVE" -> "Maglev can save it once the stream has ended."

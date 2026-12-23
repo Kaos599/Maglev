@@ -439,7 +439,7 @@ class VideoSitesTest {
         assertEquals(listOf(2, 3), info.photos.map { it.position })
         assertEquals(1080, info.photos[0].width)
         assertTrue(info.photos[0].url.endsWith("p1080.jpg"))
-        assertTrue(info.photos[0].preview.endsWith("p150.jpg"))
+        assertTrue(info.photos[0].preview?.endsWith("p150.jpg") == true)
         assertEquals("Post by someone 2.jpg", VideoSiteInfo.photoFileName(info.copy(title = "Post by someone"), info.photos[0]))
     }
 
@@ -500,11 +500,13 @@ class VideoSitesTest {
         assertEquals(listOf(1, 3), info.photos.map { it.position })
         assertEquals(listOf(2, 4), info.videoItems.map { it.position })
         assertEquals(20.0, info.videoItems[1].durationSec)
+        assertEquals(listOf("v2", "v4"), info.videoItems.map { it.mediaId })
         // The video at a place (`img_index`): what a queue entry of All reads.
         assertEquals("v4", VideoSites.trim(raw, 4).getString("id"))
         // A place that holds a photo falls back to the first video.
         assertEquals("v2", VideoSites.trim(raw, 3).getString("id"))
         // A queue entry whose video has no formats on a later read fails instead of saving the first video.
+        assertTrue(VideoSites.requestedVideoMissing(raw, 5))
         assertTrue(VideoSites.requestedVideoMissing(raw, 3))
         assertFalse(VideoSites.requestedVideoMissing(raw, 4))
         assertFalse(VideoSites.requestedVideoMissing(raw, null))
@@ -1046,6 +1048,10 @@ class VideoSitesTest {
             ),
         )
         assertEquals("vid-created", PlaylistQueue.findAdd(pq, pe, plSnap))
+        pe.put("id", VideoSiteInfo.postId(2, true, "original"))
+        assertNull(PlaylistQueue.findAdd(pq, pe, plSnap))
+        val ours = mapOf("origin" to BatchRules.mark(pq.getString("id"), pe.getString("id")), "id" to "chosen")
+        assertEquals("chosen", PlaylistQueue.findAdd(pq, pe, mapOf("downloads" to listOf(ours))))
         assertNull(PlaylistQueue.findAdd(pq, pe, mapOf("ok" to true, "downloads" to emptyList<Map<String, Any?>>())))
     }
 

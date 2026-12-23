@@ -13,6 +13,7 @@ import com.maglev.engine.share.QuickSharePrefs
 import com.maglev.engine.share.QuickVideoFlow
 import com.maglev.engine.share.QuickShareText
 import com.maglev.engine.share.VideoErrorSteps
+import com.maglev.engine.share.backgroundPostSpec
 import com.maglev.engine.util.Json
 import org.json.JSONObject
 import java.util.Collections
@@ -413,12 +414,11 @@ object VideoJobs {
         val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c), CodecProbe.get(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
         val quality = j.optString("quality", "best")
         // A post with photos: a photo-only post has no video row to pick, and a mixed one is saved the way the card's All is
-        // (every photo and video), so both go to the playlist queue instead of one video. Audio was asked for: one sound stays.
-        val hasVideo = info?.options?.any { !it.audioOnly } == true
-        if (info != null && info.photos.isNotEmpty() && (!hasVideo || (info.mixed && quality != "audio"))) {
+        // (every photo and identifiable video), so both go to the playlist queue instead of one video. Audio was asked for: one sound stays.
+        if (info != null && queuePost(info, quality)) {
             // A Stop Maglev since the read holds the job here, as at the add below: its photos aren't handed on.
             if (synchronized(VideoWork.lock) { EngineHost.videoAddHeld(c, id) }) return false
-            return addPhotos(c, id, url, info, withVideos = info.mixed && hasVideo, queued = j.optBoolean("queued"))
+            return addPhotos(c, id, url, info, withVideos = info.mixed, queued = j.optBoolean("queued"))
         }
         val hold: Map<String, Any?> = if (j.optBoolean("queued")) mapOf("paused" to true, "queued" to true) else emptyMap()
         val (audio, option) = if (info == null) null to null else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c))
@@ -476,7 +476,8 @@ object VideoJobs {
     private fun addPhotos(c: Context, id: String, url: String, info: VideoSiteInfo.Info, withVideos: Boolean, queued: Boolean = false): Boolean {
         // A queued post waits as the playlist queue's own paused list ("Start all" on its bar). Only `paused` goes along, not
         // `queued`: its rows must not also show under Not started, with a second Start all.
-        val spec = QuickVideoFlow.itemsSpec(info, url, withVideos, QuickSharePrefs.videoQuality(c)).let { if (queued) it + ("paused" to true) else it }
+        val items = QuickVideoFlow.itemsSpec(info, url, withVideos, QuickSharePrefs.videoQuality(c))
+        val spec = backgroundPostSpec(items, info.videoItems, queued)
         // The job is the queue's parent: a Stop Maglev since the check before this call holds the queue as it is written.
         val res = try { PlaylistQueue.start(c, spec, parentJob = id) } catch (t: Throwable) { mapOf("ok" to false) }
         val queue = (res["id"] as? String)?.takeIf { res["ok"] == true }

@@ -18,6 +18,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
@@ -60,6 +61,7 @@ class VChip(val label: String, val checked: Boolean)
 
 /** Pixelarticons (MIT) the native card draws, as their 24x24 path data. Same family as the app's PixelIcon. */
 enum class Icon(val path: String) {
+    PLAY("M15 11h-2V9h2zm0 4h-2v-2h2zm-2 2h-2v-2h2zm0-8h-2V7h2zm-2-2H9V5h2zM9 21H7V3h2zm6-8h2v-2h-2zm-6 4h2v2H9z"),
     /** Pixelarticons "file-audio" (headphones), the tile of a song before its cover arrives. */
     AUDIO("M4 12h4v2H4zm-2 2h2v4H2zm2 4h4v2H4zM8 6h2v12H8zm10 0h2v12h-2zm-6 8h2v4h-2zm2-2h4v2h-4zm0 6h4v2h-4zM10 4h8v2h-8z"),
     VIDEO("M20 17V7h2v10zm-2-2V9h2v6zM2 7h2v10H2zm14 0h2v10h-2zM4 5h12v2H4zm0 12h12v2H4z"),
@@ -98,6 +100,7 @@ class VideoCardState(
     val question: Question? = null,
     /** The channel under the title (a YouTube video, from its oEmbed page until the read names it). Null shows nothing. */
     val channel: String? = null,
+    val post: PostChoices? = null,
 )
 
 /** Everything the card shows. The activity builds one per state; [QuickShareCard.render] draws it. */
@@ -301,6 +304,12 @@ class QuickShareCard(
 
     /** Draws the Quick card for a video link (variant C, the big picture). Call on the main thread. */
     fun renderVideo(v: VideoCardState) {
+        var download: View? = null
+        // Keep a tall picker, the account question and the actions reachable with enlarged text.
+        if (v.post != null && body.parent == card) {
+            card.removeView(body)
+            card.addView(ScrollView(context).apply { addView(body) })
+        }
         headerMark.visibility = View.GONE
         headerLabel.text = v.site
         headerLabel.setPadding(0, 0, 0, 0)
@@ -311,13 +320,19 @@ class QuickShareCard(
             // An error replaces the card: the reason, then its way out.
             body.addView(noticeView(n), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
         } else {
-            body.addView(pictureView(v), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+            if (v.post == null) body.addView(pictureView(v), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
             v.title?.let { gap(label(it, 15f, palette.text, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }) }
             v.channel?.let { gap(label(it, 13f, palette.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, top = 4) }
             v.status?.let {
                 gap(label(it, 12f, palette.muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
             }
             if (v.segment.isNotEmpty()) gap(segmentView(v.segment))
+            v.post?.let { choices ->
+                gap(PostPicker(context, palette, choices) { enabled ->
+                    download?.isEnabled = enabled
+                    download?.alpha = if (enabled) 1f else 0.5f
+                })
+            }
             if (v.bar) gap(barView(), dp(3))
             n?.let { gap(noticeView(it)) }
             v.quality?.let { gap(label(it, 13f, palette.text).apply { fontFeatureSettings = "tnum" }) }
@@ -332,11 +347,18 @@ class QuickShareCard(
         aboveRow.forEachIndexed { i, b -> gap(flexButton(CardButton(b.action, b.label, b.enabled)), ViewGroup.LayoutParams.WRAP_CONTENT, top = if (i == 0) 16 else 8) }
         if (v.row.isNotEmpty()) {
             val row = LinearLayout(context)
-            row.orientation = LinearLayout.HORIZONTAL
+            val stackActions = v.post != null && context.resources.configuration.fontScale > 1.2f
+            row.orientation = if (stackActions) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             v.row.forEachIndexed { i, b ->
-                row.addView(button(CardButton(b.action, b.label, b.enabled), b.primary), LinearLayout.LayoutParams(0, dp(48), 1f).apply { if (i > 0) leftMargin = dp(8) })
+                val action = button(CardButton(b.action, b.label, b.enabled), b.primary)
+                if (b.action == CardAction.DOWNLOAD) download = action
+                if (stackActions) {
+                    row.addView(action, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = dp(8) })
+                } else {
+                    row.addView(action, LinearLayout.LayoutParams(0, dp(48), 1f).apply { if (i > 0) leftMargin = dp(8) })
+                }
             }
-            gap(row, dp(48), top = if (aboveRow.isEmpty()) 16 else 8)
+            gap(row, top = if (aboveRow.isEmpty()) 16 else 8)
         }
         v.question?.let { q ->
             gap(label(q.text, 14f, palette.text, bold = true), top = 16)
@@ -513,7 +535,8 @@ class QuickShareCard(
      */
     private fun segmentView(items: List<VChip>): View {
         val row = LinearLayout(context)
-        row.orientation = LinearLayout.HORIZONTAL
+        val stackModes = context.resources.configuration.fontScale > 1.2f && items.size > 2
+        row.orientation = if (stackModes) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         row.contentDescription = QuickShareText.SWITCH_LABEL
         row.background = GradientDrawable().apply { setColor(Color.TRANSPARENT); setStroke(dp(1), palette.border); cornerRadius = dp(10).toFloat() }
         items.forEachIndexed { i, c ->
@@ -535,7 +558,7 @@ class QuickShareCard(
                     }
                 }
                 setOnClickListener { if (!c.checked) onSegment(i) }
-            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            }, if (stackModes) LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) else LinearLayout.LayoutParams(0, dp(44), 1f))
         }
         return row
     }
@@ -598,7 +621,7 @@ class QuickShareCard(
                 addState(intArrayOf(), shape(fill))
             }
             isClickable = b.enabled
-            setOnClickListener { if (b.enabled) onAction(b.action) }
+            setOnClickListener { if (it.isEnabled) onAction(b.action) }
         }
         return tv
     }
