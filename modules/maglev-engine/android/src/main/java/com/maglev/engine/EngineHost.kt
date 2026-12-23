@@ -264,10 +264,12 @@ object EngineHost {
     private var autoExitFired = false
 
     @Volatile private var governance = Governance()
-    private val lastAllowed = HashMap<String, Boolean>()
+    // Guarded by the governance monitor. Null records an update that Rust may have applied without confirming it.
+    private val lastAllowed = HashMap<String, Boolean?>()
+    private var governanceInputs: GovernanceInputs? = null
     /** Last metered flag pushed to the engine; null forces the next push. */
     private var lastMetered: Boolean? = null
-    private var net: NetworkGovernanceManager? = null
+    @Volatile private var net: NetworkGovernanceManager? = null
     /** True while a [restartEngine] runs. A second call fails with INVALID_STATE. */
     private val restarting = AtomicBoolean(false)
     /** A Stop Maglev is running (set at its tap): a second tap, a feed drain, a Start all or an app open must not act on half-stopped state. */
@@ -465,9 +467,13 @@ object EngineHost {
         DebridAccounts.handTokensToEngine(c)
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
-        cancelGovernanceRetry()
-        startupPending = false
-        initialized = true
+        synchronized(this) {
+            cancelGovernanceRetry()
+            startupPending = false
+            governanceInputs = null
+            lastAllowed.clear()
+            initialized = true
+        }
         // The resume admission reads the SAF target's free space; the new session has none until this. Read here, before
         // the governance pass below and before a headless auto-retry's call: without it they would find Storage full.
         com.maglev.engine.service.StorageHealthDriver.pushTargetFree()
@@ -485,7 +491,6 @@ object EngineHost {
         initOnlySince = 0L
         sawDownloading = false
         autoExitFired = false
-        lastAllowed.clear()
         lastPushedLimits = null
         scheduleLimitApplied = false
         scheduleIdleSince = 0L
@@ -1034,6 +1039,7 @@ object EngineHost {
     }
 
     fun onForeground() {
+        val enteringForeground = !appInForeground
         appInForeground = true
         forceEmit = true
         // Cleared first: the poll is queued on another thread and must not see the hold from before the app opened.
@@ -1054,6 +1060,7 @@ object EngineHost {
             if (FeedStore.pending(c).isNotEmpty()) drainFeedAdds()
             // The pause a stop left failed at the engine's start, so the startup hold stayed: try it again.
             if (startupHeldForStop) scope.launch { retryHeldStart() }
+            if (enteringForeground && initialized) scope.launch { retryUnconfirmedGovernance() }
         }
         if (p.getBoolean(KEY_FGS_TIMEOUT, false)) {
             scope.launch {
@@ -2811,7 +2818,17 @@ object EngineHost {
     /** Batches wait for Wi-Fi even when there is no default network. */
     fun wifiOnlyBlocked(): Boolean = networkRules().wifiHeld
 
-    /** A stable network may never notify us again. One job retries the latest rules, never a saved verdict. */
+    private data class GovernanceInputs(
+        val network: NetworkLink?,
+        val settings: Governance,
+        val batteryBlocked: Boolean,
+        val chargingBlocked: Boolean,
+        val storageBlocked: Boolean,
+        val scheduleBlocked: Boolean?,
+        val startupHeldForStop: Boolean,
+    )
+
+    /** Give a failed pass three retries. A changed input can start another burst. */
     private fun scheduleGovernanceRetry() {
         if (governanceRetryJob?.isActive == true) return
         governanceRetryJob = scope.launch {
@@ -2819,7 +2836,7 @@ object EngineHost {
                 delay(wait)
                 synchronized(lifecycleLock) {
                     if (!isActive || !initialized) return@launch
-                    evaluateGovernance(force = false)
+                    evaluateGovernance(force = false, retry = true)
                 }
             }
         }
@@ -2832,11 +2849,25 @@ object EngineHost {
         governanceRetryJob = null
     }
 
+    /** Unchanged inputs can be retried once the timer no longer owns the next pass. */
+    private fun canRetryUnconfirmedGovernance(): Boolean =
+        initialized && !stopping.get() && governanceRetryJob?.isActive != true &&
+            (lastAllowed.containsValue(null) || (startupPending && !startupHeldForStop))
+
+    /** An app open or link retry can give unchanged inputs one fresh pass without a new timer. */
     @Synchronized
-    private fun evaluateGovernance(force: Boolean) {
+    private fun retryUnconfirmedGovernance() {
+        if (canRetryUnconfirmedGovernance() && governanceInputs?.network === net?.snapshot) {
+            evaluateGovernance(force = false)
+        }
+    }
+
+    @Synchronized
+    private fun evaluateGovernance(force: Boolean, retry: Boolean = false) {
         if (!initialized) return
         val g = governance
-        val n = net?.snapshot ?: NetworkLink()
+        val observedNetwork = net?.snapshot
+        val n = observedNetwork ?: NetworkLink()
         val rules = networkRules(g, n)
         val p = power
         // Boost reads the same inputs as the rules below, so every change reaches it in the same pass.
@@ -2872,20 +2903,42 @@ object EngineHost {
         val st = c?.let { ScheduleManager.state(it) }
         val held = c != null && ScheduleManager.isHeld(c)
         val storageBlocked = storageReserveBlocked
+        val scheduleBlocked = st?.let { it.paused || held }
+        val inputs = GovernanceInputs(
+            observedNetwork, g, batteryBlocked, chargingBlocked, storageBlocked, scheduleBlocked, startupHeldForStop,
+        )
+        val inputsChanged = force || inputs != governanceInputs || observedNetwork !== governanceInputs?.network
         if (force) startupPending = true
         val releaseStartup = startupPending && !startupHeldForStop
         // Restored transfers must see their scheduled speed limits on the first tick.
         if (releaseStartup && st != null) applyLimits(st, force)
-        val applied = rules.applyTo(
-            batteryBlocked = batteryBlocked,
-            chargingBlocked = chargingBlocked,
-            // A failed forced pass may have skipped clearing a persisted reserve hold.
-            storageBlocked = storageBlocked,
-            scheduleBlocked = st?.let { it.paused || held },
-            startupTag = if (releaseStartup) REASON_STARTUP else null,
-        ) { tag, allowed -> send(tag, allowed, force) }
-        if (releaseStartup && applied) startupPending = false
-        if (applied) cancelGovernanceRetry() else scheduleGovernanceRetry()
+        if (inputsChanged || retry || canRetryUnconfirmedGovernance()) {
+            if (inputsChanged) {
+                cancelGovernanceRetry()
+                governanceInputs = inputs
+            }
+            val applied = rules.applyTo(
+                batteryBlocked = batteryBlocked,
+                chargingBlocked = chargingBlocked,
+                // A failed forced pass may have skipped clearing a persisted reserve hold.
+                storageBlocked = storageBlocked,
+                scheduleBlocked = scheduleBlocked,
+                startupTag = if (releaseStartup) REASON_STARTUP else null,
+            ) { tag, allowed ->
+                val startupAllow = tag == REASON_STARTUP && allowed
+                // This comparison admits the startup release. The callback can publish again during JNI.
+                if (startupAllow && observedNetwork !== net?.snapshot) return@applyTo false
+                val confirmed = send(tag, allowed, force)
+                if (startupAllow && observedNetwork !== net?.snapshot) {
+                    send(tag, false, force = true)
+                    scope.launch { evaluateGovernance(force = false) }
+                    return@applyTo false
+                }
+                confirmed
+            }
+            if (releaseStartup && applied) startupPending = false
+            if (applied) cancelGovernanceRetry() else if (inputsChanged) scheduleGovernanceRetry()
+        }
         reconcileNetworkOff(networkOffWanted())
 
         // The blocks that are ON, with detail. Compared by value; emitted only on a change.
@@ -3531,7 +3584,7 @@ object EngineHost {
         if (!force && lastAllowed[reason] == allowed) return true
         val ok = isOk(call { NativeCore.nativeSetTransfersAllowed(allowed, reason) })
         // A failed call may have changed Rust before its tick timed out. Retry either verdict.
-        if (ok) lastAllowed[reason] = allowed else lastAllowed.remove(reason)
+        lastAllowed[reason] = if (ok) allowed else null
         pollNow()
         return ok
     }
@@ -3975,8 +4028,10 @@ object EngineHost {
         return res
     }
 
-    /** True while a Wi-Fi only, VPN, battery, schedule or offline rule has transfers stopped. */
-    private fun governanceBlocked(): Boolean = lastAllowed.values.any { it == false }
+    /** Under the governance monitor, wait for startup and an allowed pass for the published default. */
+    private fun governanceBlocked(): Boolean =
+        !initialized || lastAllowed[REASON_STARTUP] != true || lastAllowed.values.any { it != true } ||
+            governanceInputs?.network !== net?.snapshot
 
     /**
      * Automatic retry of one link download (AutoRetry worker). Starts the engine in this process when needed.
@@ -4004,11 +4059,14 @@ object EngineHost {
             return false
         }
         if (!AutoRetry.retryable(d)) return false
-        if (governanceBlocked()) return null
-        AutoRetry.countRound(c, id)
-        val res = call { NativeCore.nativeRetryDownload(id, true) }
-        pollNow()
-        return isOk(res)
+        return synchronized(this) {
+            retryUnconfirmedGovernance()
+            if (governanceBlocked()) return null
+            AutoRetry.countRound(c, id)
+            val res = call { NativeCore.nativeRetryDownload(id, true) }
+            pollNow()
+            isOk(res)
+        }
     }
     fun removeDownload(id: String, deleteFiles: Boolean): Map<String, Any?> = removeDownload(id, deleteFiles, onlyUnfinished = false)
 

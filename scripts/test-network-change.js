@@ -12,6 +12,7 @@ const check = (name, ok) => {
 const A = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
 const native = read(A + 'NativeCore.kt');
 const host = read(A + 'EngineHost.kt');
+const hostCode = host.replace(/^[ \t]*\/\/[^\n]*\n/gm, '');
 const mgr = read(A + 'network/NetworkGovernanceManager.kt');
 const jni = read('native/maglev-core/src/jni.rs');
 const engine = readRustModule('native/maglev-core/src/engine.rs');
@@ -42,10 +43,49 @@ check('a detected portal holds transfers separately from offline',
   rules.includes('send("network_unvalidated", allow)') && rules.includes('send("offline", allow)'));
 check('the tested rule order reaches each native tick, including forced startup',
   host.includes('val rules = networkRules(g, n)') &&
-  /rules\.applyTo\([\s\S]*?\) \{ tag, allowed -> send\(tag, allowed, force\) \}/.test(host) &&
+  /rules\.applyTo\([\s\S]*?\) \{ tag, allowed ->[\s\S]*?send\(tag, allowed, force\)/.test(host) &&
   host.includes('val ok = isOk(call { NativeCore.nativeSetTransfersAllowed(allowed, reason) })') &&
-  host.includes('if (ok) lastAllowed[reason] = allowed else lastAllowed.remove(reason)') &&
   rules.includes('send("wifi_only", allow)') && rules.includes('send("vpn_required", allow)'));
+check('startup stays held if the default changes after the rule sends and before the startup allow',
+  /startupTag = if \(releaseStartup\) REASON_STARTUP else null,\s*\) \{ tag, allowed ->\s*val startupAllow = tag == REASON_STARTUP && allowed\s*if \(startupAllow && observedNetwork !== net\?\.snapshot\) return@applyTo false\s*val confirmed = send\(tag, allowed, force\)/.test(hostCode) &&
+  /return installed && \(startupTag == null \|\| send\(startupTag, true\)\)/.test(rules));
+check('a switch during the startup JNI call reasserts startup and queues a fresh pass despite the reply',
+  /val confirmed = send\(tag, allowed, force\)\s*if \(startupAllow && observedNetwork !== net\?\.snapshot\) \{\s*send\(tag, false, force = true\)\s*scope\.launch \{ evaluateGovernance\(force = false\) \}\s*return@applyTo false\s*\}\s*confirmed\s*\}\s*if \(releaseStartup && applied\) startupPending = false/.test(hostCode) &&
+  /onChanged = \{ scope\.launch \{ evaluateGovernance\(false\) \} \}/.test(hostCode));
+const send = host.split('private fun send(')[1]?.split('\n    }')[0] ?? '';
+check('a failed rule update leaves just that rule unconfirmed and eligible to be sent again',
+  /private val lastAllowed = HashMap<String, Boolean\?>\(\)/.test(host) &&
+  /if \(!force && lastAllowed\[reason\] == allowed\) return true[\s\S]*?nativeSetTransfersAllowed[\s\S]*?lastAllowed\[reason\] = if \(ok\) allowed else null/.test(send) &&
+  !/lastAllowed\.(remove|clear)\(/.test(send));
+const startEngine = host.split('private fun startEngine(')[1]?.split('\n    }')[0] ?? '';
+const retryOnControl = hostCode.split('private fun retryOnControl(')[1]?.split('\n    }')[0] ?? '';
+const retryAdmission = retryOnControl.split('return synchronized(this) {')[1] ?? '';
+check('AutoRetry needs confirmed startup and every recorded rule allowed before counting a round or calling Rust',
+  /synchronized\(this\) \{[^{}]*lastAllowed\.clear\(\)\s*initialized = true\s*\}/.test(startEngine) &&
+  /fun governanceBlocked\(\): Boolean =\s*!initialized \|\| lastAllowed\[REASON_STARTUP\] != true \|\| lastAllowed\.values\.any \{ it != true \}/.test(host) &&
+  /if \(governanceBlocked\(\)\) return null\s*AutoRetry\.countRound\(c, id\)\s*val res = call \{ NativeCore\.nativeRetryDownload\(id, true\) \}/.test(retryAdmission));
+check('a default published after list read invalidates AutoRetry before its queued evaluation can run',
+  /val list = call \{ NativeCore\.nativeListTorrents\(\) \}[\s\S]*?return synchronized\(this\)/.test(retryOnControl) &&
+  /if \(governanceBlocked\(\)\) return null\s*AutoRetry\.countRound/.test(retryAdmission) &&
+  /fun governanceBlocked\(\): Boolean =[^}]+\}\s*\|\|\s+governanceInputs\?\.network !== net\?\.snapshot/.test(host) &&
+  /val observedNetwork = net\?\.snapshot[\s\S]*?val inputs = GovernanceInputs\(\s*observedNetwork,[\s\S]*?governanceInputs = inputs[\s\S]*?val applied = rules\.applyTo\(/.test(host));
+check('an eligible AutoRetry attempt can reconcile an unconfirmed rule once after the burst, then rechecks admission',
+  /if \(!AutoRetry\.retryable\(d\)\) return false\s*return synchronized\(this\)/.test(retryOnControl) &&
+  /^\s*retryUnconfirmedGovernance\(\)\s*if \(governanceBlocked\(\)\) return null\s*AutoRetry\.countRound/.test(retryAdmission) &&
+  (retryAdmission.match(/retryUnconfirmedGovernance\(/g) ?? []).length === 1 &&
+  !retryAdmission.includes('scheduleGovernanceRetry('));
+const foreground = hostCode.split('fun onForeground() {')[1]?.split('\n    }')[0] ?? '';
+const recoveryPass = hostCode.split('private fun retryUnconfirmedGovernance() {')[1]?.split('\n    }')[0] ?? '';
+check('foreground entry recovers unresolved governance for restored torrents without an eligible link',
+  /val enteringForeground = !appInForeground\s*appInForeground = true/.test(foreground) &&
+  /if \(enteringForeground && initialized\) scope\.launch \{ retryUnconfirmedGovernance\(\) \}/.test(foreground) &&
+  /if \(canRetryUnconfirmedGovernance\(\) && governanceInputs\?\.network === net\?\.snapshot\) \{\s*evaluateGovernance\(force = false\)\s*\}/.test(recoveryPass) &&
+  (recoveryPass.match(/evaluateGovernance\(/g) ?? []).length === 1 &&
+  !/nativeListTorrents|AutoRetry|scheduleGovernanceRetry/.test(recoveryPass));
+check('duplicate link readings keep their identity and a default switch publishes a new observation',
+  /internal val snapshot: NetworkLink get\(\) = if \(callback == null\) unmonitored else current/.test(mgr) &&
+  /publishSnapshot\(link, switched \|\| gained\)\s*onChanged\(\)/.test(mgr) &&
+  /if \(newObservation \|\| current != link\) current = link/.test(mgr));
 const startupLimits = host.indexOf('if (releaseStartup && st != null) applyLimits(st, force)');
 check('device holds share the same pass and the service owns schedule resume',
   startupLimits > 0 && startupLimits < host.indexOf('val applied = rules.applyTo(') &&
@@ -54,10 +94,17 @@ check('device holds share the same pass and the service owns schedule resume',
   rules.includes('storageBlocked: Boolean = false') &&
   host.includes('scheduleBlocked = st?.let { it.paused || held }') &&
   host.includes('if (held && !st.paused) ScheduleManager.requestResumeIfAllowed(c)'));
-check('failed passes get one bounded retry job, including on a stable network',
-  host.includes('if (applied) cancelGovernanceRetry() else scheduleGovernanceRetry()') &&
+check('the retry job wakes at most three times and only a changed input can start a fresh burst',
+  /val inputsChanged = force \|\| inputs != governanceInputs \|\| observedNetwork !== governanceInputs\?\.network/.test(host) &&
+  /if \(inputsChanged \|\| retry \|\| canRetryUnconfirmedGovernance\(\)\) \{[\s\S]*?if \(applied\) cancelGovernanceRetry\(\) else if \(inputsChanged\) scheduleGovernanceRetry\(\)/.test(host) &&
   /if \(governanceRetryJob\?\.isActive == true\) return\s+governanceRetryJob = scope.launch/.test(host) &&
-  /for \(wait in longArrayOf\(1_000L, 2_000L, 4_000L\)\) \{\s+delay\(wait\)\s+synchronized\(lifecycleLock\) \{\s+if \(!isActive \|\| !initialized\) return@launch\s+evaluateGovernance\(force = false\)/.test(host));
+  /for \(wait in longArrayOf\(1_000L, 2_000L, 4_000L\)\) \{\s+delay\(wait\)\s+synchronized\(lifecycleLock\) \{\s+if \(!isActive \|\| !initialized\) return@launch\s+evaluateGovernance\(force = false, retry = true\)/.test(host));
+const scheduleTick = hostCode.split('private fun scheduleTick() {')[1]?.split('\n    }')[0] ?? '';
+check('unchanged polls and callbacks can recover an outstanding torrent hold after the burst only',
+  /scope\.launch \{ evaluateGovernance\(false\) \}/.test(scheduleTick) &&
+  /onChanged = \{ scope\.launch \{ evaluateGovernance\(false\) \} \}/.test(hostCode) &&
+  /private fun canRetryUnconfirmedGovernance\(\): Boolean =\s*initialized && !stopping\.get\(\) && governanceRetryJob\?\.isActive != true &&\s*\(lastAllowed\.containsValue\(null\) \|\| \(startupPending && !startupHeldForStop\)\)/.test(hostCode) &&
+  /if \(inputsChanged \|\| retry \|\| canRetryUnconfirmedGovernance\(\)\) \{\s*if \(inputsChanged\) \{[\s\S]*?val applied = rules\.applyTo\(/.test(hostCode));
 check('session replacement and shutdown cancel outstanding governance retries',
   ['cycleSessionLocked', 'shutdownEngineLocked'].every(name =>
     host.split('private fun ' + name + '(')[1].split('\n    }')[0].includes('cancelGovernanceRetry()')));

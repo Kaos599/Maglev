@@ -77,8 +77,9 @@ class NetworkGovernanceManager(
     private val tracker = DefaultNetworkTracker<Network>()
 
     // Publish capabilities together so a governance pass cannot combine two different defaults.
+    private val unmonitored = NetworkLink()
     @Volatile private var current = NetworkLink(monitoring = true)
-    internal val snapshot: NetworkLink get() = if (callback == null) NetworkLink() else current
+    internal val snapshot: NetworkLink get() = if (callback == null) unmonitored else current
 
     /** The network last reported as validated, so a repeat capability update is not a new gain. */
     @Volatile
@@ -99,7 +100,7 @@ class NetworkGovernanceManager(
         }
         override fun onLost(network: Network) = publish {
             if (!tracker.lost(network)) return@publish
-            current = NetworkLink(monitoring = true)
+            publishSnapshot(NetworkLink(monitoring = true))
             gainedFor = null
             onChanged()
         }
@@ -143,7 +144,7 @@ class NetworkGovernanceManager(
     private fun refresh(network: Network?, caps: NetworkCapabilities?, announce: Boolean) {
         if (network == null || caps == null) {
             if (network == null) tracker.reset()
-            current = NetworkLink(monitoring = true)
+            publishSnapshot(NetworkLink(monitoring = true))
             onChanged()
         } else {
             update(network, caps, announce)
@@ -161,7 +162,7 @@ class NetworkGovernanceManager(
         val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         val wifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-        current = NetworkLink(
+        val link = NetworkLink(
             monitoring = true,
             connected = true,
             unmeteredLink = wifiOrEthernet && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
@@ -171,9 +172,15 @@ class NetworkGovernanceManager(
         )
         val gained = validated && gainedFor != network
         gainedFor = if (validated) network else null
+        publishSnapshot(link, switched || gained)
         onChanged()
         if (gained && announce) onGained()
         if (switched) onSwitched()
+    }
+
+    /** A new default or regained validation can matter even when the rule flags match. */
+    private fun publishSnapshot(link: NetworkLink, newObservation: Boolean = false) {
+        if (newObservation || current != link) current = link
     }
 
 }

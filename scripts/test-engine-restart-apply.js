@@ -71,7 +71,7 @@ const iWatch = start.indexOf('startGovernanceWatchers(c)');
 const iOff = start.indexOf('nativeSetNetworkOff(networkOff)');
 const iInit = start.indexOf('NativeCore.nativeInit(');
 const iEval = start.indexOf('evaluateGovernance(force = true)');
-const pass = body(host, /private fun evaluateGovernance\(force: Boolean\)/);
+const pass = body(host, /private fun evaluateGovernance\(force: Boolean, retry: Boolean = false\)/);
 const iPoll = start.indexOf('startPolling()');
 check('network watcher starts before the session is created', iWatch > 0 && iWatch < iInit);
 check('network-off is decided before nativeInit', iOff > 0 && iOff < iInit);
@@ -97,16 +97,15 @@ check('unknown network blocks the VPN rule (no watcher, no callback, no network)
   vpn.includes('return networkRules().vpnBlocked') && host.includes('net?.snapshot ?: NetworkLink()') &&
   networkRules.includes('val known = n.monitoring && n.connected') &&
   networkRules.includes('val vpnBlocked = vpnOnly && !(known && n.vpn)'));
-const gov = body(host, /private fun evaluateGovernance\(force: Boolean\)/);
 check('startup and evaluateGovernance share the VPN verdict',
-  gov.includes('val rules = networkRules(g, n)') && gov.includes('setBlock("vpn_required", rules.vpnBlocked, null)') &&
+  pass.includes('val rules = networkRules(g, n)') && pass.includes('setBlock("vpn_required", rules.vpnBlocked, null)') &&
   host.includes('NetworkRules(n, g.wifiOnly, g.vpnOnly, g.seedOnMobileData)'));
 check('Wi-Fi only and portal holds require a monitored network',
   networkRules.includes('val portal = known && n.captivePortal') &&
   networkRules.includes('val wifiHeld = wifiOnly && (metered || offline)') &&
   networkRules.includes('val metered = known && !n.unmeteredLink') &&
   networkRules.includes('val offline = n.monitoring && !n.connected'));
-check('the VPN verdict drives the network-off session', /reconcileNetworkOff\(networkOffWanted\(\)\)/.test(gov));
+check('the VPN verdict drives the network-off session', /reconcileNetworkOff\(networkOffWanted\(\)\)/.test(pass));
 const wanted = body(host, /private fun networkOffWanted\(\)/);
 check('no network at all keeps the current session (a Wi-Fi handoff does not cycle it)', /!n\.connected\) return networkOffApplied/.test(wanted));
 check('a failed cycle retries with back-off', /scheduleEngineRetryLocked\(\)/.test(body(host, /private fun cycleSessionLocked\(\)/)) && /ENGINE_RETRY_BACKOFF_MS/.test(host));
