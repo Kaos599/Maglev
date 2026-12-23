@@ -354,9 +354,10 @@ export default function SearchScreen() {
         router.push(direct);
         return;
       }
+      const restricted = r.trackerPolicy === 'private' || r.trackerPolicy === 'unknown';
       if (r.directUrl && !r.magnet) {
-        // A plain file over http (a mirror override): the link flow only takes https, and it is not a torrent.
-        show({ tone: 'danger', title: "This link isn't secure, so Maglev won't download it" });
+        const title = restricted ? "The indexer didn't supply a tracker." : "This link isn't secure, so Maglev won't download it";
+        show({ tone: 'danger', title });
         return;
       }
       const busyKey = r.infoHash;
@@ -368,19 +369,20 @@ export default function SearchScreen() {
       const timer = setTimeout(() => wait.abort(), 15000);
       try {
         // Some sources only show the magnet on a detail page: read it now.
-        const cached = r.magnet || r.trackerPolicy === 'private' ? undefined : resolvedMagnets.current.get(r.infoHash);
+        const cached = r.magnet || restricted ? undefined : resolvedMagnets.current.get(r.infoHash);
         const ready = cached ? { ...r, magnet: cached } : await resolveResult(r, wait.signal, undefined, getSearchPrefs().mirrorOverride);
         // Reading the link can take seconds: someone who has moved on doesn't get a screen over the one they are on.
         if (!tabFocusedRef.current || leaving()) return;
         const selected = selectResolvedResult(ready, currentResult(busyKey), r);
-        if (!selected.magnet) throw new Error('The search result changed. Tap Add again.');
-        if (selected === ready && !r.magnet && !cached && selected.magnet) resolvedMagnets.current.set(r.infoHash, selected.magnet);
+        const source = selected.magnet;
+        if (!source) throw new Error('The search result changed. Tap Add again.');
+        if (selected === ready && !r.magnet && !cached) resolvedMagnets.current.set(r.infoHash, source);
         // Stats: remember which source this came from for when it finishes.
         // A cached magnet comes with the stand-in key again, so the real hash is read from the magnet itself.
-        noteAddedFrom(infoHashFromMagnet(selected.magnet) ?? selected.infoHash, { pageUrl: selected.detailUrl, torrentUrl: selected.torrentUrl });
-        noteOrigin(selected.magnet, { source: selected.sources?.[0] ?? selected.providerId, category: (selected.category ?? category) === 'all' ? null : (selected.category ?? category) });
+        noteAddedFrom(infoHashFromMagnet(source) ?? selected.infoHash, { pageUrl: selected.detailUrl, torrentUrl: selected.torrentUrl });
+        noteOrigin(source, { source: selected.sources?.[0] ?? selected.providerId, category: (selected.category ?? category) === 'all' ? null : (selected.category ?? category) });
         leftAt.current = Date.now();
-        router.push({ pathname: '/add-torrent', params: { source: selected.magnet } });
+        router.push({ pathname: '/add-torrent', params: { source } });
       } catch (e) {
         show(addErrorNotice(e).notice);
       } finally {

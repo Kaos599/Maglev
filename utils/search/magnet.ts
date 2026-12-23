@@ -2,6 +2,15 @@
 import { trackerKey } from '../../modules/maglev-engine/src/trackerUrl.ts';
 import { listTrackers } from '../lists/store.ts';
 
+/** Recognize the restriction put on a private or unclassified magnet before it leaves Search. */
+export function privateMagnet(source: string | undefined): boolean {
+  const input = (source ?? '').trim();
+  if (!/^magnet:\?/i.test(input)) return false;
+  return input.slice(input.indexOf('?') + 1).split('&').some(
+    (pair) => pair === 'x.maglev.private=1' || pair === 'x.maglev.private=unknown',
+  );
+}
+
 /** The built-in trackers. A signed source list can replace them: see defaultTrackers(). */
 export const DEFAULT_TRACKERS = [
   'udp://tracker.opentrackr.org:1337/announce',

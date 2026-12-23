@@ -32,7 +32,7 @@ async function main() {
     id, name: `Name ${id.slice(0, 2)}`, state: 'DOWNLOADING', pausedBy: null, finished: false, progressBytes: 0, totalBytes: 0,
     uploadedBytes: 0, downBps: 0, upBps: 0, peersLive: 0, peersSeen: 0, webSeeds: 0, etaSecs: -1, ratio: 0, seedingSecs: 0,
     addedAt: 1000, outputFolder: FOLDER, error: null, downLimitBps: 0, upLimitBps: 0,
-    moveProgress: null, health: null, includedBytes: 0, resolvingSecs: null, ...over,
+    moveProgress: null, health: null, privateDiscovery: false, includedBytes: 0, resolvingSecs: null, ...over,
   });
   const dl = (url, over = {}) => ({
     id: 'd1', urlDisplay: url, name: 'file.zip', state: 'downloading', pausedBy: null, size: 1, downloaded: 0, downBps: 0, eta: -1,
@@ -69,6 +69,21 @@ async function main() {
 
   // ---- Round trip ---------------------------------------------------------------------------
   const backup = await E.buildBackup(deps);
+  const unavailable = await E.buildBackup({ ...deps, torrents: [snap(H1, { privateDiscovery: undefined })],
+    torrentData: async () => { throw new Error('offline'); } });
+  check('unverified torrent privacy cannot enter a backup when the detail read fails', unavailable.torrents.length === 0);
+  const lookedUp = [];
+  const protectedBackup = await E.buildBackup({
+    ...deps,
+    torrents: [snap(H1, { privateDiscovery: true }), snap(H2), snap(H3)],
+    torrentData: async (id) => {
+      lookedUp.push(id);
+      return { privateDiscovery: id === H2, trackers: id === H2 ? ['https://secret.example/private-token'] : [], files: [] };
+    },
+  });
+  check('restricted snapshots skip backup lookup and a newer private detail cannot leak a tracker',
+    !lookedUp.includes(H1) && protectedBackup.torrents.length === 1 && protectedBackup.torrents[0].infoHash === H3 &&
+    !E.serializeBackup(protectedBackup).includes('private-token'));
   const text = E.serializeBackup(backup);
   const parsed = M.parseBackup(text);
   check('round trip: parse ok', parsed.ok === true);

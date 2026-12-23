@@ -24,6 +24,7 @@ import {
 } from './format.ts';
 
 export interface TorrentRestoreData {
+  privateDiscovery?: boolean;
   trackers: string[];
   files: { index: number; included: boolean }[];
 }
@@ -184,13 +185,14 @@ export async function buildBackup(deps: ExportDeps): Promise<Backup> {
   }
   const torrents: BackupTorrent[] = [];
   for (const s of deps.torrents) {
+    if (s.privateDiscovery) continue;
     let data: TorrentRestoreData | null = null;
     try {
       data = await deps.torrentData(s.id);
     } catch {
       data = null;
     }
-    torrents.push(torrentToBackup(s, data));
+    if ((data?.privateDiscovery ?? s.privateDiscovery) === false) torrents.push(torrentToBackup(s, data));
   }
   const downloads = deps.downloads.flatMap((d) => downloadToBackup(d) ?? []);
   return {

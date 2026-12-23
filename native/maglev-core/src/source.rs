@@ -12,10 +12,20 @@ pub enum Source {
     File(String),
 }
 
+/// Unknown sources start tracker-only and let verified metadata determine swarm privacy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Discovery {
+    Normal,
+    Unclassified,
+    Private,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MagnetInfo {
     /// 40 character lower case hex, whatever form the link used.
     pub info_hash: String,
+    /// A private indexer result must use only its tracker, even before metadata arrives.
+    pub discovery: Discovery,
     /// The `dn` display name, percent-decoded.
     pub name: Option<String>,
     /// The `tr` announce URLs, percent-decoded, in link order.
@@ -74,6 +84,7 @@ pub fn parse_source(raw: &str) -> Result<Source, EngineError> {
     if is_hex40(s) {
         return Ok(Source::Magnet(MagnetInfo {
             info_hash: s.to_ascii_lowercase(),
+            discovery: Discovery::Normal,
             name: None,
             trackers: Vec::new(),
             exact_sources: Vec::new(),
@@ -109,11 +120,36 @@ fn is_hex40(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Check the local restriction before a service can receive even the info hash.
+pub fn restricted_magnet(raw: &str) -> bool {
+    raw.trim().split_once('?').is_some_and(|(scheme, query)| {
+        scheme.eq_ignore_ascii_case("magnet:") && discovery_policy(query) != Discovery::Normal
+    })
+}
+
+fn discovery_policy(query: &str) -> Discovery {
+    if query.split('&').any(|pair| pair == "x.maglev.private=1") {
+        Discovery::Private
+    } else if query.split('&').any(|pair| pair == "x.maglev.private=unknown") {
+        Discovery::Unclassified
+    } else {
+        Discovery::Normal
+    }
+}
+
 fn parse_magnet(s: &str) -> Result<MagnetInfo, EngineError> {
     let query = match s.split_once('?') {
         Some((_, q)) => q,
         None => return Err(invalid("This magnet link has no info hash")),
     };
+    let discovery = discovery_policy(query);
+    // Search constructs exactly these three fields. Reject ambiguous sources before either
+    // parser can select a different tracker or fetch metadata from an extra URL.
+    if discovery != Discovery::Normal && (query.contains('#') || query.split('&').count() != 3 ||
+        !query.split('&').any(|pair| pair.starts_with("xt=urn:btih:")) ||
+        !query.split('&').any(|pair| pair.starts_with("tr="))) {
+        return Err(invalid("This private link isn't complete. Try the indexer again."));
+    }
     let mut info_hash: Option<String> = None;
     let mut saw_v2_only = false;
     let mut name: Option<String> = None;
@@ -155,8 +191,11 @@ fn parse_magnet(s: &str) -> Result<MagnetInfo, EngineError> {
             }
         }
     }
+    if discovery != Discovery::Normal && !trackers.first().is_some_and(|tr| crate::trackers::validate_tracker_url(tr).is_ok()) {
+        return Err(invalid("This private link has no valid tracker. Try the indexer again."));
+    }
     match info_hash {
-        Some(info_hash) => Ok(MagnetInfo { info_hash, name, trackers, exact_sources, web_seeds }),
+        Some(info_hash) => Ok(MagnetInfo { info_hash, discovery, name, trackers, exact_sources, web_seeds }),
         None if saw_v2_only => Err(invalid(
             "This magnet link only has a BitTorrent v2 hash, which isn't supported yet",
         )),
@@ -241,6 +280,30 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_discovery_survives_reparse_and_rejects_fallbacks() {
+        let base = "magnet:?xt=urn:btih:1111111111111111111111111111111111111111";
+        let tracker = "&tr=https%3A%2F%2Ftracker.example%2Fa";
+        let marked = format!("{base}{tracker}&x.maglev.private=1");
+        let pending: String = serde_json::from_str(&serde_json::to_string(&marked).unwrap()).unwrap();
+        for raw in [&marked, &pending] {
+            let Source::Magnet(m) = parse_source(raw).unwrap() else { panic!() };
+            assert_eq!(m.discovery, Discovery::Private);
+            assert_eq!(m.trackers, ["https://tracker.example/a"]);
+        }
+        let unclassified = marked.replace("private=1", "private=unknown");
+        let Source::Magnet(unknown) = parse_source(&unclassified).unwrap() else { panic!() };
+        assert_eq!(unknown.discovery, Discovery::Unclassified);
+        let Source::Magnet(public) = parse_source(&format!("{base}{tracker}")).unwrap() else { panic!() };
+        assert_eq!(public.discovery, Discovery::Normal);
+        assert!(parse_source(&format!("{base}&x.maglev.private=1")).is_err());
+        assert!(parse_source(&marked.replace(tracker, "&tr=bad")).is_err());
+        assert!(parse_source(&marked.replace(tracker, "&tr=")).is_err());
+        for extra in [tracker, "&xs=https://extra.example/a", "&ws=https://extra.example/b"] {
+            assert!(parse_source(&format!("{marked}{extra}")).is_err());
+        }
+    }
+
 
     const HEX: &str = "0123456789abcdef0123456789abcdef01234567";
 

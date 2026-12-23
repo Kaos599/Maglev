@@ -129,6 +129,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   check('provider order does not change later defaults', eq(trackersFor([]), [firstTracker, second, 'https://example.org/A?k=X', third]));
   const torznab = await import('../utils/search/providers/torznab.ts');
   const privateMagnet = `magnet:?xt=urn:btih:${A}&tr=https%3A%2F%2Fprivate.example%2Fannounce`;
+  const restrictedMagnet = privateMagnet + '&x.maglev.private=1';
   const feed = `<rss><channel><item><title>Private</title><link>${privateMagnet.replace('&', '&amp;')}</link></item></channel></rss>`;
   check('a supplied private indexer magnet gets no public trackers', torznab.parse(feed, { limit: 1 })[0]?.magnet === privateMagnet);
   const indexerItem = fields => torznab.parse(
@@ -249,7 +250,47 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     const ready = await agg.resolveResult(upgraded, new AbortController().signal);
     check(label + ': a tracked private arrival restores Add with its own tracker',
       ready.providerId === 'tracked' && ready.magnet === privateMagnet && !ready.torrentUrl);
+    check(label + ': Add dispatches the tracker with the local restriction',
+      agg.selectResolvedResult(ready, upgraded, upgraded).magnet === restrictedMagnet);
   }
+  const firstPrivateTracker = 'https://private.example/announce?passkey=fixture+A&B=2';
+  const mixedMagnet = [
+    `xt=urn:btih:${A}`, 'tr=ftp://not-a-tracker.example/a', 'tr=%ZZ',
+    '%74r.1=' + encodeURIComponent(firstPrivateTracker), 'tr=https://second.example/a',
+    'xs=https://metadata.example/a', 'as=https://alternate.example/a', 'ws=https://seed.example/a',
+    'x.pe=192.0.2.1:80', 'dn=Example', 'x.maglev.private=0',
+  ].join('&');
+  const privateWithExtras = {
+    ...parsed('tracked', privateFlag + `<link>magnet:?${mixedMagnet.replaceAll('&', '&amp;')}</link>`, 3),
+    torrentUrl: 'https://indexer.example/a.torrent?key=fixture',
+    directUrl: 'https://indexer.example/a.torrent',
+  };
+  const selectedPrivate = agg.selectResolvedResult(privateWithExtras, privateWithExtras, privateWithExtras);
+  check('private Add keeps only the canonical hash and first valid tracker including its exact query',
+    selectedPrivate.magnet === `magnet:?xt=urn:btih:${A}&tr=${encodeURIComponent(firstPrivateTracker)}&x.maglev.private=1` &&
+    !selectedPrivate.torrentUrl);
+  check('private Add cannot bypass the magnet handoff through the direct-file route', !agg.directAddRoute(privateWithExtras));
+  for (const [label, magnet] of [
+    ['no valid tracker', `magnet:?xt=urn:btih:${A}&tr=ftp://invalid.example/a`],
+    ['mismatched hash', `magnet:?xt=urn:btih:${'b'.repeat(40)}&tr=https://private.example/a`],
+    ['conflicting hashes', privateMagnet + '&%78t.1=urn:btih:' + 'b'.repeat(40)],
+  ]) {
+    const badPrivate = { ...privateWithExtras, magnet };
+    let refused = false;
+    try {
+      agg.selectResolvedResult(publicRow, badPrivate, publicRow);
+    } catch (e) {
+      refused = e instanceof Error && /indexer/i.test(e.message);
+    }
+    check('private Add refuses ' + label, refused);
+  }
+  let refusedPublicReplacement = false;
+  try {
+    agg.selectResolvedResult(privateWithExtras, publicRow, privateWithExtras);
+  } catch (e) {
+    refusedPublicReplacement = e instanceof Error && /changed/i.test(e.message);
+  }
+  check('a private Add tap cannot fall back to a public replacement', refusedPublicReplacement);
   const zeroSeedPrivate = parsed('bare', privateFlag + proxy, 0);
   const extraProviders = [['public', publicRow], ['bare', zeroSeedPrivate]].map(([id, result]) => ({
     id, name: id, categories: ['movies'], mirrors: ['https://' + id + '.example'],
@@ -258,6 +299,13 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   const hiddenDead = await agg.searchAll('Example', 'movies', { enabled: ['public', 'bare'], extraProviders });
   check('hiding zero seeds cannot unmask the public duplicate of a private hash',
     hiddenDead.results[0]?.trackerPolicy === 'private' && hiddenDead.results[0].magnet === '' && hiddenDead.results[0].seeders === 100);
+  const hiddenUnknown = await agg.searchAll('Example', 'movies', {
+    enabled: ['bare'],
+    extraProviders: [{ ...extraProviders[1], search: async () => [{ ...zeroSeedPrivate, trackerPolicy: 'unknown' }] }],
+  });
+  const latePublic = agg.mergeSearchUpdate(hiddenUnknown, [publicRow], priority, true);
+  check('a hidden unclassified result cannot be replaced with a public lookup on retry',
+    hiddenUnknown.results.length === 0 && latePublic.results[0]?.trackerPolicy === 'unknown');
   const privateOnly = await agg.searchAll('Example', 'movies', { enabled: ['bare'], extraProviders });
   check('Hide dead still suppresses a zero-seed result on its own', privateOnly.results.length === 0);
   const challenged = agg.mergeSearchUpdate(privateOnly, [publicRow], priority, true);
@@ -278,10 +326,10 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   } catch (e) {
     refusedStaleRead = e instanceof Error && /private tracker/i.test(e.message);
   }
-  check('Add and Share reject a pending public result after a trackerless private winner arrives', refusedStaleRead);
+  check('Add rejects a pending public result after a trackerless private winner arrives', refusedStaleRead);
   const latestTracked = agg.mergeInto([afterLatePrivate], [parsed('tracked', privateFlag + enclosed, 2)], priority)[0];
-  check('Add and Share use the current tracked private source after a delayed public read',
-    agg.selectResolvedResult(ready, latestTracked, delayed)?.magnet === privateMagnet);
+  check('Add uses the current tracked private source and restriction after a delayed public read',
+    agg.selectResolvedResult(ready, latestTracked, delayed).magnet === restrictedMagnet);
   const otherPublic = {
     ...publicRow, providerId: 'new-public',
     magnet: `magnet:?xt=urn:btih:${A}&tr=https%3A%2F%2Fother-public.example%2Fannounce`,
@@ -357,11 +405,26 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
       selectPrefetch({ ...onlyPublic, results: [publicWinner, restricted] }, publicWinner) === null &&
       selectPrefetch(onlyPublic, restricted) === null);
     const selected = await agg.resolveResult(restricted, new AbortController().signal);
-    check(`manual Add still passes the selected ${trackerPolicy} magnet`, selected.magnet === privateMagnet);
+    check(`manual Add uses the selected ${trackerPolicy} magnet with its own policy`,
+      agg.selectResolvedResult(selected, restricted, restricted).magnet ===
+        (trackerPolicy === 'private' ? restrictedMagnet : privateMagnet + '&x.maglev.private=unknown'));
   }
   function trackedWithPolicy(trackerPolicy) {
     return { ...parsed('bare', enclosed, 1), trackerPolicy, torrentUrl: undefined };
   }
+  const noTracker = { ...trackedWithPolicy('unknown'), magnet: plain };
+  let blockedUnknown = false;
+  try {
+    agg.selectResolvedResult(noTracker, noTracker, noTracker);
+  } catch (e) {
+    blockedUnknown = e instanceof Error && /tracker/i.test(e.message);
+  }
+  check('an unclassified source cannot start a public lookup without a tracker', blockedUnknown);
+  const hints = await import('../utils/search/addedFrom.ts');
+  hints.noteAddedFrom(A, { pageUrl: 'https://old.example/page', torrentUrl: 'https://old.example/copy.torrent' });
+  hints.noteMagnetSource(restrictedMagnet);
+  check('a private Add discards previous recovery URLs for the same hash',
+    !hints.addedFrom(A).torrentUrl && !hints.addedFrom(A).pageUrl);
   const savedSourceList = store.getAppliedFile();
   const mirror = 'https://mirror.example/private-feed';
   const defaultNyaa = 'https://nyaa.si';
@@ -465,7 +528,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   check('retrying Copy or Share on the now-private preview remains blocked',
     share(privatePreview, privatePreview, privatePreview) === null);
   check('explicit Add may still use the private tracker selected while Copy and Share are blocked',
-    agg.selectResolvedResult(shareRead, privatePreview, publicPreview).magnet === privatePreview.magnet);
+    agg.selectResolvedResult(shareRead, privatePreview, publicPreview).magnet === privatePreview.magnet + '&x.maglev.private=1');
   for (const trackerPolicy of ['private', 'unknown']) {
     const restricted = { ...shareRead, trackerPolicy };
     check(`a row marked ${trackerPolicy} cannot become shareable by looking like a built-in result`,

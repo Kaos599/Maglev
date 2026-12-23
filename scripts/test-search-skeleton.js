@@ -358,7 +358,15 @@ async function main() {
   check('search: publishing a restricted query retires prior public metadata before rendering',
     /if \(next && !canPrefetchSearch\(next\)\) \{\s*metadataPrefetch\.retireSearchReads\(\)/.test(search));
   check('search: the read obeys the network rule', /prefetchAllowed\(/.test(search) && /settings\.network\.wifiOnly/.test(search));
-  check('search: Add opens Add torrent and leaves the read for it to take', /pathname: '\/add-torrent', params: \{ source: selected\.magnet \}/.test(search) && !/cancelIf\(readHash\)/.test(search));
+  check('search: Add passes the exact selected source and leaves a matching read for it to take',
+    /const source = selected\.magnet;[\s\S]{0,850}pathname: '\/add-torrent', params: \{ source \}/.test(search) &&
+    !/cancelIf\(readHash\)/.test(search));
+  check('add: route, resolve, normal and queued Add, and Start now retain the original magnet string',
+    /const raw = params\.source \|\| params\.uri \|\| params\.magnet;[\s\S]{0,1000}submit\(incoming\)/.test(add) &&
+    /const source = infoHashToMagnet\(input\) \?\? input;[\s\S]{0,600}void resolve\(source\)/.test(add) &&
+    /sourceRef\.current = source;[\s\S]{0,750}maglevEngine\.resolveMetadata\(source, RESOLVE_TIMEOUT_MS\)/.test(add) &&
+    /res = await addTorrent\(sourceRef\.current, \{[\s\S]{0,170}queued,/.test(add) &&
+    /const startNow = async \(\) => \{[\s\S]{0,200}const source = sourceRef\.current;[\s\S]{0,750}res = await addTorrent\(source,/.test(add));
   check('transfers: list uses FlashList, not FlatList', /<FlashList\b/.test(transfers) && !/<FlatList\b/.test(transfers));
   check('transfers: steadyRow still shapes each card', /torrent=\{steadyRow\(item\.torrent\)\}/.test(transfers));
   check('transfers: no scroll anchoring on a live-sorted list', /maintainVisibleContentPosition=\{NO_ANCHOR\}/.test(transfers));

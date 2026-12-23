@@ -12,6 +12,7 @@ import { decodeEntities } from './text.ts';
 import { looksAdult } from './adultName.ts';
 import { missingTokens, titleTokens } from './match.ts';
 import { applyListOverrides, listDisabled } from '../lists/store.ts';
+import { validateTrackerUrl } from '../../modules/maglev-engine/src/trackerUrl.ts';
 import type { Category, MergedResult, SearchProvider, SearchResult, SearchUpdate, SortKey, SourceStatus } from './types.ts';
 
 export { PROVIDERS, createTorznabProvider };
@@ -83,13 +84,18 @@ function sameResultSource(current: SearchResult, requested: SearchResult): boole
 
 /** Check the current winner immediately before dispatching Add after an async read. */
 export function selectResolvedResult<T extends SearchResult>(ready: T, current: T | undefined, requested: T): T {
-  if (current?.trackerPolicy === 'private') return knownResult(current);
+  if (current && restrictedTrackerPolicy(current)) {
+    return { ...current, magnet: privateAddMagnet(current), torrentUrl: undefined };
+  }
+  if (restrictedTrackerPolicy(requested)) {
+    throw new ProviderError('cancelled', 'The search result changed. Try again.');
+  }
   if (current && sameResultSource(current, requested)) return ready;
   if (current?.magnet || current?.directUrl) return knownResult(current);
   throw new ProviderError('cancelled', 'The search result changed. Try again.');
 }
 
-function restrictedTrackerPolicy(row: SearchResult): boolean {
+function restrictedTrackerPolicy(row: Pick<SearchResult, 'trackerPolicy'>): boolean {
   return row.trackerPolicy === 'private' || row.trackerPolicy === 'unknown';
 }
 
@@ -97,7 +103,7 @@ export function canShareSearchResult(update: SearchUpdate | null, row: SearchRes
   return !!row && !restrictedTrackerPolicy(row) && update?.publicSources?.includes(row.providerId) === true;
 }
 
-function shareInfoHash(magnet: string): string | null {
+function verifiedMagnetHash(magnet: string): string | null {
   if (!/^magnet:\?/i.test(magnet)) return null;
   let hash: string | null = null;
   for (const pair of magnet.slice(8).split('#', 1)[0].replace(/[\t\r\n]/g, '').split('&')) {
@@ -115,6 +121,31 @@ function shareInfoHash(magnet: string): string | null {
     }
   }
   return hash;
+}
+
+function privateAddMagnet(row: SearchResult): string {
+  const hash = verifiedMagnetHash(row.magnet);
+  if (row.magnet && (!hash || hash !== normalizeInfoHash(row.infoHash))) {
+    throw new ProviderError('parse', 'The indexer supplied a mismatched magnet. Try another result.');
+  }
+  if (hash) {
+    // The indexer parser normalizes tracker keys to tr. Keep the first valid spelling, including the passkey.
+    for (const pair of row.magnet.slice(8).split('#', 1)[0].split('&')) {
+      if (!/^tr=/i.test(pair)) continue;
+      let tracker: string;
+      try {
+        tracker = decodeURIComponent(pair.slice(3).replace(/\+/g, ' '));
+      } catch {
+        continue;
+      }
+      if (tracker === tracker.trim() && validateTrackerUrl(tracker).ok) {
+        return `magnet:?xt=urn:btih:${hash}&tr=${encodeURIComponent(tracker)}&x.maglev.private=${row.trackerPolicy === 'private' ? '1' : 'unknown'}`;
+      }
+    }
+  }
+  throw new ProviderError('parse', row.trackerPolicy === 'unknown'
+    ? "The indexer didn't supply a tracker or confirm this torrent is public. Try another result."
+    : "The indexer didn't supply a valid private tracker. Try another result.");
 }
 
 function publicDirectLink(row: SearchResult): string | null {
@@ -143,7 +174,7 @@ export function selectSearchShareLink(
   const selected = sameResultSource(current, requested) ? ready : current;
   if (selected.providerId !== current.providerId || !canShareSearchResult(update, selected)) return null;
   if (selected.directUrl && !selected.magnet) return publicDirectLink(selected);
-  const hash = shareInfoHash(selected.magnet);
+  const hash = verifiedMagnetHash(selected.magnet);
   const expected = normalizeInfoHash(current.infoHash) ?? normalizeInfoHash(selected.infoHash);
   return hash && hash === expected ? `magnet:?xt=urn:btih:${hash}` : null;
 }
@@ -178,8 +209,9 @@ export async function resolveSearchShareResult<T extends SearchResult>(r: T, sig
 }
 
 /** Where Add sends a direct-file result: the link flow. Null for a magnet result. */
-export function directAddRoute(r: Pick<SearchResult, 'directUrl'>): { pathname: '/add-download'; params: { source: string } } | null {
-  return r.directUrl && /^https:\/\//i.test(r.directUrl) ? { pathname: '/add-download', params: { source: r.directUrl } } : null;
+export function directAddRoute(r: Pick<SearchResult, 'directUrl' | 'trackerPolicy'>): { pathname: '/add-download'; params: { source: string } } | null {
+  return !restrictedTrackerPolicy(r) && r.directUrl && /^https:\/\//i.test(r.directUrl)
+    ? { pathname: '/add-download', params: { source: r.directUrl } } : null;
 }
 
 function effectiveCategories(p: SearchProvider, prefs: Pick<ProviderPrefs, 'useFor' | 'adult'>): Category[] {
@@ -313,7 +345,7 @@ function visibleResults(merged: MergedResult[], hideDead: boolean): Pick<SearchU
   if (!hideDead) return { results: merged, hiddenPrivateResults: undefined };
   return {
     results: merged.filter((r) => r.seeders !== 0),
-    hiddenPrivateResults: merged.filter((r) => r.seeders === 0 && r.trackerPolicy === 'private'),
+    hiddenPrivateResults: merged.filter((r) => r.seeders === 0 && restrictedTrackerPolicy(r)),
   };
 }
 
@@ -461,8 +493,8 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
     let rows = await Promise.race([work, gate]);
     // A source's own movies or tv label wins over the name check, so a film called "xXx" stays.
     if (a.hideAdult) rows = rows.filter((r) => r.category === 'movies' || r.category === 'tv' || (r.category !== 'adult' && !looksAdult(r.name)));
-    // A zero-seed private row still carries the scope of any duplicate that another source reported.
-    if (a.hideDead) rows = rows.filter((r) => r.seeders !== 0 || r.trackerPolicy === 'private');
+    // A zero-seed restricted row still carries the scope of any duplicate that another source reported.
+    if (a.hideDead) rows = rows.filter((r) => r.seeders !== 0 || restrictedTrackerPolicy(r));
     recordSuccess(p.id);
     return finish(rows.length ? 'done' : 'empty', rows);
   } catch (e) {

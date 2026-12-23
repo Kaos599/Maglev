@@ -1565,6 +1565,9 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         &self,
         handshake: &mut ExtendedHandshake<ByteBuf>,
     ) -> anyhow::Result<()> {
+        if self.state.metadata.info.info().private {
+            handshake.m.ut_pex = Some(0);
+        }
         // MAGLEV PATCH: a peer on mobile data is not offered metadata, so it does not ask for any. Id 0 is how
         // BEP 10 says "not supported" (the `m` dictionary can't leave a key out).
         if self.maglev_mobile {

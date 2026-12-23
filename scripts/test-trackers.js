@@ -16,6 +16,39 @@ function check(name, cond) {
 }
 
 async function main() {
+  const add = require('node:fs').readFileSync(require.resolve('../native/maglev-core/src/engine/add.rs'), 'utf8');
+  check('manual and restored metadata reads apply private discovery to the DHT counter',
+    add.includes('self.begin_resolve(&m.info_hash, m.discovery != Discovery::Normal)') &&
+    add.includes('self.begin_resolve(&id, m.discovery != Discovery::Normal)') &&
+    /let dht_on = !private_discovery && self\.session\.get_dht\(\)\.is_some\(\)/.test(add));
+  check('tracker-only reads keep the native restriction and reject a public metadata response',
+    /self\.resolve_add\(add, limit, discovery\)/.test(add) &&
+    /list_only: true,\s*private_discovery: discovery != Discovery::Normal,/.test(add) &&
+    /if discovery == Discovery::Private && !r\.info\.info\(\)\.private \{\s*return Err/.test(add));
+  check('an existing public transfer never inherits a private tracker',
+    /if m\.discovery != Discovery::Normal \{\s*return Err\(EngineError::duplicate\(id\)\);\s*\}\s*let merged = self\.merge_duplicate_trackers/.test(add));
+
+  const vendor = require('node:path').join(__dirname, '../native/maglev-core/vendor/librqbit/src');
+  const source = (name) => require('node:fs').readFileSync(require('node:path').join(vendor, name), 'utf8');
+  check('the metadata reader does not advertise peer exchange before privacy is known',
+    source('peer_info_reader/mod.rs').includes('handshake.m.ut_pex = Some(0)'));
+  check('managed private transfers do not advertise peer exchange',
+    /if self.state.metadata.info.info\(\).private \{\s*handshake.m.ut_pex = Some\(0\)/.test(source('torrent_state/live/mod.rs')));
+  const detail = require('node:fs').readFileSync(require.resolve('../app/torrent/[id].tsx'), 'utf8');
+  const sheet = require('node:fs').readFileSync(require.resolve('../components/detail/TorrentMoreSheet.tsx'), 'utf8');
+  check('restricted tracker hostnames are read-only',
+    detail.includes('onRemove={moving || snap.privateDiscovery ? undefined') &&
+    detail.includes('!snap.privateDiscovery && (\n            <Button\n              label="Add tracker"'));
+  check('a restricted transfer cannot share, copy or retry through an earlier public source',
+    ['handleCopyMagnet', 'handleShareMagnet', 'handleSaveTorrent', 'handleTryTorrent'].every(name =>
+      detail.split('const ' + name + ' =')[1]?.split('}, [')[0].includes('snap.privateDiscovery')) &&
+    detail.includes('const stuckFrom = !snap.privateDiscovery') &&
+    detail.includes('privateDiscovery={snap.privateDiscovery}') &&
+    /privateDiscovery \? \[\] : \[[\s\S]{0,180}Share magnet/.test(sheet));
+  const exportTorrent = require('node:fs').readFileSync(require.resolve('../native/maglev-core/src/engine/trackers.rs'), 'utf8').split('pub fn export_torrent')[1];
+  check('native export checks private metadata and saved restrictions before writing tracker URLs',
+    exportTorrent.indexOf('Self::reject_if_private(&h)?') >= 0 &&
+    exportTorrent.indexOf('private_discovery') >= 0 && exportTorrent.indexOf('private_discovery') < exportTorrent.indexOf('h.trackers()'));
   const t = await import('../modules/maglev-engine/src/trackerUrl.ts');
   const url = (s) => {
     const r = t.validateTrackerUrl(s);

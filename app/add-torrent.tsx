@@ -1,4 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { privateMagnet } from '../utils/search/magnet';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -280,6 +281,7 @@ export default function AddTorrentScreen() {
   /** Sends the magnet to the service and closes. A refusal stays on screen with a way out. */
   const sendDebrid = useCallback(
     async (source: string, service: DebridService, approved: boolean, onlyFiles?: string[]) => {
+      if (privateMagnet(source)) return;
       lastAdd.current = () => void sendDebrid(source, service, approved, onlyFiles);
       setAddError(null);
       setAddStopped(false);
@@ -413,6 +415,7 @@ export default function AddTorrentScreen() {
   /** Asks the service about a magnet before anything else: peers are never contacted on this path. */
   const runDebrid = useCallback(
     async (source: string, service: DebridService) => {
+      if (privateMagnet(source)) return;
       const mine = ++token.current;
       sourceRef.current = source;
       fromFileRef.current = false;
@@ -472,6 +475,7 @@ export default function AddTorrentScreen() {
   const submit = useCallback(
     (raw: string, fromFile = false, as: DownloadChoice = choice) => {
       const input = raw.trim();
+      const restricted = privateMagnet(input);
       // A pasted magnet may name its .torrent (xs): remembered so a stuck add can offer it.
       if (/^magnet:/i.test(input)) noteMagnetSource(input);
       // Only a service that can take it now. One that can't is not turned into Direct: the magnet asks first (below).
@@ -529,12 +533,12 @@ export default function AddTorrentScreen() {
       if (parsed.kind !== 'magnet' && fileOnly(input)) return;
       // A bare info hash goes to the engine as the magnet it means.
       const source = infoHashToMagnet(input) ?? input;
-      if (service && parsed.kind === 'magnet') {
+      if (!restricted && service && parsed.kind === 'magnet') {
         void runDebrid(source, service);
         return;
       }
       const ask = magnetWaitsOn(as, usable, debridEnabled, pickedRef.current, blocked);
-      if (parsed.kind === 'magnet' && ask) {
+      if (!restricted && parsed.kind === 'magnet' && ask) {
         sourceRef.current = source;
         setMessage(null);
         setDebridView({ service: ask, state: 'blocked' });
@@ -606,6 +610,7 @@ export default function AddTorrentScreen() {
 
   /** The one-line choice. Picking again on a screen that already has an answer starts over for the new choice. */
   const pickChoice = (next: DownloadChoice) => {
+    if (phase !== 'input' && privateMagnet(sourceRef.current) && next !== 'maglev') return;
     haptic('select');
     pickedRef.current = true;
     setChoice(next);
@@ -917,7 +922,7 @@ export default function AddTorrentScreen() {
     ? { checking: 'checking', ready: 'ready', failed: 'checkFailed', willCheck: 'willCheck', notThere: null, fileOnly: 'fileOnly', blocked: null }[debridView.state] as DebridStatus
     : null;
   const choiceNode =
-    usable.length > 0 ? (
+    usable.length > 0 && (phase === 'input' || !privateMagnet(sourceRef.current)) ? (
       <DebridChoice
         services={usable}
         value={effChoice}

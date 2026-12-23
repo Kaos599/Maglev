@@ -275,6 +275,9 @@ pub struct AddTorrentOptions {
     /// Only list the files in the torrent without starting it.
     #[serde(default)]
     pub list_only: bool,
+    /// Restrict a metadata-only magnet lookup to its supplied tracker.
+    #[serde(default)]
+    pub private_discovery: bool,
     /// The output folder for the torrent. If not set, the session's default one will be used.
     pub output_folder: Option<String>,
     /// Sub-folder within session's default output folder. Will error if "output_folder" if also set.
@@ -329,6 +332,49 @@ pub struct AddTorrentOptions {
     /// empty. Not persisted: it only applies to this add.
     #[serde(skip)]
     pub keep_missing_files: bool,
+}
+
+struct DiscoveryPolicy {
+    private: bool,
+    trackers: Vec<url::Url>,
+    initial_peers: Vec<SocketAddr>,
+}
+
+fn discovery_policy<'a>(
+    restricted: bool,
+    known_private: bool,
+    mut trackers: Vec<url::Url>,
+    session_trackers: impl IntoIterator<Item = &'a url::Url>,
+    mut initial_peers: Vec<SocketAddr>,
+    disable_trackers: bool,
+) -> anyhow::Result<DiscoveryPolicy> {
+    let private = restricted || known_private;
+    if disable_trackers {
+        trackers.clear();
+    }
+    if restricted {
+        trackers.retain(|url| {
+            url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.port() != Some(0)
+                && match url.scheme() {
+                    "http" | "https" => true,
+                    "udp" => url.port().is_some_and(|port| port != 0),
+                    _ => false,
+                }
+        });
+        if trackers.is_empty() {
+            bail!("private discovery requires a usable supplied tracker");
+        }
+        initial_peers.clear();
+    }
+    if private {
+        trackers.truncate(1);
+    } else if !disable_trackers {
+        trackers.extend(session_trackers.into_iter().cloned());
+    }
+    Ok(DiscoveryPolicy { private, trackers, initial_peers })
 }
 
 pub struct ListOnlyResponse {
@@ -1349,7 +1395,7 @@ impl Session {
         let InternalAddResult {
             info_hash,
             metadata,
-            trackers,
+            mut trackers,
             name,
             web_seeds,
         } = add_res;
@@ -1357,6 +1403,13 @@ impl Session {
             merge_web_seed_urls(web_seeds, opts.web_seeds.as_deref(), opts.replace_web_seeds);
 
         let private = metadata.as_ref().is_some_and(|m| m.info.info().private);
+        if opts.private_discovery {
+            if !opts.list_only {
+                bail!("private discovery is limited to metadata-only reads");
+            }
+            // Reject before creating any discovery stream, and retain only usable supplied trackers.
+            trackers = discovery_policy(true, private, trackers, &[], Vec::new(), self.disable_trackers)?.trackers;
+        }
 
         let make_peer_rx = || {
             self.make_peer_rx(
@@ -1366,6 +1419,7 @@ impl Session {
                 opts.force_tracker_interval,
                 opts.initial_peers.clone().unwrap_or_default(),
                 private,
+                opts.private_discovery,
             )
         };
 
@@ -1665,6 +1719,7 @@ impl Session {
             t.shared().options.force_tracker_interval,
             t.shared().options.initial_peers.clone(),
             is_private,
+            false,
         )
     }
 
@@ -1672,12 +1727,15 @@ impl Session {
     fn make_peer_rx(
         self: &Arc<Self>,
         info_hash: Id20,
-        mut trackers: Vec<url::Url>,
+        trackers: Vec<url::Url>,
         announce: bool,
         force_tracker_interval: Option<Duration>,
         initial_peers: Vec<SocketAddr>,
         is_private: bool,
+        private_discovery: bool,
     ) -> Option<PeerStream> {
+        let policy = discovery_policy(private_discovery, is_private, trackers, &self.trackers, initial_peers, self.disable_trackers).ok()?;
+        let DiscoveryPolicy { private: is_private, trackers, initial_peers } = policy;
         let dht_rx = if is_private {
             None
         } else {
@@ -1693,20 +1751,6 @@ impl Session {
                 lsd.announce(info_hash, if announce { self.announce_port } else { None })
             })
         };
-
-        if self.disable_trackers {
-            trackers.clear();
-        }
-
-        if is_private && trackers.len() > 1 {
-            warn!(
-                ?info_hash,
-                "private trackers are not fully implemented, so using only the first tracker"
-            );
-            trackers.truncate(1);
-        } else if !self.disable_trackers {
-            trackers.extend(self.trackers.iter().cloned());
-        }
 
         let tracker_rx_stats = PeerRxTorrentInfo {
             info_hash,
@@ -1967,6 +2011,38 @@ mod tests {
     use librqbit_core::torrent_metainfo::{TorrentMetaV1, torrent_from_bytes};
 
     use super::{is_bare_info_hash, torrent_file_from_info_bytes};
+
+    #[test]
+    fn restricted_discovery_uses_only_the_supplied_tracker() {
+        let selected = vec!["https://tracker.example/announce".parse().unwrap()];
+        let session = vec!["https://public.example/announce".parse().unwrap()];
+        let peers = vec!["127.0.0.1:1234".parse().unwrap()];
+        let policy = super::discovery_policy(true, false, selected.clone(), &session, peers.clone(), false).unwrap();
+        assert!(policy.private);
+        assert_eq!(policy.trackers, selected);
+        assert!(policy.initial_peers.is_empty());
+        assert!(super::discovery_policy(true, false, vec![], &session, peers.clone(), false).is_err());
+        assert!(super::discovery_policy(true, false, vec!["ftp://tracker.example/announce".parse().unwrap()], &session, peers.clone(), false).is_err());
+        assert!(super::discovery_policy(true, false, vec!["https://tracker.example/announce".parse().unwrap()], &session, peers, true).is_err());
+    }
+
+    #[test]
+    fn known_private_never_inherits_session_trackers_but_public_still_does() {
+        let tracker: url::Url = "https://tracker.example/announce".parse().unwrap();
+        let public: url::Url = "https://public.example/announce".parse().unwrap();
+        let private = super::discovery_policy(false, true, vec![tracker.clone()], &[public.clone()], vec![], false).unwrap();
+        assert_eq!(private.trackers, vec![tracker.clone()]);
+        let ordinary = super::discovery_policy(false, false, vec![tracker.clone()], &[public.clone()], vec![], false).unwrap();
+        assert_eq!(ordinary.trackers, vec![tracker, public]);
+        assert!(!ordinary.private);
+    }
+
+    #[test]
+    fn private_discovery_defaults_off() {
+        assert!(!super::AddTorrentOptions::default().private_discovery);
+        let opts: super::AddTorrentOptions = serde_json::from_str("{}").unwrap();
+        assert!(!opts.private_discovery);
+    }
 
     #[test]
     fn test_is_bare_info_hash() {

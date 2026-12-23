@@ -94,7 +94,7 @@ export interface MergedResult extends SearchResult {
 
 export interface SearchUpdate {
   results: MergedResult[];
-  /** Hidden zero-seed private winners still constrain any duplicate from a provider retry. */
+  /** Hidden zero-seed private and unclassified winners still constrain any duplicate from a provider retry. */
   hiddenPrivateResults?: MergedResult[];
   /** Every queried source is built-in and uses its public endpoint. */
   publicOnly?: boolean;

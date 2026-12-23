@@ -151,6 +151,17 @@ async function main() {
   check('download link is the Add screen with the magnet', L.downloadUrl(row({})) === `maglev://add-torrent?source=${encodeURIComponent(`magnet:?xt=urn:btih:${hash('a')}`)}`);
   check('no magnet, no download link', L.downloadUrl(row({ magnet: '' })) === undefined);
   check('a stand-in non-magnet string is not a download link', L.downloadUrl(row({ magnet: 'http://x' })) === undefined);
+  check('the unclassified marker alone suppresses Download',
+    L.downloadUrl(row({ magnet: `magnet:?xt=urn:btih:${hash('a')}&x.maglev.private=unknown` })) === undefined);
+  for (const trackerPolicy of ['private', 'unknown', undefined]) {
+    const magnet = `magnet:?xt=urn:btih:${hash('a')}&tr=https%3A%2F%2Ftracker.example%2Ffixture-passkey` +
+      (trackerPolicy === undefined ? '&x.maglev.private=1' : '');
+    const restricted = row({ magnet, trackerPolicy });
+    const notice = L.notificationFor(mk(), restricted, { riskyOf: () => ['fixture'], allowRisky: true });
+    check(`Watch offers only Search for ${trackerPolicy ?? 'a marked source'} even when risky downloads are allowed`,
+      notice.openUrl === L.openUrl(mk()) && !('downloadUrl' in notice) &&
+      !JSON.stringify(notice).includes('fixture-passkey') && L.downloadUrl(restricted) === undefined);
+  }
   check('notification id is stable and in range', L.notificationId('w_abc') === L.notificationId('w_abc') && L.notificationId('w_abc') >= 0x07000000 && L.notificationId('w_abc') < 0x07000000 + 65536);
 
   console.log('watch: list copy');
@@ -196,6 +207,15 @@ async function main() {
     check('lastNewAt and lastNewName are set', w.list[0].lastNewAt === NOW + 7 * H && /Primetime/.test(w.list[0].lastNewName), w.list[0]);
     const r4 = await runWatchCycle({ ...w.deps, now: () => NOW + 14 * H });
     check('the same results never notify twice', w.notes.length === 1 && r4.notified === 0);
+  }
+  {
+    const w = cycleWorld();
+    await runWatchCycle(w.deps);
+    w.results = [a, { ...b, trackerPolicy: 'private', magnet: b.magnet + '&tr=https://tracker.example/fixture-passkey' }];
+    const result = await runWatchCycle({ ...w.deps, now: () => NOW + 7 * H });
+    check('background cycle posts a restricted match without a Download action',
+      result.notified === 1 && w.notes[0]?.openUrl === L.openUrl(w.list[0]) &&
+      !('downloadUrl' in w.notes[0]) && !JSON.stringify(w.notes[0]).includes('fixture-passkey'));
   }
   {
     const w = cycleWorld({ net: { connected: true, unmetered: false, globalWifiOnly: false } });
