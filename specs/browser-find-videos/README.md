@@ -181,10 +181,34 @@ including raw query differences that file deduplication would discard.
 
 ### Late main-frame callbacks
 
+FilterRefusal covers one queued decision, an intervening visit change,
+a competing request or Back followed by Forward, and a progress callback
+that can still report the outgoing URL. Queue corresponds to
+captureFilter under the same tracker lock as expectMain. Advance permits
+a later request to replace the ticket or history to return to the source.
+Deliver checks the ticket and visit on the main queue. An early form
+refusal waits in deferForm for its matching start. archiveHistory remembers
+Back independently of the retry ticket. CurrentOnly excludes stale events.
+RefusalVisible and Settled require delivery for a current request under
+weak fairness, assuming an implicit form start arrives.
+
+SplitVisit, DropFormRefusal, IgnoreArchiveBack, ReviveBlock, ReuseBlock and
+UnboundPost each remove one guard. UnrelatedForm loses a pending
+form when a second URL fails. LateProgress clears an overlay on an
+outgoing page event. canReportPage suppresses that event in emitPage. PageCallbacksTest exercises the matching
+Kotlin transitions. test-browser-found-lifecycle checks the view wiring.
+The model treats interception order as request order and assumes WebView
+reports the source history position. It cannot identify requests WebView
+reports out of order with the same address and no navigation identifier.
+
 PageCallbacks bounds a WebView to two distinct main addresses, A then B,
 one same-document history change H, a possible stop and one delayed event.
 Late represents an old failure, commit, finish or visited-history callback.
-Deliver covers the current error, commit and finish. PageCallbacks.begin
+A delayed filter refusal also carries the generation captured before the
+filter wait. ReloadBlock models a second visit to B at the same address.
+An address-only check lets the first visit cover the second. The generation
+check belongs on the main queue in postBlockedPage, after filtering.
+Deliver covers the current refusal, error, commit and finish. PageCallbacks.begin
 sets the target in expectMain and onPageStarted. Stop retires it. History
 accepts the WebView's current route without losing the original document.
 Isolated forbids a stale change. Accepted and Settled require delivery

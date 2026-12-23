@@ -68,7 +68,7 @@ import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
-import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
+import { fillPageTitle, isInstaller, isNewDocument, mergeFound, navigationAddress, pruneToPage, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
 import { useListedCount } from '../components/browser/useFoundSize';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
@@ -958,6 +958,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       patch(id, (d) => {
         const previousId = d.page?.documentId;
         const replaced = !!previousId && !!e.documentId && previousId !== e.documentId;
+        // Turning off blocking emits the old committed page before the replacement starts.
+        const committedNow = e.committed && (replaced || d.page?.committed === false);
         const wasLoading = d.page?.loading === true;
         d.page = e;
         if (e.loading) {
@@ -979,7 +981,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // The first load has used the Referer up; a later wake or remount must not send it again.
         if (!e.loading && e.url && e.url !== 'about:blank') initialReferrers.delete(id);
         // The blocked page stays over the empty page it replaced, and goes once the tab is somewhere else.
-        if (d.blockedPage && e.url && e.url !== d.blockedPage.url) d.blockedPage = null;
+        if (d.blockedPage && e.url && ((e.visitExempt && committedNow) ||
+            navigationAddress(e.url) !== navigationAddress(d.blockedPage.url))) d.blockedPage = null;
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
         skipRecord = d.crashed || d.refused != null || d.blockedPage != null || d.loadError != null || e.loadFailed === true;
         if (replaced || e.url !== d.lastUrl) {

@@ -563,11 +563,28 @@ internal class PageCallbacks {
     private var committed = false
     private var started = false
     private var outgoing = emptySet<String>()
-    var generation = 0L
+    class FilterVisit(val generation: Long, val address: String) {
+        @Volatile var replaced = false
+    }
+    // Only the interceptor and queued callbacks keep requests alive. Do not retain browsing history.
+    private val filtering = java.util.WeakHashMap<FilterVisit, Unit>()
+    private val pendingForms = mutableMapOf<String, () -> Unit>()
+    private var refusedAddress: String? = null
+    private var archiveReturned = false
+    private var implicitFrom: Long? = null
+    private var archiveSource: String? = null
+    private var archiveIndex = -1
+    // Request interception snapshots this on the IO thread. Only the main thread advances it.
+    @Volatile var generation = 0L
         private set
 
     /** A redirect replaces the target. A view replacement retires it. */
     fun begin(url: String?) {
+        pendingForms.clear()
+        refusedAddress = null
+        implicitFrom = null
+        archiveReturned = false
+        archiveSource = null
         generation++
         val next = url?.let(FoundClassifier::navigationAddress)
         // Posting a rewrite and dispatching it approve the same target twice.
@@ -582,8 +599,15 @@ internal class PageCallbacks {
     fun start(url: String?): Boolean {
         val address = url?.let(FoundClassifier::navigationAddress) ?: return false
         if (!committed && address != target && address in outgoing) return false
-        if (address != target || committed) begin(url)
+        val pending = pendingForms[address]
+        pendingForms.clear()
+        if (address != target || committed) {
+            val previous = generation
+            begin(url)
+            implicitFrom = previous
+        }
         started = true
+        pending?.invoke()
         return true
     }
 
@@ -594,6 +618,11 @@ internal class PageCallbacks {
 
     /** Stopping the network load does not disable the visible page's history API. */
     fun stop() {
+        pendingForms.clear()
+        refusedAddress = null
+        implicitFrom = null
+        archiveReturned = false
+        archiveSource = null
         generation++
         outgoing = setOfNotNull(target, route)
         target = null
@@ -605,6 +634,60 @@ internal class PageCallbacks {
     fun owns(url: String?): Boolean {
         val address = url?.let(FoundClassifier::navigationAddress) ?: return false
         return address == target || address == route
+    }
+
+    /** Keep the history position even if filtering has already disposed of the retry ticket. */
+    fun armArchive(source: String, index: Int) {
+        archiveSource = source
+        archiveIndex = index
+    }
+
+    /** Even two main requests intercepted before the same start have distinct identities. */
+    @Synchronized
+    fun captureFilter(url: String): FilterVisit {
+        val address = FoundClassifier.navigationAddress(url)
+        for (prior in filtering.keys) {
+            if (prior.address == address) prior.replaced = true
+        }
+        return FilterVisit(generation, address).also { filtering[it] = Unit }
+    }
+
+    /** Back retires the overlay permanently for this visit, even if Forward follows. */
+    fun archiveHistory(visible: String?, index: Int) {
+        if (archiveSource != null && visible == archiveSource && index in 0 until archiveIndex) archiveReturned = true
+    }
+
+    /** A POST may reach the filter before its first WebView start. Wait for a matching start. */
+    fun deferForm(visit: FilterVisit, url: String, publish: () -> Unit): Boolean {
+        if (visit.replaced || visit.generation != generation) return false
+        if (started && !committed && owns(url)) return false
+        pendingForms[visit.address] = {
+            if (!visit.replaced && owns(url) && !archiveReturned &&
+                (visit.generation == generation || visit.generation == implicitFrom)) publish()
+        }
+        return true
+    }
+
+    /** Check on the main queue, where the displayed document may have changed during filtering. */
+    fun acceptsRefusal(
+        visit: FilterVisit, url: String, visible: String?, original: String?, redirected: Boolean,
+        form: Boolean = false, index: Int = -1
+    ): Boolean {
+        if (visit.replaced) return false
+        archiveHistory(visible, index)
+        if (archiveReturned) return false
+        if (visit.generation != generation) return form && visit.generation == implicitFrom && owns(url)
+        return owns(url) || matchesRedirect(url, visible, original, redirected)
+    }
+
+    /** A progress event may still report the outgoing URL after a refusal was published. */
+    fun refused(url: String) {
+        refusedAddress = FoundClassifier.navigationAddress(url)
+    }
+
+    fun canReportPage(url: String): Boolean {
+        val refused = refusedAddress ?: return true
+        return FoundClassifier.navigationAddress(url) == refused || (committed && owns(url))
     }
 
     /** WebView may follow a redirect without an override callback, for instance after POST.

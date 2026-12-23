@@ -68,7 +68,7 @@ check('Back and Forward settle on matching history commits without a page finish
     const body = view.split('fun ' + method + '() {')[1].split('\n    }')[0];
     assert.match(body, /expectMain\(backForward\.getItemAtIndex.*\?\.url\)\s+traversalMode = documentMode\s+.*webView\.go/);
   }
-  assert.match(view, /private fun expectMain\(url: String\?\)\s*\{\s*navigationUrl = url\s+pageCallbacks\.begin\(url\)\s+synchronized\(tracker\) \{ mainRequests\.expect\(url\) \}/);
+  assert.match(view, /private fun expectMain\(url: String\?\)\s*\{\s*navigationUrl = url\s+synchronized\(tracker\) \{\s*pageCallbacks\.begin\(url\)\s+mainRequests\.expect\(url\)\s*\}/);
   const history = view.split('override fun doUpdateVisitedHistory')[1].split('if (loading)')[0];
   assert.match(history, /\{\s*if \(!currentView\(view\)\) return\s+if \(!pageCallbacks\.history\(url, view\.url\)\) return\s+(?:\/\/[^\n]*\s+)*if \(!isReload && matchesNavigation\(url\)\) settleTraversal\(view\)/);
 });

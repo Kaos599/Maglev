@@ -327,6 +327,19 @@ function documentOf(url: string): string {
   return i < 0 ? url : url.slice(0, i);
 }
 
+/** Match FoundClassifier.navigationAddress without changing the path, query or user information. */
+export function navigationAddress(url: string): string {
+  const m = /^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i.exec(url);
+  if (!m) return documentOf(url);
+  const scheme = m[1].toLowerCase();
+  const start = m[2].lastIndexOf('@') + 1;
+  const host = m[2].slice(start).toLowerCase();
+  if (!host) return documentOf(url);
+  const port = scheme === 'https' ? ':443' : ':80';
+  const authority = m[2].slice(0, start) + (host.endsWith(port) ? host.slice(0, -port.length) : host);
+  return scheme + '://' + authority + (m[3] || '/') + (m[4] ?? '');
+}
+
 /**
  * Whether the page moved to another document. A #fragment change is the same document, and so is the gap during a
  * load (an empty address or about:blank), so neither should forget what the user already cleared.

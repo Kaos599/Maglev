@@ -265,6 +265,20 @@ console.log('a failed load (view)');
     /fun currentView\(view: WebView\) = view === requestView && !destroyed && !pageForgotten/.test(view));
   const failedPage = block(view, /override fun onReceivedError\(/);
   const guarded = (body, guard, effect) => body.includes(guard) && body.indexOf(guard) < body.indexOf(effect);
+  check('explicit visit changes and request ownership advance together',
+    /synchronized\(tracker\)\s*\{\s*pageCallbacks.begin\(url\)\s*mainRequests.expect\(url\)/.test(block(view, /private fun expectMain\(/)) &&
+    view.includes('pageCallbacks.armArchive(shown, history.currentIndex)'));
+  check('a stale progress URL cannot clear a refusal on the browser screen',
+    guarded(block(view, /private fun emitPage\(/), 'if (!pageCallbacks.canReportPage(url)) return', 'onPage('));
+  const refusal = block(view, /private fun postBlockedPage\(/);
+  check('deferred forms recheck ownership after the page-start event and Back precedes retry eligibility',
+    refusal.includes('pageCallbacks.deferForm(visit, url) { mainHandler.post { publish() } }') &&
+    guarded(block(view, /private fun offerInterruptedDownload\(/), 'pageCallbacks.archiveHistory(url, index)', '!pageCommitted'));
+  check('both filter refusals belong to the visit captured before filtering and rechecked on the main queue',
+    guarded(intercept, 'pageCallbacks.captureFilter(url)', 'FilterStore.awaitPage(context)') &&
+    ['couldntStart', 'list'].every(reason =>
+      intercept.includes('postBlockedPage(view, visit, url, request.isRedirect, "' + reason + '"')) &&
+    /mainHandler\.post\s*\{[\s\S]*!currentView\(view\)[\s\S]*!pageCallbacks\.acceptsRefusal\(visit, url, view\.url, view\.originalUrl, redirected,\s*form, view\.copyBackForwardList\(\)\.currentIndex\)\) return\s+pageCallbacks\.refused\(url\)\s+onBlockedPage\(/.test(refusal));
   check('same-view callbacks cannot change another navigation before checking its address',
     guarded(started, 'if (!pageCallbacks.start(url)) return', 'pageHost =') &&
     block(view, /private fun expectMain\(/).includes('pageCallbacks.begin(url)') &&
@@ -408,6 +422,31 @@ async function screen() {
   console.log('screen wiring (app/browser.tsx, FoundTray)');
   const scr = read('app/browser.tsx');
   const tray = read('components/browser/FoundTray.tsx');
+  {
+    const { navigationAddress } = await import('../components/browser/foundFilter.ts');
+    const handler = block(scr, /onPage: \(id, e\) =>/);
+    const clear = handler.match(/if \(d\.blockedPage &&[\s\S]*?d\.blockedPage = null;/)?.[0];
+    const blockedPage = { url: 'https://example.org/Blocked?part=1' };
+    const kept = (url, event = {}) => {
+      const d = { blockedPage };
+      if (!clear) return false;
+      require('node:vm').runInNewContext(clear, { d, e: { url, ...event }, committedNow: false, navigationAddress });
+      return d.blockedPage === blockedPage;
+    };
+    check('page progress preserves a refusal across fragments, host case and the default port',
+      kept('https://example.org/Blocked?part=1#section') && kept('https://EXAMPLE.org:443/Blocked?part=1'));
+    const changes = handler.match(/const previousId = d\.page\?\.documentId;[\s\S]*?d\.page = e;/)?.[0];
+    const state = { blockedPage, page: { documentId: 'old', committed: true } };
+    const sequence = [['old', true], ['next', false], ['next', true]].map(([documentId, committed]) => {
+      const e = { documentId, committed, visitExempt: true, url: blockedPage.url };
+      require('node:vm').runInNewContext(changes + '\n' + clear, { d: state, e, navigationAddress });
+      return !!state.blockedPage;
+    });
+    check('the initial exemption and pending start keep the refusal until its replacement commits',
+      sequence.join() === 'true,true,false');
+    check('another path or query clears the refusal', !!clear &&
+      !kept('https://example.org/blocked?part=1') && !kept('https://example.org/Blocked?part=2'));
+  }
   check('screen keeps a dismissed set', /useState<ReadonlySet<string>>|useState<Set<string>>|dismissed: ReadonlySet<string>/.test(scr + read('utils/browser/tabData.ts')) && /dismissed/.test(scr));
   check('the tray list hides dismissed ids', /visibleFound\(/.test(scr));
   check('Remove dismisses instead of deleting from the list', !/removeFound\(/.test(scr) && /dismissIds\(/.test(scr));
