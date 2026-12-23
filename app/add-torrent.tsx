@@ -28,7 +28,7 @@ import { PrioritySheet } from '../components/detail/PrioritySheet';
 import { admissionFree, admit, pendingNeedOf, pendingOnDrive, type AdmissionOutcome } from '../utils/admission';
 import { useFreeSpace, useSpaceRecheck } from '../utils/useDownloadAdmission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
-import { takePrefetchedMetadata } from '../components/search/metadataCache';
+import { takePrefetchedMetadata, waitForPrefetchCancellation } from '../components/search/metadataCache';
 import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
 import { pageUrlOption } from '../components/browser/pageUrlOption';
 import { cachedTorrentSource, removeCachedTorrent } from '../components/browser/torrentFile';
@@ -342,8 +342,12 @@ export default function AddTorrentScreen() {
       let res;
       const began = Date.now();
       try {
-        // Search may have read this magnet's file list already (or be reading it): use that read.
         const early = takePrefetchedMetadata(source);
+        if (!early) {
+          const cancellation = waitForPrefetchCancellation(source);
+          if (cancellation) await cancellation;
+          if (mine !== token.current) return;
+        }
         res = early ? await early : await maglevEngine.resolveMetadata(source, RESOLVE_TIMEOUT_MS);
         // The background read gives up sooner than this screen; keep looking for the rest of the wait.
         if (early && !res.ok && res.code === 'METADATA_TIMEOUT' && mine === token.current) {

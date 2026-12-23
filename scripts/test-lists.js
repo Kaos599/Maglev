@@ -137,8 +137,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   const onlyHash = `<torznab:attr name="infohash" value="${A}"/>`;
   check('magnet enclosure retains the supplied tracker even with an HTTP link',
     itemMagnet(`<link>https://indexer.example/file</link><enclosure url="${privateMagnet.replace('&', '&amp;')}"/>`) === privateMagnet);
-  check('do not make a public magnet for an explicitly private hash without a supplied magnet',
-    itemMagnet(onlyHash + '<torznab:attr name="private" value="1"/>') === undefined);
+  const privateFlag = '<torznab:attr name="private" value="1"/>';
   check('unclassified indexer hashes receive no public trackers',
     itemMagnet(onlyHash) === `magnet:?xt=urn:btih:${A.toLowerCase()}&dn=Example`);
   const enclosed = `<enclosure url="${privateMagnet.replace('&', '&amp;')}"/>`;
@@ -150,16 +149,13 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   for (const marker of [jackett, prowlarr]) {
     check(marker.name + ' public proxy uses applied trackers',
       itemMagnet(marker('public') + proxy + onlyHash) === magnet.buildMagnet(A, 'Example'));
-    for (const type of ['private', 'semi-private', 'other']) {
-      check(marker.name + ' ' + type + ' proxy stays bare', itemMagnet(marker(type) + proxy + onlyHash) === plain);
-    }
+    check(marker.name + ' unknown proxy stays bare', itemMagnet(marker('other') + proxy + onlyHash) === plain);
     check(marker.name + ' private enclosure stays intact', itemMagnet(marker('private') + enclosed) === privateMagnet);
     check(marker.name + ' public tracker is preserved', itemMagnet(marker('public') + enclosed) === privateMagnet);
   }
-  for (const tags of [jackett('public') + prowlarr('private'), jackett('public') + jackett('private'),
-    prowlarr('public') + jackett('semi-private'), '<title><![CDATA[<type>public</type>]]></title>',
+  for (const tags of ['<title><![CDATA[<type>public</type>]]></title>',
     '<description><type>public</type></description>', '<extension>' + prowlarr('public') + '</extension>',
-    prowlarr('public') + '<type>private</type >', '<!--<type>public</type>-->', `<prowlarrindexer note="type='public'">X</prowlarrindexer>`]) {
+    '<!--<type>public</type>-->', `<prowlarrindexer note="type='public'">X</prowlarrindexer>`]) {
     check('ambiguous or quoted privacy never grants defaults ' + tags, itemMagnet(tags + onlyHash) === plain);
   }
   const parsed = (id, fields, seeds) => torznab.parse(
@@ -173,14 +169,13 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     const tracked = parsed('tracked', (type === 'unknown' ? '' : jackett(type)) + enclosed, 1);
     for (const rows of [[bare, tracked], [tracked, bare], [publicRow, tracked], [tracked, publicRow],
       ...(type === 'public' ? [] : [[bare, publicRow], [publicRow, bare]])]) {
-      const expected = rows.includes(tracked) ? privateMagnet : plain;
+      const expected = rows.includes(tracked) ? privateMagnet : type === 'private' ? '' : plain;
       for (const [path, mergedRow] of [
         ['batch', agg.mergeResults(rows, priority)[0]],
         ['late', agg.mergeInto(agg.mergeResults([rows[0]], priority), [rows[1]], priority)[0]],
       ]) {
-        const added = await agg.resolveResult(mergedRow, new AbortController().signal);
-        check(`${type} ${path} ${rows.map(r => r.providerId)} keeps one safe magnet and peak seeders`,
-          added.magnet === expected && mergedRow.seeders === Math.max(...rows.map(r => r.seeders)) && mergedRow.sources.length === 2);
+        check(`${type} ${path} ${rows.map(r => r.providerId)} keeps the safe source and peak seeders`,
+          mergedRow.magnet === expected && mergedRow.seeders === Math.max(...rows.map(r => r.seeders)) && mergedRow.sources.length === 2);
       }
     }
   }
@@ -219,8 +214,304 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   const mixed = [parsed('bare', jackett('private'), 1), parsed('tracked', enclosed, 9), publicRow];
   const late = mixed.reduce((rows, r) => agg.mergeInto(rows, [r], priority), []);
   check('neither unknown nor public trackers override private provenance across merges',
-    [agg.mergeResults(mixed, priority)[0], late[0]].every(r => r.magnet === plain && !r.torrentUrl));
-  const privateFlag = '<torznab:attr name="private" value="1"/>';
+    [agg.mergeResults(mixed, priority)[0], late[0]].every(r => r.trackerPolicy === 'private' && r.magnet === '' && !r.torrentUrl));
+  const protectedRows = [
+    ['explicit flag', privateFlag],
+    ['Jackett private', jackett('private')],
+    ['Jackett semi-private', jackett('semi-private')],
+    ['Prowlarr private', prowlarr('private')],
+    ['Prowlarr semi-private', prowlarr('semi-private')],
+    ['conflicting indexer types', prowlarr('public') + '<type>private</type >'],
+  ];
+  for (const [label, marker] of protectedRows) {
+    const missing = parsed('bare', marker + proxy + '<link>magnet:?xt=urn:btih:' + A + '&amp;tr=ftp://tracker.example/announce</link>', 0);
+    const tracked = parsed('tracked', marker + enclosed, 1);
+    const sources = [publicRow, missing].filter(Boolean);
+    const batch = agg.mergeResults(sources, priority)[0];
+    const late = agg.mergeInto(agg.mergeResults([publicRow], priority), sources.slice(1), priority)[0];
+    check(label + ': carries the hash but no source for Add or prefetch', missing?.trackerPolicy === 'private' && missing.magnet === '' && !missing.torrentUrl);
+    for (const [order, row] of [['batch', batch], ['late', late]]) {
+      let resolvedByProvider = false;
+      let refused = false;
+      try {
+        await agg.resolveResult(row, new AbortController().signal, [{
+          id: row.providerId, resolveMagnet: async () => {
+            resolvedByProvider = true;
+            return { magnet: publicRow.magnet, infoHash: A };
+          },
+        }]);
+      } catch (e) {
+        refused = e instanceof Error && /private tracker/i.test(e.message);
+      }
+      check(label + ' ' + order + ': rejects Add without trying either public fallback', refused && !resolvedByProvider && row.seeders === 100);
+    }
+    const upgraded = agg.mergeInto([late], [tracked], priority)[0];
+    const ready = await agg.resolveResult(upgraded, new AbortController().signal);
+    check(label + ': a tracked private arrival restores Add with its own tracker',
+      ready.providerId === 'tracked' && ready.magnet === privateMagnet && !ready.torrentUrl);
+  }
+  const zeroSeedPrivate = parsed('bare', privateFlag + proxy, 0);
+  const extraProviders = [['public', publicRow], ['bare', zeroSeedPrivate]].map(([id, result]) => ({
+    id, name: id, categories: ['movies'], mirrors: ['https://' + id + '.example'],
+    search: async () => result ? [result] : [],
+  }));
+  const hiddenDead = await agg.searchAll('Example', 'movies', { enabled: ['public', 'bare'], extraProviders });
+  check('hiding zero seeds cannot unmask the public duplicate of a private hash',
+    hiddenDead.results[0]?.trackerPolicy === 'private' && hiddenDead.results[0].magnet === '' && hiddenDead.results[0].seeders === 100);
+  const privateOnly = await agg.searchAll('Example', 'movies', { enabled: ['bare'], extraProviders });
+  check('Hide dead still suppresses a zero-seed result on its own', privateOnly.results.length === 0);
+  const challenged = agg.mergeSearchUpdate(privateOnly, [publicRow], priority, true);
+  check('a challenged public retry cannot lose a previously hidden zero-seed private marker',
+    challenged?.results[0]?.trackerPolicy === 'private' && challenged.results[0].magnet === '');
+  const delayed = { ...publicRow, providerId: 'lookup', magnet: '' };
+  let releaseLookup;
+  const waiter = new Promise(resolve => { releaseLookup = resolve; });
+  const reading = agg.resolveResult(delayed, new AbortController().signal, [{
+    id: delayed.providerId, resolveMagnet: async () => waiter,
+  }]);
+  const afterLatePrivate = agg.mergeInto(agg.mergeResults([delayed], priority), [zeroSeedPrivate], priority)[0];
+  releaseLookup({ magnet: publicRow.magnet, infoHash: A });
+  const ready = await reading;
+  let refusedStaleRead = false;
+  try {
+    agg.selectResolvedResult(ready, afterLatePrivate, delayed);
+  } catch (e) {
+    refusedStaleRead = e instanceof Error && /private tracker/i.test(e.message);
+  }
+  check('Add and Share reject a pending public result after a trackerless private winner arrives', refusedStaleRead);
+  const latestTracked = agg.mergeInto([afterLatePrivate], [parsed('tracked', privateFlag + enclosed, 2)], priority)[0];
+  check('Add and Share use the current tracked private source after a delayed public read',
+    agg.selectResolvedResult(ready, latestTracked, delayed)?.magnet === privateMagnet);
+  const otherPublic = {
+    ...publicRow, providerId: 'new-public',
+    magnet: `magnet:?xt=urn:btih:${A}&tr=https%3A%2F%2Fother-public.example%2Fannounce`,
+  };
+  check('a changed public winner also supplies its own source after the delayed read',
+    agg.selectResolvedResult(ready, otherPublic, delayed).magnet === otherPublic.magnet + '&xs=' + encodeURIComponent(otherPublic.torrentUrl));
+  const { ProviderError } = await import('../utils/search/http.ts');
+  let releaseSlow;
+  const slow = new Promise(resolve => { releaseSlow = resolve; });
+  let releaseChallenge;
+  const challenge = new Promise(resolve => { releaseChallenge = resolve; });
+  let retrying = false;
+  const custom = {
+    ...extraProviders[1], method: 'torznab', cloudflare: { solverUrl: 'https://bare.example/check' },
+    search: async () => {
+      if (retrying) return [zeroSeedPrivate];
+      await challenge;
+      throw new ProviderError('challenge', 'Synthetic check');
+    },
+  };
+  const slowPublic = {
+    ...extraProviders[0], id: 'slow', search: () => slow,
+  };
+  const searchOptions = { enabled: ['public', 'bare', 'slow'], extraProviders: [extraProviders[0], custom, slowPublic] };
+  const snapshots = [];
+  const original = agg.searchAll('Example', 'movies', { ...searchOptions, onUpdate: snapshot => snapshots.push(snapshot) });
+  await new Promise(resolve => setImmediate(resolve));
+  const pendingOriginal = snapshots.at(-1);
+  check('the first public winner arrives while the custom source is pending',
+    pendingOriginal.results.length === 1 && pendingOriginal.sources.some(s => s.providerId === 'bare' && s.state === 'searching'));
+  releaseChallenge();
+  await new Promise(resolve => setImmediate(resolve));
+  const challengedOriginal = snapshots.at(-1);
+  check('the original search is still running when the custom indexer needs a challenge',
+    !challengedOriginal.done && challengedOriginal.sources.some(s => s.providerId === 'bare' && s.state === 'challenge'));
+  retrying = true;
+  const retry = await agg.rerunProvider('bare', 'Example', 'movies', searchOptions);
+  const retries = new Map([['bare', retry]]);
+  const beforeSlow = agg.applySearchRetries(challengedOriginal, retries, searchOptions.enabled, true);
+  releaseSlow([{ ...publicRow, infoHash: 'c'.repeat(40), providerId: 'slow' }]);
+  const afterSlow = await original;
+  const combined = agg.applySearchRetries(afterSlow, retries, searchOptions.enabled, true);
+  check('a slow original snapshot preserves the successful challenged retry and the new provider rows',
+    beforeSlow?.results[0]?.trackerPolicy === 'private' && combined?.results.find(r => r.infoHash === publicRow.infoHash)?.trackerPolicy === 'private' &&
+    combined.results.some(r => r.providerId === 'slow') && combined.sources.find(s => s.providerId === 'bare')?.state === 'done');
+  const selectPrefetch = agg.searchPrefetchSource;
+  const [publicWinner] = agg.mergeResults([publicRow], priority);
+  for (const [phase, snapshot] of [['searching', pendingOriginal], ['challenge', challengedOriginal], ['done', combined]]) {
+    check(`a ${phase} custom source forbids background metadata even for a public result`,
+      !!snapshot && selectPrefetch(snapshot, publicWinner) === null);
+  }
+  const originalFetch = globalThis.fetch;
+  let onlyPublic;
+  let userMirror;
+  try {
+    globalThis.fetch = async () => new Response(`<rss><channel><item><title>Example</title>
+      <nyaa:infoHash>${A}</nyaa:infoHash><nyaa:seeders>5</nyaa:seeders>
+      <link>https://files.example/download/42.torrent</link></item></channel></rss>`);
+    onlyPublic = await agg.searchAll('Example', 'anime', { enabled: ['nyaa'] });
+    userMirror = await agg.searchAll('Example', 'anime', { enabled: ['nyaa'], mirrorOverride: { nyaa: 'https://mirror.example' } });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const builtInWinner = onlyPublic.results[0];
+  check('a public-only search still offers an exact source for background metadata',
+    !!builtInWinner && selectPrefetch(onlyPublic, builtInWinner) ===
+      builtInWinner.magnet + '&xs=' + encodeURIComponent('https://files.example/download/42.torrent'));
+  check('a user-supplied mirror keeps prefetch off even for a built-in provider',
+    !!userMirror.results[0] && selectPrefetch(userMirror, userMirror.results[0]) === null);
+  for (const trackerPolicy of ['private', 'unknown']) {
+    const restricted = { ...trackedWithPolicy(trackerPolicy), sources: ['bare'] };
+    check(`background metadata is closed when any result has ${trackerPolicy} provenance`,
+      selectPrefetch({ ...onlyPublic, results: [publicWinner, restricted] }, publicWinner) === null &&
+      selectPrefetch(onlyPublic, restricted) === null);
+    const selected = await agg.resolveResult(restricted, new AbortController().signal);
+    check(`manual Add still passes the selected ${trackerPolicy} magnet`, selected.magnet === privateMagnet);
+  }
+  function trackedWithPolicy(trackerPolicy) {
+    return { ...parsed('bare', enclosed, 1), trackerPolicy, torrentUrl: undefined };
+  }
+  const savedSourceList = store.getAppliedFile();
+  const mirror = 'https://mirror.example/private-feed';
+  const defaultNyaa = 'https://nyaa.si';
+  const feeds = [];
+  const nyaaFeed = `<rss><channel><item><title>Example</title><nyaa:infoHash>${A}</nyaa:infoHash>
+    <nyaa:seeders>5</nyaa:seeders></item></channel></rss>`;
+  try {
+    globalThis.fetch = async (url) => {
+      feeds.push(String(url));
+      return new Response(nyaaFeed);
+    };
+    for (const [label, mirrors, shareAllowed] of [
+      ['replacement', [mirror], false],
+      ['fallback', [defaultNyaa, mirror], false],
+      ['same host with another base path', [defaultNyaa + '/alternate-feed'], false],
+      ['shipped mirror subset', [defaultNyaa + '/'], true],
+    ]) {
+      store.setAppliedFile(base({ sources: { nyaa: { mirrors } } }));
+      const updates = [];
+      const snapshot = await agg.searchAll('Example', 'anime', { enabled: ['nyaa'], onUpdate: u => updates.push(u) });
+      const row = snapshot.results[0];
+      check(`a signed-list ${label} uses that effective endpoint`, !!row && feeds.at(-1).startsWith(mirrors[0].replace(/\/+$/, '') + '/?'));
+      check(`a signed-list ${label} gates speculation before the reply and for its result`,
+        updates[0].publicOnly === shareAllowed && !!selectPrefetch(snapshot, row) === shareAllowed);
+      check(`a signed-list ${label} gates Copy and Share for its result`,
+        !!row && !!agg.selectSearchShareLink(row, row, row, snapshot) === shareAllowed);
+    }
+    store.setAppliedFile(base({ sources: { nyaa: { mirrors: [mirror] } } }));
+    store.setAppliedFile(base({ sources: { nyaa: { mirrors: [defaultNyaa, mirror] } } }));
+    globalThis.fetch = async (url) => {
+      feeds.push(String(url));
+      return String(url).startsWith(defaultNyaa + '/')
+        ? new Response('', { status: 503 })
+        : new Response(nyaaFeed);
+    };
+    const fromFallback = await agg.searchAll('Example', 'anime', { enabled: ['nyaa'] });
+    check('the applied-list fallback stays restricted when it actually supplies the result',
+      feeds.at(-2)?.startsWith(defaultNyaa + '/') && feeds.at(-1)?.startsWith(mirror + '/') &&
+      fromFallback.results.length === 1 && selectPrefetch(fromFallback, fromFallback.results[0]) === null &&
+      agg.selectSearchShareLink(fromFallback.results[0], fromFallback.results[0], fromFallback.results[0], fromFallback) === null);
+    const retriedMirror = await agg.rerunProvider('nyaa', 'Example', 'anime', { enabled: ['nyaa'] });
+    const overlaidMirror = agg.applySearchRetries(onlyPublic, new Map([['nyaa', retriedMirror]]), ['nyaa'], true);
+    const mirrorWinner = overlaidMirror.results[0];
+    check('a retry on an applied-list mirror revokes public scope across later original snapshots',
+      !!mirrorWinner && selectPrefetch(overlaidMirror, mirrorWinner) === null &&
+      agg.selectSearchShareLink(mirrorWinner, mirrorWinner, mirrorWinner, overlaidMirror) === null);
+    const publicDetail = {
+      ...publicWinner, providerId: 'x1337', infoHash: 'x1337:42', magnet: '',
+      detailUrl: 'https://1337x.to/torrent/42/example/',
+    };
+    const detailPage = '<html><a href="magnet:?xt=urn:btih:' + A + '">Example</a></html>';
+    globalThis.fetch = async (url) => {
+      feeds.push(String(url));
+      return new Response(detailPage);
+    };
+    const resolveShare = agg.resolveSearchShareResult;
+    const known = await resolveShare(publicDetail, new AbortController().signal);
+    check('a deferred public Share can still read a shipped detail endpoint', known?.infoHash === A.toLowerCase());
+    const readCount = feeds.length;
+    const restrictedDetail = { ...publicDetail, detailUrl: mirror + '/torrent/42/example/' };
+    const externalDetail = await resolveShare(restrictedDetail, new AbortController().signal);
+    check('a known-public provider does not make a different detail origin public', externalDetail === null && feeds.length === readCount);
+    store.setAppliedFile(base({ sources: { x1337: { mirrors: [mirror] } } }));
+    const refused = await resolveShare(publicDetail, new AbortController().signal);
+    check('a deferred public Share rechecks its provider after a newly applied list mirror', refused === null && feeds.length === readCount);
+  } finally {
+    globalThis.fetch = originalFetch;
+    store.setAppliedFile(savedSourceList);
+  }
+  const shareHash = publicRow.infoHash.toLowerCase();
+  const publicMagnet = `magnet:?xt=urn:btih:${shareHash}`;
+  const secret = 'fixture-only-passkey';
+  const tracker = `https://tracker.example/${secret}/announce`;
+  const metadataUrl = `https://user:${secret}@files.example/private.torrent?key=${secret}`;
+  const publicPreview = { ...publicRow, providerId: 'nyaa', magnet: '', detailUrl: 'https://example.test/public-row' };
+  const shareRead = {
+    ...publicPreview, magnet: publicMagnet + '&tr=' + encodeURIComponent(tracker) +
+      '&xs=' + encodeURIComponent(metadataUrl) + '&ws=' + encodeURIComponent('https://seed.example/' + secret) +
+      '&dn=' + secret,
+  };
+  const privatePreview = {
+    ...privateSource('restricted', 1), infoHash: publicRow.infoHash,
+    magnet: publicMagnet + '&tr=' + encodeURIComponent(tracker),
+  };
+  const shareScope = { publicSources: ['nyaa'], results: [], sources: [], done: true };
+  const share = (read, current, requested, scope = shareScope) => {
+    return agg.selectSearchShareLink(read, current, requested, scope);
+  };
+  let finishShareRead;
+  const inFlight = new Promise(resolve => { finishShareRead = resolve; });
+  let livePreview = publicPreview;
+  const pendingClaim = inFlight.then(read => () => share(read, livePreview, publicPreview));
+  livePreview = privatePreview;
+  finishShareRead(shareRead);
+  const claim = await pendingClaim;
+  check('an in-flight public Copy or Share cannot substitute the late private tracker or export its hash', claim() === null);
+  livePreview = publicPreview;
+  const readyClaim = await pendingClaim;
+  livePreview = privatePreview;
+  check('a read that already finished is revalidated when the preview finally dispatches', readyClaim() === null);
+  check('retrying Copy or Share on the now-private preview remains blocked',
+    share(privatePreview, privatePreview, privatePreview) === null);
+  check('explicit Add may still use the private tracker selected while Copy and Share are blocked',
+    agg.selectResolvedResult(shareRead, privatePreview, publicPreview).magnet === privatePreview.magnet);
+  for (const trackerPolicy of ['private', 'unknown']) {
+    const restricted = { ...shareRead, trackerPolicy };
+    check(`a row marked ${trackerPolicy} cannot become shareable by looking like a built-in result`,
+      share(restricted, restricted, restricted) === null);
+  }
+  check('a public export uses a verified hash without forwarding tracker, metadata, web seed or display values',
+    share(shareRead, publicPreview, publicPreview) === publicMagnet);
+  check('a late public replacement never exports its credentialed torrentUrl', (() => {
+    const replacement = { ...shareRead, magnet: publicMagnet, torrentUrl: metadataUrl };
+    return share(shareRead, replacement, publicPreview) === publicMagnet;
+  })());
+  check('a custom or user-mirrored source is not inferred to be public from a valid-looking magnet',
+    share(shareRead, { ...shareRead }, { ...shareRead }, { ...shareScope, publicSources: [] }) === null);
+  const conflictingShare = {
+    ...shareRead, magnet: publicMagnet + '&%78t.1=urn:btih:' + 'b'.repeat(40),
+  };
+  check('conflicting topics cannot be turned into a public share magnet',
+    share(conflictingShare, publicPreview, publicPreview) === null);
+  check('real public and overridden provider snapshots make distinct Copy and Share decisions',
+    share(builtInWinner, builtInWinner, builtInWinner, onlyPublic) === publicMagnet &&
+    share(userMirror.results[0], userMirror.results[0], userMirror.results[0], userMirror) === null);
+  const needsMetadata = { ...shareRead, magnet: publicMagnet, torrentUrl: metadataUrl };
+  const addWithMetadata = agg.selectResolvedResult(shareRead, needsMetadata, publicPreview);
+  check('explicit Add keeps the exact metadata URL that Copy and Share exclude',
+    addWithMetadata.magnet === publicMagnet + '&xs=' + encodeURIComponent(metadataUrl) &&
+    share(shareRead, needsMetadata, publicPreview) === publicMagnet);
+  const publicBook = {
+    ...publicPreview, providerId: 'gutenberg', infoHash: 'gutenberg:42',
+    directUrl: 'https://www.gutenberg.org/ebooks/42.epub3.images',
+  };
+  const bookScope = { ...shareScope, publicSources: ['gutenberg'] };
+  check('a verified public direct file remains shareable',
+    share(publicBook, publicBook, publicBook, bookScope) === publicBook.directUrl);
+  const signedBook = { ...publicBook, directUrl: publicBook.directUrl + '?token=' + secret };
+  check('an unverified direct URL is never forwarded by Copy or Share',
+    share(signedBook, signedBook, signedBook, bookScope) === null);
+  const publicAudioBook = {
+    ...publicBook, providerId: 'librivox', infoHash: 'librivox:42',
+    directUrl: 'https://archive.org/compress/example_librivox/formats=64KBPS%20MP3&file=/example_librivox.zip',
+  };
+  const audioScope = { ...shareScope, publicSources: ['librivox'] };
+  check('a known public LibriVox ZIP remains shareable',
+    share(publicAudioBook, publicAudioBook, publicAudioBook, audioScope) === publicAudioBook.directUrl);
+  const unverifiedAudioBook = { ...publicAudioBook, directUrl: 'https://files.example/' + secret + '/book.zip' };
+  check('a different LibriVox download origin does not prove a link public',
+    share(unverifiedAudioBook, unverifiedAudioBook, unverifiedAudioBook, audioScope) === null);
   check('numbered conflicting topics cannot redirect the selected torrent',
     itemMagnet(enclosed.replace('?xt=', `?xt.1=urn:btih:${'b'.repeat(40)}&amp;xt=`)) === undefined);
   for (const key of ['%78t', 'x%74', '%78%74', '%78%74%2E1', 'x\t%74']) {
@@ -230,7 +521,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   }
   const resolvePrivate = async enclosure => {
     const row = indexerItem(privateFlag + enclosure);
-    return row && (await agg.resolveResult(row, new AbortController().signal)).magnet;
+    return row?.magnet && (await agg.resolveResult(row, new AbortController().signal)).magnet;
   };
   const appendField = field => enclosed.replace('"/>', `&amp;${field}"/>`);
   for (const field of ['tr.1=ftp://other.example/a', 'tr=%zz', '%74r.2=', 'tr', 'TR.3=%20https://example.org/a']) {
@@ -271,7 +562,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
       item && (await agg.resolveResult(item, new AbortController().signal)).magnet === privateMagnet);
   }
   check('encoded topic alone supplies the canonical hash key', itemMagnet(enclosed.replace('xt=', '%78%74=')) === privateMagnet);
-  check('double-encoded tracker key is not a tracker', !indexerItem(privateFlag + enclosed.replace('tr=', '%2574r=')));
+  check('double-encoded tracker key is not a tracker', itemMagnet(privateFlag + enclosed.replace('tr=', '%2574r=')) === '');
   check('malformed unrelated key leaves the private tracker intact',
     itemMagnet(privateFlag + enclosed.replace('?xt=', '?%zz=x&amp;xt=')) === privateMagnet.replace('?xt=', '?%zz=x&xt='));
   const numbered = indexerItem(privateFlag + enclosed.replace('tr=', 'tr.1='));
@@ -283,7 +574,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     multi === privateMagnet + '&tr=' + encodeURIComponent(extra) &&
     eq(new URL(multi).searchParams.getAll('tr'), ['https://private.example/announce', extra]));
   check('a tracker in a URL fragment does not qualify a private magnet',
-    itemMagnet(privateFlag + enclosed.replace('&amp;tr=', '&amp;dn=x#note&amp;tr=')) === undefined);
+    itemMagnet(privateFlag + enclosed.replace('&amp;tr=', '&amp;dn=x#note&amp;tr=')) === '');
   const asLink = '<link><![CDATA[' + privateMagnet + ']]></link>';
   check('real link text in CDATA remains usable', itemMagnet(privateFlag + asLink) === privateMagnet);
   const { tagFields } = await import('../utils/search/text.ts');
@@ -294,12 +585,12 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     check(kind + ' does not contribute raw tag fields', tagFields(wrap(enclosed), 'enclosure').length === 0);
     for (const [field, text] of [['enclosure', enclosed], ['link', '<link>' + privateMagnet + '</link>'],
       ['attribute', enclosed.replace('enclosure url=', 'torznab:attr name="magneturl" value=')]]) {
-      check(kind + ' cannot supply a private ' + field, !indexerItem(onlyHash + privateFlag + wrap(text)));
+      check(kind + ' cannot supply a private ' + field, itemMagnet(onlyHash + privateFlag + wrap(text)) === '');
     }
-    check(kind + ' cannot hide the real private flag', !indexerItem(onlyHash + wrap('</item>') + privateFlag));
+    check(kind + ' cannot hide the real private flag', itemMagnet(onlyHash + wrap('</item>') + privateFlag) === '');
   }
   check('a tracker-like display name is not a tracker',
-    itemMagnet(privateFlag + enclosed.replace('tr=', 'dn=test?tr=')) === undefined);
+    itemMagnet(privateFlag + enclosed.replace('tr=', 'dn=test?tr=')) === '');
   check('a malformed tracker cannot mask a usable enclosure',
     itemMagnet(`<link>magnet:?xt=urn:btih:${A}&amp;tr=none</link>` + enclosed) === privateMagnet);
   check('only an exact enclosure attribute can supply a magnet',
@@ -334,9 +625,9 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   check('a quoted comparison does not end an enclosure', itemMagnet(privateFlag +
     enclosed.replace('url=', 'title="HD > SD" url=')) === privateMagnet);
   check('a quoted value cannot override a private flag', itemMagnet(onlyHash +
-    `<torznab:attr note="some value='0'" name="private" value="1"/>`) === undefined);
+    `<torznab:attr note="some value='0'" name="private" value="1"/>`) === '');
   check('single-quoted private flag also prevents hash-only publication',
-    itemMagnet(onlyHash + "<torznab:attr name='private' value='1'/>") === undefined);
+    itemMagnet(onlyHash + "<torznab:attr name='private' value='1'/>") === '');
   check('a bare link does not hide a tracker supplied in the enclosure',
     itemMagnet(`<link>magnet:?xt=urn:btih:${A}</link>` + enclosed) === privateMagnet);
   check('encoded topic separators in an enclosure retain its tracker',

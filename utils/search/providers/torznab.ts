@@ -166,14 +166,16 @@ export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): 
     const candidates = [...(attrs.magneturl ?? []), tagText(item, 'link'), ...enclosures.map(row => row.url)];
     const magnets = candidates.filter((value): value is string => !!value && /^magnet:\?/i.test(value))
       .map(readMagnet);
-    const hash = normalizeInfoHash(attrs.infohash?.[0]) ?? magnets[0]?.hash;
-    if (!hash || magnets.some(value => value?.hash !== hash)) continue;
-    const tracked = magnets.find(value => value?.tracked);
-    // A private hash alone cannot tell us how to reach its tracker.
+    const declaredHash = normalizeInfoHash(attrs.infohash?.[0]);
+    const hash = declaredHash ?? magnets[0]?.hash;
+    if (!hash) continue;
     const flagged = attrs.private?.some(value => /^(1|true|yes)$/i.test(value.trim()));
-    if (flagged && !tracked) continue;
     const privacy = flagged ? 'private' : indexerPrivacy(item, attrs.private ?? []);
-    const selected = tracked ?? magnets[0];
+    const conflicts = magnets.some(value => value?.hash !== hash);
+    if (conflicts && (privacy !== 'private' || !declaredHash)) continue;
+    const tracked = conflicts ? undefined : magnets.find(value => value?.tracked);
+    // Keep private provenance for duplicate selection even when there is no usable source.
+    const selected = tracked ?? (privacy === 'private' ? undefined : magnets[0]);
     const seeders = toInt(attrs.seeders?.[0]);
     const peers = toInt(attrs.peers?.[0]);
     const leechers = toInt(attrs.leechers?.[0]) ?? (peers != null && seeders != null ? Math.max(peers - seeders, 0) : peers);
@@ -185,7 +187,8 @@ export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): 
       providerId,
       name,
       infoHash: hash,
-      magnet: selected?.magnet ?? (privacy === 'public' ? buildMagnet(hash, name) : bareMagnet(hash, name)),
+      magnet: selected?.magnet ?? (privacy === 'private' ? '' :
+        privacy === 'public' ? buildMagnet(hash, name) : bareMagnet(hash, name)),
       trackerPolicy: privacy === 'public' ? (tracked ? 'supplied' : undefined) : privacy,
       sizeBytes: toInt(attrs.size?.[0]) ?? toInt(tagText(item, 'size')) ?? enclosureSize(enclosures, selected?.source),
       seeders,
