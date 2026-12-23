@@ -72,4 +72,53 @@ class SnapchatSpotlightTest {
             assertFalse(VideoHosts.isSnapchatShort("https://snapchat.com/t/id$suffix"))
         }
     }
+
+    private fun feed(id: String = "W7_a-b", file: String = media) = """
+        <script id="__NEXT_DATA__" type="application/json">
+        {"props":{"pageProps":{"spotlightFeed":{"spotlightStories":[
+          {"story":{"storyId":{"value":"other"}},"metadata":{"videoMetadata":{"contentUrl":"$media-other"}}},
+          {"story":{"storyId":{"value":"$id"}},"metadata":{"videoMetadata":{
+            "contentUrl":"$file","name":"Exact","durationMs":1250,"width":540,"height":960}}}
+        ]}}}}
+        </script>
+    """
+
+    @Test fun publicFeedMatchesTheEntireStoryIdBeforeSelectingVideo() {
+        val result = SnapchatSpotlight.parse(page, feed())!!
+        assertEquals("Exact", result.getString("title"))
+        assertEquals(1.25, result.getDouble("duration"), 0.001)
+        assertEquals(media, result.getJSONArray("formats").getJSONObject(0).getString("url"))
+        assertNull(SnapchatSpotlight.parse(page, feed("W7_a")))
+        assertNull(SnapchatSpotlight.parse(page, feed(file = "https://example.org/wrong")))
+        assertNull(SnapchatSpotlight.parse(page, feed().replace("__NEXT_DATA__", "other")))
+    }
+
+    @Test fun invalidRepresentationsDoNotHideAnExactPublicMatch() {
+        val invalid = clip(file = "https://example.org/wrong")
+        assertEquals("Clip", SnapchatSpotlight.parse(page, invalid + clip())?.getString("title"))
+        assertEquals("Exact", SnapchatSpotlight.parse(page, invalid + feed())?.getString("title"))
+        assertEquals("Exact", SnapchatSpotlight.parse(page, clip().replace("video/mp4", "video/webm") + feed())?.getString("title"))
+    }
+
+    @Test fun feedCannotOverrideExistingClipOrAnAccessRestriction() {
+        assertEquals("Clip", SnapchatSpotlight.parse(page, feed() + clip())!!.getString("title"))
+        val restricted = clip().replace("VideoObject\"", "VideoObject\",\"isAccessibleForFree\":false")
+        assertNull(SnapchatSpotlight.parse(page, restricted + feed()))
+        assertNull(SnapchatSpotlight.parse(page, restricted + clip()))
+        assertNull(SnapchatSpotlight.parse(page, clip() + restricted))
+        assertNull(SnapchatSpotlight.parse(page, feed().replace("\"name\"", "\"isAccessibleForFree\":false,\"name\"")))
+    }
+
+    @Test fun feedDuplicatesAndConflictingLayoutsRespectDenials() {
+        val valid = feed()
+        val denied = valid.replace("\"name\"", "\"isAccessibleForFree\":false,\"name\"")
+        fun pair(first: String, second: String) = first.substringBeforeLast("]") + "," +
+            second.substringAfter("[").substringBeforeLast("]") + "]" + first.substringAfterLast("]")
+        assertNull(SnapchatSpotlight.parse(page, clip() + denied))
+        assertNull(SnapchatSpotlight.parse(page, pair(valid, denied)))
+        assertNull(SnapchatSpotlight.parse(page, pair(denied, valid)))
+        assertNull(SnapchatSpotlight.parse(page, valid + denied))
+        assertEquals("Exact", SnapchatSpotlight.parse(page, pair(feed(file = "https://example.org/wrong"), valid))?.getString("title"))
+        assertEquals("Clip", SnapchatSpotlight.parse(page, clip() + denied.replace("W7_a-b", "other"))?.getString("title"))
+    }
 }

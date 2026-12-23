@@ -9,7 +9,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
-/** Spotlight publishes one VideoObject alongside other structured data, even without Next.js page props. */
+/** Read the requested public Spotlight clip from structured data or the page feed. */
 internal object SnapchatSpotlight {
     private val script = Regex("""<script\b[^>]*?\stype\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script\s*>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -106,26 +106,57 @@ internal object SnapchatSpotlight {
         return value.takeIf { uri.path.length > 1 }
     }
 
-    /** Return only the named public clip. A recommendation or preview is never a substitute. */
+    private val nextData = Regex("""<script\b[^>]*?\sid\s*=\s*["']__NEXT_DATA__["'][^>]*>(.*?)</script\s*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+    /** Use the same page response for both layouts. A matching public VideoObject takes priority. */
     fun parse(page: String, html: String): JSONObject? {
         val expected = VideoHosts.snapchatSpotlight(page) ?: return null
+        var selected: JSONObject? = null
         for (match in script.findAll(html)) {
             val video = try { JSONObject(match.groupValues[1]) } catch (_: org.json.JSONException) { continue }
-            if (video.optString("@type") != "VideoObject" || video.optString("encodingFormat") != "video/mp4") continue
-            if (!allowed(video.optString("url"), expected) || !video.optBoolean("isAccessibleForFree", true)) continue
-            val url = media(video.optString("contentUrl")) ?: continue
-            val format = JSONObject().put("format_id", "spotlight").put("url", url).put("ext", "mp4").put("protocol", "https")
-            for (key in listOf("width", "height")) video.optInt(key).takeIf { it > 0 }?.let { format.put(key, it) }
-            val result = JSONObject().put("id", expected.substringAfterLast('/')).put("webpage_url", expected)
-                .put("extractor_key", "SnapchatSpotlight").put("formats", JSONArray().put(format))
-            if (!video.isNull("name")) result.put("title", video.optString("name"))
-            media(video.optString("thumbnailUrl"))?.let { result.put("thumbnail", it) }
-            duration.matchEntire(video.optString("duration"))?.destructured?.let { (h, m, s) ->
-                val seconds = (h.toDoubleOrNull() ?: 0.0) * 3600 + (m.toDoubleOrNull() ?: 0.0) * 60 + (s.toDoubleOrNull() ?: 0.0)
-                if (seconds.isFinite() && seconds > 0) result.put("duration", seconds)
+            if (video.optString("@type") != "VideoObject" || !allowed(video.optString("url"), expected)) continue
+            // Keep looking for an explicit denial even after finding a playable representation.
+            if (!video.publicClip()) return null
+            if (selected != null || video.optString("encodingFormat") != "video/mp4") continue
+            val seconds = duration.matchEntire(video.optString("duration"))?.destructured?.let { (h, m, s) ->
+                (h.toDoubleOrNull() ?: 0.0) * 3600 + (m.toDoubleOrNull() ?: 0.0) * 60 + (s.toDoubleOrNull() ?: 0.0)
             }
-            return result
+            selected = clip(expected, video, seconds)
         }
-        return null
+        val id = expected.substringAfterLast('/')
+        for (match in nextData.findAll(html)) {
+            val data = try { JSONObject(match.groupValues[1]) } catch (_: org.json.JSONException) { continue }
+            val stories = data.optJSONObject("props")?.optJSONObject("pageProps")?.optJSONObject("spotlightFeed")
+                ?.optJSONArray("spotlightStories") ?: continue
+            for (index in 0 until stories.length()) {
+                val entry = stories.optJSONObject(index) ?: continue
+                val story = entry.optJSONObject("story") ?: continue
+                if (story.optJSONObject("storyId")?.opt("value") != id) continue
+                if (!entry.publicClip() || !story.publicClip()) return null
+                val metadata = entry.optJSONObject("metadata") ?: continue
+                if (!metadata.publicClip()) return null
+                val video = metadata.optJSONObject("videoMetadata") ?: continue
+                if (!video.publicClip()) return null
+                if (selected != null || video.optString("encodingFormat", "video/mp4") != "video/mp4") continue
+                selected = clip(expected, video, video.optDouble("durationMs") / 1000.0)
+            }
+        }
+        return selected
+    }
+
+    private fun JSONObject.publicClip() = !has("isAccessibleForFree") || optBoolean("isAccessibleForFree", false)
+
+    /** Both layouts must supply the actual file on the approved CDN. */
+    private fun clip(expected: String, video: JSONObject, seconds: Double?): JSONObject? {
+        val url = media(video.optString("contentUrl")) ?: return null
+        val format = JSONObject().put("format_id", "spotlight").put("url", url).put("ext", "mp4").put("protocol", "https")
+        for (key in listOf("width", "height")) video.optInt(key).takeIf { it > 0 }?.let { format.put(key, it) }
+        val result = JSONObject().put("id", expected.substringAfterLast('/')).put("webpage_url", expected)
+            .put("extractor_key", "SnapchatSpotlight").put("formats", JSONArray().put(format))
+        if (!video.isNull("name")) result.put("title", video.optString("name"))
+        media(video.optString("thumbnailUrl"))?.let { result.put("thumbnail", it) }
+        if (seconds != null && seconds.isFinite() && seconds > 0) result.put("duration", seconds)
+        return result
     }
 }
