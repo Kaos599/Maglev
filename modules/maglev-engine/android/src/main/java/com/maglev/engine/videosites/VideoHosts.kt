@@ -258,8 +258,8 @@ object VideoHosts {
         return h == "snapchat.com" || h.endsWith(".snapchat.com")
     }
 
-    private val SNAP_SPOTLIGHT = Regex("^/(?:@[^/]+/)?spotlight/([\\w-]+)")
-    private val SNAP_SHORT = Regex("^/t/[\\w-]+")
+    private val SNAP_SPOTLIGHT = Regex("^/(?:@[^/]+/)?spotlight/([\\w-]+)/?$")
+    private val SNAP_SHORT = Regex("^/t/[\\w-]+/?$")
 
     /** A `snapchat.com/t/…` share link, which only redirects to the real page. */
     fun isSnapchatShort(url: String?): Boolean = isSnapchat(url) && hostOf(url) != "story.snapchat.com" && SNAP_SHORT.containsMatchIn(pathOf(url!!))

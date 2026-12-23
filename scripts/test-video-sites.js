@@ -445,10 +445,17 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('cancel deletes the file or takes the recent add under the lock, then kills and removes outside it',
       lockEnd > 0 && /VideoWork\.delete\(c, id\)/.test(cancel.slice(0, lockEnd)) && /recentAdds\.remove\(id\)/.test(cancel.slice(0, lockEnd)) &&
         /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /EngineHost\.removeDownload\(dl, deleteFiles = true\)/.test(cancel.slice(lockEnd)));
+    check('both checks and every save use the same verified page while the job keeps the original URL',
+      jobs.includes('val transfer = TransferPage(url, result)')
+      && jobs.split('if (inTransfers(transfer, audio != null))').length === 3
+      && jobs.includes('AudioAdd.add(info, audio, transfer.page,')
+      && jobs.includes('VideoStreams.add(info, row, transfer.page,')
+      && jobs.includes('VideoSiteInfo.addOptions(info, row, transfer.page,')
+      && jobs.includes('clearFailedFor(c, url, id, audio != null)'));
     check('an add remembers its download for Undo, and a video already in Transfers by page link is not added again',
-      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(url, audio != null\)\) \{ alreadyIn\(c, id, audio != null\)/.test(jobs) && /private fun alreadyIn[\s\S]{0,400}VideoWork\.delete\(c, id\)/.test(jobs));
+      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(transfer, audio != null\)\) \{ alreadyIn\(c, id, audio != null\)/.test(jobs) && /private fun alreadyIn[\s\S]{0,400}VideoWork\.delete\(c, id\)/.test(jobs));
     check('the duplicate check runs again inside the lock right before the add, and Undo measures its window from the tap, not from getting the lock',
-      /state"\) != "adding"\) return false[\s\S]{0,600}inTransfers\(url, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)[\s\S]{0,200}synchronized\(VideoWork\.lock\)[\s\S]{0,900}tapped - it\.at < RECENT_ADD_MS/.test(jobs));
+      /state"\) != "adding"\) return false[\s\S]{0,600}inTransfers\(transfer, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)[\s\S]{0,200}synchronized\(VideoWork\.lock\)[\s\S]{0,900}tapped - it\.at < RECENT_ADD_MS/.test(jobs));
     check('a remembered add is kept past the Undo window, so another job\'s add cannot drop it while Undo waits for the lock', /recentAdds\.entries\.removeIf \{ now - it\.value\.at > RECENT_ADD_MS \* 4 \}/.test(jobs));
     check('a waiting job starts its read only while fewer reads than Active downloads run',
       /awaitReadSlot\(c, id\) \|\| !startRead\(c, id\)/.test(jobs) && /max_active_downloads/.test(jobs));
@@ -1031,8 +1038,63 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /val soundOnly = postVideo == null && info != null && info\.options\.isNotEmpty\(\) && info\.options\.none \{ !it\.audioOnly \}\s*val quality = if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
     // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a broken reader says so.
     check('snapchat: Spotlight, short links, stories and profiles are on the list; the home page is not', ['https://www.snapchat.com/spotlight/W7_abc', 'https://www.snapchat.com/@someone/spotlight/W7_abc', 'https://snapchat.com/t/AbCd1234', 'https://story.snapchat.com/p/x', 'https://www.snapchat.com/add/someone', 'https://www.snapchat.com/@someone'].every((u) => V.isVideoLink(u) && V.videoSiteName(u) === 'Snapchat') && !V.isVideoLink('https://www.snapchat.com/'));
+    {
+      const { spotlightPage, findFinishedSpotlight } = await import('../utils/alreadyDownloaded.ts');
+      const clip = 'https://www.snapchat.com/spotlight/W7_a-b';
+      const result = { site: 'SnapchatSpotlight', id: 'W7_a-b', webpageUrl: clip };
+      const short = 'https://snapchat.com/t/AbCd1234';
+      const creator = 'https://www.snapchat.com/@someone/spotlight/W7_a-b/?ref=abc';
+      const saved = (pageUrl) => ({ state: 'finished', fromRead: true, pageUrl, urlDisplay: 'https://media.sc-cdn.net/file' });
+      check('snapchat: retain the validated public page for refresh across all entry forms',
+        [short, creator, clip, clip + '?share=1', 'https://www.snapchat.com:443/t/AbCd1234'].every(url => spotlightPage(url, result) === clip));
+      check('snapchat: reject mismatched metadata and unrelated, private or malformed URLs',
+        [clip + 'x', creator.replace('W7', 'w7'), short + '/more', 'https://story.snapchat.com/t/AbCd1234', 'https://example.org/t/AbCd1234', short.replace('https://', 'https://user@')].every(url => spotlightPage(url, result) == null)
+        && [null, { ...result, site: 'Generic' }, { ...result, id: 'other' }, { ...result, webpageUrl: clip + '?ref=abc' }].every(info => spotlightPage(short, info) == null));
+      check('snapchat: warn on finished canonical or creator aliases and exact older shares only',
+        [short, creator, clip].every(url => [creator, clip, url].every(old => findFinishedSpotlight(url, clip, [saved(old)])?.pageUrl === old))
+        && findFinishedSpotlight(short, clip, [saved('https://www.snapchat.com:443/t/AbCd1234/?ref=1')]) != null
+        && !findFinishedSpotlight(short, clip, [saved(short + 'x'), saved(short + '?item=other'), saved(short + '#different'), saved(clip.toLowerCase()), { ...saved(clip), state: 'downloading' }]));
+      const sound = { ...saved(clip), sound: true };
+      const image = { ...saved(clip), fromRead: false };
+      check('snapchat: a browser image or audio track is not the video and video is not audio',
+        !findFinishedSpotlight(short, clip, [image, sound], false)
+        && !findFinishedSpotlight(short, clip, [saved(clip)], true)
+        && findFinishedSpotlight(short, clip, [sound], true) === sound);
+      const oldSound = { ...saved(clip), name: 'clip.M4A' };
+      check('snapchat: audio extensions only stand in for a missing sound flag',
+        findFinishedSpotlight(short, clip, [oldSound], true) === oldSound
+        && !findFinishedSpotlight(short, clip, [oldSound])
+        && findFinishedSpotlight(short, clip, [{ ...oldSound, sound: false }]) != null);
+      const recovery = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt').split('private fun lookUp(')[1].split('private fun add(')[0];
+      check('snapchat: recovery resolves the saved format choice before comparing transfer kind',
+        /kindFor\(.*quality/.test(recovery) && recovery.includes('transfer.matches(it, audio, recovering = true)'));
+      check('snapchat: both forms save the validated page and show the finished file',
+        ['app/add-download.tsx', 'app/download-options.tsx'].every(path => {
+          const form = read(path);
+          return form.includes('spotlightPage(') && form.includes('pageUrl: spotlight ??') && form.includes('findFinishedSpotlight(') && form.includes('notices.addDownload.alreadyDownloaded');
+        }));
+    }
+    check('snapchat: only complete clip and share paths match',
+      ['HtTpS://Snapchat.COM/t/AbC/?x=1', 'https://www.snapchat.com/@user/spotlight/W7_a-b/'].every((u) => V.isVideoLink(u))
+      && ['t/id/more', 'spotlight/id/more', '@user/spotlight/id/more', 'spotlight/id.jpg', 't/id.jpg'].every((p) => !V.isVideoLink('https://snapchat.com/' + p)));
+    // Preserve the response code. A successful page with no clip is a different failure.
+    const spotlightRead = /private fun fetchSpotlight\([\s\S]*?\r?\n    \}/.exec(kt)?.[0] ?? '';
+    check('snapchat: only HTTP responses can report a removed clip',
+      !kt.includes('snapchatFailure(404)') && !kt.includes('snapchatFailure(410)')
+      && spotlightRead.includes('val status = conn.responseCode')
+      && spotlightRead.includes('if (status != 200) throw snapchatFailure(status)')
+      && /SnapchatSpotlight\.parse\(page, html\)\s*\?: throw VideoSitesException\(NO_VIDEO,/.test(spotlightRead));
     check('snapchat: both codes end on Close with their own words', ['SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY'].every((c) => V.videoSiteErrorAction(c).primary === 'close' && V.videoSiteErrorAction(c).secondary === null) && M.SITE_SNAPCHAT_DOWN === "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later." && M.SITE_SNAPCHAT_STORY === "Snapchat stories and profiles can't be saved.");
-    check('snapchat: kotlin follows a short link, sorts stories out before the read and maps a broken reader', /if \(VideoHosts\.isSnapchat\(read\.url\)\) read\.target = snapchatTarget\(read\)/.test(kt) && kt.includes('read.error = if (VideoHosts.isSnapchat(read.url)) snapchatError(e) else e') && /YoutubeDLRequest\(read\.target \?: read\.url\)/.test(kt) && /instanceFollowRedirects = false[\s\S]{0,400}isLanHost|isLanHost[\s\S]{0,400}instanceFollowRedirects = false/.test(kt));
+    check('snapchat: public reads use the matching Spotlight page, with guarded redirects and cancellation',
+      kt.includes('SnapchatSpotlight.parse(') && kt.includes('VideoHosts.isSnapchatStory(')
+      && kt.includes('instanceFollowRedirects = false') && kt.includes('OwnNetwork.isOwn(')
+      && kt.includes('read.photoStop.track(') && !kt.includes('snapchatError(e)'));
+    const snapUrl = 'https://cf-st.sc-cdn.net/d/example.27.IRZXSOY';
+    const snap = V.buildVideoSiteInfo({ extractor_key: 'SnapchatSpotlight', duration: 14, formats: [
+      { format_id: 'spotlight', url: snapUrl, protocol: 'https', ext: 'mp4', width: 540, height: 960 },
+    ] });
+    check('snapchat: the extensionless MP4 is a single video download with its own sound',
+      snap.options[0]?.video.url === snapUrl && !snap.options[0].audio && !snap.options[0].audioOnly && snap.options[0].ext === 'mp4');
   }
   check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
   check('vk: one video page, also opened over a feed or wall by ?z=, not a feed, profile or video list; the browser and refresher only take one video there', ['https://vk.com/video-1_2', 'https://vk.com/clip-1_2', 'https://vk.com/video_ext.php?oid=-1&id=2', 'https://vk.com/feed?z=video-1_2%2Fpl_cat', 'https://vk.com/wall-1_2?z=clip-1_2', 'https://vkvideo.ru/video-1_2'].every((u) => V.isVideoLink(u)) && ['https://vk.com/feed', 'https://vk.com/id123', 'https://vk.com/videos-123', 'https://vk.com/video/@club', 'https://vk.com/feed?z=photo1_2'].every((u) => !V.isVideoLink(u) && !V.isReadableSiteUrl(u)) && V.isReadableSiteUrl('https://vk.com/video-1_2') && V.isReadableSiteUrl('https://www.youtube.com/@channel'));

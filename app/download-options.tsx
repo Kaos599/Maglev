@@ -3,7 +3,8 @@ import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-nativ
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
-import { useEngineActions, useEngineState } from '../context/EngineContext';
+import { findFinishedSpotlight, spotlightPage } from '../utils/alreadyDownloaded';
+import { useEngineActions, useEngineState, useEngineTelemetry } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
@@ -108,6 +109,13 @@ export default function DownloadOptionsScreen() {
       privateOpen={params.private === '1'}
     />
   );
+}
+
+/** Subscribe only this notice to transfer updates while a public Spotlight clip is open. */
+function SpotlightNotice({ url, page, sound }: { url: string; page: string; sound: boolean }) {
+  const { downloads } = useEngineTelemetry();
+  const saved = findFinishedSpotlight(url, page, downloads, sound);
+  return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={saved.name} /> : null;
 }
 
 function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fresh, privateOpen }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean }) {
@@ -216,6 +224,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
 
   const support = usePlaybackSupport();
   const info = useMemo(() => (raw ? buildVideoSiteInfo(raw, { track: trackKey }, support) : null), [raw, trackKey, support]);
+  const spotlight = spotlightPage(url, info);
   const displayed = useMemo(() => (info ? (tier ? applySoundQuality(info, tier) : info.options) : []), [info, tier]);
   const photos: VideoSitePhoto[] = info?.photos ?? [];
   const videoItems = info?.videoItems ?? [];
@@ -610,7 +619,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       try {
         const base = {
           headers: engineHeaders(picked.video),
-          pageUrl: url,
+          pageUrl: spotlight ?? url,
+          ...(spotlight && activeMode === 'audio' ? { sound: true } : {}),
           fromRead: true,
           // Sound saves say how they were saved; a picture save says its height. Kept for the Stats screen.
           ...statsOption({
@@ -994,6 +1004,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           </View>
         </View>
 
+        {spotlight && !privateOpen ? <SpotlightNotice url={url} page={spotlight} sound={audioMode} /> : null}
         {accountControls}
         {refresh === 'checking' ? <Banner tone="info" title={signInCopy.checkingAgain} /> : null}
 
