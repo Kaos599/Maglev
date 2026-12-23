@@ -4,6 +4,7 @@ import { getCookies, sanitizeFileName, type FoundItem, type StreamProbe } from '
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { streamBitrate } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { banners, copiedCopy, mobileDataLine, notices, queueCopy, streamSheet } from '../../constants/copy';
 import { useCopied } from '../motion';
@@ -267,7 +268,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                 <RadioCard
                   key={v.id}
                   title={qualityLabel(v, probe.variants)}
-                  description={v.audio === 'none' ? 'No sound' : `${(v.bandwidth / 1_000_000).toFixed(1)} Mbps`}
+                  description={v.audio === 'none' ? 'No sound' : streamBitrate(v.bandwidth)}
                   icon="file"
                   selected={v.id === variantId}
                   onPress={() => {

@@ -527,6 +527,14 @@ async function main() {
   const sc = await import('../components/browser/streamChoice.ts');
   const V = (id, height, bandwidth, estBytes, audio = 'muxed') => ({ id, height, width: null, bandwidth, codecs: null, estBytes, audio });
   const vs = [V('a', 720, 2e6, 1.5e9), V('b', 1080, 4e6, 1.2 * 1024 ** 3), V('c', 480, 1e6, null)];
+  const plain = V('single', null, 0, null);
+  check('a playlist with no height or bandwidth has no invented quality tier', sc.qualityLabel(plain, [plain]) === 'Stream');
+  const other = { ...plain, id: 'another' };
+  check('unknown alternatives are numbered rather than ranked', sc.qualityLabel(other, [plain, other]) === 'Stream 2');
+  const { streamBitrate } = await import('../constants/format.ts');
+  check('unreported stream rates are unknown', [0, -1, NaN, Infinity].every(n => streamBitrate?.(n) === 'Bitrate unknown'));
+  check('small positive stream rates never round to zero', streamBitrate?.(32000) === '32 kbps' && streamBitrate?.(512000) === '0.5 Mbps');
+  check('the stream sheet formats the advertised bitrate', read('components/browser/StreamSheet.tsx').includes('streamBitrate(v.bandwidth)'));
   check('default is the tallest', sc.defaultVariant(vs).id === 'b' && sc.defaultVariant([]) === null);
   check('default without heights is the biggest bandwidth', sc.defaultVariant([V('x', null, 1e6, null), V('y', null, 3e6, null)]).id === 'y');
   check('label has height and size', sc.qualityLabel(vs[1], vs) === '1080p · ~1.2 GB');

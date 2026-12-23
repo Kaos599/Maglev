@@ -45,7 +45,11 @@ export function isAudioOnly(v: StreamVariant): boolean {
 export function qualityName(v: StreamVariant, all: readonly StreamVariant[]): string {
   if (v.height != null) return `${v.height}p`;
   if (isAudioOnly(v)) return 'Audio only';
-  const blind = all.filter((x) => x.height == null && !isAudioOnly(x)).sort((a, b) => a.bandwidth - b.bandwidth);
+  if (!Number.isFinite(v.bandwidth) || v.bandwidth <= 0) {
+    const index = all.findIndex(x => x.id === v.id);
+    return all.length > 1 && index >= 0 ? `Stream ${index + 1}` : 'Stream';
+  }
+  const blind = all.filter((x) => x.height == null && !isAudioOnly(x) && x.bandwidth > 0 && Number.isFinite(x.bandwidth)).sort((a, b) => a.bandwidth - b.bandwidth);
   if (blind.length <= 1) return 'Medium quality';
   const i = blind.findIndex((x) => x.id === v.id);
   if (i <= 0) return 'Low quality';
