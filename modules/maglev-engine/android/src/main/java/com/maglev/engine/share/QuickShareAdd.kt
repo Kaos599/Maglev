@@ -241,6 +241,9 @@ object QuickShareAdd {
      * A refused service start is reported, not hidden: the add still happens.
      */
     fun add(c: Context, cls: ShareClass, localTorrent: String?, signedIn: Boolean = false, paused: Boolean = false): Outcome {
+        if (cls.kind == ShareKind.TORRENT_FILE && needsTorrentRepick(cls.source, localTorrent) {
+                canOpen(c, cls.source.orEmpty())
+            }) return Outcome(false, "FILE_UNREADABLE", false, false)
         if (!startEngine(c)) return Outcome(false, "ENGINE_UNAVAILABLE", false, false)
         // A paused add (Add to queue) has nothing to run, so it does not start the foreground service: the service
         // would only be turned off again at once.
