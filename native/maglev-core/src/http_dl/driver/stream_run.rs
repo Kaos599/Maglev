@@ -62,6 +62,7 @@ fn probe_fail_of(r: ResolveFail, typed_host: &str) -> ProbeFail {
     match r {
         ResolveFail::Stream(e) => ProbeFail::Stream(e),
         ResolveFail::Fetch(f) => match f {
+            FetchFail::Page => ProbeFail::Html,
             FetchFail::Status(401, _) => ProbeFail::Auth(401),
             FetchFail::Status(403, _) => ProbeFail::Refused(403),
             FetchFail::Status(s, ra) => ProbeFail::Status(s, ra),
@@ -101,6 +102,7 @@ enum TrackEnd {
 
 fn end_of_fail(f: FetchFail) -> TrackEnd {
     match f {
+        FetchFail::Page => TrackEnd::Fatal(Event::StreamRefused(DlError::NotAFile)),
         FetchFail::Status(s, ra) => TrackEnd::Status(s, ra),
         FetchFail::Send(e) => TrackEnd::Send(e),
         FetchFail::Body(_) | FetchFail::Short | FetchFail::Sink(_) => TrackEnd::Broken,
@@ -166,7 +168,7 @@ fn mobile_miss(r: &Result<Fetched, JoinError>) -> Option<MobileMiss> {
         Ok(Ok(_)) => None,
         Ok(Err(FetchFail::Status(429 | 503, ra))) => Some(MobileMiss::Busy(*ra)),
         Ok(Err(FetchFail::Status(408 | 500 | 502 | 504, _))) => Some(MobileMiss::Lost),
-        Ok(Err(FetchFail::Status(..) | FetchFail::RangeIgnored)) => Some(MobileMiss::Refused),
+        Ok(Err(FetchFail::Status(..) | FetchFail::Page | FetchFail::RangeIgnored)) => Some(MobileMiss::Refused),
         Ok(Err(_)) | Err(_) => Some(MobileMiss::Lost),
     }
 }
@@ -993,6 +995,9 @@ impl Downloads {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| crate::http_dl::rules::parse_retry_after(Some(v)));
                 return TrackEnd::Status(status, ra);
+            }
+            if fetch::is_page_response(&resp) {
+                return end_of_fail(FetchFail::Page);
             }
             let prior_bytes: u64 = runs.iter().enumerate().filter(|(i, _)| *i != ti).map(|(_, r)| r.bytes).sum();
             return match self.stream_body_with_base(c.id, resp, &file, 0, None, clock, prior_bytes).await {
