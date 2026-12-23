@@ -94,3 +94,18 @@ On Android 16:
 - Several found items or several sheets at once. Each sheet runs its own round for its own item.
 - The download's later requests (variant playlist, key, segments). They carry the same token and need the same User-Agent, which `DownloadUsesProbedPair` gives them.
 - How the re-read finds the playlist link inside the page. The model only asks whether it found one that works with the User-Agent it used.
+
+## Cancelling a sheet probe
+
+`ProbeOwner.tla` follows one generation of `StreamSheet` through the longest round. A close, replacement or retry makes its token stale. A pending call may finish. `NoNewWork` requires the number of calls started by that generation to stay fixed from that point onward.
+
+| Model action | Code |
+|---|---|
+| `Close` | Explicit close increments `token.current` before notifying the parent. Layout effect cleanup retires the previous generation on replacement or unmount. The earlier callback passed to `probeStreamWithAgents` now reports stale. |
+| `Start` | In `components/browser/streamProbe.ts`, each candidate and the refreshed URL need headers before the native probe. Three refusals can lead to a cookie lookup and one fresh link read. |
+| `Start` inside headers | `streamProbe.ts` passes the same stale check through `FoundDownload.tsx`’s `streamHeaders` to `downloadHeaders.ts`. The target cookie starts with the header build. Frame and page cookies each need another check before dispatch. |
+| `Finish` | An active round can end at a probe or an unsuccessful refresh. A stale round stops, and the sheet checks its token before using the result. |
+
+`ProbeAfterHeaders.cfg` lets a native probe start after the sheet closes during header preparation. `RefreshAfterCookie.cfg` lets the fresh read start after the sheet closes during cookie lookup. `ProbeOwnerLateFrame.cfg` and `ProbeOwnerLatePage.cfg` omit the check before the corresponding cookie lookup. Each design violates the rule. `ProbeOwner.cfg` checks the guarded round. The deferred tests in `scripts/test-browser-found-lifecycle.js` also cover shorter rounds and a live replacement.
+
+The model counts the longest header build with three distinct hosts. Missing or repeated hosts skip lookups. It assumes a monotonic generation and synchronous dispatch between awaits. It does not model React scheduling, interrupt a cookie lookup or native request already started, or prove that an outstanding call returns.

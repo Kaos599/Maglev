@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { getCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -86,7 +86,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   const url = item?.url ?? null;
   const referer = item?.referer ?? null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!url || !item) {
       // Closed: nothing is ready any more, so the space check stops reading until a stream is tapped again. A probe
       // still answering is dropped too.
@@ -123,8 +123,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         { url, pageUrl: item.pageUrl || pageUrl, referer, noReferer: item.noReferer, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent, allowLan },
         () => mine !== token.current,
       );
+      if (!outcome || mine !== token.current) return;
       const res = outcome.res;
-      if (mine !== token.current) return;
       if (res.ok) {
         accepted.current = { url: outcome.url, userAgent: outcome.userAgent };
         setProbe(res);
@@ -156,6 +156,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       }
       setPhase('error');
     })();
+    // Leaving the screen can unmount the sheet without first clearing its item.
+    return () => {
+      token.current++;
+    };
     // The item object changes with every render of the parent; the link, a later-arriving referer, and a retry decide a new probe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, referer, tries, probeStream, resolveFreshStreamLink, mediaDiagnostics]);
@@ -186,6 +190,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   // Declared before the early return: the sheet mounts with no item and gets one later, so a hook below it would change the hook count.
   const settleMorph = useMorphSettle();
+  const closeSheet = () => {
+    token.current++;
+    onClose();
+  };
   if (!it) return null;
   const adding = phase === 'adding';
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
@@ -206,8 +214,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       // The pair the probe was answered with, so the download is fetched the way the probe was.
       const ok = accepted.current;
       const startUrl = ok?.url ?? it.url;
-      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
-      if (mine !== token.current) return;
+      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) }, () => mine !== token.current);
+      if (!headers || mine !== token.current) return;
       const res = await startDownload(startUrl, {
         headers,
         ...pageUrlOption(it.pageUrl || pageUrl),
@@ -251,7 +259,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   };
 
   return (
-    <FloatingSheet visible={item != null} onClose={onClose} title={streamSheet.title} subtitle={hostOf(it.url)}>
+    <FloatingSheet visible={item != null} onClose={closeSheet} title={streamSheet.title} subtitle={hostOf(it.url)}>
       <View style={styles.body}>
         {phase === 'probing' ? (
           <View style={styles.reading} accessibilityLiveRegion="polite">
@@ -267,6 +275,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               {probe.variants.map((v) => (
                 <RadioCard
                   key={v.id}
+                  disabled={adding}
                   title={qualityLabel(v, probe.variants)}
                   description={v.audio === 'none' ? 'No sound' : streamBitrate(v.bandwidth)}
                   icon="file"
@@ -285,6 +294,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                   {probe.audioTracks.map((t, i) => (
                     <RadioCard
                       key={t.id}
+                      disabled={adding}
                       title={audioLabel(t, i)}
                       description=""
                       icon="play"
@@ -318,7 +328,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         ) : null}
 
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
+        <NoSpaceBanner admission={space} leave={(go) => { closeSheet(); afterSheetCloses(go); }} />
         {message ? <Banner tone="danger" title={message} /> : null}
 
         <View style={styles.footer}>
@@ -345,7 +355,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               disabled={adding}
             />
             {phase === 'error' ? (
-              canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={onClose} />
+              canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={closeSheet} />
             ) : (
               <View style={styles.startCell}>
                 <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || doesntFit || save.blocked} onPress={() => void start()} />

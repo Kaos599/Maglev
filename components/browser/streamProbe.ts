@@ -18,7 +18,7 @@ type Headers = NonNullable<DownloadOptions['headers']>;
 export type StreamProbeResult = EngineResult<StreamProbe>;
 
 export interface StreamProbeDeps {
-  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean }) => Promise<Headers>;
+  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean }, isStale: () => boolean) => Promise<Headers | null>;
   probeStream: (url: string, options?: DownloadOptions) => Promise<StreamProbeResult>;
   resolveFreshStreamLink: (
     frameUrl: string,
@@ -57,18 +57,21 @@ export async function probeStreamWithAgents(
   t: { url: string; pageUrl: string; referer?: string | null; noReferer?: boolean; userAgents: string[]; settingsUa: string; allowLan?: boolean },
   /** True once the caller no longer wants the answer: no further request is made. */
   isStale: () => boolean = () => false,
-): Promise<StreamProbeOutcome> {
+): Promise<StreamProbeOutcome | null> {
   const agents = t.userAgents.slice(0, MAX_STREAM_UAS);
   const base = { pageUrl: t.pageUrl, referer: t.referer, ...(t.noReferer ? { noReferer: true } : {}) };
-  const probeWith = async (url: string, userAgent: string): Promise<StreamProbeOutcome> => {
-    const headers = await deps.headersFor({ url, userAgent, ...base });
+  const probeWith = async (url: string, userAgent: string): Promise<StreamProbeOutcome | null> => {
+    if (isStale()) return null;
+    const headers = await deps.headersFor({ url, userAgent, ...base }, isStale);
+    if (!headers || isStale()) return null;
     // A local-network link the user already approved must be approved again for every probe, or the engine refuses it.
     return { res: await deps.probeStream(url, { headers, ...(t.allowLan ? { allowLan: true } : {}) }), url, userAgent };
   };
   let last: StreamProbeOutcome | null = null;
   for (const ua of agents.length ? agents : [t.settingsUa]) {
     last = await probeWith(t.url, ua);
-    if (last.res.ok || !isRefused(last.res) || isStale()) return last;
+    if (!last || isStale()) return null;
+    if (last.res.ok || !isRefused(last.res)) return last;
   }
   const failed = last as StreamProbeOutcome;
   // Every candidate was refused. One page read, with the one UA the app can name for sure.
@@ -80,8 +83,11 @@ export async function probeStreamWithAgents(
   const ua = t.settingsUa || agents[agents.length - 1] || '';
   if (!frameUrl || !ua) return failed;
   const cookie = await deps.cookieFor(frameUrl);
+  if (isStale()) return null;
   const fresh = await deps.resolveFreshStreamLink(frameUrl, t.url, ua, { cookie: cookie || null, referer: frameUrl === t.pageUrl ? null : t.pageUrl });
-  if (isStale() || !fresh.ok) return failed;
+  if (isStale()) return null;
+  if (!fresh.ok) return failed;
   const second = await probeWith(fresh.url, fresh.userAgent || ua);
+  if (!second || isStale()) return null;
   return second.res.ok || isRefused(second.res) ? second : failed;
 }
