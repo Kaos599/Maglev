@@ -59,7 +59,7 @@ stateDiagram-v2
 
 | Action | Implementation and checks |
 |---|---|
-| Choose | `VideoSites.updateLocked` compares the checksum. It can probe the installed reader, install a new one, or fail without any probe. Startup restoration enters the restore path through `verifyRecovery` after library initialization. |
+| Choose | `VideoSites.updateLocked` compares the checksum. It can probe the installed reader, install a new one, or fail without any probe. If restoring the old file fails, keep the backup. Under the read lock, refuse to run the reader until startup can restore it. Startup restoration enters the restore path through `verifyRecovery` after library initialization. |
 | Probe | `YtDlpInstall.testRun` runs the real interpreter with `--version`. `afterRestore` checks a failed release against the previous reader under the same write lock. Cancellation skips another launch and never marks the release. A failed installed probe clears the checked designation. Settings gives conditional instructions for moving Maglev itself to internal storage. |
 | Probe after a failed launch | A wrapped process start error sets `launchFailed`. `YtDlpInstall.afterRestore` still verifies the previous reader. Success returns STOPPED so `VideoSites.updateLocked` leaves the release eligible. Failure returns UNAVAILABLE with startup guidance. `YtDlpInstallTest` checks both outcomes and a genuine nonzero exit. |
 | Report | Settings reads saved history for its subtitle only. The notice uses the current worker outcome. |
@@ -84,6 +84,9 @@ The check proves execution at probe time only. It cannot prove a website works, 
 
 | Design | What it did | Result |
 |---|---|---|
+| ReaderStartup.cfg | Two callers wait for process-wide initialization or one shared page read. Stop removes an individual holder, Poll observes its departure, and Start delivers the result only to current holders. The separate QuickCard model covers killing the last holder’s page read. Each cancelled caller can stop waiting even when verification stalls. Only the waiter is released. | Independent, CanDetach and Released. |
+| KillStartup.cfg | Cancel shared verification with a single read. | Independent breaks in two steps. |
+| BlockStartup.cfg | Hold a cancelled caller until startup completes. | CanDetach breaks in one step. |
 | `ReaderCheck.cfg` | Require execution and release the waiter by its deadline. | `Execution`, `FreshNotice`, `Bounded`, `Retryable` and `Released` hold in 85 states. |
 | `BlameLaunch.cfg` | Mark the release bad after the interpreter failed to start and the previous reader ran. | `Retryable` breaks in 3 steps. |
 | `OldReport.cfg` | Announce a historical rollback for a failed check. | `FreshNotice` breaks in 3 steps. |
@@ -91,7 +94,8 @@ The check proves execution at probe time only. It cannot prove a website works, 
 | `HashOnly.cfg` | Trust matching bytes after a failed launch. | `Execution` breaks in 2 steps. |
 | `UntestedRestore.cfg` | Trust the restored file despite a failed launch. | `Execution` breaks in 2 steps. |
 | `EndlessCheck.cfg` | Leave the caller waiting when the deadline expires. | `Bounded` breaks in 2 steps. |
-| `YtDlpUpdate.cfg` | Shipped: checksum, keep `yt-dlp.prev`, swap and test-run under the write lock, roll back on failure and at start-up. | All rules hold in all 68 reachable states. |
+| `YtDlpUpdate.cfg` | Shipped: checksum, keep `yt-dlp.prev`, swap and test-run under the write lock, roll back on failure and at start-up. | All rules hold in all 71 reachable states. |
+| `IgnoreBackup.cfg` | A failed rollback leaves the rejected reader in place. Let a read run while its backup still exists. | `ReadsRunAWorkingCopy` breaks in 8 steps. |
 | `TodayUnverified.cfg` | Maglev 1.0: the library's `updateYoutubeDL` installs the download without checking it. | `NeverRunUnverified` breaks in 6 steps: Maglev gets ready, finds a newer release, the download arrives damaged, the library deletes the old copy and copies the damaged one in, and you open a video link. |
 | `TodayHalfSwap.cfg` | Maglev 1.0: the library deletes the yt-dlp folder, then copies the new file in. | `NoReadSeesHalfSwap` breaks in 5 steps: you open a video link, the daily job finds and downloads a release, and deletes the file the read is running. |
 | `TodayNoRollback.cfg` | Maglev 1.0: nothing keeps the copy in use. | `AlwaysAWorkingCopy` breaks in 4 steps: the folder is deleted before the new copy is in place. If Android closes Maglev here, the library puts back its built-in copy, a year behind the sites. |

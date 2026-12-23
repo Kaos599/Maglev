@@ -35,7 +35,7 @@ export const videoSitesCopy = {
 /** Only this check can explain its own failure. */
 export function readerStartHelp(failure: string | null | undefined): string | null {
   if (failure === 'error') return videoSitesCopy.results.unavailable;
-  if (failure === 'timeout') return videoSitesCopy.results.slowStart;
+  if (failure === 'timeout') return `The video reader took too long to start. Tap ${videoSitesCopy.add.updateNow} to try again.`;
   if (failure === 'blocked') return videoSitesCopy.notices.blocked;
   return null;
 }

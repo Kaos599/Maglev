@@ -889,6 +889,7 @@ Add a link shows these after a read. The message is `VIDEO_SITE_MESSAGES` for th
 | `SIGN_IN_FILE_UNREADABLE` | Import your cookies file again: Maglev can't open the cookies file you imported any more. | Open cookies file, Close |
 | `SIGN_IN_UNAVAILABLE` | Couldn't use your account: Maglev couldn't use your account just now. Try again. | Try again, Close |
 | `SITE_NO_FORMAT` | The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy. | Open in browser, Paste another link |
+| `SITE_RESTORE_PENDING` | Restart Maglev to restore the previous video reader. No page read can use the new copy while the backup remains. | Close |
 | `SITE_READER_FAILED` | The video reader could not start. Check the app installation under Android Settings, leaving the download folder unchanged. | Try again |
 | `SITE_JS_ENGINE_FAILED` | Can't read YouTube on this phone: The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is. | Close, Open in Maglev's browser |
 | `SITE_BLOCKS_READER` | This site is blocking Maglev: This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead. | Close, Open in Maglev's browser |

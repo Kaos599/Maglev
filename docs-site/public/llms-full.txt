@@ -715,6 +715,10 @@ Maglev could not reach the site over your current connection.
 
 Code: NETWORK
 
+### Restart Maglev to restore the previous video reader. Then open the link again.
+
+Code: SITE_RESTORE_PENDING
+
 ### The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again.
 
 Code: SITE_READER_FAILED

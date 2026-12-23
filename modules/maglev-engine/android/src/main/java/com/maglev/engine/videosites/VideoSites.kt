@@ -99,6 +99,7 @@ object VideoSites {
      * can't fix that, so it is never reported as [OUTDATED].
      */
     const val JS_ENGINE_FAILED = "SITE_JS_ENGINE_FAILED"
+    const val RESTORE_PENDING = "SITE_RESTORE_PENDING"
     const val READER_FAILED = "SITE_READER_FAILED"
     /**
      * The site answered with a check page meant to keep programs out (Bandcamp's "Client Challenge", a Cloudflare
@@ -394,7 +395,24 @@ object VideoSites {
     fun isReady(): Boolean = ready
 
     /** Starts the library now, on the caller's thread, so a card can start its clocks only once reads can run. */
-    fun prepare(context: Context) = ensureInit(context)
+    private val startup = ReaderStartup()
+
+    fun prepare(context: Context, holder: String) {
+        try {
+            ensureReadReady(context) { synchronized(readsLock) { holder in cancelledEarly } }
+        } catch (t: Throwable) {
+            synchronized(readsLock) { reserved -= holder; cancelledEarly -= holder }
+            throw t
+        }
+    }
+
+    private fun ensureReadReady(context: Context, stopped: () -> Boolean) {
+        if (!ready) {
+            val app = context.applicationContext
+            if (!startup.await(stopped) { ensureInit(app) }) throw VideoSitesException(CANCELLED, "Stopped.")
+        }
+        if (stopped()) throw VideoSitesException(CANCELLED, "Stopped.")
+    }
 
     private fun ensureInit(context: Context) {
         if (ready) return
@@ -634,7 +652,24 @@ object VideoSites {
             return hit
         }
         try {
-            if (starts) run(context, read) else read.done.await()
+            // The first caller can leave while a second holder still needs the same answer.
+            if (starts) {
+                try {
+                    val app = context.applicationContext
+                    Thread({ run(app, read) }, read.processId).apply { isDaemon = true }.start()
+                } catch (t: Throwable) {
+                    read.error = VideoSitesException(FAILED, "Couldn't start this read.")
+                    completeRead(read)
+                }
+            }
+            val held = try {
+                awaitRead(read.done) { synchronized(readsLock) { readsByHolder[holder] === read } }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                synchronized(readsLock) { if (readsByHolder[holder] === read) cancel(holder) }
+                false
+            }
+            if (!held) throw VideoSitesException(CANCELLED, "Stopped.")
             read.error?.let { throw it }
             return read.answer ?: throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         } finally {
@@ -654,13 +689,22 @@ object VideoSites {
         Log.i(YouTubePeek.TIMING_TAG, "read ${VideoHosts.hostOf(link) ?: "?"} ${android.os.SystemClock.elapsedRealtime() - began} ms $how")
     }
 
-    /** The read itself, on the caller's thread. Records the answer on [read] and wakes every holder. */
+    /** A worker that failed to start must release joiners just like a completed read. */
+    private fun completeRead(read: Read) {
+        synchronized(readsLock) {
+            read.finished = true
+            if (readsByKey[read.key] === read) readsByKey.remove(read.key)
+        }
+        read.done.countDown()
+    }
+
+    /** Records one answer for every remaining holder. */
     private fun run(context: Context, read: Read) {
         try {
             val host = VideoHosts.hostOf(read.url)
             val id = readId(read)
             val began = ReadTiming.now()
-            ensureInit(context) // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
+            ensureReadReady(context) { read.killing } // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
             ReadTiming.mark(id, host, "init", began)
             if (VideoHosts.isSnapchat(read.url)) read.target = snapchatTarget(read)
             read.answer = withPolicy(
@@ -673,11 +717,7 @@ object VideoSites {
         } catch (t: Throwable) {
             read.error = VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         } finally {
-            synchronized(readsLock) {
-                read.finished = true
-                if (readsByKey[read.key] === read) readsByKey.remove(read.key)
-            }
-            read.done.countDown()
+            completeRead(read)
         }
     }
 
@@ -898,7 +938,8 @@ object VideoSites {
         val resp = try {
             // The read lock keeps a swap of the yt-dlp file away while this runs, so the version checked for the JavaScript
             // engine is the copy that runs. The library passes the engine itself (`--js-runtimes`, see JsEngine).
-            YtDlpInstall.reading {
+            YtDlpInstall.reading(context) {
+                if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
                 val host = VideoHosts.hostOf(read.url)
                 val id = readId(read)
                 val engineBegan = ReadTiming.now()
@@ -918,6 +959,9 @@ object VideoSites {
                     ReadTiming.mark(id, host, "process", ranAt)
                 }
             }
+        } catch (e: YtDlpInstall.RestorePending) {
+            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            throw VideoSitesException(RESTORE_PENDING, "Restart Maglev to restore the previous video reader. Then open the link again.")
         } catch (e: YoutubeDL.CanceledException) {
             throw VideoSitesException(CANCELLED, "Stopped.")
         } catch (t: Throwable) {
@@ -973,7 +1017,11 @@ object VideoSites {
     private fun keepsPhotos(url: String): Boolean = VideoHosts.isInstagram(url) || VideoHosts.isPinterest(url)
 
     /** The read's errors that can mean "a post of photos" on a site [PhotoReader] reads. */
-    private val PHOTO_FALLBACK = setOf(NO_VIDEO, NOT_SUPPORTED, FAILED, OUTDATED, BLOCKS_READER, "SITE_NO_FORMAT")
+    // The independent photo reader needs neither Python nor the JavaScript engine.
+    private val PHOTO_FALLBACK = setOf(
+        NO_VIDEO, NOT_SUPPORTED, FAILED, OUTDATED, BLOCKS_READER, "SITE_NO_FORMAT",
+        READER_FAILED, JS_ENGINE_FAILED,
+    )
 
     /**
      * The read on a site with photo posts: yt-dlp first (it reads the videos); when it finds no video, the site's own
@@ -1092,14 +1140,12 @@ object VideoSites {
             val found = readsByHolder.remove(holder)
             if (found == null) {
                 // Reserved but not started yet: mark it, and the read refuses to start.
-                if (!reserved.remove(holder)) return false
-                cancelledEarly += holder
-                return true
+                return retireReservation(holder, reserved, cancelledEarly)
             }
             read = found
             read.holders -= holder
             // A hold handed over before its read was claimed: the claim must refuse (see [handOver] and [resolve]).
-            if (reserved.remove(holder)) cancelledEarly += holder
+            retireReservation(holder, reserved, cancelledEarly)
             if (read.holders.isNotEmpty() || read.finished) return true
             read.killing = true
             read.photoStop.stop()
@@ -1123,6 +1169,8 @@ object VideoSites {
 
     /** [handOver] under [readsLock]. */
     private fun handOverLocked(from: String, to: String): Boolean {
+        // During startup there may be only a reservation. The destination starts its own read in that case.
+        retireReservation(from, reserved, cancelledEarly)
         val read = readsByHolder.remove(from) ?: return false
         read.holders -= from
         if (read.finished || read.killing) return false
@@ -1666,7 +1714,7 @@ object VideoSites {
             readsByHolder[holder] = read
         }
         try {
-            ensureInit(context)
+            ensureReadReady(context) { read.killing }
             val once = { acct: Account? ->
                 runRequest(
                     context, read, acct,
@@ -1838,7 +1886,7 @@ object VideoSites {
         // A second short call: it never takes more than the read limit, or the staged subtitles end as failed.
         limitRead(holder, null)
         try {
-            ensureInit(context)
+            ensureReadReady(context) { read.killing }
             val once = { acct: Account? ->
                 runRequest(
                     context, read, acct,

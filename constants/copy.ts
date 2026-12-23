@@ -1477,6 +1477,7 @@ export const quickShareCopy = {
       SITE_UPCOMING: "This video hasn't started yet",
       NETWORK: "You're offline",
       VIDEO_SITES_OUTDATED: 'Video support needs an update',
+      SITE_RESTORE_PENDING: 'Restart Maglev',
       SITE_READER_FAILED: "Video reader couldn't start",
       SITE_JS_ENGINE_FAILED: "Can't read YouTube on this phone",
       SITE_BLOCKS_READER: 'This site is blocking Maglev',

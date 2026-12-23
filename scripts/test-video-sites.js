@@ -530,6 +530,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
       const vs2 = read(`${KT2}videosites/VideoSites.kt`);
       const pr = read(`${KT2}videosites/PhotoReader.kt`);
+      const fallback = vs2.match(/val PHOTO_FALLBACK = setOf\(([^)]+)\)/)?.[1].split(',').map(s => s.trim()) ?? [];
+      check('a failed interpreter cannot disable independent photo reads',
+        fallback.includes('READER_FAILED') && fallback.includes('JS_ENGINE_FAILED') &&
+        !fallback.includes('CANCELLED') && !fallback.includes('NEEDS_LOGIN') &&
+        vs2.includes('if (photos == null) throw e'));
       check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
       check('kotlin: only a tweet mixes its photos into a video read, and not when one item is picked', /if \(!PhotoReader\.mixes\(read\.url\) \|\| VideoHosts\.photoPosition\(read\.url\) != null\) return answer/.test(vs2) && /fun mixes\(url: String\): Boolean = siteOf\(url\) == "X"/.test(pr));
       check('kotlin: Pinterest gives its photo pins\' sizes through yt-dlp', /startsWith\("Pinterest", ignoreCase = true\)/.test(vs2) && /VideoHosts\.isInstagram\(url\) \|\| VideoHosts\.isPinterest\(url\)/.test(vs2));
@@ -826,6 +831,26 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('a failed restored launch has its own outcome', /Os.rename\(prev.path, current.path\)[\s\S]*afterRestore\(test\)[\s\S]*testRun\(context/.test(install) && updater.includes('Outcome.UNAVAILABLE'));
     check('diagnostics cannot prevent rollback when the library directory is inaccessible',
       /runCatching\s*\{[^}]*nativeLibraryDir[^}]*libpython\.so[^}]*canExecute/.test(install));
+    check('a failed rollback blocks ordinary reads and version probes inside the shared lock',
+      /r\.lock\(\)\s*try \{\s*if \(backup\.exists\(\)\) throw RestorePending\(\)\s*return block\(\)/.test(install) &&
+      install.includes('reading(prevFile(context), block)') && install.includes('TestRun = reading(context)') &&
+      updater.includes('YtDlpInstall.reading(context) {') && updater.includes('catch (e: YtDlpInstall.RestorePending)'));
+    check('both handoff paths retire a still-reserved source under the same lock',
+      /private fun handOverLocked[\s\S]{0,240}retireReservation\(from, reserved, cancelledEarly\)[\s\S]{0,100}readsByHolder.remove\(from\)/.test(updater));
+    check('the first caller and every joiner stop waiting when their own hold ends',
+      updater.includes('awaitRead(read.done) { synchronized(readsLock) { readsByHolder[holder] === read } }') &&
+      !updater.includes('if (starts) run(context, read) else read.done.await()'));
+    check('a waiting read can leave startup without stopping another reader',
+      updater.includes('startup.await(stopped)') && updater.includes('ensureReadReady(context) { read.killing }') &&
+      read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt').includes('VideoSites.prepare(app, h)'));
+    check('a cancelled read stops after shared initialization and after waiting for a file swap',
+      /startup\.await\(stopped\)[\s\S]{0,150}if \(stopped\(\)\) throw VideoSitesException\(CANCELLED/.test(updater) &&
+      /YtDlpInstall\.reading\(context\) \{\s*if \(read.killing\) throw VideoSitesException\(CANCELLED/.test(updater));
+    check('a backup prevents a successful install report until removed',
+      install.includes('if (!discardBackup(prev)) return InstallResult(Outcome.FAILED)'));
+    check('pending recovery cannot be mistaken for a photo or a retryable site failure',
+      updater.includes('throw VideoSitesException(RESTORE_PENDING,') && /Restart Maglev/.test(M.SITE_RESTORE_PENDING) &&
+      V.videoSiteErrorAction('SITE_RESTORE_PENDING').primary === 'close' && V.videoJobAction('SITE_RESTORE_PENDING') === 'show');
     check('startup repair probes after library init', /YoutubeDL.init\(context\)[\s\S]{0,600}verifyRecovery\(context\)/.test(updater));
     const copy = await import('../constants/selfUpdateCopy.ts');
     const settings = read('components/settings/VideoSiteUpdates.tsx');
@@ -938,7 +963,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('Add keeps timely launch help', errors.at(-1) === copy.videoSitesCopy.results.unavailable && !timers.size);
     update = async () => ({ ok: true, status: 'failed', failure: 'timeout' });
     await retry();
-    check('Add distinguishes a slow startup', errors.at(-1) === copy.videoSitesCopy.results.slowStart);
+    check('Add identifies a slow startup and names the visible retry action',
+      errors.at(-1).includes('took too long to start') && errors.at(-1).includes(copy.videoSitesCopy.add.updateNow) &&
+      !errors.at(-1).includes('Check now') && read('app/add-download.tsx').includes('label: videoSitesCopy.add.updateNow, onPress: () => void updateReaderAndRetry()'));
     update = () => new Promise(resolve => { late = resolve; });
     const previous = retry();
     await settle();

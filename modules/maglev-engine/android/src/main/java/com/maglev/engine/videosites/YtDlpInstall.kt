@@ -96,10 +96,19 @@ object YtDlpInstall {
     private fun prevFile(context: Context): File = File(dir(context), YoutubeDL.ytdlpBin + PREV)
 
     /** Runs [block] while no swap can happen. Many reads can run together. */
-    fun <T> reading(block: () -> T): T {
+    fun <T> reading(context: Context, block: () -> T): T = reading(prevFile(context), block)
+
+    /** An installation is provisional as long as startup would restore the previous copy. */
+    internal fun discardBackup(backup: File): Boolean = !backup.exists() || backup.delete()
+
+    internal class RestorePending : Exception()
+
+    /** A failed rename can leave the rejected copy in place after the writer releases its lock. */
+    internal fun <T> reading(backup: File, block: () -> T): T {
         val r = lock.readLock()
         r.lock()
         try {
+            if (backup.exists()) throw RestorePending()
             return block()
         } finally {
             r.unlock()
@@ -150,7 +159,7 @@ object YtDlpInstall {
     )
 
     /** The same interpreter and plugin setup as an ordinary read, including after an app move. */
-    internal fun probeInstalled(context: Context): TestRun = reading {
+    internal fun probeInstalled(context: Context): TestRun = reading(context) {
         testRun(context, VideoSites.installedVersion(context))
     }
 
@@ -211,7 +220,7 @@ object YtDlpInstall {
             }
             val test = testRun(context, expectedVersion)
             if (test.ok) {
-                prev.delete()
+                if (!discardBackup(prev)) return InstallResult(Outcome.FAILED)
                 // Reads cached by the old copy may hold what it got wrong: the next read uses the new one.
                 VideoSites.clearReadCache(context)
                 return InstallResult(Outcome.INSTALLED)

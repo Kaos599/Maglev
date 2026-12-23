@@ -11,6 +11,100 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class YtDlpInstallTest {
+    @Test fun handoffBeforeStartupFinishesRetiresOnlyTheSource() {
+        for (destination in listOf("options", "job")) {
+            val reserved = mutableSetOf("card", destination)
+            val stopped = mutableSetOf<String>()
+            assertTrue(retireReservation("card", reserved, stopped))
+            assertEquals(setOf(destination), reserved)
+            assertFalse(retireReservation("card", reserved, stopped))
+            assertTrue(retireReservation(destination, reserved, stopped))
+            assertTrue(reserved.isEmpty())
+            assertEquals(setOf("card", destination), stopped)
+        }
+    }
+
+    @Test fun droppingOneHoldDetachesWithoutReleasingTheSharedResult() {
+        val done = CountDownLatch(1)
+        val entered = CountDownLatch(2)
+        val first = java.util.concurrent.atomic.AtomicBoolean(true)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val a = pool.submit<Boolean> { awaitRead(done) { entered.countDown(); first.get() } }
+            val b = pool.submit<Boolean> { awaitRead(done) { entered.countDown(); true } }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            first.set(false)
+            assertFalse(a.get(2, TimeUnit.SECONDS))
+            assertFalse(b.isDone)
+            done.countDown()
+            assertTrue(b.get(2, TimeUnit.SECONDS))
+            assertFalse(awaitRead(done) { false })
+        } finally {
+            done.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun cancelledStartupWaiterLeavesSharedRecoveryRunning() {
+        val startup = ReaderStartup()
+        val entered = CountDownLatch(1)
+        val leave = CountDownLatch(1)
+        val secondWaiting = CountDownLatch(1)
+        val stop = java.util.concurrent.atomic.AtomicBoolean()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit<Boolean> {
+                startup.await({ stop.get() }) {
+                    entered.countDown()
+                    check(leave.await(10, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val second = pool.submit<Boolean> {
+                startup.await({ secondWaiting.countDown(); false }) { error("started twice") }
+            }
+            assertTrue(secondWaiting.await(3, TimeUnit.SECONDS))
+            stop.set(true)
+            assertFalse(first.get(2, TimeUnit.SECONDS))
+            assertFalse(second.isDone)
+            leave.countDown()
+            assertTrue(second.get(3, TimeUnit.SECONDS))
+        } finally {
+            leave.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun onlyAConfirmedBackupRemovalAllowsSuccess() {
+        val root = java.nio.file.Files.createTempDirectory("reader-backup").toFile()
+        val entry = File(root, "reader.prev")
+        try {
+            assertTrue(YtDlpInstall.discardBackup(entry))
+            entry.writeText("previous copy")
+            assertFalse(YtDlpInstall.discardBackup(root))
+            assertTrue(YtDlpInstall.discardBackup(entry))
+            assertFalse(entry.exists())
+        } finally {
+            entry.delete()
+            root.delete()
+        }
+    }
+
+    @Test fun pendingBackupPreventsExecutionUntilRecovery() {
+        val backup = File.createTempFile("reader", ".prev")
+        try {
+            backup.writeText("known working version")
+            assertThrows(YtDlpInstall.RestorePending::class.java) {
+                YtDlpInstall.reading(backup) { error("launched an unverified reader") }
+            }
+            assertEquals("known working version", backup.readText())
+            assertTrue(backup.delete())
+            assertEquals("ready", YtDlpInstall.reading(backup) { "ready" })
+        } finally {
+            backup.delete()
+        }
+    }
+
     @Test fun restoreRequiresExecution() {
         val failed = TestRun(false, "new failed")
         val restored = YtDlpInstall.afterRestore(failed) { TestRun(true) }
