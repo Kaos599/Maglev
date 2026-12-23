@@ -349,6 +349,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const keepsKt = (flow.match(/PAGE_KEEPS = setOf\(([\s\S]*?)\n\s*\)/) || [])[1] || '';
     const addSrc = read('app/add-download.tsx');
     check('a site blocking the reader keeps its own message on an unlisted page, on the card and on Add a link', keepsKt.includes('VideoSites.BLOCKS_READER') && /PAGE_READ_KEEPS[^;]*'SITE_BLOCKS_READER'/.test(addSrc));
+    check('Quick Share maps both probe failures to the quiet read and shows reader recovery from its reply',
+      /QuickShareAdd\.Answer\.Page, QuickShareAdd\.Answer\.Forbidden -> \{[\s\S]{0,900}startVideo\(url, viaPage = true, fromPage = false\)/
+        .test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt')) &&
+      keepsKt.includes('VideoSites.READER_FAILED') && keepsKt.includes('VideoSites.RESTORE_PENDING') &&
+      /errCode = codeShown\(r\.code, viaPage = via == "page"\)/.test(flow) &&
+      /val code = errCode[\s\S]{0,500}VideoErrorSteps\.of\(code\)/.test(flow));
     check('Add a link titles a blocked read "This site is blocking Maglev", not a bad link', /res\.code === 'SITE_BLOCKS_READER' \? videoReadErrorTitle\(res\.code\)/.test(addSrc) && /phase === 'error' && noVideo\)[\s\S]{0,300}title=\{errorView\?\.title \?\? empty\.addDownload\.badLink\.title\}/.test(addSrc));
     // An album link from Add a link reads on Choose videos: its error takes the code's title and steps (Open in Maglev's browser, no Try again).
     const choose = read('app/choose-videos.tsx');
@@ -1556,6 +1562,83 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     await retry();
     check('Add preserves a network hold without diagnosing a reader failure',
       errors.at(-1) === copy.videoSitesCopy.notices.blocked && lookups === 0);
+
+    // Run the actual two Add callbacks and the error card they select. Supply only the screen and bridge edges.
+    const { empty } = await import('../constants/copy.ts');
+    const { isSignInCode } = await import('../utils/signIn.ts');
+    const pageCallbacks = addReader.slice(addReader.indexOf('const readSite = useCallback('), addReader.indexOf('  // Update now:'));
+    const errorCards = addReader.slice(addReader.indexOf("  if (phase === 'error' && noVideo)"), addReader.indexOf('  // ---------- Ready: a video page'));
+    const pageJs = ts.transpileModule(addCode.slice(0, addCode.indexOf('const updateReaderAndRetry')) + pageCallbacks +
+      "function renderError() { const { phase, errorView, siteCode, noVideo, notAFile } = state; " + errorCards +
+      '}\n({ submit, renderError })', {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
+    }).outputText;
+
+    const page = 'https://example.test/video-page';
+    for (const probeCode of ['NOT_A_FILE', 'LINK_REFUSED']) {
+      for (const readerCode of ['SITE_READER_FAILED', 'SITE_RESTORE_PENDING', 'SITE_NO_VIDEO', 'SITE_NOT_SUPPORTED', 'UNRECOGNIZED_READER_ERROR', 'timeout', null]) {
+        const state = {}, reads = [], probes = [], phases = [];
+        let backs = 0;
+        const canceled = [];
+        const setters = Object.fromEntries(['AddError', 'BaseName', 'ErrorView', 'Message', 'NoVideo', 'NotAFile',
+          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem']
+          .map(key => ['set' + key, value => {
+            state[key[0].toLowerCase() + key.slice(1)] = value;
+            if (key === 'Phase') phases.push(value);
+          }]));
+        const add = require('node:vm').runInNewContext(pageJs, {
+          ...V, ...setters, state, empty, isSignInCode, probeErrorView: DC.probeErrorView,
+          token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, allowLanRef: {},
+          Promise, setTimeout: readerCode === 'timeout' ? fn => setTimeout(fn, 0) : setTimeout, clearTimeout, useCallback: fn => fn, resetState() {
+            Object.assign(state, { noVideo: false, notAFile: false, siteCode: null, errorView: null });
+          },
+          normalizeIncoming: url => url, isTorrentSource: () => false, infoHashToMagnet: () => null,
+          isDownloadLink: url => url === page, isCloudShareLink: () => false, isPlaylistUrl: () => false,
+          getLinkHeaders: async () => ({}), streamKindOfLink: () => null, loadPlaybackSupport: async () => null,
+          privateOpen: false, router: {}, probeStream() { throw Error('unexpected stream probe'); },
+          probeUrl: async url => { probes.push(url); return { ok: false, code: probeCode }; },
+          maglevEngine: {
+            videoSitesPeek: async () => null,
+            videoSitesCancel: async holder => { canceled.push(holder); },
+            videoSitesResolve: async (url, holder, fresh) => {
+              reads.push({ url, holder, fresh });
+              if (readerCode === 'timeout') return new Promise(() => {});
+              return readerCode ? { ok: false, code: readerCode } : { ok: true, json: '{"formats":[]}' };
+            },
+          },
+          React: { createElement: (type, props, child) => ({ type, props, child }) },
+          Screen: 'Screen', EmptyBlock: 'EmptyBlock', close() {}, backToInput() { backs++; },
+        });
+        await add.submit(page);
+        const { props } = add.renderError().child;
+        const label = probeCode + ' / ' + (readerCode ?? 'empty formats');
+        check('quiet Add probes and reads the same page for ' + label, probes.join() === page && reads.length === 1 &&
+          reads[0].url === page && !reads[0].fresh && state.pageRead && phases.join() === 'probing,reading,error');
+        if (readerCode === 'timeout') {
+          check('quiet Add releases only its own timed-out read after ' + probeCode,
+            canceled.length === 1 && !!reads[0].holder && canceled[0] === reads[0].holder);
+        }
+        if (readerCode === 'SITE_READER_FAILED') {
+          check('quiet Add keeps installation recovery for ' + probeCode, state.siteCode === readerCode &&
+            props.body === V.videoSiteErrorMessage(readerCode) && props.primary.label === 'Try again');
+          if (props.primary.label === 'Try again') {
+            props.primary.onPress();
+            await settle();
+            check('quiet Add retries the same page with a fresh read after ' + probeCode,
+              probes.length === 2 && reads.length === 2 && reads[1].url === page && reads[1].fresh);
+          }
+        } else if (readerCode === 'SITE_RESTORE_PENDING') {
+          check('quiet Add keeps restart guidance for ' + probeCode, state.siteCode === readerCode &&
+            props.body === V.videoSiteErrorMessage(readerCode) && props.primary.label === 'Back' && !props.secondary);
+          if (props.primary.label === 'Back') props.primary.onPress();
+          check('quiet Add leaves a pending restore without another probe after ' + probeCode, backs === 1 && probes.length === 1);
+        } else {
+          check('quiet Add preserves the original probe fallback for ' + label, state.siteCode === null &&
+            props.body === DC.probeErrorView(probeCode).body &&
+            props.primary.label === (probeCode === 'NOT_A_FILE' ? 'Open in browser' : 'Paste another link'));
+        }
+      }
+    }
 
   }
   check('module exposes videoSitesUpdate off the main thread', /AsyncFunction\("videoSitesUpdate"\)[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && mod.includes('VideoSites.versionLabel'));

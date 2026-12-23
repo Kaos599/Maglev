@@ -80,8 +80,11 @@ async function readerWait<T>(work: () => Promise<T>, ms: number): Promise<T | nu
   }
 }
 
-/** The read failures that prove a video is on an unlisted page, so they show their own message instead of "no video here". */
-const PAGE_READ_KEEPS: ReadonlySet<string> = new Set(['SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING', 'SITE_BLOCKS_READER']);
+/** Keep specific video errors and reader recovery guidance after a quiet page read. */
+const PAGE_READ_KEEPS: ReadonlySet<string> = new Set([
+  'SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING',
+  'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_RESTORE_PENDING',
+]);
 
 /** Matches the compact font-scale threshold in components/transfers/speedHold.ts (Android reports 1.3 as 1.2999999). */
 const STACK_EXT_FONT_SCALE = 1.295;
@@ -295,8 +298,7 @@ export default function AddDownloadScreen() {
       setPhase('error');
       return true;
     }
-    // On a page that isn't a known video site, only an answer that proves a video is there (sign-in, locked, old reader)
-    // gets its own message. Every other failure is "no video here" and ends as a page link always did.
+    // A quiet read keeps a known video or reader failure. Other failures use the original file probe's message.
     if (quiet && !PAGE_READ_KEEPS.has(res.code ?? '') && !isSignInCode(res.code)) return false;
     setSiteCode(res.code ?? null);
     setSiteDetails(res.details ?? null);

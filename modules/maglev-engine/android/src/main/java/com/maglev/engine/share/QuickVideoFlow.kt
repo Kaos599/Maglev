@@ -606,7 +606,7 @@ class QuickVideoFlow(
                     phase = Phase.PLAYLIST
                     playlist = null
                 } else {
-                    errCode = codeShown(r.code)
+                    errCode = codeShown(r.code, viaPage = via == "page")
                     errSite = r.site
                     errSource = r.source
                     errSnap = r.snap
@@ -617,14 +617,6 @@ class QuickVideoFlow(
         }
         host.render()
     }
-
-    /**
-     * The code a failed read shows. On a page no site-specific reader knows (the server check called it a page), only a
-     * failure that proves a video is there keeps its own message; every other one is "no video here", which has a way
-     * out (Maglev's browser) and is where a page link always ended.
-     */
-    private fun codeShown(code: String): String =
-        if (via == "page" && code !in PAGE_KEEPS) VideoSites.NOT_SUPPORTED else code
 
     /**
      * `PageGiveUp`: a guess on an unlisted page takes about 20 s, not the 60 s a known site gets. The read is killed and
@@ -1062,13 +1054,19 @@ class QuickVideoFlow(
         private const val SIGN_BROWSER_UNSUPPORTED = "SIGN_IN_BROWSER_UNSUPPORTED"
         private const val SIGN_FILE_UNREADABLE = "SIGN_IN_FILE_UNREADABLE"
         private const val SIGN_UNAVAILABLE = "SIGN_IN_UNAVAILABLE"
-        /** The failures of an unlisted page's read that prove a video is there, so they keep their own message. */
+        /** Specific read and reader failures that keep their recovery guidance on a quiet page read. */
         private val PAGE_KEEPS = setOf(
             "SITE_NEEDS_LOGIN", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "SITE_STREAM_ONLY", "STREAM_LIVE", "SITE_UPCOMING",
             "NETWORK", "LAN_ADDRESS", VideoSites.READ_TIMEOUT, VideoSites.CANCELLED, VideoSites.BLOCKS_READER,
+            VideoSites.READER_FAILED, VideoSites.RESTORE_PENDING,
             VideoSites.SIGN_IN_REFUSED, VideoSites.BLOCKED_WITH_SIGN_IN, VideoSites.RATE_LIMITED, SIGN_MISSING, SIGN_PRIVATE,
             SIGN_BROWSER_UNSUPPORTED, SIGN_FILE_UNREADABLE, SIGN_UNAVAILABLE,
         )
+
+        /** Other quiet failures use the page card with Open in Maglev's browser. */
+        internal fun codeShown(code: String, viaPage: Boolean): String =
+            if (viaPage && code !in PAGE_KEEPS) VideoSites.NOT_SUPPORTED else code
+
         private val ACTION_PHASES = setOf(Phase.PAGE_LINK, Phase.READING, Phase.SLOW, Phase.VIDEO)
 
         /** Lets a read handed to the add screen go after 3 minutes if the screen never joined it. Outlives the card. */

@@ -244,6 +244,14 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 | `AndroidKillsMaglev` | Android does this. The bar and the in-memory record die with it; Cancel in Transfers still works on the job on disk. |
 | `Done` | No code. Nothing more happens. |
 
+QuietReader covers Add a link after `NOT_A_FILE` or `LINK_REFUSED`.
+`submit` starts a quiet `readSite` and shows the original probe error for an
+unknown reply, no video, or a deadline. A reader that failed to start shows
+installation help and Try again. A pending restore shows restart guidance
+and Back. The rejected designs lose either recovery message or allow an
+unknown reply to replace the original probe error. The callback checks in
+`scripts/test-video-sites.js` cover both probe outcomes.
+
 ## What the model leaves out
 
 - **The Undo window.** Undo is offered for about 8 s after Add; the model lets you tap it at any time before the batch is dismissed.
