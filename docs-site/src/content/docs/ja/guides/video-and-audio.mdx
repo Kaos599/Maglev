@@ -1,0 +1,47 @@
+---
+title: "動画と音声のダウンロード"
+description: "Android版Maglevで動画の画質、音声言語、Audio onlyの形式（Best quality、Original、Opus、M4A、MP3）を選び、タグやカバーアートを扱う方法を説明します。"
+sidebar:
+  order: 1
+---
+
+<div class="maglev-tldr">
+  <strong>要点：</strong>動画のリンクを共有または貼り付け、画質または<strong>Audio only</strong>を選んで<strong>Download</strong>をタップします。音楽のリンクはAudioで開きます。
+</div>
+
+<figure class="maglev-shot">
+  <img src="/maglev/docs/screens/video-and-audio-01-video-sites.webp" alt="動画サイトの設定：リンクを共有したときのSave as VideoまたはAudio、1080pが選択されたVideo qualityのチップ、Sound language。" width="540" height="1200" loading="lazy" />
+</figure>
+
+Maglevは動画サポート（yt-dlp）を使って、公開されている動画や音楽のページを読み取ります。リンクを共有または貼り付けると、今使っているアプリの上に小さなカードが開き、作業の手を止めずに画質を選んでダウンロードを開始できます。形式、音声言語、ファイル名、フォルダを細かく制御したいときは**More options**をタップします。
+
+## 動画の画質と音声言語
+
+Maglevは、その動画についてサイトが実際に提供している画質を、モバイルデータを節約できる低解像度から利用可能な最も高い公開トラックまで一覧表示します。動画に複数の音声言語が含まれている場合は、開始前に**More options**画面で希望のトラックを選べます。
+
+サイトがMaglevの対応サイト一覧にない場合でも、Maglevは短時間（約20秒）かけて、動画サポートで読み取れるかどうかを確認します。直接の動画が見つからない場合は、内蔵の**Browser**タブでページを開き、動画を再生して**Find videos**から保存できるように提案します。
+
+## Audio onlyと音楽リンク
+
+音楽のリンク（YouTube Music、SoundCloud、JioSaavnなど）はデフォルトで**Audio**で開きます。動画のリンクでも、**Audio only**に切り替えれば音声だけを保存できます。
+
+**Original**の音声トラックのままなら速く、品質の劣化もありません。**Settings → Video sites**で選んだビットレートで**Opus**、**M4A**、**MP3**に変換することもできます。MP3への変換は、ダウンロードの最後にスマホがファイルをエンコードするため、少し余分に時間がかかります。サイトが提供している場合は、Maglevが曲のタグとカバーアートを保存ファイルに書き込みます。
+
+## SoundCloudのリンクをMaglevに追加するには？
+
+SoundCloudはMaglevで音楽サイトとして登録されているため、曲のリンクはVideoではなくAudioで開きます。YouTube MusicとJioSaavnのリンクも同じように動作します。Maglevはページを読み取り、提供されている音声を一覧にして、選んだ音質と形式で保存します。
+
+1. SoundCloudのリンクを共有または貼り付けます。曲、アルバム、セットのリンクは音楽として扱われ、プロフィールやフィードのリンクは他のリンクと同じように扱われます。
+2. カードは**Audio**で開き、取得される内容が表示されます。**More options**をタップすると、音質と形式を選べます。
+3. MP3で保存するには**MP3**とビットレートを選びます。
+4. **Download**をタップします。
+
+アルバムやセットのリンクでは、先に**Choose videos**が開きます。欲しい曲にチェックを入れてから音質を選びます。BandcampとAudiomackも音楽サイトです。形式の選択肢は**Best quality**、**Original**、**Opus**、**M4A**、**MP3**で、ページが提供しているものの中から選べます。
+
+## 自動更新
+
+動画サイトは頻繁にページを変更します。MaglevはWi-Fi接続時に動画サポートを自動で更新するので、アプリ全体のリリースを待たずにリンクを使い続けられます。サイトが突然使えなくなったら、**Settings → Video sites**を開いて**Check now**または**Update now**をタップしてください。
+
+## 保存できるもの
+
+Maglevは、オンデマンド配信を含む公開動画と音声を保存できます。サイトによっては、動画サポートが更新されるまで使えなくなることがあります。ライブ配信とDRM保護された動画はサイト独自のプレーヤーで再生され、Maglevはその保護を尊重します。
