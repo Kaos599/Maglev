@@ -23,7 +23,7 @@ import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
-import { actionRoute, probeErrorView } from '../utils/downloadCopy';
+import { probeErrorView } from '../utils/downloadCopy';
 import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
@@ -753,7 +753,7 @@ export default function AddDownloadScreen() {
           // BLOCKED comes from Wi-Fi only or from the VPN rule; only the first is "waiting for Wi-Fi".
           title={settings.network.wifiOnly ? empty.addDownload.waitingForNetwork.title : 'Blocked by your network settings'}
           body={errorView.body}
-          primary={{ label: 'Open settings', onPress: () => router.push(actionRoute('openNetworkSettings') ?? '/settings/network') }}
+          primary={{ label: 'Open settings', onPress: () => router.push('/settings/network') }}
           secondary={{ label: 'Add anyway', onPress: () => void start(true) }}
         />
       </Screen>

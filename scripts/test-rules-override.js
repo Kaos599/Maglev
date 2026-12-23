@@ -51,8 +51,15 @@ check('GovernanceConfig has seedOnMobileData', /seedOnMobileData: boolean/.test(
 check('Kotlin Governance reads seedOnMobileData from the module call', /seedOnMobileData = rules\["seedOnMobileData"\]/.test(mod));
 check('Kotlin persists seedOnMobileData', /putBoolean\("seedOnMobileData"/.test(host) && /getBoolean\("seedOnMobileData"/.test(host));
 
-check('governance sends seed_metered', /send\("seed_metered"/.test(host));
-check('seed_metered reuses the Wi-Fi only link check (unmeteredLink)', /seedMeteredBlocked[\s\S]{0,300}unmeteredLink/.test(host));
+const networkRules = read(kt + 'network/NetworkRules.kt');
+const governancePass = host.split('private fun evaluateGovernance(')[1]?.split('\n    }')[0]
+  .replace(/^[ \t]*\/\/[^\n]*\n/gm, '') ?? '';
+check('governance sends seed_metered', networkRules.includes('send("seed_metered", allow)') &&
+  /rules\.applyTo\([\s\S]*?\) \{ tag, allowed ->\s*val startupAllow = tag == REASON_STARTUP && allowed\s*if \(startupAllow && observedNetwork !== net\?\.snapshot\) return@applyTo false\s*val confirmed = send\(tag, allowed, force\)/.test(governancePass));
+check('seed_metered reuses the Wi-Fi only link check (unmeteredLink)',
+  networkRules.includes('val metered = known && !n.unmeteredLink') &&
+  networkRules.includes('val seedMeteredBlocked = !seedOnMobileData && metered') &&
+  networkRules.includes('val wifiBlocked = wifiOnly && metered'));
 check('summarize treats seed_metered as rule-paused', /"seed_metered" -> \{ byRules\+\+/.test(host));
 check('rule reason can be seed_metered', /"seed_metered"/.test((/val reason = when \{[\s\S]*?\n        \}/.exec(host) || [''])[0]));
 check('notification copy: seeding waits for Wi-Fi', /Paused: seeding waits for Wi-Fi/.test(notif + host));
