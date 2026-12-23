@@ -145,6 +145,573 @@ fn apply_meta_action_skips_when_user_gen_changed() {
     assert!(!m.queued);
 }
 
+fn admission_fixture(label: &str, check: impl FnOnce(&Arc<MaglevEngine>, Resolved)) {
+    let base = std::env::temp_dir().join(format!("maglev-admission-{label}-{}-{}", std::process::id(), now_ms()));
+    let sess = base.join("session");
+    let dl = base.join("dl");
+    std::fs::create_dir_all(&sess).unwrap();
+    std::fs::create_dir_all(&dl).unwrap();
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+    engine.tick_task.lock().take().unwrap().abort();
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+
+    let file = base.join("a.torrent");
+    std::fs::write(&file, b"d4:infod6:lengthi16384e4:name5:a.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee").unwrap();
+    let source = Source::File(file.to_string_lossy().into_owned());
+    let resolved = engine.run(OP_TIMEOUT, engine.resolve_source(&source, "", None)).unwrap().unwrap();
+    check(&engine, resolved);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(base);
+}
+
+fn blocked_store_runtime() -> (Runtime, std::sync::mpsc::Sender<()>) {
+    // Reserve the only blocking worker for the first poll. The JSON store's file open
+    // must yield after publication, before librqbit calls start(paused = true).
+    let io = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1).max_blocking_threads(1).enable_all().build().unwrap();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    drop(io.spawn_blocking(move || { let _ = wait.recv(); }));
+    (io, release)
+}
+
+fn suspend_at_store<F: Future>(mut add: std::pin::Pin<&mut F>) -> Runtime {
+    let (io, release) = blocked_store_runtime();
+    io.block_on(async { assert!(futures::poll!(add.as_mut()).is_pending()) });
+    drop(release);
+    io
+}
+
+#[test]
+fn governance_waits_for_initial_admission_before_resuming() {
+    admission_fixture("start", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+        engine.meta.lock().insert(id, TorrentMeta {
+            added_at: now_secs(), timing: Timing::new(), queued: true, ..Default::default()
+        });
+
+        let opts = AddOptions::default();
+        let mut add = Box::pin(engine.add_resolved(&resolved, &opts));
+        let _io = suspend_at_store(add.as_mut());
+        let h = engine.find(hash).expect("handle published before store finished");
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        // On the broken design let the premature check reach Live before resuming the add.
+        let early = !h.is_paused();
+        if early {
+            engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        }
+        let outcome = engine.run(OP_TIMEOUT, add).unwrap().unwrap();
+        assert!(matches!(outcome, AddOutcome::Added { .. }));
+        assert!(!early, "governance started a handle still owned by add_resolved");
+        engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        assert!(h.is_paused());
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Live);
+        assert_eq!(engine.handles().len(), 1);
+        assert!(engine.meta.lock().contains(id));
+    });
+}
+
+#[test]
+fn initial_admission_rejects_a_snapshot_after_store_failure() {
+    admission_fixture("stale", |engine, resolved| {
+        // Force the actual JSON flush to fail after the session published the handle.
+        std::fs::create_dir(engine.session_dir.join("session.json.tmp")).unwrap();
+        let opts = AddOptions::default();
+        let mut add = Box::pin(engine.add_resolved(&resolved, &opts));
+        let _io = suspend_at_store(add.as_mut());
+        let snapshot = engine.handles();
+        assert_eq!(snapshot.len(), 1);
+        assert!(engine.run(OP_TIMEOUT, add).unwrap().is_err());
+        assert!(engine.handles().is_empty());
+        let gated = engine.run(OP_TIMEOUT, engine.run_gates(&snapshot)).unwrap();
+        assert!(gated.contains(&resolved.info_hash), "detached handle passed the gate");
+
+        // Same hash, different session handle. Hash membership alone cannot validate a snapshot.
+        std::fs::remove_dir(engine.session_dir.join("session.json.tmp")).unwrap();
+        let retry = engine.session.add_torrent(
+            AddTorrent::from_bytes(resolved.torrent_bytes.clone()),
+            Some(AddTorrentOptions { paused: true, overwrite: true, ..Default::default() }),
+        );
+        let result = engine.run(OP_TIMEOUT, retry).unwrap().unwrap();
+        assert!(matches!(result, AddTorrentResponse::Added(_, _)));
+        let current = engine.handles();
+        assert_eq!(current.len(), 1);
+        assert!(!Arc::ptr_eq(&snapshot[0], &current[0]));
+        assert!(engine.run(OP_TIMEOUT, engine.run_gates(&snapshot)).unwrap().contains(&resolved.info_hash));
+        assert!(!engine.run(OP_TIMEOUT, engine.run_gates(&current)).unwrap().contains(&resolved.info_hash));
+    });
+}
+
+type RecheckPause = (tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>);
+
+tokio::task_local! {
+    static RECHECK_PAUSE: std::cell::RefCell<Option<RecheckPause>>;
+}
+
+pub(super) async fn pause_recheck_after_detach() {
+    if let Ok(Some((reached, release))) = RECHECK_PAUSE.try_with(|pause| pause.borrow_mut().take()) {
+        let _ = reached.send(());
+        let _ = release.await;
+    }
+}
+
+fn session_row_saved(engine: &MaglevEngine, id: &str) -> bool {
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(engine.session_dir.join("session.json")).unwrap()).unwrap();
+    saved["torrents"].as_object().unwrap().values().any(|row| row["info_hash"].as_str() == Some(id))
+}
+
+#[test]
+fn torrent_removal_preserves_the_handle_and_files_if_persistence_fails() {
+    admission_fixture("failed-remove-store", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+        engine.add_torrent(&local_pending(engine).source, r#"{"paused":true}"#).unwrap();
+        let old = engine.find(hash).unwrap();
+        engine.run(OP_TIMEOUT, old.wait_until_initialized()).unwrap().unwrap();
+        let file = old.output_folder().join("a.bin");
+        let payload = vec![9; 16_384];
+        std::fs::write(&file, &payload).unwrap();
+
+        let blocked = engine.session_dir.join("session.json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        let removal = engine.delete(id, true);
+        std::fs::remove_dir(blocked).unwrap();
+
+        assert!(removal.is_err(), "Remove acknowledged a failed session write");
+        assert!(engine.owns_handle(&old));
+        assert!(engine.meta.lock().contains(id));
+        assert!(session_row_saved(engine, id));
+        assert_eq!(std::fs::read(&file).unwrap(), payload);
+        engine.delete(id, true).unwrap();
+        assert!(!session_row_saved(engine, id));
+        assert!(!file.exists());
+    });
+}
+
+#[test]
+fn torrent_removal_cancelled_before_commit_keeps_the_handle_and_saved_row() {
+    admission_fixture("cancel-remove-store", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+        engine.add_torrent(&local_pending(engine).source, r#"{"paused":true}"#).unwrap();
+        let old = engine.find(hash).unwrap();
+        engine.run(OP_TIMEOUT, old.wait_until_initialized()).unwrap().unwrap();
+
+        // Hold a real, unrelated add at its publication write. Poll Remove
+        // once and drop it at its first wait, as the caller's timeout does.
+        let mut add = Box::pin(engine.session.add_torrent(
+            AddTorrent::from_bytes(single_file_torrent(&[9; 16_384])),
+            Some(AddTorrentOptions { paused: true, ..Default::default() }),
+        ));
+        let (io, release) = blocked_store_runtime();
+        io.block_on(async {
+            assert!(futures::poll!(add.as_mut()).is_pending());
+            assert_eq!(engine.handles().len(), 2, "the add has not reached its store");
+            let mut removal = Box::pin(engine.session.delete(TorrentIdOrHash::Hash(hash), false));
+            assert!(futures::poll!(removal.as_mut()).is_pending());
+            drop(removal);
+        });
+        let still_managed = engine.owns_handle(&old);
+        drop(release);
+        engine.run(OP_TIMEOUT, add).unwrap().unwrap();
+
+        assert!(still_managed, "dropping the pending delete detached the live handle");
+        assert!(session_row_saved(engine, id), "the cancelled delete lost the saved row");
+        engine.delete(id, false).unwrap();
+        assert!(!session_row_saved(engine, id));
+        assert_eq!(engine.handles().len(), 1);
+    });
+}
+
+#[test]
+fn torrent_removal_retries_while_recheck_has_detached_the_handle() {
+    admission_fixture("recheck-remove", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+        engine.add_torrent(&local_pending(engine).source, r#"{"paused":true}"#).unwrap();
+        let old = engine.find(hash).unwrap();
+        engine.run(OP_TIMEOUT, old.wait_until_initialized()).unwrap().unwrap();
+
+        let (reached, detached) = tokio::sync::oneshot::channel();
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let checking = engine.clone();
+        let check_id = id.clone();
+        let before = old.clone();
+        let recheck = engine.handle.spawn(RECHECK_PAUSE.scope(
+            std::cell::RefCell::new(Some((reached, wait))),
+            async move { checking.recheck_async(&check_id, hash, &before, None, None, true).await },
+        ));
+        engine.run(OP_TIMEOUT, detached).unwrap().unwrap();
+        assert!(engine.find(hash).is_none());
+        let removal = engine.delete(id, false);
+        release.send(()).unwrap();
+        engine.run(OP_TIMEOUT, recheck).unwrap().unwrap().unwrap();
+
+        assert_eq!(removal.unwrap_err().code, ErrorCode::Unsupported);
+        assert!(engine.meta.lock().contains(id), "recheck lost the row it was replacing");
+        assert!(engine.find(hash).is_some_and(|current| !Arc::ptr_eq(&old, &current)));
+        engine.delete(id, false).unwrap();
+        assert!(engine.find(hash).is_none());
+        assert!(!MetaStore::load(&engine.session_dir).contains(id));
+    });
+}
+
+#[test]
+fn torrent_removal_refuses_delayed_pending_registration() {
+    admission_fixture("delayed-register", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let pending = local_pending(engine);
+        engine.meta.lock().insert(id, TorrentMeta {
+            pending: Some(pending.clone()), added_at: now_secs(), ..Default::default()
+        });
+        let removal = engine.reserve_removal(id).unwrap();
+
+        // If the delayed registration slips through, keep it registered at the
+        // inspection boundary until this thread has observed it.
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        *engine.after_inspection.lock() = Some(Box::new(move || {
+            let _ = wait.recv_timeout(OP_TIMEOUT);
+        }));
+        engine.spawn_pending(id.clone(), pending);
+        let slipped_through = engine.pending_tasks.lock().remove(id);
+        if let Some(task) = &slipped_through {
+            task.abort();
+        }
+        drop(release);
+        if let Some(task) = slipped_through {
+            let _ = engine.run(OP_TIMEOUT, task).unwrap();
+            panic!("a pending task registered after removal cancelled the previous task");
+        }
+        drop(removal);
+        engine.delete(id, false).unwrap();
+        assert!(engine.handles().is_empty());
+        assert!(!engine.meta.lock().contains(id));
+    });
+}
+
+#[test]
+fn torrent_removal_discards_a_gate_verdict_from_a_replaced_handle() {
+    admission_fixture("stale-gate-verdict", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+        let source = local_pending(engine).source;
+        let opts = r#"{"paused":true}"#;
+        engine.add_torrent(&source, opts).unwrap();
+        let old = engine.find(hash).unwrap();
+        engine.run(OP_TIMEOUT, old.wait_until_initialized()).unwrap().unwrap();
+
+        // The old pass has already checked its handle. Remove and add the same
+        // hash before the pass can lock metadata, with the same gate indices.
+        assert!(engine.owns_handle(&old));
+        let verdict = super::gate::GateVerdict { ready: 0, mismatch: vec![0] };
+        engine.delete(id, false).unwrap();
+        engine.add_torrent(&source, opts).unwrap();
+        assert!(!Arc::ptr_eq(&old, &engine.find(hash).unwrap()));
+        engine.meta.lock().update(id, |m| {
+            m.gate = vec![0];
+            m.ready = None;
+            m.mismatch.clear();
+            m.health = None;
+        }).unwrap();
+
+        engine.publish_gate_verdict(&old, &[0], 1, &verdict);
+        let meta = engine.meta.lock();
+        let row = meta.get(id).unwrap();
+        assert_eq!(row.gate, vec![0], "the old verdict consumed the replacement's gate");
+        assert!(row.ready.is_none());
+        assert!(row.mismatch.is_empty());
+        assert_eq!(row.health, None);
+    });
+}
+
+fn finish_admission_tick(engine: &MaglevEngine, snapshot: Vec<Handle20>) {
+    engine.run(OP_TIMEOUT, async {
+        let _tick = engine.tick_lock.lock().await;
+        engine.plan_from_handles(snapshot, HashSet::new(), Duration::ZERO).await;
+    }).unwrap();
+}
+
+fn local_pending(engine: &MaglevEngine) -> PendingAdd {
+    PendingAdd {
+        source: engine.session_dir.parent().unwrap().join("a.torrent").to_string_lossy().into_owned(),
+        name: None, only_files: None, output_folder: None, sequential: false,
+        file_priorities: None, error: None, sort: Some(false), category: None,
+        sort_folders: None, folder_exact: false, foreign_left: Vec::new(), total_bytes: 0,
+    }
+}
+
+fn expired_attempt_after_retry(engine: &Arc<MaglevEngine>, id: String, pending: PendingAdd) {
+    engine.meta.lock().insert(&id, TorrentMeta {
+        pending: Some(pending.clone()), resolving_since_ms: Some(1), added_at: now_secs(), ..Default::default()
+    });
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let old = engine.clone();
+    let key = id.clone();
+    let first = engine.handle.spawn(async move {
+        wait.await.unwrap();
+        old.run_pending(key, pending).await;
+    });
+    engine.pending_tasks.lock().insert(id.clone(), first);
+    // Stop between the timeout's removal of A and its abort. Retry B has identical options.
+    engine.meta.lock().update(&id, |m| m.health = Some(HEALTH_NO_PEERS.into()));
+    let expired = engine.pending_tasks.lock().remove(&id).unwrap();
+    engine.meta.lock().update(&id, |m| {
+        m.health = None;
+        m.resolving_since_ms = Some(42);
+    });
+    let retry = engine.handle.spawn(std::future::pending::<()>());
+    let attempt = retry.id();
+    engine.pending_tasks.lock().insert(id.clone(), retry);
+    release.send(()).unwrap();
+    engine.run(OP_TIMEOUT, expired).unwrap().unwrap();
+    assert_eq!(engine.pending_tasks.lock()[&id].id(), attempt);
+    assert!(engine.handles().is_empty(), "expired attempt published during retry");
+    let row = engine.meta.lock().get(&id).cloned().unwrap();
+    assert!(row.pending.unwrap().error.is_none(), "expired error reached retry");
+    assert_eq!(row.resolving_since_ms, Some(42));
+}
+
+fn remove_during_inspection(replace: bool) {
+    admission_fixture(if replace { "replace" } else { "delete" }, |engine, resolved| {
+        let id = resolved.info_hash;
+        let pending = local_pending(engine);
+        std::fs::write(engine.default_dir.join("a.bin"), vec![0u8; 16385]).unwrap();
+        engine.meta.lock().insert(&id, TorrentMeta {
+            pending: Some(pending.clone()), added_at: now_secs(), ..Default::default()
+        });
+        let (inspected, reached) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        *engine.after_inspection.lock() = Some(Box::new(move || {
+            inspected.send(()).unwrap();
+            wait.recv_timeout(OP_TIMEOUT).unwrap();
+        }));
+        engine.spawn_pending(id.clone(), pending.clone());
+        reached.recv_timeout(OP_TIMEOUT).unwrap();
+        let old = engine.pending_tasks.lock()[&id].abort_handle();
+        engine.delete(&id, false).unwrap();
+        if replace {
+            let replacement = TorrentMeta {
+                pending: Some(pending.clone()), added_at: now_secs(), ..Default::default()
+            };
+            drop(engine.claim_fresh(&id, replacement).unwrap());
+        }
+        release.send(()).unwrap();
+        let start = Instant::now();
+        while !old.is_finished() {
+            assert!(start.elapsed() < OP_TIMEOUT);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let meta = engine.meta.lock();
+        if replace {
+            let m = meta.get(&id).unwrap();
+            assert_eq!(m.health, None, "replacement inherited the old choice");
+            assert_eq!(m.pending.as_ref().unwrap().source, pending.source);
+        } else {
+            assert!(!meta.contains(&id), "removed torrent resurrected");
+        }
+        assert!(!held_torrent_path(&engine.session_dir, &id).exists());
+    });
+}
+
+#[test]
+fn initial_admission_delete_during_inspection() {
+    remove_during_inspection(false);
+}
+
+#[test]
+fn initial_admission_replace_during_inspection() {
+    remove_during_inspection(true);
+}
+
+#[test]
+fn initial_admission_queue_mark_precedes_visibility() {
+    admission_fixture("queue", |engine, resolved| {
+        let id = resolved.info_hash;
+        let opts = r#"{"paused":true,"host_ticket":"first"}"#;
+        engine.add_torrent(&local_pending(engine).source, opts).unwrap();
+        let visible = || engine.list().unwrap()["torrents"].as_array().unwrap().iter().any(|row| row["id"] == id);
+        assert!(!visible(), "Resume all can see an unmarked torrent");
+        assert_eq!(engine.finish_torrent_add("another", true, false), TorrentTicketFinish::Failed);
+        assert!(!visible());
+        assert!(engine.delete(&id, false).is_err());
+        let gated = engine.run(OP_TIMEOUT, engine.run_gates(&engine.handles())).unwrap();
+        assert!(gated.contains(&id));
+        assert_eq!(engine.finish_torrent_add("first", false, false), TorrentTicketFinish::Published);
+        assert!(visible());
+    });
+}
+
+#[test]
+fn initial_admission_pause_all_survives_the_first_tick_after_release() {
+    admission_fixture("pause-release", |engine, resolved| {
+        let id = resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+        engine.add_torrent(&local_pending(engine).source, r#"{"host_ticket":"hidden"}"#).unwrap();
+        let handle = engine.find(hash).unwrap();
+        engine.run(OP_TIMEOUT, handle.wait_until_initialized()).unwrap().unwrap();
+        // Pause all completed with an empty list. Android stops immediately after release.
+        assert!(engine.list().unwrap()["torrents"].as_array().unwrap().is_empty());
+        assert_eq!(engine.finish_torrent_add("hidden", true, false), TorrentTicketFinish::Published);
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert!(handle.is_paused(), "tick started a torrent missed by Pause all");
+        let meta = engine.meta.lock();
+        let row = meta.get(&id).unwrap();
+        assert!(row.host_ticket.is_none());
+        assert_eq!(row.paused_by.as_deref(), Some(PAUSED_BY_USER));
+        assert!(!row.queued);
+        drop(meta);
+        let saved = MetaStore::load(&engine.session_dir);
+        assert_eq!(saved.get(&id).unwrap().paused_by.as_deref(), Some(PAUSED_BY_USER));
+    });
+}
+
+#[path = "tests/host_ticket.rs"]
+mod host_ticket;
+
+#[test]
+fn initial_admission_retry_rejects_expired_publication() {
+    admission_fixture("retry-store", |engine, resolved| {
+        expired_attempt_after_retry(engine, resolved.info_hash, local_pending(engine));
+    });
+}
+
+#[test]
+fn initial_admission_retry_rejects_expired_error() {
+    admission_fixture("retry-error", |engine, resolved| {
+        let mut pending = local_pending(engine);
+        pending.source.push_str(".missing.torrent");
+        expired_attempt_after_retry(engine, resolved.info_hash, pending);
+    });
+}
+
+#[test]
+fn initial_admission_waits_for_the_local_result_before_returning_to_android() {
+    // A real-time minute-long stall is unsuitable for CI. Pin the synchronous JNI
+    // boundary here and exercise a suspended store in the cancellation test below.
+    let source = include_str!("add.rs");
+    let local = source.split_once("let install = async move").unwrap().1
+        .split_once("self.tick_soon()").unwrap().0.split_whitespace().collect::<String>();
+    assert!(local.contains(".block_on(self.owned_install(install))"), "local install can outlive its reply: {local}");
+}
+
+#[test]
+fn initial_admission_old_snapshot_cannot_abort_a_resolved_magnet() {
+    admission_fixture("peer-timeout", |engine, resolved| {
+        let id = resolved.info_hash;
+        engine.config.lock().peer_timeout_secs = 1;
+        // Supply the resolved metainfo locally. run_pending takes the same path after lookup.
+        let pending = local_pending(engine);
+        engine.meta.lock().insert(&id, TorrentMeta {
+            pending: Some(pending.clone()), resolving_since_ms: Some(now_ms() - 2_000),
+            added_at: now_secs(), queued: true, ..Default::default()
+        });
+        let before = engine.handles();
+        assert!(before.is_empty());
+        let (io, unblock) = blocked_store_runtime();
+        let (start, registered) = tokio::sync::oneshot::channel();
+        let (published, ready) = tokio::sync::oneshot::channel();
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let (done, finished) = tokio::sync::oneshot::channel();
+        let owner = engine.clone();
+        let key = id.clone();
+        let task = io.spawn(async move {
+            registered.await.unwrap();
+            let mut add = Box::pin(owner.run_pending(key, pending));
+            assert!(futures::poll!(add.as_mut()).is_pending());
+            published.send(()).unwrap();
+            wait.await.unwrap();
+            add.await;
+            done.send(()).unwrap();
+        });
+        engine.pending_tasks.lock().insert(id.clone(), task);
+        start.send(()).unwrap();
+        engine.run(OP_TIMEOUT, ready).unwrap().unwrap();
+        drop(unblock);
+        assert_eq!(engine.handles().len(), 1);
+        finish_admission_tick(engine, before);
+        assert!(engine.pending_tasks.lock().contains_key(&id), "peer timeout aborted persistence");
+        assert_eq!(engine.delete(&id, false).unwrap_err().code, ErrorCode::Unsupported);
+        assert!(engine.pending_tasks.lock().contains_key(&id), "refused deletion aborted persistence");
+        release.send(()).unwrap();
+        engine.run(OP_TIMEOUT, finished).unwrap().unwrap();
+        let row = engine.meta.lock().get(&id).cloned().unwrap();
+        assert!(row.pending.is_none() && row.health.is_none());
+        engine.run(OP_TIMEOUT, engine.handles()[0].wait_until_initialized()).unwrap().unwrap();
+        engine.delete(&id, false).unwrap();
+        assert!(!engine.meta.lock().contains(&id));
+    });
+}
+
+#[test]
+fn initial_admission_old_snapshot_cannot_sweep_a_slow_file() {
+    admission_fixture("orphan", |engine, resolved| {
+        let id = resolved.info_hash.clone();
+        let old = TorrentMeta { added_at: now_secs() - ORPHAN_GRACE_SECS - 1, sequential: true, ..Default::default() };
+        let orphan = "0000000000000000000000000000000000000000";
+        engine.meta.lock().insert(orphan, old.clone());
+        let claim = engine.claim_fresh(&id, old).unwrap();
+        let before = engine.handles();
+        // Worker has not run yet. Its caller may already have stopped waiting.
+        finish_admission_tick(engine, before.clone());
+        assert!(!engine.meta.lock().contains(orphan), "an unowned row should still expire");
+        assert!(engine.meta.lock().contains(&id), "swept before publication");
+        assert!(engine.claim_fresh(&id, TorrentMeta::default()).is_none());
+        engine.run(OP_TIMEOUT, engine.install_fresh(claim, resolved, AddOptions::default())).unwrap().unwrap();
+        // A later pass can miss the handle and also see the reservation already released.
+        finish_admission_tick(engine, before);
+        assert!(engine.meta.lock().get(&id).unwrap().sequential);
+    });
+}
+
+#[test]
+fn initial_admission_has_one_metadata_owner_after_two_empty_reads() {
+    admission_fixture("owner", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+        // Both callers finished their optimistic check before the first insert.
+        assert!(!engine.is_known(id, hash));
+        assert!(!engine.is_known(id, hash));
+        let winner = TorrentMeta { sequential: true, added_at: now_secs(), ..Default::default() };
+        assert!(engine.claim_fresh(id, winner).is_some());
+        assert!(engine.claim_fresh(id, TorrentMeta::default()).is_none());
+        assert!(engine.meta.lock().get(id).unwrap().sequential);
+    });
+}
+
+#[test]
+fn initial_admission_outlives_a_cancelled_waiter() {
+    admission_fixture("timeout", |engine, resolved| {
+        let id = resolved.info_hash.clone();
+        let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+        let claim = engine.claim_fresh(&id, TorrentMeta { added_at: now_secs(), ..Default::default() }).unwrap();
+        let owner = engine.clone();
+        let mut install = Box::pin(async move {
+            owner.install_fresh(claim, resolved, AddOptions::default()).await
+        });
+        let _io = suspend_at_store(install.as_mut());
+        let h = engine.find(hash).expect("store must have published the handle");
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let (done, result) = tokio::sync::oneshot::channel();
+        let mut waiter = Box::pin(engine.owned_install(async move {
+            wait.await.unwrap();
+            let outcome = install.await;
+            done.send(outcome.is_ok()).unwrap();
+            outcome
+        }));
+        engine.handle.block_on(async { assert!(futures::poll!(waiter.as_mut()).is_pending()) });
+        drop(waiter); // The same drop as run() hitting the caller's deadline.
+        assert!(release.send(()).is_ok(), "the timeout dropped the install");
+        assert!(engine.run(OP_TIMEOUT, result).unwrap().unwrap());
+        engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&h, &engine.find(hash).unwrap()));
+        assert!(engine.meta.lock().contains(&id));
+        assert!(engine.admitting.lock().is_empty());
+    });
+}
+
 #[test]
 fn rules_apply_promptly_to_other_torrents_while_a_move_runs() {
     let base = std::env::temp_dir().join(format!("maglev-move-rules-{}", std::process::id()));
@@ -2431,6 +2998,40 @@ fn deferred_with_pause(label: &str, paused: bool) -> (Arc<MaglevEngine>, PathBuf
 }
 
 #[test]
+fn startup_restore_keep_files_serializes_with_retry_and_leaves_the_hash_reusable() {
+    let (engine, dir, hash, bytes) = deferred_fixture("remove-and-readd");
+    let id = hash.as_string();
+    let payload = dir.join("files/one.bin");
+    std::fs::write(&payload, vec![9; 16_384]).unwrap();
+    let file = dir.join("metadata.torrent");
+    std::fs::write(&file, bytes).unwrap();
+    let source = file.to_str().unwrap();
+    let repair = serde_json::json!({"repair_info_hash": id}).to_string();
+
+    let retry = engine.runtime.lock();
+    assert_eq!(engine.delete(&id, false).unwrap_err().code, ErrorCode::Internal);
+    assert!(engine.session.is_restore_deferred(&id));
+    assert!(engine.meta.lock().contains(&id));
+    drop(retry);
+
+    assert_eq!(engine.delete(&id, true).unwrap_err().code, ErrorCode::Unsupported);
+    engine.delete(&id, false).unwrap();
+    assert_eq!(std::fs::read(&payload).unwrap(), vec![9; 16_384]);
+    assert!(!engine.session.is_restore_deferred(&id));
+    assert!(!engine.meta.lock().contains(&id));
+    assert!(!engine.admitting.lock().contains_key(&id));
+
+    let fresh = dir.join("fresh");
+    std::fs::create_dir(&fresh).unwrap();
+    let opts = serde_json::json!({"output_folder": fresh, "paused": true, "sort": false});
+    assert!(!engine.add_torrent(source, &opts.to_string()).unwrap().repaired);
+    assert_eq!(engine.add_torrent(source, &repair).err().unwrap().code, ErrorCode::InvalidState);
+    assert_eq!(engine.find(hash).unwrap().output_folder(), fresh);
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn startup_restore_retry_preserves_longer_replacement() {
     let (engine, dir, hash, bytes) = deferred_fixture("longer");
     let id = hash.as_string();
@@ -2589,7 +3190,10 @@ fn startup_restore_repair_keeps_saved_tree_and_pause_intent() {
         let path = dir.join("metadata.torrent");
         std::fs::write(&path, bytes).unwrap();
         let other = dir.join("another-tree");
-        let opts = serde_json::json!({"repair_info_hash":id, "output_folder":other, "paused":false, "only_files":[]});
+        let opts = serde_json::json!({
+            "repair_info_hash": id,
+            "output_folder": other, "paused": false, "only_files": []
+        });
         let add = engine.add_torrent(path.to_str().unwrap(), &opts.to_string()).unwrap();
         let h = engine.find(hash).unwrap();
         engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
@@ -2600,6 +3204,7 @@ fn startup_restore_repair_keeps_saved_tree_and_pause_intent() {
         assert_eq!(serde_json::to_value(add).unwrap()["repaired"], true);
         assert!(h.is_paused());
         let m = engine.meta.lock().get(&id).unwrap().clone();
+        assert!(m.host_ticket.is_none());
         if paused {
             assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_USER));
             assert!(m.health.is_none());
@@ -2676,9 +3281,9 @@ fn startup_restore_unconfirmed_queue_cannot_restart_an_active_torrent() {
     let sidecar = dir.join(format!("{id}.torrent"));
     let session = std::fs::read(dir.join("session.json")).unwrap();
     // Quick Share before inspection, an ordinary add, and a handover without a preview.
-    let magnet = format!("magnet:?xt=urn:btih:{id}");
+    let magnet = format!("magnet:?xt=urn:btih:{id}&tr=https%3A%2F%2Ftracker.example.org%2Fannounce");
     for (src, opts, handover) in [
-        (source, r#"{"paused":true,"stats":{"via":"share"}}"#, false),
+        (source, r#"{"paused":true,"host_ticket":"ignored","stats":{"via":"share"}}"#, false),
         (source, "{}", false),
         (source, "{}", true),
         (magnet.as_str(), "{}", false),
@@ -2688,7 +3293,9 @@ fn startup_restore_unconfirmed_queue_cannot_restart_an_active_torrent() {
         } else {
             engine.add_torrent(src, opts)
         };
-        assert_eq!(result.err().map(|e| e.code), Some(ErrorCode::Duplicate));
+        let error = result.err().expect("deferred row accepted an ordinary add");
+        assert_eq!(error.code, ErrorCode::Duplicate);
+        assert_eq!(error.merged_trackers, None, "duplicate reached tracker merging");
         engine.run(OP_TIMEOUT, engine.tick()).unwrap();
         assert!(engine.find(hash).is_none());
         assert!(engine.session.is_restore_deferred(&id));
@@ -2696,7 +3303,7 @@ fn startup_restore_unconfirmed_queue_cannot_restart_an_active_torrent() {
         assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), session);
         let meta = engine.meta.lock();
         let m = meta.get(&id).unwrap();
-        assert!(m.paused_by.is_none() && m.stats.is_none());
+        assert!(m.paused_by.is_none() && m.stats.is_none() && m.host_ticket.is_none());
     }
     engine.shutdown().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
@@ -2782,3 +3389,5 @@ fn startup_restore_confirm_recheck_cleanup_respects_storage() {
     engine.shutdown().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+mod recheck_publication;

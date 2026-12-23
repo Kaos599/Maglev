@@ -177,12 +177,24 @@ async function main() {
     const tcopy = saf.slice(saf.indexOf('fun copyTorrentFileIntoTree('), saf.indexOf('data class CopyOutcome'));
     check('a file is skipped only when its bytes match, never on an equal size alone', /ownEntry != null && sameBytes\(context, ownEntry\.node, source\)/.test(tcopy) && /sameBytes\(context, sameEntry\.node, source\)/.test(tcopy) && !/\.length\(\) == source\.length\(\)/.test(tcopy) && /MessageDigest\.getInstance\("SHA-256"\)/.test(saf) && /fun copyMatches[\s\S]*?sameBytes\(/.test(saf));
     const local = host.slice(host.indexOf('private fun addLocalTorrent('), host.indexOf('private fun takeQueued('));
-    check('bound repair sends only its hash before queue, folder or stats handling',
-      /if \(opts.containsKey\("repair_info_hash"\)\)[\s\S]*?mapOf\("repair_info_hash" to expected\)[\s\S]*?return result[\s\S]*?takeQueued/.test(local));
-    check('repairs keep their queue marks and skip the requested staging tree and its automatic resume',
-      /fun freshTorrentAdd\(result: Map<String, Any\?>\) = isOk\(result\) && result\["repaired"\] != true/.test(host) &&
-      /if \(c != null && freshTorrentAdd\(added\) && addedId != null\) \{\s*NotStarted\.onAdded/.test(local) &&
-      /if \(tree != null && c != null && freshTorrentAdd\(res\)[^\n]*\{\s*ioScope\.launch \{ readTreeFilesIn/.test(local));
+    const [repair, handoff] = local.split('val queued = takeQueued(opts)');
+    check('bound repair sends only its preview hash and the host ticket',
+      /val repair = opts\.containsKey\("repair_info_hash"\)[\s\S]*opts\.clear\(\)\s*opts\["repair_info_hash"\] = hash/.test(repair) &&
+      /opts\["host_ticket"\] = ticket/.test(handoff));
+    check('repairs keep their queue marks and skip the staging import',
+      /val tree = if \(!repair && !explicitFolder && c != null\)/.test(handoff) &&
+      /val pausedForAll = if \(repair\) \{[\s\S]*shouldPauseRestoredTorrent[\s\S]*else \{[\s\S]*NotStarted\.onAdded/.test(handoff));
+    const install = handoff.indexOf('NativeCore.nativeAddTorrent(');
+    const markLock = handoff.indexOf('NotStarted.held {');
+    const queueMark = handoff.indexOf('NotStarted.onAdded(c, key, queued)');
+    const firstFinish = handoff.indexOf('finishTorrentTicket(');
+    const handoffEnds = handoff.indexOf('\n            }\n            if (!finished)', markLock);
+    check('a fresh add waits outside the queue lock and publishes its mark before releasing its ticket',
+      install >= 0 && install < markLock && markLock < queueMark && queueMark < firstFinish &&
+      firstFinish < handoffEnds);
+    check('a fresh add missed by Pause all releases its ticket paused',
+      /pauseCount != pausesBefore && !queued && !userPaused/.test(handoff) &&
+      /finishTorrentTicket\(ticket, pauseForAll = pausedForAll\)/.test(handoff));
     check('feed space checks for a new destination do not override a repaired torrent',
       /if \(!fits && freshTorrentAdd\(r\)\)[^\n]*setHealth\(it, "storage_full"\)/.test(host));
     check('the engine reads a staging folder\'s files in before the torrent starts, never over a staged file', /readTreeFilesIn\(/.test(host) && /if \(dest\.exists\(\)\) return false/.test(saf) && /opts\["paused"\] = true/.test(host));

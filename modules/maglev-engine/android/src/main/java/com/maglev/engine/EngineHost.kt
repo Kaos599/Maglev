@@ -110,6 +110,7 @@ object EngineHost {
     private const val KEY_VIDEO_HELD = "video_held_ids"
     /** Keys (`t:<id>`, `d:<id>`) of what Pause all stopped: the only ones the notification's Resume all starts. */
     private const val KEY_PAUSED_BY_ALL = "paused_by_all"
+    private const val KEY_STAGED_IMPORTS = "staged_torrent_imports"
     private const val KEY_LIMIT_DOWN = "limitDownBps"
     private const val KEY_LIMIT_UP = "limitUpBps"
     private const val SCHEDULE_STOP_DELAY_MS = 10_000L
@@ -254,8 +255,42 @@ object EngineHost {
     private var batchDoneShown: Pair<DownloadBatch.Done, PendingIntent?>? = null
     /** Guards [batchDoneShown], [batchDoneKeys] and [finishOpen] handoff: the poll thread posts a new notice while a removal or SAF copy updates it. */
     private val batchDoneLock = Any()
-    /** Memory copy of [KEY_PAUSED_BY_ALL]; null until first read. */
-    @Volatile private var pausedByAllKeys: Set<String>? = null
+    private val hostPauseAll = HostPauseAllState(
+        load = { ctx?.let(::loadStagedImports) },
+        save = { state -> ctx?.let { saveStagedImports(it, state) } == true },
+    )
+
+    private fun loadStagedImports(c: Context): HostPauseAllState.Saved {
+        val p = prefs(c)
+        val keys = p.getStringSet(KEY_PAUSED_BY_ALL, null)?.toSet().orEmpty()
+        val records = p.getString(KEY_STAGED_IMPORTS, null)?.let(Json::parseObject).orEmpty()
+        val imports = records.mapNotNull { (key, value) ->
+            val record = value as? Map<*, *> ?: return@mapNotNull null
+            val tree = record["tree"] as? String ?: return@mapNotNull null
+            val step = HostPauseAllState.Step.entries.find { it.name == record["step"] } ?: HostPauseAllState.Step.COPY
+            // A tap counted in this new process supersedes any start owed by the previous one.
+            val prepared = record["prepared"] == true || (record["prepared"] == null && record["start"] == true)
+            val start = if (!prepared && record["start"] == true) 0L else null
+            key to HostPauseAllState.Import(tree, start, step, record["manual"] == true, prepared)
+        }.toMap()
+        return HostPauseAllState.Saved(keys, imports)
+    }
+
+    private fun saveStagedImports(c: Context, state: HostPauseAllState.Saved): Boolean {
+        val imports = state.imports.mapValues { (_, plan) ->
+            mapOf(
+                "tree" to plan.tree, "start" to (plan.resumeAt != null), "step" to plan.step.name,
+                "manual" to plan.manualPause, "prepared" to plan.prepared,
+            )
+        }
+        return try {
+            prefs(c).edit().putStringSet(KEY_PAUSED_BY_ALL, HashSet(state.keys))
+                .putString(KEY_STAGED_IMPORTS, Json.toJson(imports)).commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "could not save folder imports and pauses", e)
+            false
+        }
+    }
     private var lastTileModel: TileModel? = null
     private var lastTileAt = 0L
     private var autoExitFired = false
@@ -399,6 +434,12 @@ object EngineHost {
     }
 
     private fun isOk(m: Map<String, Any?>) = m["ok"] == true
+
+    // An internal failure can be a lost reply or a timeout after Rust changed state.
+    private fun nativeReplyMayHaveApplied(result: Map<String, Any?>): Boolean {
+        val code = result["code"] as? String
+        return result["ok"] != false || code.isNullOrBlank() || code == "INTERNAL"
+    }
 
     // Replacement metadata belongs to an existing row. Its queue mark, staging tree
     // and pause state must survive the options supplied with this request.
@@ -921,6 +962,7 @@ object EngineHost {
 
     private fun shutdownEngineLocked(): Map<String, Any?> {
         shutdownEpoch.incrementAndGet()
+        hostPauseAll.retryImportsOnNextStart()
         initialized = false
         clearBlocks()
         startWarning = null
@@ -1168,7 +1210,15 @@ object EngineHost {
         ctx?.let { DebridAccounts.syncBadMarks(it, res) }
         val torrents = Json.list(res["torrents"])
         val downloads = Json.list(res["downloads"])
-        ctx?.let { NotStarted.settle(it, addsBefore, torrents, downloads) }
+        ctx?.let { c ->
+            NotStarted.settle(c, addsBefore, torrents, downloads)
+            for (row in torrents) {
+                val id = row["id"] as? String ?: continue
+                if (row["health"] != "files_foreign" && row["taking_over"] != true &&
+                    (Json.long(row["total_bytes"]) > 0 || row["state"] == "ERROR")
+                ) startStagedImport(c, id)
+            }
+        }
         detectCompletions(torrents)
         detectDownloadCompletions(downloads)
         // URL downloads count as transfers: they keep the service up and show in the notification.
@@ -1802,8 +1852,9 @@ object EngineHost {
                     // lock: a poll that still has the list from before the pause would clear the hold again.
                     synchronized(pollLock) {
                         holdForPaused = true
-                        if (torrent) call { NativeCore.nativePause(id) } else call { NativeCore.nativePauseDownload(id) }
+                        if (torrent) pauseTorrent(id) else pauseDownload(id)
                     }
+                    return@launch
                 }
                 // A resume by hand: the download is no longer Pause all's for the summary's Resume all to start.
                 "resume" -> if (torrent) resumeTorrent(id) else resumeDownload(id)
@@ -1947,17 +1998,22 @@ object EngineHost {
                 if (shutdownEpoch.get() != epoch) {
                     // A service started only for this tap goes again.
                     if (!initialized) stopService()
-                    false
+                    null
                 } else if (!engineReadyForAction("resume_all")) {
-                    false
+                    null
                 } else {
                     // Only what Pause all stopped: a download you paused by hand stays paused.
                     resumeAll(onlyPausedByAll = true)
-                    true
                 }
             }
-            if (!resumed) return@launch
-            holdForPaused = false
+            if (resumed == null) return@launch
+            if (isOk(resumed)) holdForPaused = false
+            else if (c != null) {
+                val message = resumed["message"] as? String ?: "Some downloads couldn't resume."
+                ContextCompat.getMainExecutor(c).execute {
+                    android.widget.Toast.makeText(c, message, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
             emit("onNotificationAction", mapOf("action" to "resume_all"))
             pollNow()
         }
@@ -1987,7 +2043,7 @@ object EngineHost {
      * for it, and an add made meanwhile is new work. The stop itself is counted when you tap it.
      */
     fun pauseAll(byYou: Boolean = true): Map<String, Any?> {
-        if (byYou) pauseAlls.incrementAndGet()
+        if (byYou) pauseAllRequested()
         ctx?.let {
             setWanted(it, false)
             prefs(it).edit().putBoolean(KEY_USER_PAUSED_ALL, true).apply()
@@ -2002,9 +2058,21 @@ object EngineHost {
         // A row added with Add to queue is never running, at most still being looked up: it is paused like the rest, but it
         // isn't something this tap stopped.
         for (t in Json.list(list["torrents"])) {
-            if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING") || heldByRule(t) || parkedSeed(t)) {
-                val id = t["id"] as? String ?: continue
-                val key = DownloadNoticeModel.keyOfTorrent(id)
+            val id = t["id"] as? String ?: continue
+            val key = DownloadNoticeModel.keyOfTorrent(id)
+            val checkingToStart = t["state"] == "CHECKING" && t["taking_over"] != true &&
+                t["paused_by"] == null && t["health"] == null && t["all_skipped"] != true
+            val needsNativePause = (t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING") ||
+                checkingToStart || heldByRule(t) || parkedSeed(t)
+            if (hostPauseAll.isImporting(key)) {
+                when (hostPauseAll.pauseImport(key)) {
+                    true -> if (!needsNativePause) n++
+                    null -> failed++
+                    false -> Unit
+                }
+                if (!needsNativePause) continue
+            }
+            if (needsNativePause) {
                 if (!isOk(call { NativeCore.nativePause(id) })) {
                     failed++
                 } else if (!NotStarted.waits(marks, key, t)) {
@@ -2039,24 +2107,13 @@ object EngineHost {
             }
         }
         // A second Pause all adds to the first: both sets wait for the same Resume all.
-        if (stopped.isNotEmpty()) savePausedByAll(pausedByAll() + stopped)
+        if (!hostPauseAll.remember(stopped)) failed += stopped.size
         pollNow()
         return linkedMapOf("ok" to true, "count" to n, "failed" to failed)
     }
 
     /** The keys Pause all stopped and nothing has started since. */
-    private fun pausedByAll(): Set<String> {
-        pausedByAllKeys?.let { return it }
-        val read = ctx?.let { prefs(it).getStringSet(KEY_PAUSED_BY_ALL, null)?.toSet() } ?: emptySet()
-        pausedByAllKeys = read
-        return read
-    }
-
-    @Synchronized
-    private fun savePausedByAll(keys: Set<String>) {
-        pausedByAllKeys = keys
-        ctx?.let { prefs(it).edit().putStringSet(KEY_PAUSED_BY_ALL, HashSet(keys)).apply() }
-    }
+    private fun pausedByAll(): Set<String> = hostPauseAll.keys()
 
     /**
      * [key] was started by hand or removed: it is no longer Pause all's to start. Without this, a download you resumed
@@ -2069,10 +2126,7 @@ object EngineHost {
     }
 
     /** [forgetPausedByAll] for a caller that already cleared the Not started mark before it asked Rust. */
-    private fun dropPausedByAll(key: String) {
-        val held = pausedByAll()
-        if (key in held) savePausedByAll(held - key)
-    }
+    private fun dropPausedByAll(key: String) = hostPauseAll.forget(setOf(key))
 
     /**
      * Runs Rust's part of starting or removing the item under [key] with its Not started mark already cleared and on
@@ -2090,7 +2144,7 @@ object EngineHost {
         }
     }
 
-    /** The torrent and link lists and the Not started marks, read under the lock an add holds over Rust's part and its mark. */
+    /** The torrent and link lists and the Not started marks, read under the lock used to publish queue marks. */
     private fun listWithMarks(): Pair<Map<String, Any?>, Set<String>> = NotStarted.held {
         val list = call { NativeCore.nativeListTorrents() }
         list to (ctx?.let { NotStarted.marks(it) } ?: emptySet())
@@ -2104,7 +2158,8 @@ object EngineHost {
     private val pauseAlls = AtomicLong(0)
 
     fun pauseAllRequested() {
-        pauseAlls.incrementAndGet()
+        val epoch = pauseAlls.incrementAndGet()
+        if (NativeCore.loaded) NativeCore.nativeNotifyTorrentPauseAll(epoch)
     }
 
     /**
@@ -2205,15 +2260,20 @@ object EngineHost {
      * Start all in Transfers, or their own Resume, starts those.
      */
     fun resumeAll(onlyPausedByAll: Boolean = false): Map<String, Any?> {
+        val pausesAtResume = pauseAlls.get()
         // A startup hold kept for a stop's failed pause would leave everything below held: try that pause again first.
         retryHeldStart()
-        // The list and the marks are read together under the lock an add holds over Rust's part and its mark, so an item
+        // The list and the marks are read together under the lock used to publish queue marks, so an item
         // that is added right now is either not in the list yet or already marked.
         val (list, marks) = listWithMarks()
         if (!isOk(list)) return list
         var n = 0
         var heldForRoom = 0
         var heldForOthers = 0 // held only for the transfers already writing
+        var firstFailure: Map<String, Any?>? = null
+        fun rememberFailure(result: Map<String, Any?>, fallback: Map<String, Any?> = importSaveFailure()) {
+            if (firstFailure == null) firstFailure = if (!isOk(result)) result else fallback
+        }
         val torrentRows = Json.list(list["torrents"])
             .filterNot { t -> (t["id"] as? String)?.let { NotStarted.waits(marks, DownloadNoticeModel.keyOfTorrent(it), t) } == true }
         val downloadRows = Json.list(list["downloads"])
@@ -2221,8 +2281,12 @@ object EngineHost {
         // From the notification or the tile, only what Pause all stopped starts. When none of that is still paused (the
         // tile's Resume after pauses by hand only), the tap means everything you paused, as it always did.
         val held = pausedByAll()
-        val pausedByYou = torrentRows.filter { it["state"] == "PAUSED" && (it["paused_by"] == null || it["paused_by"] == "user") }
-            .mapNotNull { (it["id"] as? String)?.let(DownloadNoticeModel::keyOfTorrent) } +
+        val pausedByYou = torrentRows.mapNotNull { row ->
+            val id = row["id"] as? String ?: return@mapNotNull null
+            val key = DownloadNoticeModel.keyOfTorrent(id)
+            val paused = row["state"] == "PAUSED" && (row["paused_by"] == null || row["paused_by"] == "user")
+            key.takeIf { paused || hostPauseAll.isImporting(key) }
+        } +
             downloadRows.filter { (it["state"] == "paused" && (it["paused_by"] == null || it["paused_by"] == "user")) || keepsPause(it) }
                 .mapNotNull { (it["id"] as? String)?.let(DownloadNoticeModel::keyOfDownload) }
         val only = if (onlyPausedByAll && pausedByYou.any { it in held }) held else null
@@ -2231,10 +2295,21 @@ object EngineHost {
             // A torrent held by a file health tag needs Recheck, not Resume: skip it.
             val health = t["health"]
             val heldByFiles = health == "files_changed" || health == "files_missing" || health == "files_foreign" || health == "files_mismatch"
-            val tid = t["id"] as? String
-            if (only != null && (tid == null || DownloadNoticeModel.keyOfTorrent(tid) !in only)) continue
+            val id = t["id"] as? String ?: continue
+            val key = DownloadNoticeModel.keyOfTorrent(id)
+            if (only != null && key !in only) continue
+            if (hostPauseAll.isImporting(key)) {
+                if (!heldByFiles && (!onlyPausedByAll || (key in held && !hostPauseAll.importPausedByHand(key)))) {
+                    if (!hostPauseAll.resumeImport(key, pausesAtResume)) rememberFailure(importSaveFailure())
+                    else ctx?.let { startStagedImport(it, id, retry = true) }
+                }
+                continue
+            }
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
-                val id = t["id"] as? String ?: continue
+                if (needsStagingRecovery(id, t)) {
+                    rememberFailure(stagingRecoveryRequired())
+                    continue
+                }
                 val folder = t["output_folder"] as? String
                 val storageBack = when (health) {
                     // The card may have come back while no receiver listened: clear the tag, then resume.
@@ -2250,33 +2325,48 @@ object EngineHost {
                 if (!storageBack) {
                     // Resume refuses while the SD card is gone and takes a full disk as freed. Hand the torrent
                     // back to its storage tag instead, so it starts by itself when the card or the space is back.
-                    call { NativeCore.nativeReleaseToHealth(id) }
+                    val res = call { NativeCore.nativeReleaseToHealth(id) }
+                    if (!hostPauseAll.completeResume(key, res, releaseToHealth = true)) {
+                        val fallback = when {
+                            res["value"] == true -> importSaveFailure()
+                            health == "storage_full" -> Json.failure("DISK_FULL", "Free up space, then resume.")
+                            else -> Json.failure("STORAGE_UNAVAILABLE", "Reconnect the download folder, then resume.")
+                        }
+                        rememberFailure(res, fallback)
+                    }
                 } else {
                     val res = call { NativeCore.nativeResume(id) }
-                    if (isOk(res)) { if (res["held"] != true) n++ else { heldForRoom++; if (res["for_others"] == true) heldForOthers++ } }
+                    if (hostPauseAll.completeResume(key, res)) {
+                        if (res["held"] != true) n++ else {
+                            heldForRoom++
+                            if (res["for_others"] == true) heldForOthers++
+                        }
+                    } else rememberFailure(res)
                 }
             }
         }
         for (d in downloadRows) {
-            if (d["state"] == "paused" && (d["paused_by"] == null || d["paused_by"] == "user")) {
-                val id = d["id"] as? String ?: continue
-                if (only != null && DownloadNoticeModel.keyOfDownload(id) !in only) continue
-                val res = call { NativeCore.nativeResumeDownload(id) }
-                if (isOk(res)) { if (res["held"] != true) n++ else { heldForRoom++; if (res["for_others"] == true) heldForOthers++ } }
-            } else if (keepsPause(d)) {
-                // A wait for its link that Pause all or Stop Maglev marked: Rust's resume takes the mark away, so the link
-                // the app reads from its page runs it. Not counted: nothing runs until that link comes.
-                val id = d["id"] as? String ?: continue
-                if (only != null && DownloadNoticeModel.keyOfDownload(id) !in only) continue
-                call { NativeCore.nativeResumeDownload(id) }
+            val id = d["id"] as? String ?: continue
+            val key = DownloadNoticeModel.keyOfDownload(id)
+            if (only != null && key !in only) continue
+            val waiting = keepsPause(d)
+            val paused = d["state"] == "paused" && (d["paused_by"] == null || d["paused_by"] == "user")
+            if (!paused && !waiting) continue
+            // A waiting link can start when it gets its URL again. Clear its mark on success, but don't count it as started.
+            val res = call { NativeCore.nativeResumeDownload(id) }
+            if (hostPauseAll.completeResume(key, res) && !waiting) {
+                if (res["held"] != true) n++ else {
+                    heldForRoom++
+                    if (res["for_others"] == true) heldForOthers++
+                }
+            } else if (!isOk(res) || key in hostPauseAll.keys()) {
+                rememberFailure(res)
             }
         }
-        // Pause all's set is used up either way: what it stopped has started, or was handed back to its rule.
-        savePausedByAll(emptySet())
         // Resume all is you starting Maglev again: queues and video jobs Stop Maglev held carry on too.
         ctx?.let { releaseVideoHold(it) }
         pollNow()
-        return linkedMapOf("ok" to true, "count" to n, "held" to heldForRoom, "held_for_others" to heldForOthers)
+        return firstFailure ?: linkedMapOf("ok" to true, "count" to n, "held" to heldForRoom, "held_for_others" to heldForOthers)
     }
 
     /** A download waiting for its link with a pause kept for it (`resume_paused`): Resume and Resume all clear it. */
@@ -2376,63 +2466,174 @@ object EngineHost {
     private fun addLocalTorrent(src: String, options: Map<String, Any?>, pausesBefore: Long): Map<String, Any?> {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
-        // Restore has no new destination, queue mark or share stats. Never
-        // reinterpret a malformed confirmation as a normal add.
-        if (opts.containsKey("repair_info_hash")) {
-            val expected = opts["repair_info_hash"] as? String ?: return Json.failure("INVALID_STATE", "Open the original .torrent file again.")
-            val result = NotStarted.held {
-                call { NativeCore.nativeAddTorrent(src, Json.toJson(mapOf("repair_info_hash" to expected))) }
-            }
-            pollNow()
-            return result
-        }
+        val repair = opts.containsKey("repair_info_hash")
+        val expected = if (repair) {
+            val hash = opts["repair_info_hash"] as? String
+                ?: return Json.failure("INVALID_STATE", "Open the original .torrent file again.")
+            opts.clear()
+            opts["repair_info_hash"] = hash
+            hash
+        } else null
+
         val queued = takeQueued(opts)
         val explicitFolder = (opts["output_folder"] as? String)?.trim()?.isNotEmpty() == true
-        if (!explicitFolder && c != null) {
-            opts["output_folder"] = StorageManager.activeTarget(c).path
-        }
-        if (!opts.containsKey("sort")) {
+        if (!repair && !opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
-        // A folder in staging mode: the tree's files are read into staging before the torrent starts, so the same
-        // check that continues Maglev's own files runs on them. It is added held for that, and started after.
-        // librqbit would otherwise make every missing staging file empty during the add, and the read never writes
-        // over a file that is there, so each of the user's files would download again.
-        val tree = if (!explicitFolder && c != null) StorageManager.activeTarget(c).takeIf { it.mode == "staging" }?.treeUri else null
+        // A picked tree starts paused while its existing files are read into staging.
+        val tree = if (!repair && !explicitFolder && c != null) {
+            val target = StorageManager.activeTarget(c)
+            opts["output_folder"] = target.path
+            target.takeIf { it.mode == "staging" }?.treeUri
+        } else null
         val userPaused = opts["paused"] == true
         if (tree != null) {
             opts["paused"] = true
             opts["keep_missing_files"] = true
         }
-        // Rust's add and the mark are one step: Resume all reads the list and the marks under the same lock, so it never
-        // sees the torrent between the two. A magnet's add only registers it, and a file's add (a web address is a file
-        // by now) is local and short. Nothing that waits on the network runs under this lock.
-        var pausedForAll = false
-        val res = NotStarted.held {
-            val added = if (TorrentFetcher.isWeb(src)) {
-                // Only without a context, which has no marks to keep either: Rust would fetch it under the lock.
-                Json.failure("NOT_INITIALIZED", "The engine is not running")
-            } else {
-                call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
+        if (TorrentFetcher.isWeb(src)) return Json.failure("NOT_INITIALIZED", "The engine is not running")
+        val ticket = java.util.UUID.randomUUID().toString()
+        opts["host_ticket"] = ticket
+        opts["host_pause_epoch"] = pausesBefore
+        val failure = Json.failure("INTERNAL", "Couldn't finish adding this torrent. Check your downloads.")
+        fun receiptId(result: Map<String, Any?>): String? {
+            if (!isOk(result) || (result["repaired"] == true) != repair) return null
+            val id = (result["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+            return id.takeIf { it == result["info_hash"] && (!repair || it == expected) }
+        }
+
+        var finished = false
+        var importKey: String? = null
+        var importSaved = false
+        var importConfirmed = false
+        var handoffError = failure
+        var installedId: String? = null
+        var addUnresolved = false
+        var queueWasMarked: Boolean? = null
+        var bulkWasMarked = false
+        fun install(): Map<String, Any?> {
+            // Native installation can wait for file inspection and persistence.
+            val added = call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
+            val res = if (receiptId(added) != null) added else call { NativeCore.nativeRecoverTorrentAdd(ticket) }
+            val newId = receiptId(res) ?: run {
+                // NOT_FOUND means Rust has no receipt to return. The add may still have committed.
+                addUnresolved = nativeReplyMayHaveApplied(added) &&
+                    (nativeReplyMayHaveApplied(res) || res["code"] == "NOT_FOUND")
+                return if (!isOk(added) && added["code"] is String) added else failure
             }
-            val addedId = added["id"] as? String
-            if (c != null && freshTorrentAdd(added) && addedId != null) {
-                NotStarted.onAdded(c, DownloadNoticeModel.keyOfTorrent(addedId), queued)
-                // A Pause all that came while the .torrent was fetched ran before this torrent was there to pause.
-                if (!queued && !userPaused && pauseAlls.get() != pausesBefore) {
-                    pausedForAll = tree != null || isOk(call { NativeCore.nativePause(addedId) })
+            val key = DownloadNoticeModel.keyOfTorrent(newId)
+            installedId = newId
+            NotStarted.held {
+                // A Pause all that counted before this handoff sees the hidden row here.
+                // A later one reads the list after publication under the marks lock.
+                bulkWasMarked = key in hostPauseAll.keys()
+                val pauseCount = pauseAlls.get()
+                val pausedForAll = if (repair) {
+                    if (pauseCount == pausesBefore) false else {
+                        val marked = c != null && key in NotStarted.marks(c)
+                        val snapshot = call { NativeCore.nativeGetDetail(newId) }["snapshot"] as? Map<*, *>
+                            ?: return@held
+                        shouldPauseRestoredTorrent(pausesBefore, pauseCount, marked, snapshot)
+                    }
+                } else {
+                    if (queued && c == null) return@held
+                    if (c != null) {
+                        queueWasMarked = key in NotStarted.marks(c)
+                        NotStarted.onAdded(c, key, queued)
+                    }
+                    pauseCount != pausesBefore && !queued && !userPaused && res["needs_choice"] == null
+                }
+                if (tree != null && res["needs_choice"] == null) {
+                    importKey = key
+                    if (!hostPauseAll.beginImport(key, tree, pauseCount, queued || userPaused, pausedForAll)) {
+                        hostPauseAll.retainUnjournaledImport(key, tree)
+                        handoffError = importSaveFailure() + ("id" to newId)
+                        return@held
+                    }
+                    importSaved = true
+                } else {
+                    if (pausedForAll && !hostPauseAll.remember(setOf(key))) {
+                        handoffError = importSaveFailure()
+                        return@held
+                    }
+                    if (!repair && !hostPauseAll.cancelImport(key)) {
+                        handoffError = importSaveFailure()
+                        return@held
+                    }
+                }
+                var outcome = finishTorrentTicket(ticket, pauseForAll = pausedForAll)
+                if (outcome == NativeCore.TICKET_FINISH_PAUSE_REQUIRED) {
+                    if (!hostPauseAll.remember(setOf(key))) {
+                        handoffError = importSaveFailure()
+                        return@held
+                    }
+                    outcome = finishTorrentTicket(ticket, pauseForAll = true)
+                }
+                finished = outcome == NativeCore.TICKET_FINISH_PUBLISHED
+                if (finished && importSaved) {
+                    importConfirmed = hostPauseAll.confirmImport(key, pauseAlls.get())
+                    if (pauseAlls.get() != pauseCount) hostPauseAll.pauseImport(key)
                 }
             }
-            added
+            if (!finished) return handoffError
+            if (importSaved && !importConfirmed) return importSaveFailure() + ("id" to newId)
+            return res
         }
-        val newId = res["id"] as? String
-        if (pausedForAll && newId != null) savePausedByAll(pausedByAll() + DownloadNoticeModel.keyOfTorrent(newId))
-        if (tree != null && c != null && freshTorrentAdd(res) && newId != null && res["needs_choice"] == null) {
-            ioScope.launch { readTreeFilesIn(c, newId, android.net.Uri.parse(tree), userPaused || pausedForAll) }
+
+        var cleanupError: Map<String, Any?>? = null
+        val result = try {
+            install()
+        } catch (e: Exception) {
+            Log.w(TAG, "torrent add handoff failed", e)
+            failure
+        } finally {
+            if (!finished) {
+                NotStarted.held {
+                    val id = installedId
+                    try {
+                        if (id != null) {
+                            val key = DownloadNoticeModel.keyOfTorrent(id)
+                            val staged = importKey != null
+                            if (importSaved && !hostPauseAll.abortImport(key, bulkWasMarked)) {
+                                cleanupError = importSaveFailure()
+                            } else if (!staged && !bulkWasMarked && !hostPauseAll.forget(setOf(key))) {
+                                cleanupError = importSaveFailure()
+                            }
+                            if (!staged && c != null) {
+                                when (queueWasMarked) {
+                                    true -> NotStarted.restore(c, key)
+                                    false -> NotStarted.clearNow(c, key)
+                                    null -> Unit
+                                }
+                            }
+                            cleanupError = cleanupError?.plus("id" to id)
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "torrent ticket marks could not be rolled back", e)
+                        cleanupError = importSaveFailure() + ("id" to id)
+                    }
+                    // Rust can publish the owned row paused without a receipt or saved Kotlin marks.
+                    val abandoned = finishTorrentTicket(ticket, pauseForAll = false, abandon = true)
+                    if (abandoned != NativeCore.TICKET_FINISH_PUBLISHED && (id != null || addUnresolved)) {
+                        val restart = Json.failure("INTERNAL", "Couldn't recover the torrent. Restart Maglev and check your downloads.")
+                        cleanupError = if (id == null) restart else restart + ("id" to id)
+                    } else if (abandoned == NativeCore.TICKET_FINISH_PUBLISHED && id == null) {
+                        cleanupError = failure
+                    }
+                }
+            }
+            pollNow()
         }
-        pollNow()
-        return res
+        return cleanupError ?: result
     }
+
+    private fun finishTorrentTicket(ticket: String, pauseForAll: Boolean, abandon: Boolean = false): Int =
+        try {
+            NativeCore.nativeFinishTorrentAdd(ticket, pauseForAll, abandon)
+        } catch (t: Throwable) {
+            Log.w(TAG, "torrent ticket finish failed", t)
+            NativeCore.TICKET_FINISH_FAILED
+        }
 
     /**
      * Takes `queued` (Add to queue) out of an add's options: the engine doesn't know it. Such an add is always paused,
@@ -2444,35 +2645,178 @@ object EngineHost {
         return queued
     }
 
-    /**
-     * Reads the files of [id] that already sit in the user's folder into staging, rechecks, then lets the torrent start
-     * (unless [userPaused]). Nothing in the folder is changed. A failure anywhere only means the torrent downloads
-     * those files again, so it always ends with the torrent started.
-     */
-    private fun readTreeFilesIn(c: Context, id: String, tree: android.net.Uri, userPaused: Boolean) {
-        try {
-            val detail = call { NativeCore.nativeGetDetail(id) }
-            val snap = detail["snapshot"] as? Map<*, *>
-            val folder = snap?.get("output_folder") as? String
-            val sortedInto = (snap?.get("sorted_into") as? String)?.takeIf { it.isNotBlank() }
-            var read = 0
-            if (isOk(detail) && folder != null && StorageManager.isStagingPath(c, folder)) {
-                val cache = SafStorageManager.SafDocumentCache()
-                for (f in Json.list(detail["files"])) {
-                    val rel = f["path"] as? String ?: continue
-                    if (f["included"] == false) continue
-                    val treeRel = if (sortedInto != null) "$sortedInto/$rel" else rel
-                    if (SafStorageManager.readIntoStaging(c, tree, treeRel, File(folder, rel), Json.long(f["length"]), cache)) read++
+    private fun importSaveFailure() =
+        Json.failure("STORAGE_UNAVAILABLE", "Maglev couldn't save the folder import or pause. Try again.")
+
+    /** Starts at most one worker per torrent, including across a shutdown in this process. */
+    private fun startStagedImport(c: Context, id: String, retry: Boolean = false, userRecheck: Boolean = false) {
+        if (!initialized || stopping.get() || startupHeldForStop) return
+        val key = DownloadNoticeModel.keyOfTorrent(id)
+        if (!hostPauseAll.isImporting(key)) return
+        val epoch = shutdownEpoch.get()
+        val attempt = NotStarted.held { hostPauseAll.claimImport(key, retry) } ?: return
+        ioScope.launch {
+            val result = try {
+                prepareStagedImport(c, id, key, attempt, epoch, userRecheck)
+            } catch (e: Exception) {
+                Log.w(TAG, "folder import failed", e)
+                Json.failure("STORAGE_UNAVAILABLE", "Couldn't read the download folder. Try Recheck again.")
+            }
+            scope.launch settle@{
+                try {
+                    if (!initialized || shutdownEpoch.get() != epoch) return@settle
+                    if (!isOk(result)) {
+                        reportImportFailure(c, id, result)
+                        return@settle
+                    }
+                    NotStarted.held {
+                        val resumeEpoch = pauseAlls.get()
+                        when (hostPauseAll.finishImport(key, attempt, resumeEpoch, stopping.get())) {
+                            true -> {
+                                if (pauseAlls.get() != resumeEpoch || stopping.get()) {
+                                    if (!hostPauseAll.remember(setOf(key))) reportImportFailure(c, id, importSaveFailure())
+                                    return@held
+                                }
+                                val resumed = call { NativeCore.nativeResume(id) }
+                                val accepted = pauseAlls.get() == resumeEpoch && !stopping.get() &&
+                                    hostPauseAll.completeResume(key, resumed)
+                                val pauseRaced = pauseAlls.get() != resumeEpoch || stopping.get()
+                                if (pauseRaced || !accepted) {
+                                    // A late tap or unreadable reply may have left the torrent running.
+                                    val paused = call { NativeCore.nativePause(id) }
+                                    val forAll = pauseRaced || pauseAlls.get() != resumeEpoch || stopping.get()
+                                    // Membership records this tap's intent. Rust still reports whether the row is paused.
+                                    val rememberPause = forAll && (isOk(paused) ||
+                                        (nativeReplyMayHaveApplied(resumed) && nativeReplyMayHaveApplied(paused)))
+                                    val membershipSaved = !rememberPause || hostPauseAll.rememberStagedBulkPause(key, attempt)
+                                    if (!isOk(paused)) {
+                                        reportImportFailure(c, id, if (membershipSaved) paused else importSaveFailure(), pauseConfirmed = false)
+                                    } else if (!membershipSaved) {
+                                        reportImportFailure(c, id, importSaveFailure())
+                                    } else if (!forAll) {
+                                        val retryAt = attempt.import.resumeAt.takeUnless { isOk(resumed) }
+                                        val saved = hostPauseAll.retryCheckedImport(key, attempt, retryAt)
+                                        reportImportFailure(c, id, if (!saved || isOk(resumed)) importSaveFailure() else resumed)
+                                    }
+                                }
+                            }
+                            null -> reportImportFailure(c, id, importSaveFailure())
+                            false -> Unit
+                        }
+                    }
+                } finally {
+                    val stale = !initialized || shutdownEpoch.get() != epoch
+                    hostPauseAll.releaseImport(key, attempt, retryNextPoll = stale)
+                    pollNow()
                 }
             }
-            // Maglev's own check, not the user's: it must not let a torrent held for missing files go.
-            if (read > 0) call { NativeCore.nativeRecheck(id, false) }
-        } catch (t: Throwable) {
-            Log.w(TAG, "could not read the folder's files into staging", t)
-        } finally {
-            if (!userPaused) call { NativeCore.nativeResume(id) }
-            pollNow()
         }
+    }
+
+    private fun prepareStagedImport(
+        c: Context, id: String, key: String, attempt: HostPauseAllState.Attempt, epoch: Long, userRecheck: Boolean,
+    ): Map<String, Any?> {
+        val ok = mapOf("ok" to true)
+        val stopped = Json.failure("NOT_INITIALIZED", "Maglev stopped during the folder import.")
+        fun stillCurrent() = initialized && shutdownEpoch.get() == epoch
+        if (!stillCurrent()) return stopped
+        var step = attempt.import.step
+        if (step == HostPauseAllState.Step.COPY) {
+            val copied = readTreeFilesIn(c, id, Uri.parse(attempt.import.tree), ::stillCurrent)
+            if (!isOk(copied)) return copied
+            if (!stillCurrent()) return stopped
+            step = if (copied["check"] == true) HostPauseAllState.Step.CHECK else HostPauseAllState.Step.READY
+            if (!hostPauseAll.saveImportStep(key, attempt, step)) return importSaveFailure()
+        }
+        if (step == HostPauseAllState.Step.CHECK || userRecheck) {
+            if (!stillCurrent()) return stopped
+            val checked = call { NativeCore.nativeRecheck(id, userRecheck) }
+            if (!isOk(checked)) return checked
+            if (!stillCurrent()) return stopped
+            if (!hostPauseAll.saveImportStep(key, attempt, HostPauseAllState.Step.READY)) return importSaveFailure()
+        }
+        return ok
+    }
+
+    /** Include files published by an interrupted copy in the next check. */
+    private fun readTreeFilesIn(
+        c: Context, id: String, tree: Uri, stillCurrent: () -> Boolean,
+    ): Map<String, Any?> {
+        val unavailable = Json.failure("STORAGE_UNAVAILABLE", "Couldn't read the download folder. Try Recheck again.")
+        val detail = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(detail)) return detail
+        val snap = detail["snapshot"] as? Map<*, *> ?: return unavailable
+        if (snap["health"] == "files_foreign") {
+            return Json.failure("FILES_MISSING", "Choose a folder for this torrent first.")
+        }
+        val folder = snap["output_folder"] as? String ?: return unavailable
+        if (!StorageManager.isStagingPath(c, folder)) return unavailable
+        val files = Json.list(detail["files"])
+        if (files.isEmpty()) return Json.failure("METADATA_TIMEOUT", "Maglev needs the torrent's files before it can check the folder.")
+        val sortedInto = (snap["sorted_into"] as? String)?.takeIf { it.isNotBlank() }
+        val cache = SafStorageManager.SafDocumentCache()
+        if (cache.root(c, tree)?.canRead() != true) return unavailable
+        var check = false
+        for (f in files) {
+            if (!stillCurrent()) return Json.failure("NOT_INITIALIZED", "Maglev stopped during the folder import.")
+            val rel = f["path"] as? String ?: continue
+            if (f["included"] == false) continue
+            val dest = File(folder, rel)
+            if (dest.isFile) {
+                check = true
+                continue
+            }
+            val treeRel = if (sortedInto != null) "$sortedInto/$rel" else rel
+            val size = Json.long(f["length"])
+            val source = SafStorageManager.findInTree(c, tree, treeRel, cache) ?: continue
+            if (!source.isFile || source.length() !in 1..size) continue
+            if (!SafStorageManager.readIntoStaging(c, tree, treeRel, dest, size, cache) && !dest.isFile) return unavailable
+            check = true
+        }
+        return mapOf("ok" to true, "check" to check)
+    }
+
+    private fun reportImportFailure(c: Context, id: String, failure: Map<String, Any?>, pauseConfirmed: Boolean = true) {
+        Log.w(TAG, "folder import needs retry: ${failure["code"]}")
+        val message = when {
+            !pauseConfirmed -> "Maglev couldn't confirm the pause. Open the torrent to check its status."
+            failure["code"] == "FILES_MISSING" -> "Open the torrent to choose where to save its files."
+            else -> "Folder import paused. Open the torrent and tap Recheck to try again."
+        }
+        if (appInForeground) {
+            ContextCompat.getMainExecutor(c).execute {
+                android.widget.Toast.makeText(c, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        } else {
+            Notifications.notifyTorrentError(c, id, message)
+        }
+    }
+
+    private fun needsStagingRecovery(id: String, snapshot: Map<*, *>): Boolean {
+        val c = ctx ?: return false
+        val folder = snapshot["output_folder"] as? String ?: return false
+        val key = DownloadNoticeModel.keyOfTorrent(id)
+        return snapshot["paused_by"] == "user" && snapshot["health"] != "files_foreign" &&
+            StorageManager.isStagingPath(c, folder) && !hostPauseAll.hasFinishedImport(key)
+    }
+
+    private fun stagingRecoveryRequired() =
+        Json.failure("UNSUPPORTED", "Open the torrent and tap Recheck to check its staged files.")
+
+    private fun stagedImportBusy(
+        id: String, userRecheck: Boolean = false, recoverUntracked: Boolean = true,
+    ): Map<String, Any?>? {
+        val key = DownloadNoticeModel.keyOfTorrent(id)
+        if (!hostPauseAll.isImporting(key)) {
+            if (!recoverUntracked || hostPauseAll.hasFinishedImport(key)) return null
+            val snapshot = call { NativeCore.nativeGetDetail(id) }["snapshot"] as? Map<*, *> ?: return null
+            if (!needsStagingRecovery(id, snapshot)) return null
+            // Without the original tree, only an explicit Recheck may recover this row.
+            if (!userRecheck) return stagingRecoveryRequired()
+            if (!hostPauseAll.recoverStagingCheck(key)) return importSaveFailure()
+        }
+        ctx?.let { startStagedImport(it, id, retry = true, userRecheck = userRecheck) }
+        return Json.failure("UNSUPPORTED", "Maglev is preparing this torrent's files. Try again in a moment.")
     }
 
     fun deleteTorrent(id: String, deleteFiles: Boolean): Map<String, Any?> {
@@ -2483,7 +2827,14 @@ object EngineHost {
         // Delete with files removes the copies Maglev recorded in the user's folder, and nothing else there.
         // They are removed from the folder the record names, while access to it is still held; with no known folder nothing is.
         val copies = if (deleteFiles) ctx?.let { StorageManager.copiesToDelete(it, id) } else null
-        val res = clearedFirst(DownloadNoticeModel.keyOfTorrent(id)) { call { NativeCore.nativeDelete(id, deleteFiles) } }
+        val key = DownloadNoticeModel.keyOfTorrent(id)
+        val res = clearedFirst(key) {
+            if (hostPauseAll.importIsActive(key)) {
+                Json.failure("UNSUPPORTED", "Maglev is preparing this torrent's files. Try removing it again in a moment.")
+            } else {
+                call { NativeCore.nativeDelete(id, deleteFiles) }.also { if (isOk(it)) hostPauseAll.cancelImport(key) }
+            }
+        }
         if (isOk(res)) {
             val c = ctx
             if (copies != null && c != null) {
@@ -3045,6 +3396,7 @@ object EngineHost {
      * checks free space for a cross-volume move, then asks Rust to move. Never changes the default download folder.
      */
     fun moveStorage(id: String, target: Map<String, Any?>): Map<String, Any?> {
+        stagedImportBusy(id, recoverUntracked = false)?.let { return it }
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         val dest: String = when (target["kind"]) {
             "default" -> StorageManager.resolveDefaultDownloadDir(c).first.absolutePath
@@ -3277,11 +3629,17 @@ object EngineHost {
                 "pickAt" to com.maglev.engine.storage.Takeover.pickAt(java.io.File(StorageManager.activeTarget(c).path), folder),
             )
         }
-        startTakeOver(c, id, tree)
+        if (!startTakeOver(c, id, tree)) return importSaveFailure()
         return mapOf("ok" to true, "needsFolder" to false)
     }
 
-    private fun startTakeOver(c: Context, id: String, tree: android.net.Uri?) {
+    private fun startTakeOver(c: Context, id: String, tree: android.net.Uri?): Boolean {
+        val key = DownloadNoticeModel.keyOfTorrent(id)
+        if (hostPauseAll.isImporting(key)) {
+            val snapshot = call { NativeCore.nativeGetDetail(id) }["snapshot"] as? Map<*, *>
+            if (snapshot?.get("health") != "files_foreign" && snapshot?.get("taking_over") != true) return false
+            if (!NotStarted.held { hostPauseAll.releaseImportForChoice(key) }) return false
+        }
         ioScope.launch {
             // Continue starts the torrent once its files are over, also one that was added with Add to queue.
             if (isOk(call { NativeCore.nativeTakeOver(id, com.maglev.engine.storage.Takeover.Io(c, tree)) })) {
@@ -3290,6 +3648,7 @@ object EngineHost {
             pollNow()
         }
         pollNow()
+        return true
     }
 
     /**
@@ -3330,6 +3689,13 @@ object EngineHost {
 
     /** [action] is `stop`, `again`, `folder`, `recheck`, `skip_mismatch` or `replace_mismatch`; [dir] is only read by `folder`. */
     fun resolveFiles(id: String, action: String, indices: List<Int>, dir: String): Map<String, Any?> {
+        val key = DownloadNoticeModel.keyOfTorrent(id)
+        val isImporting = hostPauseAll.isImporting(key)
+        val foreignChoice = if (isImporting && action == "folder") {
+            val snapshot = call { NativeCore.nativeGetDetail(id) }["snapshot"] as? Map<*, *>
+            snapshot?.get("health") == "files_foreign"
+        } else false
+        if (isImporting && !foreignChoice) stagedImportBusy(id, recoverUntracked = false)?.let { return it }
         // Replace for another app's files a take-over left: the engine can't delete them by path, so they go through
         // the folder the person allowed first.
         if (action == "replace_mismatch") {
@@ -3356,6 +3722,12 @@ object EngineHost {
             SafStorageManager.takePersistablePermission(c, uri)
             target = SafStorageManager.treeToPosixPath(uri)
                 ?: return Json.failure("FILES_MISSING", "Maglev can't read that folder directly. Pick a folder on this phone.")
+        }
+        if (foreignChoice) {
+            NotStarted.held {
+                if (hostPauseAll.importIsActive(key)) return@held false
+                hostPauseAll.releaseImportForChoice(key)
+            }.let { allowed -> if (!allowed) return importSaveFailure() }
         }
         resolvesInFlight.incrementAndGet()
         val res = try {
@@ -3849,11 +4221,14 @@ object EngineHost {
             return refreshed
         }
         val forAll = !paused && pauseAlls.get() != pausesBefore
-        if (forAll && isOk(call { NativeCore.nativePauseDownload(id) })) savePausedByAll(pausedByAll() + key)
+        if (forAll && isOk(call { NativeCore.nativePauseDownload(id) })) hostPauseAll.remember(setOf(key))
         return linkedMapOf("ok" to true, "id" to id, "refreshed" to true)
     }
 
-    fun pauseDownload(id: String) = call { NativeCore.nativePauseDownload(id) }.also { pollNow() }
+    fun pauseDownload(id: String) = call { NativeCore.nativePauseDownload(id) }.also {
+        if (isOk(it)) dropPausedByAll(DownloadNoticeModel.keyOfDownload(id))
+        pollNow()
+    }
     fun resumeDownload(id: String): Map<String, Any?> {
         val key = DownloadNoticeModel.keyOfDownload(id)
         return clearedFirst(key) { call { NativeCore.nativeResumeDownload(id) } }.also {
@@ -3901,8 +4276,18 @@ object EngineHost {
         }
     }
 
+    /** Persist a manual Pause before asking Rust, even if the native reply will fail. */
+    fun pauseTorrent(id: String): Map<String, Any?> {
+        val key = DownloadNoticeModel.keyOfTorrent(id)
+        if (!hostPauseAll.pauseImportByHand(key)) return importSaveFailure()
+        val res = call { NativeCore.nativePause(id) }
+        pollNow()
+        return if (isOk(res) && !hostPauseAll.forget(setOf(key))) importSaveFailure() else res
+    }
+
     /** Resume one torrent by hand. */
     fun resumeTorrent(id: String): Map<String, Any?> {
+        stagedImportBusy(id)?.let { return it }
         freedAtStopRefusal(id)?.let { return it }
         val key = DownloadNoticeModel.keyOfTorrent(id)
         return clearedFirst(key) { call { NativeCore.nativeResume(id) } }.also {
@@ -3911,8 +4296,15 @@ object EngineHost {
         }
     }
 
+    /** Only the import worker may check a torrent while its staging files are being prepared. */
+    fun recheckTorrent(id: String): Map<String, Any?> {
+        stagedImportBusy(id, userRecheck = true)?.let { return it }
+        return call { NativeCore.nativeRecheck(id, true) }.also { pollNow() }
+    }
+
     /** Resume one torrent and exempt it from the rule pauses. */
     fun resumeAnyway(id: String): Map<String, Any?> {
+        stagedImportBusy(id)?.let { return it }
         freedAtStopRefusal(id)?.let { return it }
         return resumeExempt(DownloadNoticeModel.keyOfTorrent(id)) { NativeCore.nativeResumeAnyway(id) }
     }
@@ -4303,6 +4695,7 @@ object EngineHost {
         startSafTempSweep(c)
         for (t in torrents) {
             val id = t["id"] as? String ?: continue
+            if (hostPauseAll.isImporting(DownloadNoticeModel.keyOfTorrent(id))) continue
             val folder = t["output_folder"] as? String ?: continue
             val sortedInto = (t["sorted_into"] as? String)?.takeIf { it.isNotBlank() }
             if (!isFinished(t)) continue
@@ -4847,4 +5240,265 @@ object EngineHost {
             Log.w(TAG, "event $name not delivered: ${t.message}")
         }
     }
+}
+
+/** Saves the bulk-pause keys and the next unfinished step of each folder import together. */
+internal class HostPauseAllState(
+    private val load: () -> Saved?,
+    private val save: (Saved) -> Boolean,
+) {
+    enum class Step { COPY, CHECK, READY, DONE }
+    data class Import(
+        val tree: String, val resumeAt: Long?, val step: Step = Step.COPY,
+        val manualPause: Boolean = false, val prepared: Boolean = false,
+    )
+    data class Saved(val keys: Set<String> = emptySet(), val imports: Map<String, Import> = emptyMap())
+    class Attempt(val import: Import)
+
+    private var saved: Saved? = null
+    private val attempts = HashMap<String, Attempt>()
+    private val attempted = HashSet<String>()
+    private val suppressedStarts = HashSet<String>()
+    private val preparedStarts = HashMap<String, Long>()
+    private val unjournaled = HashMap<String, Import>()
+
+    private fun state(): Saved = saved ?: load()?.also { saved = it } ?: Saved()
+
+    private fun write(next: Saved): Boolean {
+        if (next == state()) return true
+        if (!save(next)) return false
+        saved = next
+        return true
+    }
+
+    @Synchronized
+    fun keys(): Set<String> = state().keys
+
+    @Synchronized
+    fun remember(added: Set<String>): Boolean = write(state().copy(keys = keys() + added))
+
+    @Synchronized
+    fun forget(removed: Set<String>): Boolean = write(state().copy(keys = keys() - removed))
+
+    /** A failed resume keeps its mark. A storage handoff must confirm it took over the pause. */
+    @Synchronized
+    fun completeResume(key: String, result: Map<String, Any?>, releaseToHealth: Boolean = false): Boolean {
+        if (result["ok"] != true || (releaseToHealth && result["value"] != true)) return false
+        return forget(setOf(key))
+    }
+
+    @Synchronized
+    fun beginImport(key: String, tree: String, pausesBefore: Long, paused: Boolean, forAll: Boolean): Boolean {
+        val current = state()
+        val plan = Import(tree, null, manualPause = paused, prepared = true)
+        if (!write(current.copy(
+                keys = if (forAll) current.keys + key else current.keys,
+                imports = current.imports + (key to plan),
+            ))) return false
+        preparedStarts.remove(key)
+        if (!paused && !forAll) preparedStarts[key] = pausesBefore
+        unjournaled.remove(key)
+        attempted.remove(key)
+        suppressedStarts.remove(key)
+        return true
+    }
+
+    /** Only the caller that received the native finish acknowledgement can arm this start. */
+    @Synchronized
+    fun confirmImport(key: String, pauseCount: Long): Boolean {
+        val current = state()
+        val plan = current.imports[key]?.takeIf { it.prepared } ?: return false
+        val requestedAt = preparedStarts.remove(key)
+        val keys = if (requestedAt != null && requestedAt != pauseCount) current.keys + key else current.keys
+        val confirmed = plan.copy(prepared = false, resumeAt = requestedAt?.takeIf { it == pauseCount })
+        return write(current.copy(keys = keys, imports = current.imports + (key to confirmed)))
+    }
+
+    /** A refused initial save still leaves a live gate until the original folder can be saved. */
+    @Synchronized
+    fun retainUnjournaledImport(key: String, tree: String) {
+        preparedStarts.remove(key)
+        unjournaled[key] = Import(tree, null, manualPause = true)
+    }
+
+    @Synchronized
+    fun recoverStagingCheck(key: String): Boolean {
+        if (isImporting(key) || hasFinishedImport(key)) return true
+        val current = state()
+        return write(current.copy(imports = current.imports + (key to Import("", null, Step.CHECK, manualPause = true))))
+    }
+
+    @Synchronized
+    fun isImporting(key: String): Boolean =
+        key in unjournaled || state().imports[key]?.let { it.step != Step.DONE } == true
+
+    @Synchronized
+    fun hasFinishedImport(key: String): Boolean = key !in unjournaled && state().imports[key]?.step == Step.DONE
+
+    @Synchronized
+    fun importPausedByHand(key: String): Boolean =
+        key in unjournaled || state().imports[key]?.manualPause == true || key in suppressedStarts
+
+    @Synchronized
+    fun importIsActive(key: String): Boolean = key in attempts
+
+    @Synchronized
+    fun claimImport(key: String, retry: Boolean): Attempt? {
+        if (key in attempts || (!retry && key in attempted)) return null
+        val current = state()
+        val unsaved = unjournaled[key]
+        val plan = unsaved ?: current.imports[key] ?: return null
+        if (plan.step == Step.DONE) return null
+        if (unsaved != null) {
+            if (!retry || !write(current.copy(imports = current.imports + (key to unsaved)))) return null
+            unjournaled.remove(key)
+        }
+        attempted.add(key)
+        return Attempt(plan).also { attempts[key] = it }
+    }
+
+    @Synchronized
+    fun releaseImport(key: String, attempt: Attempt, retryNextPoll: Boolean = false) {
+        if (attempts[key] !== attempt) return
+        attempts.remove(key)
+        if (retryNextPoll) attempted.remove(key)
+    }
+
+    @Synchronized
+    fun saveImportStep(key: String, attempt: Attempt, step: Step): Boolean {
+        val current = state()
+        val plan = current.imports[key] ?: return false
+        if (attempts[key] !== attempt) return false
+        return write(current.copy(imports = current.imports + (key to plan.copy(step = step))))
+    }
+
+    /** A Pause tap supersedes the import's start before Kotlin asks Rust. */
+    @Synchronized
+    fun pauseImportByHand(key: String): Boolean {
+        val current = state()
+        val plan = current.imports[key] ?: return true
+        if (plan.step == Step.DONE) {
+            if (key !in current.keys && key !in attempts) return true
+            return write(current.copy(
+                keys = current.keys - key,
+                imports = current.imports + (key to plan.copy(manualPause = true)),
+            ))
+        }
+        preparedStarts.remove(key)
+        suppressedStarts.add(key)
+        return write(current.copy(imports = current.imports + (key to plan.copy(resumeAt = null, manualPause = true))))
+    }
+
+    /** Null means storage refused the pause. */
+    @Synchronized
+    fun pauseImport(key: String): Boolean? {
+        val current = state()
+        val plan = current.imports[key] ?: return false
+        if (plan.step == Step.DONE || plan.resumeAt == null) return false
+        suppressedStarts.add(key)
+        if (!write(current.copy(
+                keys = current.keys + key,
+                imports = current.imports + (key to plan.copy(resumeAt = null)),
+            ))) return null
+        suppressedStarts.remove(key)
+        return true
+    }
+
+    @Synchronized
+    fun abortImport(key: String, keepBulkMark: Boolean): Boolean {
+        val current = state()
+        val plan = current.imports[key] ?: return false
+        preparedStarts.remove(key)
+        suppressedStarts.add(key)
+        return write(current.copy(
+            keys = if (keepBulkMark) current.keys else current.keys - key,
+            imports = current.imports + (key to plan.copy(resumeAt = null, manualPause = true)),
+        ))
+    }
+
+    @Synchronized
+    fun resumeImport(key: String, pauseCount: Long): Boolean {
+        val current = state()
+        val plan = current.imports[key]?.takeIf { it.step != Step.DONE } ?: return false
+        val resumed = plan.copy(resumeAt = pauseCount, manualPause = false, prepared = false)
+        if (!write(current.copy(imports = current.imports + (key to resumed)))) return false
+        preparedStarts.remove(key)
+        suppressedStarts.remove(key)
+        return true
+    }
+
+    /** Retire the gate before any native resume. A failed save leaves the verified row paused. */
+    @Synchronized
+    fun finishImport(key: String, attempt: Attempt, pauseCount: Long, stopping: Boolean): Boolean? {
+        val current = state()
+        val plan = current.imports[key] ?: return null
+        if (attempts[key] !== attempt || plan.step != Step.READY) return null
+        val resumeAt = plan.resumeAt?.takeUnless { plan.prepared || key in suppressedStarts }
+        val start = resumeAt == pauseCount && !stopping
+        val keys = when {
+            plan.manualPause -> current.keys - key
+            !start && resumeAt != null -> current.keys + key
+            else -> current.keys
+        }
+        val done = plan.copy(step = Step.DONE, resumeAt = null, prepared = false)
+        if (!write(current.copy(keys = keys, imports = current.imports + (key to done)))) return null
+        suppressedStarts.remove(key)
+        return start
+    }
+
+    /** Preserve a newer manual pause even if bulk reconciliation is still finishing. */
+    @Synchronized
+    fun rememberStagedBulkPause(key: String, attempt: Attempt): Boolean {
+        val current = state()
+        val plan = current.imports[key]
+        if (attempts[key] !== attempt || plan?.step != Step.DONE || plan.manualPause) return true
+        return write(current.copy(keys = current.keys + key))
+    }
+
+    /** Rust confirmed that the row is paused again after a failed start. */
+    @Synchronized
+    fun retryCheckedImport(key: String, attempt: Attempt, resumeAt: Long?): Boolean {
+        val current = state()
+        val plan = current.imports[key] ?: return false
+        if (attempts[key] !== attempt || plan.step != Step.DONE) return false
+        return write(current.copy(imports = current.imports + (key to plan.copy(step = Step.READY, resumeAt = resumeAt))))
+    }
+
+    /** The user chose a fresh folder or explicitly let Rust take over the foreign files. */
+    @Synchronized
+    fun releaseImportForChoice(key: String): Boolean {
+        if (key in attempts) return false
+        val current = state()
+        val plan = unjournaled[key] ?: current.imports[key] ?: return true
+        val done = plan.copy(step = Step.DONE, resumeAt = null, prepared = false)
+        if (!write(current.copy(imports = current.imports + (key to done)))) return false
+        unjournaled.remove(key)
+        preparedStarts.remove(key)
+        suppressedStarts.remove(key)
+        return true
+    }
+
+    @Synchronized
+    fun cancelImport(key: String): Boolean {
+        val current = state()
+        if (!write(current.copy(imports = current.imports - key))) return false
+        unjournaled.remove(key)
+        preparedStarts.remove(key)
+        attempted.remove(key)
+        suppressedStarts.remove(key)
+        return true
+    }
+
+    /** A worker already inside a provider call keeps its claim until it returns. */
+    @Synchronized
+    fun retryImportsOnNextStart() = attempted.clear()
+}
+
+internal fun shouldPauseRestoredTorrent(
+    pausesBefore: Long, pauseCount: Long, queueMarked: Boolean, snapshot: Map<*, *>,
+): Boolean {
+    if (pausesBefore == pauseCount || queueMarked || snapshot["all_skipped"] == true) return false
+    if (snapshot["paused_by"] in setOf("user", "seed_limit")) return false
+    if (snapshot["health"] in setOf("files_changed", "files_missing", "files_foreign", "files_mismatch", "no_peers")) return false
+    return snapshot["state"] in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING", "CHECKING", "PAUSED", "COMPLETED")
 }

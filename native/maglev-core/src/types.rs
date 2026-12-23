@@ -238,6 +238,10 @@ fn repair_hash<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>,
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct AddOptions {
+    /// Android releases this ticket after its queue mark is settled.
+    pub host_ticket: Option<String>,
+    /// Pause all count from when Android started this add, before reading its source.
+    pub host_pause_epoch: Option<u64>,
     /// A Restore confirmation must never fall through to a new transfer.
     #[serde(default, deserialize_with = "repair_hash")]
     pub repair_info_hash: Option<String>,

@@ -11,12 +11,37 @@ fn longer_saved_file_error() -> EngineError {
     )
 }
 
+fn membership_busy() -> EngineError {
+    EngineError::new(ErrorCode::Unsupported, "This torrent is changing. Try again in a moment.")
+}
+
 impl MaglevEngine {
     // ---- user actions ---------------------------------------------------------------------------
 
+    /// Shared by an explicit pause and an add that missed Pause all while hidden.
+    pub(super) fn mark_user_paused(m: &mut TorrentMeta) {
+        // A torrent held for the user's folder choice is already stopped, and its tag is what
+        // lets Pick a folder start it. Marking it user-paused would leave it stopped after that.
+        let held = m.health.as_deref() == Some(HEALTH_FILES_FOREIGN) && m.pending.is_some();
+        if !held {
+            m.paused_by = Some(PAUSED_BY_USER.to_string());
+        }
+        m.queued = false;
+        // A pause by the user ends "Resume anyway".
+        m.allowed_anyway = false;
+        m.allowed_anyway_seeding = false;
+        m.user_gen = m.user_gen.wrapping_add(1);
+    }
+
     pub fn pause(&self, id: &str) -> Result<(), EngineError> {
+        self.run(OP_TIMEOUT, self.pause_async(id))?
+    }
+
+    pub(super) async fn pause_async(&self, id: &str) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
-        self.reject_if_moving(&id)?;
+        // A detached Recheck still has a metadata row where Pause all can
+        // record the user's decision for the replacement (or its next retry).
+        self.reject_moving_or_deferred(&id, true)?;
         let h = self.find(hash);
         {
             let mut meta = self.meta.lock();
@@ -25,28 +50,17 @@ impl MaglevEngine {
                     meta.insert(&id, default_meta(hh, now_secs()));
                 }
             }
-            let found = meta
-                .update(&id, |m| {
-                    // A torrent held for the user's folder choice is already stopped, and its tag is what
-                    // lets Pick a folder start it. Marking it user-paused would leave it stopped after that.
-                    let held = m.health.as_deref() == Some(HEALTH_FILES_FOREIGN) && m.pending.is_some();
-                    if !held {
-                        m.paused_by = Some(PAUSED_BY_USER.to_string());
-                    }
-                    m.queued = false;
-                    // A pause by the user ends "Resume anyway".
-                    m.allowed_anyway = false;
-                    m.allowed_anyway_seeding = false;
-                    m.user_gen = m.user_gen.wrapping_add(1);
-                })
-                .is_some();
+            let found = meta.update(&id, Self::mark_user_paused).is_some();
             if !found {
                 return Err(EngineError::not_found());
             }
         }
         self.save_meta();
         if let Some(h) = h {
-            self.run(OP_TIMEOUT, self.ensure_paused(&h))?;
+            // A scheduler start that won admission can still unpause the handle. Wait for
+            // that handoff before checking physical state. The tap itself only advances an atomic.
+            let _resume = self.scheduler_resume_lock.lock().await;
+            self.pause_running_handle(&h).await?;
         }
         Ok(())
     }
@@ -64,11 +78,56 @@ impl MaglevEngine {
     // Serialize deferred actions with each other and runtime shutdown. The peer lookup
     // has its own deadline. Dropping a future halfway through persistence is unsafe.
     pub(super) fn retry_saved(&self, id: &str, hash: Id20, replacement: Option<Bytes>) -> Result<(), EngineError> {
+        self.retry_saved_with_ticket(id, hash, replacement, None)
+    }
+
+    pub(super) fn retry_saved_with_ticket(
+        &self, id: &str, hash: Id20, replacement: Option<Bytes>, ticket: Option<&str>,
+    ) -> Result<(), EngineError> {
         let runtime = self.runtime.try_lock().ok_or_else(|| EngineError::internal("Try again in a moment."))?;
         if self.shutting_down.load(Ordering::SeqCst) || runtime.is_none() {
             return Err(EngineError::not_initialized());
         }
+        if self.session.deferred_is_recheck(id) == Some(true) && self.admitting.lock().contains_key(id) {
+            return Err(membership_busy());
+        }
+        let mut new_meta = false;
+        {
+            let mut meta = self.meta.lock();
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return Err(EngineError::not_initialized());
+            }
+            if meta.get(id).is_some_and(|row| row.host_ticket.is_some()) {
+                return Err(membership_busy());
+            }
+            if let Some(ticket) = ticket {
+                new_meta = !meta.contains(id);
+                if new_meta {
+                    meta.insert(id, TorrentMeta { added_at: now_secs(), timing: Timing::new(), ..Default::default() });
+                }
+                meta.update(id, |row| row.host_ticket = Some(ticket.to_owned()));
+                if let Err(e) = meta.save() {
+                    warn!("could not save Restore ticket: {e}");
+                    if new_meta {
+                        meta.remove(id);
+                    } else {
+                        meta.update(id, |row| row.host_ticket = None);
+                    }
+                    return Err(EngineError::internal("Maglev couldn't save this torrent. Try again."));
+                }
+            }
+        }
         let saved_pause = self.handle.block_on(self.session.retry_restore(hash, replacement)).map_err(|err| {
+            if ticket.is_some() {
+                let mut meta = self.meta.lock();
+                // The original deferred row still owns the saved torrent.
+                meta.update(id, |row| row.host_ticket = None);
+                if new_meta && meta.get(id).is_some_and(|row| row.user_gen == 0) {
+                    meta.remove(id);
+                }
+                drop(meta);
+                self.save_meta();
+            }
             if err.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::FileTooLarge) {
                 return longer_saved_file_error();
             }
@@ -80,6 +139,7 @@ impl MaglevEngine {
         self.apply_saved_trackers(id, &h);
         // A previously active row can be scheduled as soon as deferred ownership
         // ends, even when the caller only supplied metadata and never taps Resume.
+        let has_selected_files = !nothing_selected(&h);
         let admission = self.downloads.admission();
         let can_start = {
             let mut meta = self.meta.lock();
@@ -91,6 +151,12 @@ impl MaglevEngine {
             meta.update(id, |m| {
                 m.pending = None;
                 m.resolving_since_ms = None;
+                if new_meta && saved_pause {
+                    m.paused_by = Some(PAUSED_BY_USER.to_string());
+                }
+                // The handle starts physically paused. Publish its pending start as queued so Pause all
+                // can stop it after handoff and before the first scheduler pass.
+                m.queued = has_selected_files && m.paused_by.is_none() && m.health.is_none() && m.last_error.is_none();
                 needs_install_admission(m)
             }).unwrap_or(false)
         };
@@ -114,6 +180,9 @@ impl MaglevEngine {
         // so the planner cannot put the old disk error back between those steps.
         let resume_lock = self.run(OP_TIMEOUT, self.tick_lock.lock())?;
         self.reject_if_moving(&id)?;
+        if self.meta.lock().get(&id).is_some_and(|row| row.host_ticket.is_some()) {
+            return Err(membership_busy());
+        }
         let h = self.find(hash);
         // A health tag keeps a torrent stopped. Resume does not override it, except a
         // full disk: it goes below once the room check passes, and a new write error puts the tag back.
@@ -362,7 +431,7 @@ impl MaglevEngine {
     }
 
     /// Adds a torrent back (paused, reusing the files on disk) after a forget, and gives the new handle
-    /// the saved download order and speed limits. Shared by Recheck and Move. The caller holds the tick lock.
+    /// the saved download order and speed limits after Move. The caller holds the tick lock.
     pub(super) async fn readd_at(
         &self,
         id: &str,
@@ -370,32 +439,35 @@ impl MaglevEngine {
         only_files: Option<Vec<usize>>,
         folder: String,
     ) -> Result<(), EngineError> {
-        let opts = AddTorrentOptions {
-            paused: true,
-            overwrite: true,
-            only_files,
-            output_folder: Some(folder),
-            // The file's own `url-list`, filtered like at the first add instead of merged back in as it is.
-            web_seeds: Some(super::add::web_seeds_for(&[], &bytes)),
-            replace_web_seeds: true,
-            ..Default::default()
-        };
-        match self
-            .session
-            .add_torrent(AddTorrent::from_bytes(bytes), Some(opts))
-            .await
-        {
+        let opts = Self::readd_options(&bytes, only_files, folder);
+        match self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await {
             Ok(AddTorrentResponse::Added(_, new_handle)) => {
-                // The re-added torrent is a new handle; give it its saved settings back.
-                self.apply_saved_order(id, &new_handle);
-                self.apply_saved_limits(id, &new_handle);
-                self.apply_no_seed(id, &new_handle);
-                self.apply_saved_trackers(id, &new_handle);
+                self.apply_readd_settings(id, &new_handle);
                 Ok(())
             }
             Ok(_) => Ok(()),
             Err(e) => Err(classify_add_error(&format!("{e:#}"))),
         }
+    }
+
+    fn readd_options(bytes: &[u8], only_files: Option<Vec<usize>>, folder: String) -> AddTorrentOptions {
+        AddTorrentOptions {
+            paused: true,
+            overwrite: true,
+            only_files,
+            output_folder: Some(folder),
+            // The file's own `url-list`, filtered like at the first add instead of merged back in as it is.
+            web_seeds: Some(super::add::web_seeds_for(&[], bytes)),
+            replace_web_seeds: true,
+            ..Default::default()
+        }
+    }
+
+    fn apply_readd_settings(&self, id: &str, h: &Handle20) {
+        self.apply_saved_order(id, h);
+        self.apply_saved_limits(id, h);
+        self.apply_no_seed(id, h);
+        self.apply_saved_trackers(id, h);
     }
 
     /// User actions are refused while a torrent's files are moving.
@@ -405,7 +477,11 @@ impl MaglevEngine {
     /// call this again after the lock is taken: a check made before the wait can be stale by then, and an
     /// unpause or re-add during the copy would start the torrent writing to files that are being moved.
     pub(super) fn reject_if_moving(&self, id: &str) -> Result<(), EngineError> {
-        if self.session.is_restore_deferred(id) {
+        self.reject_moving_or_deferred(id, false)
+    }
+
+    fn reject_moving_or_deferred(&self, id: &str, allow_recheck: bool) -> Result<(), EngineError> {
+        if self.session.deferred_is_recheck(id).is_some_and(|recheck| !(allow_recheck && recheck)) {
             return Err(EngineError::new(
                 ErrorCode::MetadataTimeout,
                 "Retry this torrent or remove it and keep the files.",
@@ -439,7 +515,7 @@ impl MaglevEngine {
         Ok(())
     }
 
-    /// Forget the torrent and add it back (paused, reusing the files on disk), so librqbit checks every
+    /// Replace the handle (paused, reusing the files on disk), so librqbit checks every
     /// piece again. `folder` re-points the torrent at another output folder (the "Pick folder" fix);
     /// `None` keeps the current one. The file snapshot is dropped: a new one is taken when
     /// the torrent finishes again. `asked` is true only for a Recheck the user tapped: on a torrent that
@@ -454,6 +530,7 @@ impl MaglevEngine {
         only_files_override: Option<Vec<usize>>,
         asked: bool,
     ) -> Result<(), EngineError> {
+        self.reject_if_moving(id)?;
         let bytes = h
             .with_metadata(|m| m.torrent_bytes.clone())
             .map_err(|_| EngineError::internal("This torrent has no info to check yet"))?;
@@ -479,28 +556,63 @@ impl MaglevEngine {
                 longer_saved_file_error()
             });
         }
-        let (added, replacement, provisional) = {
-            // Holding the tick lock keeps the governance pass (and its stale-entry sweep) away from
-            // this torrent between the delete and the re-add, so its Maglev metadata survives.
+        // Let any old checksum writer finish before invalidating its fast resume data.
+        while !Session::recheck_ready(h) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let (replacement, provisional) = {
+            // Keep governance away until the saved replacement is admitted.
             let _tick = self.tick_lock.lock().await;
             self.reject_if_moving(id)?;
+            let _recheck = {
+                // Remove takes the metadata lock before reserving the hash.
+                // Keep the row ours even when the session briefly has no handle.
+                let mut meta = self.meta.lock();
+                if self.admitting.lock().contains_key(id) {
+                    return Err(membership_busy());
+                }
+                if !self.owns_handle(h) {
+                    return Err(EngineError::not_found());
+                }
+                if !meta.contains(id) {
+                    meta.insert(id, default_meta(h, now_secs()));
+                }
+                super::add::AdmissionGuard::new(self, id)
+            };
+            let all_skipped = only_files.as_ref().is_some_and(Vec::is_empty);
             self.session
-                .delete(TorrentIdOrHash::Hash(hash), false)
+                .detach_for_recheck(h, asked, all_skipped)
                 .await
                 .map_err(|e| {
                     let (code, message) = classify_runtime_error(&format!("{e:#}"));
                     EngineError::new(code, message)
                 })?;
-            let added = self.readd_at(id, bytes, only_files, folder).await;
+            #[cfg(test)]
+            super::tests::pause_recheck_after_detach().await;
+            let opts = AddTorrentOptions {
+                preferred_id: Some(h.id()),
+                restore_hash: Some(hash),
+                ..Self::readd_options(&bytes, only_files, folder)
+            };
+            let added = self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await
+                .map_err(|e| {
+                    if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::FileTooLarge) {
+                        return if picked { longer_folder_error() } else { longer_saved_file_error() };
+                    }
+                    classify_add_error(&format!("{e:#}"))
+                })?;
+            let AddTorrentResponse::Added(_, replacement) = added else {
+                return Err(membership_busy());
+            };
+            self.apply_readd_settings(id, &replacement);
             // A later Recheck may publish as soon as we release the tick lock.
             self.forget_file_snapshot(id);
-            let readded = added.is_ok();
-            let replacement = if readded { self.find(hash) } else { None };
             let _admission = self.downloads.admission();
             let candidate = self.meta.lock().update(id, |m| {
                 m.last_error = None;
                 m.max_progress_bytes = 0;
-                if asked && readded {
+                m.user_gen = m.user_gen.wrapping_add(1);
+                if asked {
                     start_missing_recheck(m);
                 }
                 m.queued = m.paused_by.is_none();
@@ -509,26 +621,21 @@ impl MaglevEngine {
             // A poll or Resume may have admitted the previous handle using pieces
             // this check will reject. Count all selected bytes until verification.
             let mut provisional = None;
-            if let Some(current) = replacement.as_ref().filter(|_| candidate) {
-                if self.torrent_write_room(id, current).held {
-                    self.meta.lock().update(id, |m| {
-                        if needs_install_admission(m) {
-                            hold_for_room(m);
-                            provisional = Some(m.user_gen);
-                        }
-                    });
-                }
+            if candidate && self.torrent_write_room(id, &replacement).held {
+                self.meta.lock().update(id, |m| {
+                    if needs_install_admission(m) {
+                        hold_for_room(m);
+                        provisional = Some(m.user_gen);
+                    }
+                });
             }
-            (added, replacement, provisional)
+            self.save_meta();
+            self.session.finish_retry(hash);
+            (replacement, provisional)
         };
-        // Saved before the wait for the check below (up to `RECHECK_SETTLE`): Android closing Maglev during it must not
-        // bring the old tag and count back on the next start.
+        self.settle_after_check(id, &replacement, provisional).await;
         self.save_meta();
-        if let Some(current) = replacement {
-            self.settle_after_check(id, &current, provisional).await;
-        }
-        self.save_meta();
-        added
+        Ok(())
     }
 
     /// Wait without the tick or admission lock. A timeout leaves a provisional
@@ -566,10 +673,25 @@ impl MaglevEngine {
         });
     }
 
+    pub(super) fn reserve_removal(&self, id: &str) -> Result<super::add::AdmissionGuard, EngineError> {
+        // Before publication, removing the registration invalidates the inspector.
+        // Once publication wins, do not interrupt its store or hold up other hashes.
+        // Keep the hash reserved until its session entry and sidecars are gone.
+        let meta = self.meta.lock();
+        if self.admitting.lock().contains_key(id) || meta.get(id).is_some_and(|m| m.host_ticket.is_some()) {
+            return Err(membership_busy());
+        }
+        let removal = super::add::AdmissionGuard::for_removal(self, id);
+        if let Some(t) = self.pending_tasks.lock().remove(id) {
+            t.abort();
+        }
+        Ok(removal)
+    }
+
     pub fn delete(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         let deferred = self.session.is_restore_deferred(&id);
-        let _guard = if deferred {
+        let _runtime = if deferred {
             if delete_files {
                 return Err(EngineError::new(ErrorCode::Unsupported, "Choose Keep files until the torrent can load."));
             }
@@ -577,15 +699,15 @@ impl MaglevEngine {
             if self.shutting_down.load(Ordering::SeqCst) || guard.is_none() {
                 return Err(EngineError::not_initialized());
             }
-            self.handle.block_on(self.session.forget_deferred(hash))
-                .map_err(|_| EngineError::internal("Couldn’t remove this torrent. Try again."))?;
             Some(guard)
         } else {
             self.reject_if_moving(&id)?;
             None
         };
-        if let Some(t) = self.pending_tasks.lock().remove(&id) {
-            t.abort();
+        let _removal = self.reserve_removal(&id)?;
+        if deferred {
+            self.handle.block_on(self.session.forget_deferred(hash))
+                .map_err(|_| EngineError::internal("Couldn’t remove this torrent. Try again."))?;
         }
         let had_handle = !deferred && self.find(hash).is_some();
         if had_handle {

@@ -133,7 +133,7 @@ impl MaglevEngine {
                 continue;
             }
             let gone = self.missing_files_now(&id, h);
-            self.meta.lock().update(&id, |m| {
+            self.update_tick_meta(&id, h, |m| {
                 if m.paused_by.as_deref() != Some(PAUSED_BY_SEED_LIMIT) || m.health.is_some() {
                     return;
                 }
@@ -151,12 +151,19 @@ impl MaglevEngine {
     }
 
     pub(super) async fn ensure_paused(&self, h: &Handle20) {
-        let rq = rq_state(&h.stats());
-        if is_running(rq) {
+        let _ = self.pause_running_handle(h).await;
+    }
+
+    pub(super) async fn pause_running_handle(&self, h: &Handle20) -> Result<(), EngineError> {
+        if is_running(rq_state(&h.stats())) {
             if let Err(e) = self.session.pause(h).await {
                 warn!("pause failed: {e:#}");
+                if is_running(rq_state(&h.stats())) {
+                    return Err(EngineError::internal("Couldn't pause this torrent. Try again."));
+                }
             }
         }
+        Ok(())
     }
 
     /// Call after unpausing a torrent. `pause` doesn't take the tick lock, and `ensure_paused` does
@@ -193,7 +200,7 @@ impl MaglevEngine {
             if let Err(e) = self.session.unpause(h).await {
                 let (code, message) = classify_runtime_error(&format!("{e:#}"));
                 warn!("resume failed: {e:#}");
-                self.meta.lock().update(id, |m| {
+                self.update_tick_meta(id, h, |m| {
                     // A pause tapped while the unpause was in flight stands: the torrent didn't
                     // start, and the planner leaves a user pause alone.
                     if m.paused_by.as_deref() == Some(PAUSED_BY_USER) {
@@ -212,6 +219,16 @@ impl MaglevEngine {
         }
     }
 
+    /// Removal and publication reserve the hash while holding meta. Keep
+    /// that lock from the ownership check through the write to the row.
+    fn update_tick_meta<R>(&self, id: &str, h: &Handle20, update: impl FnOnce(&mut TorrentMeta) -> R) -> Option<R> {
+        let mut meta = self.meta.lock();
+        if self.admitting.lock().contains_key(id) || !self.owns_handle(h) {
+            return None;
+        }
+        meta.update(id, update)
+    }
+
     async fn apply_action(
         &self,
         a: Action,
@@ -219,69 +236,63 @@ impl MaglevEngine {
         snap_gen: &HashMap<String, u64>,
     ) {
         let id = a.id().to_string();
+        let Some(h) = by_id.get(&id) else { return };
+        if !self.owns_handle(h) {
+            return;
+        }
         let expected = snap_gen.get(&id).copied().unwrap_or(0);
         match &a {
             Action::Pause { .. } | Action::Park { .. } => {
-                let mut applied = false;
-                self.meta.lock().update(&id, |m| {
-                    applied = apply_meta_action(m, expected, &a);
-                });
-                if !applied {
-                    return;
-                }
-                if let Some(h) = by_id.get(&id) {
+                if self.update_tick_meta(&id, h, |m| apply_meta_action(m, expected, &a)) == Some(true) {
                     self.ensure_paused(h).await;
                 }
             }
             Action::Queue { .. } => {
                 // A rule's lift into the queue clears the rule's tag, and the planner's later start from the queue is
                 // checked by no one, so the lift is admitted here like one into a slot.
-                let (applied, held) = self.apply_lift_admitted(&id, by_id.get(&id), expected, &a);
+                let (applied, held) = self.apply_lift_admitted(&id, h, expected, &a);
                 if !applied {
                     return;
                 }
                 if held {
                     self.save_meta();
                 }
-                if let Some(h) = by_id.get(&id) {
-                    self.ensure_paused(h).await;
-                }
+                self.ensure_paused(h).await;
             }
             Action::Resume { .. } => {
-                if let Some(h) = by_id.get(&id) {
-                    let stale = self
-                        .meta
-                        .lock()
-                        .get(&id)
-                        .map(|m| m.user_gen != expected)
-                        .unwrap_or(true);
-                    if stale {
-                        return;
-                    }
-                    // Files gone: Needs your choice, never a silent restart that makes them again.
-                    let gone = self.missing_files_now(&id, h);
-                    if !gone.is_empty() {
-                        self.meta.lock().update(&id, |m| {
-                            if m.user_gen == expected {
-                                m.health = Some(HEALTH_FILES_MISSING.to_string());
-                                grow_missing(m, &gone);
-                                m.queued = false;
-                            }
-                        });
-                        return;
-                    }
-                    let (applied, held) = self.apply_lift_admitted(&id, Some(h), expected, &a);
-                    if !applied {
-                        return;
-                    }
-                    if held {
-                        self.save_meta();
-                        self.ensure_paused(h).await;
-                        return;
-                    }
-                    self.ensure_running(&id, h).await;
-                    self.repause_if_held(&id, h).await;
+                // Files gone: Needs your choice, never a silent restart that makes them again.
+                let gone = self.missing_files_now(&id, h);
+                if !gone.is_empty() {
+                    self.update_tick_meta(&id, h, |m| {
+                        if m.user_gen == expected {
+                            m.health = Some(HEALTH_FILES_MISSING.to_string());
+                            grow_missing(m, &gone);
+                            m.queued = false;
+                        }
+                    });
+                    return;
                 }
+                let _resume = self.scheduler_resume_lock.lock().await;
+                let (applied, held) = self.apply_lift_admitted(&id, h, expected, &a);
+                if !applied {
+                    return;
+                }
+                if held {
+                    self.save_meta();
+                    self.ensure_paused(h).await;
+                    return;
+                }
+                #[cfg(test)]
+                drop(self.before_scheduler_unpause.lock().await);
+                self.ensure_running(&id, h).await;
+                // Until the handle can run, the bulk pause worker must still see this start
+                // in the queue. A user action during the handoff owns the new metadata.
+                self.update_tick_meta(&id, h, |m| {
+                    if m.user_gen == expected {
+                        m.queued = false;
+                    }
+                });
+                self.repause_if_held(&id, h).await;
             }
         }
     }
@@ -291,15 +302,16 @@ impl MaglevEngine {
     /// and held as Storage full without the room (`hold_for_room`); the free-space poll lets it go once the room is
     /// back. The startup hold is left out: its lift puts back what was running before the engine started. Returns
     /// whether anything was written, and whether the torrent was held.
-    fn apply_lift_admitted(&self, id: &str, h: Option<&Handle20>, expected: u64, a: &Action) -> (bool, bool) {
+    pub(super) fn apply_lift_admitted(&self, id: &str, h: &Handle20, expected: u64, a: &Action) -> (bool, bool) {
         let _admission = self.downloads.admission();
         let lifts = self.meta.lock().get(id).is_some_and(lifts_rule);
-        let room = match h {
-            Some(h) if lifts => self.torrent_resume_room(id, h),
-            _ => super::control::Admitted::GO,
+        let room = if lifts {
+            self.torrent_resume_room(id, h)
+        } else {
+            super::control::Admitted::GO
         };
         let mut applied = false;
-        self.meta.lock().update(id, |m| {
+        self.update_tick_meta(id, h, |m| {
             if !room.held {
                 applied = apply_meta_action(m, expected, a);
             } else if m.user_gen == expected {
@@ -334,6 +346,16 @@ impl MaglevEngine {
         // the plan until they are.
         let gated = self.run_gates(&handles).await;
         self.release_seed_stops(&handles, &gated);
+        self.plan_from_handles(handles, gated, elapsed).await;
+    }
+
+    /// Called under tick_lock. Neither the handle snapshot nor its file gates cover later adds.
+    pub(super) async fn plan_from_handles(
+        &self,
+        handles: Vec<Handle20>,
+        gated: HashSet<String>,
+        elapsed: Duration,
+    ) {
         let now = now_secs();
         let cfg = self.config.lock().clone();
         let blocked = self.blocked.lock().clone();
@@ -349,7 +371,7 @@ impl MaglevEngine {
         // Finished torrents with no file snapshot yet and magnets that gave up.
         let mut to_snapshot: Vec<(String, Handle20)> = Vec::new();
         let mut to_unsnapshot: Vec<String> = Vec::new();
-        let mut gave_up: Vec<String> = Vec::new();
+        let mut gave_up = Vec::new();
         // Torrents with every file skipped: kept paused and out of the plan.
         let mut parked: Vec<Handle20> = Vec::new();
         // Downloading torrents with no peer or no byte yet: candidates for the reachability log line.
@@ -361,9 +383,15 @@ impl MaglevEngine {
             let mut meta = self.meta.lock();
             for h in &handles {
                 let id = h.info_hash().as_string();
+                if !self.owns_handle(h) {
+                    continue;
+                }
                 if moving.contains(&id) || gated.contains(&id) {
                     // Kept in `by_id` so its metadata is not swept as stale; kept out of `facts`.
                     by_id.insert(id, h.clone());
+                    continue;
+                }
+                if self.admitting.lock().contains_key(&id) {
                     continue;
                 }
                 if !meta.contains(&id) {
@@ -553,6 +581,13 @@ impl MaglevEngine {
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in stale {
+                // A file can move from queued to published after the snapshot. Check
+                // the reservation first, then the handle it handed off, before removal.
+                if self.admitting.lock().contains_key(&id)
+                    || Id20::from_str(&id).is_ok_and(|hash| self.find(hash).is_some())
+                {
+                    continue;
+                }
                 meta.remove(&id);
             }
             self.progress_seen.lock().retain(|k, _| by_id.contains_key(k));
@@ -575,7 +610,8 @@ impl MaglevEngine {
                 if let Some(since) = m.resolving_since_ms {
                     if no_peers_due(since, now_ms, timeout_ms) {
                         m.health = Some(HEALTH_NO_PEERS.to_string());
-                        gave_up.push(id.clone());
+                        // Capture the expired task now. A later retry can reuse this hash.
+                        gave_up.push(self.pending_tasks.lock().remove(id));
                     }
                 }
             }
@@ -589,10 +625,8 @@ impl MaglevEngine {
         // After the meta lock: the diag log takes its own lock only to pick ids, then reads librqbit without it.
         self.log_peer_reach(&stuck, &by_id);
         crate::boost_torrent::torrents_downloading(boost_wanted);
-        for id in &gave_up {
-            if let Some(t) = self.pending_tasks.lock().remove(id) {
-                t.abort();
-            }
+        for task in gave_up.iter().flatten() {
+            task.abort();
         }
 
         // `offline` pauses URL downloads only; torrents wait for peers on their own.

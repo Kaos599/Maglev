@@ -57,6 +57,15 @@ pub struct PendingAdd {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct TorrentMeta {
+    /// A saved ticket tells the next startup to expose this row stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_ticket: Option<String>,
+    /// Process-local Pause all count for the committed ticket.
+    #[serde(skip)]
+    pub host_pause_epoch: Option<u64>,
+    /// A receipt exists only after the native add or Restore has committed.
+    #[serde(skip)]
+    pub host_add_result: Option<Box<crate::engine::AddResult>>,
     pub added_at: i64,
     pub paused_by: Option<String>,
     pub queued: bool,

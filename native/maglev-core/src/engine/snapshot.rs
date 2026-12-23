@@ -318,29 +318,59 @@ impl MaglevEngine {
         // it waits for `meta`, so reading the jobs under `meta` would deadlock against it.
         let debrid_jobs = self.debrid.snapshots(debrid_now_ms());
         let debrid_accounts = self.debrid.account_states();
-        let deferred = self.session.deferred_folders();
-        let handles = self.handles();
         let meta = self.meta.lock();
+        let (handles, deferred) = self.session.with_torrent_list(|handles, deferred| {
+            // Sample stats before a detached handle can lose its state.
+            let rows = handles.map(|h| (h.clone(), h.stats())).collect::<Vec<_>>();
+            (rows, deferred)
+        });
         let now = now_secs();
         let mut seen: HashSet<String> = HashSet::new();
         let mut out: Vec<Snapshot> = Vec::with_capacity(handles.len());
-        for h in &handles {
+        // A paused, provisional replacement can already be in the session.
+        // List the Recheck until it hands off, so Pause all sees the row even
+        // between handles and uses the same ID to write the user's pause.
+        for (id, folder, recheck) in &deferred {
+            let Some(view) = recheck else { continue };
+            if !self.admitting.lock().get(id).is_some_and(|count| *count > 0) {
+                continue;
+            }
+            let mut m = meta.get(id).cloned().unwrap_or_default();
+            if view.asked {
+                start_missing_recheck(&mut m);
+            }
+            settle_recheck(&mut m, false);
+            let name = view.name.clone().unwrap_or_else(|| "Saved torrent".into());
+            let mut row = self.inactive_snapshot(id, &m, name, folder.to_string_lossy().into_owned(), 0, None);
+            row.all_skipped = view.all_skipped;
+            row.taking_over = false;
+            row.state = if row.paused_by.is_some() || view.all_skipped {
+                TorrentState::Paused
+            } else {
+                TorrentState::Checking
+            };
+            out.push(row);
+            seen.insert(id.clone());
+        }
+        for (h, stats) in &handles {
             let id = h.info_hash().as_string();
-            let stats = h.stats();
+            if seen.contains(&id) || meta.get(&id).is_some_and(|m| m.host_ticket.is_some()) {
+                continue;
+            }
             let m = meta
                 .get(&id)
                 .cloned()
                 .unwrap_or_else(|| default_meta(h, now));
-            out.push(self.snapshot(&id, h, &m, &stats));
+            out.push(self.snapshot(&id, h, &m, stats));
             seen.insert(id);
         }
-        for (id, folder) in deferred {
+        for (id, folder, _) in deferred {
             if seen.insert(id.clone()) {
                 out.push(self.deferred_snapshot(&id, meta.get(&id), &folder));
             }
         }
         for (id, m) in meta.data.torrents.iter() {
-            if seen.contains(id) {
+            if m.host_ticket.is_some() || seen.contains(id) {
                 continue;
             }
             if let Some(p) = &m.pending {

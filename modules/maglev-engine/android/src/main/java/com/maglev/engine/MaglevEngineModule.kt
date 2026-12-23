@@ -436,7 +436,7 @@ class MaglevEngineModule : Module() {
             native(promise) { NativeCore.nativeGetDetail(id) }
         }
         AsyncFunction("pause") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() } }
+            engine(promise) { EngineHost.pauseTorrent(id) }
         }
         AsyncFunction("resume") { id: String, promise: Promise ->
             engine(promise) { EngineHost.resumeTorrent(id) }
@@ -445,7 +445,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.resumeAnyway(id) }
         }
         AsyncFunction("recheck") { id: String, promise: Promise ->
-            io(promise) { EngineHost.call { NativeCore.nativeRecheck(id, true) } }
+            io(promise) { EngineHost.recheckTorrent(id) }
         }
         AsyncFunction("pauseAll") { promise: Promise ->
             // Counted on this thread: queued on the engine thread it would wait behind a Start all that is still going.

@@ -4,8 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.system.Os
+import android.system.OsConstants
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -275,6 +280,71 @@ internal fun <D : Any> evaluateTypeFoldersUsable(
         out[name] = existing == null || isWritableDir(existing)
     }
     return out
+}
+
+private fun openSafImportExclusive(dest: File): OutputStream {
+    val fd = Os.open(
+        dest.absolutePath,
+        OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_NOFOLLOW,
+        0x180, // 0600
+    )
+    return object : OutputStream() {
+        private var closed = false
+        override fun write(value: Int) = write(byteArrayOf(value.toByte()), 0, 1)
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            var written = 0
+            while (written < length) {
+                val count = Os.write(fd, bytes, offset + written, length - written)
+                if (count <= 0) throw IOException("Could not write the staging file")
+                written += count
+            }
+        }
+        override fun close() {
+            if (!closed) {
+                closed = true
+                Os.close(fd)
+            }
+        }
+    }
+}
+
+/**
+ * The host holds the torrent's import claim while copying and checking. The new file is visible during
+ * copying, so other torrents and external readers can see partial bytes. Exclusive creation protects
+ * existing entries. On failure or process death, the host's next import attempt sees the file and
+ * schedules a torrent check to validate it. Removing the path could delete a replacement installed
+ * by another writer, so partial files are left for that check and subsequent torrent repair.
+ */
+internal fun copySafImportToStaging(
+    dest: File,
+    expectedLength: Long,
+    openExclusive: (File) -> OutputStream = ::openSafImportExclusive,
+    openInput: () -> InputStream?,
+): Boolean {
+    var created = false
+    return try {
+        if (expectedLength <= 0) return false
+        dest.parentFile?.mkdirs()
+        openInput()?.use { input ->
+            openExclusive(dest).use { output ->
+                created = true
+                val buffer = ByteArray(256 * 1024)
+                var remaining = expectedLength
+                while (remaining > 0) {
+                    val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                    if (count < 0) throw IOException("The source ended early")
+                    if (count == 0) throw IOException("The source stopped making progress")
+                    output.write(buffer, 0, count)
+                    remaining -= count
+                }
+                if (input.read() != -1) throw IOException("The source grew during import")
+            }
+        } ?: return false
+        true
+    } catch (e: Exception) {
+        if (created) throw IOException("The staging import is incomplete. Recheck to recover.", e)
+        false
+    }
 }
 
 /** Storage Access Framework helpers: persisted permission, tree to path, copy into a tree. */
@@ -1155,8 +1225,9 @@ object SafStorageManager {
 
     /**
      * Reads the file at [relativePath] in the tree into [dest] through the provider, so the engine's own check can use
-     * it. Writes a temp name and renames, so a cut-off read never leaves a half file under the real name. Never
-     * overwrites: an existing [dest] or a tree file longer than [maxLength] is left alone. True when [dest] now holds it.
+     * it. Creates [dest] exclusively so existing entries remain untouched. A failure after creation throws
+     * so the host keeps the import paused. Its next attempt checks the partial file through the torrent engine.
+     * A tree file longer than [maxLength] is left alone. True when [dest] now holds the complete import.
      */
     fun readIntoStaging(
         context: Context,
@@ -1169,17 +1240,7 @@ object SafStorageManager {
         if (dest.exists()) return false
         val doc = try { findInTree(context, treeUri, relativePath, cache) } catch (_: Exception) { null } ?: return false
         if (!doc.isFile || doc.length() <= 0L || doc.length() > maxLength) return false
-        val tmp = File(dest.parentFile, dest.name + ".maglev-read")
-        return try {
-            dest.parentFile?.mkdirs()
-            context.contentResolver.openInputStream(doc.uri)?.use { input ->
-                tmp.outputStream().use { input.copyTo(it, 256 * 1024) }
-            } ?: return false
-            if (tmp.length() == doc.length() && tmp.renameTo(dest)) true else { tmp.delete(); false }
-        } catch (_: Exception) {
-            tmp.delete()
-            false
-        }
+        return copySafImportToStaging(dest, doc.length()) { context.contentResolver.openInputStream(doc.uri) }
     }
 
     /** Finds a document in the tree by relative path (case-insensitively on folder/file names), or null. */
