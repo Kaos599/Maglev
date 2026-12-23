@@ -1262,8 +1262,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun withoutTracking(url: String): String = if (cleanable(url)) FilterStore.rewriteUrl(url, url) ?: url else url
 
     private fun beginLoad(url: String, retry: ArchiveHandoff.Link? = null) {
-        // A new load: its own script redirects are part of the page until it has finished once.
-        loadedOnce = false
+        // An attachment never finishes a page. Keep the current document's redirect guard
+        // and tap eligibility until a retry actually starts a replacement document.
+        if (retry == null) loadedOnce = false
         // loadUrl never calls shouldOverrideUrlLoading, so a typed or reloaded address must drop the last redirect's marker here.
         redirectTarget = null
         redirectInFlight = false

@@ -151,6 +151,12 @@ const handoffTrace = block(view, /private fun traceHandoff\(/);
 check('only PR builds outside private browsing log fixed handoff stages',
   /if \(prBuild && !privateMode && !privateDocument\) Log\.i\("MaglevHandoff", stage\.name\)/.test(handoffTrace) &&
   ['ARMED', 'FILTERED', 'MATCHED', 'OFFERED', 'RETRY'].every(stage => view.includes('traceHandoff(HandoffStage.' + stage + ')')));
+const beginArchive = block(view, /private fun beginLoad\(/);
+check('retrying an attachment keeps the finished page eligible for the next tap until a document starts',
+  /if \(retry == null\) loadedOnce = false/.test(beginArchive) &&
+  (beginArchive.match(/loadedOnce\s*=/g) ?? []).length === 1 &&
+  /if \(!redirectInFlight\) loadedOnce = false/.test(block(view, /override fun onPageStarted\(/)) &&
+  /active && loadedOnce && pageCommitted && !loadFailed/.test(view));
 check('reloads are ignored', /isReload/.test(dh));
 const offer = block(view, /private fun offerInterruptedDownload\(/);
 const retry = block(view, /fun retryInterruptedDownload\(/);

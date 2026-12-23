@@ -48,3 +48,8 @@ HandoffTiming checks eventual delivery at those boundaries for a stable owner
 with no intervening listener or policy change. Its negative case applies
 the history deadline to the later confirmation instead.
 The missed-order model drops the second check and violates BothOrders.
+
+RepeatDownload covers the next gesture after a successful retry. An attachment
+leaves the current page in place and may never report a page finish. A retry
+keeps the original page's loaded flag until a new document starts. The negative
+case clears it immediately, preventing the next eligible tap from arming.
