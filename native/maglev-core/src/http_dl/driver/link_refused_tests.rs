@@ -981,6 +981,8 @@ async fn serve_media(mime: &'static str, partial: bool) -> u16 {
                         ("application/vnd.apple.mpegurl", list.into_bytes())
                     }
                     "/master.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=50000\nchild.m3u8\n".to_vec()),
+                    "/blocked.m3u8" => ("text/plain", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=50000\nblocked.css\n".to_vec()),
+                    "/blocked.css" => ("text/css", b"<!doctype html><title>Sign in</title>".to_vec()),
                     "/child.m3u8" => ("text/html", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nfirst.ts\n#EXTINF:4,\nlast.ts\n#EXT-X-ENDLIST\n".to_vec()),
                     "/ordered.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nfirst.ts\n#EXTINF:4,\nordered-page.ts\n#EXTINF:4,\nlater.ts\n#EXT-X-ENDLIST\n".to_vec()),
                     "/ordered-page.ts" => {
@@ -1019,6 +1021,19 @@ async fn serve_media(mime: &'static str, partial: bool) -> u16 {
         }
     });
     port
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_web_page_instead_of_a_playlist_returns_not_a_file() {
+    let dir = tmpdir("playlist-page");
+    let port = serve_media("video/mp2t", false).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    for path in ["blocked.m3u8", "blocked.css"] {
+        let url = format!("http://127.0.0.1:{port}/{path}");
+        assert_eq!(d.probe_stream(&url, "{}").await.unwrap_err().code, ErrorCode::NotAFile);
+    }
+    d.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Check the retained bytes as well as the state, including a valid segment before a page.
