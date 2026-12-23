@@ -40,7 +40,7 @@ object QuickShareAdd {
      * URI is copied into the cache while the activity still holds the read grant. Null when it cannot be read.
      */
     fun localize(c: Context, source: String): String? {
-        if (source.startsWith("file://", ignoreCase = true)) return Uri.parse(source).path
+        if (source.startsWith("file://", ignoreCase = true)) return readableTorrentPath(Uri.parse(source).path)
         if (!source.startsWith("content://", ignoreCase = true)) return null
         return try {
             val dir = File(c.cacheDir, "torrents").also { it.mkdirs() }
@@ -67,7 +67,7 @@ object QuickShareAdd {
 
     /** True when the file or content address opens for reading. A torrent that opens but is not one is a different failure. */
     fun canOpen(c: Context, source: String): Boolean = try {
-        if (source.startsWith("file://", ignoreCase = true)) Uri.parse(source).path?.let { File(it).canRead() } ?: false
+        if (source.startsWith("file://", ignoreCase = true)) readableTorrentPath(Uri.parse(source).path) != null
         else c.contentResolver.openInputStream(Uri.parse(source))?.use { true } ?: false
     } catch (e: Exception) {
         false
