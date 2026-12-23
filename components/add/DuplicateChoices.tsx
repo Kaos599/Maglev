@@ -1,0 +1,200 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { View } from 'react-native';
+import { maglevEngine, type DownloadConflict, type DownloadOptions } from 'maglev-engine';
+import { spacing } from '../../constants/theme';
+import { empty, notices } from '../../constants/copy';
+import { useEngineActions, useEngineState } from '../../context/EngineContext';
+import { choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
+import { Banner, Button } from '../ui';
+
+/** Hide the previous answer synchronously whenever the link, name or destination changes. */
+export function useDownloadConflict(url: string, name: string, target: DownloadOptions, mime?: string | null) {
+  const { restartEngine } = useEngineActions();
+  const { removingDl } = useEngineState();
+  const [revision, setRevision] = useState(0);
+  const { folder, category, sort } = target;
+  const request = useMemo(() => ({ url, revision, options: { name, folder, category, sort, duplicateMime: mime } }),
+    [url, name, folder, category, sort, mime, revision, removingDl]);
+  const [answer, setAnswer] = useState<{ request: typeof request; hit: DownloadConflict | null; plan?: string; error?: unknown }>();
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void maglevEngine.downloadConflict(url, request.options).then(res => {
+        if (live) setAnswer(res.ok && res.plan
+          ? { request, hit: res.conflict, plan: res.plan }
+          : { request, hit: null, error: res });
+      }).catch(error => {
+        if (live) setAnswer({ request, hit: null, error });
+      });
+    }, 100);
+    return () => { live = false; clearTimeout(timer); };
+  }, [request, url]);
+  const current = answer?.request === request ? answer : null;
+  // Undo restores the row immediately. A successful removal may finish without
+  // another state update, so re-probe only while the engine reports a hidden row.
+  const waiting = pendingConflict(current?.hit, removingDl);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setRevision(v => v + 1), 400);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  const recovery = useMemo(() => {
+    const recheck = () => setRevision(v => v + 1);
+    return current && !current.plan ? lookupRecovery(current.error, restartEngine, recheck) : null;
+  }, [current, restartEngine]);
+  return { hit: waiting ? null : current?.hit, checking: !!url && (!current || waiting), plan: current?.plan, recovery, request,
+    recheck: () => setRevision(v => v + 1) };
+}
+
+/** A failed restart keeps its explicit action available. Never retry an add from this prompt. */
+export function LookupRecovery({ recovery }: { recovery: ReturnType<typeof lookupRecovery> }) {
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!recovery.stopped) return <Button label={recovery.label} onPress={recovery.onPress} />;
+  const retry = async () => {
+    setBusy(true);
+    setFailed(await recovery.onPress() === false);
+    setBusy(false);
+  };
+  return (
+    <View style={{ gap: spacing.sm }}>
+      <Banner tone="danger" title={empty.engineStopped.title} body={failed ? empty.engineStopped.noReason : undefined} />
+      <Button label={recovery.label} loading={busy} onPress={() => void retry()} />
+    </View>
+  );
+}
+
+/** Retry the probe only while the screen that requested the restart is still open. */
+export function StoppedProbe({ error, retry }: { error: unknown; retry: () => void }) {
+  const { restartEngine } = useEngineActions();
+  const live = useRef(false);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  return <LookupRecovery recovery={lookupRecovery(error, restartEngine, () => { if (live.current) retry(); })} />;
+}
+
+const labels: Record<DuplicateChoice, string> = {
+  open: 'Open file', transfer: 'Open transfer', keep: 'Keep both',
+  update: 'Update link and resume', replace: 'Replace…', cancel: 'Cancel',
+};
+
+type Props = {
+  hit: DownloadConflict;
+  plan?: string;
+  request: ReturnType<typeof useDownloadConflict>['request'];
+  headers: () => Promise<DownloadOptions>;
+  blocked: boolean;
+  unverified?: boolean;
+  onStart: (decision: DownloadOptions) => void;
+  onView: (id: string) => void;
+  onCancel: () => void;
+  onRecheck: () => void;
+};
+
+/** No mutation is sent until a choice. A failed comparison never becomes an automatic restart. */
+export function DuplicateChoices({ hit, plan, request, headers, blocked, unverified, onStart, onView, onCancel, onRecheck }: Props) {
+  const [step, setStep] = useState<'ask' | 'confirm' | 'mismatch'>('ask');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const running = useRef(false);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const available = choices(hit);
+  const act = async (choice: DuplicateChoice) => {
+    if (running.current || !available.includes(choice)) return;
+    setError('');
+    if (choice === 'cancel') return onCancel();
+    if (choice === 'transfer' && hit.id) return onView(hit.id);
+    if (choice === 'keep') return onStart({ duplicateAction: 'keep' });
+    if (choice === 'replace') {
+      if (step !== 'confirm') return setStep('confirm');
+      return onStart({ duplicateAction: 'replace', duplicateTicket: hit.ticket });
+    }
+    running.current = true;
+    setBusy(true);
+    try {
+      if (choice === 'open') {
+        const res = hit.id ? await maglevEngine.openDownload(hit.id)
+          : await maglevEngine.downloadConflict(request.url, { ...request.options, openTicket: hit.ticket });
+        if (!live.current) return;
+        if (res.ok) onCancel();
+        else if (res.code === 'INVALID_STATE' || res.code === 'NOT_FOUND') onRecheck();
+        else if (hit.id) onView(hit.id);
+        else setError("Couldn't open the file. Check the folder again.");
+        return;
+      }
+      if (choice !== 'update' || !hit.id) return;
+      const extra = await headers();
+      if (!live.current) return;
+      const res = await maglevEngine.refreshDownloadUrl(hit.id, request.url, {
+        ...request.options, ...extra, duplicateTicket: hit.ticket, duplicatePlan: plan,
+      });
+      if (!live.current) return;
+      if (res.ok) onView(hit.id);
+      else if (res.code === 'FILE_CHANGED') setStep('mismatch');
+      else if (res.code === 'INVALID_STATE' || res.code === 'NOT_FOUND') onRecheck();
+      else setError("Couldn't resume. Check the link and the transfer.");
+    } catch {
+      if (live.current) setError("Couldn't finish. Check Transfers and try again.");
+    } finally {
+      running.current = false;
+      if (live.current) setBusy(false);
+    }
+  };
+  const finished = hit.state === 'finished' || hit.state === 'file';
+  const title = finished ? 'File already exists' : 'Already in Transfers';
+  return (
+    <View style={{ gap: spacing.sm }}>
+      {error ? <Banner tone="danger" title={error} /> : null}
+      {step === 'ask' ? (
+        <>
+          <Banner tone="info" title={title} body={unverified ? 'Network settings prevent checking this link. Keep both uses the name from the link.'
+            : (hit.name || request.options.name) + ' · Edit the name above or keep both to number the new file.'} />
+          {available.map((c, i) => (
+            <Button key={c} fullWidth label={labels[c]} variant={i === 0 ? 'primary' : 'secondary'}
+              disabled={busy || (blocked && (c === 'keep' || c === 'replace'))}
+              loading={busy && (c === 'update' || c === 'open')} onPress={() => void act(c)} />
+          ))}
+        </>
+      ) : (
+        <>
+          <Banner tone="danger" title={step === 'mismatch' ? "Couldn't verify the same file" : 'Replace ' + hit.name + '?'}
+            body={step === 'mismatch' ? 'Your saved progress is unchanged.'
+              : 'This discards the saved progress and starts the new download from zero.'} />
+          <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
+          {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace and start over'} fullWidth
+            variant="danger" disabled={blocked} onPress={() => void act('replace')} /> : null}
+        </>
+      )}
+    </View>
+  );
+}
+
+/** An expired URL can still identify a local transfer. Leave Retry and Back on the error screen. */
+export function ExistingAfterError({ url, name, target, onView }: {
+  url: string;
+  name: string;
+  target: DownloadOptions;
+  onView: (id: string) => void;
+}) {
+  const { hit, request, recheck } = useDownloadConflict(url, name, target);
+  const [failed, setFailed] = useState(false);
+  if (!hit || hit.state === 'staging') return null;
+  const open = hit.state === 'finished' || hit.state === 'file';
+  const view = async () => {
+    if (!open && hit.id) return onView(hit.id);
+    const res = hit.id ? await maglevEngine.openDownload(hit.id)
+      : await maglevEngine.downloadConflict(url, { ...request.options, openTicket: hit.ticket });
+    if (res.ok) return;
+    if (hit.id) return onView(hit.id);
+    setFailed(true);
+    recheck();
+  };
+  return (
+    <View style={{ gap: spacing.sm }}>
+      <Banner tone="info" title={open ? 'File already exists' : 'Already in Transfers'} body={hit.name} />
+      {failed ? <Banner tone="danger" title={notices.inline.openFileFailed} /> : null}
+      <Button fullWidth variant="secondary" label={open ? labels.open : labels.transfer} onPress={() => void view()} />
+    </View>
+  );
+}

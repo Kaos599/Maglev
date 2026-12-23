@@ -439,7 +439,7 @@ fn local_pending(engine: &MaglevEngine) -> PendingAdd {
         source: engine.session_dir.parent().unwrap().join("a.torrent").to_string_lossy().into_owned(),
         name: None, only_files: None, output_folder: None, sequential: false,
         file_priorities: None, error: None, sort: Some(false), category: None,
-        sort_folders: None, folder_exact: false, foreign_left: Vec::new(), total_bytes: 0,
+        sort_folders: None, folder_exact: false, keep_missing_files: false, foreign_left: Vec::new(), total_bytes: 0,
     }
 }
 
@@ -1262,6 +1262,7 @@ fn a_second_folder_answer_says_the_torrent_already_has_one() {
         category: None,
         sort_folders: None,
         folder_exact: true,
+        keep_missing_files: false,
         foreign_left: Vec::new(),
         total_bytes: 0,
     };
@@ -1295,6 +1296,7 @@ fn held_torrent_files_leave_out_skipped_files() {
         category: None,
         sort_folders: None,
         folder_exact: true,
+        keep_missing_files: false,
         foreign_left: Vec::new(),
         total_bytes: 0,
     };
@@ -1334,6 +1336,7 @@ fn orphaned_held_copies_are_swept_at_start() {
                 category: None,
                 sort_folders: None,
                 folder_exact: true,
+                keep_missing_files: false,
                 foreign_left: Vec::new(),
                 total_bytes: 0,
             }),
@@ -1848,6 +1851,7 @@ fn a_pending_add_waits_for_a_take_over_then_goes_through() {
         category: None,
         sort_folders: None,
         folder_exact: false,
+        keep_missing_files: false,
         foreign_left: Vec::new(),
         total_bytes: 0,
     };
@@ -2712,6 +2716,7 @@ fn torrent_snapshots_expose_boost_mobile_bytes_separately_from_regular_mobile() 
         category: None,
         sort_folders: None,
         folder_exact: false,
+        keep_missing_files: false,
         total_bytes: 22_000,
         foreign_left: vec![],
     };
@@ -2746,6 +2751,31 @@ fn torrent_snapshots_expose_boost_mobile_bytes_separately_from_regular_mobile() 
 
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn live_expansion_checks_original_card_before_reconnecting() {
+    let (engine, base, id, h) = finished_torrent("live-expansion-card");
+    engine.remove_files(&id, "[1]").unwrap();
+    let before = h.only_files().unwrap();
+    assert!(!before.contains(&1));
+    let folder = h.output_folder();
+    let key = format!("{id}|{}", folder.display());
+    let snapshot = serde_json::from_value(serde_json::json!({
+        "free": {}, "drives": {"": "b"}, "staging": folder,
+        "reopened": {(key.clone()): "a"}, "reopened_free": {(key): 0}
+    })).unwrap();
+    engine.set_target_free(80_i64 << 30, snapshot);
+    let error = engine.set_file_priorities(&id, "[]").unwrap_err();
+    assert_eq!(error.code, ErrorCode::DiskFull);
+    assert_eq!(h.only_files().unwrap(), before);
+    let legacy = engine.set_included_files(&id, "[0,1,2]").unwrap_err();
+    assert_eq!(legacy.code, ErrorCode::DiskFull);
+    assert_eq!(h.only_files().unwrap(), before);
+    // Reordering without adding bytes remains possible while the card is full.
+    engine.set_file_priorities(&id, r#"[{"index":1,"priority":"skip"},{"index":2,"priority":"first"}]"#).unwrap();
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(base);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -3155,10 +3185,30 @@ fn startup_restore_same_hash_move_rejects_old_handle() {
 }
 
 #[test]
+fn metadata_restore_holds_a_full_destination_before_resume() {
+    let (engine, dir, hash, bytes) = deferred_with_pause("restore-full", false);
+    let id = hash.as_string();
+    engine.set_target_free(0, Default::default());
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    assert!(engine.meta.lock().get(&id).unwrap().paused_by.is_none());
+    engine.retry_saved(&id, hash, Some(bytes.into())).unwrap();
+    // No Resume or scheduler pass can mask a missed admission during repair.
+    {
+        let meta = engine.meta.lock();
+        let row = meta.get(&id).unwrap();
+        assert_eq!(row.health.as_deref(), Some(HEALTH_STORAGE_FULL));
+        assert_eq!(row.paused_by.as_deref(), Some(HEALTH_STORAGE_FULL));
+        assert!(!row.queued);
+    }
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn startup_restore_retry_admits_incomplete_active_row() {
     let (engine, dir, hash, bytes) = deferred_with_pause("admit", false);
     let id = hash.as_string();
-    engine.set_target_free(0);
+    engine.set_target_free(0, Default::default());
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
     assert!(engine.meta.lock().get(&id).unwrap().paused_by.is_none());
     std::fs::write(dir.join(format!("{id}.torrent")), bytes).unwrap();
@@ -3169,7 +3219,7 @@ fn startup_restore_retry_admits_incomplete_active_row() {
     assert!(admission.held, "Retry bypassed the full staged destination");
     assert!(h.is_paused());
     assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_STORAGE_FULL));
-    engine.set_target_free(80_i64 << 30);
+    engine.set_target_free(80_i64 << 30, Default::default());
     assert!(!engine.resume(&id).unwrap().held);
     assert!(engine.meta.lock().get(&id).unwrap().health.is_none());
     engine.shutdown().unwrap();
@@ -3185,7 +3235,7 @@ fn startup_restore_repair_keeps_saved_tree_and_pause_intent() {
             engine.meta.lock().remove(&id);
             engine.save_meta();
         }
-        engine.set_target_free(0);
+        engine.set_target_free(0, Default::default());
         engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
         let path = dir.join("metadata.torrent");
         std::fs::write(&path, bytes).unwrap();
@@ -3221,7 +3271,7 @@ fn startup_restore_tick_cannot_start_installing_handle() {
     let (engine, dir, hash, bytes) = deferred_with_pause("installing", false);
     let id = hash.as_string();
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
-    engine.set_target_free(0);
+    engine.set_target_free(0, Default::default());
     // Stop after librqbit has installed the paused handle, before the engine admits it.
     engine.handle.block_on(engine.session.retry_restore(hash, Some(bytes.into()))).unwrap();
     let h = engine.find(hash).unwrap();
@@ -3273,7 +3323,7 @@ fn startup_restore_checking_bytes_are_not_verified() {
 fn startup_restore_unconfirmed_queue_cannot_restart_an_active_torrent() {
     let (engine, dir, hash, bytes) = deferred_with_pause("early-queue", false);
     let id = hash.as_string();
-    engine.set_target_free(80_i64 << 30);
+    engine.set_target_free(80_i64 << 30, Default::default());
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
     let file = dir.join("shared.torrent");
     std::fs::write(&file, bytes).unwrap();
@@ -3373,7 +3423,7 @@ fn startup_restore_confirm_changed_source_or_removed_row_never_adds() {
 fn startup_restore_confirm_recheck_cleanup_respects_storage() {
     let (engine, dir, hash, bytes) = deferred_with_pause("check-held", false);
     let id = hash.as_string();
-    engine.set_target_free(0);
+    engine.set_target_free(0, Default::default());
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
     std::fs::write(dir.join(format!("{id}.torrent")), bytes).unwrap();
     assert!(engine.resume(&id).unwrap().held);

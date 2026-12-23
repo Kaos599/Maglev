@@ -37,6 +37,18 @@ const native = {
     calls.push({ m: 'addTorrent', source, options });
     return running ? { ok: true, id: 'a', info_hash: 'h' } : { ok: false, code: 'NOT_INITIALIZED', message: "The download engine isn't running yet." };
   },
+  probeUrl: async (_url, options) => {
+    calls.push({ m: 'probeUrl', options });
+    return running ? { ok: true, name: 'a.bin' } : { ok: false, code: 'NOT_INITIALIZED' };
+  },
+  probeStream: async (_url, options) => {
+    calls.push({ m: 'probeStream', options });
+    return running ? { ok: true } : { ok: false, code: 'NOT_INITIALIZED' };
+  },
+  downloadConflict: async () => {
+    calls.push({ m: 'downloadConflict' });
+    return running ? { ok: true, conflict: null, plan: "fresh" } : { ok: false, code: 'NOT_INITIALIZED' };
+  },
   listTorrents: async () => {
     calls.push({ m: 'listTorrents' });
     return running ? { ok: true, torrents: [] } : { ok: false, code: 'NOT_INITIALIZED', message: 'stopped' };
@@ -71,6 +83,56 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     calls.length = 0;
     return b;
   };
+
+  for (const method of ['probeUrl', 'probeStream']) {
+    const b = await fresh();
+    running = false;
+    const url = 'https://files.test/a';
+    const result = await b[method](url, { passiveProbe: true, name: 'test' });
+    check(method + ' automatic probe leaves shutdown intact', !result.ok && result.code === 'NOT_INITIALIZED' &&
+      count(method) === 1 && !running && !inits().length);
+    check(method + ' consumes the policy flag before native', calls[0].options.name === 'test' && !('passiveProbe' in calls[0].options));
+    const explicit = await b[method](url, {});
+    check(method + ' deliberate user command keeps restart behavior', explicit.ok && running && inits().length === 1);
+  }
+
+  // A Found file arrives asynchronously. The restart prompt must precede any init.
+  {
+    const b = await fresh();
+    const url = 'https://files.test/auto.bin';
+    const { lookupRecovery } = await import('../utils/downloadDuplicate.ts');
+    const probe = async () => {
+      const result = await b.probeUrl(url, { passiveProbe: true });
+      return result.ok ? b.downloadConflict(url, { name: result.name }) : result;
+    };
+    running = false;
+    const stopped = await probe();
+    let retried;
+    const button = lookupRecovery(stopped, async () => (await b.restart(DEFAULT_SETTINGS)).ok, () => { retried = probe(); });
+    check('automatic entry stops after the first probe', button.stopped && calls.map(c => c.m).join() === 'probeUrl');
+    await button.onPress();
+    check('approved restart checks the URL and destination in order', (await retried)?.plan === 'fresh' &&
+      calls.filter(c => ['probeUrl', 'init', 'downloadConflict'].includes(c.m)).map(c => c.m).join() ===
+        'probeUrl,init,probeUrl,downloadConflict');
+  }
+
+  // A hidden transfer causes automatic rechecks even after Shut down.
+  {
+    const b = await fresh();
+    running = false;
+    const poll = () => b.downloadConflict('https://files.test/a', { name: 'a.bin' });
+    const first = await poll();
+    const second = await poll();
+    check('duplicate polling leaves a stopped engine stopped',
+      !first.ok && !second.ok && second.code === 'NOT_INITIALIZED' && count('downloadConflict') === 2 && !running && !inits().length);
+    const { lookupRecovery } = await import('../utils/downloadDuplicate.ts');
+    let after;
+    const button = lookupRecovery(second, async () => (await b.restart(DEFAULT_SETTINGS)).ok, () => { after = poll(); });
+    check('showing restart leaves the engine stopped', !running && !after && !inits().length);
+    await button.onPress();
+    check('explicit restart polls once for a fresh destination', (await after)?.plan === 'fresh' &&
+      count('downloadConflict') === 3 && running && inits().length === 1);
+  }
 
   // (a) stopped engine: add restarts with lastConfig and succeeds
   {

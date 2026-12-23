@@ -156,9 +156,32 @@ const row = (o = {}) => ({
     /NativeCore\.nativeReleaseToHealth\(id\) \}\s*if \(!hostPauseAll\.completeResume\(key, res, releaseToHealth = true\)\)/.test(torrentResumes) &&
     /NativeCore\.nativeResume\(id\) \}\s*if \(hostPauseAll\.completeResume\(key, res\)\)/.test(torrentResumes) &&
     /NativeCore\.nativeResumeDownload\(id\) \}\s*if \(hostPauseAll\.completeResume\(key, res\) && !waiting\)/.test(downloadResumes) &&
-    /return firstFailure \?:/.test(ra) && !/hostPauseAll\.forget\(/.test(ra));
+    /return firstFailure \?:/.test(ra) && !/hostPauseAll\.forget\(|savePausedByAll\(/.test(ra));
   check('a successful manual resume removes only that row from Pause all membership',
     /fun dropPausedByAll\(key: String\) = hostPauseAll\.forget\(setOf\(key\)\)/.test(kt));
+  const manualResume = (body, nativeCall) =>
+    body.includes(`return clearedFirst(key) { call { NativeCore.${nativeCall}(id) } }.also {`) &&
+    /^\s*if \(isOk\(it\)\) dropPausedByAll\(key\)\s*$/m.test(body) &&
+    (body.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1;
+  const resumeTorrent = method('resumeTorrent');
+  const resumeDownload = method('resumeDownload');
+  const exempt = method('resumeExempt');
+  check('manual and exempt resumes remove membership only after success',
+    manualResume(resumeTorrent, 'nativeResume') &&
+    manualResume(resumeDownload, 'nativeResumeDownload') &&
+    /val res = call\(block\)\s*if \(isOk\(res\)\) \{\s*forgetPausedByAll\(key\)/.test(exempt) &&
+    (exempt.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1);
+  const refreshBefore = (body, action) => {
+    const at = body.indexOf(action);
+    return at >= 0 && /refreshTargetSpace\(\)\.let \{ if \(!isOk\(it\)\) return it \}/.test(body.slice(0, at));
+  };
+  check('Resume uses fresh target space before admitting work',
+    refreshBefore(resumeTorrent, 'NativeCore.nativeResume(id)') &&
+    refreshBefore(resumeDownload, 'NativeCore.nativeResumeDownload(id)') &&
+    refreshBefore(exempt, 'call(block)') &&
+    refreshBefore(ra, 'listWithMarks()'));
+  check('Resume all samples Pause all before refreshing target space',
+    /val pausesAtResume = pauseAlls\.get\(\)[\s\S]*refreshTargetSpace\(\)/.test(ra));
 
   console.log('[Pause all during import or Restore]');
   check('staged adds save a prepared import before release and arm it after acknowledgement',
@@ -180,7 +203,10 @@ const row = (o = {}) => ({
   check('an overlapping Pause all is reconciled at release without delaying the tap',
     /NotStarted\.held \{[\s\S]*val pauseCount = pauseAlls\.get\(\)[\s\S]*shouldPauseRestoredTorrent\(pausesBefore, pauseCount, marked, snapshot\)/.test(beforeFinish) &&
     /opts\["host_pause_epoch"\] = pausesBefore/.test(beforeFinish) &&
-    /val pausesBefore = pauseAlls\.get\(\)[\s\S]*localizeSource\(source\)[\s\S]*addLocalTorrent\(src, options, pausesBefore\)/.test(method('addTorrent')) &&
+    /fun pauseAllsSoFar\(\): Long = pauseAlls\.get\(\)/.test(kt) &&
+    /fun addTorrent\(source: String, options: Map<String, Any\?>\): Map<String, Any\?> =\s*addTorrent\(source, options, restorePauseEpoch = null\)/.test(kt) &&
+    /val pausesBefore = restorePauseEpoch \?: pauseAllsSoFar\(\)[\s\S]*localizeSource\(source\)[\s\S]*addLocalTorrent\(src, options, pausesBefore\)/.test(
+      kt.match(/^    internal fun addTorrent\([^\n]+restorePauseEpoch: Long\?[^\n]+ \{[\s\S]*?^    }/m)?.[0] ?? '') &&
     /\{\s*val epoch = pauseAlls\.incrementAndGet\(\)\s*if \(NativeCore\.loaded\) NativeCore\.nativeNotifyTorrentPauseAll\(epoch\)\s*\}/.test(method('pauseAllRequested')) &&
     /pauseAllRequested\(\)\s*scope\.launch/.test(method('pauseAllFromNotification')));
   const module = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
@@ -189,10 +215,8 @@ const row = (o = {}) => ({
     /if \(torrent\) pauseTorrent\(id\) else pauseDownload\(id\)/.test(method('noticeAction')) &&
     /if \(!hostPauseAll\.pauseImportByHand\(key\)\)[\s\S]*NativeCore\.nativePause\(id\)/.test(method('pauseTorrent')));
   check('manual torrent Resume and Resume anyway stop at an outstanding import gate',
-    /stagedImportBusy\(id\)[\s\S]*NativeCore\.nativeResume\(id\)/.test(method('resumeTorrent')) &&
+    /stagedImportBusy\(id\)[\s\S]*NativeCore\.nativeResume\(id\)/.test(resumeTorrent) &&
     /stagedImportBusy\(id\)[\s\S]*NativeCore\.nativeResumeAnyway\(id\)/.test(method('resumeAnyway')));
-  check('manual link Resume drops the bulk mark only if the resume worked',
-    /if \(isOk\(it\)\) dropPausedByAll\(key\)/.test(method('resumeDownload')));
   // Files deleted while Maglev stays on screen (split screen, a file manager on top) show up within a minute.
   const fg = kt.slice(kt.indexOf('fun onForeground()'), kt.indexOf('fun onForeground()') + 900);
   const bg = kt.slice(kt.indexOf('fun onBackground()'), kt.indexOf('fun onBackground()') + 200);

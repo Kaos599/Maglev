@@ -607,6 +607,8 @@ impl MaglevEngine {
             category: None,
             sort_folders: None,
             folder_exact: true,
+            // This record resumes only after an explicit choice of a different folder.
+            keep_missing_files: false,
             foreign_left: Vec::new(),
             total_bytes: r.total_bytes,
         };
@@ -733,6 +735,7 @@ impl MaglevEngine {
                     sort_folders: (opts.sort == Some(true))
                         .then(|| self.config.lock().sort_by_type.folders.clone()),
                     folder_exact: false,
+                    keep_missing_files: opts.keep_missing_files,
                     foreign_left: Vec::new(),
                     total_bytes: 0,
                 };
@@ -1052,9 +1055,7 @@ impl MaglevEngine {
                 sort_folders: pending.sort_folders.clone(),
                 folder_exact: pending.folder_exact,
                 foreign_left: pending.foreign_left.clone(),
-                // Only an add that Kotlin follows with a read of the folder's files asks for this, and a pending add
-                // has no such read after it.
-                keep_missing_files: false,
+                keep_missing_files: pending.keep_missing_files,
             };
             // Another transfer holding one of these files is a wait, not an error: tried again, a little later each
             // time, until it lets go. Removed, or answered differently, meanwhile: add nothing.

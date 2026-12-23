@@ -87,8 +87,8 @@ object NativeCore {
     @JvmStatic external fun nativePause(id: String): String
     @JvmStatic external fun nativeResume(id: String): String
     @JvmStatic external fun nativeResumeAnyway(id: String): String
-    /** Free bytes of the SAF target in staging mode, or -1 when not staging; the resume admission reads it. */
-    @JvmStatic external fun nativeSetTargetFree(bytes: Long): String
+    /** Default SAF free bytes (-3 retains the last reading) and all measured one-off staging roots. */
+    @JvmStatic external fun nativeSetTargetFree(bytes: Long, pickedJson: String): String
     /** JSON array of the link download ids with an automatic retry scheduled; the resume admission counts only those errors. */
     @JvmStatic external fun nativeSetRetrying(idsJson: String): String
     /** [user]: the Recheck the user tapped (it answers missing files); false for Maglev's own check. */
@@ -128,6 +128,7 @@ object NativeCore {
     @JvmStatic external fun nativeProbeUrl(url: String, optionsJson: String, timeoutMs: Long): String
     /** Pull request builds only: the connection test's two requests (debug/ConnectionTest.kt). */
     @JvmStatic external fun nativeTestConnection(url: String, optionsJson: String, timeoutMs: Long): String
+    @JvmStatic external fun nativeDownloadConflict(url: String, optionsJson: String): String
     @JvmStatic external fun nativeAddDownload(url: String, optionsJson: String): String
     @JvmStatic external fun nativePauseDownload(id: String): String
     @JvmStatic external fun nativeResumeDownload(id: String): String

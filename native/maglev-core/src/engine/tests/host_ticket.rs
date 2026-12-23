@@ -81,12 +81,61 @@ fn host_ticket_restart_exposes_an_unfinished_add_paused() {
 }
 
 #[test]
+fn host_ticket_pending_import_restores_without_creating_a_placeholder() {
+    for keep in [false, true] {
+        admission_fixture(&format!("pending-import-{keep}"), |engine, resolved| {
+            let id = &resolved.info_hash;
+            let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+            let base = engine.session_dir.parent().unwrap();
+            let staging = base.join("Staging/.picked/import");
+            let magnet = format!("magnet:?xt=urn:btih:{id}");
+            let mut opts = serde_json::json!({
+                "host_ticket": "pending-import", "paused": true, "sort": false, "output_folder": staging,
+            });
+            if keep {
+                opts["keep_missing_files"] = true.into();
+            }
+            engine.add_torrent(&magnet, &opts.to_string()).unwrap();
+            assert_eq!(
+                engine.finish_torrent_add("pending-import", false, false),
+                TorrentTicketFinish::Published,
+            );
+            engine.shutdown().unwrap();
+
+            let mut disk = MetaStore::load(&engine.session_dir);
+            // Supply resolved metainfo locally while keeping the saved pending options.
+            // Startup runs the same pending worker and real librqbit installation.
+            disk.update(id, |row| {
+                let pending = row.pending.as_mut().unwrap();
+                assert_eq!(pending.source, magnet);
+                pending.source = local_pending(engine).source;
+            }).unwrap();
+            disk.save().unwrap();
+
+            let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+            let restarted = MaglevEngine::new(cfg, engine.session_dir.to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+            let handle = wait_added(&restarted, hash).expect("pending row should install after restart");
+            restarted.run(OP_TIMEOUT, handle.wait_until_initialized()).unwrap().unwrap();
+            restarted.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+            restarted.run(OP_TIMEOUT, restarted.tick()).unwrap();
+            let paused = handle.is_paused();
+            let exists = staging.join("a.bin").exists();
+            assert_eq!(handle.output_folder(), staging);
+            restarted.shutdown().unwrap();
+
+            assert!(paused, "installation must leave the pending row paused for the host");
+            assert_eq!(exists, !keep, "a SAF import needs an absent destination file");
+        });
+    }
+}
+
+#[test]
 fn host_ticket_restore_holds_an_active_saved_torrent_until_pause_all_mark() {
     let (engine, dir, hash, bytes) = deferred_with_pause("host-ticket", false);
     let id = hash.as_string();
     let path = dir.join("metadata.torrent");
     std::fs::write(&path, bytes).unwrap();
-    engine.set_target_free(80_i64 << 30);
+    engine.set_target_free(80_i64 << 30, Default::default());
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
     let options = serde_json::json!({"repair_info_hash": id, "host_ticket": "restore"});
     let result = engine.add_torrent(path.to_str().unwrap(), &options.to_string()).unwrap();
@@ -118,7 +167,7 @@ fn host_ticket_active_restore_is_pauseable_after_release_before_its_first_tick()
     let id = hash.as_string();
     let path = dir.join("metadata.torrent");
     std::fs::write(&path, bytes).unwrap();
-    engine.set_target_free(80_i64 << 30);
+    engine.set_target_free(80_i64 << 30, Default::default());
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
 
     let options = serde_json::json!({"repair_info_hash": id, "host_ticket": "restore-queued"});
@@ -150,7 +199,7 @@ fn host_ticket_pause_all_waits_for_a_scheduler_resume_in_flight() {
     let id = hash.as_string();
     let path = dir.join("metadata.torrent");
     std::fs::write(&path, bytes).unwrap();
-    engine.set_target_free(80_i64 << 30);
+    engine.set_target_free(80_i64 << 30, Default::default());
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
 
     let opts = serde_json::json!({"repair_info_hash": id, "host_ticket": "resume-handoff", "host_pause_epoch": 4});
@@ -291,7 +340,7 @@ fn host_ticket_restore_waits_for_late_pause_membership() {
     let id = hash.as_string();
     let path = dir.join("metadata.torrent");
     std::fs::write(&path, bytes).unwrap();
-    engine.set_target_free(80_i64 << 30);
+    engine.set_target_free(80_i64 << 30, Default::default());
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
 
     let ticket = "late-pause-restore";

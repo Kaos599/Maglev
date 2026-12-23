@@ -288,9 +288,28 @@ async function main() {
     act.includes('info.allowsTorrentAction(loaded, action == CardAction.RESTORE, queued)') &&
     act.includes('!info.allowsTorrentAction(loaded, restore, queued)') &&
     add.includes('loaded && restore == canRepair && !(restore && queued)'));
-  check('the card binds restore at tap time, before worker dispatch, without share stats or queue options',
-    /val repairHash = .*info.*[\s\S]*?worker.execute[\s\S]*?repairHash = repairHash/.test(act) &&
-    /if \(repairHash != null\)[\s\S]*?EngineHost.addTorrent\(.*mapOf\("repair_info_hash" to repairHash\)\)/.test(add));
+  const download = act.split('private fun download(queued:')[1]?.split('\n    }')[0] ?? '';
+  const [beforeWorker, inWorker] = download.split('worker.execute {');
+  const repair = add.split('val res = if (repairHash != null) {')[1]?.split('} else if')[0] ?? '';
+  check('the card binds the preview hash at the Restore tap and sends only that repair option',
+    /val repairHash = if \(restore\) info\.infoHash \?: return else null/.test(beforeWorker) &&
+    /QuickShareAdd\.add\([\s\S]*?repairHash = repairHash/.test(inWorker ?? '') &&
+    /^\s*EngineHost\.addTorrent\(\s*localTorrent \?: cls\.source \?: "",\s*mapOf\("repair_info_hash" to repairHash\)(?:,\s*restorePauseEpoch = restorePauseEpoch,?)?\s*\)\s*$/.test(repair));
+  check('Restore captures Pause all before the worker can start and passes that same sample to it',
+    /val repairHash = .*\n\s*(?:\/\/[^\n]*\n\s*)*val restorePauseEpoch = if \(repairHash != null\) EngineHost\.pauseAllsSoFar\(\) else null\s*adding = true/.test(beforeWorker) &&
+    /QuickShareAdd\.add\([\s\S]*?repairHash = repairHash,\s*restorePauseEpoch = restorePauseEpoch/.test(inWorker ?? ''));
+  check('the share worker forwards the Restore sample as an internal argument outside the options map',
+    /fun add\([^)]*restorePauseEpoch: Long\? = null/.test(add) &&
+    /mapOf\("repair_info_hash" to repairHash\),\s*restorePauseEpoch = restorePauseEpoch/.test(repair));
+  const engineHost = read(ENGINE_KT + 'EngineHost.kt');
+  const trustedAdd = engineHost.split('internal fun addTorrent(')[1]?.split('\n    }')[0] ?? '';
+  const localAdd = engineHost.split('private fun addLocalTorrent(')[1]?.split('\n    }')[0] ?? '';
+  check('the engine uses the trusted sample for the journal and native epoch while ordinary callers still sample locally',
+    /fun addTorrent\(source: String, options: Map<String, Any\?>\): Map<String, Any\?>\s*=\s*addTorrent\(source, options, restorePauseEpoch = null\)/.test(engineHost) &&
+    /restorePauseEpoch: Long\?[\s\S]*?val pausesBefore = restorePauseEpoch \?: pauseAllsSoFar\(\)[\s\S]*?localizeSource\(source\)[\s\S]*?addLocalTorrent\(src, options, pausesBefore\)/.test(trustedAdd) &&
+    /opts\["host_pause_epoch"\] = pausesBefore[\s\S]*?NativeCore\.nativeAddTorrent\(src, Json\.toJson\(opts\)\)[\s\S]*?val pauseCount = pauseAlls\.get\(\)[\s\S]*?shouldPauseRestoredTorrent\(pausesBefore, pauseCount, marked, snapshot\)/.test(localAdd) &&
+    /if \(pausedForAll && !hostPauseAll\.remember\(setOf\(key\)\)\)[\s\S]*?finishTorrentTicket\(ticket, pauseForAll = pausedForAll\)/.test(localAdd) &&
+    /if \(outcome == NativeCore\.TICKET_FINISH_PAUSE_REQUIRED\) \{\s*if \(!hostPauseAll\.remember\(setOf\(key\)\)\)[\s\S]*?return@held\s*\}\s*outcome = finishTorrentTicket\(ticket, pauseForAll = true\)/.test(localAdd));
   check('repair confirmation takes precedence over a fresh add notice',
     add.includes('res["repaired"] == true') && /out.repaired ->.*QuickShareText.REPAIRED/.test(act));
 
@@ -363,9 +382,20 @@ async function main() {
   check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
   check('video card: a height the phone can\'t play is not a chip while another plays, and the card says when one was skipped',
     /\.filter \{ !\(plays && it\.value\.wontPlay\) \}/.test(flow) && /QuickShareText\.WONT_PLAY else if \(skipped\) lines \+= QuickShareText\.TALLER_WONT_PLAY/.test(flow) && /\(want == null \|\| it\.height <= want\)/.test(flow));
-  check('video card: Download anyway passes anyway to the job, which saves it and skips its space check, as a queued job does',
+  check('a known card size limit offers More options without a free-space or queue override',
+    /val row = if \(tooBig\) \{\s*listOf\(VButton\(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = true, enabled = !leaving\)\)\s*\} else if \(low != null\)/.test(flow) &&
+    /if \(tooBig\) emptyList\(\) else if \(low != null\)/.test(flow));
+  check('a stale card tap cannot bypass the selected audio or video file limit',
+    /if \(phase == Phase.VIDEO && selectedSpace\(\)\?\.tooBigForCard == true\) return false/.test(flow) &&
+    /if \(!asks\) return if \(audio\) v.lowAudio else v.lowVideo/.test(flow) &&
+    /picked == null[\s\S]{0,100}VideoSiteInfo.pick\(v.info, jobQuality\(\)\)[\s\S]{0,100}Admission.tooBigForCard\(row.outputBytes, v.askFat\)/.test(flow) &&
+    flow.includes('EngineHost.freeSpace()["fatCard"] == true') &&
+    flow.includes('low(row?.estBytes, row?.outputBytes)') && flow.includes('low(audioChoice?.needBytes, audioChoice?.outputBytes)') &&
+    /fun download\(anyway: Boolean = false, queued: Boolean = false\) \{\s*if \(!downloadEnabled\(\)\) return/.test(flow));
+  check('video card: Download anyway passes anyway to the job, which saves it and skips only the temporary shortage, as a queued job does',
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
-      && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /if \(!j\.optBoolean\("anyway"\) && !j\.optBoolean\("queued"\)\) \(audio\?\.needBytes \?: option\?\.estBytes\)/.test(jobs));
+      && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /val checkRoom = !j\.optBoolean\("anyway"\) && !j\.optBoolean\("queued"\)/.test(jobs)
+      && /val low = QuickShareAdd.lowSpace\(need, output\)\s*if \(low != null && \(low.tooBigForCard \|\| checkRoom\)\)/.test(jobs));
   check('video card: a JioSaavn album or list is a playlist on the card and in its job (Choose videos, not the first song)',
     /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(c, url\)\) \{ playlist\(c, id\)/.test(jobs));
   const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');

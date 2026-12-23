@@ -300,12 +300,20 @@ impl MaglevEngine {
     /// Applies a Resume or Queue `a` to the meta. A rule other than the storage guard's lifting (Wi-Fi is back, the
     /// schedule opens) lets the torrent write again with no tap, so it is admitted like a resume, under the same lock,
     /// and held as Storage full without the room (`hold_for_room`); the free-space poll lets it go once the room is
-    /// back. The startup hold is left out: its lift puts back what was running before the engine started. Returns
+    /// back. Startup checks staged destinations that may have filled while stopped. Returns
     /// whether anything was written, and whether the torrent was held.
     pub(super) fn apply_lift_admitted(&self, id: &str, h: &Handle20, expected: u64, a: &Action) -> (bool, bool) {
         let _admission = self.downloads.admission();
-        let lifts = self.meta.lock().get(id).is_some_and(lifts_rule);
-        let room = if lifts {
+        let (lifts, startup) = self.meta.lock().get(id).map_or((false, false), |m| {
+            (lifts_rule(m), m.health.is_none() && m.paused_by.as_deref() == Some(super::STARTUP_HOLD))
+        });
+        let staged_startup = startup && {
+            let folder = h.output_folder();
+            self.downloads.staged_folder(folder)
+                || self.downloads.reopened_target(id, folder).is_some()
+                || self.downloads.target_bytes(folder).is_some()
+        };
+        let room = if lifts || staged_startup {
             self.torrent_resume_room(id, h)
         } else {
             super::control::Admitted::GO

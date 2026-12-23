@@ -53,6 +53,12 @@ pub struct ExpectedHash {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct DownloadOptions {
+    pub duplicate_action: Option<String>,
+    pub duplicate_plan: Option<String>,
+    pub duplicate_tree: Option<String>,
+    pub duplicate_ticket: Option<String>,
+    pub duplicate_mime: Option<String>,
+    pub duplicate_staged: bool,
     pub name: Option<String>,
     pub folder: Option<String>,
     pub paused: bool,

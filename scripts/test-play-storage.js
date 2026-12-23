@@ -164,6 +164,16 @@ async function main() {
     const saf = fs.readFileSync(path.join(kdir, 'storage/SafStorageManager.kt'), 'utf8');
     const sm = fs.readFileSync(path.join(kdir, 'storage/StorageManager.kt'), 'utf8');
     const host = fs.readFileSync(path.join(kdir, 'EngineHost.kt'), 'utf8');
+    const driver = fs.readFileSync(path.join(kdir, 'service/StorageHealthDriver.kt'), 'utf8');
+    const guard = driver.split('private fun guardReserve(')[1].split('\n    }')[0];
+    check('only the phone reserve can set the global storage hold',
+      /spaceOf\(c\.filesDir\.absolutePath\)/.test(guard) &&
+      /StorageGuard\.next\(reserveBlocked, free, total\)/.test(guard) &&
+      /EngineHost\.setStorageReserveBlocked\(next\)/.test(guard) &&
+      !/stagingTargetFree|targetFreeBytes|\["freeBytes"\]/.test(guard));
+    const poll = driver.split('private fun pollFreeSpace(')[1].split('\n    }')[0];
+    check('storage recovery publishes the sample before clearing holds and stops on publication failure',
+      /val fs = EngineHost\.refreshTargetSpace\(\)\s*if \(fs\["ok"\] != true\) return@launch\s*val ids = StorageHealth\.recoveryTargets[^\n]*targetFor\(id, folder, fs\)[\s\S]*EngineHost\.setHealth\(it, ""\)/.test(poll));
     check('a slow provider never claims lost access or refreshes the folder cache',
       host.includes('val safLost = t.treeUri != null && !unverified && folders == null') &&
       host.includes('"safUnverified" to unverified') && host.includes('if (!unverified) cachedTypeFolders ='));
@@ -197,10 +207,32 @@ async function main() {
       /finishTorrentTicket\(ticket, pauseForAll = pausedForAll\)/.test(handoff));
     check('feed space checks for a new destination do not override a repaired torrent',
       /if \(!fits && freshTorrentAdd\(r\)\)[^\n]*setHealth\(it, "storage_full"\)/.test(host));
+    check('a SAF import creates exclusively and leaves partial files for checking',
+      /OsConstants\.O_CREAT or OsConstants\.O_EXCL or OsConstants\.O_NOFOLLOW/.test(saf) &&
+      /if \(created\) throw IOException\("The staging import is incomplete/.test(saf) &&
+      /copySafImportToStaging\(dest, doc\.length\(\)\)/.test(saf));
+    check('a copy consumes its temp cleanup right before deleting',
+      /if \(!StorageManager\.forgetTemp\(context, uriStr\)\) return false\s*return when/.test(saf) &&
+      /fun <T> currentAttemptDocument[\s\S]*?!removed && !deletionAttempted/.test(saf));
+    check('copy progress reserves space until a possible second write completes',
+      /copyProgressReporter\(canRename, onProgress\)/.test(saf) &&
+      /report\(written, if \(mayNeedFallback\) 0L else written\)/.test(saf) &&
+      /admissionCredit\.toDouble\(\) \/ total/.test(host));
+    check('a pending copy records its document before writing and stops if the commit fails',
+      /!StorageManager\.markPendingFinal\(context, pendingKey, actualName, dir\.uri\.toString\(\), target\.uri\.toString\(\)\)/.test(saf) &&
+      saf.indexOf('!StorageManager.markPendingFinal(context, pendingKey, actualName') < saf.indexOf('writeVerified(context, target, source, name, onProgress)'));
+    check('cancelled copies only delete a document owned by the current attempt',
+      /StorageManager\.cancelledCopyTargets\([\s\S]*?outcome\.createdThisAttempt/.test(host) &&
+      /owned != null && recorded && SafStorageManager\.deleteDocument/.test(host));
+    check('a slow folder picker shares the status probe',
+      /statusProbe\.pickerName\(treeUri\.toString\(\), treeUri\.lastPathSegment\)/.test(saf));
     check('the engine reads a staging folder\'s files in before the torrent starts, never over a staged file', /readTreeFilesIn\(/.test(host) && /if \(dest\.exists\(\)\) return false/.test(saf) && /opts\["paused"\] = true/.test(host));
     check('the record lives with the other copy markers and goes with them', /fun copiedFiles\(/.test(sm) && /fun recordCopiedFile\(/.test(sm) && /KEY_COPIED_FILES \+ id\)\) \{ ed\.remove/.test(sm));
     check('copyOne records where each file landed', /recordCopiedFile\(c, id, rel/.test(copyOne) && /copiedRels\.add\(written\)/.test(copyOne));
-    check('freeing staged files only trusts the recorded copy', /written\[rel\]/.test(sm));
+    check('freeing staged files uses the recorded path for each file', /written\[rel\]/.test(sm));
+    check('freeing staged files only trusts a record of the folder it checks', sm.includes('val tree = deliveryTree(context, id, outputFolder)') &&
+      sm.includes('val written = tree?.let { copiedFilesIn(context, id, it) }') && sm.includes('return CopyLocation(tree)') &&
+      sm.includes('val tree = copy.tree?.let') && sm.includes('val destRel = copy.name(rel)') && sm.includes('copyMatches(context, tree, destRel, f, cache)'));
     const cand = host.slice(host.indexOf('private fun safRelCandidates('), host.indexOf('private fun viewUri('));
     check('readers use the recorded path and no guess when one exists', /copiedFiles\(c, key\)\?\.let \{ return listOfNotNull\(it\[rel\]\) \}/.test(cand) && /copiedUri\(c, key\) != null\) return emptyList/.test(cand));
     const rm = host.slice(host.indexOf('fun removeFiles('), host.indexOf('fun reannounce('));
@@ -216,15 +248,23 @@ async function main() {
     check('a record counts for a folder only when it names it, or has no folder and a finished copy into it is on file', /recordedTree == tree/.test(inFn) && /wasCopiedIn\(context, id, tree\)/.test(inFn) && /else emptyMap\(\)/.test(inFn));
     check('wasCopiedIn matches the folder exactly', /fun wasCopiedIn\(/.test(sm) && /endsWith\("\|\$tree"\)/.test(sm));
     check('a redone copy ignores a record made for another folder', /val treeStr = tree\.toString\(\)/.test(copyOne) && /copiedFilesIn\(c, id, treeStr\)/.test(copyOne) && !/StorageManager\.copiedFiles\(c, id\)/.test(copyOne) && /recordCopiedFile\(c, id, rel, it, treeStr\)/.test(copyOne) && /recordCopiedFile\(c, id, rel, written, treeStr\)/.test(copyOne));
-    check('freeing staged files only trusts a record of the folder it checks', /customUri\(context\)\?\.let \{ copiedFilesIn\(context, id, it\) \}/.test(sm));
+    check('freeing staged files only trusts the recorded copy', /written\[rel\]/.test(sm));
     check('Remove file reads only a record of the current folder', /copiedFilesIn\(c, id, treeStr\)/.test(rm) && !/StorageManager\.copiedFiles\(c, id\)/.test(rm));
     const cd = sm.slice(sm.indexOf('fun copiesToDelete('), sm.indexOf('internal fun updateCopiedFilesJson('));
     check('Delete with files uses the record\'s own folder, only while access is held, and nothing otherwise', /copiedFilesTree\(context, id\)/.test(cd) && /wasCopiedIn\(context, id, it\)/.test(cd) && /hasPersistedPermission\(context, tree\)\) return null/.test(cd) && /\?: return null/.test(cd));
     check('Delete with files no longer resolves the record in the current folder', !/customUri\(it\)/.test(del) && !/customUri\(c\)/.test(del));
     const vu = host.slice(host.indexOf('private fun viewUri('), host.indexOf('/** Summary for the Quick Settings tile'));
-    check('lookup reads the copy in the folder the record names', /copiedFilesTree\(c, key\)\) \?: StorageManager\.customUri\(c\)/.test(vu.replace(/\s+/g, ' ')) || /copiedFilesTree\(c, key\)/.test(vu));
-    check('Open and Share resolve in the record\'s folder', /copiedFilesTree\(c, id\)/.test(host) && /treeUri: String\? = null/.test(fa) && /treeUri \?: StorageManager\.customUri\(context\)/.test(fa));
+    check('lookup reads the copy in the folder the record names', /copiedFilesTree\(c, key\) else null\) \?: StorageManager\.copyTree\(c, folder\)/.test(vu));
+    check('Open and Share resolve in the record\'s folder', /copiedFilesTree\(c, id\)/.test(host) && /treeUri: String\? = null/.test(fa) && /treeUri \?: StorageManager\.copyTree\(context, outputFolder\)/.test(fa));
     const dl = host.slice(host.indexOf('private fun copyOneDownload('), host.indexOf('/** Resolves (outputFolder, relPath, sortedInto)'));
+    const binding = sm.slice(sm.indexOf('fun bindDownloadTree('), sm.indexOf('fun customName('));
+    const putDefault = sm.slice(sm.indexOf('fun saveCustomFolder('), sm.indexOf('fun bindPicked('));
+    check('changing or clearing Settings leaves staged link bindings and their drive measurements intact',
+      /putString\(DOWNLOAD_TREE_PREFIX \+ DownloadTree\.key\(tree\), tree\)\.commit\(\)/.test(binding) &&
+      /DownloadTree\.resolve\(row\["delivery_tree"\] as\? String, customUri\(context\)\)/.test(binding) &&
+      !/DOWNLOAD_TREE_PREFIX|\.clear\(/.test(putDefault) &&
+      /name\.startsWith\(DOWNLOAD_TREE_PREFIX\)[\s\S]*?"download:\$key"/.test(sm) &&
+      /fun pickedSpaces\(root:[\s\S]*?targetBinding\(root, name, tree\)/.test(sm));
     check('link downloads already copy under a free name', /copyNewFileIntoTree\(/.test(dl) && /replaceExisting = false/.test(saf.slice(saf.indexOf('fun copyNewFileIntoTree('))));
   }
 

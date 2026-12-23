@@ -66,12 +66,20 @@ async function main() {
   check('the stream sheet passes the choice to startDownload', /startDownload\(startUrl,[^;]*saveOptions\(save\.target\)/.test(stream));
   check('the stream sheet previews Music by isAudioOnly, not by a null height', /isAudioOnly\(variant\)/.test(stream) && !/height === null/.test(stream));
   check('the subfolder root is the real storage path, not the unwritten default', !/storage\.defaultPath/.test(sheet) && /saveRoot\(/.test(hook) && /defaultStoragePath/.test(hook));
-  check('startDownload gets the choice', /startDownload\(t\.url,[^;]*saveOptions\(save\.target\)/.test(sheet));
+  check('the guarded context add gets the choice', /startDownload\(t\.url,[^;]*duplicateAction: 'check'[^;]*saveOptions\(save\.target\)/.test(sheet));
   check('the card never calls the global folder picker', !/pickDownloadFolder/.test(card) && !/pickDownloadFolder/.test(hook));
   check('the sheet never changes the engine target', !/pickDownloadFolder|setStorage|setDownloadFolder/.test(sheet));
   check('a folder is sent only when one was chosen', /\.\.\.\(t\.folder \? \{ folder: t\.folder \}/.test(read('utils/saveChoice.ts')));
   const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
-  check('native: a given folder is used as is, the active target only fills a missing one', /opts\["folder"\] == null/.test(host));
+  const destination = host.slice(host.indexOf('private fun downloadDestination('), host.indexOf('fun downloadConflict('));
+  check('native: a given folder is used as is, the active target only fills a missing one',
+    destination.includes('val explicit = !(opts["folder"] as? String).isNullOrBlank()') &&
+    destination.includes('val target = if (!explicit && c != null) StorageManager.activeTarget(c) else null') &&
+    destination.includes('if (target != null) opts["folder"] = target.path') &&
+    destination.includes('target?.treeUri') && destination.includes('DownloadTree.key(tree)'));
+  check('native: both preflight and add apply the same destination',
+    /fun downloadConflict\([^]*?downloadDestination\(c, opts\)[^]*?nativeDownloadConflict/.test(host) &&
+    /fun addDownload\([^]*?downloadDestination\(c, opts\)[^]*?nativeAddDownload/.test(host));
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   check('native: pickDownloadFolder is the call that changes the target', /pickDownloadFolder\(\)/.test(bridge));
   const copy = await import('../constants/copy.ts');

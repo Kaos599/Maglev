@@ -242,6 +242,8 @@ interface EngineContextType {
   lastCompleted: TorrentCompletedEvent | null;
   /** Downloads from http(s) links, oldest first. */
   downloads: DownloadSnapshot[];
+  /** Rows hidden for Undo or still being removed by the engine. */
+  removingDl: readonly string[];
   /** Torrents sent to a debrid service. Empty with no account. The link downloads they start are in `downloads` with `debridJobId`. */
   debridJobs: readonly DebridJob[];
   /** Never throws: returns the Result envelope. Nothing is stored. */
@@ -279,7 +281,7 @@ export type EngineTelemetryValue = Pick<EngineContextType, 'telemetry' | 'downlo
 /** Slow-moving state: network, storage, permissions, clipboard. */
 export type EngineStateValue = Pick<
   EngineContextType,
-  | 'clipboardMagnet' | 'onMeteredNetwork' | 'networkOnline' | 'isNative' | 'defaultStoragePath'
+  | 'removingDl' | 'clipboardMagnet' | 'onMeteredNetwork' | 'networkOnline' | 'isNative' | 'defaultStoragePath'
   | 'storageStatus' | 'permissionStatus' | 'restartRequired' | 'configWarning'
 >;
 type EngineNoticeValue = Pick<EngineContextType, 'notice'>;
@@ -1500,10 +1502,10 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const completedValue = useMemo<EngineCompletedValue>(() => ({ lastCompleted }), [lastCompleted]);
   const stateValue = useMemo<EngineStateValue>(
     () => ({
-      clipboardMagnet, onMeteredNetwork, networkOnline, isNative, defaultStoragePath, storageStatus,
+      removingDl, clipboardMagnet, onMeteredNetwork, networkOnline, isNative, defaultStoragePath, storageStatus,
       permissionStatus, restartRequired, configWarning,
     }),
-    [clipboardMagnet, onMeteredNetwork, networkOnline, isNative, defaultStoragePath, storageStatus, permissionStatus, restartRequired, configWarning]
+    [removingDl, clipboardMagnet, onMeteredNetwork, networkOnline, isNative, defaultStoragePath, storageStatus, permissionStatus, restartRequired, configWarning]
   );
 
   return (

@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   [VideoWork.lock], which Stop also takes, so nothing is added after the tap.
  * - The engine never refuses an add for space (on a full disk it adds the download paused with `storage_full`), so the
  *   queue checks first: a `storage_full` pause before each entry, and the free space before adding one whose size is
- *   known. Either stops the queue: every entry left is `no_space`.
+ *   known. A shortage stops the queue. A file over the card's limit fails only that entry.
  * - Before an entry is marked `adding` it is looked up in Transfers by its page link and kind (sound or picture): there
  *   it ends `duplicate` ("Already in Maglev") and is never added, so adding the same playlist again adds only what is new.
  * - After Android closed Maglev, an entry left at `adding` is looked up in Transfers by its page link first (compared
@@ -587,6 +587,19 @@ object PlaylistQueue {
         VideoWork.save(c, q, sync = sync)
         if (sync) checkpoint.markSynced()
         true
+    }
+
+    /** A file over the card's format limit says nothing about room for later entries. */
+    private fun checkEntrySpace(c: Context, qid: String, eid: String, bytes: Long?, output: Long?, folder: String?): Boolean {
+        val low = QuickShareAdd.lowSpace(bytes ?: return true, output, folder) ?: return true
+        if (low.tooBigForCard) {
+            update(c, qid, eid, settled = true) { _, entry ->
+                markEntryFailed(entry, "FILE_TOO_LARGE", null, null)
+            }
+        } else {
+            storageFull(c, qid)
+        }
+        return false
     }
 
     private fun storageFull(c: Context, qid: String) {
@@ -1271,7 +1284,7 @@ object PlaylistQueue {
             return
         }
         val size = (probe["size"] as? Number)?.toLong()
-        if (size != null && QuickShareAdd.lowSpace(size) != null) { storageFull(c, qid); return }
+        if (!checkEntrySpace(c, qid, eid, size, size, folderOf(q))) return
         if (!claimLink(c, qid, eid)) return
         val opts = LinkedHashMap<String, Any?>(batchExtra(q, qid, eid))
         opts.putAll(signIn)
@@ -1433,7 +1446,8 @@ object PlaylistQueue {
         // Intermediate title stays in memory only and rides on the `adding` write below.
         if (readTitle != null && !batch) updateMemory(c, qid, eid) { _, y -> y.put("title", readTitle) }
         val need = audio?.needBytes ?: option?.estBytes
-        if (need != null && QuickShareAdd.lowSpace(need) != null) { storageFull(c, qid); return }
+        val output = audio?.outputBytes ?: option?.outputBytes
+        if (!checkEntrySpace(c, qid, eid, need, output, folderOf(q))) return
         // Ownership is decided in the same step as `adding` using one fresh post-read snapshot, reused by commit's refreshedOther.
         // A playlist is looked up too, as the model's MarkAdding has it: a video already in Maglev ends "Already in Maglev"
         // and is not added again, so adding the same playlist twice adds only what is new (and never a "(1)" copy). So is a

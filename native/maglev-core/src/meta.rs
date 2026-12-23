@@ -45,6 +45,9 @@ pub struct PendingAdd {
     /// subfolder. Set for a torrent held for the user's folder choice, and once the user picked a folder.
     #[serde(default)]
     pub folder_exact: bool,
+    /// Leave missing nonempty files absent while a staged import waits for magnet metadata.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_missing_files: bool,
     /// Sum of the file lengths, known once the metadata is: a held torrent shows its size.
     #[serde(default)]
     pub total_bytes: u64,

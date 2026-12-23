@@ -2,6 +2,9 @@
 
 use super::*;
 
+// Always take this before inner. A pre-replacement snapshot must never land after the new list.
+pub(super) static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
 /// The whole links Kotlin's encrypted store hands back before a start (`nativeSetKeptLinks`), by session folder. The
 /// restore of that folder's list takes them all: each goes back on its own download or is dropped from memory then.
 static KEPT_LINKS: Mutex<Vec<(PathBuf, HashMap<String, String>)>> = Mutex::new(Vec::new());
@@ -93,6 +96,7 @@ impl Downloads {
             side_gap_test: Mutex::new(None),
             admission: Mutex::new(()),
             // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
+            targets: Mutex::new(TargetSpaces::default()),
             target_free: std::sync::atomic::AtomicI64::new(if cfg!(test) { TARGET_NOT_STAGING } else { TARGET_UNKNOWN }),
             torrent_writers: std::sync::OnceLock::new(),
             retrying: Mutex::new(std::collections::HashSet::new()),
@@ -124,6 +128,22 @@ impl Downloads {
 
     fn store_path(&self) -> PathBuf {
         self.session_dir.join(STORE_FILE)
+    }
+
+    /// A whole-file restart publishes zero before saving the new generation.
+    /// Only restore may finish that handoff. Never carry bytes across generations.
+    fn restore_keep_checkpoint(rec: &mut DlRecord) -> Option<Sidecar> {
+        if let Ok(current) = Self::owned_checkpoint(rec) {
+            return current;
+        }
+        let mut next = rec.clone();
+        next.keep_generation = Some(rec.keep_generation.unwrap_or(0).checked_add(1)?);
+        let zero = Self::owned_checkpoint(&next).ok().flatten()?;
+        if !matches!(zero.segments.as_slice(), [s] if s.pos == 0) {
+            return None;
+        }
+        rec.keep_generation = next.keep_generation;
+        Some(zero)
     }
 
     /// Loads the list entry by entry. Every download that was working goes back in the queue.
@@ -186,9 +206,20 @@ impl Downloads {
             }
             // Older builds saved the query of the final link.
             rec.final_url = rec.final_url.as_deref().map(safe_url);
+            // A process stop during an exclusive move can leave the only part
+            // in its recovery directory. Reconcile before measuring progress.
+            if rec.state != State::Finished {
+                publication::recover_legacy_part(&mut rec);
+                files::recover_final_part(&rec);
+            }
             // What is on disk is the truth for how much we hold.
-            if let Some(sc) = Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name)) {
-                if rec.state != State::Finished {
+            if !rec.keep_pending && rec.state != State::Finished {
+                let checkpoint = if rec.keep_started {
+                    Self::restore_keep_checkpoint(&mut rec)
+                } else {
+                    Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name))
+                };
+                if let Some(sc) = checkpoint {
                     rec.held = if sc.stream.is_some() { sc.stream_held() } else { sc.held() };
                 }
             }
@@ -258,7 +289,6 @@ impl Downloads {
     pub(super) fn save(&self) -> bool {
         // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
         // one, and a removed download would come back after a restart.
-        static SAVE_LOCK: Mutex<()> = Mutex::new(());
         let _one_at_a_time = SAVE_LOCK.lock();
         *self.last_save.lock() = Instant::now();
         let (downloads, print) = {
@@ -269,6 +299,11 @@ impl Downloads {
         if std::mem::replace(&mut *self.kept_print.lock(), print) != print {
             self.kept_gen.fetch_add(1, Ordering::SeqCst);
         }
+        self.write_snapshot(downloads)
+    }
+
+    /// The caller holds SAVE_LOCK from snapshot through atomic publication.
+    pub(super) fn write_snapshot(&self, downloads: Vec<DlRecord>) -> bool {
         let file = StoreFile { version: 1, downloads };
         match serde_json::to_vec(&file) {
             Ok(bytes) => match write_atomic(&self.store_path(), &bytes) {

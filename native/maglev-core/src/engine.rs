@@ -1357,7 +1357,15 @@ impl MaglevEngine {
         self.downloads.set_mux_progress(id, permille)
     }
 
+    pub fn download_conflict(&self, url: &str, options_json: &str) -> Result<serde_json::Value, EngineError> {
+        self.downloads.download_conflict(url, options_json)
+    }
+
     pub fn add_download(&self, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
+        // Interactive adds must surface even a waiting link for an explicit decision.
+        if serde_json::from_str::<serde_json::Value>(options_json).is_ok_and(|o| o["duplicate_action"].is_string()) {
+            return self.downloads.add(url, options_json);
+        }
         match self.downloads.add(url, options_json) {
             // The same link pasted again while that download waits for a new link (after a restart the saved link
             // has no signed query): nothing is added, and the caller gives that download the link (`refresh_download_url`).
@@ -1382,10 +1390,9 @@ impl MaglevEngine {
         self.downloads.resume(id)
     }
 
-    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging or when the target's
-    /// free space can't be read), so the resume admission reads the same smaller free space as Kotlin's storage guard.
-    pub fn set_target_free(&self, bytes: i64) {
-        self.downloads.set_target_free(bytes);
+    /// Update the default and bound target readings before resuming either kind of transfer.
+    pub fn set_target_free(&self, bytes: i64, picked: crate::http_dl::driver::TargetSpaces) {
+        self.downloads.set_target_snapshot(bytes, picked);
     }
 
     /// `nativeSetRetrying`: the link downloads Kotlin's AutoRetry has a retry scheduled for, so the resume admission
