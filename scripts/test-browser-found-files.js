@@ -308,6 +308,34 @@ async function main() {
   const U = 'https://site.test/v/1';
   const title = (t, url = U) => d.usablePageTitle(t, url);
   const found = (a) => d.preferredFoundFileName({ pageUrl: U, ...a });
+  const coded = 'QwErTyUioPzXcVbNma3Dc.27.PQAZXCV';
+  const player = { itemName: coded, pageTitle: 'Orchard episode 3', video: true, titleFirst: true };
+  check('a segmented video identifier can show the page title before the type is known',
+    d.isMeaninglessFileName(coded, true) && found(player) === coded
+    && f.foundDetail(mk('token', { name: coded, ext: 'pqazxcv', mime: null })) === null);
+  check('a confirmed media type supplies the label and extension instead of the last token',
+    found({ ...player, mime: 'video/mp4; charset=binary' }) === 'Orchard episode 3.mp4'
+    && found({ ...player, mime: 'video/webm' }) === 'Orchard episode 3.webm'
+    && f.foundDetail(mk('token', { name: coded, ext: 'pqazxcv' })) === 'MP4');
+  check('keep meaningful names, non-video identifiers, opt-out and unrelated file types',
+    !d.isMeaninglessFileName(coded)
+    && found({ ...player, mime: 'video/mp4', titleFirst: false }) === coded
+    && found({ ...player, mime: 'application/octet-stream' }) === coded
+    && found({ ...player, mime: 'video/mp4', probeName: 'Orchard.S02.1080p.webm' }) === 'Orchard.S02.1080p.webm'
+    && found({ ...player, mime: 'video/mp4', itemName: 'ConferenceProceedings2026.27.mp4' }) === 'ConferenceProceedings2026.27.mp4'
+    && found({ ...player, mime: 'video/mp4', itemName: 'Concert.27.PQAZXCV' }) === 'Concert.27.PQAZXCV');
+  check('the tray names the source once when a page title has filename punctuation',
+    f.sourceLabel(mk('title', { pageTitle: 'Orchard: episode 3' }), 'Orchard_ episode 3.mp4') === 'site.test');
+  check('a descriptive versioned master keeps its real file name',
+    found({ ...player, mime: 'video/mp4', probeName: 'Season2FinaleBehindScenes.27.MASTER' }) === 'Season2FinaleBehindScenes.27.MASTER'
+    && found({ ...player, mime: 'video/mp4', probeName: 'ConferenceProceedings2026.27.MASTER' }) === 'ConferenceProceedings2026.27.MASTER'
+    && found({ ...player, mime: 'video/mp4', probeName: 'Conference2026Proceedings.27.MASTER' }) === 'Conference2026Proceedings.27.MASTER');
+  check('a generic late probe cannot erase an observed video container',
+    found({ ...player, mime: d.foundMediaType('Application/Octet-Stream; charset=binary', 'video/webm') }) === 'Orchard episode 3.webm'
+    && d.foundMediaType('video/mp4', 'video/webm') === 'video/mp4'
+    && found({ ...player, mime: d.foundMediaType('application/octet-stream', null) }) === coded
+    && d.foundMediaType('application/pdf', 'video/webm') === 'application/pdf'
+    && d.foundMediaType('application/octet-stream', 'text/html') === 'application/octet-stream');
   const media = { itemName: 'media.pho', pageTitle: 'Sample players', mime: 'Video/MP4; charset=binary', titleFirst: true };
   check('a disguised video uses its media type with the page title', found(media) === 'Sample players.mp4');
   check('a disguised video keeps a meaningful stem', found({ ...media, probeName: 'Concert.PHO' }) === 'Concert.mp4');

@@ -56,7 +56,7 @@ import { addWithNotice } from '../components/browser/bookmarkActions';
 import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
 import { StreamSheet } from '../components/browser/StreamSheet';
-import { isSameUrl, playlistKind, preferredFoundFileName } from '../components/browser/defaultName';
+import { foundMediaType, isSameUrl, playlistKind, preferredFoundFileName } from '../components/browser/defaultName';
 import { isTorrentDownload } from '../components/browser/torrentLink';
 import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/torrentFile';
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
@@ -1243,14 +1243,15 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     async (items: FoundItem[], queued: boolean) => {
       // A file of "Download all" is named after its page like a single one. Files of one page share the title, and the
       // engine numbers a name that is already taken, so they stay apart.
-      const batchName = (item: FoundItem): { name?: string } => {
-        if (!getBrowserPrefs().nameFilesAfterPage || item.stream) return {};
+      const batchName = (item: FoundItem, probe: { name: string; contentType?: string | null }) => {
+        if (!getBrowserPrefs().nameFilesAfterPage || item.stream) return undefined;
         const pageUrl = item.pageUrl || page?.url || '';
         const name = preferredFoundFileName({
           pageTitle: item.pageTitle || (item.pageUrl && isSameUrl(item.pageUrl, page?.url) ? page?.title ?? '' : ''),
-          itemName: item.name, pageUrl, mime: item.mime, video: item.kind === 'video', titleFirst: true,
+          itemName: item.name, probeName: probe.name, pageUrl,
+          mime: foundMediaType(probe.contentType, item.mime), video: item.kind === 'video', titleFirst: true,
         });
-        return name && name !== item.name ? { name: sanitizeFileName(name) } : {};
+        return name && name !== (probe.name || item.name) ? sanitizeFileName(name) : undefined;
       };
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       const userAgent = page?.userAgent ?? '';
@@ -1258,7 +1259,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         startFound(
           deps,
           { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
-          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...batchName(item), ...(queued ? { paused: true, queued: true } : {}) },
+          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}) },
+          (probe) => batchName(item, probe),
         ),
       );
       haptic(result.failed.length === 0 ? 'commit' : 'fail');

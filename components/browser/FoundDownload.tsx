@@ -22,7 +22,7 @@ import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
-import { playlistKind, preferredFoundFileName } from './defaultName';
+import { foundMediaType, playlistKind, preferredFoundFileName } from './defaultName';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
 import { partsSegments } from '../../utils/prefs/linkDownloads';
@@ -145,7 +145,7 @@ export function FoundDownloadSheet({
             probeName: res.name,
             itemName: target.name,
             pageUrl: target.pageUrl,
-            mime: res.contentType || target.mime,
+            mime: foundMediaType(res.contentType, target.mime),
             video: target.video,
             titleFirst: getBrowserPrefs().nameFilesAfterPage,
           });

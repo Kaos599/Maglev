@@ -61,6 +61,20 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
     check('batch preserves the media stem without title naming', seen.name === 'media.mp4');
     await startFound(deps, item, { name: 'clip.mp4.pho' });
     check('batch does not add the same extension twice', seen.name === 'clip.mp4');
+    const token = 'QwErTyUioPzXcVbNma3Dc.27.PQAZXCV';
+    const video = { ...item, url: 'https://cdn.test/' + token };
+    deps.probeUrl = async () => ({ ok: true, name: token, contentType: 'video/mp4' });
+    const { preferredFoundFileName } = load('components/browser/defaultName.ts');
+    const choose = (probe) => preferredFoundFileName({
+      pageTitle: 'Orchard episode 3', pageUrl: '', itemName: token, video: true,
+      probeName: probe.name, mime: probe.contentType, titleFirst: true,
+    });
+    await startFound(deps, video, { queued: true }, choose);
+    check('queued batch resolves titles after learning a video type', seen.name === 'Orchard episode 3.mp4' && seen.queued);
+    await startFound(deps, video, { name: 'Custom.mp4' }, choose);
+    check('explicit name wins over a batch suggestion', seen.name === 'Custom.mp4');
+    await startFound(deps, video);
+    check('no automatic token title without a suggestion', !seen.name);
   } else {
     check('startFound sends pageUrl to startDownload', false);
   }

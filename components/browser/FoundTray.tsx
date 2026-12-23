@@ -78,7 +78,7 @@ function Row({
     : '';
   // Until the sheet's probe tells the file's type there may be no extension to add, so the row shows the page title alone.
   const titleOnly =
-    !item.stream && nameFilesAfterPage && (!titled || titled === item.name) && isMeaninglessFileName(item.name)
+    !item.stream && nameFilesAfterPage && (!titled || titled === item.name) && isMeaninglessFileName(item.name, item.kind === 'video')
       ? stripSiteSuffix(usablePageTitle(item.pageTitle, item.pageUrl), item.pageUrl)
       : '';
   // Cleaned the way the download is saved, so the row shows the name the file will get.
@@ -135,7 +135,7 @@ function Row({
           feedback="sink"
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={connectionTest.action(item.name)}
+          accessibilityLabel={connectionTest.action(shownName)}
           style={styles.remove}
         >
           <PixelIcon name="network" size={20} color={colors.textMuted} />
@@ -148,7 +148,7 @@ function Row({
           feedback="sink"
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={foundTray.remove(item.name)}
+          accessibilityLabel={foundTray.remove(shownName)}
           style={styles.remove}
         >
           <PixelIcon name="close" size={20} color={colors.textMuted} />
