@@ -323,7 +323,9 @@ async function main() {
         const doc = { addEventListener(k, fn) { events[k] = fn; } };
         const get = async (url, init) => {
           calls.push({ url, init });
-          return new Response(response(url), { headers: { 'content-type': 'text/plain' } });
+          const data = response(url, init);
+          if (data instanceof Response) return data;
+          return new Response(data, { headers: { 'content-type': 'text/plain' } });
         };
         const body = assembleSniff(objName);
         new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', body)(
@@ -356,7 +358,7 @@ async function main() {
           ({ name, contentType, initiatorType, startTime, responseStatus: 200 })) });
         if (changePage === 'before') channel.onmessage({ data: 'two' });
         feed(beforePlay);
-        check('only the existing header check can run before a blob appears', calls.length === (legacy ? 1 : 0) && calls.every(c => !c.init.headers.Range && c.init.headers.Accept.startsWith('application/vnd.apple.mpegurl')));
+        check('only the existing header check can run before a blob appears', calls.length === (legacy ? Math.min(3, beforePlay.length) : 0) && calls.every(c => !c.init.headers.Range && c.init.headers.Accept.startsWith('application/vnd.apple.mpegurl')));
         if (['route', 'gap', 'rapid', 'child'].includes(changePage)) {
           const from = { url: win.location.href };
           win.location.href = 'https://site.test/b';
@@ -457,7 +459,9 @@ async function main() {
         check(world + ' legacy checks preserve missing referrers', legacyHeaders.calls[0]?.init.referrerPolicy === 'no-referrer');
         const early = await masked(world, [css], [], checkBody, 'early');
         check(world + ' the first document keeps a blob signaled before binding', early.hits.length === 1);
-        for (const badBody of ['#EXTM3U\n#EXT-X-TARGETDURATION:invalid\n', '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" bogus>']) {
+        for (const badBody of ['#EXTM3U\n#EXT-X-TARGETDURATION:4\n', '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\n',
+          '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"/>', '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>',
+          '#EXTM3U\n#EXT-X-TARGETDURATION:invalid\n', '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" bogus>']) {
           const malformed = await masked(world, [txt], [], () => badBody);
           check(world + ' malformed tags cannot prove a playlist', !malformed.hits.length);
         }
@@ -477,6 +481,43 @@ async function main() {
           const bad = await masked(world, [txt], [], () => invalid);
           check(world + ' only a real DASH namespace counts', !bad.hits.length);
         }
+        const mpd = '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011">';
+        for (const [prefix, expected] of [
+          [mpd + '<x><Period/></x></MPD>', false],
+          [mpd + '<Period xmlns="urn:other"/></MPD>', false],
+          [mpd + '<Period bogus></Period></MPD>', false],
+          [mpd + '<BaseURL>media/</BaseURL><Period id="1"><AdaptationSet/>', true],
+          ['#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9,BANDWIDTH=4\na.m3u8\n', false],
+          [mpd + '<![CDATA[<Period/>]]></MPD>', false],
+          [mpd + '<!-- </MPD> --><Period/></MPD>', true],
+          ['#EXTM3U\n#EXT-X-I-FRAME-STREAM-INF:URI="low.m3u8",BANDWIDTH=50000\n', true],
+          ['#EXTM3U\n#EXT-X-STREAM-INF:CODECS="avc1,BANDWIDTH=5,mp4a"\na.m3u8\n', false],
+        ]) {
+          const result = await masked(world, [txt], [], () => prefix);
+          check(world + ' counts only real tags and attributes regardless of order', Boolean(result.hits.length) === expected, prefix);
+        }
+        const complete = await masked(world, [txt], [], () => new Response(master.trim(), {
+          status: 206, headers: { 'Content-Range': 'bytes 0-' + (master.trim().length - 1) + '/' + master.trim().length },
+        }));
+        check(world + ' a complete range can end without a newline', complete.hits.length === 1);
+        const partial = await masked(world, [txt], [], () => new Response(master.trim(), {
+          status: 206, headers: { 'Content-Range': 'bytes 0-' + (master.trim().length - 1) + '/100' },
+        }));
+        check(world + ' partial HTTP response cannot finish an incomplete URI', !partial.hits.length);
+        const typed = await masked(world, [txt], [], () => new Response(master, {
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        }), false, true);
+        check(world + ' a positive legacy header finishes before a second request starts',
+          typed.hits.length === 1 && typed.calls.length === 1);
+        const burst = Array.from({length: 48}, (_, i) => ['https://cdn.test/data' + i, '']);
+        const proven = await masked(world, burst, [], url => new Response(master, {
+          headers: { 'content-type': /data[012]$/.test(url) ? 'application/vnd.apple.mpegurl' : 'text/plain' },
+        }), false, true);
+        check(world + ' successful headers do not consume unused body requests',
+          proven.calls.length === 40 && proven.calls.filter(c => c.init.headers.Range).length === 5);
+        const busy = await masked(world, [txt, ...burst], [], checkBody, false, true);
+        check(world + ' pending legacy headers leave room for authorized playlist evidence',
+          busy.hits.some(m => m.u === txt[0]) && busy.calls.length === 40 && busy.calls.filter(c => c.init.headers.Range).length === 8);
         const legacy = await masked(world, [txt], [], checkBody, false, true);
         check(world + ' a WebView missing timing types recognizes a mislabeled text playlist', legacy.hits.length === 1);
         const stale = await masked(world, [css], [], checkBody, true);

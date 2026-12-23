@@ -20,8 +20,8 @@ remain in force. `explicit` records whether that path reported in this generatio
   `Start` for earlier observations and stays set for late arrivals. An admitted
   URL can start once. Without a signal the bounded queue may wait until release.
 * `Answer` accepts a bounded prefix with positive manifest structure. For HLS
-  require an initial `#EXTM3U` line and an HLS-specific playlist tag. For DASH
-  require an MPD document root, allowing a leading XML declaration. CSS, HTML,
+  require an initial `#EXTM3U` line and a complete variant URI or target duration with a segment URI. For DASH
+  require a namespaced MPD document root and a Period element, allowing a leading XML declaration. CSS, HTML,
   embedded marker text, ambiguous or incomplete evidence and read failures
   produce no report. These are classifier obligations for implementation tests.
   TLC takes body classes as inputs and checks the decision for each class.

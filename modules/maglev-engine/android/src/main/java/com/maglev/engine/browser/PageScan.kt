@@ -416,7 +416,7 @@ object StreamSniff {
       n++;
       send({ t: 'm', u: u, m: t, n: generation });
     }
-    var queue = [], inFlight = 0, active = new Set();
+    var queue = [], pendingHeaders = [], inFlight = 0, active = new Set();
     // A blob player can fetch a playlist whose address and response type both look like page assets.
     // Reserve only a handful of small, script-requested resources. Native approval is per document.
     var candidates = [], reserved = 0, assets = 0, inspect = false, since = 0, reported = {};
@@ -464,24 +464,42 @@ object StreamSniff {
       candidates.push({ url: u, body: true });
       if (inspect) drain();
     }
+    function busy(url){
+      return Array.from(active).some(function(f){ return f.url === url; });
+    }
     function drain(){
-      // Waiting for a player must not take a slot from the legacy header path.
+      // Wait for an outstanding header before charging the fallback. It can already prove the playlist.
+      var waiting = [];
       for (var i = 0; i < candidates.length && probes < $MAX_PROBES && n < $MAX_PER_FRAME; i++) {
-        if (reported[candidates[i].url]) continue;
-        probes++;
-        queue.push(candidates[i]);
+        var job = candidates[i];
+        if (reported[job.url]) continue;
+        if (busy(job.url)) waiting.push(job);
+        else {
+          probes++;
+          queue.push(job);
+        }
       }
-      candidates = [];
+      candidates = waiting;
       pump();
     }
     function probe(u){
-      if (probes >= $MAX_PROBES || typeof fetch !== 'function') return;
-      probes++;
-      queue.push({ url: u, body: false });
+      // A burst of timing entries can precede the player signal. Admit headers only as workers become free.
+      if (probes + pendingHeaders.length >= $MAX_PROBES || typeof fetch !== 'function') return;
+      pendingHeaders.push(u);
       pump();
     }
     function pump(){
-      while (inFlight < $PROBE_CONCURRENCY && queue.length) run(queue.shift());
+      while (inFlight < $PROBE_CONCURRENCY) {
+        if (queue.length) run(queue.shift());
+        else if (pendingHeaders.length && probes < $MAX_PROBES) {
+          var next = pendingHeaders.findIndex(function(url){ return !busy(url); });
+          if (next < 0) break;
+          var url = pendingHeaders.splice(next, 1)[0];
+          if (reported[url]) continue;
+          probes++;
+          run({ url: url, body: false });
+        } else break;
+      }
     }
     async function manifest(r){
       if (!r.ok || !r.body || r.redirected) return '';
@@ -495,16 +513,70 @@ object StreamSniff {
           used += part.length;
         }
         var text = new TextDecoder().decode(prefix.subarray(0, used));
-        if (/^#EXTM3U[ \t]*\r?\n/.test(text) &&
-            /\n#EXT-X-(?:TARGETDURATION:[1-9]\d*|(?:I-FRAME-)?STREAM-INF:(?:[^\r\n]*,)?BANDWIDTH=[1-9]\d*(?:,[^\r\n]*)?)[ \t]*\r?\n/.test(text)) {
-          return 'application/vnd.apple.mpegurl';
+        // A truncated prefix can end inside a URI. Only trust a complete line or a known end of body.
+        if (/^#EXTM3U[ \t]*\r?\n/.test(text)) {
+          var lines = text.split(/\r?\n/);
+          var range = r.status === 206 && /^bytes 0-(\d+)\/(\d+)$/i.exec(r.headers.get('content-range') || '');
+          var complete = r.status !== 206 || (range && Number(range[1]) + 1 === used && Number(range[2]) === used);
+          if (!chunk.done || !complete) lines.pop();
+          var duration = false, segment = false, variant = false;
+          for (var i = 1; i < lines.length; i++) {
+            var line = lines[i].trim();
+            if (!line) continue;
+            if (line[0] !== '#') {
+              if ((variant || (duration && segment)) && !/[<>\s]/.test(line)) return 'application/vnd.apple.mpegurl';
+              variant = segment = false;
+            } else if (/^#EXT-X-TARGETDURATION:[1-9]\d*$/.test(line)) duration = true;
+            else if (/^#EXTINF:\d+(?:\.\d+)?,/.test(line)) segment = true;
+            else if (/^#EXT-X-(?:I-FRAME-)?STREAM-INF:/.test(line)) {
+              // CODECS can contain commas. A bandwidth inside a quoted value is not an attribute.
+              var fields = line.slice(line.indexOf(':') + 1);
+              var field = /([A-Z0-9-]+)=("[^"]*"|[^",]+)(?:,|$)/y;
+              var rate = false, uri = false, parsed = 0, pair, names = new Set();
+              while (parsed < fields.length && (pair = field.exec(fields))) {
+                if (names.has(pair[1])) break;
+                names.add(pair[1]);
+                parsed = field.lastIndex;
+                if (pair[1] === 'BANDWIDTH') rate = /^[1-9]\d*$/.test(pair[2]);
+                if (pair[1] === 'URI') uri = /^"[^"<>\s]+"$/.test(pair[2]);
+              }
+              variant = rate && parsed === fields.length && !fields.endsWith(',');
+              if (line.indexOf('#EXT-X-I-FRAME-') === 0) {
+                if (variant && uri) return 'application/vnd.apple.mpegurl';
+                variant = false;
+              }
+            }
+          }
         }
         // Consume the root's complete attributes. An unrelated data-xmlns or a quoted example isn't evidence.
-        var root = /^\s*(?:<\?xml[^>]*>\s*)?<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*\/?>/.exec(text);
+        var root = /^\s*(?:<\?xml[^>]*>\s*)?<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*>/.exec(text);
         if (root) {
-          var attrs = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, attr;
-          while ((attr = attrs.exec(root[1]))) {
-            if (attr[1] === 'xmlns' && (attr[2] || attr[3]) === 'urn:mpeg:dash:schema:mpd:2011') return 'application/dash+xml';
+          var content = text.slice(root[0].length).replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)/g, ' ');
+          // Inspect direct children only. A prefix can stop before the closing MPD tag.
+          function namespace(attributes) {
+            var attrs = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, attr, ns;
+            while ((attr = attrs.exec(attributes))) {
+              if (attr[1] === 'xmlns') {
+                if (ns !== undefined) return '';
+                ns = attr[2] === undefined ? attr[3] : attr[2];
+              }
+            }
+            return ns;
+          }
+          var dash = 'urn:mpeg:dash:schema:mpd:2011';
+          if (namespace(root[1]) !== dash) return '';
+          var tags = /[^<]*<(\/?)([\w.:-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+          var stack = [], tag;
+          while ((tag = tags.exec(content))) {
+            if (tag[1]) {
+              if (stack.pop() !== tag[2]) break;
+            } else {
+              if (!stack.length && tag[2] === 'Period') {
+                var ns = namespace(tag[3]);
+                if (ns === undefined || ns === dash) return 'application/dash+xml';
+              }
+              if (!tag[4]) stack.push(tag[2]);
+            }
           }
         }
         return '';
@@ -515,6 +587,7 @@ object StreamSniff {
       var generation = owner;
       if (reported[u] || n >= $MAX_PER_FRAME) return;
       inFlight++;
+      finish.url = u;
       finish.body = job.body;
       active.add(finish);
       var c = typeof AbortController === 'function' ? new AbortController() : null, done = false, timer;
@@ -526,7 +599,8 @@ object StreamSniff {
         clearTimeout(timer);
         if (c) c.abort();
         inFlight--;
-        pump();
+        if (inspect && candidates.length) drain();
+        else pump();
       }
       timer = setTimeout(finish, $PROBE_TIMEOUT_MS);
       try {
@@ -639,6 +713,7 @@ object StreamSniff {
       pending = '';
       owner = '';
       queue = [];
+      pendingHeaders = [];
       candidates = [];
       reserved = 0;
       assets = styles = pages = 0;
