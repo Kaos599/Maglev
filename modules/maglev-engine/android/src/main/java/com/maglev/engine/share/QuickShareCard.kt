@@ -36,7 +36,7 @@ enum class CardAction {
     // Paste another link, on a cloud share link with no file behind it: opens Add a link.
     PASTE_ANOTHER,
     // Add to queue: the same add as Download, but paused, so it waits on Transfers under Not started.
-    ADD_TO_QUEUE,
+    ADD_TO_QUEUE, RESTORE,
 }
 
 enum class Glyph { MAGNET, FILE, PAGE, WARNING }

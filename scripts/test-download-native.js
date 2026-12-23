@@ -322,9 +322,16 @@ check('manual resumes and retries pass through the restart code even if the engi
   refresh.includes('if (isOk(sent) && isOk(fs)) fs else sent') &&
   publish.includes('if (!initialized) return Json.failure("NOT_INITIALIZED"') &&
   publish.includes('return call { NativeCore.nativeSetTargetFree(bytes ?: -3L, Json.toJson(picked)) }'));
+const dispatchSource = read('native/maglev-core/src/http_dl/driver/dispatch.rs');
+const startupLift = read('native/maglev-core/src/engine/tick.rs').split('fn apply_lift_admitted(')[1]?.split('\n    }')[0] ?? '';
+const stagedFolder = dispatchSource.split('fn staged_folder(')[1]?.split('\n    }')[0] ?? '';
 check('both startup lifts recheck picked destinations',
-  read('native/maglev-core/src/engine/tick.rs').includes('picked_root(') &&
-  read('native/maglev-core/src/http_dl/driver/govern.rs').includes('picked_root('));
+  /let staged_startup = startup && \{\s*let folder = h\.output_folder\(\);\s*self\.downloads\.staged_folder\(folder\)/.test(startupLift) &&
+  stagedFolder.includes('Self::picked_root(folder).is_some()') &&
+  stagedFolder.includes('folder.starts_with(root)') &&
+  /if lifts \|\| staged_startup \{\s*self\.torrent_resume_room\(id, h\)/.test(startupLift) &&
+  /let checked = \(!startup \|\| target\.is_some\(\) \|\| Self::picked_root\(folder\)\.is_some\(\)\s*\|\| self\.target_bytes\(folder\)\.is_some\(\)\) && self\.gov_allows_for\(&f\.id\)/.test(
+    read('native/maglev-core/src/http_dl/driver/govern.rs')));
 const posterSource = read(kt + 'service/NoticePoster.kt');
 check('enqueue alone never retires Saved or removes the last service work',
   /NoticePoster.postBatchDone\(done, open\) \{[\s\S]{0,100}acknowledgeDeliveries/.test(host) &&
@@ -333,7 +340,6 @@ check('enqueue alone never retires Saved or removes the last service work',
 check('both copy paths wait for a pick on a confirmed missing grant',
   (host.match(/val waitForPick = .*grantRevoked\(c, tree\)/g) || []).length === 2 &&
   /fun grantRevoked[\s\S]{0,200}hasPersistedPermission/.test(host));
-const dispatchSource = read('native/maglev-core/src/http_dl/driver/dispatch.rs');
 const torrentControl = read('native/maglev-core/src/engine/control.rs');
 check('completed staged selections are reserved even outside the download slots',
   torrentControl.indexOf('self.downloads.pending_copy_drive(') >= 0 &&
@@ -365,7 +371,7 @@ check('old and partial Saved batches are edited before dispatch',
   posterSource.includes('val content = delivery?.content') && posterSource.includes('req.delivery?.cancelled == true || req.quiet'));
 check('active writers and startup use the expanded tree and finished rows honor scoped refusals',
   torrentControl.includes('reopened_target(id, h.output_folder())') &&
-  read('native/maglev-core/src/engine/tick.rs').includes('reopened_target(id, handle.output_folder())') &&
+  /let folder = h\.output_folder\(\);[\s\S]{0,130}\|\| self\.downloads\.reopened_target\(id, folder\).is_some\(\)/.test(startupLift) &&
   dispatchSource.includes('targets.rejected.contains('));
 check('removal cannot slip between draining the open batch and tracking the poster request',
   ['observe', 'flush', 'forget'].every(method =>

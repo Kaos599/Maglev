@@ -158,6 +158,7 @@ export const notices = {
   },
   addTorrent: {
     addedWaiting: 'Added. You can choose files once its details arrive.',
+    repaired: 'Torrent details restored.',
     addFailed: 'Something went wrong. Try again.',
   },
   detail: {
@@ -702,6 +703,7 @@ export const saveToCard = {
   chipMore: 'More',
   noteDefault: 'Straight into your download folder',
   noteStaged: 'Only for this download. The full download needs space on your phone before Maglev copies it here.',
+  noteUnverified: 'Couldn’t check this folder. Check that it’s available before you download.',
   noteOnlyThis: 'Only for this download',
   noteBatchByType: 'Each file goes in its type folder',
   sheetSubtitle: 'Only for this download.',
@@ -1391,6 +1393,9 @@ export const quickShareCopy = {
   addedToQueue: 'Added to queue',
   addingToQueue: 'Adding to queue',
   added: 'Added to Maglev',
+  repair: 'Restore torrent details',
+  repairNote: 'Your folder and file choices stay the same.',
+  repaired: 'Torrent details restored.',
   addedServiceLater: 'Added to Maglev. It starts when you open the app.',
   couldNotAdd: "Couldn't add that. Try again.",
   /** A magnet sent to the default debrid service without the card. The service gets it a few seconds later, so this

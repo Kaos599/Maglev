@@ -118,37 +118,105 @@ const row = (o = {}) => ({
   const more = read('components/detail/TorrentMoreSheet.tsx');
   check('the ⋮ menu has no Resume row (the header button does it)', !/Resume|onTogglePause/.test(more));
   check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles(?: \|\| snap\.allSkipped)?(?: \|\| doneForGood)? \? null/.test(read('app/torrent/[id].tsx')));
-  const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
-  // The whole function, up to the next one at the same indent, so an edit inside it can't push a check out of a window.
-  const raAt = kt.indexOf('fun resumeAll(');
-  const raEnd = kt.slice(raAt + 1).search(/\n    (?:(?:private|internal|suspend|@\w+) )*fun /);
-  const ra = kt.slice(raAt, raEnd < 0 ? undefined : raAt + 1 + raEnd);
+  const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt').replace(/\r\n/g, '\n');
+  // Read one block-bodied method and its lock annotation so a neighboring method cannot satisfy a check.
+  const method = (name) => kt.match(new RegExp(
+    `^(?:    @Synchronized\n)?    (?:private )?fun ${name}\\([\\s\\S]*?^    }`, 'm',
+  ))?.[0].replace(/^[ \t]*\/\/.*\n/gm, '') ?? '';
+  const ra = method('resumeAll');
   check('Kotlin resumeAll (app and notification) skips file-health holds', /heldByFiles/.test(ra) && /files_changed/.test(ra) && /files_missing/.test(ra) && /files_foreign/.test(ra) && /files_mismatch/.test(ra) && /!heldByFiles/.test(ra));
-  // Resume all on the notification starts only what Pause all stopped: a download paused by hand stays paused.
-  // The whole function, as for resumeAll above.
-  const paAt = kt.indexOf('fun pauseAll(');
-  const paEnd = kt.slice(paAt + 1).search(/\n    (?:(?:private|internal|suspend|@\w+) )*fun /);
-  const pa = kt.slice(paAt, paEnd < 0 ? undefined : paAt + 1 + paEnd);
-  const rn = kt.slice(kt.indexOf('fun resumeAllFromNotification()'), kt.indexOf('fun resumeAllFromNotification()') + 1600);
-  check('Pause all saves what it stopped; the notification\'s Resume all starts only that', /savePausedByAll\(pausedByAll\(\) \+ stopped\)/.test(pa) && /resumeAll\(onlyPausedByAll = true\)/.test(rn) && /!in only\)+ continue/.test(ra) && /savePausedByAll\(emptySet\(\)\)/.test(ra));
-  // Limit each assertion to its method. A neighbouring success guard must never satisfy it.
-  function resumeBody(signature) {
-    const start = kt.indexOf('fun ' + signature);
-    const end = kt.indexOf('\n    }', start);
-    return start < 0 || end < 0 ? '' : kt.slice(start, end);
+
+  console.log('[Pause all membership]');
+  const pa = method('pauseAll');
+  const add = method('addLocalTorrent');
+  for (const [name, delta] of [
+    ['remember', /write\(state\(\)\.copy\(keys = keys\(\) \+ added\)\)/],
+    ['forget', /write\(state\(\)\.copy\(keys = keys\(\) - removed\)\)/],
+  ]) {
+    const update = method(name);
+    check(`${name} updates saved Pause all membership under one monitor`,
+      /^    @Synchronized\n/.test(update) && delta.test(update));
   }
-  function manualResume(signature, nativeCall) {
-    const body = resumeBody(signature);
-    return body.includes('return clearedFirst(key) { call { NativeCore.' + nativeCall + '(id) } }.also {') &&
-      /^\s*if \(isOk\(it\)\) dropPausedByAll\(key\)\s*$/m.test(body) &&
-      (body.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1;
-  }
-  const exempt = resumeBody('resumeExempt(key: String, block: () -> String)');
-  check('a resume by hand takes the download out of Pause all\'s set, but only when the resume worked',
-    manualResume('resumeTorrent(id: String)', 'nativeResume') &&
-    manualResume('resumeDownload(id: String)', 'nativeResumeDownload') &&
+  check('Pause all merges the keys it stopped into saved membership', /hostPauseAll\.remember\(stopped\)/.test(pa));
+  const firstFinish = add.indexOf('finishTorrentTicket(');
+  const beforeFinish = add.slice(0, firstFinish);
+  const publishing = add.slice(firstFinish, add.indexOf('finished = outcome ==', firstFinish));
+  check('a delayed ticket checks its bulk mark write before releasing the torrent paused',
+    firstFinish >= 0 &&
+    /if \(pausedForAll && !hostPauseAll\.remember\(setOf\(key\)\)\) \{\s*handoffError = importSaveFailure\(\)\s*return@held\s*\}/.test(beforeFinish) &&
+    /^finishTorrentTicket\(ticket, pauseForAll = pausedForAll\)/.test(publishing) &&
+    /if \(outcome == NativeCore\.TICKET_FINISH_PAUSE_REQUIRED\) \{\s*if \(!hostPauseAll\.remember\(setOf\(key\)\)\) \{\s*handoffError = importSaveFailure\(\)\s*return@held\s*\}\s*outcome = finishTorrentTicket\(ticket, pauseForAll = true\)\s*\}/.test(publishing));
+  const [torrentResumes, downloadResumes = ''] = ra.split(/(?=^        for \(d in downloadRows\))/m);
+  check('notification Resume all uses the saved membership when it contains a paused row',
+    /resumeAll\(onlyPausedByAll = true\)/.test(method('resumeAllFromNotification')) &&
+    /val only = if \(onlyPausedByAll && pausedByYou\.any \{ it in held \}\) held else null/.test(ra) &&
+    /if \(only != null && key !in only\) continue/.test(torrentResumes) &&
+    /if \(only != null && key !in only\) continue/.test(downloadResumes));
+  check('Resume all records outcomes per row and keeps failed or unvisited pause marks',
+    /NativeCore\.nativeReleaseToHealth\(id\) \}\s*if \(!hostPauseAll\.completeResume\(key, res, releaseToHealth = true\)\)/.test(torrentResumes) &&
+    /NativeCore\.nativeResume\(id\) \}\s*if \(hostPauseAll\.completeResume\(key, res\)\)/.test(torrentResumes) &&
+    /NativeCore\.nativeResumeDownload\(id\) \}\s*if \(hostPauseAll\.completeResume\(key, res\) && !waiting\)/.test(downloadResumes) &&
+    /return firstFailure \?:/.test(ra) && !/hostPauseAll\.forget\(|savePausedByAll\(/.test(ra));
+  check('a successful manual resume removes only that row from Pause all membership',
+    /fun dropPausedByAll\(key: String\) = hostPauseAll\.forget\(setOf\(key\)\)/.test(kt));
+  const manualResume = (body, nativeCall) =>
+    body.includes(`return clearedFirst(key) { call { NativeCore.${nativeCall}(id) } }.also {`) &&
+    /^\s*if \(isOk\(it\)\) dropPausedByAll\(key\)\s*$/m.test(body) &&
+    (body.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1;
+  const resumeTorrent = method('resumeTorrent');
+  const resumeDownload = method('resumeDownload');
+  const exempt = method('resumeExempt');
+  check('manual and exempt resumes remove membership only after success',
+    manualResume(resumeTorrent, 'nativeResume') &&
+    manualResume(resumeDownload, 'nativeResumeDownload') &&
     /val res = call\(block\)\s*if \(isOk\(res\)\) \{\s*forgetPausedByAll\(key\)/.test(exempt) &&
     (exempt.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1);
+  const refreshBefore = (body, action) => {
+    const at = body.indexOf(action);
+    return at >= 0 && /refreshTargetSpace\(\)\.let \{ if \(!isOk\(it\)\) return it \}/.test(body.slice(0, at));
+  };
+  check('Resume uses fresh target space before admitting work',
+    refreshBefore(resumeTorrent, 'NativeCore.nativeResume(id)') &&
+    refreshBefore(resumeDownload, 'NativeCore.nativeResumeDownload(id)') &&
+    refreshBefore(exempt, 'call(block)') &&
+    refreshBefore(ra, 'listWithMarks()'));
+  check('Resume all samples Pause all before refreshing target space',
+    /val pausesAtResume = pauseAlls\.get\(\)[\s\S]*refreshTargetSpace\(\)/.test(ra));
+
+  console.log('[Pause all during import or Restore]');
+  check('staged adds save a prepared import before release and arm it after acknowledgement',
+    /if \(!hostPauseAll\.beginImport\(key, tree, pauseCount, queued \|\| userPaused, pausedForAll\)\) \{[\s\S]*?return@held\s*\}\s*importSaved = true/.test(beforeFinish) &&
+    !/hostPauseAll\.confirmImport\(/.test(beforeFinish + publishing) &&
+    /finished = outcome == NativeCore\.TICKET_FINISH_PUBLISHED\s*if \(finished && importSaved\) \{\s*importConfirmed = hostPauseAll\.confirmImport/.test(add) &&
+    /Import\(tree, null, manualPause = paused, prepared = true\)/.test(method('beginImport')) &&
+    /putStringSet\(KEY_PAUSED_BY_ALL,[\s\S]*\.putString\(KEY_STAGED_IMPORTS, Json\.toJson\(imports\)\)\.commit\(\)/.test(method('saveStagedImports')));
+  check('Pause all takes over a saved pending start and commits membership together',
+    /if \(hostPauseAll\.isImporting\(key\)\) \{\s*when \(hostPauseAll\.pauseImport\(key\)\)/.test(pa) &&
+    /keys = current\.keys \+ key,[\s\S]*resumeAt = null/.test(method('pauseImport')));
+  check('Resume all persists the pending start and schedules a retry without starting around the gate',
+    /val pausesAtResume = pauseAlls\.get\(\)/.test(ra) &&
+    /if \(hostPauseAll\.isImporting\(key\)\) \{[\s\S]*hostPauseAll\.resumeImport\(key, pausesAtResume\)[\s\S]*startStagedImport\(it, id, retry = true\)[\s\S]*continue/.test(ra));
+  const worker = method('startStagedImport');
+  check('SAF completion only resumes after checking, retiring the gate and re-reading Pause all',
+    /scope\.launch settle@\{[\s\S]*if \(!isOk\(result\)\)[\s\S]*return@settle[\s\S]*val resumeEpoch = pauseAlls\.get\(\)\s*when \(hostPauseAll\.finishImport\(key, attempt, resumeEpoch, stopping\.get\(\)\)\) \{\s*true -> \{\s*if \(pauseAlls\.get\(\) != resumeEpoch \|\| stopping\.get\(\)\) \{[\s\S]*?return@held\s*\}\s*val resumed = call \{ NativeCore\.nativeResume\(id\) \}/.test(worker) &&
+    /plan\.step != Step\.READY[\s\S]*resumeAt == pauseCount && !stopping[\s\S]*step = Step\.DONE[\s\S]*if \(!write\([\s\S]*return null[\s\S]*return start/.test(method('finishImport')));
+  check('an overlapping Pause all is reconciled at release without delaying the tap',
+    /NotStarted\.held \{[\s\S]*val pauseCount = pauseAlls\.get\(\)[\s\S]*shouldPauseRestoredTorrent\(pausesBefore, pauseCount, marked, snapshot\)/.test(beforeFinish) &&
+    /opts\["host_pause_epoch"\] = pausesBefore/.test(beforeFinish) &&
+    /fun pauseAllsSoFar\(\): Long = pauseAlls\.get\(\)/.test(kt) &&
+    /fun addTorrent\(source: String, options: Map<String, Any\?>\): Map<String, Any\?> =\s*addTorrent\(source, options, restorePauseEpoch = null\)/.test(kt) &&
+    /val pausesBefore = restorePauseEpoch \?: pauseAllsSoFar\(\)[\s\S]*localizeSource\(source\)[\s\S]*addLocalTorrent\(src, options, pausesBefore\)/.test(
+      kt.match(/^    internal fun addTorrent\([^\n]+restorePauseEpoch: Long\?[^\n]+ \{[\s\S]*?^    }/m)?.[0] ?? '') &&
+    /\{\s*val epoch = pauseAlls\.incrementAndGet\(\)\s*if \(NativeCore\.loaded\) NativeCore\.nativeNotifyTorrentPauseAll\(epoch\)\s*\}/.test(method('pauseAllRequested')) &&
+    /pauseAllRequested\(\)\s*scope\.launch/.test(method('pauseAllFromNotification')));
+  const module = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+  check('app and notification Pause both cancel an import start through EngineHost',
+    /AsyncFunction\("pause"\)[\s\S]*?engine\(promise\) \{ EngineHost\.pauseTorrent\(id\) \}/.test(module) &&
+    /if \(torrent\) pauseTorrent\(id\) else pauseDownload\(id\)/.test(method('noticeAction')) &&
+    /if \(!hostPauseAll\.pauseImportByHand\(key\)\)[\s\S]*NativeCore\.nativePause\(id\)/.test(method('pauseTorrent')));
+  check('manual torrent Resume and Resume anyway stop at an outstanding import gate',
+    /stagedImportBusy\(id\)[\s\S]*NativeCore\.nativeResume\(id\)/.test(resumeTorrent) &&
+    /stagedImportBusy\(id\)[\s\S]*NativeCore\.nativeResumeAnyway\(id\)/.test(method('resumeAnyway')));
   // Files deleted while Maglev stays on screen (split screen, a file manager on top) show up within a minute.
   const fg = kt.slice(kt.indexOf('fun onForeground()'), kt.indexOf('fun onForeground()') + 900);
   const bg = kt.slice(kt.indexOf('fun onBackground()'), kt.indexOf('fun onBackground()') + 200);
@@ -167,7 +235,15 @@ const row = (o = {}) => ({
   const eng = readRustModule('native/maglev-core/src/engine.rs');
   check('classify_file compares size only', /Some\(s\) if finished && s\.size != now\.size => FileState::Changed/.test(fh));
   check('judge_files refreshes the snapshot mtimes', /refresh_mtimes\(&probes, stats\.finished, snap\)/.test(eng));
-  check('recheck_async settles before the planner: waits for the check, snapshots, clears', /settle_after_check\(id, hash\)/.test(eng) && /wait_until_initialized/.test(eng) && /settle_recheck\(m, finished\)/.test(eng));
+  const control = read('native/maglev-core/src/engine/control.rs');
+  const recheck = control.slice(control.indexOf('async fn recheck_async('), control.indexOf('async fn settle_after_check('));
+  const settle = control.slice(control.indexOf('async fn settle_after_check('), control.indexOf('pub fn delete('));
+  const afterReplacement = recheck.match(/let \((?:added, )?replacement, provisional\) = \{[\s\S]*?^        \};([\s\S]*)/m)?.[1] ?? '';
+  check('recheck waits for the replacement handle to settle',
+    /self\.settle_after_check\(id, &replacement, provisional\)\.await;/.test(afterReplacement) ||
+    /if let Some\(current\) = replacement \{\s*self\.settle_after_check\(id, &current, provisional\)\.await;/.test(afterReplacement));
+  check('initialization precedes the finished snapshot and only the current handle settles',
+    /h\.wait_until_initialized\(\)[\s\S]*finished\.then\(\|\| self\.collect_file_stamps\(h\)\)[\s\S]*self\.tick_lock\.lock\(\)\.await;\s*if !self\.find\(h\.info_hash\(\)\)\.is_some_and\(\|current\| Arc::ptr_eq\(&current, h\)\) \{\s*return;\s*\}\s*if let Some\(stamps\) = stamps \{\s*self\.save_file_snapshot\(id, &stamps\);[\s\S]*settle_recheck\(m, finished\)/.test(settle));
   check('Rust unit tests for the changed-file check exist', /fn mtime_only_change_is_not_changed_and_refreshes_the_snapshot/.test(fh) && /fn size_change_is_changed_and_is_not_refreshed/.test(fh) && /fn missing_file_is_missing_not_refreshed/.test(fh) && /fn recheck_with_good_pieces_clears_the_tag_and_asks_for_a_snapshot/.test(fh));
 
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -4,6 +4,22 @@ The exact line between the three layers: what TypeScript can call, what Kotlin p
 
 **Change this page first when the boundary changes.** A new bridge method, a new field in a snapshot, a new error code or a new state goes here in the same PR as the code, before or with the code, never after. Reviewers check the PR against this page.
 
+## When a saved torrent cannot load
+
+Startup gives peer discovery for saved torrents a shared one-second budget.
+This limit applies to discovery only. Session writes and file operations must
+finish safely. A saved row that cannot load keeps its identity and settings.
+List and Detail show the existing `METADATA_TIMEOUT` error. Until the
+metadata is available, Detail has no files, peers or trackers to show.
+
+Retry allows ten seconds for discovery. Opening the matching torrent file
+can supply the metadata directly. Remove with Keep files forgets the saved
+record. Deleting payload files is unavailable while ownership is uncertain.
+
+Android also limits each read-only folder status probe to one second. A
+timeout leaves the selected folder in place. A late reply cannot establish
+access for a different selection. Gallery maintenance runs in the background.
+
 ## The path of one call
 
 ```
@@ -26,14 +42,14 @@ maglevEngine.pause(id)
 | `modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt` | The Expo module `MaglevEngine`: one `AsyncFunction` per bridge method, plus the events and the browser view. |
 | `modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt` | Engine lifecycle, the poll loop, governance, the service, completions. Everything Kotlin does between JS and JNI. |
 | `modules/maglev-engine/android/src/main/java/com/maglev/engine/NativeCore.kt` | The `external fun` declarations. Loads `libmaglev_core.so`. |
-| `native/maglev-core/src/jni.rs` | The JNI exports. Each one reads its arguments, runs the engine call inside `catch_unwind` and returns a JSON string. |
+| `native/maglev-core/src/jni.rs` | The JNI exports and their result envelopes or primitive acknowledgements. |
 | `native/maglev-core/src/engine.rs` | `MaglevEngine`: the librqbit session, link downloads, the stream server. |
 
 ## Rules
 
 | Rule | Where it holds |
 |---|---|
-| **JSON over JNI.** Every export takes and returns UTF-8 JSON strings. The two exceptions are `nativeGetPieceBitfield`, which fills a direct 256-byte buffer, and `nativeFiltersCheck`, which returns an `Int` because it runs for every request a page makes. | `jni.rs` |
+| **JSON over JNI.** Structured results are UTF-8 JSON. `nativeGetPieceBitfield` fills a direct 256-byte buffer. `nativeFiltersCheck` and the torrent ticket ABI use primitive results. The Pause all epoch notification is a void atomic update. | `jni.rs` |
 | **Every call returns a result envelope.** Success is `{"ok":true, …payload}`. Failure is `{"ok":false,"code":"…","message":"…"}`. In TS (`EngineResult`, from sign-in for video sites on) the failure's text is named `debugMessage`, so every screen that reads it is a type error first and a reviewed exception after (see [Error codes](#error-codes)). | `error.rs` (`EngineError::to_json`), `Json.failure` in Kotlin |
 | **Nothing throws across the boundary.** Rust wraps each export in `catch_unwind`; a panic becomes an `INTERNAL` envelope. Kotlin catches every `Throwable` and resolves an `INTERNAL` envelope. JS promises resolve; they don't reject for engine errors. The four wrappers `engine`, `io`, `native` and `filters` all resolve `INTERNAL`. Subtitle calls are the exception: they reject (see Subtitles below). | `jni.rs` `guarded`, `MaglevEngineModule.kt` `engine` / `io` / `native` / `filters` |
 | **snake_case in Rust, camelCase in TS.** Kotlin converts on the way out (`Json.camelize`) and on the way in (`Json.snakeify`). `toNativeConfig` emits snake_case on purpose, because Rust reads it as-is. | `util/Json.kt`, `snapshotMapping.ts` |
@@ -56,10 +72,10 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `shutdown()` | `nativeShutdown` | Flushes persistence, stops the session. |
 | `stopMaglev()` | `nativeShutdown` | The Stop Maglev row: the same path as the notification's Shut down (`shutdownFromNotification()`): stops the engine, remembers the stop, tells JS, closes the app's tasks. |
 | `restartEngine()` | `nativeShutdown` + `nativeInit` | `INVALID_STATE` while a restart is already running. |
-| `resolveMetadata(source, timeoutMs)` | `nativeResolveMetadata` | Magnet, `.torrent` URL, path, or a `file://` / `content://` address (Kotlin turns it into a path first; `addTorrent` takes the same). Doesn't add. `INVALID_SOURCE`, `METADATA_TIMEOUT`, `NETWORK`, `CANCELLED`. |
+| `resolveMetadata(source, timeoutMs)` | `nativeResolveMetadata` | Magnet, `.torrent` URL, path, or a `file://` / `content://` address (Kotlin turns it into a path first; `addTorrent` takes the same). Doesn't add. Optional `canRepair: true` (native `can_repair`) means the resolved file matches a deferred torrent without a live handle. Only that match can pass interactive duplicate checks for repair. Add checks ownership again and only `repaired: true` confirms success. `INVALID_SOURCE`, `METADATA_TIMEOUT`, `NETWORK`, `CANCELLED`. |
 | `getResolveActivity(infoHash)` | `nativeResolveActivity` | `{peersFound, dht, elapsedMs}` while a magnet resolves; `NOT_FOUND` otherwise. |
 | `cancelResolve(infoHash)` | `nativeCancelResolve` | The pending resolve returns `CANCELLED`. |
-| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash, needsChoice?}`. `DUPLICATE` carries the existing `id` and changes nothing. `options` accepts `sort` (boolean) and `category` (category id string or null); Kotlin sets `sort` from `sort_by_type.enabled` only when the caller gave no explicit `outputFolder`. When the active download folder is in staging mode (a folder picked in Settings), Kotlin adds the torrent paused with `keep_missing_files: true`, which tells librqbit not to make an empty staging file for a file that isn't there yet (it is made by its first write); Kotlin then reads the folder's files of the same names into staging (`readTreeFilesIn`), rechecks if it read any, and resumes the torrent unless the caller asked for `paused`. `queued: true` is Add to queue: Kotlin takes it out before Rust, adds the torrent paused and marks it **Not started** (below). A .torrent at a web address is fetched by Kotlin before Rust's add and its mark take the Not started lock, so a slow server never holds up a poll, Pause all or Resume all. A Pause all tapped while it was fetched pauses the new torrent once it is added, and Resume all starts it again. `needsChoice: 'files_foreign'` when the torrent's folder already holds its files from an earlier install, or a file of the same name there is bigger than the torrent's file (adding it would cut that file): the torrent waits in Needs your choice (below) and nothing on disk is opened, created or moved. `holdReason: 'longer'` goes with `needsChoice` in the second case only; it is absent for an earlier install's files. |
+| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash, needsChoice?, repaired?}`. `repaired: true` means matching metadata restored an existing torrent. The saved folder, selection and pause intent win. Kotlin skips fresh queue marks, staging import and automatic resume. An active recovered torrent passes storage admission before scheduling. Fresh adds omit `repaired`. Restore confirmation sends only `repairInfoHash` (wire `repair_info_hash`), the hash from the preview. Only a local file matching that still-deferred hash may succeed. Without explicit confirmation, a deferred match returns `DUPLICATE` before any repair or tracker merge, including for queued, automatic and background adds. Quick Share waits for torrent file inspection and only its Restore action sends the hash. A stale confirmation fails with `INVALID_STATE` before duplicate handling or any fresh add. `DUPLICATE` carries the existing `id` and changes nothing. `options` accepts `sort` (boolean) and `category` (category id string or null); Kotlin sets `sort` from `sort_by_type.enabled` only when the caller gave no explicit `outputFolder`. When the active download folder is in staging mode (a folder picked in Settings), Kotlin adds the torrent paused with `keep_missing_files: true`, which tells librqbit not to make an empty staging file for a file that isn't there yet (it is made by its first write); Kotlin saves the original tree and import obligation before ticket release. The import reads the folder's files, checks copied or already staged files and starts only after a successful check and a saved start request. `queued: true` is Add to queue: Kotlin takes it out before Rust, adds the torrent paused and marks it **Not started** (below). A .torrent at a web address is fetched by Kotlin before Rust's add and its mark take the Not started lock, so a slow server never holds up a poll, Pause all or Resume all. A Pause all tapped while it was fetched pauses the new torrent once it is added, and Resume all starts it again. `needsChoice: 'files_foreign'` when the torrent's folder already holds its files from an earlier install, or a file of the same name there is bigger than the torrent's file (adding it would cut that file): the torrent waits in Needs your choice (below) and nothing on disk is opened, created or moved. `holdReason: 'longer'` goes with `needsChoice` in the second case only; it is absent for an earlier install's files. |
 | `listTorrents()` | `nativeListTorrents` | `{torrents: Snapshot[], downloads?: DownloadSnapshot[]}`. Cheap; the poll loop calls it. |
 | `getDetail(id)` | `nativeGetDetail` | `Detail`. |
 | `pause(id)`, `resume(id)`, `recheck(id)` | `nativePause`, `nativeResume`, `nativeRecheck(id, user)` | User actions. Resume clears a rule's `pausedBy`, unless the room for what is left isn't there: then it answers `{ok: true, held: true}` and the torrent stays paused as `storage_full` (see [Free space and admission](#free-space-and-admission)). `resumeAnyway` answers the same way. `recheck` calls `nativeRecheck(id, true)`; Kotlin's own check after reading a folder's files into staging (`readTreeFilesIn`) passes `false`. Only a Recheck with `user` true answers missing files: on a torrent that `files_missing` holds it clears the tag and the missing count as the torrent is added back (the add makes the deleted files again, and the check decides which pieces are gone), and lifts the pause the tag left and a seed-limit stop, so the missing files download. A seed limit lifted this way is waived only until the torrent is finished again; then the limits apply as before. A pause by the user stays: the torrent waits paused, with the tag gone, until the user resumes it. A rule's pause is left to the planner. |
@@ -489,7 +505,7 @@ Planned, not built: this is the contract the build follows (design: [designs/net
 | `onTelemetry` | `{torrents: Snapshot[], downloads: DownloadSnapshot[], serviceBlocked}` | Every poll while the app is in front. At most every 5 s in the background, and once right away on return. |
 | `onTorrentCompleted` | `{id, name}` | On a torrent's `finished` false → true edge. |
 | `onNotificationAction` | `{action}`: `pause_all`, `resume_all`, `shutdown`, or `stopped_by_android` with a `message` | A notification or tile button, or the app opening after Android killed it mid-transfer. |
-| `onStorageStatus` | `{path, fallback, safLost, mode, uri, displayName, copyError?, typeFolders?: [{id, name, usable}]}` | The download folder changed or became unreachable. |
+| `onStorageStatus` | `{path, fallback, safLost, safUnverified?, mode, uri, displayName, copyError?, typeFolders?: [{id, name, usable}]}` | The download folder changed or was checked. A busy or timed-out provider sets only `safUnverified`, with no type folder claims. Only a failed access check sets `safLost`. |
 | `onBlocksChanged` | `{blocks: ActiveBlock[]}` | The set of rules holding transfers changed. |
 | `onUpdateProgress` | `{bytes, total}` | While an update downloads. `total` is 0 when the server didn't say. |
 | `onUpdateResult` | `{ok:true, status:'needs_user'|'installed'}` or `{ok:false, code, message}` | The install session ended. |
@@ -551,7 +567,11 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | `nativeBoostStatus` | none. Answers `{handle_set, wanted, cap_hit, used_bytes, limit_bytes, period, mobile_bps, mobile_conns, bind_failed, mobile_failing}`. `wanted`: a link or video download Boost may help is running, or a torrent is downloading that is not private (seeding only does not count). `bind_failed`: Rust dropped the handle after 3 failed socket binds in a row. `mobile_failing`: 3 or more mobile connects for link and video downloads failed in a row (timeout, refused, name lookup, bind) and no byte has come back over mobile data since. Torrent peers reach the relay under their own user name and their failed connects never count, since peers refuse and time out often on a line that works. A link to an address mobile data may not reach (an IP or a local name) is logged as `no usable address` and not counted. Bytes sent out don't clear it; the first byte that comes back over mobile data does, and so does a change of handle. Kotlin then reports `mobileFailing` instead of `boosting`. While it is set, a link or video download whose mobile part dropped waits 30 s instead of 5 s before trying mobile data again; the wait after a server says it is busy, and torrents, are unchanged. Each kind of failure is logged once per run of failures. |
 | `nativeResolveMetadata` | `source`, `timeoutMs` |
 | `nativeResolveActivity`, `nativeCancelResolve` | `infoHash` |
-| `nativeAddTorrent` | `source`, `optionsJson` |
+| `nativeAddTorrent` | `source`, `optionsJson` including Android-only `host_ticket` and `host_pause_epoch`. Kotlin samples the epoch before reading the source. Quick Share captures it at the Restore tap, before queuing work. A later Pause all applies even while the worker starts the engine. For staged imports, Android supplies `keep_missing_files` so metadata installation leaves absent files available for import from the selected tree. Pending magnets carry that choice across restart and resolution. Fresh adds and confirmed Restores install paused and hide the newly installed row from lists and scheduling until finish. A deferred Restore error row can stay visible during installation. |
+| `nativeNotifyTorrentPauseAll` | `epoch: Long`, returns void. Kotlin reports each increment immediately on the tapping thread. Rust advances a process-wide atomic maximum without acquiring engine or metadata locks. Concurrent notifications can arrive out of order. |
+| `nativeRecoverTorrentAdd` | `ticket`. Returns the committed add or Restore receipt for that ticket, with the same result fields as `nativeAddTorrent`. An unknown or uncommitted ticket has no receipt. Kotlin can recover a missing or unreadable reply without issuing another add. |
+| `nativeFinishTorrentAddV3` (called through Kotlin’s `nativeFinishTorrentAdd`) | `ticket`, `pauseForAll`, `abandon`. Returns a JNI int. `0` means failure, `1` means published, and `2` means a newer Pause all must be recorded before publication. Rust checkpoints the still-hidden row, then checks the epoch under the metadata lock after the disk write. If the epoch advanced and the torrent was going to run, `2` leaves the ticket and receipt intact. Kotlin saves the row’s Pause all membership, then retries with `pauseForAll = true`. A failed normal finish retains the gate. Abandon releases only its own ticket as a manual pause or existing file hold. The next metadata checkpoint clears the saved marker after publication. An engine restart before that checkpoint exposes the row stopped. |
+| `nativeTorrentTicketAbiVersion` | Returns `3`. Kotlin requires this version before loading the ticket API. |
 | `nativeTakeOver`, `nativeTakeOverDownload` | `id`, `io`: a `storage/Takeover.kt` `Takeover.Io` whose `open(path): Int` hands over a detached read-only descriptor (or -1) and `delete(path): Boolean` deletes through the allowed folder. Rust calls both on the same thread, inside the native call. Blocking for the whole copy; Kotlin calls them from IO. `nativeTakeOver` answers `{end: done \| cancelled \| failed, …}`. |
 | `nativeCancelTakeOver` | `id` |
 | `nativeTakeOversWaiting` | none. `{value: [id]}`: torrents whose take-over Android cut short (a run in progress, or a held torrent with a saved journal left). After the engine starts, Kotlin (`EngineHost.resumeTakeOvers`) runs each again through the folder allowed for it; with no grant left the run stops at once as `access` and its copies are dropped. Before the session starts, `MaglevEngine::new` has already put each journal straight: a `copying` temp is deleted, a `copied` one is kept for the next run, a `deleting` one goes back to `copied` while the original is there, and a `gone` one is renamed into place first (beside the name, under a free one, when another file came back there). |
@@ -613,7 +633,31 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | `nativeFiltersRedirect` | `url`, `sourceUrl`, `type`, `method`. For a request the engine blocks with a `$redirect` or `$redirect-rule` whose resource is loaded: `{redirect: "data:<mime>;base64,…"}` (a `.js` redirect file comes back as `application/javascript`); otherwise `{redirect: null}` (a plain block). Kotlin asks only after `nativeFiltersCheck` said block, once for each candidate type the request may be (`RequestType.candidates`), taking the first replacement. |
 | `nativeFiltersRewrite` | `url`, `sourceUrl`. For a main-frame GET: `{url: "<the address with `$removeparam` parameters stripped>"}`, or `{url: null}` when nothing changes or the address is blocked. |
 
-93 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
+Kotlin records fresh queue marks and Pause all membership before a normal finish. A confirmed Restore retains its saved destination, file selection, queue mark and manual pause. Kotlin samples Pause all before releasing the installed handle so an overlapping request can stop it before its first scheduling pass. If Kotlin cannot recover the receipt, publish the marks or complete the finish, it reports a failure. An abandoned staged ticket can become visible only after Kotlin saves the import gate and cancels its automatic start.
+
+Pause all taps increment the host counter immediately. The bulk worker reads the
+list under the ticket handoff lock after publication. A tap during a staged
+handoff is also applied to the saved import start before the worker can start it.
+A failed finish restores prior bulk membership. A staged row keeps its import
+gate and queue status. Other failed adds restore their prior queue mark.
+
+A staged torrent keeps its original tree, import step and requested start across
+restarts. Kotlin saves them together with Pause all membership before ordinary
+ticket release and checks the synchronous save. Manual Pause clears the saved
+start before asking Rust to pause. That manual pause also excludes the import
+from notification Resume all while its previous bulk mark is being settled.
+Resume, Resume anyway and user Recheck return a recoverable busy response while
+the copy or check owns the row. A later tap can
+retry a failed import. A failed copy or check leaves the torrent paused and
+reports that it needs a retry. The copied files are checked before any start,
+including when they were published before the process stopped.
+
+Resume all attempts the remaining rows after a failure and returns the first
+actionable error. Failed rows keep their Pause all membership. A storage handoff
+that accepts ownership of a pause still counts as a successful handoff.
+
+`npm run check:bridge` checks the JNI symbols against Kotlin's external
+declarations. Kotlin checks the torrent ticket ABI before issuing ticketed adds.
 
 ## JSON shapes
 
@@ -710,7 +754,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 **Not started.** `not_started` (`notStarted` in TS) is `true` on a torrent or link download that was added with `queued: true` and has not been started since. Kotlin owns it (Rust neither sends nor knows it): `service/NotStarted.kt` keeps the keys (`t:<id>`, `d:<id>`) in SharedPreferences and puts the field on the rows of `onTelemetry` and `listTorrents`, not on `getDetail`. A plain `paused: true` add never gets it, so a playlist or a batch added paused keeps its own list and Start all.
 
 - **Shown** only while the marked row is paused by you (`pausedBy` `user` or `null`), holds no bytes, isn't finished and isn't waiting for a choice about files. So Pause all on a row that was waiting its turn never makes it "not started".
-- **Set** after the add succeeds. If Maglev dies between the add and the save, the row is an ordinary paused one. Rust's add and the mark are one step under `NotStarted.held`, the same lock Resume all and Pause all read the list and the marks under, so neither sees an item Rust has added but Kotlin has not marked yet.
+- **Set** after the add succeeds. If Maglev dies between the add and the save, the row is an ordinary paused one. Android gives each torrent add a fresh ticket before calling Rust outside the marks lock. Rust hides that row from lists and scheduling until Android installs the mark and releases the ticket. Pause all and Resume all read the list and marks together under `NotStarted.held`. A delete during file inspection cancels pending work. Once a worker claims publication, deleting that same torrent returns `UNSUPPORTED` until it settles.
 - **Cleared** when the item is started by hand (`resume`, `resumeAnyway`, `resumeDownload`, `resumeDownloadAnyway`, `retryDownload`, Resume on its notification, or an answer to Needs your choice that starts it) and when it is removed. `resume`, `resumeDownload`, `retryDownload`, `delete` and `removeDownload` clear first, with `commit()`, and then call Rust under the same lock, so Android closing Maglev between the two can't bring the mark back on an item that has run. A start that failed leaves it (the mark is put back). A start that was held as Storage full clears it: the item now waits for room and starts by itself. `retryDownload` on a marked item also resumes it once the retry is not held, since a retry alone would end paused again.
 - **Held items** keep their wait through a failed first check: a link download added with Add to queue keeps its `start_paused` hold across a restart while it is in error, so its next check (auto-retry or Try again) still ends paused. A rule, offline or a missing room that stops such an item pauses it as paused by you and drops the hold in the same step.
 - **Dropped** when the row turns out to have run (bytes, or a state only a started item reaches), or when its id has been missing from a list with items for 120 polls. The states right after an add (`resolving`, `INITIALIZING`, `CHECKING`) and a list that is still loading drop nothing. An add without `queued` drops a mark left under the same id.

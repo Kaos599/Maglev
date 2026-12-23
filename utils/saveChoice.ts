@@ -132,6 +132,9 @@ export interface SaveCardPreviewInput {
  */
 export function saveCardPreview(i: SaveCardPreviewInput): { destination: string; note: string | null } {
   const root = friendlySavePath(i.rootDisplay);
+  if (i.choice.kind !== 'folder' && i.storageStatus?.safUnverified) {
+    return { destination: root, note: saveToCard.noteUnverified };
+  }
   switch (i.choice.kind) {
     case 'default':
       return { destination: root, note: saveToCard.noteDefault };

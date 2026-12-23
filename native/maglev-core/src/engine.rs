@@ -10,7 +10,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -403,8 +403,30 @@ enum AddOutcome {
     Held,
 }
 
-#[derive(Serialize)]
+// Android's Pause all callers must be able to record a tap even during a metadata checkpoint.
+static HOST_TORRENT_PAUSE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn notify_torrent_pause_all(epoch: u64) {
+    HOST_TORRENT_PAUSE_EPOCH.fetch_max(epoch, Ordering::SeqCst);
+}
+
+fn torrent_pause_epoch() -> u64 {
+    HOST_TORRENT_PAUSE_EPOCH.load(Ordering::SeqCst)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub(crate) enum TorrentTicketFinish {
+    Failed = 0,
+    Published = 1,
+    PauseRequired = 2,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AddResult {
+    /// Matching metadata repaired an existing row. Its saved folder and pause intent win.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub repaired: bool,
     pub id: String,
     pub info_hash: String,
     /// `files_foreign` when the torrent's folder holds its files from an earlier install: it waits for the
@@ -506,10 +528,17 @@ pub struct MaglevEngine {
     /// that polls `effective_config` does not decode a tens-of-MB list each time. Leaf lock: never held across I/O.
     blocklist_count_cache: Mutex<Option<BlocklistCountEntry>>,
     tick_lock: tokio::sync::Mutex<()>,
+    scheduler_resume_lock: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    before_scheduler_unpause: tokio::sync::Mutex<()>,
+    /// Counts overlapping adds by hash. Only the marker survives across session I/O.
+    admitting: Arc<Mutex<HashMap<String, usize>>>,
     last_save: Mutex<Instant>,
     stream: StreamServer,
     default_dir: PathBuf,
     peer_cache: Mutex<HashMap<String, (u64, u64, Instant)>>,
+    #[cfg(test)]
+    after_inspection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pending_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     tick_task: Mutex<Option<JoinHandle<()>>>,
     shutting_down: AtomicBool,
@@ -796,6 +825,10 @@ fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, I
         let Ok(bytes) = std::fs::read(session_dir.join(format!("{id}.torrent"))) else { continue };
         let bitfield = std::fs::read(session_dir.join(format!("{id}.bitv"))).unwrap_or_default();
         let Ok(t) = librqbit::torrent_from_bytes(&bytes) else { continue };
+        // A swapped sidecar cannot tell us which of this row's files went missing.
+        if t.info_hash != hash {
+            continue;
+        }
         let Ok(info) = t.info.data.validate() else { continue };
         let num_pieces = info.iter_file_details_ext().map(|fd| fd.pieces.end).max().unwrap_or(0);
         let bitfield_ok = bitfield_complete(&bitfield, num_pieces);
@@ -988,7 +1021,11 @@ impl MaglevEngine {
         }
         // Files deleted while Maglev was closed: the torrent stops in Needs your choice, and librqbit is told
         // not to make the files again when it restores the session.
-        let mut hold: HashSet<Id20> = HashSet::new();
+        // Hold unfinished Android adds before librqbit can read their saved start intent.
+        let mut hold: HashSet<Id20> = meta.data.torrents.iter()
+            .filter(|(_, row)| row.host_ticket.is_some())
+            .filter_map(|(id, _)| Id20::from_str(id).ok())
+            .collect();
         let lost = lost_while_closed_all(&session_dir, &meta);
         for (id, hash, files) in &lost {
             hold.insert(*hash);
@@ -1080,6 +1117,18 @@ impl MaglevEngine {
             }
         };
 
+        // No Android caller remains to finish a ticket after the engine restarts.
+        let mut interrupted_add = false;
+        for row in meta.data.torrents.values_mut() {
+            if row.host_ticket.take().is_some() {
+                Self::mark_user_paused(row);
+                interrupted_add = true;
+            }
+        }
+        if interrupted_add {
+            meta.mark_dirty();
+        }
+
         let stream = runtime
             .block_on(StreamServer::start(session.clone()))
             .map_err(|_| {
@@ -1088,6 +1137,13 @@ impl MaglevEngine {
                     "The video streaming helper couldn't start",
                 )
             })?;
+
+        if session.has_deferred_restores() {
+            config_warning = Some(join_warnings(
+                config_warning.take(),
+                "Some torrents couldn’t load. Tap Retry or open the original .torrent file.".into(),
+            ));
+        }
 
         let downloads = Downloads::new(
             handle.clone(),
@@ -1126,10 +1182,16 @@ impl MaglevEngine {
             blocked: Mutex::new(blocked),
             blocklist_count_cache: Mutex::new(None),
             tick_lock: tokio::sync::Mutex::new(()),
+            scheduler_resume_lock: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            before_scheduler_unpause: tokio::sync::Mutex::new(()),
+            admitting: Arc::default(),
             last_save: Mutex::new(Instant::now()),
             stream,
             default_dir,
             peer_cache: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            after_inspection: Mutex::new(None),
             pending_tasks: Mutex::new(HashMap::new()),
             tick_task: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
@@ -1209,8 +1271,15 @@ impl MaglevEngine {
     }
 
     fn save_meta(&self) {
-        let mut m = self.meta.lock();
-        if let Err(e) = m.save() {
+        let mut meta = self.meta.lock();
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+        self.flush_meta(&mut meta);
+    }
+
+    fn flush_meta(&self, meta: &mut MetaStore) {
+        if let Err(e) = meta.save() {
             warn!("could not save maglev meta: {e}");
         }
         *self.last_save.lock() = Instant::now();
@@ -1233,7 +1302,6 @@ impl MaglevEngine {
         }
         self.stream.stop();
         self.downloads.shutdown();
-        self.save_meta();
         let rt = self.runtime.lock().take();
         if let Some(rt) = rt {
             // Session::stop pauses every torrent, cancels all tasks and waits a second for them to end.
@@ -1242,6 +1310,9 @@ impl MaglevEngine {
             });
             rt.shutdown_timeout(Duration::from_secs(3));
         }
+        // A write already holding meta can finish before this checkpoint. Late callers holding an old
+        // engine Arc see the shutdown flag under the same lock and cannot replace the next session's file.
+        self.flush_meta(&mut self.meta.lock());
         Ok(())
     }
 
@@ -1413,11 +1484,11 @@ fn apply_meta_action(m: &mut TorrentMeta, expected_gen: u64, a: &Action) -> bool
             m.paused_by = Some(reason.clone());
             m.queued = false;
         }
-        Action::Queue { .. } => {
+        Action::Queue { .. } | Action::Resume { .. } => {
             m.paused_by = None;
             m.queued = true;
         }
-        Action::Park { .. } | Action::Resume { .. } => {
+        Action::Park { .. } => {
             m.paused_by = None;
             m.queued = false;
         }
