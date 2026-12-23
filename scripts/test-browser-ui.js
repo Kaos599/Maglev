@@ -532,6 +532,11 @@ async function main() {
   const other = { ...plain, id: 'another' };
   check('unknown alternatives are numbered rather than ranked', sc.qualityLabel(other, [plain, other]) === 'Stream 2');
   const { streamBitrate } = await import('../constants/format.ts');
+  check('invalid heights are unknown for labels and selection', [0, -1, NaN, Infinity].every(height => {
+    const bad = V('bad', height, 0, null);
+    return sc.qualityName(bad, [bad]) === 'Stream' && sc.defaultVariant([bad, vs[1]]) === vs[1]
+      && sc.pickStreamVariant([bad, vs[1]], '360') === vs[1] && sc.isAudioOnly({ ...bad, codecs: 'mp4a.40.2' });
+  }));
   check('unreported stream rates are unknown', [0, -1, NaN, Infinity].every(n => streamBitrate?.(n) === 'Bitrate unknown'));
   check('small positive stream rates never round to zero', streamBitrate?.(32000) === '32 kbps' && streamBitrate?.(512000) === '0.5 Mbps');
   check('the stream sheet formats the advertised bitrate', read('components/browser/StreamSheet.tsx').includes('streamBitrate(v.bandwidth)'));

@@ -6,11 +6,21 @@ import type { StreamAudioTrack, StreamKind, StreamProbe, StreamSelection, Stream
 import { sizeLabel } from '../../constants/format.ts';
 import type { StreamQuality } from '../../utils/prefs/browser.ts';
 
+/** Some playlists advertise 0x0 when the video dimensions are unknown. */
+function hasHeight(v: StreamVariant): v is StreamVariant & { height: number } {
+  return Number.isInteger(v.height) && (v.height ?? 0) > 0;
+}
+
 /** The tallest variant; without heights, the one with the most bandwidth. Null when there are none. */
 export function defaultVariant(variants: readonly StreamVariant[]): StreamVariant | null {
   let best: StreamVariant | null = null;
+  let tallest = 0;
   for (const v of variants) {
-    if (!best || (v.height ?? -1) > (best.height ?? -1) || ((v.height ?? -1) === (best.height ?? -1) && v.bandwidth > best.bandwidth)) best = v;
+    const height = hasHeight(v) ? v.height : 0;
+    if (!best || height > tallest || (height === tallest && v.bandwidth > best.bandwidth)) {
+      best = v;
+      tallest = height;
+    }
   }
   return best;
 }
@@ -24,7 +34,7 @@ export function pickStreamVariant(variants: readonly StreamVariant[], quality: S
   if (quality === 'ask') return null;
   if (variants.length === 0) return defaultVariant(variants);
   const cap = Number(quality);
-  const sized = variants.filter((v) => v.height != null);
+  const sized = variants.filter(hasHeight);
   if (sized.length === 0) {
     const pictures = variants.filter((v) => !isAudioOnly(v));
     return (pictures.length ? pictures : variants).reduce((a, b) => (b.bandwidth < a.bandwidth ? b : a));
@@ -38,18 +48,18 @@ const VIDEO_CODEC = /(^|,)\s*(avc[1-4]|hvc1|hev1|vp0?[89]|av01|dv[ah][1e]|mp4v|t
 
 /** True for a variant that has no picture: no height and CODECS that name no video codec. */
 export function isAudioOnly(v: StreamVariant): boolean {
-  return v.height == null && !!v.codecs?.trim() && !VIDEO_CODEC.test(v.codecs);
+  return !hasHeight(v) && !!v.codecs?.trim() && !VIDEO_CODEC.test(v.codecs);
 }
 
 /** "1080p", "Audio only", or Low / Medium / High quality by bandwidth when the stream gives no height. */
 export function qualityName(v: StreamVariant, all: readonly StreamVariant[]): string {
-  if (v.height != null) return `${v.height}p`;
+  if (hasHeight(v)) return `${v.height}p`;
   if (isAudioOnly(v)) return 'Audio only';
   if (!Number.isFinite(v.bandwidth) || v.bandwidth <= 0) {
     const index = all.findIndex(x => x.id === v.id);
     return all.length > 1 && index >= 0 ? `Stream ${index + 1}` : 'Stream';
   }
-  const blind = all.filter((x) => x.height == null && !isAudioOnly(x) && x.bandwidth > 0 && Number.isFinite(x.bandwidth)).sort((a, b) => a.bandwidth - b.bandwidth);
+  const blind = all.filter((x) => !hasHeight(x) && !isAudioOnly(x) && x.bandwidth > 0 && Number.isFinite(x.bandwidth)).sort((a, b) => a.bandwidth - b.bandwidth);
   if (blind.length <= 1) return 'Medium quality';
   const i = blind.findIndex((x) => x.id === v.id);
   if (i <= 0) return 'Low quality';
