@@ -28,6 +28,8 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 // name | areas | what it covers. Areas are comma separated; `build` covers config, versions and release plumbing.
 const DESCRIPTIONS = `
 tsc|all|The whole project type-checks.
+test-plist-compat|build|The Expo Xcode dependency reads and writes XML and binary property lists.
+test-svg-selector-compat|build,ui|SVG inline styles and selector matching work with the installed CSS dependencies.
 test-abi-splits|build|APK splits and the versionCode scheme agree for every ABI.
 test-p3-reality-contracts|engine,build|Reality contracts: no simulator in release, permissions, storage, service and persistence rules.
 test-feeds|feeds|Feed rules give the same answers as the shared vectors the Kotlin side uses.

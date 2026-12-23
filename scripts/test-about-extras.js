@@ -55,6 +55,12 @@ const exists = (p) => fs.existsSync(path.join(root, p));
   }
   check('librqbit is Apache-2.0 (from vendored Cargo.toml)', find('librqbit') && find('librqbit').license === 'Apache-2.0');
   const pkg = JSON.parse(read('package.json'));
+  const packages = JSON.parse(read('package-lock.json')).packages;
+  for (const name of Object.keys(pkg.dependencies)) {
+    if (name === 'maglev-engine') continue;
+    const version = packages['node_modules/' + name]?.version;
+    check('About matches the locked version of ' + name, !!version && find(name)?.version === version);
+  }
   check('every runtime dependency is listed', Object.keys(pkg.dependencies).filter((d) => d !== 'maglev-engine').every((d) => find(d)));
 
   check('Release notes row in About shows installed version', /Release notes/.test(copy) && /aboutExtrasCopy\.releaseNotes\b/.test(about) && /value=\{appVersion\}/.test(about) && about.includes('/settings/whats-new'));
