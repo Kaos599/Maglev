@@ -19,6 +19,11 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const ENGINE_KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
 
 async function main() {
+  const localFile = read(ENGINE_KT + 'share/QuickShareAdd.kt');
+  check('file handoff checks the actual path before returning it to the parser',
+    localFile.includes('return readableTorrentPath(Uri.parse(source).path)') &&
+    localFile.includes('readableTorrentPath(Uri.parse(source).path) != null'));
+
   // --- classification: fixture shared with ShareClassifyTest.kt ---
   console.log('classification');
   const { classifyShare } = await import('../modules/maglev-engine/src/shareClassify.ts');

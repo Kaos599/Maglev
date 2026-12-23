@@ -1,0 +1,108 @@
+---
+title: "Android 视频、文件与种子下载指南"
+description: "Maglev 的指南、故障排查、错误信息与设置参考，Maglev 是一款免费的 Android 视频、文件和种子下载应用，可下载网页视频、磁力链接与种子。"
+template: splash
+hero:
+  title: "Maglev Docs"
+  tagline: "在 Android 上下载视频、文件、磁力链接和种子。简单的指南与快速解答。"
+  image:
+    file: ../../../assets/brand/mark.svg
+    alt: "Maglev 的像素列车标志"
+  actions:
+    - text: "安装 Maglev"
+      link: /maglev/docs/start/install
+      icon: right-arrow
+    - text: "首次下载"
+      link: /maglev/docs/start/first-download
+      variant: minimal
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import PixelIcon from '../../../components/PixelIcon.astro';
+
+<div class="maglev-release-line">
+  <span>最新版本：<strong>1.7</strong>。复制链接横条、打开已完成种子、更好的文件名。</span>
+  <a href="/maglev/docs/changelog#v1-7">阅读发布说明</a>
+</div>
+
+<nav class="maglev-quick-links" aria-label="快速参考">
+  <span class="maglev-quick-label">快速参考</span>
+  <a href="/maglev/docs/reference/supported-sites">支持的网站</a>
+  <a href="/maglev/docs/errors">错误信息</a>
+  <a href="/maglev/docs/guides/storage-and-folders">文件保存位置</a>
+  <a href="/maglev/docs/reference/glossary">术语表</a>
+  <a href="/maglev/docs/faq/general">常见问题</a>
+  <a href="/maglev/docs/changelog">更新日志</a>
+</nav>
+
+## 开始使用
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/start/permissions">
+    <span class="icon-tile"><PixelIcon name="about" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">首次启动</span><span class="icon-desc">通知、下载文件夹和电池设置，以及之后如何更改。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/start/first-download">
+    <span class="icon-tile"><PixelIcon name="download" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">保存视频或文件</span><span class="icon-desc">把链接分享到 Maglev，选择画质或“仅音频”，并找到文件保存的位置。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/torrents">
+    <span class="icon-tile"><PixelIcon name="magnet" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">下载种子</span><span class="icon-desc">什么是磁力链接和种子，如何挑选文件，以及如何停止分享。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/browser">
+    <span class="icon-tile"><PixelIcon name="browser" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">使用浏览器</span><span class="icon-desc">打开任意页面、拦截广告，并保存视频、流媒体和文件。</span></span>
+  </a>
+</CardGrid>
+
+## 管理与修复
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/guides/transfers">
+    <span class="icon-tile"><PixelIcon name="transfers" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">管理下载</span><span class="icon-desc">在传输中筛选、排序、暂停、移除和排队所有内容。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/troubleshooting">
+    <span class="icon-tile"><PixelIcon name="warning" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">解决问题</span><span class="icon-desc">针对下载卡住、后台停止和错误信息的简短检查清单。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/updates">
+    <span class="icon-tile"><PixelIcon name="retry" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">更新 Maglev</span><span class="icon-desc">应用更新、视频支持，以及让网站持续可用的各类列表。</span></span>
+  </a>
+</CardGrid>
+
+## 询问与学习
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/for-ai">
+    <span class="icon-tile"><PixelIcon name="assistant" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">使用 AI 助手</span><span class="icon-desc">复制现成的提示词，让你的助手带你了解 Maglev。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/settings">
+    <span class="icon-tile"><PixelIcon name="settings" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">全部设置</span><span class="icon-desc">每个设置界面和选项都在一页中说明。</span></span>
+  </a>
+</CardGrid>
+
+## 社区
+
+<CardGrid>
+  <a class="icon-card" href="https://www.reddit.com/r/MaglevDownloader/">
+    <span class="icon-tile"><PixelIcon name="network" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Reddit</span><span class="icon-desc">在 r/MaglevDownloader 上与其他 Maglev 用户提问交流。</span></span>
+  </a>
+  <a class="icon-card" href="https://github.com/Kaos599/Maglev">
+    <span class="icon-tile"><PixelIcon name="github" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">GitHub</span><span class="icon-desc">源代码、问题和每个版本。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/contribute">
+    <span class="icon-tile"><PixelIcon name="pencil" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">为文档做贡献</span><span class="icon-desc">修正页面，或向应用提交更改。</span></span>
+  </a>
+  <a class="icon-card" href="https://harshdayal.dev/maglev/sponsor">
+    <span class="icon-tile"><PixelIcon name="heart" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">支持 Maglev</span><span class="icon-desc">赞助，或请维护者喝杯咖啡。</span></span>
+  </a>
+</CardGrid>

@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MaglevとLibreTorrentの比較：正直なトレントクライアント比較</title>
+<meta name="description" content="MaglevとLibreTorrentはどちらもGPL-3.0で広告なしのAndroid向けトレントアプリです。LibreTorrentはBT v2とAndroid TV、Maglevはウェブファイルと動画を追加します。">
+<link rel="canonical" href="https://harshdayal.dev/maglev/ja/libretorrent-alternative">
+<link rel="alternate" hreflang="en" href="https://harshdayal.dev/maglev/libretorrent-alternative">
+<link rel="alternate" hreflang="fa" href="https://harshdayal.dev/maglev/fa/libretorrent-alternative">
+<link rel="alternate" hreflang="hi" href="https://harshdayal.dev/maglev/hi/libretorrent-alternative">
+<link rel="alternate" hreflang="ur" href="https://harshdayal.dev/maglev/ur/libretorrent-alternative">
+<link rel="alternate" hreflang="bn" href="https://harshdayal.dev/maglev/bn/libretorrent-alternative">
+<link rel="alternate" hreflang="ar" href="https://harshdayal.dev/maglev/ar/libretorrent-alternative">
+<link rel="alternate" hreflang="pt-BR" href="https://harshdayal.dev/maglev/pt/libretorrent-alternative">
+<link rel="alternate" hreflang="es" href="https://harshdayal.dev/maglev/es/libretorrent-alternative">
+<link rel="alternate" hreflang="fr" href="https://harshdayal.dev/maglev/fr/libretorrent-alternative">
+<link rel="alternate" hreflang="zh-Hans" href="https://harshdayal.dev/maglev/zh/libretorrent-alternative">
+<link rel="alternate" hreflang="ja" href="https://harshdayal.dev/maglev/ja/libretorrent-alternative">
+<link rel="alternate" hreflang="de" href="https://harshdayal.dev/maglev/de/libretorrent-alternative">
+<link rel="alternate" hreflang="ko" href="https://harshdayal.dev/maglev/ko/libretorrent-alternative">
+<link rel="alternate" hreflang="ru" href="https://harshdayal.dev/maglev/ru/libretorrent-alternative">
+<link rel="alternate" hreflang="x-default" href="https://harshdayal.dev/maglev/libretorrent-alternative">
+<meta name="theme-color" content="#05070A">
+<meta name="color-scheme" content="dark">
+<meta name="author" content="Harsh Dayal">
+<link rel="author" href="https://harshdayal.dev">
+<link rel="icon" href="/maglev/favicon.ico" sizes="48x48">
+<link rel="icon" href="/maglev/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/maglev/apple-touch-icon.png">
+<link rel="preload" href="/maglev/assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/maglev/assets/site.css">
+<link rel="alternate" type="text/plain" title="llms.txt" href="/maglev/llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Maglev">
+<meta property="og:title" content="MaglevとLibreTorrentの比較：正直なトレントクライアント比較">
+<meta property="og:description" content="MaglevとLibreTorrentはどちらもGPL-3.0で広告なしのAndroid向けトレントアプリです。LibreTorrentはBT v2とAndroid TV、Maglevはウェブファイルと動画を追加します。">
+<meta property="og:url" content="https://harshdayal.dev/maglev/ja/libretorrent-alternative">
+<meta property="og:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Maglevのピクセル電車のロゴと、「ほぼすべてのリンクをダウンロード。小さなアプリ1つ。」という言葉">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MaglevとLibreTorrentの比較：正直なトレントクライアント比較">
+<meta name="twitter:description" content="MaglevとLibreTorrentはどちらもGPL-3.0で広告なしのAndroid向けトレントアプリです。LibreTorrentはBT v2とAndroid TV、Maglevはウェブファイルと動画を追加します。">
+<meta name="twitter:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta name="twitter:image:alt" content="Maglevのピクセル電車のロゴと、「ほぼすべてのリンクをダウンロード。小さなアプリ1つ。」という言葉">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://harshdayal.dev/maglev#website",
+      "url": "https://harshdayal.dev/maglev",
+      "name": "Maglev",
+      "publisher": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": [
+        "SoftwareApplication",
+        "MobileApplication"
+      ],
+      "@id": "https://harshdayal.dev/maglev#app",
+      "name": "Maglev",
+      "url": "https://harshdayal.dev/maglev",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Android 7.0 or later",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "isAccessibleForFree": true,
+      "license": "https://github.com/Kaos599/Maglev/blob/main/LICENSE",
+      "downloadUrl": "https://github.com/Kaos599/Maglev/releases/latest",
+      "installUrl": "https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev",
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://harshdayal.dev/maglev/ja/libretorrent-alternative#webpage",
+      "url": "https://harshdayal.dev/maglev/ja/libretorrent-alternative",
+      "isPartOf": {
+        "@id": "https://harshdayal.dev/maglev#website"
+      },
+      "about": {
+        "@id": "https://harshdayal.dev/maglev#app"
+      },
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "breadcrumb": {
+        "@id": "https://harshdayal.dev/maglev/ja/libretorrent-alternative#breadcrumb"
+      },
+      "inLanguage": "ja",
+      "name": "MaglevとLibreTorrentの比較：正直なトレントクライアント比較",
+      "description": "MaglevとLibreTorrentはどちらもGPL-3.0で広告なしのAndroid向けトレントアプリです。LibreTorrentはBT v2とAndroid TV、Maglevはウェブファイルと動画を追加します。",
+      "mentions": [
+        {
+          "@type": "SoftwareApplication",
+          "name": "LibreTorrent",
+          "url": "https://f-droid.org/packages/org.proninyaroslav.libretorrent/",
+          "applicationCategory": "UtilitiesApplication",
+          "operatingSystem": "Android"
+        }
+      ],
+      "datePublished": "2026-11-12",
+      "dateModified": "2026-12-22"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://harshdayal.dev/maglev/ja/libretorrent-alternative#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Maglev",
+          "item": "https://harshdayal.dev/maglev/ja"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "アプリの比較",
+          "item": "https://harshdayal.dev/maglev/ja/compare"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "MaglevとLibreTorrentの比較：正直なトレントクライアント比較",
+          "item": "https://harshdayal.dev/maglev/ja/libretorrent-alternative"
+        }
+      ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://harshdayal.dev/#person",
+      "name": "Harsh Dayal",
+      "url": "https://harshdayal.dev",
+      "sameAs": [
+        "https://github.com/Kaos599"
+      ]
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "LibreTorrentにあって、Maglevにないものは何ですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "LibreTorrentは、BitTorrent 2.0、WebTorrent、.torrentファイルの作成、トラッカーとピアの完全なプロキシ、Android TVとタブレット向けのレイアウト、F-Droidに対応しています。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "LibreTorrentに加えて、Maglevは何を追加しますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Maglevは、複数パートでのウェブファイルのダウンロード、yt-dlpの動画リンク、HLSとDASHストリームを保存する広告ブロックブラウザ、40+のソースからのトレント検索、監視機能、22ソースの字幕、VPN限定のルールを追加します。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevにはLibreTorrentのようなRSSフィードとIPブロックリストがありますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。Maglevは、自動ダウンロードのルール付きRSSフィードと、Settings > Network > Advancedでの IPブロックリストのファイルに対応しています。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevはトレントをシードできますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。比率または時間の上限に達したときに、シードを自動で停止できます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevは、LibreTorrentのように無料でオープンソースですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。どちらもGPL-3.0で、広告も追跡もありません。"
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">コンテンツへスキップ</a>
+<aside aria-label="Harshの他の作品"><a class="maker-link strip dither" href="https://harshdayal.dev" rel="author"><span class="wrap strip-in"><span class="plate"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>Harshの他の作品</span><span class="strip-url">harshdayal.dev</span></span></span></a></aside>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="/maglev/ja"><img src="/maglev/assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
+    <nav class="links" aria-label="メイン">
+      <a href="/maglev/ja#features">機能</a>
+      <a href="/maglev/docs/ja">ドキュメント</a>
+      <a href="/maglev/ja/compare" aria-current="page">比較</a>
+      <a href="/maglev/ja#install">インストール</a>
+      <a href="/maglev/ja#faq">FAQ</a>
+      <a href="/maglev/ja/sponsor">スポンサー</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="メニュー"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg><span>メニュー</span></summary>
+      <nav aria-label="メニュー">
+        <a href="/maglev/ja#features">機能</a>
+        <a href="/maglev/docs/ja">ドキュメント</a>
+        <a href="/maglev/ja/compare" aria-current="page">比較</a>
+        <a href="/maglev/ja#install">インストール</a>
+        <a href="/maglev/ja#faq">FAQ</a>
+        <a href="/maglev/ja/sponsor">スポンサー</a>
+        <a href="/maglev/ja/privacy">プライバシー</a>
+      </nav>
+    </details>
+    <details class="lang-menu">
+      <summary aria-label="JA: 言語">JA<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <nav aria-label="言語">
+        <a href="/maglev/libretorrent-alternative" hreflang="en" lang="en">English</a>
+        <a href="/maglev/fa/libretorrent-alternative" hreflang="fa" lang="fa">فارسی</a>
+        <a href="/maglev/hi/libretorrent-alternative" hreflang="hi" lang="hi">हिन्दी</a>
+        <a href="/maglev/ur/libretorrent-alternative" hreflang="ur" lang="ur">اردو</a>
+        <a href="/maglev/bn/libretorrent-alternative" hreflang="bn" lang="bn">বাংলা</a>
+        <a href="/maglev/ar/libretorrent-alternative" hreflang="ar" lang="ar">العربية</a>
+        <a href="/maglev/pt/libretorrent-alternative" hreflang="pt-BR" lang="pt-BR">Português</a>
+        <a href="/maglev/es/libretorrent-alternative" hreflang="es" lang="es">Español</a>
+        <a href="/maglev/fr/libretorrent-alternative" hreflang="fr" lang="fr">Français</a>
+        <a href="/maglev/zh/libretorrent-alternative" hreflang="zh-Hans" lang="zh-Hans">中文</a>
+        <a href="/maglev/ja/libretorrent-alternative" hreflang="ja" lang="ja" aria-current="page">日本語</a>
+        <a href="/maglev/de/libretorrent-alternative" hreflang="de" lang="de">Deutsch</a>
+        <a href="/maglev/ko/libretorrent-alternative" hreflang="ko" lang="ko">한국어</a>
+        <a href="/maglev/ru/libretorrent-alternative" hreflang="ru" lang="ru">Русский</a>
+      </nav>
+    </details>
+    <a class="gh" href="https://github.com/Kaos599/Maglev" rel="noopener" aria-label="GitHub"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHub</span></a>
+    <a class="btn primary dl" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7をダウンロード"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>ダウンロード</span></a>
+  </div>
+</header>
+<script src="/maglev/assets/site.js" defer></script>
+<script type="application/json" id="dl-strings">{"use.arm64":"ほとんどのスマートフォン向け","use.universal":"どの端末でも","use.x86_64":"Chromebookとエミュレーター向け","file.arm64-v8a":"過去6年ほどに発売されたほとんどのスマートフォン","file.armeabi-v7a":"古い32ビットのスマートフォン","file.x86_64":"Chromebookとエミュレーター","file.universal":"どの端末でも。迷ったらこれ","button":"最新版をダウンロード","buttonTitle":"Maglev {{VERSION}}をダウンロード","recommended":"おすすめ","picked":"お使いのスマートフォン向けに選択","heading":"Maglev {{VERSION}}をダウンロード中","headingDesktop":"スマートフォンにMaglevを入れる","latest":"最新版：Maglev {{VERSION}}","released":"公開日：{{DATE}}","next":"次へ：ファイルをタップしてインストールします。下の手順2で方法を示します。","pickTitle":"別のファイルを選ぶ","pickTitleDesktop":"またはファイルをダウンロード","olderTitle":"古いバージョン","qrTitle":"Androidスマートフォンで読み取る","qrText":"MaglevはAndroidアプリです。スマートフォンでこれを読み取ると入手できます。","qrAlt":"スマートフォンでこのページを開くQRコード","close":"閉じる","didntStart":"開始しませんでしたか？","again":"もう一度ダウンロード","allReleases":"GitHubのすべてのリリース"}</script>
+<script src="/maglev/assets/download.js" defer></script>
+<main id="main">
+<section class="page-head" aria-labelledby="page-title">
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="crumbs" aria-label="パンくずリスト"><ol><li><a href="/maglev/ja">Maglev</a></li><li><a href="/maglev/ja/compare">アプリの比較</a></li><li aria-current="page">MaglevとLibreTorrentの比較：正直なトレントクライアント比較</li></ol></nav>
+    <h1 id="page-title">MaglevとLibreTorrentの比較：正直なトレントクライアント比較</h1>
+    <p class="lede">MaglevとLibreTorrentはどちらも無料のGPL-3.0のAndroidトレントクライアントで、広告がなく、ファイルの選択、ダウンロード途中でのファイル移動、RSSフィードに対応しています。LibreTorrentは純粋なBitTorrentクライアントで、BitTorrent 2.0、WebTorrent、.torrentファイルの作成、Android TVにも対応しています。Maglevは、複数パートに分けたWebダウンロード、yt-dlpの動画リンク、広告をブロックするブラウザ、40以上の情報源の検索を加えています。</p>
+    <p class="meta">LibreTorrentの公式ページとストアの掲載情報を2026年12月2日に確認しました。それらのページに記載のない機能は「非対応」としています。</p>
+  </div>
+</section>
+
+<section class="cmp-full" aria-labelledby="table-title">
+  <div class="wrap">
+    <h2 id="table-title" class="h2">並べて比較</h2>
+    <p class="section-lede">LibreTorrentの主な機能を先に、両アプリの違いを後に示します。すべての項目は<a href="/maglev/ja/compare" rel="noopener">全機能の比較</a>にあります。</p>
+    <div class="table-scroll" role="region" aria-label="MaglevとLibreTorrentの比較" tabindex="0">
+      <table class="cmp duo">
+        <caption class="vh">MaglevとLibreTorrentの比較</caption>
+        <thead><tr><th scope="col"><span class="vh">機能</span></th><th scope="col" class="me"><a href="https://github.com/Kaos599/Maglev" rel="noopener">Maglev</a><span class="kind">オープンソース</span></th><th scope="col"><a href="https://f-droid.org/packages/org.proninyaroslav.libretorrent/" rel="noopener">Libre&shy;Torrent</a><span class="kind">オープンソース</span></th></tr></thead>
+        <tbody>
+          <tr class="grp"><th scope="colgroup" colspan="3">トレントクライアント</th></tr>
+          <tr><th scope="row"><span class="rl">トレント</span><span class="help">.torrentファイルやマグネットリンクから、BitTorrentで共有されるファイルをダウンロードします。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">マグネットリンク</span><span class="help">magnet: リンクから直接トレントを開始します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">トレント内のファイルを選択</span><span class="help">ダウンロードするファイルを選び、1つを優先してダウンロードするよう指定できます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">シーケンシャルダウンロード／ダウンロードしながら再生</span><span class="help">ピースを順番に取得するので、完了前に動画の再生を始められます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">ダウンロード中にファイルを移動</span><span class="help">進行状況を失わずに、ダウンロード中にトレントの保存先フォルダを変更します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-1" id="ref-1" aria-label="注記 1">1</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">.torrentファイルを作成</span><span class="help">スマホ内のファイルやフォルダから新しい.torrentファイルを作成します。</span></th><td class="me"><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-2" id="ref-2" aria-label="注記 2">2</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">BitTorrent v2（BEP 52）</span><span class="help">BitTorrent v2専用のトレントとv2メタデータに対応します。</span></th><td class="me"><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span><sup><a href="#note-3" id="ref-3" aria-label="注記 3">3</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-4" id="ref-4" aria-label="注記 4">4</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">IPブロックリスト／フィルタリング</span><span class="help">IPブロックリストファイルを読み込み、リストにあるピアのアドレスへの接続を拒否します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-5" id="ref-5" aria-label="注記 5">5</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-6" id="ref-6" aria-label="注記 6">6</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">プロキシ対応</span><span class="help">ピア、トラッカー、ダウンロードの通信をプロキシサーバー経由にします。</span></th><td class="me"><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>一部対応</span><sup><a href="#note-7" id="ref-7" aria-label="注記 7">7</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-8" id="ref-8" aria-label="注記 8">8</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">自動ダウンロードルール付きのRSSフィード</span><span class="help">フィードを購読し、条件に合うリリースを自動で追加します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">多くのトレントソースを検索</span><span class="help">1つの検索欄から、40以上の公開トレントソースに同時に問い合わせます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">統合された検索結果と偽アップロードの警告</span><span class="help">ソース間で重複するトレントを統合し、偽のアップロードで知られるソースには警告を表示します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">検索結果をサイズで絞り込み</span><span class="help">スライダーまたはKB/MB/GB/TB単位の正確な範囲で検索結果を絞り込めます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">独自のJackettまたはProwlarrインデクサーを追加</span><span class="help">独自のインデクサーをAPIキー（安全なストレージに保存）とともに検索に接続します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">番組をフォロー、または検索を監視</span><span class="help">番組や検索クエリをバックグラウンドで監視し、新しい一致を通知またはダウンロードします。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">制御</th></tr>
+          <tr><th scope="row"><span class="rl">VPN経由でのみダウンロード</span><span class="help">VPN接続がないときはダウンロードを停止します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-9" id="ref-9" aria-label="注記 9">9</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">バッテリー残量が少ないと一時停止</span><span class="help">バッテリー残量が少ないとダウンロードを停止します（Maglevには充電中のみの設定もあります）。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>一部対応</span><sup><a href="#note-10" id="ref-10" aria-label="注記 10">10</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">クイック設定タイル</span><span class="help">Androidのクイック設定パネルにある切り替えタイルです。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">タブレットまたはAndroid TV向けレイアウト</span><span class="help">タブレット向けの専用マルチペインUI、またはAndroid TVのLeanbackインターフェース。</span></th><td class="me"><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span><sup><a href="#note-11" id="ref-11" aria-label="注記 11">11</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-12" id="ref-12" aria-label="注記 12">12</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">オプションのAIアシスタント</span><span class="help">検索し、ストレージを確認し、あなたの確認を待つチャットのアシスタントです。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-13" id="ref-13" aria-label="注記 13">13</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">ストア以外で自動更新</span><span class="help">新しいバージョンを確認し、GitHubからインストールした場合は更新をダウンロードします。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-14" id="ref-14" aria-label="注記 14">14</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">バックアップと復元</span><span class="help">設定とダウンロード一覧をファイルにエクスポートし、別のスマホで復元できます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-15" id="ref-15" aria-label="注記 15">15</a></sup></td><td><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>一部対応</span><sup><a href="#note-16" id="ref-16" aria-label="注記 16">16</a></sup></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">リンクのダウンロード</th></tr>
+          <tr><th scope="row"><span class="rl">通常のファイルリンク（http/https）</span><span class="help">HTTPまたはHTTPSのWebアドレスから、任意のファイルを直接ダウンロードします。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span><sup><a href="#note-17" id="ref-17" aria-label="注記 17">17</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">分割リンクによる高速化</span><span class="help">ファイルを複数の接続に分割して、より速くダウンロードします。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-18" id="ref-18" aria-label="注記 18">18</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">リンクの一時停止・再開・リトライ</span><span class="help">ダウンロードを停止しても、再起動後でも、自動リトライ付きで後から再開できます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-19" id="ref-19" aria-label="注記 19">19</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">期限切れのダウンロードリンクを更新</span><span class="help">タイムアウトしたサーバーのURLを差し替え、最初からやり直さずに再開します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-20" id="ref-20" aria-label="注記 20">20</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">通知付きのバックグラウンドダウンロード</span><span class="help">アプリを離れてもダウンロードは続き、進捗が通知に表示されます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-21" id="ref-21" aria-label="注記 21">21</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span><sup><a href="#note-22" id="ref-22" aria-label="注記 22">22</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">ダウンロードのフォルダを開く</span><span class="help">完了したダウンロードから、ファイルマネージャーのそのフォルダへ直接移動します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-23" id="ref-23" aria-label="注記 23">23</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">モバイルデータで大きな追加をする前に確認</span><span class="help">ファイルサイズを表示し、モバイルデータでは追加前に確認します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-24" id="ref-24" aria-label="注記 24">24</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">動画のダウンロード</th></tr>
+          <tr><th scope="row"><span class="rl">YouTube、Instagram、X、TikTokなど多くのサイトの動画ページ</span><span class="help">YouTubeなどの動画プラットフォームの動画を、ページのリンクから直接保存します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-25" id="ref-25" aria-label="注記 25">25</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">画質を選ぶ、または音声のみ</span><span class="help">開始前に解像度を選ぶか、音声トラックだけをダウンロードできます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-26" id="ref-26" aria-label="注記 26">26</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">音声の変換（MP3など）とビットレートのオプション</span><span class="help">抽出した音声をMP3やM4Aに再エンコードするか、優先する音声コーデックとビットレートを選べます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-27" id="ref-27" aria-label="注記 27">27</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">プレイリスト全体をダウンロード</span><span class="help">プレイリストやチャンネル全体を取得し、項目を選んだり一括編集したりできます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-28" id="ref-28" aria-label="注記 28">28</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">メタデータ、チャプター、カバーアートの埋め込み</span><span class="help">タイトル、アーティスト、チャプター、サムネイルのカバーアートを保存ファイルに書き込みます。</span></th><td class="me"><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>一部対応</span><sup><a href="#note-29" id="ref-29" aria-label="注記 29">29</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">動画サイトの字幕を埋め込む、または保存</span><span class="help">YouTubeや動画サイトが提供する字幕をダウンロードし、動画に埋め込むか一緒に保存します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-30" id="ref-30" aria-label="注記 30">30</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">非公開のyt-dlp動画向けのCookieとログイン</span><span class="help">アプリ内でログインするかcookies.txtをインポートすると、yt-dlpが非公開や年齢制限付きの動画を取得できます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-31" id="ref-31" aria-label="注記 31">31</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">保存した動画の字幕を検索</span><span class="help">ダウンロード済みの動画やトレント内の動画について、外部の字幕ソース22個を検索します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-32" id="ref-32" aria-label="注記 32">32</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">ブラウザとストリーム</th></tr>
+          <tr><th scope="row"><span class="rl">内蔵ブラウザ</span><span class="help">ブックマークと履歴付きで、アプリ内から一般的なWebサイトを閲覧できます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-33" id="ref-33" aria-label="注記 33">33</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">ブラウザでの広告ブロック</span><span class="help">内蔵ブラウザで広告とトラッカーを読み込まれる前にブロックします。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-34" id="ref-34" aria-label="注記 34">34</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">ブラウザのタブ</span><span class="help">複数のページを同時に開いて切り替えられます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">ポップアップとリダイレクトの制御</span><span class="help">タップしていないポップアップやリダイレクトは、許可またはブロックするまで保留します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">暗号通貨マイニングのスクリプトをブロックし、HTTPSにアップグレード</span><span class="help">既知のマイニングドメインをブロックし、HTTPにフォールバックする前にHTTPSを試します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">広告リストが自動更新</span><span class="help">アプリの更新なしで、Wi-Fi接続時にブロックリストを毎日更新します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-35" id="ref-35" aria-label="注記 35">35</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">ページ内検索</span><span class="help">内蔵ブラウザで開いているページ内の語句を検索します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">Webページ上の動画とファイルを検出</span><span class="help">ページが再生またはリンクしている動画やファイルを一覧表示し、ページのCookieを使って保存できます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span><sup><a href="#note-36" id="ref-36" aria-label="注記 36">36</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">HLS（m3u8）ストリームを保存</span><span class="help">Webページの分割された.m3u8ストリームをダウンロードし、1つのファイルに結合します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">DASHストリームを保存</span><span class="help">Webページの分割された.mpdストリームをダウンロードし、動画と音声を結合します。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">AES-128暗号化のHLSを保存</span><span class="help">標準のAES-128で暗号化されたストリームを保存します（DRMは決して対象外）。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">ストリームの画質と音声言語を選択</span><span class="help">ブラウザのHLS/DASHストリームで、動画の解像度と音声トラックの言語を選べます。</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">ライブストリームを保存</span><span class="help">配信中でもライブ放送を保存します。</span></th><td class="me"><span class="cv soon"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6 2h12v2H6zM2 6h2v12H2zm18 0h2v12h-2zm-2-2h2v2h-2zM4 4h2v2H4zm2 18h12v-2H6zm12-2h2v-2h-2zM4 20h2v-2H4zm7-14h2v7h-2zm2 7h2v2h-2zm2 2h2v2h-2z"/></svg>未対応</span><sup><a href="#note-37" id="ref-37" aria-label="注記 37">37</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <details class="more src-toggle" id="sources">
+      <summary>出典と注記（37件の注記, 2個のアプリ）</summary>
+      <div class="more-body">
+        <ol class="notes">
+          <li id="note-1"><b>LibreTorrent, ダウンロード中にファイルを移動:</b> READMEには、ダウンロード中のファイル移動と、完了したダウンロードの自動移動が記載されています。 <a href="#ref-1" aria-label="表に戻る">↩</a></li>
+          <li id="note-2"><b>LibreTorrent, .torrentファイルを作成:</b> READMEには、多数の大きなファイルを含むトレントの作成が記載されています。 <a href="#ref-2" aria-label="表に戻る">↩</a></li>
+          <li id="note-3"><b>Maglev, BitTorrent v2（BEP 52）:</b> librqbit経由でBitTorrent v1とハイブリッドトレントに対応しますが、v2専用のマグネットは拒否されます。 <a href="#ref-3" aria-label="表に戻る">↩</a></li>
+          <li id="note-4"><b>LibreTorrent, BitTorrent v2（BEP 52）:</b> READMEにはBitTorrent 2.0とWebTorrentのサポートが記載されています。 <a href="#ref-4" aria-label="表に戻る">↩</a></li>
+          <li id="note-5"><b>Maglev, IPブロックリスト／フィルタリング:</b> Settings → Network → Advancedでブロックリストファイルを読み込めます。 <a href="#ref-5" aria-label="表に戻る">↩</a></li>
+          <li id="note-6"><b>LibreTorrent, IPブロックリスト／フィルタリング:</b> READMEにはIPフィルタリング（eMule形式のdatとPeerGuardian）が記載されています。 <a href="#ref-6" aria-label="表に戻る">↩</a></li>
+          <li id="note-7"><b>Maglev, プロキシ対応:</b> Settings → Network → AdvancedでSOCKS5プロキシ（ピアとWebの通信のみ）に対応します。HTTPプロキシには対応していません。 <a href="#ref-7" aria-label="表に戻る">↩</a></li>
+          <li id="note-8"><b>LibreTorrent, プロキシ対応:</b> READMEには、トラッカーとピア向けのプロキシサポートが記載されています。 <a href="#ref-8" aria-label="表に戻る">↩</a></li>
+          <li id="note-9"><b>Maglev, VPN経由でのみダウンロード:</b> Settings → NetworkにOnly download over a VPNがあります。 <a href="#ref-9" aria-label="表に戻る">↩</a></li>
+          <li id="note-10"><b>LibreTorrent, バッテリー残量が少ないと一時停止:</b> READMEにはバッテリー設定について詳細なしで言及されています。 <a href="#ref-10" aria-label="表に戻る">↩</a></li>
+          <li id="note-11"><b>Maglev, タブレットまたはAndroid TV向けレイアウト:</b> スマホ縦画面向けのUIのみで、タブレットやChromebookでも動作しますが、分割ペインやTV向けレイアウトはありません。 <a href="#ref-11" aria-label="表に戻る">↩</a></li>
+          <li id="note-12"><b>LibreTorrent, タブレットまたはAndroid TV向けレイアウト:</b> READMEにはタブレットUIとAndroid TVのサポートが記載されています。 <a href="#ref-12" aria-label="表に戻る">↩</a></li>
+          <li id="note-13"><b>Maglev, オプションのAIアシスタント:</b> オプション機能で、デフォルトはオフです。OpenRouter、OpenAI、Anthropic、Groq、Google Gemini、またはローカル／カスタムサーバーに自分のキーで接続します。 <a href="#ref-13" aria-label="表に戻る">↩</a></li>
+          <li id="note-14"><b>Maglev, ストア以外で自動更新:</b> 署名済みのリリース情報による毎日のバックグラウンド確認、ハッシュの検証、中断可能なダウンロード、github.comへのフォールバックを備えています。 <a href="#ref-14" aria-label="表に戻る">↩</a></li>
+          <li id="note-15"><b>Maglev, バックアップと復元:</b> 設定、検索ソース、フィード、ブックマーク、トレント、ダウンロード、オプションの統計をエクスポートします（APIキーは決して含まれません）。 <a href="#ref-15" aria-label="表に戻る">↩</a></li>
+          <li id="note-16"><b>LibreTorrent, バックアップと復元:</b> 文字列リソースにはRSSチャンネルのみのバックアップ／復元が記載されています。 <a href="#ref-16" aria-label="表に戻る">↩</a></li>
+          <li id="note-17"><b>LibreTorrent, 通常のファイルリンク（http/https）:</b> HTTPサポートは.torrentファイルへのリンク向けです。通常のファイルのダウンロードは記載されていません。 <a href="#ref-17" aria-label="表に戻る">↩</a></li>
+          <li id="note-18"><b>Maglev, 分割リンクによる高速化:</b> HTTP/HTTPSダウンロードごとに1〜32の同時パーツを使用し、サーバーがパーツ数を制限すると自動で減らします。 <a href="#ref-18" aria-label="表に戻る">↩</a></li>
+          <li id="note-19"><b>Maglev, リンクの一時停止・再開・リトライ:</b> 一時停止、再開、設定可能な自動リトライ（1、5、15、60分）は、アプリやスマホを再起動しても引き継がれます。 <a href="#ref-19" aria-label="表に戻る">↩</a></li>
+          <li id="note-20"><b>Maglev, 期限切れのダウンロードリンクを更新:</b> ダウンロードページのChange linkはいつでも、ダウンロード中や遅いときでも使えます。同じファイルやミラーへの新しいリンクなら既存の進捗を保持し、別のファイルの場合は先に確認が表示されます。 <a href="#ref-20" aria-label="表に戻る">↩</a></li>
+          <li id="note-21"><b>Maglev, 通知付きのバックグラウンドダウンロード:</b> Pause all、Resume all、Shut downの操作を備えたフォアグラウンドサービスに加え、Android 16以降ではライブのステータスチップも表示されます。 <a href="#ref-21" aria-label="表に戻る">↩</a></li>
+          <li id="note-22"><b>LibreTorrent, 通知付きのバックグラウンドダウンロード:</b> READMEとF-Droidのページにはバックグラウンド通知についての記載がありません。 <a href="#ref-22" aria-label="表に戻る">↩</a></li>
+          <li id="note-23"><b>Maglev, ダウンロードのフォルダを開く:</b> 完了した項目にはOpen、Share、Open folderが表示されます。 <a href="#ref-23" aria-label="表に戻る">↩</a></li>
+          <li id="note-24"><b>Maglev, モバイルデータで大きな追加をする前に確認:</b> 追加画面、Search、Feedsではファイルサイズが表示され、モバイルデータで開始する前に確認されます。 <a href="#ref-24" aria-label="表に戻る">↩</a></li>
+          <li id="note-25"><b>Maglev, YouTube、Instagram、X、TikTokなど多くのサイトの動画ページ:</b> スマホ上でyt-dlpを使います。リンクを共有すると、今使っていたアプリの上にすぐカードが開きます。YouTube、Instagram、X、TikTok、SoundCloud、Twitchのクリップ、Bilibiliなどに対応し、yt-dlpが読み取れる他のサイトのリンクも試します。ブラウザでDownloadを長押ししてもダウンロードできます。 <a href="#ref-25" aria-label="表に戻る">↩</a></li>
+          <li id="note-26"><b>Maglev, 画質を選ぶ、または音声のみ:</b> 最大8種類（4Kまで）の画質とAudio onlyを表示します。吹き替えがある動画では音声言語を選べ、動画と音声のパーツは自動で結合されます。 <a href="#ref-26" aria-label="表に戻る">↩</a></li>
+          <li id="note-27"><b>Maglev, 音声の変換（MP3など）とビットレートのオプション:</b> Audio onlyでは、サイトの音声ファイルをビットレート順にサイズ付きで一覧表示し、最良のものをそのまま保存するか（Opusはタグ付きの.opus、AACは.m4a）、OpusまたはM4Aとして保存するか、スマホ上でMP3に変換します（タイトル、アーティスト、カバー付き）。MP3は可変ビットレートか、96〜320 kbpsを選べます。 <a href="#ref-27" aria-label="表に戻る">↩</a></li>
+          <li id="note-28"><b>Maglev, プレイリスト全体をダウンロード:</b> プレイリストのリンクは、すべての動画にチェックが入った状態でChoose videosを開き、100件ずつ読み込んで、チェックした動画をバックグラウンドで追加します。各動画の結果は通知でわかります。 <a href="#ref-28" aria-label="表に戻る">↩</a></li>
+          <li id="note-29"><b>Maglev, メタデータ、チャプター、カバーアートの埋め込み:</b> MP3またはOpusのファイルには、タイトル、アップロード者、カバーアートがタグとして付きます。動画ファイルとM4A音声はメタデータを埋め込まずに保存され、チャプターも書き込まれません。 <a href="#ref-29" aria-label="表に戻る">↩</a></li>
+          <li id="note-30"><b>Maglev, 動画サイトの字幕を埋め込む、または保存:</b> ダウンロードオプションから、サイトが提供する字幕を言語ごとに別ファイルとして動画の隣に保存できます。また、保存した動画とトレント向けに、無料の字幕ソース21個と、自分の無料キーを使うOpenSubtitles.comを検索します。 <a href="#ref-30" aria-label="表に戻る">↩</a></li>
+          <li id="note-31"><b>Maglev, 非公開のyt-dlp動画向けのCookieとログイン:</b> Maglevのブラウザでサイトにログインすると、Maglevはそのログインを必要な動画にだけ、指定したサイトでのみ使います。パソコンで取得したcookies.txtファイルも使え、スマホ上で暗号化して保存されます。 <a href="#ref-31" aria-label="表に戻る">↩</a></li>
+          <li id="note-32"><b>Maglev, 保存した動画の字幕を検索:</b> アカウント不要の無料ソース21個（GestdownとSubf2mがデフォルトでオン、地域別の19個はスイッチ）と、自分の無料APIキーを使うOpenSubtitles.comを検索します。Subtis、Napisy24、OpenSubtitlesではファイルのフィンガープリントで照合し、シーズン全体のワンタップ照合にも対応し、新しい動画で自動実行することもできます。 <a href="#ref-32" aria-label="表に戻る">↩</a></li>
+          <li id="note-33"><b>Maglev, 内蔵ブラウザ:</b> ブックマーク、検索可能な履歴、プライベートブラウジング、ダークページ、スタートページを備えた、マルチタブの本格的なWebViewブラウザです。 <a href="#ref-33" aria-label="表に戻る">↩</a></li>
+          <li id="note-34"><b>Maglev, ブラウザでの広告ブロック:</b> 完全なフィルターリスト（EasyList、EasyPrivacy、uBlock Originのリスト）とともに広告とトラッカーをブロックし、さらにuBlock Originのすべてのリスト、言語別のリスト、独自リスト、サイトごとの例外設定も使えます。 <a href="#ref-34" aria-label="表に戻る">↩</a></li>
+          <li id="note-35"><b>Maglev, 広告リストが自動更新:</b> Wi-Fi接続時に毎日更新され、各リストはそれぞれの配布元から、リスト一覧はCDNから取得します。 <a href="#ref-35" aria-label="表に戻る">↩</a></li>
+          <li id="note-36"><b>Maglev, Webページ上の動画とファイルを検出:</b> 検出したファイルと埋め込みプレーヤーのストリームをFilesトレイに一覧表示し、Cookie、Referer、Origin、User-Agentを引き継ぎます。 <a href="#ref-36" aria-label="表に戻る">↩</a></li>
+          <li id="note-37"><b>Maglev, ライブストリームを保存:</b> Maglevは現在ライブストリームを拒否し、その理由を表示します。 <a href="#ref-37" aria-label="表に戻る">↩</a></li>
+        </ol>
+        <h3 class="src-h">各項目の回答の出典</h3>
+        <ul class="sources">
+      <li><b>Maglev</b> <span class="kind">オープンソース</span>: <a href="https://github.com/Kaos599/Maglev" rel="noopener">github.com</a>. yt-dlpで動画リンク、複数パートのウェブファイル、ブラウザのHLS/DASHストリーム、トレントを1つの無料・GPL-3.0のAndroidアプリで扱えます。40+のソースの検索、RSS/ウォッチ、22ソースの字幕に対応し、広告はありません。</li>
+      <li><b>LibreTorrent</b> <span class="kind">オープンソース</span>: <a href="https://github.com/proninyaroslav/libretorrent" rel="noopener">github.com</a>, <a href="https://f-droid.org/packages/org.proninyaroslav.libretorrent/" rel="noopener">出典 2</a>. BitTorrent 2.0、WebTorrent、トレントの作成、Atom/RSSからの自動ダウンロード、プロキシとIPフィルタリング、タブレットとAndroid TVの画面に対応した、Android向けのオープンソース専用BitTorrentクライアント。</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+</section>
+
+<section class="prose-sec" aria-label="LibreTorrentとMaglevの詳細">
+  <div class="wrap narrow prose">
+    <h2 class="h2">LibreTorrentの方が優れている点</h2>
+    <p>LibreTorrentは、libtorrent4jで作られた成熟した専用のトレントクライアントです。BitTorrent 2.0（BEP 52）とWebTorrentに対応し、スマートフォン上で.torrentファイルを作成でき、HTTPとピア/トラッカーのプロキシに対応し、タブレットとAndroid TV向けのレイアウトと35以上の翻訳を備えています。</p>
+    <p>LibreTorrentはF-Droidでも配布されていますが、MaglevはGitHub Releases、Obtainium、またはOrion Storeからインストールします。</p>
+    <h2 class="h2">共通点</h2>
+    <p>どちらのアプリもAndroid 7.0以降で動作するGPL-3.0のオープンソースで、広告も追跡もありません。どちらもマグネットリンクと.torrentファイルを扱い、トレント内のファイルを選び、ダウンロード中に順次再生し、ダウンロード途中のファイルを移動し、IPブロックリストを読み込み、ルール付きのRSSフィードを購読し、速度制限、Wi-Fi限定のルール、スケジュールに対応しています。</p>
+    <h2 class="h2">Maglevが追加する機能</h2>
+    <p>Maglevは、通常のHTTP/HTTPSウェブファイルを最大32パートでダウンロードし、一時停止、再開、自動再試行、期限切れリンクの更新に対応しています。</p>
+    <p>Maglevは、yt-dlpを使ってYouTube、Instagram、X、Reddit、Vimeo、TikTokなど多くのサイトの動画ページを読み込みます。また、オンデマンドのHLSとDASHストリームを保存する広告ブロックブラウザがあります。</p>
+    <p>Maglevは、1つの画面から40+の公開トレントソースを検索します（Jackett/Prowlarrと監視機能に対応）。また、保存した動画とトレントの字幕を22の外部ソース（無料の21とOpenSubtitles.com）から検索します。</p>
+    <p>Maglevには、VPNがオフのときの一時停止、低バッテリーと充電中のみのルール、クイック設定タイル、設定と転送の完全なバックアップ、任意で使えるAIアシスタントも追加されています。</p>
+    <h2 class="h2">乗り換え方法</h2>
+    <p><a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHub Releases</a>、<a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a>、またはOrion StoreからMaglevをダウンロードしてください。マグネットリンクまたは.torrentファイルを開き、必要なファイルを選ぶと、ダウンロードはDownload/Maglevに保存されます。</p>
+  </div>
+</section>
+
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="wrap narrow">
+    <h2 id="faq-title" class="h2">乗り換えに関する質問</h2>
+    <details>
+      <summary><span class="q">LibreTorrentにあって、Maglevにないものは何ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>LibreTorrentは、BitTorrent 2.0、WebTorrent、.torrentファイルの作成、トラッカーとピアの完全なプロキシ、Android TVとタブレット向けのレイアウト、F-Droidに対応しています。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">LibreTorrentに加えて、Maglevは何を追加しますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Maglevは、複数パートでのウェブファイルのダウンロード、yt-dlpの動画リンク、HLSとDASHストリームを保存する広告ブロックブラウザ、40+のソースからのトレント検索、監視機能、22ソースの字幕、VPN限定のルールを追加します。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevにはLibreTorrentのようなRSSフィードとIPブロックリストがありますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。Maglevは、自動ダウンロードのルール付きRSSフィードと、Settings &gt; Network &gt; Advancedでの IPブロックリストのファイルに対応しています。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevはトレントをシードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。比率または時間の上限に達したときに、シードを自動で停止できます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevは、LibreTorrentのように無料でオープンソースですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。どちらもGPL-3.0で、広告も追跡もありません。</p></div>
+    </details>
+  </div>
+</section>
+
+<section class="maker">
+  <div class="wrap narrow">
+    <div class="card cta-card">
+      <h2 class="h3">Maglevを試す</h2>
+      <p>無料・オープンソース・広告なし。Android 7以降に対応しています。</p>
+      <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="main" title="Maglev 1.7をダウンロード" aria-label="最新版Maglev 1.7をダウンロード" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>最新版をダウンロード</span></a><a class="btn" href="/maglev/ja/compare">すべてのアプリを比較</a></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p class="made">開発者 <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+    <ul class="foot-links">
+      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7をダウンロード APK">ダウンロード</a></li>
+      <li><a href="/maglev/docs/ja">ドキュメント</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">ソースコード</a></li>
+      <li><a href="/maglev/ja/compare">アプリを比較</a></li>
+      <li><a href="/maglev/ja#faq">FAQ</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">バグを報告</a></li>
+      <li><a href="https://www.reddit.com/r/MaglevDownloader/" rel="noopener">Reddit</a></li>
+      <li><a href="/maglev/ja/sponsor">スポンサー</a></li>
+      <li><a href="/maglev/ja/privacy">プライバシー</a></li>
+      <li><a href="/maglev/ja/brand">ブランド</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0ライセンス</a></li>
+    </ul>
+    <p class="fine" dir="ltr">言語: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
+    <p class="fine" dir="ltr">アイコンはGerrit Halfmannによる<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>（MIT）です。フォントはInterとSilkscreen（SIL Open Font License）で、このサイトから配信しています。Maglev v1.7、ページ更新日 2026年12月22日。</p>
+  </div>
+</footer>
+</body>
+</html>

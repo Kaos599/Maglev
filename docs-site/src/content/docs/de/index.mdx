@@ -1,0 +1,108 @@
+---
+title: "Android-Handbuch für Video, Dateien und Torrents"
+description: "Handbücher, Fehlerbehebung, Fehlermeldungen und Einstellungsreferenz für Maglev, den kostenlosen Android-Downloader für Videos, Dateien und Torrents."
+template: splash
+hero:
+  title: "Maglev-Doku"
+  tagline: "Lade Videos, Dateien, Magnet-Links und Torrents unter Android herunter. Einfache Handbücher und schnelle Antworten."
+  image:
+    file: ../../../assets/brand/mark.svg
+    alt: "Maglevs Pixel-Zug-Logo"
+  actions:
+    - text: "Maglev installieren"
+      link: /maglev/docs/start/install
+      icon: right-arrow
+    - text: "Erster Download"
+      link: /maglev/docs/start/first-download
+      variant: minimal
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import PixelIcon from '../../../components/PixelIcon.astro';
+
+<div class="maglev-release-line">
+  <span>Neueste: <strong>1.7</strong>. Kopierte Linkleiste, fertige Torrents öffnen, bessere Dateinamen.</span>
+  <a href="/maglev/docs/changelog#v1-7">Versionshinweise lesen</a>
+</div>
+
+<nav class="maglev-quick-links" aria-label="Schnellreferenz">
+  <span class="maglev-quick-label">Schnellreferenz</span>
+  <a href="/maglev/docs/reference/supported-sites">Unterstützte Seiten</a>
+  <a href="/maglev/docs/errors">Fehlermeldungen</a>
+  <a href="/maglev/docs/guides/storage-and-folders">Wohin Dateien gehen</a>
+  <a href="/maglev/docs/reference/glossary">Glossar</a>
+  <a href="/maglev/docs/faq/general">FAQ</a>
+  <a href="/maglev/docs/changelog">Änderungsprotokoll</a>
+</nav>
+
+## Erste Schritte
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/start/permissions">
+    <span class="icon-tile"><PixelIcon name="about" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Erster Start</span><span class="icon-desc">Benachrichtigungen, Download-Ordner und Akku sowie wie du sie später änderst.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/start/first-download">
+    <span class="icon-tile"><PixelIcon name="download" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Video oder Datei speichern</span><span class="icon-desc">Teile einen Link an Maglev, wähle eine Qualität oder Nur Audio und finde, wo er landet.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/torrents">
+    <span class="icon-tile"><PixelIcon name="magnet" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Einen Torrent herunterladen</span><span class="icon-desc">Was Magnet-Links und Torrents sind, wie du Dateien wählst und wie du das Teilen beendest.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/browser">
+    <span class="icon-tile"><PixelIcon name="browser" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Den Browser nutzen</span><span class="icon-desc">Öffne jede Seite, blockiere Werbung und speichere Videos, Streams und Dateien.</span></span>
+  </a>
+</CardGrid>
+
+## Verwalten und reparieren
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/guides/transfers">
+    <span class="icon-tile"><PixelIcon name="transfers" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Downloads verwalten</span><span class="icon-desc">Filtere, sortiere, pausiere, entferne und reihe alles in Übertragungen ein.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/troubleshooting">
+    <span class="icon-tile"><PixelIcon name="warning" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Ein Problem beheben</span><span class="icon-desc">Eine kurze Checkliste für hängende Downloads, Stopps im Hintergrund und Fehlermeldungen.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/updates">
+    <span class="icon-tile"><PixelIcon name="retry" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Maglev aktualisieren</span><span class="icon-desc">App-Updates, Video-Unterstützung und die Listen, die Seiten funktionsfähig halten.</span></span>
+  </a>
+</CardGrid>
+
+## Fragen und lernen
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/for-ai">
+    <span class="icon-tile"><PixelIcon name="assistant" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Einen KI-Assistenten nutzen</span><span class="icon-desc">Kopiere einen fertigen Prompt und lass deinen Assistenten dich durch Maglev führen.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/settings">
+    <span class="icon-tile"><PixelIcon name="settings" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Alle Einstellungen</span><span class="icon-desc">Jeder Einstellungsbildschirm und jede Option, erklärt auf einer Seite.</span></span>
+  </a>
+</CardGrid>
+
+## Community
+
+<CardGrid>
+  <a class="icon-card" href="https://www.reddit.com/r/MaglevDownloader/">
+    <span class="icon-tile"><PixelIcon name="network" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Reddit</span><span class="icon-desc">Fragen und Austausch mit anderen Maglev-Nutzern auf r/MaglevDownloader.</span></span>
+  </a>
+  <a class="icon-card" href="https://github.com/Kaos599/Maglev">
+    <span class="icon-tile"><PixelIcon name="github" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">GitHub</span><span class="icon-desc">Quellcode, Issues und jede Version.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/contribute">
+    <span class="icon-tile"><PixelIcon name="pencil" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Zur Doku beitragen</span><span class="icon-desc">Korrigiere eine Seite oder sende eine Änderung an die App.</span></span>
+  </a>
+  <a class="icon-card" href="https://harshdayal.dev/maglev/sponsor">
+    <span class="icon-tile"><PixelIcon name="heart" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Maglev unterstützen</span><span class="icon-desc">Spende oder kauf dem Maintainer einen Kaffee.</span></span>
+  </a>
+</CardGrid>

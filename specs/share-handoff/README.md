@@ -115,3 +115,13 @@ The shortest `OnceAll` path has Android close Maglev while it is still starting.
 3. Share a link to Maglev and choose Open in Maglev. The Add screen for that link must open, not the notification's page.
 
 The `StoreWins` path needs Android to close Maglev in the moment between the card and the app's first screen. A phone can't do that on cue, which is why the model found it and testing did not.
+
+### Local torrent recovery
+
+LocalTorrent covers a single file URI with stable access and a responsive parser.
+Localize maps to QuickShareAdd.localize and EngineHost.localizeSource. Resolve
+maps to the metadata result in Add torrent. PickUnreadable prevents handing an
+unreadable path to the parser. Correct requires the picker for a missing file,
+the invalid state for a readable malformed file and Add for a valid one.
+AssumeReadable reproduces the old failure. Access changes between checks,
+duplicate detection and engine availability are outside this small model.

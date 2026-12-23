@@ -1,7 +1,8 @@
 # Maglev Docs (Full Text)
 
-> Complete plain-Markdown documentation for Maglev on Android.
+> Complete plain-Markdown documentation for Maglev on Android, in English.
 > Index: https://harshdayal.dev/maglev/docs/llms.txt
+> Translated pages are listed per language in the index; this file has the English pages.
 
 ---
 
@@ -900,7 +901,7 @@ URL: https://harshdayal.dev/maglev/docs/for-ai
 
 Paste a ready prompt or point an AI assistant at the plain Markdown pages, llms.txt index, and llms-full.txt bundle for Maglev documentation.
 
-These docs are written for people and for AI assistants. Every page is a normal web page, and the same text is also available as Markdown, so an assistant can read it without guessing from the layout. Nothing here needs an account or a key.
+These docs are written for people and for AI assistants. Every page is a normal web page, and every page that search engines index is also available as Markdown, so an assistant can read it without guessing from the layout. Nothing here needs an account or a key.
 
 ## Paste a prompt
 
@@ -908,9 +909,9 @@ Copy a prompt below, change the topic or the problem to yours, and send it to yo
 
 ## What an assistant can read
 
-- **llms.txt** (the index): https://harshdayal.dev/maglev/docs/llms.txt - a short summary of the site and one line per page, with its title, address and description. Use it to choose a page.
-- **llms-full.txt** (every page in one file): https://harshdayal.dev/maglev/docs/llms-full.txt - the full text of every page in order, each entry starting with its URL. Use it when a question spans several pages.
-- **Per-page Markdown**: every page is also at its address plus `.md`. This page is https://harshdayal.dev/maglev/docs/for-ai, so its Markdown is https://harshdayal.dev/maglev/docs/for-ai.md. The home page is https://harshdayal.dev/maglev/docs/index.md.
+- **llms.txt** (the index): https://harshdayal.dev/maglev/docs/llms.txt - a short summary of the site and one line per page, with its title, address and description, plus a section for each language that has translations. Use it to choose a page.
+- **llms-full.txt** (every English page in one file): https://harshdayal.dev/maglev/docs/llms-full.txt - the full text of every English page in order, each entry starting with its URL. Use it when a question spans several pages.
+- **Per-page Markdown**: an indexable page is also at its address plus `.md`. This page is https://harshdayal.dev/maglev/docs/for-ai, so its Markdown is https://harshdayal.dev/maglev/docs/for-ai.md. The home page is https://harshdayal.dev/maglev/docs/index.md. A page that only shows English text under a language URL is not indexed and may have no Markdown copy.
 - **Sitemap**: https://harshdayal.dev/maglev/docs/sitemap-index.xml - every page address on the site, for a tool that crawls.
 
 No account, API key or private data is needed to read any of them. They are public files, like the pages themselves.
@@ -3133,7 +3134,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
-| Clear browsing data | Cookies and site data | Choose what to clear. Clearing cookies and site data also removes all saved browser sign-ins. Use it when you want to sign out of sites or free space. |
+| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Clearing cookies and site data also removes all saved browser sign-ins. Use it when you want to sign out of sites or free space. |
 | Private browsing | History | Keeps no history or open tabs and clears cookies and cached pages when you leave the browser. Default: Off. Turn it on for browsing you don't want saved. |
 | Keep pop-up and ad choices from private tabs | History | Keeps the pop-up and ad choices you make in private tabs after private browsing ends. Default: Off. Turn it on if you want those choices to stick. |
 | Save history | History | Keeps the pages you open on this phone. Default: On. |
@@ -3579,19 +3580,19 @@ Keep Maglev downloading reliably when the screen turns off or you switch apps on
 
 Maglev runs an Android foreground service with an ongoing notification so transfers continue when you leave the app or lock your phone. If downloads still pause or stop, work through these checks.
 
-### Battery optimization
+## Battery optimization
 
 Android may pause background apps to save power. Open Android **Settings → Apps → Maglev → Battery** and set it to **Unrestricted**. You can also reopen the battery prompt from onboarding when shown.
 
-### Ongoing notification
+## Ongoing notification
 
 Android requires a visible notification while a transfer runs in the background. If notifications are blocked, the system shuts Maglev down sooner. Check Android **Settings → Apps → Maglev → Notifications** and make sure they are allowed.
 
-### Stop Maglev vs swiping away
+## Stop Maglev vs swiping away
 
 Swiping Maglev away from Recents does **not** stop active downloads. Tapping **Stop Maglev** on the notification shuts down background work until you open the app again.
 
-### Phone-maker app killers
+## Phone-maker app killers
 
 Some Android makers add extra background limits beyond standard Android settings. If downloads still die after a few minutes, look up your phone brand on [dontkillmyapp.com](https://dontkillmyapp.com) and follow its steps for Maglev.
 
@@ -3698,7 +3699,9 @@ Release notes for every version of Maglev on Android, grouped into Stable, Beta,
 
 What changed in each Maglev release, newest first.
 
-## Stable
+## Release notes
+
+### Stable
 
 1.7 1.6 1.5 1.4 1.3 1.2 1.1.3 1.1.2 1.1.1 1.1 1.0
 
@@ -4020,7 +4023,7 @@ What changed in each Maglev release, newest first.
 - Downloads from servers that send the whole file in a partial reply now finish.
 - A link or video download without a name no longer shows "Torrent" in its notification.
 
-## Beta
+### Beta
 
 0.33 0.32 0.31 0.30 0.27 0.26 0.25 0.24 0.23 0.22 0.21 0.20
 
@@ -4277,7 +4280,7 @@ What changed in each Maglev release, newest first.
 - The browser's file list now shows only the files on the page you're looking at. It used to keep files from every page you opened.
 - Maglev no longer asks Android for the "draw over other apps" or fingerprint permissions. It never used them.
 
-## Early builds
+### Early builds
 
 0.19 0.17 0.16 0.15 0.14 0.13 0.12 0.11 0.10 0.9 0.8 0.6 0.5 0.1
 
