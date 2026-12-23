@@ -1,0 +1,17 @@
+{
+  "languages": [
+    { "code": "fa", "hreflang": "fa", "dir": "rtl", "label": "فارسی" },
+    { "code": "hi", "hreflang": "hi", "dir": "ltr", "label": "हिन्दी" },
+    { "code": "ur", "hreflang": "ur", "dir": "rtl", "label": "اردو" },
+    { "code": "bn", "hreflang": "bn", "dir": "ltr", "label": "বাংলা" },
+    { "code": "ar", "hreflang": "ar", "dir": "rtl", "label": "العربية" },
+    { "code": "pt", "hreflang": "pt-BR", "dir": "ltr", "label": "Português" },
+    { "code": "es", "hreflang": "es", "dir": "ltr", "label": "Español" },
+    { "code": "fr", "hreflang": "fr", "dir": "ltr", "label": "Français" },
+    { "code": "zh", "hreflang": "zh-Hans", "dir": "ltr", "label": "中文" },
+    { "code": "ja", "hreflang": "ja", "dir": "ltr", "label": "日本語" },
+    { "code": "de", "hreflang": "de", "dir": "ltr", "label": "Deutsch" },
+    { "code": "ko", "hreflang": "ko", "dir": "ltr", "label": "한국어" },
+    { "code": "ru", "hreflang": "ru", "dir": "ltr", "label": "Русский" }
+  ]
+}

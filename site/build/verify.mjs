@@ -97,10 +97,81 @@ function altSlugs() {
   return (JSON.parse(fs.readFileSync(file, 'utf8')).alternatives || []).map((a) => a.slug);
 }
 
+/** The pages translated in i18n/more/: one per app people switch from, privacy, sponsor and brand. */
+const moreSlugs = () => [...altSlugs(), 'privacy', 'sponsor', 'brand'];
+
 /** The video-site intent pages (guides.json). */
 function guideList() {
   const file = path.join(HERE, 'guides.json');
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).guides : [];
+}
+
+/** The language menu and localized landing pages (i18n.json). */
+function i18nList() {
+  const file = path.join(HERE, 'i18n.json');
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).languages : [];
+}
+
+/** A localized page: right lang/dir, its own slashless canonical, and the full reciprocal hreflang set. */
+function checkLocale(l) {
+  const name = `${l.code}/index.html`;
+  const html = fs.readFileSync(path.join(SITE, name), 'utf8');
+  const lang = (html.match(/<html lang="([^"]+)"/) || [])[1];
+  if (lang !== l.hreflang) fail(`${name}: html lang ${lang} does not match hreflang ${l.hreflang}`);
+  const rtl = /<html[^>]*\bdir="rtl"/.test(html);
+  if ((l.dir === 'rtl') !== rtl) fail(`${name}: dir should ${l.dir === 'rtl' ? '' : 'not '}be rtl`);
+  const canon = (html.match(/<link rel="canonical" href="([^"]+)"/) || [])[1];
+  if (canon !== `https://harshdayal.dev/maglev/${l.code}`) fail(`${name}: canonical is ${canon}`);
+  checkAlternates(l, name, html, canon);
+  const pagesFile = path.join(HERE, 'i18n', 'pages', `${l.code}.json`);
+  if (!fs.existsSync(pagesFile)) return fail(`${name}: no i18n/pages/${l.code}.json`);
+  const pl = JSON.parse(fs.readFileSync(pagesFile, 'utf8')).strings;
+  // The pages of i18n/more/ and the compare page: same address rules, and the breadcrumb in the markup.
+  for (const slug of ['compare', ...moreSlugs()]) {
+    const pageName = `${l.code}/${slug}/index.html`;
+    if (!fs.existsSync(path.join(SITE, pageName))) { fail(`${pageName} missing`); continue; }
+    const ph = fs.readFileSync(path.join(SITE, pageName), 'utf8');
+    const pcanon = `https://harshdayal.dev/maglev/${l.code}/${slug}`;
+    if ((ph.match(/<link rel="canonical" href="([^"]+)"/) || [])[1] !== pcanon) fail(`${pageName}: canonical is not ${pcanon}`);
+    if ((ph.match(/<html lang="([^"]+)"/) || [])[1] !== l.hreflang) fail(`${pageName}: html lang does not match ${l.hreflang}`);
+    if ((l.dir === 'rtl') !== /<html[^>]*\bdir="rtl"/.test(ph)) fail(`${pageName}: wrong dir`);
+    checkAlternates(l, pageName, ph, pcanon, slug);
+    if (!ph.includes('"BreadcrumbList"')) fail(`${pageName}: no BreadcrumbList JSON-LD`);
+    if (!ph.includes(`"inLanguage": "${l.hreflang}"`)) fail(`${pageName}: JSON-LD inLanguage is not ${l.hreflang}`);
+    if (!ph.includes('id="dl-strings"')) fail(`${pageName}: the download pop-up has no ${l.code} words`);
+  }
+  for (const g of guideList()) {
+    const guideName = `${l.code}/${g.slug}/index.html`;
+    if (!fs.existsSync(path.join(SITE, guideName))) { fail(`${guideName} missing`); continue; }
+    const gh = fs.readFileSync(path.join(SITE, guideName), 'utf8');
+    const gcanon = `https://harshdayal.dev/maglev/${l.code}/${g.slug}`;
+    if ((gh.match(/<link rel="canonical" href="([^"]+)"/) || [])[1] !== gcanon) fail(`${guideName}: canonical is not ${gcanon}`);
+    if ((gh.match(/<html lang="([^"]+)"/) || [])[1] !== l.hreflang) fail(`${guideName}: html lang does not match ${l.hreflang}`);
+    if ((l.dir === 'rtl') !== /<html[^>]*\bdir="rtl"/.test(gh)) fail(`${guideName}: wrong dir`);
+    checkAlternates(l, guideName, gh, gcanon, g.slug);
+    if (!pl[`guide.${g.slug}.h1`]) fail(`${l.code}.json: no guide.${g.slug}.h1`);
+    // The HowTo markup describes the steps that are actually on the page.
+    const blocks = [...gh.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => {
+      try { return JSON.parse(m[1]); } catch { return {}; }
+    });
+    const howTo = blocks.find((o) => o['@type'] === 'HowTo');
+    const visibleSteps = (gh.match(/<li class="card">/g) || []).length;
+    if (!howTo) fail(`${guideName}: no HowTo JSON-LD`);
+    else if (howTo.step.length !== visibleSteps) fail(`${guideName}: ${howTo.step.length} HowTo steps, ${visibleSteps} on the page`);
+  }
+}
+
+/** Every language links to every other one, and x-default points at the English page. */
+function checkAlternates(l, name, html, canon, slug = '') {
+  const alts = new Map([...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g)].map((m) => [m[1], m[2]]));
+  const en = `https://harshdayal.dev/maglev${slug ? `/${slug}` : ''}`;
+  if (alts.get('en') !== en) fail(`${name}: no hreflang="en" for ${en}`);
+  if (alts.get('x-default') !== en) fail(`${name}: no x-default for ${en}`);
+  for (const other of i18nList()) {
+    const want = `https://harshdayal.dev/maglev/${other.code}${slug ? `/${slug}` : ''}`;
+    if (alts.get(other.hreflang) !== want) fail(`${name}: no hreflang="${other.hreflang}" for ${want}`);
+  }
+  if (alts.get(l.hreflang) !== canon) fail(`${name}: its own hreflang does not point at its canonical`);
 }
 
 /** Title at most 60 characters, description at most 155, a direct answer of 40 to 60 words, HowTo and FAQ JSON-LD, no absolute claims. */
@@ -170,7 +241,7 @@ function checkSponsor() {
 }
 
 function staticChecks() {
-  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
+  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()].map((slug) => `${l.code}/${slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
   if (!pages.includes('sponsor/index.html')) fail('sponsor/index.html missing (content.json needs a sponsor section)');
@@ -184,6 +255,7 @@ function staticChecks() {
     console.log(`static: ${name}: ${f.blocks} JSON-LD blocks, ${f.faq} FAQ items, ${n} links and sources`);
   }
   for (const g of guideList()) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }
+  for (const l of i18nList()) { if (pages.includes(`${l.code}/index.html`)) checkLocale(l); else fail(`${l.code}/index.html missing`); }
   checkLinks('404.html', fs.readFileSync(path.join(SITE, '404.html'), 'utf8'));
   // One h1 each, and every <img> has alt, width and height.
   for (const name of [...pages, '404.html']) {
@@ -206,6 +278,8 @@ function staticChecks() {
   checkBrand();
   for (const s of altSlugs()) if (pages.includes(`${s}/index.html`) && !sm.includes(`/maglev/${s}</loc>`)) fail(`sitemap.xml lacks /maglev/${s}`);
   for (const g of guideList()) if (!sm.includes(`/maglev/${g.slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${g.slug}`);
+  for (const l of i18nList()) if (!sm.includes(`/maglev/${l.code}</loc>`)) fail(`sitemap.xml lacks /maglev/${l.code}`);
+  for (const l of i18nList()) for (const slug of ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()]) if (!sm.includes(`/maglev/${l.code}/${slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${l.code}/${slug}`);
   if (/<loc>[^<]*\/<\/loc>/.test(sm)) fail('sitemap.xml has a URL with a trailing slash');
 }
 
@@ -252,7 +326,7 @@ async function browserChecks(outDir) {
   const srv = await serve();
   const base = `http://localhost:${srv.address().port}${BASE_PATH}`;
 
-  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ['404', `${base}/no/such/page`]];
+  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ...i18nList().map((l) => [`lang-${l.code}`, `${base}/${l.code}`]), ['404', `${base}/no/such/page`]];
   for (const [name, url] of targets) {
     for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       const ctx = await browser.newContext({ viewport: vp });

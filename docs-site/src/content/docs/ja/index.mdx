@@ -1,0 +1,108 @@
+---
+title: "Androidの動画・ファイル・トレントガイド"
+description: "無料のAndroid動画・ファイル・トレントダウンローダーMaglevのガイド、トラブルシューティング、エラーメッセージ、設定リファレンスです。"
+template: splash
+hero:
+  title: "Maglev Docs"
+  tagline: "Androidで動画、ファイル、マグネットリンク、トレントをダウンロード。シンプルなガイドとすぐに使える答え。"
+  image:
+    file: ../../../assets/brand/mark.svg
+    alt: "Maglevのピクセル調トレインのロゴ"
+  actions:
+    - text: "Maglevをインストール"
+      link: /maglev/docs/start/install
+      icon: right-arrow
+    - text: "最初のダウンロード"
+      link: /maglev/docs/start/first-download
+      variant: minimal
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import PixelIcon from '../../../components/PixelIcon.astro';
+
+<div class="maglev-release-line">
+  <span>最新：<strong>1.7</strong>。コピーしたリンクのバー、完了したトレントを開く機能、分かりやすいファイル名。</span>
+  <a href="/maglev/docs/changelog#v1-7">リリースノートを読む</a>
+</div>
+
+<nav class="maglev-quick-links" aria-label="Quick reference">
+  <span class="maglev-quick-label">クイックリファレンス</span>
+  <a href="/maglev/docs/reference/supported-sites">対応サイト</a>
+  <a href="/maglev/docs/errors">エラーメッセージ</a>
+  <a href="/maglev/docs/guides/storage-and-folders">ファイルの保存先</a>
+  <a href="/maglev/docs/reference/glossary">用語集</a>
+  <a href="/maglev/docs/faq/general">FAQ</a>
+  <a href="/maglev/docs/changelog">変更履歴</a>
+</nav>
+
+## はじめに
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/start/permissions">
+    <span class="icon-tile"><PixelIcon name="about" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">初回起動</span><span class="icon-desc">通知、ダウンロードフォルダ、バッテリー、そしてあとから変更する方法。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/start/first-download">
+    <span class="icon-tile"><PixelIcon name="download" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">動画やファイルを保存する</span><span class="icon-desc">リンクをMaglevに共有し、画質またはAudio onlyを選び、保存先を確認します。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/torrents">
+    <span class="icon-tile"><PixelIcon name="magnet" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">トレントをダウンロードする</span><span class="icon-desc">マグネットリンクとトレントとは、ファイルの選び方、共有を止める方法。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/browser">
+    <span class="icon-tile"><PixelIcon name="browser" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">ブラウザを使う</span><span class="icon-desc">ページを開き、広告をブロックし、動画・ストリーム・ファイルを保存します。</span></span>
+  </a>
+</CardGrid>
+
+## 管理と修復
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/guides/transfers">
+    <span class="icon-tile"><PixelIcon name="transfers" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">ダウンロードを管理する</span><span class="icon-desc">Transfersのすべてを絞り込み、並べ替え、一時停止、削除、キュー追加します。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/troubleshooting">
+    <span class="icon-tile"><PixelIcon name="warning" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">問題を解決する</span><span class="icon-desc">止まったダウンロード、バックグラウンド停止、エラーメッセージの短いチェックリスト。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/updates">
+    <span class="icon-tile"><PixelIcon name="retry" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Maglevを更新する</span><span class="icon-desc">アプリの更新、動画サポート、サイトを使い続けるためのリスト。</span></span>
+  </a>
+</CardGrid>
+
+## 質問と学習
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/for-ai">
+    <span class="icon-tile"><PixelIcon name="assistant" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">AIアシスタントを使う</span><span class="icon-desc">用意されたプロンプトをコピーして、アシスタントにMaglevを案内してもらいます。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/settings">
+    <span class="icon-tile"><PixelIcon name="settings" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">すべての設定</span><span class="icon-desc">Settingsのすべての画面とオプションを1ページで説明します。</span></span>
+  </a>
+</CardGrid>
+
+## コミュニティ
+
+<CardGrid>
+  <a class="icon-card" href="https://www.reddit.com/r/MaglevDownloader/">
+    <span class="icon-tile"><PixelIcon name="network" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Reddit</span><span class="icon-desc">r/MaglevDownloaderでほかのMaglevユーザーと質問や雑談を。</span></span>
+  </a>
+  <a class="icon-card" href="https://github.com/Kaos599/Maglev">
+    <span class="icon-tile"><PixelIcon name="github" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">GitHub</span><span class="icon-desc">ソースコード、issue、すべてのリリース。</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/contribute">
+    <span class="icon-tile"><PixelIcon name="pencil" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">ドキュメントに貢献する</span><span class="icon-desc">ページを修正するか、アプリへの変更を送ります。</span></span>
+  </a>
+  <a class="icon-card" href="https://harshdayal.dev/maglev/sponsor">
+    <span class="icon-tile"><PixelIcon name="heart" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Maglevを支援する</span><span class="icon-desc">スポンサーになるか、メンテナーにコーヒーを。</span></span>
+  </a>
+</CardGrid>

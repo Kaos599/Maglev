@@ -12,20 +12,59 @@
   var CACHE_KEY = 'maglev-releases-v1';
   var TIMEOUT_MS = 5000;
   var BASE = ''; // folder this script was loaded from, for the QR image (set in the browser)
-  var WORDS = { arm64: 'For most phones', universal: 'For any device', x86_64: 'For Chromebooks and emulators', desktop: 'For any device' };
+  /** Every word the script shows. A translated page carries its own set in <script id="dl-strings">, read by init(). */
+  var STRINGS = {
+    'use.arm64': 'For most phones',
+    'use.universal': 'For any device',
+    'use.x86_64': 'For Chromebooks and emulators',
+    'file.arm64-v8a': 'Most phones from the last six years',
+    'file.armeabi-v7a': 'Older 32-bit phones',
+    'file.x86_64': 'Chromebooks and emulators',
+    'file.universal': 'Any device, if you are not sure',
+    'button': 'Download latest',
+    'buttonTitle': 'Download Maglev {{VERSION}}',
+    'recommended': 'Recommended',
+    'picked': 'Picked for your phone',
+    'heading': 'Downloading Maglev {{VERSION}}',
+    'headingDesktop': 'Get Maglev on your phone',
+    'latest': 'Latest: Maglev {{VERSION}}',
+    'released': 'Released {{DATE}}',
+    'next': 'Next: tap the file to install. Step 2 below shows how.',
+    'pickTitle': 'Pick a different file',
+    'pickTitleDesktop': 'Or download a file',
+    'olderTitle': 'Older versions',
+    'qrTitle': 'Scan with your Android phone',
+    'qrText': 'Maglev is an Android app. Scan this with your phone to get it.',
+    'qrAlt': 'QR code that opens this page on a phone',
+    'close': 'Close',
+    'didntStart': 'Didn\u2019t start?',
+    'again': 'Download again',
+    'allReleases': 'All releases on GitHub',
+  };
+  var words = STRINGS;
+  var dateLang = ''; // the page's language on a translated page; '' keeps the English form below
+  function w(key, vars) {
+    var s = words[key] || STRINGS[key] || key;
+    return s.replace(/\{\{([A-Z]+)\}\}/g, function (m, name) { return vars && name in vars ? vars[name] : m; });
+  }
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   /** "2026-11-16T12:32:35Z" -> "16 Nov 2026"; '' when unknown. */
   function formatDate(iso) {
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    if (m && dateLang) {
+      try {
+        return new Intl.DateTimeFormat(dateLang, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(m[0] + 'T12:00:00Z'));
+      } catch (e) {}
+    }
     return m && MONTHS[+m[2] - 1] ? (+m[3]) + ' ' + MONTHS[+m[2] - 1] + ' ' + m[1] : '';
   }
 
   var FILES = [
-    { kind: 'arm64', part: 'arm64-v8a', label: 'Most phones from the last six years' },
-    { kind: 'armeabi-v7a', part: 'armeabi-v7a', label: 'Older 32-bit phones' },
-    { kind: 'x86_64', part: 'x86_64', label: 'Chromebooks and emulators' },
-    { kind: 'universal', part: 'universal', label: 'Any device, if you are not sure' },
+    { kind: 'arm64', part: 'arm64-v8a' },
+    { kind: 'armeabi-v7a', part: 'armeabi-v7a' },
+    { kind: 'x86_64', part: 'x86_64' },
+    { kind: 'universal', part: 'universal' },
   ];
 
   function isApk(a) { return !!a && typeof a.name === 'string' && /\.apk$/i.test(a.name) && !!a.browser_download_url; }
@@ -88,16 +127,20 @@
   function versionOf(tag) { return String(tag || '').replace(/^v/i, ''); }
 
   // The visible label never changes; the version and size live in the title and aria-label, which start with the visible words so voice control can say them.
-  function buttonLabel() { return 'Download latest'; }
+  // Localized pages ship their own label, so keep it instead of replacing it with English.
+  function buttonLabel(a) {
+    var label = a && a.querySelector && a.querySelector('[data-dl-label]');
+    return (label && label.textContent.trim()) || w('button');
+  }
 
   function buttonTitle(release, asset) {
     var size = formatSize(asset && asset.size);
-    return 'Download Maglev ' + versionOf(release.tag_name) + (size ? ', ' + size : '');
+    return w('buttonTitle', { VERSION: versionOf(release.tag_name) }) + (size ? ', ' + size : '');
   }
 
   function fileLabel(kind) {
     var f = FILES.filter(function (x) { return x.kind === kind; })[0];
-    return f ? f.label : kind;
+    return f ? w('file.' + f.part) : kind;
   }
 
   /**
@@ -115,8 +158,8 @@
       if (!a) return;
       var isPick = a.name === picked.asset.name;
       files.push({
-        part: f.part, name: f.label, tech: f.part, size: formatSize(a.size), url: a.browser_download_url,
-        picked: isPick, badge: isPick ? (desktop ? 'Recommended' : 'Picked for your phone') : '',
+        part: f.part, name: w('file.' + f.part), tech: f.part, size: formatSize(a.size), url: a.browser_download_url,
+        picked: isPick, badge: isPick ? w(desktop ? 'recommended' : 'picked') : '',
       });
     });
     var older = recentReleases(releases || [release], 5).filter(function (r) { return r.tag_name !== release.tag_name; }).map(function (r) {
@@ -124,7 +167,7 @@
         version: versionOf(r.tag_name), date: String(r.published_at || '').slice(0, 10),
         files: FILES.map(function (f) {
           var a = findFile(r, f.part);
-          return a ? { part: f.part, label: f.label, size: formatSize(a.size), url: a.browser_download_url } : null;
+          return a ? { part: f.part, label: w('file.' + f.part), size: formatSize(a.size), url: a.browser_download_url } : null;
         }).filter(Boolean),
       };
     });
@@ -133,32 +176,32 @@
     var version = versionOf(release.tag_name);
     // Desktop: nothing is downloaded, so no "started" or "tap the file" lines; the QR leads.
     return {
-      heading: desktop ? 'Get Maglev on your phone' : 'Downloading Maglev ' + version,
-      summary: desktop ? '' : [WORDS[picked.kind], part, size].filter(Boolean).join(' \u00b7 '),
-      released: desktop ? 'Latest: Maglev ' + version + (date ? ' \u00b7 Released ' + date : '') : (date ? 'Released ' + date : ''),
+      heading: desktop ? w('headingDesktop') : w('heading', { VERSION: version }),
+      summary: desktop ? '' : [w('use.' + (desktop ? 'universal' : picked.kind)), part, size].filter(Boolean).join(' \u00b7 '),
+      released: desktop ? w('latest', { VERSION: version }) + (date ? ' \u00b7 ' + w('released', { DATE: date }) : '') : (date ? w('released', { DATE: date }) : ''),
       retryUrl: desktop ? '' : picked.asset.browser_download_url,
-      next: desktop ? '' : 'Next: tap the file to install. Step 2 below shows how.',
-      pickTitle: desktop ? 'Or download a file' : 'Pick a different file',
+      next: desktop ? '' : w('next'),
+      pickTitle: w(desktop ? 'pickTitleDesktop' : 'pickTitle'),
       files: files,
-      olderTitle: 'Older versions',
+      olderTitle: w('olderTitle'),
       older: older,
       allReleasesUrl: ALL_RELEASES,
       desktop: desktop,
-      qr: desktop ? { title: 'Scan with your Android phone', text: 'Maglev is an Android app. Scan this with your phone to get it.' } : null,
+      qr: desktop ? { title: w('qrTitle'), text: w('qrText') } : null,
     };
   }
 
   /** The dialog when GitHub's API has not answered: the baked version and link, no file list. */
   function fallbackDialog(version, url, desktop) {
     return {
-      heading: desktop ? 'Get Maglev on your phone' : 'Downloading Maglev ' + version,
-      summary: desktop ? '' : 'For any device \u00b7 universal',
-      released: desktop ? 'Latest: Maglev ' + version : '',
+      heading: desktop ? w('headingDesktop') : w('heading', { VERSION: version }),
+      summary: desktop ? '' : w('use.universal') + ' \u00b7 universal',
+      released: desktop ? w('latest', { VERSION: version }) : '',
       retryUrl: desktop ? '' : url,
-      next: desktop ? '' : 'Next: tap the file to install. Step 2 below shows how.',
+      next: desktop ? '' : w('next'),
       pickTitle: '', files: [], olderTitle: '', older: [],
       allReleasesUrl: ALL_RELEASES, desktop: !!desktop,
-      qr: desktop ? { title: 'Scan with your Android phone', text: 'Maglev is an Android app. Scan this with your phone to get it.' } : null,
+      qr: desktop ? { title: w('qrTitle'), text: w('qrText') } : null,
     };
   }
 
@@ -213,7 +256,7 @@
     var dlg = el('dialog', 'dlg');
     dlg.setAttribute('aria-labelledby', 'dlg-title');
     var inn = el('div', 'dlg-in');
-    var close = el('button', 'btn small dlg-close', 'Close');
+    var close = el('button', 'btn small dlg-close', w('close'));
     close.type = 'button';
     close.addEventListener('click', function () { dlg.close(); });
     inn.appendChild(close);
@@ -222,15 +265,15 @@
     if (d.summary) inn.appendChild(el('p', 'dlg-sum', d.summary));
     if (d.released) inn.appendChild(el('p', 'dlg-date', d.released));
     if (d.retryUrl) {
-      var again = el('p', 'dlg-again', 'Didn\u2019t start? ');
-      again.appendChild(link(d.retryUrl, 'Download again'));
+      var again = el('p', 'dlg-again', w('didntStart') + ' ');
+      again.appendChild(link(d.retryUrl, w('again')));
       inn.appendChild(again);
     }
     if (d.next) inn.appendChild(el('p', 'dlg-next', d.next));
     if (d.qr) {
       var q = el('div', 'dlg-qr');
       var img = el('img');
-      img.src = BASE + 'qr-maglev.svg'; img.width = 176; img.height = 176; img.alt = 'QR code that opens this page on a phone';
+      img.src = BASE + 'qr-maglev.svg'; img.width = 176; img.height = 176; img.alt = w('qrAlt');
       q.appendChild(img);
       var qt = el('div');
       qt.appendChild(el('p', 'dlg-qr-title', d.qr.title));
@@ -274,7 +317,7 @@
       inn.appendChild(det);
     }
     var all = el('p', 'ver-all');
-    all.appendChild(link(d.allReleasesUrl, 'All releases on GitHub'));
+    all.appendChild(link(d.allReleasesUrl, w('allReleases')));
     inn.appendChild(all);
     dlg.appendChild(inn);
     // Backdrop click: the dialog element itself is the backdrop area (its content fills the box).
@@ -318,14 +361,25 @@
       a.href = asset.browser_download_url;
       if (a.getAttribute('data-dl') === 'main') {
         var label = a.querySelector('[data-dl-label]');
-        if (label) label.textContent = buttonLabel();
+        if (label) label.textContent = buttonLabel(a);
         a.title = buttonTitle(release, asset);
-        a.setAttribute('aria-label', 'Download latest, ' + a.title.replace(/^Download /, ''));
+        a.setAttribute('aria-label', [buttonLabel(a), 'Maglev ' + versionOf(release.tag_name), formatSize(asset.size)].filter(Boolean).join(', '));
       }
     });
   }
 
+  /** A translated page's own words and date format. English pages carry none and keep the defaults. */
+  function readStrings() {
+    var tag = document.getElementById('dl-strings');
+    if (!tag) return;
+    try {
+      words = JSON.parse(tag.textContent);
+      dateLang = document.documentElement.lang || '';
+    } catch (e) {}
+  }
+
   function init() {
+    readStrings();
     // Wired at load, so a click before GitHub answers still shows the dialog (for the baked version).
     document.querySelectorAll('[data-dl]').forEach(function (a) { a.addEventListener('click', function (e) { showDialog(a, e); }); });
     try { var cs = document.currentScript; if (cs && cs.src) BASE = cs.src.replace(/[^\/]*$/, ''); } catch (e) {}
@@ -349,6 +403,7 @@
   }
 
   return {
+    STRINGS: STRINGS,
     pickLatest: pickLatest, pickAsset: pickAsset, detectEnv: detectEnv, formatSize: formatSize,
     recentReleases: recentReleases, buildDialog: buildDialog, fallbackDialog: fallbackDialog, formatDate: formatDate, versionOf: versionOf, buttonLabel: buttonLabel, buttonTitle: buttonTitle, fileLabel: fileLabel,
     classify: classify, init: init,
