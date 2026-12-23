@@ -27,6 +27,7 @@ impl Downloads {
             dead: bool,
             added_at: i64,
             folder: String,
+            delivery_tree: Option<String>,
             size: Option<u64>,
             held: u64,
             allowed: bool,
@@ -48,6 +49,7 @@ impl Downloads {
                             .unwrap_or(true),
                     added_at: r.added_at,
                     folder: r.folder.clone(),
+                    delivery_tree: r.delivery_tree.clone(),
                     size: r.size,
                     held: r.held,
                     allowed: r.allowed_anyway,
@@ -119,9 +121,15 @@ impl Downloads {
                 // An independent destination may have filled while the app was stopped.
                 // Startup writers already appear in writers, so exclude this row from its own debt.
                 let startup = f.tag.as_deref() == Some(crate::engine::STARTUP_HOLD);
-                let checked = (!startup || Self::picked_root(folder).is_some() || self.target_bytes(folder).is_some()) && self.gov_allows_for(&f.id);
-                let others = if startup && checked { self.others_need(folder, Some(&f.id)) } else { self.writer_debt(folder, writers.iter()) };
-                if checked && self.resume_at(folder, f.size, f.held, others, tagged).held {
+                let target = self.download_target(f.delivery_tree.as_deref());
+                let checked = (!startup || target.is_some() || Self::picked_root(folder).is_some()
+                    || self.target_bytes(folder).is_some()) && self.gov_allows_for(&f.id);
+                let others = if startup && checked {
+                    self.others_need(folder, Some(&f.id), target.as_ref())
+                } else {
+                    self.bound_debt(folder, writers.iter(), target.as_ref())
+                };
+                if checked && self.resume_bound(folder, f.size, f.held, others, tagged, target.as_ref()).held {
                     self.dispatch_if(&f.id, Some(crate::scheduler::TAG_STORAGE_FULL), None, |rec, _| {
                         (rec.state == State::Paused(r)).then_some(Event::UserResumeBlocked(PauseReason::Storage))
                     });
@@ -140,9 +148,10 @@ impl Downloads {
                     continue;
                 }
                 let folder = Path::new(&f.folder);
-                let others = self.writer_debt(folder, writers.iter());
+                let target = self.download_target(f.delivery_tree.as_deref());
+                let others = self.bound_debt(folder, writers.iter(), target.as_ref());
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
-                    && !self.resume_at(folder, f.size, f.held, others, false).held
+                    && !self.resume_bound(folder, f.size, f.held, others, false, target.as_ref()).held
                 {
                     self.dispatch(&f.id, Event::GovClear(PauseReason::Storage));
                     writers = rows(self);
@@ -174,14 +183,23 @@ impl Downloads {
             queued.sort();
             queued.dedup();
             for (_, id) in queued {
-                // Check the slot and take it under one lock, so a probe finishing now can't pass the cap too.
+                // The destination can fill while a download waits for a slot.
+                let _admission = self.admission();
                 let _start = self.start_lock.lock();
                 if !self.has_free_slot(&self.inner.lock()) {
                     break;
                 }
-                if self.state_of(&id) == Some(State::Queued) {
-                    self.dispatch(&id, Event::SlotFree { gov_allows: true });
+                if self.state_of(&id) != Some(State::Queued) || !self.gov_allows_for(&id) {
+                    continue;
                 }
+                let event = if self.copy_start_blocked(&id) {
+                    Event::GovBlock(PauseReason::Storage)
+                } else {
+                    Event::SlotFree { gov_allows: true }
+                };
+                self.dispatch_if(&id, None, None, |r, _| {
+                    (r.state == State::Queued && !r.start_paused).then_some(event)
+                });
             }
         }
     }

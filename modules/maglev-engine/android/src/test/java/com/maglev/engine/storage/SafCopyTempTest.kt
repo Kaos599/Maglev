@@ -93,6 +93,21 @@ class SafCopyTempTest {
         assertEquals(mapOf("/phone/Staging/.picked/a" to 80L, "/phone/Staging/.picked/b" to 0L), figures)
     }
 
+    @Test fun restartMeasuresTheConfirmedLinkTreeAfterSwitchingOrClearingSettings() {
+        val original = "/storage/A/original"
+        val key = DownloadTree.key(original)
+        val binding = "download:$key"
+        val saved = mapOf("download_tree:$key" to original, "download_tree:wrong" to "/storage/B/stray",
+            "copy_too_big:dl:x" to original)
+        for (prefs in listOf(saved, saved + ("tree_uri" to "/storage/B/default"))) {
+            val figures = StorageManager.pickedSpaces("/stage", prefs) { if (it == original) 5L else 80L }
+            assertEquals(mapOf(binding to 5L), figures)
+            assertEquals(emptyMap<String, Long>(), StorageManager.pickedSpaces("/stage", prefs) { null })
+            assertEquals("a", StorageManager.targetDrives("/stage", prefs) { it }[binding])
+            assertEquals(setOf("dl:x|$binding"), StorageManager.copySpace("/stage", prefs) { null }.second)
+        }
+    }
+
     @Test fun linkNoticeRequiresPublicationAndSurvivesLossOfThePreviousState() {
         assertFalse(StorageManager.linkCompleted(null, false))
         assertTrue(StorageManager.linkCompleted(null, true))

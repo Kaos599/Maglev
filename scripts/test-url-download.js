@@ -289,6 +289,7 @@ async function main() {
   check('a file already there says so and offers Choose, never Resume', copy.downloadStatus(held).text.startsWith('Already here · choose') && kinds(held) === 'chooseExisting' && copy.downloadAction(held).label === 'Choose');
   check('without a file already there a user pause still offers Resume', kinds(d({ state: 'paused', pausedBy: 'user' })) === 'resume');
 
+  await require('./test-download-duplicates.js')();
   if (failed) {
     console.error(`\n${failed} failed`);
     process.exit(1);

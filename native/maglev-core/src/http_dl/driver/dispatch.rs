@@ -43,14 +43,24 @@ impl Downloads {
     /// folder's volume, the one the guard reads too. While the guard's `storage_full` tag holds, the guard's release
     /// level counts instead, so the two agree. The caller holds `admission()` until it has written the outcome.
     pub(super) fn resume_admission(&self, id: &str) -> Admitted {
-        let Some((folder, size, held)) =
-            self.inner.lock().records.get(id).map(|r| (PathBuf::from(&r.folder), r.size, r.held))
-        else {
+        let Some((folder, size, held, binding)) = self.inner.lock().records.get(id).map(|r| {
+            (PathBuf::from(&r.folder), r.size, r.held, r.delivery_tree.clone())
+        }) else {
             return Admitted::GO;
         };
         let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
-        let others = self.others_need(&folder, Some(id));
-        self.resume_at(&folder, size, held, others, guard)
+        let target = self.download_target(binding.as_deref());
+        let others = self.others_need(&folder, Some(id), target.as_ref());
+        self.resume_bound(&folder, size, held, others, guard, target.as_ref())
+    }
+
+    /// Staged downloads need room for the complete copy as well as the bytes still to write.
+    /// Hold admission through the check and its state transition.
+    pub(super) fn copy_start_blocked(&self, id: &str) -> bool {
+        let staged = self.update(id, |r, _| {
+            r.delivery_tree.is_some() || self.target_bytes(Path::new(&r.folder)).is_some()
+        }).unwrap_or(false);
+        staged && self.resume_admission(id).held
     }
 
     /// The resume admission's lock (see the `admission` field). Never taken while holding the download list's lock.
@@ -148,28 +158,42 @@ impl Downloads {
         Some((drive.clone(), targets.reopened_free.get(&key).copied().unwrap_or(TARGET_UNKNOWN)))
     }
 
-    /// The phone and the copy destination have different debts. A blocked volume
-    /// is attributable to other writers only when the transfer alone fits both.
+    /// A confirmed link can outlive both the staging default and the native session.
+    pub(super) fn download_target(&self, binding: Option<&str>) -> Option<(String, i64)> {
+        let key = format!("download:{}", binding?);
+        let targets = self.targets.lock();
+        let drive = targets.drives.get(&key).cloned().unwrap_or_default();
+        let free = targets.free.get(&key).copied().unwrap_or(TARGET_UNKNOWN);
+        Some((drive, free))
+    }
+
+    #[cfg(test)]
     pub(crate) fn resume_at(
         &self, folder: &Path, size: Option<u64>, held: u64, others: (u64, u64), guard: bool,
     ) -> Admitted {
         self.resume_bound(folder, size, held, others, guard, None)
     }
 
+    /// The phone and the copy destination have different debts. A blocked volume
+    /// is attributable to other writers only when the transfer alone fits both.
     pub(crate) fn resume_bound(
         &self, folder: &Path, size: Option<u64>, held: u64, others: (u64, u64), guard: bool,
-        reopened: Option<&(String, i64)>,
+        bound: Option<&(String, i64)>,
     ) -> Admitted {
         let local = self.space_of(folder).or_else(|| Self::picked_root(folder).map(|_| Space { free: 0, total: 0 }));
         let phone = resume_room(size, held, others.0, local, guard);
-        let free = match reopened {
+        let free = match bound {
             Some((_, TARGET_UNKNOWN)) => Some(0),
             Some((_, bytes)) => u64::try_from(*bytes).ok(),
             None => self.target_bytes(folder),
         };
         let Some(free) = free else { return phone };
         let target = Space { free, total: local.map_or(0, |s| s.total) };
-        if reopened.map_or_else(|| self.copy_drive(folder, &self.targets.lock()) == Some("internal"), |(drive, _)| drive == "internal") {
+        let shared_volume = bound.map_or_else(
+            || self.copy_drive(folder, &self.targets.lock()) == Some("internal"),
+            |(drive, _)| drive == "internal",
+        );
+        if shared_volume {
             // Staging lives on primary storage. Its bytes coexist with the complete published file.
             let need = size.map(|z| z.saturating_add(z.saturating_sub(held)));
             let shared = Space { free: local.map_or(free, |s| s.free.min(free)), ..target };
@@ -182,17 +206,18 @@ impl Downloads {
 
     /// Only Android has the publication receipts. A finished row without one still owes
     /// the complete copy, even when stopped, outside the download slots or just restored.
-    pub(crate) fn pending_copy_drive(&self, id: &str, folder: &Path) -> Option<String> {
+    pub(crate) fn pending_copy_drive(&self, id: &str, folder: &Path, tree: Option<&str>) -> Option<String> {
         let targets = self.targets.lock();
         let root = Self::picked_root(folder);
-        if root.is_none() && !targets.staging.as_ref().is_some_and(|dir| folder.starts_with(dir)) {
+        if tree.is_none() && root.is_none() && !targets.staging.as_ref().is_some_and(|dir| folder.starts_with(dir)) {
             return None;
         }
         let key = format!("{id}|{}", folder.display());
         if targets.published.contains(&key) {
             return None;
         }
-        let binding = root.and_then(Path::to_str).unwrap_or("");
+        let confirmed = tree.map(|key| format!("download:{key}"));
+        let binding = confirmed.as_deref().or_else(|| root.and_then(Path::to_str)).unwrap_or("");
         let reopened = targets.reopened.get(&key);
         let refusal = if reopened.is_some() {
             format!("{id}|expanded:{}", folder.display())
@@ -217,17 +242,30 @@ impl Downloads {
         let blocked = self.blocked.lock().clone();
         let retrying = self.retrying.lock().clone();
         let inner = self.inner.lock();
-        let need = |r: &DlRecord| Writer {
-            pending_drive: None,
-            folder: PathBuf::from(&r.folder),
-            remaining: r.size.unwrap_or(0).saturating_sub(r.held),
-            total: r.size.unwrap_or(0),
+        let need = |r: &DlRecord| {
+            let folder = PathBuf::from(&r.folder);
+            let pinned = self.download_target(r.delivery_tree.as_deref());
+            let size = r.size.unwrap_or(0);
+            // Keep charging a legacy staged file to its delivery drive even when the default writes directly.
+            let pending_drive = match pinned {
+                Some((drive, _)) => Some(drive),
+                None => self.pending_copy_drive(&format!("dl:{}", r.id), &folder, None).filter(|drive| !drive.is_empty()),
+            };
+            // Without a confirmed drive identity we cannot assign its copy debt to a measured volume.
+            let total = if pending_drive.as_deref() == Some("") { 0 } else { size };
+            Writer {
+                pending_drive,
+                folder,
+                remaining: size.saturating_sub(r.held),
+                total,
+            }
         };
         let mut rows = Vec::new();
         let mut queued: Vec<&DlRecord> = Vec::new();
         for r in inner.records.values().filter(|r| Some(r.id.as_str()) != exclude) {
             if matches!(r.state, State::Finished | State::Verifying) {
-                if let Some(drive) = self.pending_copy_drive(&format!("dl:{}", r.id), Path::new(&r.folder)) {
+                let copy = self.pending_copy_drive(&format!("dl:{}", r.id), Path::new(&r.folder), r.delivery_tree.as_deref());
+                if let Some(drive) = copy {
                     rows.push(Writer { remaining: 0, pending_drive: Some(drive), ..need(r) });
                 }
             } else if writes_on_its_own(r.state, r.status, retrying.contains(&r.id)) {
@@ -243,7 +281,7 @@ impl Downloads {
         let max = self.max_active.load(Ordering::Relaxed);
         let free = if max == 0 { usize::MAX } else { (max as usize).saturating_sub(Self::active_count(&inner)) };
         rows.extend(queued.into_iter().take(free).map(need));
-        rows.retain(|row| row.total > 0);
+        rows.retain(|row| row.total > 0 || row.remaining > 0);
         rows
     }
 
@@ -253,27 +291,28 @@ impl Downloads {
     }
 
     /// Every transfer writing on `folder`'s volume now or next: link downloads and torrents.
-    pub(super) fn others_need(&self, folder: &Path, exclude: Option<&str>) -> (u64, u64) {
-        self.writer_debt(folder, self.writer_rows(exclude).iter().chain(self.torrent_rows().iter()))
+    pub(super) fn others_need(&self, folder: &Path, exclude: Option<&str>, bound: Option<&(String, i64)>) -> (u64, u64) {
+        self.bound_debt(folder, self.writer_rows(exclude).iter().chain(self.torrent_rows().iter()), bound)
     }
 
     /// Charge each pending write and each complete copy once to the physical volume that receives it.
+    #[cfg(test)]
     pub(crate) fn writer_debt<'a>(&self, folder: &Path, rows: impl Iterator<Item = &'a Writer>) -> (u64, u64) {
         self.bound_debt(folder, rows, None)
     }
 
     pub(crate) fn bound_debt<'a>(
-        &self, folder: &Path, rows: impl Iterator<Item = &'a Writer>, reopened: Option<&(String, i64)>,
+        &self, folder: &Path, rows: impl Iterator<Item = &'a Writer>, bound: Option<&(String, i64)>,
     ) -> (u64, u64) {
         let targets = self.targets.lock();
-        let destination = reopened.map(|(drive, _)| drive.as_str()).or_else(|| self.copy_drive(folder, &targets));
+        let destination = bound.map(|(drive, _)| drive.as_str()).or_else(|| self.copy_drive(folder, &targets));
         let own = Self::local_drive(folder).or(destination.map(|_| "internal"));
         let root = Self::picked_root(folder);
         let mut local = 0u64;
         let mut target = 0u64;
         for row in rows {
             if let Some(drive) = &row.pending_drive {
-                // A reopened selection still writes its missing bytes to private staging.
+                // A selection with a fixed copy drive still writes its missing bytes to private staging.
                 if own == Some("internal") || (own.is_none() && same_volume(&row.folder, folder)) {
                     local = local.saturating_add(row.remaining);
                 } else if destination == Some("internal") {
@@ -423,8 +462,23 @@ impl Downloads {
         err_msg: Option<&str>,
         prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
     ) -> Option<(State, Vec<Effect>)> {
+        self.dispatch_guarded(id, tag, err_msg, |_| true, prepare)
+    }
+
+    /// Resolve cross-record preconditions before the mutable borrow, under the same lock as the step.
+    pub(super) fn dispatch_guarded(
+        self: &Arc<Self>,
+        id: &str,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+        accepts: impl FnOnce(&Inner) -> bool,
+        prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
+    ) -> Option<(State, Vec<Effect>)> {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
+        if !accepts(inner) {
+            return None;
+        }
         let rec = inner.records.get_mut(id)?;
         let live = inner.live.entry(id.to_string()).or_default();
         let ev = prepare(rec, live)?;
@@ -600,6 +654,15 @@ impl Downloads {
     /// sidecar, a removal has deleted it, and neither may be undone by an older snapshot. A write that loses is dropped
     /// with its temp file; the next one comes 2 s later. Blocking file IO.
     pub(super) fn save_side(&self, id: &str, ticket: u64, side: &Sidecar, path: &Path) -> bool {
+        // Both periodic writers and split fallback publish their final offsets here.
+        let Some((epoch, stamp)) = self.side_ticket(id, |r| Self::keep_stamp(r, &side.segments)) else { return false };
+        if epoch != ticket { return false; }
+        let mut kept;
+        let side = if let Some(stamp) = stamp {
+            kept = side.clone();
+            kept.origin = Some(stamp);
+            &kept
+        } else { side };
         let Ok(staged) = side.stage(path) else { return false };
         #[cfg(test)]
         if let Some(gap) = self.side_gap_test.lock().take() {

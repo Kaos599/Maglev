@@ -834,6 +834,20 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFinishMux(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDownloadConflict(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    options_json: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &url), read_str(&mut env, &options_json)) {
+        (Some(u), Some(o)) => guarded(|| with_engine(|e| result_envelope(e.download_conflict(&u, &o)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddDownload(
     mut env: JNIEnv,
     _class: JClass,

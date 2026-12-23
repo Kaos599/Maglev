@@ -5,7 +5,7 @@ import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../util
 import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
+import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, nameFromUrl, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
@@ -19,6 +19,7 @@ import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { duplicateNotice } from '../utils/duplicateNotice';
 import { queuedNotice } from '../utils/queueNotice';
+import { DuplicateChoices, ExistingAfterError, LookupRecovery, StoppedProbe, useDownloadConflict } from '../components/add/DuplicateChoices';
 import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
@@ -92,6 +93,7 @@ export default function AddDownloadScreen() {
   const [phase, setPhase] = useState<Phase>('input');
   const [message, setMessage] = useState<string | null>(null);
   const [errorView, setErrorView] = useState<ReturnType<typeof probeErrorView> | null>(null);
+  const [stoppedProbe, setStoppedProbe] = useState<unknown>(null);
   const [probe, setProbe] = useState<UrlProbe | null>(null);
   const [notAFile, setNotAFile] = useState(false);
   // The page has no video: the error shows its message with Back only.
@@ -178,6 +180,7 @@ export default function AddDownloadScreen() {
     startingRef.current = false;
     setMessage(null);
     setErrorView(null);
+    setStoppedProbe(null);
     setProbe(null);
     setSite(null);
     setPeek(null);
@@ -360,8 +363,9 @@ export default function AddDownloadScreen() {
       linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
-        const sp = await probeStream(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
+        const sp = await probeStream(input, { passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
         if (mine !== token.current) return;
+        if (!sp.ok && isEngineStopped(sp)) { setStoppedProbe(sp); setPhase('error'); return; }
         if (sp.ok || (sp.code ?? '').toUpperCase().startsWith('STREAM_')) {
           setStreamItem({
             id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : 'mpd',
@@ -371,8 +375,9 @@ export default function AddDownloadScreen() {
           return;
         }
       }
-      const res = await probeUrl(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
+      const res = await probeUrl(input, { passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
       if (mine !== token.current) return;
+      if (!res.ok && isEngineStopped(res)) { setStoppedProbe(res); setPhase('error'); return; }
       if (res.ok) {
         setProbe(res);
         setBaseName(splitName(res.name).base);
@@ -497,6 +502,14 @@ export default function AddDownloadScreen() {
   // Where this download goes. The card shows it and the add sends exactly that (`save.target`).
   const save = useSaveTo({ detectedFolder: previewFolder });
   const space = useDownloadAdmission(probe?.size ?? picked?.estBytes ?? null, phase === 'ready', { estimate: probe?.size == null, folder: save.target.folder });
+  const nameProblem = baseNameProblem(baseName);
+  const nameInvalid = nameProblem !== null;
+  const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
+  const blockedProbe = phase === 'error' && errorView?.primary === 'blocked';
+  const duplicate = useDownloadConflict(
+    blockedProbe || (phase === 'ready' && probe && !site && !nameInvalid) ? urlRef.current : '',
+    blockedProbe ? nameFromUrl(urlRef.current) : fullName, saveOptions(save.target), probe?.contentType,
+  );
   const { doesntFit } = space;
   // A pick is for one link: the next one typed here starts from the settings again.
   const resetSave = save.select;
@@ -537,34 +550,29 @@ export default function AddDownloadScreen() {
     void submit(link);
   };
 
-  const nameProblem = baseNameProblem(baseName);
-  const nameInvalid = nameProblem !== null;
-  const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
-  // The same link was downloaded before: say so, and still allow another copy.
-  const already = phase === 'ready' || phase === 'adding' ? findFinishedDownload(urlRef.current, downloads) : null;
-  const alreadyNote = already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null;
-
   // `queued` adds the link paused ("Add to queue"): nothing downloads until it is started from Transfers.
-  const start = async (fromError = false, queued = false) => {
+  const start = async (fromError = false, queued = false, decision: DownloadOptions = {}) => {
     if (startingRef.current) return;
+    const mine = token.current;
     startingRef.current = true;
     try {
       setQueuedAdd(queued);
       setPhase('adding');
       setAddError(null);
       setAddStopped(false);
-      const renamed = !fromError && probe && !nameInvalid && baseName.trim() + splitName(probe.name).ext !== probe.name
-        ? baseName.trim() + splitName(probe.name).ext
-        : null;
+      const renamed = !fromError && probe && !nameInvalid ? fullName : null;
       const res = await startDownload(urlRef.current, {
         ...statsOption({ via: shareHere() ? 'share' : 'link', ...(privateOpen ? { noSite: true } : {}) }),
         ...(allowLanRef.current ? { allowLan: true } : {}),
         ...linkHeadersRef.current,
-        ...(renamed ? { name: renamed } : {}),
+        duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: probe?.contentType,
+        name: renamed ?? nameFromUrl(urlRef.current),
+        ...decision,
         ...saveOptions(save.target),
         segments: parts,
         ...(queued ? { paused: true, queued: true } : {}),
       });
+      if (mine !== token.current || leftRef.current) return;
       if (res.ok) {
         haptic('commit');
         save.remember();
@@ -577,13 +585,14 @@ export default function AddDownloadScreen() {
         }
         if (queued) showNotice(queuedNotice());
         else await settleMorph();
-        if (leftRef.current) return;
+        if (leftRef.current || mine !== token.current) return;
         router.dismissTo('/');
         return;
       }
       if (res.code === 'DUPLICATE') {
-        showNotice(duplicateNotice(res.id));
-        router.dismissTo('/');
+        duplicate.recheck();
+        setPhase(fromError ? 'error' : 'ready');
+        setAddError('Transfers changed. Check the file again.');
         return;
       }
       haptic('fail');
@@ -599,7 +608,7 @@ export default function AddDownloadScreen() {
       setAddError(reason || notices.inline.startDownloadFailed);
       setPhase('ready');
     } finally {
-      startingRef.current = false;
+      if (mine === token.current) startingRef.current = false;
     }
   };
 
@@ -744,9 +753,25 @@ export default function AddDownloadScreen() {
   }
 
   // ---------- Error ----------
+  if (phase === 'error' && stoppedProbe) {
+    return (
+      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+        <StoppedProbe error={stoppedProbe} retry={() => void submit(urlRef.current, allowLanRef.current, true)} />
+        <Button label="Back" variant="ghost" onPress={backToInput} />
+      </Screen>
+    );
+  }
   if (phase === 'error' && errorView?.primary === 'blocked') {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+        {duplicate.checking ? <Text style={styles.meta}>Checking Transfers…</Text> : duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} />
+        ) : duplicate.hit ? (
+          <DuplicateChoices key={duplicate.hit.ticket} hit={{ ...duplicate.hit, resumable: false, replaceable: false }}
+            request={duplicate.request} plan={duplicate.plan} blocked={save.blocked} onRecheck={duplicate.recheck} unverified
+            headers={async () => ({})} onStart={decision => void start(true, false, decision)} onCancel={close}
+            onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
+        ) : (
         <EmptyBlock
           icon="warning"
           error
@@ -756,6 +781,7 @@ export default function AddDownloadScreen() {
           primary={{ label: 'Open settings', onPress: () => router.push(actionRoute('openNetworkSettings') ?? '/settings/network') }}
           secondary={{ label: 'Add anyway', onPress: () => void start(true) }}
         />
+        )}
       </Screen>
     );
   }
@@ -822,7 +848,11 @@ export default function AddDownloadScreen() {
   }
   if (phase === 'error') {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+        {!siteCode && !notAFile && isDownloadLink(urlRef.current) ? (
+          <ExistingAfterError url={urlRef.current} name={nameFromUrl(urlRef.current)} target={saveOptions(save.target)}
+            onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
+        ) : null}
         <EmptyBlock
           icon="warning"
           error
@@ -851,12 +881,13 @@ export default function AddDownloadScreen() {
   if ((phase === 'ready' || phase === 'adding') && site && picked) {
     const adding = phase === 'adding';
     // A video shared from a playlist (`watch?v=…&list=…`): offer the whole list, from Choose videos.
+    const already = findFinishedDownload(urlRef.current, downloads);
     const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes, picked.sizeExact);
     const siteExt = picked.ext ? `.${picked.ext}` : '';
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
-        {alreadyNote}
+        {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null}
         <View style={styles.nameField}>
           <TextField
             value={baseName}
@@ -958,7 +989,6 @@ export default function AddDownloadScreen() {
     const probeExt = splitName(probe.name).ext;
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
-        {alreadyNote}
         <View style={styles.nameField}>
           <TextField
             value={baseName}
@@ -985,25 +1015,22 @@ export default function AddDownloadScreen() {
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
         {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
-        {addError ? (
-          addStopped ? (
-            <Banner
-              tone="danger"
-              title={empty.engineStopped.title}
-              body={addError}
-              actionLabel={START_ENGINE_LABEL}
-              onAction={() => void restartEngine().then((ok) => { if (ok) void start(false, queuedAdd); })}
-              actionBeside
-            />
-          ) : (
-            <Banner tone="danger" title={addError} />
-          )
-        ) : null}
+        {addError ? <Banner tone="danger" title={addError} /> : null}
+        {duplicate.checking ? <Text style={styles.meta}>Checking Transfers…</Text> : duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} />
+        ) : duplicate.hit ? (
+          <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
+            blocked={doesntFit || save.blocked || nameInvalid} onRecheck={duplicate.recheck}
+            headers={async () => ({ ...linkHeadersRef.current, allowLan: allowLanRef.current })}
+            onStart={decision => void start(false, false, decision)} onCancel={close}
+            onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
+        ) : (
         <View style={styles.buttons}>
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void start(false, true)} />
           <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void start()} />
           <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
         </View>
+        )}
       </Screen>
     );
   }

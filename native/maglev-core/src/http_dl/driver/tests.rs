@@ -1275,6 +1275,197 @@ fn startup_cannot_release_a_picked_download_onto_a_full_card() {
 }
 
 #[test]
+fn confirmed_link_uses_its_own_capacity_after_settings_changes() {
+    let (rt, dir) = (rt(), tmp("confirmed_link_resume"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let staging = dir.join("Staging");
+    *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
+    put(&d, "dl_confirmed", State::Paused(PauseReason::User), |r| {
+        r.delivery_tree = Some("tree-a".into());
+        r.folder = staging.join("sorted").to_string_lossy().into_owned();
+        r.size = Some(5 * GIB);
+        r.held = 4 * GIB;
+    });
+    for (a, b, held) in [(1, 8, true), (8, 1, false)] {
+        let snapshot = TargetSpaces {
+            staging: Some(staging.clone()),
+            free: HashMap::from([("download:tree-a".into(), a * GIB as i64)]),
+            drives: HashMap::from([("download:tree-a".into(), "a".into()), (String::new(), "b".into())]),
+            ..Default::default()
+        };
+        d.set_target_snapshot(b * GIB as i64, snapshot);
+        assert_eq!(d.resume_admission("dl_confirmed"), Admitted { held, for_others: false }, "A={a}, B={b}");
+    }
+    d.set_target_free(8 * GIB as i64);
+    assert!(d.resume_admission("dl_confirmed").held, "a missing binding cannot borrow B's space");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn staged_queue_skips_full_default_and_gives_the_slot_to_a_confirmed_link() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let dir = tmp("staged_queue_full_default");
+    let d = manager(&rt, &dir, &[]);
+    d.max_active.store(1, Ordering::Relaxed);
+    *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
+    d.set_target_snapshot(0, TargetSpaces {
+        staging: Some(dir.clone()),
+        free: HashMap::from([("download:tree-a".into(), (8 * GIB) as i64)]),
+        drives: HashMap::from([("download:tree-a".into(), "a".into()), (String::new(), "b".into())]),
+        ..Default::default()
+    });
+    put(&d, "dl_default", State::Queued, |r| {
+        r.size = Some(GIB);
+        r.added_at = 1;
+    });
+    put(&d, "dl_confirmed", State::Queued, |r| {
+        r.delivery_tree = Some("tree-a".into());
+        r.size = Some(GIB);
+        r.added_at = 2;
+    });
+
+    d.pump();
+
+    assert_eq!(d.state_of("dl_default"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(d.state_of("dl_confirmed"), Some(State::Downloading));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn confirmed_link_rechecks_its_destination_on_restart_with_a_direct_default() {
+    let (rt, dir) = (rt(), tmp("confirmed_link_restart"));
+    let staging = dir.join("Staging");
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_confirmed", State::Downloading, |r| {
+        r.delivery_tree = Some("tree-a".into());
+        r.folder = staging.to_string_lossy().into_owned();
+        r.url = "http://127.0.0.1:1/file".into();
+        r.size = Some(5 * GIB);
+    });
+    assert!(d.save());
+    drop(d);
+
+    let d = Downloads::build(rt.handle().clone(), None, &dir, &dir.join("direct"), None, tags(&[crate::engine::STARTUP_HOLD]));
+    *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
+    let snapshot = TargetSpaces {
+        staging: Some(staging),
+        free: HashMap::from([("download:tree-a".into(), GIB as i64)]),
+        drives: HashMap::from([("download:tree-a".into(), "a".into())]),
+        ..Default::default()
+    };
+    d.set_target_snapshot(TARGET_NOT_STAGING, snapshot);
+    assert_eq!(tag_of(&d, "dl_confirmed").as_deref(), Some(crate::engine::STARTUP_HOLD));
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_confirmed"), Some(State::Paused(PauseReason::Storage)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn confirmed_links_charge_active_and_unpublished_copy_debt_to_their_own_drive() {
+    let (rt, dir) = (rt(), tmp("confirmed_link_debt"));
+    let d = manager(&rt, &dir, &[]);
+    let folder = dir.join("Staging");
+    *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
+    put(&d, "dl_next", State::Paused(PauseReason::User), |r| {
+        r.delivery_tree = Some("tree-a".into());
+        r.folder = folder.to_string_lossy().into_owned();
+        r.size = Some(5 * GIB);
+    });
+    for (state, tree, published, rejected, held) in [
+        (State::Downloading, "tree-a2", false, false, true),
+        (State::Downloading, "tree-b", false, false, false),
+        (State::Downloading, "missing", false, false, false),
+        (State::Finished, "tree-a2", false, false, true),
+        (State::Finished, "tree-b", false, false, false),
+        (State::Finished, "tree-a", false, true, false),
+        (State::Finished, "tree-a", true, false, false),
+    ] {
+        let mut snapshot = TargetSpaces {
+            staging: Some(folder.clone()),
+            free: HashMap::from([("download:tree-a".into(), 6 * GIB as i64), ("download:tree-b".into(), 8 * GIB as i64)]),
+            drives: HashMap::from([
+                ("download:tree-a".into(), "a".into()),
+                ("download:tree-a2".into(), "a".into()),
+                ("download:tree-b".into(), "b".into()),
+                (String::new(), "b".into()),
+            ]),
+            ..Default::default()
+        };
+        if published {
+            snapshot.published.insert(format!("dl:dl_sibling|{}", folder.display()));
+        }
+        if rejected {
+            snapshot.rejected.insert("dl:dl_sibling|download:tree-a".into());
+        }
+        d.set_target_snapshot(8 * GIB as i64, snapshot);
+        put(&d, "dl_sibling", state, |r| {
+            r.delivery_tree = Some(tree.into());
+            r.folder = folder.to_string_lossy().into_owned();
+            r.size = Some(2 * GIB);
+            r.held = 2 * GIB;
+        });
+        assert_eq!(d.resume_admission("dl_next"), Admitted { held, for_others: held }, "{state:?} {tree} published={published} rejected={rejected}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn legacy_staged_writer_owes_a_copy_after_switching_to_direct_on_the_same_drive() {
+    let (rt, dir) = (rt(), tmp("legacy_staged_debt"));
+    let direct = Path::new("/storage/emulated/0/Download/Maglev");
+    let staging = dir.join("Staging");
+    let d = Downloads::build(rt.handle().clone(), None, &dir, direct, None, tags(&[]));
+    *d.space_test.lock() = Some(Space { free: 7 * GIB, total: 64 * GIB });
+    d.set_target_snapshot(TARGET_NOT_STAGING, TargetSpaces {
+        staging: Some(staging.clone()),
+        drives: HashMap::from([(String::new(), "internal".into())]),
+        ..Default::default()
+    });
+    put(&d, "dl_legacy", State::Downloading, |r| {
+        r.folder = staging.join("sorted").to_string_lossy().into_owned();
+        r.size = Some(3 * GIB);
+        r.held = 2 * GIB;
+    });
+    put(&d, "dl_direct", State::Paused(PauseReason::User), |r| {
+        r.folder = direct.to_string_lossy().into_owned();
+        r.size = Some(3 * GIB);
+    });
+    assert_eq!(d.resume_admission("dl_direct"), Admitted { held: true, for_others: true });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn refreshed_confirmed_link_cannot_take_a_slot_on_a_full_destination() {
+    let (rt, dir) = (rt(), tmp("refreshed_confirmed_slot"));
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
+    d.set_target_snapshot(8 * GIB as i64, TargetSpaces {
+        free: HashMap::from([("download:tree-a".into(), 0)]),
+        drives: HashMap::from([("download:tree-a".into(), "a".into()), (String::new(), "b".into())]),
+        ..Default::default()
+    });
+    put(&d, "dl_refreshed", State::NeedsLink, |r| {
+        r.delivery_tree = Some("tree-a".into());
+        r.size = Some(5 * GIB);
+        r.held = 4 * GIB;
+    });
+    d.dispatch("dl_refreshed", Event::NewLink { matches: true });
+    d.pump();
+    assert_eq!(d.state_of("dl_refreshed"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(d.inner.lock().records["dl_refreshed"].held, 4 * GIB);
+    d.set_blocked(&[crate::scheduler::TAG_STORAGE_FULL.into()]);
+    d.set_target_snapshot(0, TargetSpaces {
+        free: HashMap::from([("download:tree-a".into(), 8 * GIB as i64)]),
+        drives: HashMap::from([("download:tree-a".into(), "a".into()), (String::new(), "b".into())]),
+        ..Default::default()
+    });
+    assert_eq!(d.state_of("dl_refreshed"), Some(State::Paused(PauseReason::Storage)));
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_refreshed"), Some(State::Downloading));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn staged_resume_charges_card_for_complete_file_and_phone_for_remaining_bytes() {
     let (rt, dir) = (rt(), tmp("full_card_debt"));
     let d = manager(&rt, &dir, &["wifi_only"]);
@@ -1393,7 +1584,7 @@ fn staged_resume_reopened_torrent_owes_the_original_drive() {
     let key = format!("torrent|{}", folder.display());
     let weak = Arc::downgrade(&d);
     d.set_torrent_writers(Box::new(move || {
-        let drive = weak.upgrade().unwrap().pending_copy_drive("torrent", &folder);
+        let drive = weak.upgrade().unwrap().pending_copy_drive("torrent", &folder, None);
         drive.into_iter().map(|drive| Writer {
             folder: folder.clone(), remaining: 0, total: 2 * GIB, pending_drive: Some(drive),
         }).collect()
@@ -1407,8 +1598,8 @@ fn staged_resume_reopened_torrent_owes_the_original_drive() {
             targets.reopened.insert(key.clone(), "card".into());
         }
         d.set_target_snapshot(-1, targets);
-        assert_eq!(d.others_need(Path::new("/storage/CARD/files"), None), (if published { 0 } else { 2 * GIB }, 0));
-        assert_eq!(d.others_need(Path::new("/data/files"), None), (0, 0));
+        assert_eq!(d.others_need(Path::new("/storage/CARD/files"), None, None), (if published { 0 } else { 2 * GIB }, 0));
+        assert_eq!(d.others_need(Path::new("/data/files"), None, None), (0, 0));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2361,11 +2552,11 @@ fn permanent_refusal_releases_only_its_own_binding() {
     d.set_target_snapshot(80 * GIB as i64, snapshot);
     let folder = Path::new("/data/Staging/sub");
     let picked = Path::new("/data/Staging/.picked/p/sub");
-    assert_eq!(d.pending_copy_drive("dl:x", folder), None);
-    assert_eq!(d.pending_copy_drive("dl:x", picked).as_deref(), Some("a"));
-    assert_eq!(d.pending_copy_drive("t", folder).as_deref(), Some("a"));
-    assert_eq!(d.pending_copy_drive("v", folder), None);
-    assert_eq!(d.pending_copy_drive("u", picked), None);
-    assert_eq!(d.pending_copy_drive("u", folder).as_deref(), Some("b"));
+    assert_eq!(d.pending_copy_drive("dl:x", folder, None), None);
+    assert_eq!(d.pending_copy_drive("dl:x", picked, None).as_deref(), Some("a"));
+    assert_eq!(d.pending_copy_drive("t", folder, None).as_deref(), Some("a"));
+    assert_eq!(d.pending_copy_drive("v", folder, None), None);
+    assert_eq!(d.pending_copy_drive("u", picked, None), None);
+    assert_eq!(d.pending_copy_drive("u", folder, None).as_deref(), Some("b"));
     let _ = std::fs::remove_dir_all(&dir);
 }

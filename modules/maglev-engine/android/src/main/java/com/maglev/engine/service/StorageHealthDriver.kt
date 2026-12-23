@@ -84,32 +84,22 @@ object StorageHealthDriver {
         syncNotifications(c, torrents)
         pollFreeSpace(torrents)
         recheckMounts(torrents)
-        guardReserve()
+        guardReserve(c)
     }
 
     @Volatile private var reserveBlocked = false
     private var lastGuardAt = 0L
 
-    /**
-     * Proactive low-storage protection. Every 15 s reads free and
-     * total bytes of the download target and applies [StorageGuard.next]. A change is sent as the governance tag
-     * `storage_full`, which pauses unfinished transfers with that reason and resumes only those carrying it.
-     * Unknown free space changes nothing.
-     */
-    private fun guardReserve() {
+    /** Publish per-destination capacity, then apply the global reserve only to the phone's private volume. */
+    private fun guardReserve(c: Context) {
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(lock) {
             if (lastGuardAt != 0L && now - lastGuardAt < StorageGuard.POLL_MS) return
             lastGuardAt = now
         }
         EngineHost.ioScope.launch {
-            val fs = EngineHost.refreshTargetSpace()
-            val own = (fs["freeBytes"] as? Number)?.toLong()
-            if (fs["ok"] != true || own == null) return@launch
-            val total = (fs["totalBytes"] as? Number)?.toLong() ?: 0L
-            // Staged copies need room on both volumes: the smaller free space is what writes can use.
-            val target = stagingTargetFree(fs)
-            val free = if (target != null) minOf(own, target) else own
+            EngineHost.refreshTargetSpace()
+            val (free, total) = spaceOf(c.filesDir.absolutePath) ?: return@launch
             val next = StorageGuard.next(reserveBlocked, free, total)
             if (next != reserveBlocked) {
                 reserveBlocked = next
@@ -139,7 +129,7 @@ object StorageHealthDriver {
 
     /**
      * Needs you notices, posted when the count changes and cancelled at 0. Posted even while Transfers is on screen:
-     * storage full and a removed SD card stop every download, so they must reach the person even when the held rows
+     * storage full and a removed SD card can stop downloads, so these notices must reach the person when the held rows
      * are filtered out or scrolled away.
      */
     private fun syncNotifications(c: Context, torrents: List<HealthTorrent>) {

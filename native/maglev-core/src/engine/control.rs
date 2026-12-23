@@ -288,7 +288,7 @@ impl MaglevEngine {
                 continue;
             }
             let folder = h.output_folder();
-            let Some(drive) = self.downloads.pending_copy_drive(&id, folder) else { continue };
+            let Some(drive) = self.downloads.pending_copy_drive(&id, folder, None) else { continue };
             let stats = h.stats();
             if real_finished(h, &stats) {
                 let (total, _) = torrent_selection(h, &stats);

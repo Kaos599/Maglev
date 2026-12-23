@@ -88,10 +88,12 @@ check('a cut-off copy over 4 GB waits for a new pick unless freeing space can fi
   && (read(kt + 'MaglevEngineModule.kt').match(/EngineHost\.forgetCopyNoAutoRetry\(\)/g) || []).length === 2);
 
 check('both copy workers reject a lost grant before opening the picked tree',
-  (host.match(/!StorageManager\.pickedWritable\(c, folder\)/g) || []).length === 2 &&
-  (host.match(/StorageManager\.deliveryTree\(c, (id|key), folder\) \?: continue/g) || []).length >= 2);
+  host.includes('!StorageManager.pickedWritable(c, folder)') &&
+  host.includes('StorageManager.deliveryTree(c, id, folder) ?: continue') &&
+  /fun copyOneDownload[\s\S]*?!SafStorageManager\.hasPersistedPermission\(c, tree\)[\s\S]*?FOLDER_GONE[\s\S]*?copyNewFileIntoTree\(/.test(host));
 check('one-off paths reach both add calls, are checked on add and stay out of saved folders',
-  (host.match(/!StorageManager\.pickedWritable\(c, opts\[/g) || []).length === 2 &&
+  host.includes('!StorageManager.pickedWritable(c, opts["output_folder"] as String)') &&
+  host.includes('!StorageManager.pickedWritable(c, rawFolder)') &&
   /!choice\.stagedLabel\) save/.test(read('components/add/useSaveTo.ts')));
 check('Settings restores a confirmed matching one-off grant as well as the default',
   /if \(saves\) EngineHost\.forgetCopyNoAutoRetry\(\)\s+if \(persisted && \(saves \|\| direct \|\| stagingPath != null\)\) EngineHost\.retryPickedCopies\(tree\.toString\(\)\)/.test(module_.replace(/\/\/[^\n]*/g, '')));
@@ -114,7 +116,7 @@ check('Settings reset leaves unpublished staged links and torrents in recoverabl
   publication.includes('val copyFailed = lostDestination ||'));
 check('a lost destination cannot trigger a Saved notice for a link or torrent',
   /val lost = c != null && reportLostDestination[\s\S]*?if \(!lost && c != null && CompletionPolicy/.test(host) &&
-  /if \(reportLostDestination\(c, DL_PREFIX \+ id, folder, key, id, name\)\) continue\s+batchDoneLock.register\(key\) \{\s+noticeBatch.recordSaved/.test(host));
+  /val lost = reportLostDestination\(c, DL_PREFIX \+ id, folder, key, id, name\) \{\s+stagedDownloadTree\(c, d, id, it\)\s+\}\s+if \(lost\) continue\s+batchDoneLock.register\(key\) \{\s+noticeBatch.recordSaved/.test(host));
 const poll = host.slice(host.indexOf('private fun pollLocked'), host.indexOf('private fun copyCannotStart'));
 check('claim both copy kinds before service reconciliation and start only afterward',
   /copyStagedTorrents\(torrents\)[\s\S]*copyStagedDownloads\(downloads\)[\s\S]*driveService\([\s\S]*copies\.forEach \{ it\.start\(\) \}/.test(poll) &&
@@ -123,11 +125,40 @@ check('copy work holds the service and defers auto exit',
   /val realWork = .*copying\.isNotEmpty\(\)/.test(host) && /fun checkAutoExit[\s\S]{0,180}copying\.isNotEmpty\(\)/.test(host));
 check('both completion edges wait for publication even with a retained URI',
   /val finished = isFinished\(t\) && !awaitingPublication/.test(host) &&
-  /st == "finished" && awaitingPublication[\s\S]{0,290}continue/.test(host) &&
+  /st == "finished" && awaitingPublication[\s\S]*?prevDownloadState\[id\] = "copying"\s+continue/.test(host) &&
   /fun awaitingPublication[\s\S]{0,500}StorageManager\.publishedTree/.test(host));
 check('a published folder wins over Settings for both telemetry and copy dispatch',
   (host.match(/StorageManager\.deliveryTree\(/g) || []).length >= 4 &&
   /fun deliveryTree[\s\S]{0,200}receiptTree\(context, id, folder\) \?: copyTree\(context, folder\)/.test(storageMgr));
+check('copy progress uses the active drive, then the recorded link destination',
+  /val stagingTree = progress\?\.tree \?:[^\n]+\n\s+stagedDownloadTree\(c, d, id, it\)/.test(host));
+check('phone moves settle the pinned receipt under the copy lock',
+  /synchronized\(downloadReceiptLock\) \{\s+tree\?\.let \{ StorageManager\.markCopied\(c, key, folder, it\)/.test(host));
+const downloadTree = host.split('private fun stagedDownloadTree(')[1]?.split('\n    }')[0] ?? '';
+const downloadCopies = host.split('private fun copyStagedDownloads(').at(-1).split('private fun copyOneDownload(')[0];
+check('staged links preserve receipts and one-off picks, and never fall back from a missing pinned destination',
+  /if \(d\["delivery_tree"\] == null\) return StorageManager\.deliveryTree\(c, key, folder\)/.test(downloadTree) &&
+  /StorageManager\.publishedTree\(c, key, folder\) \?: StorageManager\.downloadTree\(c, d\)/.test(downloadTree) &&
+  publication.includes('stagedDownloadTree(c, d, id, it)') &&
+  downloadCopies.includes('stagedDownloadTree(c, d, id, folder) ?: continue'));
+const downloadAdd = host.split('fun addDownload(')[1].split('\n    }')[0];
+const downloadDestination = host.split('private fun downloadDestination(')[1].split('\n    }')[0];
+check('a noninteractive link add binds its staged target before native admission',
+  !/duplicate_action|duplicate_ticket/.test(downloadDestination) &&
+  /if \(!StorageManager\.isStagingPath\(c, folder\)\) return null/.test(downloadDestination) &&
+  /target\?\.treeUri \?: StorageManager\.selectedDownloadTree\(c, folder\)/.test(downloadDestination) &&
+  /opts\["duplicate_tree"\] = DownloadTree\.key\(tree\)/.test(downloadDestination) &&
+  /if \(c != null && opts\["duplicate_staged"\] == true\) \{[\s\S]*?!StorageManager\.bindDownloadTree\(c, tree\)[\s\S]*?setTargetFree\(null\)[\s\S]*?nativeAddDownload/.test(downloadAdd));
+check('binding a staged link does not opt it into duplicate prompts',
+  !/opts\["duplicate_action"\]\s*=(?!=)/.test(downloadDestination + downloadAdd) &&
+  /if \(c != null && opts\["duplicate_action"\] == "check" && opts\["duplicate_staged"\] == true\) \{[\s\S]*?checkDownload/.test(downloadAdd));
+check('a checked one-off link add validates the grant before binding its duplicate plan',
+  /!StorageManager\.pickedWritable[\s\S]*?return Json\.failure\("STORAGE_UNAVAILABLE"[\s\S]*?downloadDestination\(c, opts\)[\s\S]*?bindDownloadTree[\s\S]*?checkDownload\(c, url, opts, null, tree\)[\s\S]*?nativeAddDownload/.test(downloadAdd));
+const transfer = read('native/maglev-core/src/http_dl/driver/transfer.rs');
+const restartWhole = transfer.split('fn restart_whole(')[1].split('\n    }')[0];
+check('a server-sent whole file resets the durable checkpoint and leaves removable cards unallocated',
+  /Effect::TruncatePart\) \{\s*match tokio::task::block_in_place\(\|\| self\.restart_whole/.test(transfer) &&
+  /staged\.commit\(\)[\s\S]*?if !self\.save\(\)[\s\S]*?file\.set_len\(0\)[\s\S]*?next\.size\.filter\(\|_\| !on_removable_card\(folder\)\)[\s\S]*?file\.set_len\(size\)/.test(restartWhole));
 check('a late claim rechecks the durable receipt before starting another copy',
   ['key', 'id'].every(key => {
     const start = host.indexOf('if (!copying.add(' + key + '))');
@@ -312,11 +343,19 @@ check('completed staged selections are reserved even outside the download slots'
 check('a batch cancellation before dispatch checks its own delivery',
   posterSource.includes('batches.cancelLatest()') && posterSource.includes('req.delivery?.cancelled == true') &&
   posterSource.includes('e.wanted?.delivery?.batch === batch'));
+const downloadGovern = read('native/maglev-core/src/http_dl/driver/govern.rs');
 check('manual, startup and automatic resumes charge the whole selection to the target',
-  dispatchSource.includes('self.resume_at(&folder, size, held, others, guard)') &&
+  dispatchSource.includes('self.resume_bound(&folder, size, held, others, guard, target.as_ref())') &&
   torrentControl.includes('self.selection_room(id, h.output_folder(), total, progress)') &&
   torrentControl.includes('self.downloads.resume_bound(folder, Some(total), progress, others, guard, reopened.as_ref())') &&
-  (read('native/maglev-core/src/http_dl/driver/govern.rs').match(/self.resume_at\(/g) || []).length === 2);
+  (downloadGovern.match(/self.resume_bound\(folder, f.size, f.held, others, (?:tagged|false), target.as_ref\(\)\)/g) || []).length === 2);
+check('confirmed link trees reach capacity and debt checks independently of the current folder',
+  storageMgr.includes('DownloadTree.resolve(key, null) { tree }?.let { "download:$key" }') &&
+  storageMgr.includes('bindings.keys.any { it.startsWith(DOWNLOAD_TREE_PREFIX) }') &&
+  dispatchSource.includes('self.download_target(r.delivery_tree.as_deref())') &&
+  dispatchSource.includes('Path::new(&r.folder), r.delivery_tree.as_deref())') &&
+  downloadGovern.includes('self.download_target(f.delivery_tree.as_deref())') &&
+  downloadGovern.includes('!startup || target.is_some()'));
 check('both automatic and manual torrent recovery pass separate copy space',
   healthDriver.includes('targetFree = { id, folder -> targetFor(id, folder, fs) }') &&
   healthDriver.includes('reserveBlocked, targetFor(id, folder, fs)') &&

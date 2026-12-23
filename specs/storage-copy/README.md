@@ -187,6 +187,22 @@ every pending batch. Dispatch checks the surviving content in NoticePoster.tick.
 Even an empty batch settles its receipt without a post. The latest and visible variants
 lose an older cancellation and a partial correction respectively.
 
+BoundLink follows a confirmed link on A through a switch to B or direct
+storage. Manual resume and the startup hold's lift use A's reading and
+include active and finished copy debt on A until publication. The default,
+skip and debt variants exercise borrowing Settings, skipping the restart
+check, and dropping the sibling's debt. The model fixes the sibling's state
+during admission.
+
+### LinkStorage
+
+A refreshed confirmed link retains its partial and checks A before taking a
+download slot. A restart checks A with zero retained bytes before it starts
+its probe. A full default B leaves A eligible while the phone has room. A
+legacy writer under staging still owes the remaining write and full internal
+copy to a direct transfer on the phone. The skip, global and drop variants
+exercise the three failures.
+
 ### StorageEdges
 
 ChangeDefault and Restart follow a permanently refused one-off file on A
@@ -222,3 +238,11 @@ SafCopyTempTest and removalAfterCollectionBlocksBothKindsUntilTheNextPoll in
 BatchPostTest. The native download contract checks the order of admission,
 receipt restoration and both registration paths. A timeout after a native
 mutation is ambiguous, so only a definite refusal restores a verified receipt.
+
+LinkAddBinding checks that a staged link publishes to the tree selected at
+add time even when Settings changes or is cleared. EngineHost captures the
+active tree or the one-off binding and StorageManager persists it before
+native admission. A direct download writes to its selected filesystem path.
+The interactive-only variant skips binding a noninteractive add. The unpin
+variant clears an existing binding on a Settings change. Both can publish
+to the wrong destination or lose the destination.

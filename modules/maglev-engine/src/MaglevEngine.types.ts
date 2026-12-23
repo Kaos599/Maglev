@@ -1202,7 +1202,24 @@ export interface VideoTags {
   thumbnail?: string;
 }
 
+export interface DownloadConflict {
+  id?: string | null;
+  name: string;
+  state: DownloadState | 'file' | 'staging';
+  ticket: string;
+  resumable: boolean;
+  replaceable: boolean;
+}
+
 export interface DownloadOptions {
+  /** Plain-file decisions. Tickets live only for this prompt. */
+  duplicateAction?: 'check' | 'keep' | 'replace';
+  duplicateTicket?: string;
+  duplicatePlan?: string;
+  /** Automatic probes must leave a stopped engine stopped until the restart button is pressed. */
+  passiveProbe?: boolean;
+  duplicateMime?: string | null;
+  openTicket?: string;
   name?: string | null;
   folder?: string | null;
   paused?: boolean;
@@ -1679,6 +1696,7 @@ export interface MaglevEngineApi {
   /** Fires with the full list whenever it changes. Returns an unsubscribe function. */
   addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void;
   // URL downloads
+  downloadConflict(url: string, options: DownloadOptions): Promise<EngineResult<{ conflict: DownloadConflict | null; plan?: string }>>;
   probeUrl(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<UrlProbe>>;
   /** Errors: STREAM_PROTECTED, STREAM_LIVE, STREAM_UNSUPPORTED, plus the probeUrl ones. */
   probeStream(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<StreamProbe>>;

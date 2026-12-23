@@ -554,7 +554,7 @@ impl Downloads {
             segs = plan_split(total, planned as u32);
         }
         let validator_key = validator.clone().unwrap_or_default();
-        let file = match tokio::task::block_in_place(|| open_parts_file(&folder, &name, total, held_of(&segs), fresh)) {
+        let file = match tokio::task::block_in_place(|| self.open_parts_file(id, &folder, &name, total, held_of(&segs), fresh)) {
             Ok(f) => f,
             Err(ev) => {
                 self.dispatch(id, ev);
@@ -1224,27 +1224,18 @@ fn publish(shared: &PartsShared, idx: usize, wb: &WriteBuf, pos: &mut u64, mobil
 
 /// Opens the part file. A fresh one is emptied and pre-allocated to the full size after the free-space check; a
 /// resumed one keeps its bytes (the check counts only what is still missing).
-fn open_parts_file(folder: &Path, name: &str, total: u64, held: u64, fresh: bool) -> Result<File, Event> {
-    std::fs::create_dir_all(folder).map_err(|e| io_event(&e, 0))?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(part_path(folder, name))
-        .map_err(|e| io_event(&e, 0))?;
-    let held = if fresh { 0 } else { held };
-    if !fits(Some(total), held, free_space(folder)) {
-        return Err(Event::Enospc);
+impl Downloads {
+    fn open_parts_file(&self, id: &str, folder: &Path, name: &str, total: u64, held: u64, fresh: bool) -> Result<File, Event> {
+        std::fs::create_dir_all(folder).map_err(|e| io_event(&e, 0))?;
+        let file = self.open_download_part(id, &part_path(folder, name), fresh)?;
+        let held = if fresh { 0 } else { held };
+        if !fits(Some(total), held, free_space(folder)) { return Err(Event::Enospc); }
+        if fresh { file.set_len(0).map_err(|e| io_event(&e, 0))?; }
+        if file.metadata().map(|m| m.len()).unwrap_or(0) != total && !on_removable_card(folder) {
+            file.set_len(total).map_err(|e| io_event(&e, 0))?;
+        }
+        Ok(file)
     }
-    if fresh {
-        file.set_len(0).map_err(|e| io_event(&e, 0))?;
-    }
-    // A card never gets parts (`choose_parts`), and is never sized ahead (`on_removable_card`).
-    if file.metadata().map(|m| m.len()).unwrap_or(0) != total && !on_removable_card(folder) {
-        file.set_len(total).map_err(|e| io_event(&e, 0))?;
-    }
-    Ok(file)
 }
 
 #[cfg(test)]

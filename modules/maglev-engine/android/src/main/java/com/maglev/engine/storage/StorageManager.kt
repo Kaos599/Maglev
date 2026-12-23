@@ -27,6 +27,7 @@ data class DownloadTarget(
 object StorageManager {
     private const val PREFS = "maglev_storage"
     private const val KEY_URI = "tree_uri"
+    private const val DOWNLOAD_TREE_PREFIX = "download_tree:"
     private const val KEY_PATH = "tree_path"
     private const val KEY_MODE = "tree_mode"
     private const val KEY_NAME = "tree_name"
@@ -149,13 +150,25 @@ object StorageManager {
 
     fun hasPicks(context: Context) = prefs(context).getBoolean("has_picks", false)
 
+    /** Resolve the same durable key used for publication. Only opaque binding keys reach Rust. */
+    private fun targetBinding(root: String, name: String, tree: String): String? = when {
+        name == KEY_URI -> ""
+        name.startsWith("picked:") -> "$root/.picked/${name.removePrefix("picked:")}"
+        name.startsWith(DOWNLOAD_TREE_PREFIX) -> {
+            val key = name.removePrefix(DOWNLOAD_TREE_PREFIX)
+            DownloadTree.resolve(key, null) { tree }?.let { "download:$key" }
+        }
+        else -> null
+    }
+
     /** Rebuild from durable bindings, including when the current default is a direct folder. */
     internal fun pickedSpaces(root: String, bindings: Map<String, *>, measure: (String) -> Long?): Map<String, Long> =
         buildMap {
             for ((name, tree) in bindings) {
-                if (!name.startsWith("picked:") || tree !is String) continue
+                if (tree !is String) continue
+                val key = targetBinding(root, name, tree)?.takeIf { it.isNotEmpty() } ?: continue
                 val bytes = measure(tree) ?: continue
-                put("$root/.picked/${name.removePrefix("picked:")}", bytes)
+                put(key, bytes)
             }
         }
 
@@ -164,11 +177,7 @@ object StorageManager {
         buildMap {
             for ((name, tree) in bindings) {
                 if (tree !is String) continue
-                val key = when {
-                    name == KEY_URI -> ""
-                    name.startsWith("picked:") -> "$root/.picked/${name.removePrefix("picked:")}"
-                    else -> continue
-                }
+                val key = targetBinding(root, name, tree) ?: continue
                 Admission.driveOf(resolve(tree))?.let { put(key, it) }
             }
         }
@@ -198,11 +207,7 @@ object StorageManager {
         if (refused.isNotEmpty()) {
             for ((name, tree) in bindings) {
                 if (tree !is String) continue
-                val binding = when {
-                    name == KEY_URI -> ""
-                    name.startsWith("picked:") -> "$root/.picked/${name.removePrefix("picked:")}"
-                    else -> continue
-                }
+                val binding = targetBinding(root, name, tree) ?: continue
                 byTree.getOrPut(tree) { mutableListOf() }.add(binding)
             }
             for ((name, tree) in refused) {
@@ -229,14 +234,16 @@ object StorageManager {
         val bindings = synchronized(copiedSetLock) { prefs(context).all }
         val root = stagingDir(context).absolutePath
         val drives = targetDrives(root, bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
-        val granted: Set<String> = if (!hasPicks(context)) emptySet() else try {
+        val hasBoundTree = hasPicks(context) || bindings.keys.any { it.startsWith(DOWNLOAD_TREE_PREFIX) }
+        val granted: Set<String> = if (!hasBoundTree) emptySet() else try {
             context.contentResolver.persistedUriPermissions
                 .filter { it.isReadPermission && it.isWritePermission }.mapTo(HashSet()) { it.uri.toString() }
         } catch (_: Exception) {
             emptySet()
         }
+        val measured = mutableMapOf<String, Long>()
         val free = pickedSpaces(root, bindings) { tree ->
-            if (tree in granted) pickedVolumeFree(android.net.Uri.parse(tree)) else null
+            if (tree in granted) measured.getOrPut(tree) { pickedVolumeFree(android.net.Uri.parse(tree)) ?: -2L } else null
         }
         val (published, reopened) = copyReceipts(bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
         val (expandedFree, rejected) = copySpace(root, bindings) { pickedFree(context, it) }
@@ -313,6 +320,27 @@ object StorageManager {
     }
 
     fun customUri(context: Context): String? = prefs(context).getString(KEY_URI, null)
+    /** A one-off picker can bind a private subfolder independently of the default. */
+    fun selectedDownloadTree(context: Context, folder: String): String? =
+        DownloadTree.selected(stagingDir(context).absolutePath, folder, customUri(context)) {
+            prefs(context).getString("picked:$it", null)
+        }
+
+    /** Bind before Rust admits the row. A failed commit must never lead to an unbound add. */
+    fun bindDownloadTree(context: Context, tree: String): Boolean {
+        val uri = android.net.Uri.parse(tree)
+        return try {
+            SafStorageManager.hasPersistedPermission(context, uri) &&
+                prefs(context).edit().putString(DOWNLOAD_TREE_PREFIX + DownloadTree.key(tree), tree).commit()
+        } catch (_: Exception) { false }
+    }
+
+    /** Read the same tree on every attempt, including when Settings was cleared or changed. */
+    fun downloadTree(context: Context, row: Map<String, Any?>): String? =
+        DownloadTree.resolve(row["delivery_tree"] as? String, customUri(context)) {
+            prefs(context).getString(DOWNLOAD_TREE_PREFIX + it, null)
+        }
+
     fun customName(context: Context): String? = prefs(context).getString(KEY_NAME, null)
 
     fun isStagingPath(context: Context, outputFolder: String): Boolean {

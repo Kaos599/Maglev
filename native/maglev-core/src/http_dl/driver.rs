@@ -104,6 +104,8 @@ mod manager;
 pub use manager::set_kept_links;
 mod dispatch;
 mod actions;
+mod duplicates;
+mod publication;
 mod govern;
 mod transfer;
 mod files;
@@ -544,7 +546,7 @@ pub fn same_volume(_a: &Path, _b: &Path) -> bool {
     true
 }
 
-/// Snapshot keyed by private staging root. The empty drive key describes the default destination.
+/// Snapshot keyed by private staging root or a confirmed link tree. The empty drive key describes the default destination.
 #[derive(Default, PartialEq, Eq, serde::Deserialize)]
 pub struct TargetSpaces {
     free: HashMap<String, i64>,
@@ -561,10 +563,10 @@ pub struct TargetSpaces {
     rejected: std::collections::HashSet<String>,
 }
 
-/// A writer owes only the remaining bytes locally and the entire selection on publication.
+/// A writer owes the remaining bytes locally and the entire selection on a measured copy volume.
 #[derive(Clone)]
 pub(crate) struct Writer {
-    /// A completed or reopened selection with a fixed copy destination. Empty means the drive is unknown.
+    /// A fixed copy destination for a confirmed link, reopened selection or finished copy. Empty means the drive is unknown.
     pub pending_drive: Option<String>,
     pub folder: PathBuf,
     pub remaining: u64,
@@ -868,6 +870,7 @@ fn persisted_page_url(url: &str) -> Option<String> {
 /// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
 /// over several connections.
 fn write_record_sidecar(rec: &DlRecord, live: &Live) {
+    if rec.keep_pending || (rec.keep_started && Downloads::owned_checkpoint(rec).is_err()) { return; }
     if !(can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty()) {
         return;
     }
@@ -880,6 +883,7 @@ fn write_record_sidecar(rec: &DlRecord, live: &Live) {
             None => return,
         },
     }
+    if rec.keep_started { sc.origin = Downloads::keep_stamp(rec, &sc.segments); }
     let _ = sc.save(&path);
 }
 
@@ -1167,13 +1171,17 @@ impl OverlapPlan {
     /// compared: the one run `[0, held)` of a single connection, or the finished stretch of each part of a split
     /// download (its holes are not on disk yet).
     fn take(rec: &DlRecord, live: &Live, info: &ProbeInfo) -> Option<Self> {
+        Self::for_link(rec, live, info, false)
+    }
+
+    fn for_link(rec: &DlRecord, live: &Live, info: &ProbeInfo, compare_bytes: bool) -> Option<Self> {
         let total = rec.size?;
         if rec.held == 0
             || rec.name.is_empty()
             || rec.stream.is_some()
             || info.size != Some(total)
             || !link_can_continue(info)
-            || validators_agree(rec.validator.as_deref(), info)
+            || (!compare_bytes && validators_agree(rec.validator.as_deref(), info))
         {
             return None;
         }

@@ -62,6 +62,7 @@ class QuickShareActivity : Activity() {
     /** The add in flight (or just done) was Add to queue, so its toast says so. */
     @Volatile private var addedQueued = false
     @Volatile private var addError = false
+    private var checkLink = false
     @Volatile private var displayName: String? = null
     private var shape: String = ""
     /** True while the card asks the server what a link is ([askServer]). Main thread only. */
@@ -186,11 +187,15 @@ class QuickShareActivity : Activity() {
         // unless the alias was reached by a BROWSABLE VIEW, which a web page can send.
         checking = cls.kind == ShareKind.WEB_PAGE &&
             (!fromBrowser || (aliasShare && !original.hasCategory(Intent.CATEGORY_BROWSABLE)))
+        attachCard()
+        render()
+        if (addable) inspect() else if (checking) askServer()
+    }
+
+    private fun attachCard() {
         val c = QuickShareCard(this, QuickShareCard.palette(this, QuickSharePrefs.appearanceMode(applicationContext)), ::onAction, ::finish)
         card = c
         setContentView(c.view)
-        render()
-        if (addable) inspect() else if (checking) askServer()
     }
 
     /**
@@ -668,6 +673,17 @@ class QuickShareActivity : Activity() {
                 val low = lowSpace
                 when {
                     engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, close, open)
+                    cls.kind == ShareKind.FILE_LINK && !loaded -> CardState(glyph, title, QuickShareText.GETTING_DETAILS, null, null, close, null)
+                    cls.kind == ShareKind.FILE_LINK && (checkLink || info.plan == null) ->
+                        CardState(glyph, title, "Check the file name and folder in Maglev.", null, null, open, close)
+                    cls.kind == ShareKind.FILE_LINK && e != null -> CardState(
+                        glyph, title, "A matching file or transfer was found.", null, null,
+                        CardButton(CardAction.OPEN_IN_MAGLEV, "Review choices"), close,
+                    )
+                    info.queueOnly -> CardState(
+                        glyph, title, detail, folderName(), if (addError) QuickShareText.COULD_NOT_ADD else "The link will be checked when you start it.",
+                        addButton(CardAction.ADD_TO_QUEUE, QuickShareText.ADD_TO_QUEUE, queued = true), close,
+                    )
                     e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open, null)
                     // Add to queue downloads nothing, so a full phone still allows it.
                     low != null -> CardState(
@@ -718,9 +734,11 @@ class QuickShareActivity : Activity() {
 
     /** What the card knows once the source is read, plus the duplicate and space checks. Worker thread. */
     private fun settle(c: ShareClass, got: QuickShareAdd.Info) {
-        info = got
-        existing = QuickShareAdd.findExisting(c, got)
-        lowSpace = if (existing == null) got.sizeBytes?.let { QuickShareAdd.lowSpace(it, got.largestFile) } else null
+        val (checked, match) = if (c.kind == ShareKind.FILE_LINK) QuickShareAdd.checkedFile(c, got)
+            else got to QuickShareAdd.findExisting(c, got)
+        info = checked
+        existing = match
+        lowSpace = if (existing == null) checked.sizeBytes?.let { QuickShareAdd.lowSpace(it, checked.largestFile) } else null
         loaded = true
     }
 
@@ -873,20 +891,32 @@ class QuickShareActivity : Activity() {
                 localTorrent = QuickShareAdd.localize(app, cls.source!!)
             }
             // Only the user's own tap on Download attaches the browser's sign-in; a share alone never does.
-            val out = QuickShareAdd.add(app, cls, localTorrent, signedIn = true, paused = queued)
+            val out = QuickShareAdd.add(app, cls, localTorrent, signedIn = true, paused = queued, knownInfo = info)
             ui.post { finishAdd(out) }
         }
     }
 
-    /** No card: add now, say so with a Toast, close. A duplicate says so instead. */
+    /** Try the automatic add first. A blocked file still needs a tap to queue it. */
     private fun addWithoutCard() {
         val app = applicationContext
         worker.execute {
             if (cls.kind == ShareKind.TORRENT_FILE && cls.source?.let { it.startsWith("content://", true) || it.startsWith("file://", true) } == true) {
                 localTorrent = QuickShareAdd.localize(app, cls.source!!)
             }
-            val out = QuickShareAdd.add(app, cls, localTorrent)
-            ui.post { finishAdd(out) }
+            val out = QuickShareAdd.add(app, cls, localTorrent, knownInfo = info)
+            // Reuse the offline name. Repeating inspection could contact the server if the hold just cleared.
+            val blocked = out.blockedFile
+            if (blocked != null) settle(cls, blocked)
+            ui.post {
+                if (blocked == null) {
+                    finishAdd(out)
+                } else {
+                    if (isDestroyed || isFinishing) return@post
+                    adding = false
+                    if (card == null) attachCard()
+                    render()
+                }
+            }
         }
     }
 
@@ -914,6 +944,14 @@ class QuickShareActivity : Activity() {
             out.ok -> {
                 toast(if (addedQueued) QuickShareText.ADDED_TO_QUEUE else if (out.serviceBlocked) QuickShareText.ADDED_SERVICE_LATER else QuickShareText.ADDED)
                 finish()
+            }
+            out.code == "CHECK_LINK" || (out.duplicate && cls.kind == ShareKind.FILE_LINK) -> {
+                if (isDestroyed || isFinishing) return
+                if (card == null) attachCard()
+                loaded = true
+                existing = if (out.duplicate) QuickShareAdd.Existing(0) else null
+                checkLink = !out.duplicate
+                render()
             }
             out.duplicate -> {
                 if (card == null) { toast(QuickShareText.ALREADY_IN); finish(); return }

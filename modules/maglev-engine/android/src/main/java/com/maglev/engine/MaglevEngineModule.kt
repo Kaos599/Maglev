@@ -359,6 +359,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("resolveFreshStreamLink") { frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Double, promise: Promise ->
             resolveFreshStreamLink(promise, frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs.toLong())
         }
+        AsyncFunction("downloadConflict") { url: String, options: Map<String, Any?>, promise: Promise ->
+            io(promise) { EngineHost.downloadConflict(url, options) }
+        }
         AsyncFunction("addDownload") { url: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.addDownload(url, options ?: emptyMap()) }
         }

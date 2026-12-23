@@ -165,6 +165,12 @@ async function main() {
     const sm = fs.readFileSync(path.join(kdir, 'storage/StorageManager.kt'), 'utf8');
     const host = fs.readFileSync(path.join(kdir, 'EngineHost.kt'), 'utf8');
     const driver = fs.readFileSync(path.join(kdir, 'service/StorageHealthDriver.kt'), 'utf8');
+    const guard = driver.split('private fun guardReserve(')[1].split('\n    }')[0];
+    check('only the phone reserve can set the global storage hold',
+      /spaceOf\(c\.filesDir\.absolutePath\)/.test(guard) &&
+      /StorageGuard\.next\(reserveBlocked, free, total\)/.test(guard) &&
+      /EngineHost\.setStorageReserveBlocked\(next\)/.test(guard) &&
+      !/stagingTargetFree|targetFreeBytes|\["freeBytes"\]/.test(guard));
     const poll = driver.split('private fun pollFreeSpace(')[1].split('\n    }')[0];
     check('storage recovery publishes the sample before clearing holds and stops on publication failure',
       /val fs = EngineHost\.refreshTargetSpace\(\)\s*if \(fs\["ok"\] != true\) return@launch\s*val ids = StorageHealth\.recoveryTargets[^\n]*targetFor\(id, folder, fs\)[\s\S]*EngineHost\.setHealth\(it, ""\)/.test(poll));
@@ -207,6 +213,14 @@ async function main() {
     check('lookup reads the copy in the folder the record names', /copiedFilesTree\(c, key\) else null\) \?: StorageManager\.copyTree\(c, folder\)/.test(vu));
     check('Open and Share resolve in the record\'s folder', /copiedFilesTree\(c, id\)/.test(host) && /treeUri: String\? = null/.test(fa) && /treeUri \?: StorageManager\.copyTree\(context, outputFolder\)/.test(fa));
     const dl = host.slice(host.indexOf('private fun copyOneDownload('), host.indexOf('/** Resolves (outputFolder, relPath, sortedInto)'));
+    const binding = sm.slice(sm.indexOf('fun bindDownloadTree('), sm.indexOf('fun customName('));
+    const putDefault = sm.slice(sm.indexOf('fun saveCustomFolder('), sm.indexOf('fun bindPicked('));
+    check('changing or clearing Settings leaves staged link bindings and their drive measurements intact',
+      /putString\(DOWNLOAD_TREE_PREFIX \+ DownloadTree\.key\(tree\), tree\)\.commit\(\)/.test(binding) &&
+      /DownloadTree\.resolve\(row\["delivery_tree"\] as\? String, customUri\(context\)\)/.test(binding) &&
+      !/DOWNLOAD_TREE_PREFIX|\.clear\(/.test(putDefault) &&
+      /name\.startsWith\(DOWNLOAD_TREE_PREFIX\)[\s\S]*?"download:\$key"/.test(sm) &&
+      /fun pickedSpaces\(root:[\s\S]*?targetBinding\(root, name, tree\)/.test(sm));
     check('link downloads already copy under a free name', /copyNewFileIntoTree\(/.test(dl) && /replaceExisting = false/.test(saf.slice(saf.indexOf('fun copyNewFileIntoTree('))));
   }
 

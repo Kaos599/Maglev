@@ -192,7 +192,7 @@ async function main() {
   const share = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt'), 'utf8');
   const activity = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt'), 'utf8');
   check('quick share keeps the torrent total separate from its largest file',
-    share.includes('Admission.largestFile(files)') && activity.includes('QuickShareAdd.lowSpace(it, got.largestFile)') &&
+    share.includes('Admission.largestFile(files)') && activity.includes('QuickShareAdd.lowSpace(it, checked.largestFile)') &&
     share.includes('EngineHost.admitNew(needBytes, largestFile, folder)'));
   // Feed matches and the share card ask the same rule as the app: EngineHost.admitNew, which judges a staged-to-card
   // folder's card against what is still to be copied there, from the list with Kotlin's copy flags.
@@ -305,7 +305,7 @@ async function main() {
     check('Kotlin keeps the same FAT32 limit', kt.includes(`FAT32_MAX_FILE = ${FAT32_MAX_FILE}L`));
     // A copy past 4 GB onto a FAT32 card is cut off with no error, so both copies ask before writing anything.
     const host = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt'), 'utf8');
-    check('a link download copy is refused before it starts on a FAT32 card', /val outcome = if \(!StorageManager\.pickedWritable\(c, folder\)\) \{[^}]+\} else if \(tooBigForCardTree\(tree, source\.length\(\)\)\) \{\s*SafStorageManager\.CopyOutcome\(SafCopyTemp\.TOO_BIG/.test(host));
+    check('a link download copy is refused before it starts on a FAT32 card', /else if \(tooBigForCardTree\(tree, source\.length\(\)\)\) \{\s*SafStorageManager\.CopyOutcome\(SafCopyTemp\.TOO_BIG/.test(host));
     check('a torrent copy is refused before any file is copied to a FAT32 card', /if \(error == null && tooBigForCardTree\(tree, largest\)\) error = SafCopyTemp\.TOO_BIG\s+for \(f in if \(error == null\)/.test(host));
   }
   check('fits has no caption', admissionCaption(admit({ freeBytes: 50 * 1024 ** 3, pendingNeed: 0, stagingFactor: 1, selectionBytes: MB }), 0, 500 * MB) === null);

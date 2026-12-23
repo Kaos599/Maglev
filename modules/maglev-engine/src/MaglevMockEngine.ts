@@ -14,6 +14,7 @@ import type {
   DebridService,
   AggregatedTelemetry,
   Detail,
+  DownloadConflict,
   DownloadOptions,
   StreamProbe,
   EngineErrorCode,
@@ -1103,6 +1104,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   // ---- URL downloads ----
+  public downloadConflict(url: string, options: DownloadOptions): Promise<EngineResult<{ conflict: DownloadConflict | null; plan?: string }>> {
+    return Promise.resolve({ ok: true, plan: this.downloads.plan(url, options), conflict: this.downloads.conflict(url, options) });
+  }
+
   public probeUrl(url: string, options: DownloadOptions = {}, _timeoutMs = 15_000): Promise<EngineResult<UrlProbe>> {
     return this.downloads.probeUrl(url, options);
   }

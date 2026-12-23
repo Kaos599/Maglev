@@ -108,6 +108,7 @@ object NativeCore {
     @JvmStatic external fun nativeProbeUrl(url: String, optionsJson: String, timeoutMs: Long): String
     /** Pull request builds only: the connection test's two requests (debug/ConnectionTest.kt). */
     @JvmStatic external fun nativeTestConnection(url: String, optionsJson: String, timeoutMs: Long): String
+    @JvmStatic external fun nativeDownloadConflict(url: String, optionsJson: String): String
     @JvmStatic external fun nativeAddDownload(url: String, optionsJson: String): String
     @JvmStatic external fun nativePauseDownload(id: String): String
     @JvmStatic external fun nativeResumeDownload(id: String): String
