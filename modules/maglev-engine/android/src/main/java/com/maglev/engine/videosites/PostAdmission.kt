@@ -3,11 +3,13 @@ package com.maglev.engine.videosites
 import org.json.JSONObject
 
 /** The first item's formats apply only to that item. All reads each position separately. */
-internal fun queuePost(info: VideoSiteInfo.Info, quality: String): Boolean =
-    if (info.mixed) quality != "audio" else info.photos.isNotEmpty() && info.options.none { !it.audioOnly }
+internal fun queuePost(info: VideoSiteInfo.Info, quality: String, videoOnly: Boolean = false, audioOnly: Boolean = false): Boolean {
+    if (videoOnly || audioOnly) return false
+    return if (info.mixed) quality != "audio" else info.photos.isNotEmpty() && info.options.none { !it.audioOnly }
+}
 
 /** A post can be reordered. The media kind, digest and post must agree, regardless of queue or position. */
-internal class PostMediaAdmission(url: String, entryId: String) {
+internal class PostMediaAdmission(url: String, val entryId: String) {
     private val post = VideoWork.PageLink(VideoHosts.postLink(url))
     private val media = mediaKey(entryId)
 
@@ -58,11 +60,20 @@ internal class PostMediaAdmission(url: String, entryId: String) {
         entry.put("result", "added").put("downloadId", id)
     }
 
-    private companion object {
-        val mark = Regex("""(photo|video)-\d+@([a-f0-9]{64})""")
+    companion object {
+        /** The read's primary formats must belong to a uniquely identified item in this post. */
+        fun fromVideoRead(url: String, info: VideoSiteInfo.Info): PostMediaAdmission? {
+            if (!info.mixed || info.id.isBlank()) return null
+            val item = info.videoItems.singleOrNull { it.mediaId == info.id } ?: return null
+            val requestedPosition = VideoHosts.photoPosition(url)
+            if (requestedPosition != null && requestedPosition != item.position) return null
+            return PostMediaAdmission(url, VideoSiteInfo.postId(item.position, photo = false, identity = info.id))
+        }
+
+        private val mark = Regex("""(photo|video)-\d+@([a-f0-9]{64})""")
 
         // Direct saves have just the entry id. Queued saves prefix it with the queue id.
-        fun mediaKey(origin: String?): Pair<String, String>? {
+        private fun mediaKey(origin: String?): Pair<String, String>? {
             val match = mark.matchEntire(origin?.substringAfterLast(':') ?: return null) ?: return null
             return match.groupValues[1] to match.groupValues[2]
         }

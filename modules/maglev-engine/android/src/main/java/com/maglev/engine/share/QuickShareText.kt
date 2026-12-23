@@ -155,6 +155,7 @@ object QuickShareText {
         "mp3" -> MP3_AUDIO
         else -> M4A_AUDIO
     }
+    const val NO_SAVEABLE_VIDEO = "Maglev couldn't find a video it can save here."
     const val NO_AUDIO = "This video has no sound Maglev can save."
     const val TALLEST = "The tallest this video has"
     /** The picked height has no decoder on this phone (every other height is the same, or it was picked by hand). */

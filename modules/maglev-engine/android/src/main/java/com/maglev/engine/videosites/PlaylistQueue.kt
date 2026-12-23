@@ -128,7 +128,7 @@ object PlaylistQueue {
         val useAccount = spec["useAccount"] == true
         val usedSite = (spec["usedSite"] as? String)?.takeIf { it.isNotBlank() }?.let { SignInSites.siteOf(it) }
         if (useAccount && usedSite == null) return Json.failure("INVALID_ARGUMENT", "Pick the site the account is for.")
-        val id = VideoWork.newId("queue")
+        val id = parentJob ?: VideoWork.newId("queue")
         val arr = JSONArray()
         // Every update finds its entry by id, so two entries sharing one (the screen numbers entries without an id per page)
         // would have the second one's result written onto the first and the second left waiting for good.
@@ -170,8 +170,10 @@ object PlaylistQueue {
             .put("state", "running")
             .put("createdAt", System.currentTimeMillis())
             .put("entries", arr)
-        // Only the parent job can report omissions. Persist them before the job is removed.
-        if (parentJob != null) (spec["omittedVideos"] as? Int)?.takeIf { it > 0 }?.let { q.put("omittedVideos", it) }
+        if (parentJob != null) {
+            q.put("parentJob", parentJob)
+            (spec["omittedVideos"] as? Int)?.takeIf { it > 0 }?.let { q.put("omittedVideos", it) }
+        }
         if (usedSite != null) q.put("usedSite", usedSite)
         // Kept so a Try again on the finished queue gives the account its yes again (the grant ends with the queue).
         if (useAccount) q.put("useAccount", true)
@@ -195,19 +197,25 @@ object PlaylistQueue {
                 return Json.failure(e.code, e.code, mapOf("site" to usedSite))
             }
         }
-        // [parentJob]: the video job that hands a post's photos to this queue. A Stop Maglev since that job's last check
-        // holds the queue, in the same lock as its first write, so its runner never starts it (EngineHost.holdNewVideo).
-        // The hold is written before the file: a kill between the two leaves a held id with no file, which the next
-        // engine start drops, never a queue on disk that runs after the stop.
+        // Replace the parent in one atomic write. Cancel sees either the job or its queue, and a restart cannot retry
+        // a job whose queue was already saved. A Stop Maglev since the job's check holds the same id across the write.
         val held = try {
             synchronized(addLock) {
+                if (parentJob != null) {
+                    val parent = VideoWork.load(c, id)
+                    if (parent?.optString("kind") != "job" || parent.optString("state") != "adding") {
+                        return Json.failure("INVALID_STATE", "The post is no longer being added.")
+                    }
+                    // Undo measures the window from publication, even if building the entries took a while.
+                    q.put("createdAt", System.currentTimeMillis())
+                }
                 val held = EngineHost.holdNewVideo(c, id, parentJob)
                 VideoWork.save(c, q, sync = true)
                 checkpoint.markSynced()
                 held
             }
         } catch (t: Throwable) {
-            EngineHost.unholdVideo(c, id)
+            if (parentJob == null) EngineHost.unholdVideo(c, id)
             if (useAccount) SignInGrants.revokeQueue(c, id)
             return saveFailure(t, "videos")
         }
@@ -217,6 +225,9 @@ object PlaylistQueue {
         kick(c)
         return mapOf("ok" to true, "id" to id)
     }
+
+    internal fun isJobReceipt(queue: JSONObject, jobId: String): Boolean =
+        queue.optString("kind") == "queue" && queue.optString("id") == jobId && queue.optString("parentJob") == jobId
 
     private fun audioSnapshot(c: Context, spec: Map<String, Any?>): JSONObject {
         val given = spec["audio"] as? Map<*, *>
@@ -439,7 +450,7 @@ object PlaylistQueue {
         synchronized(addLock) {
             val q = VideoWork.load(c, id) ?: return mapOf("ok" to true)
             if (q.optString("state") != "running" && q.optString("state") != "waitingNetwork") return mapOf("ok" to true)
-            adoptAdding(q)
+            adoptBatchAdds(q)
             endAll(q, "stopped")
             q.put("state", "stopped")
             VideoWork.save(c, q, sync = true)
@@ -454,35 +465,9 @@ object PlaylistQueue {
         return mapOf("ok" to true)
     }
 
-    /**
-     * Undo on the share bar for a post shared with Download right away: the queue that saves the post's photos goes as if
-     * it had never started, and what it added is removed. The queue file goes under [addLock], which every add holds
-     * while it adds and writes its result, so nothing is added after this and every add so far is on an entry. A file the
-     * engine only reused (already in the folder) is left on disk. No notice: the bar already says it was cancelled.
-     */
-    fun takeBack(c: Context, id: String) {
-        val added = synchronized(addLock) {
-            val q = VideoWork.load(c, id) ?: return
-            if (q.optString("kind") != "queue") return
-            val ids = entries(q).filter { it.optString("result") == "added" }.mapNotNull { it.optString("downloadId").ifEmpty { null } }
-            VideoWork.delete(c, id)
-            ids
-        }
-        if (currentQueue == id) currentHolder?.let { VideoSites.cancel(it) }
-        SignInGrants.revokeQueue(c, id)
-        VideoNotices.cancel(c, id)
-        if (added.isNotEmpty()) {
-            val rows = downloads()
-            for (d in added) {
-                try {
-                    EngineHost.removeDownload(d, BatchRules.downloadFilesOurs(rows.firstOrNull { it["id"] == d }))
-                } catch (t: Throwable) {
-                    Log.w(TAG, "couldn't remove a taken-back add: ${t.javaClass.simpleName}")
-                }
-            }
-        }
-        EngineHost.pollNow()
-    }
+    /** Undo on the share bar uses the same durable worker as Undo on a link batch. */
+    fun takeBack(c: Context, id: String): Map<String, Any?> =
+        try { beginUndo(c, id, post = true) } catch (t: Throwable) { saveFailure(t, "videos") }
 
     /**
      * Starts the runner thread when it isn't running. [resumeId]: you retried or undid that queue, so a hold Stop Maglev
@@ -522,7 +507,7 @@ object PlaylistQueue {
     private val undoRetryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private const val UNDO_RETRY_MS = 30_000L
 
-    /** A queue the runner works on: running, or a batch whose Undo still has removes to finish. */
+    /** A running queue or one whose Undo still has removes to finish. */
     private val LIVE = setOf("running", "undoing")
 
     private fun entries(q: JSONObject): List<JSONObject> {
@@ -581,7 +566,7 @@ object PlaylistQueue {
         synchronized(addLock) {
             val q = VideoWork.load(c, qid) ?: return
             if (q.optString("state") != "running") return
-            adoptAdding(q)
+            adoptBatchAdds(q)
             endAll(q, "no_space")
             q.put("state", "full")
             VideoWork.save(c, q, sync = true)
@@ -600,7 +585,7 @@ object PlaylistQueue {
         val ended = synchronized(addLock) {
             val q = VideoWork.load(c, qid) ?: return@synchronized false
             if (q.optString("state") != "running") return@synchronized false
-            adoptAdding(q)
+            adoptBatchAdds(q)
             for (x in entries(q)) {
                 if (x.optString("id") == eid) {
                     markEntryFailed(x, code, site, source)
@@ -729,7 +714,7 @@ object PlaylistQueue {
             val list = entries(q)
             val me = list.firstOrNull { it.optString("id") == eid } ?: return
             val key = BatchRules.siteOf(me.optString("url"))
-            adoptAdding(q)
+            adoptBatchAdds(q)
             markEntryFailed(me, code, site, source)
             for (x in list) {
                 if (x !== me && x.optString("result") in IN_FLIGHT && BatchRules.stoppedBy(x.optString("kind").ifEmpty { "video" }, BatchRules.siteOf(x.optString("url")), key)) {
@@ -785,18 +770,19 @@ object PlaylistQueue {
         return Json.list(snap["downloads"]).firstOrNull { it["origin"] == mark }?.get("id") as? String
     }
 
-    /**
-     * Call under [addLock]: an entry left at `adding` may have reached the engine, so it is looked up and, when found,
-     * is `added` (never ended blindly as stopped, which would leave a download behind that Undo can't see).
-     */
-    private fun adoptAdding(q: JSONObject) {
-        // A playlist queue keeps its own rule (an entry cut off at `adding` is looked up when it runs again): its page-link
-        // look-up could take another copy of the same video for its own.
+    private fun adoptBatchAdds(q: JSONObject) {
         if (!q.optBoolean("batch")) return
-        val cut = entries(q).filter { it.optString("result") == "adding" }
-        if (cut.isEmpty()) return
-        val snap = snapshot()
-        for (e in cut) findAdd(q, e, snap)?.let { markAdded(e, it) }
+        val snap by lazy { snapshot() }
+        adoptAdding(q) { findAdd(q, it, snap) }
+    }
+
+    /** Reconcile adds whose result was interrupted before deciding which downloads to remove. */
+    private fun adoptAdding(q: JSONObject, includeStopped: Boolean = false, find: (JSONObject) -> String?) {
+        for (entry in entries(q)) {
+            val result = entry.optString("result")
+            if (entry.optBoolean("preexisting") || (result != "adding" && !(includeStopped && result == "stopped"))) continue
+            find(entry)?.let { markAdded(entry, it) }
+        }
     }
 
     /**
@@ -868,7 +854,7 @@ object PlaylistQueue {
             val q = nextRunning(c) ?: return true
             val qid = q.getString("id")
             if (q.optString("state") == "undoing") {
-                // A remove the engine refused leaves the batch undoing and never written done with a download left behind.
+                // A remove the engine refused leaves the queue undoing for another attempt.
                 // It steps aside for a while (other queues carry on) and the runner is kicked again to retry it.
                 if (finishUndo(c, q)) {
                     undoRetryAt.remove(qid)
@@ -1479,6 +1465,7 @@ object PlaylistQueue {
         val folder = folderOf(q)
         var full: Boolean? = null
         var answer: Map<String, Any?>? = null
+        var duplicateSnap = claimSnap
         try {
             val tag = batchOf(qid)
             val hidden = q.optBoolean("noSite", false)
@@ -1486,6 +1473,13 @@ object PlaylistQueue {
             // like its photos. A batch's title is only the review row's label, so a batch video keeps the name its read gives.
             val named = if (!batch && e.optString("kind") == "video") e.optString("title").ifEmpty { null } else null
             full = commit(c, qid, eid, snap = claimSnap) { fresh ->
+                if (postVideo != null) {
+                    // Video may have saved this item since the earlier snapshot, under this same lock.
+                    duplicateSnap = snapshot()
+                    if (postVideo.hasCopy(Json.list(duplicateSnap["downloads"]))) {
+                        return@commit mapOf("ok" to false, "code" to "DUPLICATE")
+                    }
+                }
                 // The hold is read from the copy loaded under the lock, so a Start all that landed meanwhile is seen.
                 val add = extra + holdOf(fresh)
                 val res: Map<String, Any?> = if (audio != null) {
@@ -1495,7 +1489,7 @@ object PlaylistQueue {
                     if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag, noSite = hidden) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named, noSite = hidden) + add)
                 }
                 val checked = if (postVideo != null && res["code"] == "DUPLICATE") {
-                    postVideo.checkedAdd(res, Json.list(claimSnap["downloads"]))
+                    postVideo.checkedAdd(res, Json.list(duplicateSnap["downloads"]))
                 } else res
                 answer = checked
                 checked
@@ -1503,7 +1497,7 @@ object PlaylistQueue {
         } finally {
             CoverFetch.delete(c, cover)
         }
-        if (full == true) storageFull(c, qid) else retakeFailed(c, qid, eid, answer, claimSnap)
+        if (full == true) storageFull(c, qid) else retakeFailed(c, qid, eid, answer, duplicateSnap)
     }
 
     /**
@@ -1535,18 +1529,17 @@ object PlaylistQueue {
         }
     }
 
-    /**
-     * `linkQueueUndo`: Stop adding, then remove what this batch added. Under the lock the batch becomes `undoing` and every
-     * entry left becomes `stopped`; an entry at `adding` is looked up first and, when the engine has it, is `added` so the
-     * removes below take it (an add may have reached the engine just before). The read in flight is killed. The removes are done by the runner, so Android closing
-     * Maglev in between leaves `undoing` on disk and the next start finishes them. Idempotent.
-     */
-    fun undo(c: Context, id: String): Map<String, Any?> {
+    /** `linkQueueUndo` stops a link batch and leaves its removals for the runner. */
+    fun undo(c: Context, id: String): Map<String, Any?> = beginUndo(c, id, post = false)
+
+    private fun beginUndo(c: Context, id: String, post: Boolean): Map<String, Any?> {
         synchronized(addLock) {
             val q = VideoWork.load(c, id) ?: return mapOf("ok" to true)
-            if (!q.optBoolean("batch")) return Json.failure("INVALID_STATE", "That list can't be undone.")
+            val canUndo = if (post) isJobReceipt(q, id) else q.optBoolean("batch")
+            if (!canUndo) return Json.failure("INVALID_STATE", "That list can't be undone.")
             if (q.optString("state") == "undoing" || q.optString("state") == "undone") return mapOf("ok" to true)
-            adoptAdding(q)
+            if (!post) adoptBatchAdds(q)
+            // The post worker checks stopped entries by exact mark once it has a usable engine snapshot.
             endAll(q, "stopped")
             q.put("state", "undoing")
             VideoWork.save(c, q, sync = true)
@@ -1562,9 +1555,8 @@ object PlaylistQueue {
     }
 
     /**
-     * Removes what an `undoing` batch added using one engine snapshot before the loop, then coalesces all `removed`
-     * entries and `undone` into a single synced write. Every remove is safe to repeat (a missing id is fine), so a
-     * restart in the middle just runs the rest. Only entries that are `added` and not `preexisting` are touched.
+     * Reconciles removals from one engine snapshot. The receipt stays on disk until the worker has finished, so a
+     * restart can finish a partial Undo. Link batches keep their completed row and post queues disappear when undone.
      */
     private fun finishUndo(c: Context, q: JSONObject): Boolean {
         val qid = q.getString("id")
@@ -1582,9 +1574,13 @@ object PlaylistQueue {
                     val fresh = VideoWork.load(c, qid) ?: run { aborted = true; return@synchronized }
                     if (fresh.optString("state") != "undoing") { aborted = true; return@synchronized }
                     for (x in entries(fresh)) if (x.optString("id") in idSet) x.put("result", "removed")
-                    if (finished) fresh.put("state", "undone")
-                    VideoWork.save(c, fresh, sync = true)
-                    checkpoint.markSynced()
+                    if (finished && isJobReceipt(fresh, qid)) {
+                        VideoWork.delete(c, qid)
+                    } else {
+                        if (finished) fresh.put("state", "undone")
+                        VideoWork.save(c, fresh, sync = true)
+                        checkpoint.markSynced()
+                    }
                 }
             },
         )
@@ -1603,14 +1599,25 @@ object PlaylistQueue {
         commit: (idSet: Set<String>, finished: Boolean) -> Unit,
     ): Boolean {
         if (snap["ok"] != true) return false
+        val qid = q.getString("id")
+        val postReceipt = isJobReceipt(q, qid)
+        if (postReceipt && snap["downloads"] !is List<*>) return false
         val torrents = Json.list(snap["torrents"])
         val downloads = Json.list(snap["downloads"])
+        if (postReceipt) {
+            adoptAdding(q, includeStopped = true) { entry ->
+                val mark = BatchRules.mark(qid, entry.getString("id"))
+                downloads.firstOrNull { it["origin"] == mark }?.get("id") as? String
+            }
+        }
         val removedIds = ArrayList<String>()
         var left = false
         for (e in entries(q)) {
             val eid = e.getString("id")
             val target = e.optString("downloadId").ifEmpty { null }
             if (!BatchRules.undoRemoves(e.optString("result"), e.optBoolean("preexisting")) || target == null) continue
+            val download = downloads.firstOrNull { it["id"] == target }
+            if (postReceipt && download?.get("origin") != BatchRules.mark(qid, eid)) continue
             // The torrent with only what it fetched, or the download with its partial file.
             // A busy engine gets a few short tries before the batch waits for the next start.
             var removed = false
@@ -1618,11 +1625,13 @@ object PlaylistQueue {
             // A download can do the same: with sorting on, a video already in its type folder (left there by "Remove, keep
             // files") is kept as the new download's file without fetching anything, and an earlier part file of the same
             // link or video is carried on from. Neither file was only the batch's.
-            val torrent = e.optString("kind") == "torrent"
+            val torrent = !postReceipt && e.optString("kind") == "torrent"
             val withFiles = if (torrent) {
                 BatchRules.torrentFilesOurs(torrents.firstOrNull { (it["id"] as? String)?.lowercase() == target.lowercase() })
+            } else if (postReceipt) {
+                download?.get("kept_existing") == false
             } else {
-                BatchRules.downloadFilesOurs(downloads.firstOrNull { it["id"] == target })
+                BatchRules.downloadFilesOurs(download)
             }
             for (attempt in 0 until 3) {
                 val res = remove(target, torrent, withFiles)

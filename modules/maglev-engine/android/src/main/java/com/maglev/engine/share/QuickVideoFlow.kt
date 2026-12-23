@@ -92,6 +92,7 @@ class QuickVideoFlow(
     private var photo = false
     /** All on the switch: every item of a post with photos and videos, photos as photos and videos as video. Where such a post opens. */
     private var all = false
+    private var pickedKind: Kind? = null
     private val phoneLanguage = QuickSharePrefs.soundLanguage(app)
     private val audioPrefs = QuickSharePrefs.audio(app)
 
@@ -269,7 +270,7 @@ class QuickVideoFlow(
         host.render()
     }
 
-    private enum class Kind { ALL, VIDEO, AUDIO, PHOTO }
+    internal enum class Kind { ALL, VIDEO, AUDIO, PHOTO }
 
     /**
      * The All | Video | Audio | Photo switch: [i] is the place of the half tapped among the kinds the read has ([kinds]). It
@@ -278,6 +279,7 @@ class QuickVideoFlow(
     fun pickType(i: Int) {
         if (leaving || phase !in ACTION_PHASES) return
         val next = kinds().getOrNull(i) ?: return
+        pickedKind = next.takeIf { it == Kind.VIDEO || it == Kind.AUDIO }
         if (next == kind()) return
         setKind(next)
         host.render()
@@ -294,10 +296,13 @@ class QuickVideoFlow(
     /**
      * The kinds the switch offers, in its order: only what the post has. A video (a reel) is Video and Audio, never Photo:
      * its cover is not a photo. Photos only is Photo alone. Photos and videos together add All. Before the read, Video
-     * and Audio (a card can't know about photos yet).
+     * and Audio (a card can't know about photos yet). Keep a tapped choice visible if the read cannot save that format.
      */
-    private fun kinds(): List<Kind> = listOfNotNull(
-        Kind.ALL.takeIf { isMixed() }, Kind.VIDEO.takeIf { hasVideo() }, Kind.AUDIO.takeIf { hasAudio() }, Kind.PHOTO.takeIf { hasPhoto() },
+    private fun kinds(keepPicked: Boolean = true): List<Kind> = listOfNotNull(
+        Kind.ALL.takeIf { isMixed() },
+        Kind.VIDEO.takeIf { hasVideo() || (keepPicked && pickedKind == it) },
+        Kind.AUDIO.takeIf { hasAudio() || (keepPicked && pickedKind == it) },
+        Kind.PHOTO.takeIf { hasPhoto() },
     )
 
     /** True when the read found photos in the post (Instagram). False before the read. */
@@ -330,12 +335,12 @@ class QuickVideoFlow(
     private fun downloadEnabled(): Boolean {
         if (leaving) return false
         if (phase !in ACTION_PHASES) return false
+        if (phase == Phase.VIDEO && kind() !in kinds(keepPicked = false)) return false
         if (photo || all) {
             val info = video?.info ?: return false
             return phase == Phase.VIDEO && (if (all) isMixed() else hasPhoto()) &&
                 selection.picked(postTiles(info, all)).isNotEmpty()
         }
-        if (audio && phase == Phase.VIDEO && !hasAudio()) return false
         return !asks || (phase == Phase.VIDEO && picked != null)
     }
 
@@ -371,9 +376,13 @@ class QuickVideoFlow(
         val answer = if (phase == Phase.VIDEO) v?.json else null
         val at = if (answer != null) answerAt else null
         val link = url
+        val videoOnly = kind() == Kind.VIDEO && (phase == Phase.VIDEO || pickedKind == Kind.VIDEO)
+        val audioOnly = pickedKind == Kind.AUDIO
         host.render()
         worker.execute {
-            val id = VideoJobs.create(app, link, title, q, cardHolder, answer, at, anyway = anyway, queued = queued)
+            val id = VideoJobs.create(
+                app, link, title, q, cardHolder, answer, at, anyway = anyway, queued = queued, videoOnly = videoOnly, audioOnly = audioOnly,
+            )
             ui.post {
                 if (id != null) {
                     // The read is the job's now: closing the card must not kill it.
@@ -585,19 +594,7 @@ class QuickVideoFlow(
             is Result.Video -> {
                 selection = PostSelection()
                 video = r
-                // A read with only one kind decides the mode: audio-only pages (SoundCloud) save as audio whatever Save as says,
-                // and a silent video can't be saved as audio.
-                // The choices match the post: photos only open on Photo, photos and videos on All, a video (or a sound) on
-                // Video or Audio as before; Photo is never picked for a video, whose cover is not a photo.
-                when {
-                    isMixed() -> setKind(Kind.ALL)
-                    !hasVideo() && !hasAudio() && hasPhoto() -> setKind(Kind.PHOTO)
-                    else -> {
-                        all = false
-                        photo = false
-                        if (!hasVideo()) audio = true else if (!hasAudio()) audio = false
-                    }
-                }
+                setKind(kindAfterRead(pickedKind, kind(), kinds(keepPicked = false)))
                 answerAt = System.currentTimeMillis()
                 phase = Phase.VIDEO
                 val thumb = if (!hasPhoto()) r.info.thumbnail else r.info.photos.singleOrNull()?.let { photoPreview(it.url, it.preview) }
@@ -833,7 +830,8 @@ class QuickVideoFlow(
                     if (pick.wontPlay) lines += QuickShareText.WONT_PLAY else if (skipped) lines += QuickShareText.TALLER_WONT_PLAY
                 }
                 lines += shareLines()
-                val low = if (ask) null else if (audio) v.lowAudio else v.lowVideo
+                val available = if (audio) hasAudio() else hasVideo()
+                val low = if (ask || !available) null else if (audio) v.lowAudio else v.lowVideo
                 val row = if (low != null) {
                     listOf(
                         VButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE, primary = false),
@@ -844,14 +842,14 @@ class QuickVideoFlow(
                 }
                 val warning = when {
                     addFailed -> QuickShareText.COULD_NOT_ADD
-                    audio && pick == null && v.plan == null -> QuickShareText.NO_AUDIO
+                    !available -> if (audio) QuickShareText.NO_AUDIO else QuickShareText.NO_SAVEABLE_VIDEO
                     low != null -> QuickShareText.notEnoughSpace(VideoSiteInfo.bytes(low.shortfallBytes), low.othersPending)
                     else -> null
                 }
                 VideoCardState(
                     site, if (audio) Icon.AUDIO else Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: peeked?.title ?: sharedTitle ?: titleFallback(info),
                     null, false, null,
-                    if (ask) null else if (audio && v.plan != null) QuickShareText.youllGetLine(v.plan.line) else pick?.let { QuickShareText.youllGet(if (it.audioOnly) (if (audioPrefs.format == "mp3") QuickShareText.MP3_AUDIO else QuickShareText.M4A_AUDIO) else (it.height?.let { h -> "${h}p video" } ?: "video") + (info.soundName?.let { n -> ", $n sound" } ?: ""), it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
+                    if (ask || !available) null else if (audio && v.plan != null) QuickShareText.youllGetLine(v.plan.line) else pick?.let { QuickShareText.youllGet(if (it.audioOnly) (if (audioPrefs.format == "mp3") QuickShareText.MP3_AUDIO else QuickShareText.M4A_AUDIO) else (it.height?.let { h -> "${h}p video" } ?: "video") + (info.soundName?.let { n -> ", $n sound" } ?: ""), it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
                     if (ask) askIndexes().map { i -> VChip(chipLabel(info.options[i]), picked == i) } else emptyList(),
                     warning, folder, row,
                     if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) + queueButton() else queueButton() + changeButton(),
@@ -1075,6 +1073,16 @@ class QuickVideoFlow(
 
         /** Lets a read handed to the add screen go after 3 minutes if the screen never joined it. Outlives the card. */
         private val OPTIONS_TIMER = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-options-timer").apply { isDaemon = true } }
+
+        internal fun kindAfterRead(explicit: Kind?, current: Kind, available: List<Kind>): Kind = when {
+            explicit != null -> explicit
+            Kind.ALL in available -> Kind.ALL
+            Kind.VIDEO !in available && Kind.AUDIO !in available && Kind.PHOTO in available -> Kind.PHOTO
+            Kind.VIDEO !in available -> Kind.AUDIO
+            Kind.AUDIO !in available -> Kind.VIDEO
+            current == Kind.AUDIO -> Kind.AUDIO
+            else -> Kind.VIDEO
+        }
 
         /** `4:12`, `1:02:03`. */
         fun duration(sec: Double): String {

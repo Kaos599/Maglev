@@ -444,19 +444,31 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('a direct share checks for a live job of the link and writes its own in one lock step',
       /synchronized\(VideoWork\.lock\) \{[\s\S]*?pageLinkMatches[\s\S]*?if \(!live\) VideoWork\.save\(c, j\)[\s\S]*?\}/.test(direct) && !/"fresh"/.test(direct));
     const cancel = jobs.slice(jobs.indexOf('fun cancel('), jobs.indexOf('/** Runs every job on disk'));
-    const lockEnd = cancel.indexOf('// A killed read');
+    const lockEnd = cancel.indexOf('addedQueue?.let { return PlaylistQueue.takeBack');
     check('cancel deletes the file or takes the recent add under the lock, then kills and removes outside it',
       lockEnd > 0 && /VideoWork\.delete\(c, id\)/.test(cancel.slice(0, lockEnd)) && /recentAdds\.remove\(id\)/.test(cancel.slice(0, lockEnd)) &&
         /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /EngineHost\.removeDownload\(dl, deleteFiles = true\)/.test(cancel.slice(lockEnd)));
     check('both checks and every save use the same verified page while the job keeps the original URL',
-      jobs.includes('val transfer = TransferPage(url, result)')
+      jobs.includes('val transfer = TransferPage(url, result, info)')
       && jobs.split('if (inTransfers(transfer, audio != null))').length === 3
       && jobs.includes('AudioAdd.add(info, audio, transfer.page,')
       && jobs.includes('VideoStreams.add(info, row, transfer.page,')
       && jobs.includes('VideoSiteInfo.addOptions(info, row, transfer.page,')
-      && jobs.includes('clearFailedFor(c, url, id, audio != null)'));
+      && jobs.includes('clearFailedFor(c, fresh, audio != null, transfer.ordinaryVideo)'));
+    check('video jobs: completion, recovery and duplicates only clear failed jobs of the same intent',
+      jobs.includes('clearFailedFor(c, j, audio, transfer.ordinaryVideo)') && jobs.includes('clearFailedFor(c, j, audio, ordinaryVideo)') &&
+      jobs.includes('clearFailedFor(c, fresh, audio != null, transfer.ordinaryVideo)') &&
+      jobs.includes('settledFailedJobs(VideoWork.all(c), completed, audio, ordinaryVideo)') &&
+      /it\.optBoolean\("videoOnly"\) == completed\.optBoolean\("videoOnly"\)/.test(jobs));
+    check('direct Video Undo records only a newly created download when add also supports refreshing an existing id',
+      /return linkedMapOf\("ok" to true, "id" to id, "refreshed" to true\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt')) &&
+      /newDownloadId\(res\)\?\.let \{ remember\(id, it\) \}/.test(jobs) &&
+      /fun newDownloadId\(.*\): String\?[\s\S]*?result\["ok"\] == true && result\["refreshed"\] != true/.test(jobs));
+    check('mixed-post Video requires a proven item mark before checking space, reusing a transfer or starting an add',
+      /if \(mixed\) postVideo\?\.let \{ mapOf\("origin" to it\.entryId\) \} else emptyMap\(\)/.test(jobs) &&
+      /val videoReceipt = if \(audio != null\) emptyMap\(\) else transfer\.videoReceipt\(\)\s*if \(videoReceipt == null\) \{ fail\(c, id, VideoSites\.VIDEO_UNAVAILABLE\); return false \}[\s\S]*?val extra = hold \+ videoReceipt/.test(jobs));
     check('an add remembers its download for Undo, and a video already in Transfers by page link is not added again',
-      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(transfer, audio != null\)\) \{ alreadyIn\(c, id, audio != null\)/.test(jobs) && /private fun alreadyIn[\s\S]{0,400}VideoWork\.delete\(c, id\)/.test(jobs));
+      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(transfer, audio != null\)\) \{ alreadyIn\(c, id, audio != null, transfer\.ordinaryVideo\)/.test(jobs) && /private fun alreadyIn[\s\S]{0,400}VideoWork\.delete\(c, id\)/.test(jobs));
     check('the duplicate check runs again inside the lock right before the add, and Undo measures its window from the tap, not from getting the lock',
       /state"\) != "adding"\) return false[\s\S]{0,600}inTransfers\(transfer, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)[\s\S]{0,200}synchronized\(VideoWork\.lock\)[\s\S]{0,900}tapped - it\.at < RECENT_ADD_MS/.test(jobs));
     check('a remembered add is kept past the Undo window, so another job\'s add cannot drop it while Undo waits for the lock', /recentAdds\.entries\.removeIf \{ now - it\.value\.at > RECENT_ADD_MS \* 4 \}/.test(jobs));
@@ -468,10 +480,17 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         read('modules/maglev-engine/src/MaglevNativeBridge.ts').includes("callNative('videoWorkCancel', id)") &&
         read('modules/maglev-engine/src/MaglevMockEngine.ts').includes('videoWorkCancel(') &&
         read('handbook/engine-boundary.md').includes('`videoWorkCancel(id)`'));
-    check('Undo of a shared post stops its photo list and removes what it added, even when the tap lands while the list is written',
-      /rememberQueue\(id, queue\)/.test(jobs) && /addedQueue\?\.let[\s\S]{0,120}PlaylistQueue\.takeBack\(c, q\)/.test(jobs) &&
-        /if \(cancelled && queue != null\) PlaylistQueue\.takeBack\(c, queue\)/.test(jobs) &&
-        /fun takeBack\(c: Context, id: String\)[\s\S]{0,400}VideoWork\.delete\(c, id\)[\s\S]{0,600}removeDownload\(d, BatchRules\.downloadFilesOurs/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt')));
+    const postUndo = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+    check('Undo of a shared post durably stops the owned queue under its job id before starting removes',
+      /else if \(PlaylistQueue\.isJobReceipt\(j, id\)\)[\s\S]{0,170}addedQueue = id/.test(jobs) &&
+      /addedQueue\?\.let \{ return PlaylistQueue\.takeBack\(c, it\) \}/.test(jobs) &&
+      /fun takeBack\(c: Context, id: String\)[\s\S]{0,100}beginUndo\(c, id, post = true\)/.test(postUndo) &&
+      /private fun beginUndo\([\s\S]*?synchronized\(addLock\)[\s\S]*?isJobReceipt\(q, id\)[\s\S]*?q\.put\("state", "undoing"\)\s*VideoWork\.save\(c, q, sync = true\)[\s\S]*?kick\(c, resumeId = id\)/.test(postUndo));
+    check('post Undo adopts only exact marks, skips preexisting downloads and retains the receipt until removal completes',
+      /adoptAdding\(q, includeStopped = true\)/.test(postUndo) &&
+      /BatchRules\.undoRemoves\(e\.optString\("result"\), e\.optBoolean\("preexisting"\)\)/.test(postUndo) &&
+      /if \(postReceipt && download\?\.get\("origin"\) != BatchRules\.mark\(qid, eid\)\) continue/.test(postUndo) &&
+      /if \(finished && isJobReceipt\(fresh, qid\)\) \{\s*VideoWork\.delete\(c, qid\)/.test(postUndo));
     check('a live job row offers Cancel', /label: C\.cancelJob[\s\S]{0,80}work\.cancel\(j\.id\)/.test(read('components/transfers/WorkRows.tsx')));
   }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
@@ -946,9 +965,15 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /private fun addPhoto[\s\S]*?PostMediaAdmission\(url, eid\)[\s\S]*?val claimSnap = snapshot\(\)\s*val rows = Json\.list\(claimSnap\["downloads"\]\)\s*if \(!claim\(c, qid, eid, there = \{ selected\.hasCopy\(rows\) \}, snap = claimSnap\)\) return[\s\S]*?EngineHost\.addDownload\(photo\.url/.test(pq));
     check('post admission: a page or an unmarked job cannot prove a video duplicate',
       pq.includes('if (!batch && e.optString("kind") == "video") PostMediaAdmission(url, eid)') &&
-      pq.includes('postVideo.checkedAdd(res, Json.list(claimSnap["downloads"]))') && /answer = checked\s*checked/.test(pq));
-    check('kotlin card: the switch is only what the post has (All with photos and videos, Photo only with photos)', /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) && /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow));
-    check('kotlin card: photos only open on Photo, photos and videos on All, a sound only on Audio', /isMixed\(\) -> setKind\(Kind\.ALL\)\s*!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)/.test(flow) && /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
+      pq.includes('postVideo.checkedAdd(res, Json.list(duplicateSnap["downloads"]))') && /answer = checked\s*checked/.test(pq) &&
+      /full = commit\(c, qid, eid, snap = claimSnap\) \{ fresh ->[\s\S]*?duplicateSnap = snapshot\(\)[\s\S]*?postVideo\.hasCopy/.test(pq));
+    check('kotlin card: the switch limits All to mixed posts and Photo to posts with photos',
+      /Kind\.ALL\.takeIf \{ isMixed\(\) \},[\s\S]*?Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) &&
+      /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow));
+    check('kotlin card: Photo and Audio defaults are preserved while explicit choices survive the read',
+      /explicit != null -> explicit\s*Kind\.ALL in available -> Kind\.ALL/.test(flow) &&
+      /Kind\.VIDEO !in available && Kind\.AUDIO !in available && Kind\.PHOTO in available -> Kind\.PHOTO/.test(flow) &&
+      /Kind\.VIDEO !in available -> Kind\.AUDIO\s*Kind\.AUDIO !in available -> Kind\.VIDEO/.test(flow));
     check('kotlin card: user picks reach the queue, empty picks cannot start it', flow.includes('val picked = selection.picked(postTiles(v.info, withVideos))') &&
       flow.includes('if (picked.isEmpty()) return') && flow.includes('itemsSpec(v.info, link, withVideos, quality, picked)') && flow.includes('postEntries(picked, count, base, withVideos)'));
     const picker = read(`${KT}share/PostPicker.kt`);
@@ -1108,9 +1133,29 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         findFinishedSpotlight(short, clip, [oldSound], true) === oldSound
         && !findFinishedSpotlight(short, clip, [oldSound])
         && findFinishedSpotlight(short, clip, [{ ...oldSound, sound: false }]) != null);
-      const recovery = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt').split('private fun lookUp(')[1].split('private fun add(')[0];
-      check('snapchat: recovery resolves the saved format choice before comparing transfer kind',
-        /kindFor\(.*quality/.test(recovery) && recovery.includes('transfer.matches(it, audio, recovering = true)'));
+      const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+      const recovery = jobs.split('private fun lookUp(')[1].split('private fun add(')[0];
+      check('job recovery resolves Spotlight format and requires a picture match for explicit Video',
+        recovery.includes('val videoOnly = j.optBoolean("videoOnly")') &&
+        /kindFor\(.*quality.*videoOnly, audioOnly\)/.test(recovery) &&
+        recovery.includes('val strict = videoOnly || audioOnly') &&
+        recovery.includes('transfer.matches(it, audio, recovering = !strict)'));
+      check('whole-post recovery bypasses single-download lookup before a queue is written',
+        /if \(info == null \|\| queuePost\(info, quality, videoOnly, audioOnly\)\) return step/.test(recovery) &&
+        recovery.indexOf('queuePost(') < recovery.indexOf('nativeListTorrents()'));
+      const queueStart = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt')
+        .split('fun start(c: Context, spec:')[1].split('private fun audioSnapshot')[0];
+      check('whole-post publication replaces only its live parent under the work lock',
+        queueStart.includes('val id = parentJob ?: VideoWork.newId("queue")') &&
+        queueStart.includes('q.put("parentJob", parentJob)') &&
+        /synchronized\(addLock\) \{[\s\S]*?parent\?\.optString\("kind"\) != "job" \|\| parent\.optString\("state"\) != "adding"[\s\S]*?VideoWork\.save\(c, q, sync = true\)/.test(queueStart));
+      check('Quick Video publishes a verified item mark recognizable by All and checks it during recovery',
+        /PostMediaAdmission\.fromVideoRead\(original, info\)/.test(jobs) &&
+        /postVideo\?\.hasCopy\(listOf\(row\)\) == true/.test(jobs) &&
+        /postVideo\?\.let \{ mapOf\("origin" to it\.entryId\) \}/.test(jobs) && /TransferPage\(url, result, info\)/.test(recovery));
+      check('a single-video add clears either kind of failed Video request while retaining a known whole post',
+        /!it\.optBoolean\("wholePost"\)/.test(jobs) &&
+        /ordinaryVideo && !audio \|\| it\.optBoolean\("videoOnly"\) == completed\.optBoolean\("videoOnly"\)/.test(jobs));
       check('snapchat: both forms save the validated page and show the finished file',
         ['app/add-download.tsx', 'app/download-options.tsx'].every(path => {
           const form = read(path);
@@ -1660,6 +1705,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const next = rest.search(/\n    (?:\/\*\*|private |internal |fun |override |@)/);
       return src.slice(i, next < 0 ? src.length : i + sig.length + next);
     };
+    const missingAdoptionResolvers = [...queueSrc.matchAll(/\badoptAdding\s*\(\s*\w+(?:\s*,\s*includeStopped\s*=\s*(?:true|false))?\s*\)(?!\s*\{)/g)]
+      .map((call) => queueSrc.slice(0, call.index).split('\n').length);
+    check('queue: every direct adoption supplies a resolver', missingAdoptionResolvers.length === 0, missingAdoptionResolvers);
+    const batchAdoptionPaths = ['fun stop(', 'private fun storageFull(', 'private fun stopItself(', 'private fun stopSite(', 'private fun beginUndo('];
+    check('queue: Stop, disk full, reader failures and batch Undo use batch adoption',
+      batchAdoptionPaths.every((sig) => /\badoptBatchAdds\(q\)/.test(fnBody(queueSrc, sig))));
     check('queue: every result after a Stop is written only while the queue runs (Stop wins over a read that finishes late)',
       /internal val addLock: Any get\(\) = VideoWork\.lock/.test(queueSrc) &&
       /\): Boolean = synchronized\(addLock\) \{[^}]*optString\("state"\) !in states\) return false/s.test(fnBody(queueSrc, 'private fun update(')) &&
@@ -1680,7 +1731,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /"origin" to BatchRules\.mark\(qid, eid\)\) \+ playlistExtra\(q, e\)/.test(runVideoSrc) && /x\.put\("sound", wantsSound\)/.test(runVideoSrc) &&
       /VideoJobs\.isSound\(d\) == sound\) && copyInMaglev\(listOf\(d\), link/.test(runVideoSrc) &&
       // A failed copy's page is read afresh, and a refusal as that failed download's link tries it again instead.
-      /VideoSites\.read\(c, readUrl, holder, failedCopy,/.test(runVideoSrc) && /else retakeFailed\(c, qid, eid, answer, claimSnap\)/.test(runVideoSrc) &&
+      /VideoSites\.read\(c, readUrl, holder, failedCopy,/.test(runVideoSrc) && /else retakeFailed\(c, qid, eid, answer, duplicateSnap\)/.test(runVideoSrc) &&
       /it\["state"\] == "error" \}\) return/.test(fnBody(queueSrc, 'private fun retakeFailed(')) &&
       !/if \(batch\) snapshot\(\)/.test(runVideoSrc) && !/updateAdding\(/.test(runVideoSrc) &&
       /duplicate: 'Already in Maglev'/.test(copySrc));

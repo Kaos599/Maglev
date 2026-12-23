@@ -116,6 +116,53 @@ SilentPost, ForgetPost, HidePost and UnsafePost respectively drop the
 count, lose it on reload, hide the warning, or queue an unverified video.
 BackgroundPostTest and test-video-sites exercise the handoff and summary.
 
+QuickVideoChoice uses a six-item post with one video and five photos.
+TapSelectedVideo maps to the Quick Share segment forwarding a tap even
+when Video is highlighted during the read. Save maps to QuickVideoFlow
+submitting the checked entries for All or Photo, or VideoJobs saving a
+Video or Audio job. The saved Video job carries `videoOnly` across a
+restart, a fresh read, and Retry. Legacy jobs without that field retain
+the default. ExactChoice checks the media for immediate and paused adds.
+The rejected variants lose the choice at submission, on reload, or at the
+first tap. QuickVideoChoiceTest exercises the six-item picker and disk reload.
+
+QuickVideoCleanup starts with failed Video, Audio, and whole-post jobs for
+one page. VideoSucceeds maps to VideoJobs clearing failures after an add or
+recovery. A completed Video settles only the failed Video job. The failed
+whole-post job remains available to Retry. QuickVideoClearsAll shows why
+matching a page and its picture-or-sound kind alone drops an unresolved job.
+
+QuickVideoReadChoice models a tap while the read is running, then completion
+before Download. The answer may lack the selected Video or Audio format.
+KeepsChoice requires the selection to survive and permits a save only if
+that mode is available. QuickVideoReadWidens reproduces the switch to All.
+
+QuickVideoQueueReceipt follows a retried whole-post job when Transfers
+already has a Video and a separate queue for that URL. Publish replaces the
+job's record with its own queue under the same id. A restart before the
+write still has the job. A restart after it has one queue with no job to
+retry. Cancel removes only the job or the queue it created.
+QuickVideoQueueGuesses and QuickVideoQueueTwoRecords reject page matching
+and a separate child record.
+
+QuickVideoUndo starts with the queue's own marked download, a preexisting
+download that the queue retried, and a row without the queue's mark. Undo
+stops the handoff queue and writes `undoing`. The runner reconciles an
+interrupted or stopped add by its exact mark. The receipt survives an
+unavailable engine snapshot or a kill before all owned removes finish.
+The negative configurations delete the receipt too early, miss an
+interrupted add, or remove a transfer without proof of ownership.
+
+QuickVideoItemReceipt models Video and All recognizing the same identified
+item after a CDN URL changes, without adopting other or unmarked items from
+the page. A mixed-post Video add requires a verified item before it can
+start. An ordinary single-video result also settles an older implicit
+request. A whole-post failure remains available to Retry.
+
+QuickVideoDirectUndo follows both a newly created download and a refresh
+that returned the ID of an existing one. Undo removes the new download
+and preserves the refreshed download and its files.
+
 PostAdmission bounds All to two identified videos around a photo. Choose
 maps to VideoJobs.add, QuickVideoFlow and modeChoices. FirstFormats loses
 the later video when the first has no picture. ReadFirst maps to runVideo

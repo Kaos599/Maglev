@@ -1,0 +1,248 @@
+package com.maglev.engine.share
+
+import com.maglev.engine.share.QuickVideoFlow.Kind
+import com.maglev.engine.videosites.PlaylistQueue
+import com.maglev.engine.videosites.PostMediaAdmission
+import com.maglev.engine.videosites.VideoJobs
+import com.maglev.engine.videosites.VideoSiteInfo
+import com.maglev.engine.videosites.WorkStore
+import com.maglev.engine.videosites.queuePost
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class QuickVideoChoiceTest {
+    @get:Rule val disk = TemporaryFolder()
+
+    private val info = VideoSiteInfo.Info(
+        title = "Trip", id = "clip", site = "Instagram", thumbnail = null, durationSec = null,
+        options = listOf(VideoSiteInfo.Option(
+            "720p", 720, false, false, "mp4", null,
+            VideoSiteInfo.Part("https://example.test/clip.mp4", emptyMap(), null), null,
+        )),
+        videoItems = listOf(VideoSiteInfo.PostVideo(1, null, null, "clip")),
+        photos = (2..6).map { slot ->
+            VideoSiteInfo.Photo("https://example.test/$slot.jpg", null, null, "jpg", slot, null)
+        },
+    )
+    private val tiles = listOf(PostTile(1, false, null, "clip")) +
+        info.photos.map { PostTile(it.position, true, it.preview, it.identity) }
+
+    @Test fun completedReadKeepsExplicitVideoWhenTheFirstItemHasNoPicture() {
+        val available = listOf(Kind.ALL, Kind.AUDIO, Kind.PHOTO)
+        assertEquals(Kind.ALL, QuickVideoFlow.kindAfterRead(null, Kind.VIDEO, available))
+        assertEquals(Kind.VIDEO, QuickVideoFlow.kindAfterRead(Kind.VIDEO, Kind.VIDEO, available))
+        assertFalse(Kind.VIDEO in available)
+    }
+
+    @Test fun completedReadKeepsExplicitAudioWithOrWithoutAnAudioFormat() {
+        for (available in listOf(
+            listOf(Kind.ALL, Kind.VIDEO, Kind.AUDIO, Kind.PHOTO),
+            listOf(Kind.ALL, Kind.VIDEO, Kind.PHOTO),
+        )) {
+            assertEquals(Kind.AUDIO, QuickVideoFlow.kindAfterRead(Kind.AUDIO, Kind.AUDIO, available))
+        }
+        val audio = JSONObject().put("quality", "audio").put("audioOnly", true)
+        val photoOnly = info.copy(options = emptyList(), videoItems = emptyList())
+        assertFalse(queuePost(photoOnly, audio.getString("quality"), audioOnly = audio.getBoolean("audioOnly")))
+    }
+
+    @Test fun replacingTheJobLeavesExactlyOneOwnedReceiptAfterReload() {
+        val directory = disk.newFolder()
+        val id = "job-trip"
+        val page = "https://www.instagram.com/p/choice/"
+        val job = JSONObject().put("id", id).put("kind", "job").put("url", page).put("state", "adding")
+        val unrelated = JSONObject().put("id", "queue-other").put("kind", "queue").put("pageUrl", page)
+        val queue = JSONObject().put("id", id).put("kind", "queue").put("pageUrl", page).put("parentJob", id)
+        WorkStore().save(directory, unrelated)
+        WorkStore().save(directory, job)
+        val before = checkNotNull(WorkStore().load(directory, id))
+        assertFalse(PlaylistQueue.isJobReceipt(before, id))
+        assertFalse(PlaylistQueue.isJobReceipt(unrelated, id))
+
+        WorkStore().save(directory, queue)
+        val restored = WorkStore()
+        val receipt = checkNotNull(restored.load(directory, id))
+        assertTrue(PlaylistQueue.isJobReceipt(receipt, id))
+        assertFalse(PlaylistQueue.isJobReceipt(receipt, "job-other"))
+        assertEquals(setOf(id, "queue-other"), restored.all(directory).map { it.getString("id") }.toSet())
+        restored.delete(directory, id)
+        assertNull(WorkStore().load(directory, id))
+        assertEquals("queue-other", WorkStore().all(directory).single().getString("id"))
+    }
+
+    @Test fun videoChoiceQueuesNoPhotosFromMixedPost() {
+        val job = JSONObject().put("quality", "720p").put("videoOnly", true)
+        assertTrue(info.mixed)
+        assertEquals(6, tiles.size)
+        assertEquals("https://example.test/clip.mp4", VideoSiteInfo.pick(info, "720p")?.video?.url)
+        assertFalse("Video must bypass the six-item post queue", queuesPost(job))
+    }
+
+    @Test fun pausedVideoJobKeepsItsChoiceAfterReloadAndReread() {
+        val job = JSONObject().put("id", "job-trip").put("kind", "job").put("quality", "720p")
+            .put("state", "adding").put("answer", "{}").put("queued", true).put("videoOnly", true)
+        val directory = disk.newFolder()
+        WorkStore().save(directory, job)
+        val store = WorkStore()
+        val reloaded = checkNotNull(store.load(directory, "job-trip"))
+        reloaded.put("state", "waiting").remove("answer")
+        store.save(directory, reloaded)
+        val waiting = checkNotNull(WorkStore().load(directory, "job-trip"))
+        assertTrue(waiting.getBoolean("queued"))
+        assertFalse("A reread must still bypass the mixed-post queue", queuesPost(waiting))
+    }
+
+    @Test fun audioAndLegacyJobsKeepTheirExistingRouting() {
+        assertFalse(queuesPost(JSONObject().put("quality", "audio")))
+        assertTrue(queuesPost(JSONObject().put("quality", "720p")))
+    }
+
+    @Test fun completedVideoSettlesOnlyFailedVideoForItsPage() {
+        val page = "https://www.instagram.com/p/choice/"
+        fun job(id: String, quality: String = "720p", url: String = page, videoOnly: Boolean = false): JSONObject =
+            JSONObject().put("id", id).put("kind", "job").put("state", "failed")
+                .put("url", url).put("quality", quality).apply { if (videoOnly) put("videoOnly", true) }
+
+        val completed = job("completed", videoOnly = true)
+        val jobs = listOf(
+            job("failed-all"), job("failed-video", videoOnly = true), job("failed-audio", quality = "audio"),
+            job("another-page", url = "https://www.instagram.com/p/other/", videoOnly = true),
+            job("active-video", videoOnly = true).put("state", "waiting"), completed,
+        )
+        assertEquals(listOf("failed-video"), VideoJobs.settledFailedJobs(jobs, completed, audio = false))
+        assertEquals(listOf("failed-all"), VideoJobs.settledFailedJobs(jobs, job("legacy"), audio = false))
+    }
+
+    @Test fun directUndoOwnsOnlyTheNewDownloadInAnAddReply() {
+        val created = mapOf("ok" to true, "id" to "video")
+        assertEquals("video", VideoJobs.newDownloadId(created))
+        assertNull(VideoJobs.newDownloadId(created + ("refreshed" to true)))
+        assertNull(VideoJobs.newDownloadId(created + ("ok" to false)))
+        assertNull(VideoJobs.newDownloadId(created - "id"))
+    }
+
+    @Test fun videoAndAllAgreeOnTheItemAfterItsCdnUrlChanges() {
+        val page = "https://www.instagram.com/p/choice/"
+        val allEntry = postEntries(listOf(tiles.first()), tiles.size, "Trip", true) { slot, _ -> "$page?img_index=$slot" }.single()
+        val clip = allEntry.getValue("id")
+        val moved = info.copy(videoItems = listOf(info.videoItems.single().copy(position = 4)))
+        val freshRead = moved.copy(options = moved.options.map {
+            it.copy(video = it.video.copy(url = "https://example.test/clip.mp4?signature=rotated"))
+        })
+        val video = checkNotNull(PostMediaAdmission.fromVideoRead(page, freshRead))
+        val inAll = PostMediaAdmission(allEntry.getValue("url"), clip)
+        fun transfer(link: String, origin: String?) =
+            mapOf("page_url" to link, "origin" to origin, "state" to "finished", "sound" to false)
+
+        val fromAll = transfer(allEntry.getValue("url"), "queue-old:$clip")
+        assertTrue(video.hasCopy(listOf(fromAll)))
+        assertTrue(inAll.hasCopy(listOf(transfer(page, video.entryId))))
+        assertFalse(video.hasCopy(listOf(fromAll - "origin")))
+        assertFalse(video.hasCopy(listOf(fromAll + ("origin" to VideoSiteInfo.postId(4, false, "other")))))
+        assertFalse(video.hasCopy(listOf(fromAll + ("page_url" to "${page}other"))))
+        assertFalse(video.hasCopy(listOf(fromAll + ("sound" to true))))
+        assertNull(PostMediaAdmission.fromVideoRead(page, freshRead.copy(id = "missing")))
+        assertNull(PostMediaAdmission.fromVideoRead("$page?img_index=1", freshRead))
+        assertNull(PostMediaAdmission.fromVideoRead(page, freshRead.copy(videoItems = listOf(
+            freshRead.videoItems.single(), freshRead.videoItems.single().copy(position = 5),
+        ))))
+    }
+
+    @Test fun ordinaryVideoSettlesBothWaysToRequestTheSinglePicture() {
+        fun failed(id: String, explicit: Boolean) = JSONObject().put("id", id)
+            .put("url", "https://www.youtube.com/watch?v=abcd").put("kind", "job").put("state", "failed")
+            .put("videoOnly", explicit)
+        val implicit = failed("implicit", false)
+        val explicit = failed("explicit", true)
+        val wholePost = failed("whole-post", false).put("wholePost", true)
+        val failures = listOf(implicit, explicit, wholePost)
+        assertEquals(listOf("implicit", "explicit"), VideoJobs.settledFailedJobs(
+            failures, failed("success", false), audio = false, ordinaryVideo = true,
+        ))
+        assertEquals(listOf("implicit", "explicit"), VideoJobs.settledFailedJobs(
+            failures, failed("success", true), audio = false, ordinaryVideo = true,
+        ))
+        assertEquals(listOf("explicit"), VideoJobs.settledFailedJobs(
+            failures, failed("success", true), audio = false,
+        ))
+    }
+
+    @Test fun postUndoAdoptsOnlyProvenAddsAndNeverRemovesPreexisting() {
+        val qid = "job-trip"
+        fun entry(id: String, result: String, download: String? = null, preexisting: Boolean = false) = JSONObject()
+            .put("id", id).put("kind", "video").put("result", result).put("downloadId", download).put("preexisting", preexisting)
+        val entries = JSONArray(listOf(
+            entry("cut-off", "adding"), entry("stopped-add", "stopped"),
+            entry("live", "added", "own-live"), entry("retried", "added", "existing", preexisting = true),
+            entry("stale-id", "added", "different-queue"),
+        ))
+        val queue = JSONObject().put("id", qid).put("kind", "queue").put("parentJob", qid)
+            .put("state", "undoing").put("entries", entries)
+        fun row(id: String, origin: String) = mapOf("id" to id, "origin" to origin)
+        val snapshot = mapOf("ok" to true, "downloads" to listOf(
+            row("own-cut-off", "$qid:cut-off") + ("kept_existing" to false),
+            row("own-stopped", "$qid:stopped-add") + ("kept_existing" to true),
+            row("own-live", "$qid:live"),
+            row("existing", "$qid:retried"), row("different-queue", "queue-other:stale-id"),
+            row("same-item", "cut-off"),
+        ))
+        val deleted = mutableListOf<Pair<String, Boolean>>()
+        var committed: Set<String> = emptySet()
+        val done = PlaylistQueue.finishUndoWith(
+            q = queue,
+            snap = snapshot,
+            remove = { id, _, withFiles -> deleted.add(id to withFiles); mapOf("ok" to true) },
+            retryDelay = {},
+            commit = { ids, finished -> assertTrue(finished); committed = ids },
+        )
+        assertTrue(done)
+        assertEquals(listOf("own-cut-off" to true, "own-stopped" to false, "own-live" to false), deleted)
+        assertEquals(setOf("cut-off", "stopped-add", "live"), committed)
+    }
+
+    @Test fun postUndoWaitsForEngineAndKeepsFailedRemovesForRetry() {
+        val qid = "job-interrupted"
+        val directory = disk.newFolder()
+        val q = JSONObject().put("id", qid).put("kind", "queue").put("parentJob", qid).put("state", "undoing")
+            .put("entries", JSONArray(listOf(JSONObject().put("id", "clip").put("result", "stopped"))))
+        WorkStore().save(directory, q)
+        assertFalse(PlaylistQueue.finishUndoWith(
+            q = q, snap = mapOf("ok" to true), remove = { _, _, _ -> error("snapshot is incomplete") },
+            retryDelay = {}, commit = { _, _ -> error("receipt must remain") },
+        ))
+        val snapshot = mapOf("ok" to true, "downloads" to listOf(mapOf("id" to "ours", "origin" to "$qid:clip")))
+        assertFalse(PlaylistQueue.finishUndoWith(
+            q = checkNotNull(WorkStore().load(directory, qid)), snap = snapshot,
+            remove = { id, _, _ -> assertEquals("ours", id); mapOf("ok" to false, "code" to "MOVING") },
+            retryDelay = {}, commit = { _, _ -> error("failed remove must remain recoverable") },
+        ))
+        val restored = checkNotNull(WorkStore().load(directory, qid))
+        assertEquals("undoing", restored.getString("state"))
+        assertTrue(PlaylistQueue.finishUndoWith(
+            q = restored, snap = snapshot,
+            remove = { id, _, _ -> assertEquals("ours", id); mapOf("ok" to true) },
+            retryDelay = {}, commit = { ids, finished -> assertEquals(setOf("clip"), ids); assertTrue(finished) },
+        ))
+    }
+
+    @Test fun allKeepsOnlyCheckedItemsAndPhotoModeExcludesVideo() {
+        val selection = PostSelection()
+        selection.set(tiles, false)
+        selection.set(listOf(tiles[0], tiles[2], tiles[4]), true)
+        val all = postEntries(selection.picked(tiles), tiles.size, "Trip", true) { slot, _ -> "post/$slot" }
+        assertEquals(listOf("post/1", "post/3", "post/5"), all.map { it["url"] })
+        assertEquals(listOf("video", "photo", "photo"), all.map { it["kind"] })
+        val photos = postEntries(selection.picked(tiles.filter { it.photo }), tiles.size, "Trip", false) { slot, _ -> "post/$slot" }
+        assertEquals(listOf("post/3", "post/5"), photos.map { it["url"] })
+    }
+
+    private fun queuesPost(job: JSONObject): Boolean =
+        queuePost(info, job.optString("quality", "best"), job.optBoolean("videoOnly"))
+}

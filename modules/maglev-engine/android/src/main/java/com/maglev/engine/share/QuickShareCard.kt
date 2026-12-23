@@ -557,7 +557,7 @@ class QuickShareCard(
                         info.isChecked = c.checked
                     }
                 }
-                setOnClickListener { if (!c.checked) onSegment(i) }
+                setOnClickListener { onSegment(i) }
             }, if (stackModes) LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) else LinearLayout.LayoutParams(0, dp(44), 1f))
         }
         return row
