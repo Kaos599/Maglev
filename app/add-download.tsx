@@ -28,7 +28,7 @@ import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, vid
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
-import { findFinishedDownload } from '../utils/alreadyDownloaded';
+import { findFinishedDownload, findFinishedSpotlight, spotlightPage } from '../utils/alreadyDownloaded';
 import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
@@ -541,7 +541,10 @@ export default function AddDownloadScreen() {
   const nameInvalid = nameProblem !== null;
   const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
   // The same link was downloaded before: say so, and still allow another copy.
-  const already = phase === 'ready' || phase === 'adding' ? findFinishedDownload(urlRef.current, downloads) : null;
+  const spotlight = spotlightPage(urlRef.current, site);
+  const already = phase !== 'ready' && phase !== 'adding' ? null
+    : spotlight ? (privateOpen ? null : findFinishedSpotlight(urlRef.current, spotlight, downloads, !!picked?.audioOnly))
+    : findFinishedDownload(urlRef.current, downloads);
   const alreadyNote = already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null;
 
   // `queued` adds the link paused ("Add to queue"): nothing downloads until it is started from Transfers.
@@ -632,7 +635,8 @@ export default function AddDownloadScreen() {
         : {};
       const base = {
         headers: engineHeaders(picked.video),
-        pageUrl: urlRef.current,
+        pageUrl: spotlight ?? urlRef.current,
+        ...(spotlight && picked.audioOnly ? { sound: true } : {}),
         fromRead: true,
         ...statsOption({
           via: 'video',

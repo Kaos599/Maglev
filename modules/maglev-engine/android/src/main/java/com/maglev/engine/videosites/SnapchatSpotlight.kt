@@ -66,6 +66,38 @@ internal object SnapchatSpotlight {
         return expected == null || expected == page
     }
 
+    private val clipId = Regex("[A-Za-z0-9_-]+")
+
+    /** Never substitute a page supplied by another reader or a redirect to a different clip. */
+    fun verifiedPage(original: String, result: JSONObject): String? {
+        if (result.opt("extractor_key") != "SnapchatSpotlight") return null
+        val id = result.opt("id") as? String ?: return null
+        if (!clipId.matches(id)) return null
+        val page = "https://www.snapchat.com/spotlight/$id"
+        if (result.opt("webpage_url") != page) return null
+        val short = VideoHosts.isSnapchatShort(original)
+        if (short && !clipId.matches(VideoHosts.pathOf(original).removeSuffix("/").substringAfterLast('/'))) return null
+        return page.takeIf { allowed(original, if (short) null else page) }
+    }
+
+    private val tracking = Regex("utm_.*|si|s|t|feature|ref|ref_src|ref_url|fbclid|igsh|igshid|pp|share|share_id", RegexOption.IGNORE_CASE)
+
+    private fun shortToken(link: String): String? {
+        if (!VideoHosts.isSnapchatShort(link) || !allowed(link, null)) return null
+        val uri = URI(link)
+        if (uri.rawFragment != null || uri.rawQuery?.split('&')?.any { !tracking.matches(it.substringBefore('=')) } == true) return null
+        return uri.rawPath.removeSuffix("/").substringAfterLast('/')
+    }
+
+    /** A saved browser asset can share the same page without being a saved Spotlight clip. */
+    fun matches(row: Map<String, Any?>, original: String, page: String): Boolean {
+        val saved = row["page_url"] as? String ?: return false
+        if (row["from_read"] != true) return false
+        if (saved == original || allowed(saved, page)) return true
+        val token = shortToken(saved) ?: return false
+        return token == shortToken(original)
+    }
+
     /** The published MP4 may have no file extension. Keep its full URL, including query parameters. */
     private fun media(value: String): String? {
         val uri = runCatching { URI(value) }.getOrNull() ?: return null

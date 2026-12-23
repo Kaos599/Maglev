@@ -378,6 +378,21 @@ object VideoJobs {
         }
     }
 
+    /** Rebuild the same choices for both the original add and recovery after a process restart. */
+    private fun savedInfo(c: Context, raw: JSONObject): VideoSiteInfo.Info? = try {
+        VideoSiteInfo.build(raw, QuickSharePrefs.soundLanguage(c), CodecProbe.get(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null }
+    } catch (_: Exception) { null }
+
+    private class TransferPage(private val original: String, result: JSONObject?) {
+        val spotlight = result?.let { SnapchatSpotlight.verifiedPage(original, it) }
+        val page = spotlight ?: original
+
+        fun matches(row: Map<String, Any?>, audio: Boolean, recovering: Boolean = false): Boolean {
+            if (spotlight != null) return SnapchatSpotlight.matches(row, original, spotlight) && isSound(row) == audio
+            return VideoWork.pageLinkMatches(row["page_url"] as? String, original) && (recovering || isSound(row) == audio)
+        }
+    }
+
     /**
      * `JobLooksUp`: a job at `adding` when Android closed Maglev may have reached the engine just before. Found in
      * Transfers by its page link, it's added; otherwise this process adds it now.
@@ -387,10 +402,17 @@ object VideoJobs {
         val url = j.getString("url")
         val list = EngineHost.call { NativeCore.nativeListTorrents() }
         val downloads = if (list["ok"] == true) Json.list(list["downloads"]) else emptyList()
-        if (downloads.any { VideoWork.pageLinkMatches(it["page_url"] as? String, url) }) {
+        val result = if (VideoHosts.isSnapchat(url)) runCatching { JSONObject(j.getString("answer")) }.getOrNull() else null
+        val transfer = TransferPage(url, result)
+        val quality = j.optString("quality", "best")
+        // A requested sound save may have fallen back to video when the reader had no audio option.
+        val info = result?.takeIf { transfer.spotlight != null }?.let { savedInfo(c, it) }
+        val audio = if (info == null) quality == "audio"
+            else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c)).first != null
+        if (downloads.any { transfer.matches(it, audio, recovering = true) }) {
             synchronized(VideoWork.lock) {
                 VideoWork.delete(c, id)
-                clearFailedFor(c, url, id, j.optString("quality") == "audio")
+                clearFailedFor(c, url, id, audio)
             }
             return false
         }
@@ -410,7 +432,8 @@ object VideoJobs {
         if (answer == null || System.currentTimeMillis() - readAt !in 0 until VideoSites.FRESH_MS) {
             return step(c, id, "adding") { it.put("state", "waiting").put("fresh", true); it.remove("answer"); it.remove("readAt") }
         }
-        val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c), CodecProbe.get(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
+        val result = runCatching { JSONObject(answer) }.getOrNull()
+        val info = result?.let { savedInfo(c, it) }
         val quality = j.optString("quality", "best")
         // A post with photos: a photo-only post has no video row to pick, and a mixed one is saved the way the card's All is
         // (every photo and video), so both go to the playlist queue instead of one video. Audio was asked for: one sound stays.
@@ -420,6 +443,7 @@ object VideoJobs {
             if (synchronized(VideoWork.lock) { EngineHost.videoAddHeld(c, id) }) return false
             return addPhotos(c, id, url, info, withVideos = info.mixed && hasVideo, queued = j.optBoolean("queued"))
         }
+        val transfer = TransferPage(url, result)
         val hold: Map<String, Any?> = if (j.optBoolean("queued")) mapOf("paused" to true, "queued" to true) else emptyMap()
         val (audio, option) = if (info == null) null to null else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c))
         if (info == null || (audio == null && option == null)) { fail(c, id, "SITE_NO_FORMAT"); return false }
@@ -429,7 +453,7 @@ object VideoJobs {
         }
         // The engine's own duplicate check compares file links, and a video site's file links change on every read, so a
         // video already in Transfers is found by its page link and kind instead.
-        if (inTransfers(url, audio != null)) { alreadyIn(c, id, audio != null); return false }
+        if (inTransfers(transfer, audio != null)) { alreadyIn(c, id, audio != null); return false }
         // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
         val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
         try {
@@ -440,12 +464,12 @@ object VideoJobs {
                 if (EngineHost.videoAddHeld(c, id)) return false
                 // Another job for this page link may have added it since the check above: one live job at a time is not
                 // enough when a failed job is retried beside a new share, so look again right before the add.
-                if (inTransfers(url, audio != null)) { alreadyIn(c, id, audio != null); return false }
+                if (inTransfers(transfer, audio != null)) { alreadyIn(c, id, audio != null); return false }
                 val res = if (audio != null) {
-                    AudioAdd.add(info, audio, url, null, cover, extra = hold)
+                    AudioAdd.add(info, audio, transfer.page, null, cover, extra = hold)
                 } else {
                     val row = option!!
-                    if (row.stream != null) VideoStreams.add(info, row, url, null, extra = hold) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, null) + hold)
+                    if (row.stream != null) VideoStreams.add(info, row, transfer.page, null, extra = hold) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, transfer.page, null) + hold)
                 }
                 when {
                     res["ok"] == true -> {
@@ -551,13 +575,11 @@ object VideoJobs {
         it.optString("kind") == "job" && it.optString("state") in BUSY && (it.optString("quality") == "audio") == sound && link.matches(it.optString("url"))
     }
 
-    /** True when Transfers already has a download of [url] of the same kind (sound or picture). */
-    private fun inTransfers(url: String, audio: Boolean): Boolean {
+    /** True when Transfers already has a download of [transfer] of the same kind (sound or picture). */
+    private fun inTransfers(transfer: TransferPage, audio: Boolean): Boolean {
         val list = try { EngineHost.call { NativeCore.nativeListTorrents() } } catch (t: Throwable) { return false }
         if (list["ok"] != true) return false
-        return Json.list(list["downloads"]).any {
-            VideoWork.pageLinkMatches(it["page_url"] as? String, url) && isSound(it) == audio
-        }
+        return Json.list(list["downloads"]).any { transfer.matches(it, audio) }
     }
 
     /** True when a Transfers download is sound. The saved kind decides; a download from before it was recorded falls back to its extension. */
