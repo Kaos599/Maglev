@@ -627,40 +627,42 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /soundOnly[\s\S]{0,120}if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
     // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a broken reader says so.
     check('snapchat: Spotlight, short links, stories and profiles are on the list; the home page is not', ['https://www.snapchat.com/spotlight/W7_abc', 'https://www.snapchat.com/@someone/spotlight/W7_abc', 'https://snapchat.com/t/AbCd1234', 'https://story.snapchat.com/p/x', 'https://www.snapchat.com/add/someone', 'https://www.snapchat.com/@someone'].every((u) => V.isVideoLink(u) && V.videoSiteName(u) === 'Snapchat') && !V.isVideoLink('https://www.snapchat.com/'));
-    const { spotlightPage, findFinishedSpotlight } = await import('../utils/alreadyDownloaded.ts');
-    const clip = 'https://www.snapchat.com/spotlight/W7_a-b';
-    const result = { site: 'SnapchatSpotlight', id: 'W7_a-b', webpageUrl: clip };
-    const short = 'https://snapchat.com/t/AbCd1234';
-    const creator = 'https://www.snapchat.com/@someone/spotlight/W7_a-b/?ref=abc';
-    const saved = (pageUrl) => ({ state: 'finished', fromRead: true, pageUrl, urlDisplay: 'https://media.sc-cdn.net/file' });
-    check('snapchat: retain the validated public page for refresh across all entry forms',
-      [short, creator, clip, clip + '?share=1', 'https://www.snapchat.com:443/t/AbCd1234'].every(url => spotlightPage(url, result) === clip));
-    check('snapchat: reject mismatched metadata and unrelated, private or malformed URLs',
-      [clip + 'x', creator.replace('W7', 'w7'), short + '/more', 'https://story.snapchat.com/t/AbCd1234', 'https://example.org/t/AbCd1234', short.replace('https://', 'https://user@')].every(url => spotlightPage(url, result) == null)
-      && [null, { ...result, site: 'Generic' }, { ...result, id: 'other' }, { ...result, webpageUrl: clip + '?ref=abc' }].every(info => spotlightPage(short, info) == null));
-    check('snapchat: warn on finished canonical or creator aliases and exact older shares only',
-      [short, creator, clip].every(url => [creator, clip, url].every(old => findFinishedSpotlight(url, clip, [saved(old)])?.pageUrl === old))
-      && findFinishedSpotlight(short, clip, [saved('https://www.snapchat.com:443/t/AbCd1234/?ref=1')]) != null
-      && !findFinishedSpotlight(short, clip, [saved(short + 'x'), saved(short + '?item=other'), saved(short + '#different'), saved(clip.toLowerCase()), { ...saved(clip), state: 'downloading' }]));
-    const sound = { ...saved(clip), sound: true };
-    const image = { ...saved(clip), fromRead: false };
-    check('snapchat: a browser image or audio track is not the video and video is not audio',
-      !findFinishedSpotlight(short, clip, [image, sound], false)
-      && !findFinishedSpotlight(short, clip, [saved(clip)], true)
-      && findFinishedSpotlight(short, clip, [sound], true) === sound);
-    const oldSound = { ...saved(clip), name: 'clip.M4A' };
-    check('snapchat: audio extensions only stand in for a missing sound flag',
-      findFinishedSpotlight(short, clip, [oldSound], true) === oldSound
-      && !findFinishedSpotlight(short, clip, [oldSound])
-      && findFinishedSpotlight(short, clip, [{ ...oldSound, sound: false }]) != null);
-    const recovery = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt').split('private fun lookUp(')[1].split('private fun add(')[0];
-    check('snapchat: recovery resolves the saved format choice before comparing transfer kind',
-      /kindFor\(.*quality/.test(recovery) && recovery.includes('transfer.matches(it, audio, recovering = true)'));
-    check('snapchat: both forms save the validated page and show the finished file',
-      ['app/add-download.tsx', 'app/download-options.tsx'].every(path => {
-        const form = read(path);
-        return form.includes('spotlightPage(') && form.includes('pageUrl: spotlight ??') && form.includes('findFinishedSpotlight(') && form.includes('notices.addDownload.alreadyDownloaded');
-      }));
+    {
+      const { spotlightPage, findFinishedSpotlight } = await import('../utils/alreadyDownloaded.ts');
+      const clip = 'https://www.snapchat.com/spotlight/W7_a-b';
+      const result = { site: 'SnapchatSpotlight', id: 'W7_a-b', webpageUrl: clip };
+      const short = 'https://snapchat.com/t/AbCd1234';
+      const creator = 'https://www.snapchat.com/@someone/spotlight/W7_a-b/?ref=abc';
+      const saved = (pageUrl) => ({ state: 'finished', fromRead: true, pageUrl, urlDisplay: 'https://media.sc-cdn.net/file' });
+      check('snapchat: retain the validated public page for refresh across all entry forms',
+        [short, creator, clip, clip + '?share=1', 'https://www.snapchat.com:443/t/AbCd1234'].every(url => spotlightPage(url, result) === clip));
+      check('snapchat: reject mismatched metadata and unrelated, private or malformed URLs',
+        [clip + 'x', creator.replace('W7', 'w7'), short + '/more', 'https://story.snapchat.com/t/AbCd1234', 'https://example.org/t/AbCd1234', short.replace('https://', 'https://user@')].every(url => spotlightPage(url, result) == null)
+        && [null, { ...result, site: 'Generic' }, { ...result, id: 'other' }, { ...result, webpageUrl: clip + '?ref=abc' }].every(info => spotlightPage(short, info) == null));
+      check('snapchat: warn on finished canonical or creator aliases and exact older shares only',
+        [short, creator, clip].every(url => [creator, clip, url].every(old => findFinishedSpotlight(url, clip, [saved(old)])?.pageUrl === old))
+        && findFinishedSpotlight(short, clip, [saved('https://www.snapchat.com:443/t/AbCd1234/?ref=1')]) != null
+        && !findFinishedSpotlight(short, clip, [saved(short + 'x'), saved(short + '?item=other'), saved(short + '#different'), saved(clip.toLowerCase()), { ...saved(clip), state: 'downloading' }]));
+      const sound = { ...saved(clip), sound: true };
+      const image = { ...saved(clip), fromRead: false };
+      check('snapchat: a browser image or audio track is not the video and video is not audio',
+        !findFinishedSpotlight(short, clip, [image, sound], false)
+        && !findFinishedSpotlight(short, clip, [saved(clip)], true)
+        && findFinishedSpotlight(short, clip, [sound], true) === sound);
+      const oldSound = { ...saved(clip), name: 'clip.M4A' };
+      check('snapchat: audio extensions only stand in for a missing sound flag',
+        findFinishedSpotlight(short, clip, [oldSound], true) === oldSound
+        && !findFinishedSpotlight(short, clip, [oldSound])
+        && findFinishedSpotlight(short, clip, [{ ...oldSound, sound: false }]) != null);
+      const recovery = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt').split('private fun lookUp(')[1].split('private fun add(')[0];
+      check('snapchat: recovery resolves the saved format choice before comparing transfer kind',
+        /kindFor\(.*quality/.test(recovery) && recovery.includes('transfer.matches(it, audio, recovering = true)'));
+      check('snapchat: both forms save the validated page and show the finished file',
+        ['app/add-download.tsx', 'app/download-options.tsx'].every(path => {
+          const form = read(path);
+          return form.includes('spotlightPage(') && form.includes('pageUrl: spotlight ??') && form.includes('findFinishedSpotlight(') && form.includes('notices.addDownload.alreadyDownloaded');
+        }));
+    }
     check('snapchat: only complete clip and share paths match',
       ['HtTpS://Snapchat.COM/t/AbC/?x=1', 'https://www.snapchat.com/@user/spotlight/W7_a-b/'].every((u) => V.isVideoLink(u))
       && ['t/id/more', 'spotlight/id/more', '@user/spotlight/id/more', 'spotlight/id.jpg', 't/id.jpg'].every((p) => !V.isVideoLink('https://snapchat.com/' + p)));
