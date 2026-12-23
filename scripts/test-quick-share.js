@@ -279,6 +279,21 @@ async function main() {
   check('activity finishes without starting MainActivity for the card', !/startActivity[\s\S]{0,40}MainActivity\.class/.test(act));
   check('activity adds through EngineHost add paths', /EngineHost\.addTorrent|QuickShareAdd\.add/.test(act + read(ENGINE_KT + 'share/QuickShareAdd.kt')));
   const add = read(ENGINE_KT + 'share/QuickShareAdd.kt');
+  check('only matching file metadata can offer repair instead of Open',
+    add.includes('cls.kind == ShareKind.TORRENT_FILE && meta["can_repair"] == true') &&
+    add.includes('if (info.canRepair) return null') && act.includes('info.canRepair -> CardState'));
+  check('torrent buttons and stale taps both wait for inspection and only Restore can repair',
+    act.includes('addButton(CardAction.RESTORE, QuickShareText.REPAIR') &&
+    act.includes('CardAction.RESTORE -> download(restore = true)') &&
+    act.includes('info.allowsTorrentAction(loaded, action == CardAction.RESTORE, queued)') &&
+    act.includes('!info.allowsTorrentAction(loaded, restore, queued)') &&
+    add.includes('loaded && restore == canRepair && !(restore && queued)'));
+  check('the card binds restore at tap time, before worker dispatch, without share stats or queue options',
+    /val repairHash = .*info.*[\s\S]*?worker.execute[\s\S]*?repairHash = repairHash/.test(act) &&
+    /if \(repairHash != null\)[\s\S]*?EngineHost.addTorrent\(.*mapOf\("repair_info_hash" to repairHash\)\)/.test(add));
+  check('repair confirmation takes precedence over a fresh add notice',
+    add.includes('res["repaired"] == true') && /out.repaired ->.*QuickShareText.REPAIRED/.test(act));
+
   check('add path reuses addTorrent and addDownload', /EngineHost\.addTorrent\(/.test(add) && /EngineHost\.addDownload\(/.test(add));
   check('add path starts the engine and the service', /EngineHost\.ensureStarted\(\)/.test(add) && /BackgroundStart\.start\(/.test(add));
   check('EngineHost exposes ensureStarted', /fun ensureStarted\(/.test(read(ENGINE_KT + 'EngineHost.kt')));

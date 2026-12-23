@@ -96,33 +96,42 @@ impl MaglevEngine {
                 )
             })
             .await;
-            if !self.owns_handle(h) {
-                waiting.insert(id);
-                continue;
-            }
             let Ok(verdict) = verdict else {
                 waiting.insert(id);
                 continue;
             };
-            self.meta.lock().update(&id, |m| {
-                // A recheck or a folder move in between replaced the gate: this verdict is for the old one.
-                if m.gate != gate {
-                    return;
-                }
-                m.gate.clear();
-                m.ready = Some(ReadyFiles { ready: verdict.ready, of });
-                // Joined with another app's files a take-over left (set at the add), so one answer covers both.
-                m.mismatch.extend(verdict.mismatch.iter().copied());
-                m.mismatch.sort_unstable();
-                m.mismatch.dedup();
-                if !m.mismatch.is_empty() {
-                    m.health = Some(HEALTH_FILES_MISMATCH.to_string());
-                    m.queued = false;
-                }
-            });
-            self.save_meta();
+            if !self.publish_gate_verdict(h, &gate, of, &verdict) {
+                waiting.insert(id);
+            }
         }
         waiting
+    }
+
+    pub(super) fn publish_gate_verdict(&self, h: &Handle20, gate: &[u32], of: u32, verdict: &GateVerdict) -> bool {
+        let id = h.info_hash().as_string();
+        let mut meta = self.meta.lock();
+        // Remove reserves under this lock before touching the session. Check
+        // both the reservation and handle identity at the point of publication.
+        if self.admitting.lock().contains_key(&id) || !self.owns_handle(h)
+            || !meta.get(&id).is_some_and(|m| m.gate.as_slice() == gate)
+        {
+            return false;
+        }
+        meta.update(&id, |m| {
+            m.gate.clear();
+            m.ready = Some(ReadyFiles { ready: verdict.ready, of });
+            // Joined with another app's files a take-over left (set at the add), so one answer covers both.
+            m.mismatch.extend(verdict.mismatch.iter().copied());
+            m.mismatch.sort_unstable();
+            m.mismatch.dedup();
+            if !m.mismatch.is_empty() {
+                m.health = Some(HEALTH_FILES_MISMATCH.to_string());
+                m.queued = false;
+            }
+        });
+        drop(meta);
+        self.save_meta();
+        true
     }
 }
 

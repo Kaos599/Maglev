@@ -21,6 +21,9 @@ pub struct FileEntry {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Metadata {
+    /// Only local metadata matching a deferred row may pass the duplicate prompt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_repair: bool,
     pub info_hash: String,
     pub name: String,
     pub total_bytes: u64,
@@ -227,11 +230,21 @@ pub struct Detail {
     pub piece_length: u32,
 }
 
+// Only omission means an ordinary add. Explicit null is a malformed confirmation.
+fn repair_hash<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct AddOptions {
     /// Android releases this ticket after its queue mark is settled.
     pub host_ticket: Option<String>,
+    /// Pause all count from when Android started this add, before reading its source.
+    pub host_pause_epoch: Option<u64>,
+    /// A Restore confirmation must never fall through to a new transfer.
+    #[serde(default, deserialize_with = "repair_hash")]
+    pub repair_info_hash: Option<String>,
     pub only_files: Option<Vec<u32>>,
     pub paused: bool,
     pub output_folder: Option<String>,

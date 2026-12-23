@@ -23,11 +23,15 @@ object QuickShareAdd {
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
     private val BUSY_STATUSES = setOf(429, 503)
 
-    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?)
+    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?, val canRepair: Boolean = false) {
+        /** An early or stale queue tap cannot grant permission to restore a saved torrent. */
+        fun allowsTorrentAction(loaded: Boolean, restore: Boolean, queued: Boolean): Boolean =
+            loaded && restore == canRepair && !(restore && queued)
+    }
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
     data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean)
-    data class Outcome(val ok: Boolean, val code: String?, val duplicate: Boolean, val serviceBlocked: Boolean)
+    data class Outcome(val ok: Boolean, val code: String?, val duplicate: Boolean, val serviceBlocked: Boolean, val repaired: Boolean = false)
 
     /** Starts the engine from Rust's saved config when this process has no engine yet. True when it is running. */
     fun startEngine(c: Context): Boolean {
@@ -102,6 +106,7 @@ object QuickShareAdd {
                 Json.long(meta["total_bytes"]).takeIf { it > 0 },
                 Json.list(meta["files"]).size.takeIf { it > 0 },
                 (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
+                canRepair = cls.kind == ShareKind.TORRENT_FILE && meta["can_repair"] == true,
             )
         }
         ShareKind.FILE_LINK -> (askServer(cls.source ?: "", PROBE_MS) as? Answer.File)?.info ?: Info(null, null, null, null)
@@ -195,6 +200,8 @@ object QuickShareAdd {
 
     /** The torrent or download already in Maglev for this source, with how far it is. Null when it is new. */
     fun findExisting(cls: ShareClass, info: Info): Existing? {
+        // The core checked the local file against the deferred row and checks again on add.
+        if (info.canRepair) return null
         val list = EngineHost.call { NativeCore.nativeListTorrents() }
         if (list["ok"] != true) return null
         if (cls.kind == ShareKind.FILE_LINK) {
@@ -240,19 +247,21 @@ object QuickShareAdd {
      * Adds the source. Starts the engine and the foreground service first (the card is on screen, so Android allows it).
      * A refused service start is reported, not hidden: the add still happens.
      */
-    fun add(c: Context, cls: ShareClass, localTorrent: String?, signedIn: Boolean = false, paused: Boolean = false): Outcome {
+    fun add(c: Context, cls: ShareClass, localTorrent: String?, signedIn: Boolean = false, paused: Boolean = false, repairHash: String? = null): Outcome {
         if (!startEngine(c)) return Outcome(false, "ENGINE_UNAVAILABLE", false, false)
         // A paused add (Add to queue) has nothing to run, so it does not start the foreground service: the service
         // would only be turned off again at once.
         val serviceStarted = paused || BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         val hold: Map<String, Any?> = if (paused) mapOf("paused" to true, "queued" to true) else emptyMap()
-        val res = if (cls.kind == ShareKind.FILE_LINK) {
+        val res = if (repairHash != null) {
+            EngineHost.addTorrent(localTorrent ?: cls.source ?: "", mapOf("repair_info_hash" to repairHash))
+        } else if (cls.kind == ShareKind.FILE_LINK) {
             EngineHost.addDownload(cls.source ?: "", (if (signedIn) signInOptions(c, cls.source ?: "") else emptyMap()) + mapOf("stats" to mapOf("via" to "share")) + hold)
         } else {
             EngineHost.addTorrent(localTorrent ?: cls.source ?: "", mapOf("stats" to mapOf("via" to "share")) + hold)
         }
         val ok = res["ok"] == true
         val code = res["code"] as? String
-        return Outcome(ok, code, code == "DUPLICATE", !serviceStarted)
+        return Outcome(ok, code, code == "DUPLICATE", !serviceStarted, repaired = ok && res["repaired"] == true)
     }
 }

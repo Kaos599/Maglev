@@ -27,7 +27,7 @@ pub struct SerializedTorrent {
     #[serde(skip)]
     torrent_bytes: Bytes,
     trackers: HashSet<String>,
-    output_folder: PathBuf,
+    pub(crate) output_folder: PathBuf,
     only_files: Option<Vec<usize>>,
     is_paused: bool,
     // The web seeds of the torrent, including the ones added at run time and without the ones

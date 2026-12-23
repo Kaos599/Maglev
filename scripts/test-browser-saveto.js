@@ -15,6 +15,20 @@ function check(name, cond, extra) {
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 async function main() {
+  const { saveCardPreview } = await import('../utils/saveChoice.ts');
+  const pending = {
+    rootDisplay: 'Card', isStagingRoot: true, folders: { video: 'Videos' }, detectedFolder: 'Videos',
+    storageStatus: { safUnverified: true, safLost: false, typeFolders: [] },
+  };
+  for (const kind of ['type', 'auto', 'default']) {
+    const { destination, note } = saveCardPreview({ ...pending, choice: { kind, id: 'video' } });
+    check(kind + ' preview avoids promising an unverified folder', destination === 'Card' && /couldn’t check/i.test(note));
+  }
+  const other = saveCardPreview({ ...pending, choice: { kind: 'folder', path: 'Phone' } });
+  check('an explicit folder is independent of a slow default', other.destination === 'Phone' && !/couldn’t check/i.test(other.note));
+  const verified = saveCardPreview({ ...pending, choice: { kind: 'auto' }, storageStatus: { safUnverified: false } });
+  check('a verified preview recovers its type folder', verified.destination === 'Card/Videos');
+
   const s = await import('../components/browser/saveTo.ts');
   const R = '/storage/emulated/0/Download/Maglev';
 

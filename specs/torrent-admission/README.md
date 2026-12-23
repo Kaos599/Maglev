@@ -129,8 +129,7 @@ add. A second hash can receive a control action even if installation stalls.
 `LockedHost` fails immediately if unrelated controls require the install to
 return. `EarlyVisibility` exposes the unmarked row in one step. Settlement
 assumes the file and session operations finish. Control availability does
-not require that assumption. Process death discards a ticket and preserves
-the paused state as described in [Add to queue](../add-to-queue/README.md).
+not require that assumption. A process restart exposes unfinished ticket rows paused.
 
 ## Pause all during an Android add
 
@@ -139,14 +138,71 @@ and a free scheduler slot. Request increments the Android counter. PauseAll
 represents the completed list and pause operation. Sample reads the counter
 inside `NotStarted.held` in `EngineHost.addLocalTorrent`. With no intervening
 request, Release runs under that same lock, so a new Pause all sees the row.
-Otherwise the ticket stays hidden while the lock is released. Rust applies
-the user pause and clears the ticket together under the metadata lock.
+Otherwise Rust applies the user pause and clears the ticket together under
+the metadata lock.
 Tick represents the first eligible scheduler pass. `LatePause` lets Tick
 start a missed row before a separate pause call, breaking NoStartAfterPause
 in five steps. Fair calls settle and an ordinary unpaused add can run.
 The Rust release regression runs that tick before Android can do more work.
 
+`ResumeHandoff.tla` starts with an unfinished Restore published as queued and
+splits the scheduler tick into admission and physical start. A tap ordered
+after the final ticket epoch read can reach the queued worker during either
+step. `apply_lift_admitted` keeps the row queued through `ensure_running`,
+then clears the queue for the same user generation. `pause_async` marks the
+user pause and waits for an admitted scheduler resume before stopping the
+handle. The tap still only advances the atomic epoch.
+
+`ResumeHandoffEarlyClear.cfg` lets the bulk list miss a physically paused row
+with its queue flag already cleared. `ResumeHandoffNoFence.cfg` lets Pause
+finish before an admitted resume can start. Both violate `NoStartAfterPause`.
+The model assumes the native operations finish. The Rust regression holds the
+scheduler just before unpause and checks both the list state and Pause completion
+at that point.
+
 Control availability here concerns waiting for installation and session
 persistence. The existing `save_meta` path holds the shared metadata lock
 through the file flush. A stalled flush can delay `listWithMarks` and
 controls behind it. The models assume metadata operations finish.
+
+## Recovering a missing Android reply
+
+`HostTicket.tla` covers one fresh add or explicit Restore, one Pause all and
+a restart. Commit puts the completed receipt under the ticket. Kotlin can
+read it again after losing the first reply. Mark represents the queue and
+Pause all decisions that must precede release. Finish returns an acknowledgement
+only after saving. A rejected finish or unavailable receipt leads to Abandon,
+which exposes the row stopped. Restart uses the unfinished marker to do the same.
+The model assumes either the abandonment call can reach Rust or the engine restarts.
+
+- `MarkedOrStopped` rejects releasing an unmarked row when the add reply is lost.
+- `NoFalseSuccess` rejects reporting a failed finish as a completed add.
+- `PauseBeforeStart` covers both a Pause all that missed the deferred row and one that reads the row after release, before its first tick. A ready Restore publishes as queued while its handle is still paused. `HostTicketUnqueuedRestore.cfg` rejects exposing that handle as an untagged pause.
+- `CommittedRowReturns` checks that the row eventually becomes visible.
+
+`TicketSession.tla` lets a finish caller keep an old engine reference while
+shutdown and replacement proceed. `CurrentSessionOwnsCheckpoint` requires
+that only the current generation can write its checkpoint.
+`TicketSessionStale.cfg` allows the captured caller to overwrite the new
+checkpoint. Rust checks shutdown under the metadata lock before saving a
+ticket. Shutdown waits for earlier writes and saves its final checkpoint before
+the next session opens the directory.
+
+`PauseTicketFinish.tla` splits the checkpoint from publication. Pause all can
+advance the epoch while the checkpoint is being written. The final read keeps
+the ticket hidden if a tap arrived and Kotlin still owes the membership mark.
+`PauseTicketLate.cfg` rejects publishing a running torrent in that interval.
+`PauseTicketUnmarked.cfg` rejects publishing it paused without membership.
+The write keeps the ticket on disk. A restart before the later checkpoint
+exposes it paused.
+
+The Rust tests in `engine/tests/host_ticket.rs` cover receipt recovery, storage
+failure, restart, an old engine callback, and Pause all both immediately after
+publication and at the end of a checkpoint for a direct add or Restore.
+
+Android's `nativeNotifyTorrentPauseAll(J)V` advances the epoch without waiting
+for the engine or its locks. Kotlin sends the original count as
+`host_pause_epoch`. `NativeCore.nativeFinishTorrentAdd` wraps
+`nativeFinishTorrentAddV3(Ljava/lang/String;ZZ)I`. Its results are failed
+(`0`), published (`1`), and pause membership required (`2`). The loader
+requires `nativeTorrentTicketAbiVersion()I` to return `3`.

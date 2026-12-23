@@ -32,7 +32,7 @@ import { takePrefetchedMetadata } from '../components/search/metadataCache';
 import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
 import { pageUrlOption } from '../components/browser/pageUrlOption';
 import { cachedTorrentSource, removeCachedTorrent } from '../components/browser/torrentFile';
-import { queueCopy, torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, folderViewCopy, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
+import { quickShareCopy, queueCopy, torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, folderViewCopy, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
 import { recognisedLink } from '../utils/linkRecognised';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
@@ -106,7 +106,7 @@ export default function AddTorrentScreen() {
   const [fileUnreadable, setFileUnreadable] = useState(false);
   const lastAdd = useRef<(() => void) | null>(null);
   /** The newest doAdd and startNow, so a retry sends the folder and files on screen, not the ones of the failed try. */
-  const latestAdd = useRef<{ doAdd: (onlyAll: boolean, queued?: boolean) => Promise<void>; startNow: () => Promise<void> }>({ doAdd: async () => {}, startNow: async () => {} });
+  const latestAdd = useRef<{ doAdd: (onlyAll: boolean, queued?: boolean, repairHash?: string) => Promise<void>; startNow: () => Promise<void> }>({ doAdd: async () => {}, startNow: async () => {} });
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   /** Files marked "Download first". Skip is an unchecked file. */
   const [firsts, setFirsts] = useState<Set<number>>(new Set());
@@ -357,7 +357,7 @@ export default function AddTorrentScreen() {
       }
       if (mine !== token.current) return;
       if (res.ok) {
-        if (telemetry.torrents.some((t) => t.id === res.infoHash)) {
+        if (!res.canRepair && telemetry.torrents.some((t) => t.id === res.infoHash)) {
           showDuplicate(res.infoHash);
           return;
         }
@@ -713,8 +713,10 @@ export default function AddTorrentScreen() {
   };
 
   // `queued` adds the torrent paused ("Add to queue"): nothing downloads until it is started from Transfers.
-  const doAdd = async (onlyAll: boolean, queued = false) => {
-    lastAdd.current = () => void latestAdd.current.doAdd(onlyAll, queued);
+  const doAdd = async (onlyAll: boolean, queued = false, repairHash?: string) => {
+    // A stale queue or download callback must never act as Restore.
+    if (meta?.canRepair ? queued || !repairHash || repairHash !== meta.infoHash : repairHash !== undefined) return;
+    lastAdd.current = () => void latestAdd.current.doAdd(onlyAll, queued, repairHash);
     setAddError(null);
     setAddStopped(false);
     setQueuedAdd(queued);
@@ -730,7 +732,7 @@ export default function AddTorrentScreen() {
     let res;
     const { folder: outputFolder, ...place } = saveOptions(save.target);
     try {
-      res = await addTorrent(sourceRef.current, {
+      res = repairHash !== undefined ? await addTorrent(sourceRef.current, { repairInfoHash: repairHash }) : await addTorrent(sourceRef.current, {
         onlyFiles,
         filePriorities,
         paused: queued,
@@ -745,6 +747,14 @@ export default function AddTorrentScreen() {
       return;
     }
     if (res.ok) {
+      if (res.repaired) {
+        if (leftRef.current) return;
+        setPhase('added');
+        haptic('commit');
+        showNotice({ message: notices.addTorrent.repaired });
+        router.replace('/');
+        return;
+      }
       save.remember();
       // A queued torrent asks for subtitles when it is started, not now.
       if (meta && subs.show && videoFiles.length > 0 && !queued) {
@@ -771,7 +781,7 @@ export default function AddTorrentScreen() {
     }
     setAddError(failAdd(res) || notices.addTorrent.addFailed);
     haptic('fail');
-    save.noteAddFailure(res.code);
+    if (repairHash === undefined) save.noteAddFailure(res.code);
     setPhase(meta ? 'preview' : 'timeout');
   };
 
@@ -861,7 +871,7 @@ export default function AddTorrentScreen() {
   const sortFolders = settings.storage.sortByType.folders;
 
   useEffect(() => {
-    if ((phase !== 'preview' && phase !== 'adding') || !meta || !sortEnabled || debridView?.state === 'ready') {
+    if ((phase !== 'preview' && phase !== 'adding') || !meta || meta.canRepair || !sortEnabled || debridView?.state === 'ready') {
       setPreviewFolder(null);
       return;
     }
@@ -941,7 +951,7 @@ export default function AddTorrentScreen() {
   const stagingFactor = freeSpace?.mode === 'staging' ? 2 : 1;
   const admission: AdmissionOutcome | null =
     // A TorBox file list without sizes has nothing to measure against free space.
-    meta && freeBytes !== null && selectedBytes > 0 && !(debridOn && !sizesKnown)
+    meta && !meta.canRepair && freeBytes !== null && selectedBytes > 0 && !(debridOn && !sizesKnown)
       ? admit({
           freeBytes,
           pendingNeed,
@@ -955,6 +965,23 @@ export default function AddTorrentScreen() {
   // ---------- Preview ----------
   if ((phase === 'preview' || phase === 'adding') && meta) {
     const adding = phase === 'adding' || sending;
+    const addFailureBanner = addError ? (
+      addStopped ? (
+        <Banner tone="danger" title={empty.engineStopped.title} body={addError} actionLabel={START_ENGINE_LABEL} onAction={() => void startEngineAndRetry()} actionBeside />
+      ) : (
+        <Banner tone="danger" title={banners.addTorrent.addFailed.title} body={addError} />
+      )
+    ) : null;
+    if (meta.canRepair) {
+      return (
+        <Screen title={quickShareCopy.repair} onBack={close} scroll contentStyle={styles.inputContent}>
+          {riskyBanner}
+          <EmptyBlock icon="file" title={meta.name} body={quickShareCopy.repairNote} />
+          {addFailureBanner}
+          <Button label={quickShareCopy.repair} loading={adding} disabled={adding} onPress={() => doAdd(true, false, meta.infoHash)} />
+        </Screen>
+      );
+    }
     const boxState = tickState(browser.view.visible, selected);
     const room = admission ? roomBytes(admission, stagingFactor) : 0;
     const biggestFirst = () => {
@@ -1001,13 +1028,7 @@ export default function AddTorrentScreen() {
         {debridOn ? null : subs.node}
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         {sendError}
-        {addError && !debridView ? (
-          addStopped ? (
-            <Banner tone="danger" title={empty.engineStopped.title} body={addError} actionLabel={START_ENGINE_LABEL} onAction={() => void startEngineAndRetry()} actionBeside />
-          ) : (
-            <Banner tone="danger" title={banners.addTorrent.addFailed.title} body={addError} />
-          )
-        ) : null}
+        {!debridView && addFailureBanner}
       </View>
     );
 

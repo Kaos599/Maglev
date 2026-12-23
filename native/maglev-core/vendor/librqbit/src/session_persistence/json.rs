@@ -84,32 +84,16 @@ impl JsonSessionPersistenceStore {
         }
     }
 
-    async fn flush(&self) -> anyhow::Result<()> {
-        // we don't need the write lock technically, but we need to stop concurrent modifications
-        let db_content = self.db_content.write().await;
-        let tmp_filename = format!("{}.tmp", self.db_filename.to_str().unwrap());
-        let mut tmp = tokio::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&tmp_filename)
-            .await
-            .with_context(|| format!("error opening {tmp_filename:?}"))?;
-        trace!(?tmp_filename, "opened temp file");
-
-        let mut buf = Vec::new();
-        serde_json::to_writer(&mut buf, &*db_content).context("error serializing")?;
-
-        trace!(?tmp_filename, "serialized DB as JSON");
-        tmp.write_all(&buf)
-            .await
+    // Run under the database lock on a blocking thread. A cancellable file
+    // operation could outlive the lock or skip the in-memory rollback.
+    fn flush(&self, db_content: &SerializedSessionDatabase) -> anyhow::Result<()> {
+        let tmp_filename = self.db_filename.with_extension("json.tmp");
+        let data = serde_json::to_vec(db_content).context("error serializing")?;
+        std::fs::write(&tmp_filename, data)
             .with_context(|| format!("error writing {tmp_filename:?}"))?;
-        trace!(?tmp_filename, "wrote to temp file");
-
-        tokio::fs::rename(&tmp_filename, &self.db_filename)
-            .await
+        std::fs::rename(&tmp_filename, &self.db_filename)
             .context("error renaming persistence file")?;
-        trace!(filename=?self.db_filename, "wrote persistence");
+        trace!(?tmp_filename, "wrote persistence");
         Ok(())
     }
 
@@ -159,7 +143,11 @@ impl JsonSessionPersistenceStore {
             .map(|i| i.torrent_bytes.clone())
             .unwrap_or_default();
 
-        if write_torrent_file && !torrent_bytes.is_empty() {
+        // A new add has no previous sidecar to protect. A saved-row retry
+        // must never truncate the only metadata that can restore that row.
+        let writes_sidecar = write_torrent_file && !torrent_bytes.is_empty();
+        let replaces_sidecar = writes_sidecar && self.db_content.read().await.torrents.contains_key(&id);
+        if writes_sidecar && !replaces_sidecar {
             let torrent_bytes_file = self.torrent_bytes_filename(&torrent.info_hash());
             match tokio::fs::OpenOptions::new()
                 .create(true)
@@ -179,10 +167,43 @@ impl JsonSessionPersistenceStore {
             }
         }
 
-        self.db_content.write().await.torrents.insert(id, st);
-        self.flush().await?;
-
-        Ok(())
+        let mut db = self.db_content.write().await;
+        // A removed handle can finish a metadata update after its ID has been reused.
+        // Only a new store may create a row, and neither write may replace another hash.
+        match db.torrents.get(&id) {
+            Some(current) if current.info_hash != st.info_hash => bail!("torrent ID changed owner"),
+            None if !write_torrent_file => bail!("torrent was removed"),
+            _ => {}
+        }
+        // A move can reuse both ID and hash. Check the live handle under the
+        // JSON lock so a metadata update cannot race past the replacement store.
+        if !write_torrent_file {
+            let current = torrent.shared().session.upgrade()
+                .and_then(|session| session.get(TorrentIdOrHash::Id(id)));
+            if !current.is_some_and(|owner| std::sync::Arc::ptr_eq(&owner, torrent)) {
+                bail!("torrent handle changed owner");
+            }
+        }
+        self.spawner.block_in_place(|| {
+            if replaces_sidecar {
+                // The old and new metadata describe the same hash. A crash
+                // before the JSON rename still leaves that hash restorable.
+                let filename = self.torrent_bytes_filename(&st.info_hash);
+                let tmp = filename.with_extension("torrent.tmp");
+                std::fs::write(&tmp, &torrent_bytes).context("writing replacement torrent metadata")?;
+                std::fs::rename(&tmp, &filename).context("installing replacement torrent metadata")?;
+            }
+            let previous = db.torrents.insert(id, st);
+            if let Err(err) = self.flush(&db) {
+                if let Some(old) = previous {
+                    db.torrents.insert(id, old);
+                } else {
+                    db.torrents.remove(&id);
+                }
+                return Err(err);
+            }
+            Ok(())
+        })
     }
 }
 
@@ -207,8 +228,9 @@ impl BitVFactory for JsonSessionPersistenceStore {
     async fn clear(&self, id: TorrentIdOrHash) -> anyhow::Result<()> {
         let h = self.to_hash(id).await?;
         let filename = self.bitv_filename(&h);
-        tokio::fs::remove_file(&filename)
-            .await
+        // No pending unlink can outlive a cancelled Recheck and erase the
+        // bitfield written by its next attempt.
+        self.spawner.block_in_place(|| std::fs::remove_file(&filename))
             .with_context(|| format!("error removing {filename:?}"))
     }
 
@@ -258,27 +280,28 @@ impl SessionPersistenceStore for JsonSessionPersistenceStore {
 
     async fn delete(&self, id: TorrentId) -> anyhow::Result<()> {
         debug!(?id, "attempting to delete");
-        // BIG NOTE: DO NOT inline this variable. Otherwise Rust doesn't drop the lock and it deadlocks
-        // when calling flush - because let bindings prolong the duration.
-        let removed = self.db_content.write().await.torrents.remove(&id);
-        if let Some(t) = removed {
-            debug!(?id, "deleted from in-memory db, flushing");
-            self.flush().await?;
+        let mut db = self.db_content.write().await;
+        self.spawner.block_in_place(|| {
+            let t = db.torrents.remove(&id)
+                .with_context(|| format!("error deleting: didn't find torrent id={id}"))?;
+            if let Err(err) = self.flush(&db) {
+                db.torrents.insert(id, t);
+                return Err(err);
+            }
+            // Finish private cleanup in this poll. The caller can now detach
+            // without a cancellation point after the JSON row was removed.
             for tf in [
                 self.torrent_bytes_filename(&t.info_hash),
                 self.bitv_filename(&t.info_hash),
             ] {
-                if let Err(e) = tokio::fs::remove_file(&tf).await {
+                if let Err(e) = std::fs::remove_file(&tf) {
                     warn!(error=?e, filename=?tf, "error removing");
                 } else {
                     debug!(filename=?tf, "removed");
                 }
             }
-        } else {
-            bail!("error deleting: didn't find torrent id={id}")
-        }
-
-        Ok(())
+            Ok(())
+        })
     }
 
     async fn get(&self, id: TorrentId) -> anyhow::Result<SerializedTorrent> {

@@ -4,27 +4,41 @@ use super::*;
 
 use crate::source::MagnetInfo;
 
-/// A losing duplicate or a cancelled add must release only its own reservation.
+/// Keeps the hash out of governance until its membership and settings agree.
 pub(super) struct AdmissionGuard {
     admitting: Arc<Mutex<HashMap<String, usize>>>,
     id: String,
 }
 
 impl AdmissionGuard {
+    // Positive entries count overlapping installs. A removal is exclusive and
+    // also closes task registration before the pending row is cleaned up.
+    const REMOVING: usize = 0;
+
     pub(super) fn new(engine: &MaglevEngine, id: &str) -> Self {
         *engine.admitting.lock().entry(id.to_owned()).or_default() += 1;
         Self { admitting: engine.admitting.clone(), id: id.to_owned() }
+    }
+
+    /// The caller checks for existing ownership while holding the metadata lock.
+    pub(super) fn for_removal(engine: &MaglevEngine, id: &str) -> Self {
+        let previous = engine.admitting.lock().insert(id.to_owned(), Self::REMOVING);
+        debug_assert!(previous.is_none());
+        Self { admitting: engine.admitting.clone(), id: id.to_owned() }
+    }
+
+    fn is_removing(engine: &MaglevEngine, id: &str) -> bool {
+        engine.admitting.lock().get(id) == Some(&Self::REMOVING)
     }
 }
 
 impl Drop for AdmissionGuard {
     fn drop(&mut self) {
         let mut admitting = self.admitting.lock();
-        if let Some(count) = admitting.get_mut(&self.id) {
-            *count -= 1;
-            if *count == 0 {
-                admitting.remove(&self.id);
-            }
+        match admitting.get_mut(&self.id) {
+            Some(count) if *count > 1 => *count -= 1,
+            Some(_) => { admitting.remove(&self.id); }
+            None => {}
         }
     }
 }
@@ -324,7 +338,14 @@ impl MaglevEngine {
             }
         })??;
         drop(guard);
+        // A magnet cannot supply replacement bytes. A retry already installing
+        // a live handle is also a duplicate, even before admission finishes.
+        let can_repair = matches!(src, Source::File(_))
+            && self.session.is_restore_deferred(&r.info_hash)
+            && self.find(Self::parse_id(&r.info_hash)?.1).is_none()
+            && !self.debrid.has_hash(&r.info_hash);
         Ok(Metadata {
+            can_repair,
             info_hash: r.info_hash,
             name: r.name,
             total_bytes: r.total_bytes,
@@ -469,7 +490,9 @@ impl MaglevEngine {
         // check and the reservation with delete, leaving all I/O outside the lock.
         if let Some((id, publication)) = pending {
             let meta = self.meta.lock();
-            if id != r.info_hash || !meta.contains(id) || !self.owns_pending_attempt(id) {
+            if id != r.info_hash || !meta.contains(id) || AdmissionGuard::is_removing(self, id)
+                || !self.owns_pending_attempt(id)
+            {
                 return Err(EngineError::not_found());
             }
             *publication = Some(AdmissionGuard::new(self, id));
@@ -612,7 +635,7 @@ impl MaglevEngine {
     }
 
     pub(crate) fn is_known(&self, id: &str, hash: Id20) -> bool {
-        self.find(hash).is_some() || self.meta.lock().contains(id)
+        self.session.is_restore_deferred(id) || self.find(hash).is_some() || self.meta.lock().contains(id)
     }
 
     /// Add from the app. A torrent a debrid job already fetches is refused: two copies of the same download would
@@ -644,18 +667,30 @@ impl MaglevEngine {
         options_json: &str,
         check_debrid: bool,
     ) -> Result<AddResult, EngineError> {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err(EngineError::not_initialized());
+        }
         let mut opts: AddOptions = if options_json.trim().is_empty() || options_json.trim() == "null" {
             AddOptions::default()
         } else {
             serde_json::from_str(options_json)
                 .map_err(|_| EngineError::internal("The download options couldn't be read"))?
         };
+        let pause_epoch = opts.host_pause_epoch.unwrap_or_else(torrent_pause_epoch);
         if opts.sort.is_none() {
             opts.sort = Some(self.config.lock().sort_by_type.enabled);
         }
         opts.stats = opts.stats.take().and_then(|t| t.cleaned());
         let src = parse_source(source)?;
+        let stale_repair = || EngineError::new(
+            ErrorCode::InvalidState,
+            "The torrent or its file changed. Open the original .torrent file again.",
+        );
+        if opts.repair_info_hash.is_some() && (!check_debrid || !matches!(src, Source::File(_))) {
+            return Err(stale_repair());
+        }
         let now = now_secs();
+        let ticket = opts.host_ticket.clone();
 
         let initial_meta = |pending: Option<PendingAdd>| TorrentMeta {
             host_ticket: opts.host_ticket.clone(),
@@ -675,9 +710,12 @@ impl MaglevEngine {
             ..Default::default()
         };
 
-        match &src {
+        let result = match &src {
             Source::Magnet(m) => {
                 let (id, hash) = Self::parse_id(&m.info_hash)?;
+                if self.session.is_restore_deferred(&id) {
+                    return Err(EngineError::duplicate(id));
+                }
                 if self.is_known(&id, hash) {
                     let merged = self.merge_duplicate_trackers(&id, &m.trackers);
                     return Err(EngineError::duplicate_merged(id, merged));
@@ -698,10 +736,9 @@ impl MaglevEngine {
                     foreign_left: Vec::new(),
                     total_bytes: 0,
                 };
-                if self.claim_fresh(&id, initial_meta(Some(pending.clone()))).is_none() {
-                    return Err(EngineError::duplicate(id));
-                }
-                self.save_meta();
+                let claim = self.claim_fresh(&id, initial_meta(Some(pending.clone())))
+                    .ok_or_else(|| EngineError::duplicate(id.clone()))?;
+                self.save_fresh_ticket(&id, ticket.as_deref())?;
                 if opts.down_limit_bps.is_some() || opts.up_limit_bps.is_some() {
                     self.remember_limits(
                         &id,
@@ -711,14 +748,15 @@ impl MaglevEngine {
                         ),
                     );
                 }
-                self.spawn_pending(id.clone(), pending);
-                Ok(AddResult {
+                self.register_pending(id.clone(), pending, Some(claim));
+                AddResult {
+                    repaired: false,
                     info_hash: id.clone(),
                     id,
                     needs_choice: None,
                     hold_reason: None,
                     existing: None,
-                })
+                }
             }
             Source::Url(_) | Source::File(_) => {
                 let resolved = self.run(
@@ -726,6 +764,28 @@ impl MaglevEngine {
                     self.resolve_source(&src, source, Some(Duration::from_secs(45))),
                 )??;
                 let (id, hash) = Self::parse_id(&resolved.info_hash)?;
+                let deferred = self.session.is_restore_deferred(&id);
+                // Only Restore submits the preview hash. If removal wins after
+                // validation, retry_saved fails under the runtime lock.
+                if let Some(expected) = &opts.repair_info_hash {
+                    if expected != &id || !deferred || self.find(hash).is_some() || self.debrid.has_hash(&id) {
+                        return Err(stale_repair());
+                    }
+                    self.retry_saved_with_ticket(&id, hash, Some(resolved.torrent_bytes), opts.host_ticket.as_deref())?;
+                    return self.record_torrent_add(ticket.as_deref(), pause_epoch, AddResult {
+                        repaired: true,
+                        info_hash: id.clone(),
+                        id,
+                        needs_choice: None,
+                        hold_reason: None,
+                        existing: None,
+                    });
+                }
+                // Queue, automatic shares and background adds have no authority
+                // to restore a previously active transfer or change its trackers.
+                if deferred {
+                    return Err(EngineError::duplicate(id));
+                }
                 if check_debrid && self.debrid.has_hash(&id) {
                     return Err(EngineError::duplicate_in_debrid(id));
                 }
@@ -739,7 +799,7 @@ impl MaglevEngine {
                 }
                 let claim = self.claim_fresh(&id, initial_meta(None))
                     .ok_or_else(|| EngineError::duplicate(id.clone()))?;
-                self.save_meta();
+                self.save_fresh_ticket(&id, ticket.as_deref())?;
                 let owner = self.clone();
                 let install = async move { owner.install_fresh(claim, resolved, opts).await };
                 // Only resolution has a deadline. Once local publication starts, Android
@@ -752,34 +812,116 @@ impl MaglevEngine {
                 } else {
                     (None, None)
                 };
-                Ok(AddResult {
+                AddResult {
+                    repaired: false,
                     info_hash: id.clone(),
                     id,
                     needs_choice: held.then(|| HEALTH_FILES_FOREIGN.to_string()),
                     hold_reason,
                     existing,
-                })
+                }
             }
-        }
+        };
+        self.record_torrent_add(ticket.as_deref(), pause_epoch, result)
     }
 
-    /// The host may unwind without an id. Only its own ticket can expose a row.
-    pub fn finish_torrent_add(&self, ticket: &str, pause_for_all: bool) {
+    fn save_fresh_ticket(&self, id: &str, ticket: Option<&str>) -> Result<(), EngineError> {
+        if ticket.is_none() {
+            self.save_meta();
+            return Ok(());
+        }
         let mut meta = self.meta.lock();
-        let Some(row) = meta.data.torrents.values_mut().find(|m| m.host_ticket.as_deref() == Some(ticket)) else {
-            return;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            meta.remove(id);
+            return Err(EngineError::not_initialized());
+        }
+        if let Err(e) = meta.save() {
+            warn!("could not save torrent add ticket: {e}");
+            meta.remove(id);
+            return Err(EngineError::internal("Maglev couldn't save this torrent. Try again."));
+        }
+        Ok(())
+    }
+
+    fn record_torrent_add(
+        &self, ticket: Option<&str>, pause_epoch: u64, result: AddResult,
+    ) -> Result<AddResult, EngineError> {
+        if let Some(ticket) = ticket {
+            let mut meta = self.meta.lock();
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return Err(EngineError::not_initialized());
+            }
+            let row = meta.get_mut(&result.id)
+                .filter(|row| row.host_ticket.as_deref() == Some(ticket))
+                .ok_or_else(EngineError::not_found)?;
+            row.host_pause_epoch = Some(pause_epoch);
+            row.host_add_result = Some(Box::new(result.clone()));
+        }
+        Ok(result)
+    }
+
+    pub fn recover_torrent_add(&self, ticket: &str) -> Result<AddResult, EngineError> {
+        self.meta.lock().data.torrents.values()
+            .find(|m| m.host_ticket.as_deref() == Some(ticket))
+            .and_then(|m| m.host_add_result.as_deref().cloned())
+            .ok_or_else(EngineError::not_found)
+    }
+
+    /// Release only the owning ticket. A late Pause all must have its Android membership before release.
+    pub(crate) fn finish_torrent_add(&self, ticket: &str, pause_for_all: bool, abandon: bool) -> TorrentTicketFinish {
+        self.finish_torrent_add_with_epoch(ticket, pause_for_all, abandon, torrent_pause_epoch)
+    }
+
+    pub(super) fn finish_torrent_add_with_epoch(
+        &self, ticket: &str, pause_for_all: bool, abandon: bool, read_pause_epoch: impl FnOnce() -> u64,
+    ) -> TorrentTicketFinish {
+        let mut meta = self.meta.lock();
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return TorrentTicketFinish::Failed;
+        }
+        let Some((id, row)) = meta.data.torrents.iter_mut().find(|(_, m)| m.host_ticket.as_deref() == Some(ticket)) else {
+            return TorrentTicketFinish::Failed;
         };
-        // The handle starts paused. A tick that can see it released must
-        // already see the user pause, even if Android never calls back.
-        if pause_for_all {
+        if !abandon && row.host_add_result.is_none() {
+            return TorrentTicketFinish::Failed;
+        }
+        let id = id.clone();
+        let previous = row.clone();
+        if pause_for_all || abandon {
             Self::mark_user_paused(row);
         }
-        row.host_ticket = None;
-        if pause_for_all {
-            meta.mark_dirty();
-            drop(meta);
-            self.save_meta();
+        let pause_epoch = row.host_pause_epoch.filter(|_| {
+            !pause_for_all && !abandon
+                && !matches!(row.paused_by.as_deref(), Some(PAUSED_BY_USER | PAUSED_BY_SEED_LIMIT))
+                && !matches!(row.health.as_deref(), Some(
+                    HEALTH_FILES_CHANGED | HEALTH_FILES_MISSING | HEALTH_FILES_FOREIGN | HEALTH_FILES_MISMATCH | HEALTH_NO_PEERS
+                ))
+                && row.last_error.is_none()
+                && !row.pending.as_ref().and_then(|pending| pending.only_files.as_ref()).is_some_and(Vec::is_empty)
+                && !Id20::from_str(&id).ok().and_then(|hash| self.find(hash)).is_some_and(|h| nothing_selected(&h))
+        });
+
+        // Keep the ticket on disk through the slow write. A restart before the next checkpoint
+        // will expose it paused, including when a late tap leaves this handoff unfinished.
+        if let Err(e) = meta.save() {
+            warn!("could not finish torrent add ticket: {e}");
+            if !abandon {
+                meta.insert(&id, previous);
+                return TorrentTicketFinish::Failed;
+            }
         }
+
+        // This read orders publication against a Pause all tap. The metadata lock still hides
+        // the row from lists and the scheduler. There is no disk work after the decision.
+        if pause_epoch.is_some_and(|sampled| read_pause_epoch() > sampled) {
+            return TorrentTicketFinish::PauseRequired;
+        }
+        meta.update(&id, |row| {
+            row.host_ticket = None;
+            row.host_pause_epoch = None;
+            row.host_add_result = None;
+        });
+        TorrentTicketFinish::Published
     }
 
     pub(super) fn claim_fresh(&self, id: &str, initial: TorrentMeta) -> Option<AdmissionGuard> {
@@ -828,17 +970,27 @@ impl MaglevEngine {
         }
     }
 
-    /// The task is spawned and registered under the `pending_tasks` lock, so `delete` either finds it and
-    /// aborts it or ran before it and removed the record, which `run_pending` checks for. The task's own
-    /// clean-up waits for the same lock, so it can't run before the registration it undoes.
     pub(super) fn spawn_pending(self: &Arc<Self>, id: String, pending: PendingAdd) {
+        self.register_pending(id, pending, None);
+    }
+
+    /// Register under the same locks as Remove. A fresh magnet keeps its claim
+    /// until its settings are saved and its task can take over.
+    fn register_pending(self: &Arc<Self>, id: String, pending: PendingAdd, claim: Option<AdmissionGuard>) {
+        let meta = self.meta.lock();
+        if AdmissionGuard::is_removing(self, &id)
+            || meta.get(&id).and_then(|m| m.pending.as_ref()) != Some(&pending)
+        {
+            return;
+        }
         let me = self.clone();
         let task_id = id.clone();
         let mut tasks = self.pending_tasks.lock();
-        let jh = self.handle.spawn(async move {
+        let task = self.handle.spawn(async move {
             me.run_pending(id, pending).await;
         });
-        tasks.insert(task_id, jh);
+        tasks.insert(task_id, task);
+        drop(claim);
     }
 
     /// Called with metadata locked, in the same lock order as expiry. A retry
@@ -884,6 +1036,8 @@ impl MaglevEngine {
             let resolved = self.resolve_source(&src, &pending.source, None).await?;
             let opts = AddOptions {
                 host_ticket: None,
+                host_pause_epoch: None,
+                repair_info_hash: None,
                 only_files: pending.only_files.clone(),
                 paused: false,
                 output_folder: pending.output_folder.clone(),
@@ -998,6 +1152,10 @@ impl MaglevEngine {
                 .collect()
         };
         for (id, mut p) in todo {
+            // A crash can leave both the pending add and its saved session row.
+            if self.session.is_restore_deferred(&id) {
+                continue;
+            }
             let in_session = Self::parse_id(&id)
                 .ok()
                 .and_then(|(_, h)| self.find(h))
@@ -1264,7 +1422,9 @@ impl MaglevEngine {
                     let old = current.to_string_lossy().into_owned();
                     self.meta.lock().update(&id, |m| {
                         m.old_folder = Some(old);
-                        m.health = None;
+                        if is_mismatch && m.health.as_deref() == Some(HEALTH_FILES_MISMATCH) {
+                            m.health = None;
+                        }
                         m.mismatch.clear();
                         m.kept_aside.clear();
                         m.ready = None;

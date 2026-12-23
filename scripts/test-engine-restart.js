@@ -33,8 +33,8 @@ const native = {
   },
   setGovernance: async () => ({ ok: true }),
   setGlobalLimits: async () => ({ ok: true }),
-  addTorrent: async () => {
-    calls.push({ m: 'addTorrent' });
+  addTorrent: async (source, options) => {
+    calls.push({ m: 'addTorrent', source, options });
     return running ? { ok: true, id: 'a', info_hash: 'h' } : { ok: false, code: 'NOT_INITIALIZED', message: "The download engine isn't running yet." };
   },
   listTorrents: async () => {
@@ -81,6 +81,15 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     check('a: init ran once with the last config', inits().length === 1 && JSON.stringify(inits()[0].cfg) === JSON.stringify(cfg), inits());
     check('a: add was tried twice (original, retry)', count('addTorrent') === 2, count('addTorrent'));
     check('a: later calls do not restart again', (await b.listTorrents()).ok && inits().length === 1);
+  }
+
+  {
+    const b = await fresh();
+    running = false;
+    await b.addTorrent('content://fixture', { repairInfoHash: 'saved' });
+    const attempts = calls.filter(c => c.m === 'addTorrent');
+    check('a repair stays bound to the preview hash across a native restart', attempts.length === 2 &&
+      attempts.every(c => c.source === 'content://fixture' && JSON.stringify(c.options) === '{"repair_info_hash":"saved"}'), attempts);
   }
 
   // (b) concurrent calls: one init
@@ -170,6 +179,8 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     check('h: restart() after a failed boot brings the engine up', r.ok === true && b.engineStatus.kind === 'ready', { r, s: b.engineStatus });
   }
 
+  // Run the native handoff checks outside this test's fake module loader.
+  require('node:child_process').execFileSync(process.execPath, [require.resolve('./test-host-torrent-ticket')], { stdio: 'inherit' });
   console.log(failed ? `\n${failed} FAILED` : '\nall passed');
   process.exit(failed || process.exitCode ? 1 : 0);
 })();
@@ -265,8 +276,10 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /val waiting = st == "needs_link"\s*\n\s*if \(st in setOf\("downloading", "queued", "resolving"\) \|\| heldByRule \|\| waiting\)/.test(pauseAllSrc) &&
     /failed\+\+\s*\} else if \(waiting\) \{[\s\S]{0,300}if \(d\["keeps_pause"\] != true && !NotStarted\.waits\(marks, key, d\)\) stopped\.add\(key\)\s*\} else if/.test(pauseAllSrc) &&
     !/if \(!byYou\)/.test(pauseAllSrc));
-  ok('Resume all clears the mark of a download waiting for its link, and only what Pause all stopped from the notification',
-    /\} else if \(keepsPause\(d\)\) \{[\s\S]{0,400}if \(only != null && DownloadNoticeModel\.keyOfDownload\(id\) !in only\) continue\s*\n\s*call \{ NativeCore\.nativeResumeDownload\(id\) \}/.test(fnBody(host, 'fun resumeAll(')) &&
+  const downloadResumes = fnBody(host, 'fun resumeAll(').split('for (d in downloadRows)')[1] ?? '';
+  ok('Resume all clears a waiting link’s bulk mark on success without counting it as started',
+    /val key = DownloadNoticeModel\.keyOfDownload\(id\)\s*if \(only != null && key !in only\) continue\s*val waiting = keepsPause\(d\)/.test(downloadResumes) &&
+    /if \(!paused && !waiting\) continue[\s\S]*?val res = call \{ NativeCore\.nativeResumeDownload\(id\) \}\s*if \(hostPauseAll\.completeResume\(key, res\) && !waiting\)/.test(downloadResumes) &&
     /private fun keepsPause\(d: Map<String, Any\?>\): Boolean = d\["state"\] == "needs_link" && d\["keeps_pause"\] == true/.test(host));
   const stopTap = fnBody(host, 'fun shutdownFromNotification(');
   const resumeTap = fnBody(host, 'fun resumeAllFromNotification(');
@@ -313,7 +326,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /if \(stopping\.get\(\) \|\| pauseAlls\.get\(\) != pauseAllsBefore\) \{\s*stopped = true\s*break/.test(startQueuedSrc) &&
     /val res = if \(torrent\) resumeTorrent\(id\) else resumeDownload\(id\)/.test(startQueuedSrc) && !startQueuedSrc.includes('lifecycleLock') &&
     /private fun shutdownAndExit\(userStop: Boolean = false\) \{\s*scope\.launch/.test(host) &&
-    /if \(byYou\) pauseAlls\.incrementAndGet\(\)/.test(pauseAllSrc) &&
+    /if \(byYou\) pauseAllRequested\(\)/.test(pauseAllSrc) &&
     /val res = pauseAll\(byYou = false\)/.test(pending) &&
     /pauseAllRequested\(\)\s*c\?\.let \{\s*prefs\(it\)\.edit\(\)\.putBoolean\(KEY_STOP_PENDING, true\)\.putBoolean\(KEY_USER_PAUSED_ALL, true\)/.test(exit));
   ok('tapping Tap to download starts Maglev again after Stop Maglev',

@@ -14,7 +14,7 @@ use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use parking_lot::Mutex;
 
-use crate::engine::MaglevEngine;
+use crate::engine::{notify_torrent_pause_all, MaglevEngine, TorrentTicketFinish};
 use crate::error::{ok_empty, ok_envelope, panic_envelope, result_envelope, EngineError};
 use crate::mp3::{Mp3Encoder, Mp3Error, Mp3Spec};
 use crate::mp4_tags::{Mp4TagError, Mp4Tags};
@@ -247,20 +247,55 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddTorrent(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFinishTorrentAdd(
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRecoverTorrentAdd(
+    mut env: JNIEnv,
+    _class: JClass,
+    ticket: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &ticket) {
+        Some(ticket) => guarded(|| with_engine(|e| result_envelope(e.recover_torrent_add(&ticket)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// This probe is required before Android can issue any ticketed adds.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTorrentTicketAbiVersion(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    3
+}
+
+/// Called on the tapping thread. This path must never take the engine or metadata locks.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNotifyTorrentPauseAll(
+    _env: JNIEnv,
+    _class: JClass,
+    epoch: jlong,
+) {
+    if epoch >= 0 {
+        notify_torrent_pause_all(epoch as u64);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFinishTorrentAddV3(
     mut env: JNIEnv,
     _class: JClass,
     ticket: JString,
     pause_for_all: jboolean,
-) -> jstring {
-    let out = match read_str(&mut env, &ticket) {
-        Some(ticket) => guarded(|| with_engine(|e| {
-            e.finish_torrent_add(&ticket, pause_for_all != 0);
-            ok_empty()
-        })),
-        None => bad_argument(),
-    };
-    reply(&mut env, &out)
+    abandon: jboolean,
+) -> jint {
+    let Some(ticket) = read_str(&mut env, &ticket) else { return TorrentTicketFinish::Failed as jint };
+    let engine = ENGINE.lock().clone();
+    // A primitive acknowledgement cannot fail allocating a Java string after release.
+    catch_unwind(AssertUnwindSafe(|| {
+        engine.map_or(TorrentTicketFinish::Failed, |e| {
+            e.finish_torrent_add(&ticket, pause_for_all != 0, abandon != 0)
+        })
+    })).unwrap_or(TorrentTicketFinish::Failed) as jint
 }
 
 #[no_mangle]
