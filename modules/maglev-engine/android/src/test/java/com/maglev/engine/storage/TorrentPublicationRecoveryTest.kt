@@ -190,6 +190,8 @@ class TorrentPublicationRecoveryTest {
         assertEquals(EarlierFile.WAIT, folder.earlier(saved, made))
         // The folder answers and only this file doesn't. It stays where it is and the copy takes a free name.
         assertEquals(EarlierFile.ANOTHER_NAME, TorrentPublications.earlierFile(saved, null, { null }, { true }))
+        // That copy can't be read either: it waits, so a folder full of unreadable files never fills up with copies.
+        assertEquals(EarlierFile.WAIT, TorrentPublications.earlierFile(saved, null, { null }, { true }, aside = true))
         // Without a proof the next try would find the same file again, so another name each time would never end.
         assertEquals(EarlierFile.WAIT, TorrentPublications.earlierFile(null, null, { null }, { true }))
     }

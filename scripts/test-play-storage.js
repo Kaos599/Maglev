@@ -272,6 +272,14 @@ async function main() {
       /emit\("onFilesLeft", mapOf\("count" to count, "folder" to /.test(host));
     check('a changed identity is settled by the bytes, never refused before they are compared',
       /TorrentPublications\.earlierFile\(/.test(tcopy) && !/UNPROVEN_TORRENT_COPY/.test(tcopy) && !/previous\?\.unresolved/.test(copyOne));
+    const retry = host.slice(host.indexOf('fun retryCopyDeletes('), host.indexOf('private fun saveTorrentCopyProofs('));
+    check('a delete tried again leaves a file another torrent uses now',
+      /keepSharedCopies\(c, "", owed\)/.test(retry) && /val proofs = \(owed - shared\.toSet\(\)\)/.test(retry) &&
+      retry.indexOf('keepSharedCopies(') < retry.indexOf('deleteProvenTorrentDocument('));
+    const checked = host.slice(host.indexOf('fun checkThenResume('), host.indexOf('private fun stagedImportBusy('));
+    check('Resume refuses before the check when a staged file that held data is gone',
+      /when \(stagedDataGone\(id\)\) \{\s*true -> return Json\.failure/.test(checked) &&
+      checked.indexOf('stagedDataGone(id)') < checked.indexOf('recoverStagingCheck('));
     // A record keeps the folder it was written in; a copy, a delete or a removal never reads it against another one.
     check('the record keeps its folder and clears with the others', /KEY_COPIED_FILES_TREE = "copied_files_tree:"/.test(sm) && /fun copiedFilesTree\(/.test(sm) && /KEY_COPIED_FILES_TREE \+ id\)\) \{ ed\.remove/.test(sm) && /putString\(KEY_COPIED_FILES_TREE \+ id, tree\)/.test(sm));
     const recFn = sm.slice(sm.indexOf('fun recordCopiedFile('), sm.indexOf('/** True once a copy of [id] into the user'));

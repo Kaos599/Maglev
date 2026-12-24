@@ -1,6 +1,7 @@
 package com.maglev.engine.service
 
 import com.maglev.engine.canClearStagedFreeWitness
+import com.maglev.engine.stagedDataGone
 import com.maglev.engine.stagedFilesMissing
 import org.junit.Assert.*
 import org.junit.Rule
@@ -126,6 +127,23 @@ class StagedCleanupTest {
         assertEquals(true, stagedFilesMissing(snapshot, rows, { true }) { folder, path -> File(folder, path).isFile })
         assertEquals(false, stagedFilesMissing(snapshot, rows, { false }) { _, _ -> null })
         assertEquals(false, stagedFilesMissing(snapshot + ("paused_by" to "user"), rows, { true }) { _, _ -> null })
+    }
+
+    @Test fun pauseAllOnAFreedTorrentStillShowsThatItsDataIsGone() {
+        val dir = files.newFolder("freed")
+        File(dir, "kept").writeText("data")
+        // Pause all has replaced the reason it stopped, so only the files say where the data went.
+        val snapshot = mapOf("output_folder" to dir.path, "paused_by" to "user")
+        fun row(path: String, progress: Long, included: Boolean = true) =
+            mapOf("path" to path, "included" to included, "progress_bytes" to progress)
+        val look = { folder: String, path: String -> File(folder, path).isFile as Boolean? }
+        assertEquals(true, stagedDataGone(snapshot, listOf(row("kept", 4), row("freed", 4)), { true }, look))
+        // Nothing was lost: a file not started yet, a skipped one, and a torrent with no file list yet.
+        assertEquals(false, stagedDataGone(snapshot, listOf(row("kept", 4), row("new", 0), row("skipped", 4, false)), { true }, look))
+        assertEquals(false, stagedDataGone(snapshot, null, { true }, look))
+        assertEquals(false, stagedDataGone(snapshot, listOf(row("freed", 4)), { false }, look))
+        assertNull(stagedDataGone(snapshot, listOf(row("freed", 4)), { true }) { _, _ -> null })
+        assertNull(stagedDataGone(null, listOf(row("freed", 4)), { true }, look))
     }
 
     private fun reserveCleanup(poll: Any, target: File): (() -> Unit)? {

@@ -337,34 +337,7 @@ pub fn unchanged(stamp: &Stamp, fresh: &File, temp: &Path) -> bool {
 /// Renames `from` to `to` only while nothing is at `to`: the other app may have made the file again, and a plain
 /// rename would replace it. Fails with `AlreadyExists` then.
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-        let (a, b) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
-        const RENAME_NOREPLACE: libc::c_uint = 1;
-        // SAFETY: both paths are valid NUL-terminated strings; the call only reads them.
-        let rc = unsafe {
-            libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), RENAME_NOREPLACE)
-        };
-        if rc == 0 {
-            return Ok(());
-        }
-        let e = io::Error::last_os_error();
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            return Err(e);
-        }
-        // Older kernels and some file systems lack the flag: fall through to link and unlink. Android's app seccomp
-        // filter has allowed renameat2 since it began in Android 8 (bionic SECCOMP_WHITELIST.TXT), and Android 7 has
-        // no filter, so an old phone answers with an error (ENOSYS) and never kills the app.
-    }
-    match std::fs::hard_link(from, to) {
-        Ok(()) => std::fs::remove_file(from),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
-        // No links either (some FUSE layers): look, then rename. The gap is one system call wide.
-        Err(_) if to.symlink_metadata().is_err() => std::fs::rename(from, to),
-        Err(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
-    }
+    crate::moves::rename_no_replace(from, to)
 }
 
 /// Puts a complete copy whose original is deleted beside a file that came back at the real name: renamed to the first

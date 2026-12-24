@@ -912,6 +912,7 @@ object SafStorageManager {
                 proof = earlierProof, now = provenOld,
                 whole = { if (ownEntry != null && sameBytes(context, ownEntry.node, source)) true else wholeOrNull(context, ownEntry.node, source) },
                 folderReads = { listChildrenOrNull(context, dir) != null },
+                aside = !ownEntry.name.equals(parts.last(), ignoreCase = true),
             )
             when (verdict) {
                 // [provenOld] is null for a borrowed file, so nothing can delete it for this torrent.

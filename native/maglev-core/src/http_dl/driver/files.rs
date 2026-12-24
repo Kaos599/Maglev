@@ -1,14 +1,14 @@
 //! The files of a finished or removed download: final names, stream parts and deleting what is left.
 
 use super::*;
-use super::publication::rename_exclusive;
+use crate::moves::{hard_link, rename_no_replace};
 use std::io::Read;
 
 // ---- files --------------------------------------------------------------------------------------------------------
 
 /// Renames the part file to its final name (a free one if that is taken) and removes the sidecar.
 pub(super) fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
-    finish_files_with(rec, |from, to| std::fs::hard_link(from, to), |_, _| {})
+    finish_files_with(rec, hard_link, |_, _| {})
 }
 
 /// Restore an interrupted rename-only publication before looking up the unfinished row's checkpoint.
@@ -18,12 +18,24 @@ pub(super) fn recover_final_part(rec: &DlRecord) {
         return;
     }
     let pinned = dir.join("part");
-    if publication::read_regular(&pinned).and_then(|file| checked_identity(&file, Some(identity))).is_err() {
+    let part = part_path(Path::new(&rec.folder), &rec.name);
+    // Stopped before the part moved here: only the name was reserved, and an empty file would block the next finish.
+    if publication::drop_empty(&pinned) {
+        let _ = std::fs::remove_dir(dir);
         return;
     }
-    let part = part_path(Path::new(&rec.folder), &rec.name);
+    // The drive can have another number since the identity was saved, and a memory card new inode numbers too. The folder is
+    // named after this row and that identity, so the inode or the saved record is enough to know the part again.
+    let ours = publication::read_regular(&pinned).is_ok_and(|file| {
+        publication::identity(&file).is_ok_and(|now| now.1 == identity.1) || publication::matches_checkpoint(rec, &file)
+    });
+    if !ours {
+        return;
+    }
+    // Stopped on the way back: the part's own name is only reserved.
+    publication::drop_empty(&part);
     // An occupied name leaves both files alone. A repeated restore can try again after it is freed.
-    if rename_exclusive(&pinned, &part).is_ok() {
+    if rename_no_replace(&pinned, &part).is_ok() {
         let _ = std::fs::remove_dir(dir);
     }
 }
@@ -79,6 +91,14 @@ fn finish_files_with(
     };
     let (name, file) = match opened {
         Ok(file) => {
+            // A memory card can give a file another inode number while it downloads. What the saved record describes is
+            // still published, under its new identity and with no right to delete it.
+            let now = publication::identity(&file).map_err(|e| e.to_string())?;
+            if rec.part_identity.is_some_and(|id| id != now) && publication::matches_checkpoint(rec, &file) {
+                rec.part_identity = Some(now);
+                rec.part_created = false;
+                rec.part_migrated = true;
+            }
             let identity = checked_identity(&file, rec.part_identity).map_err(|e| e.to_string())?;
             let name = publish_part(rec, &part, identity, link, |pinned, linked| {
                 for _ in 0..5 {
@@ -86,15 +106,15 @@ fn finish_files_with(
                     let dest = final_path(&folder, &name);
                     before_publish(&part, &dest);
                     let installed = if linked {
-                        std::fs::hard_link(pinned, dest)
+                        hard_link(pinned, &dest)
                     } else if pinned == part {
                         // The direct stream path stays at its original name until the final rename.
                         // Check the reopened descriptor after choosing the name on every attempt.
                         let source = publication::read_regular(pinned)?;
                         checked_identity(&source, Some(identity))?;
-                        rename_exclusive(pinned, &dest)
+                        rename_no_replace(pinned, &dest)
                     } else {
-                        rename_exclusive(pinned, &dest)
+                        rename_no_replace(pinned, &dest)
                     };
                     match installed {
                         Ok(()) => return Ok(name),
@@ -185,7 +205,7 @@ fn publish_part<T>(
             Err(e) => return Err(e.to_string()),
         };
         let pinned = dir.join("part");
-        if let Err(e) = rename_exclusive(part, &pinned) {
+        if let Err(e) = rename_no_replace(part, &pinned) {
             if created {
                 let _ = std::fs::remove_dir(&dir);
             }
@@ -202,7 +222,7 @@ fn publish_part<T>(
             publication::retire_path(part, Some(identity));
         }
     } else if let Err(e) = &result {
-        if let Err(restore) = rename_exclusive(&pinned, part) {
+        if let Err(restore) = rename_no_replace(&pinned, part) {
             return Err(format!("{e}. Could not put the part back ({restore}); it is kept at {}", pinned.display()));
         }
     }
@@ -215,11 +235,11 @@ fn publish_part<T>(
 /// would leave the saved record pointing at a name that is gone until the next save.
 pub(super) fn stage_name(folder: &Path, old: &str, new: &str) -> Option<Vec<PathBuf>> {
     let (old_part, new_part) = (part_path(folder, old), part_path(folder, new));
-    std::fs::hard_link(&old_part, &new_part).ok()?;
+    hard_link(&old_part, &new_part).ok()?;
     let mut leftovers = vec![old_part];
     let (old_side, new_side) = (sidecar_path(folder, old), sidecar_path(folder, new));
     if old_side.exists() {
-        if std::fs::hard_link(&old_side, &new_side).is_err() {
+        if hard_link(&old_side, &new_side).is_err() {
             let _ = std::fs::remove_file(&new_part);
             return None;
         }
@@ -393,7 +413,7 @@ mod tests {
         let result = publish_part(&rec, &part, identity, no_link, |pinned, linked| {
             assert!(!linked);
             assert!(!part.exists());
-            rename_exclusive(pinned, &dest)
+            rename_no_replace(pinned, &dest)
         });
         assert!(result.is_err());
         assert_eq!(std::fs::read(&dest).unwrap(), b"competitor");
@@ -403,7 +423,7 @@ mod tests {
         let other = final_path(&folder, "report (1).bin");
         publish_part(&rec, &part, identity, no_link, |pinned, linked| {
             assert!(!linked);
-            rename_exclusive(pinned, &other)
+            rename_no_replace(pinned, &other)
         }).unwrap();
         let published = File::open(other).unwrap();
         assert_eq!(publication::identity(&published).unwrap(), identity);
@@ -431,6 +451,95 @@ mod tests {
         assert_eq!(std::fs::read(&part).unwrap(), b"other data");
         assert_eq!(std::fs::read(original).unwrap(), b"downloaded");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Android 7 to 15 answer this way for a download folder on shared storage.
+    fn refusing(folder: &Path) -> crate::moves::refusing::Refusing {
+        crate::moves::refusing::storage(folder, libc::EINVAL, libc::EPERM)
+    }
+
+    fn left_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_download_finishes_on_storage_without_links_or_rename_flags() {
+        let (folder, mut rec) = record("refused-finish");
+        let _limits = refusing(&folder);
+        finish_files(&mut rec).unwrap();
+        assert_eq!(std::fs::read(folder.join("report.bin")).unwrap(), b"downloaded");
+        assert_eq!(left_in(&folder), ["report.bin"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_taken_name_survives_a_finish_on_storage_without_links_or_rename_flags() {
+        let (folder, mut rec) = record("refused-taken");
+        let _limits = refusing(&folder);
+        std::fs::write(folder.join("report.bin"), b"theirs").unwrap();
+        finish_files(&mut rec).unwrap();
+        assert_eq!(std::fs::read(folder.join("report.bin")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(folder.join("report (1).bin")).unwrap(), b"downloaded");
+        assert_eq!(rec.name, "report (1).bin");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_stop_right_after_a_name_was_reserved_can_still_finish() {
+        for part_moved in [false, true] {
+            let (folder, mut rec) = record(&format!("refused-stop-{part_moved}"));
+            let _limits = refusing(&folder);
+            let (dir, _) = final_recovery_dir(&rec).unwrap();
+            let part = part_path(&folder, &rec.name);
+            std::fs::create_dir(&dir).unwrap();
+            if part_moved {
+                // Stopped while the part was on its way back: its own name is reserved and empty.
+                std::fs::rename(&part, dir.join("part")).unwrap();
+                std::fs::write(&part, b"").unwrap();
+            } else {
+                std::fs::write(dir.join("part"), b"").unwrap();
+            }
+            recover_final_part(&rec);
+            assert_eq!(std::fs::read(&part).unwrap(), b"downloaded");
+            finish_files(&mut rec).unwrap();
+            assert_eq!(left_in(&folder), ["report.bin"]);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_interrupted_finish_is_recovered_after_the_drive_was_renumbered() {
+        let (folder, mut rec) = record("recover-renumbered");
+        let (dev, ino) = rec.part_identity.unwrap();
+        // The folder was named, and the identity saved, while the drive still had its earlier number.
+        rec.part_identity = Some((dev + 1, ino));
+        let (dir, _) = final_recovery_dir(&rec).unwrap();
+        let part = part_path(&folder, &rec.name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::rename(&part, dir.join("part")).unwrap();
+        recover_final_part(&rec);
+        assert_eq!(std::fs::read(&part).unwrap(), b"downloaded");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_finished_part_with_another_identity_is_published_when_its_record_matches() {
+        let (folder, mut rec) = record("finish-renumbered");
+        let _limits = refusing(&folder);
+        rec.url = "https://example.test/report.bin".into();
+        let (dev, ino) = rec.part_identity.unwrap();
+        rec.part_identity = Some((dev, ino + 1));
+        rec.part_created = true;
+        assert!(finish_files(&mut rec).is_err(), "nothing but the name says whose file it is");
+        let mut side = Sidecar::new(&rec.url, &rec.name, rec.size, rec.validator.clone());
+        side.set_single_pos(10);
+        side.save(&sidecar_path(&folder, &rec.name)).unwrap();
+        finish_files(&mut rec).unwrap();
+        assert_eq!(left_in(&folder), ["report.bin"]);
+        assert!(!rec.part_created);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     fn interrupt_exclusive_publication(rec: &DlRecord) -> PathBuf {

@@ -97,6 +97,7 @@ sharing is refused before the check, because a check would find nothing and down
 | `untracked-refuse.cfg` | Refusing until Recheck leaves the tap without effect. |
 | `untracked-trust.cfg` | Starting without a check runs on files nobody checked. |
 | `untracked-freed.cfg` | Checking a freed row downloads its files again. |
+| `untracked-reason.cfg` | Going by the reason it stopped misses a freed row after Pause all, so Resume downloads it again. |
 
 ## Paused fallback and a tap during Resume
 

@@ -48,14 +48,16 @@ internal object TorrentPublications {
      * An identity can change with the file untouched: a memory card gives out new inode numbers each time it is mounted,
      * and a phone restart can renumber the drive. So a proof that no longer matches takes away only the right to delete.
      * The bytes decide whether the file can be used. [proof] is null when none was ever saved. A file that can't be
-     * read then waits, because giving each try another name would add a copy every time.
+     * read then waits, because giving each try another name would add a copy every time. For the same reason a file that
+     * already has another name than the torrent's ([aside]) waits: one unreadable file costs one more copy, never two.
      */
     fun earlierFile(
         proof: TorrentDocumentProof?, now: TorrentDocumentProof?, whole: () -> Boolean?, folderReads: () -> Boolean,
+        aside: Boolean = false,
     ): EarlierFile = when (whole()) {
         true -> if (proof != null && proof.canDelete(now)) EarlierFile.OWN else EarlierFile.BORROWED
         false -> EarlierFile.ANOTHER_NAME
-        null -> if (proof == null || !folderReads()) EarlierFile.WAIT else EarlierFile.ANOTHER_NAME
+        null -> if (proof == null || aside || !folderReads()) EarlierFile.WAIT else EarlierFile.ANOTHER_NAME
     }
 
     /**

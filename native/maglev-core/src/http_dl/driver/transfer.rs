@@ -854,7 +854,7 @@ impl Downloads {
             && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
         let had_data = part_len > 0 || side_held > 0;
         if !usable && part_len > 0 && !can_resume(resumable, validator.as_deref(), total)
-            && self.update(id, |r, _| !r.part_created).unwrap_or(false)
+            && self.update(id, |r, _| !r.part_created || !publication::is_recorded(r)).unwrap_or(false)
         {
             self.reserve_unidentified_restart(id, &name)?;
             return self.prepare_part(id);

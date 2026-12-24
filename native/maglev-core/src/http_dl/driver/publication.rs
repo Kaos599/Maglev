@@ -4,9 +4,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
+use crate::moves::{rename_no_replace, rename_no_replace_at};
+
 pub(super) type Identity = (u64, u64);
-
-
 
 #[cfg(unix)]
 pub(super) fn identity(file: &File) -> io::Result<Identity> {
@@ -57,13 +57,29 @@ pub(super) fn read_regular(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// A missing or changed identity can follow an upgrade or a storage remount.
-/// Never infer ownership from the pathname, size, or checkpoint alone.
-pub(super) fn resume_identity_matches(r: &super::DlRecord) -> bool {
-    if r.stream.is_some() || r.held == 0 { return true; }
-    let Some(expected) = r.part_identity else { return true; };
+/// Whether the part file is the very one this row recorded.
+pub(super) fn is_recorded(r: &super::DlRecord) -> bool {
     let path = super::part_path(Path::new(&r.folder), &r.name);
-    read_regular(&path).and_then(|f| identity(&f)).is_ok_and(|actual| actual == expected)
+    r.part_identity.is_some() && read_regular(&path).and_then(|f| identity(&f)).ok() == r.part_identity
+}
+
+/// Whether a resume may go on with the part file. Its identity changes with the file untouched when a memory card is
+/// mounted again or a phone restart renumbers the drive. The saved record then decides: its position, the file's length and
+/// the server's own mark for the file. Without them the pathname and the size alone say nothing about whose file it is.
+pub(super) fn resume_identity_matches(r: &super::DlRecord) -> bool {
+    if r.stream.is_some() || r.held == 0 || r.part_identity.is_none() || is_recorded(r) { return true; }
+    let path = super::part_path(Path::new(&r.folder), &r.name);
+    read_regular(&path).is_ok_and(|file| matches_checkpoint(r, &file))
+}
+
+/// Whether `file` is what the row's saved record describes, wherever the file is now.
+pub(super) fn matches_checkpoint(r: &super::DlRecord, file: &File) -> bool {
+    legacy_identity(r, file, false)
+}
+
+/// Removes an empty file, which is all a reserved name holds. True when there was one and it is gone.
+pub(super) fn drop_empty(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) && std::fs::remove_file(path).is_ok()
 }
 
 /// Bind a pre-upgrade row to the file described by its checkpoint.
@@ -158,29 +174,21 @@ fn create_recovery_copy(_: &File) -> io::Result<(File, Identity)> {
 }
 
 /// Move the entry relative to the pinned directory without replacing a name.
-#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
-fn move_recovery_entry(dir: &File, name: &std::ffi::CStr, path: &Path, restore: bool) -> io::Result<()> {
-    use std::ffi::CString;
-    use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStrExt;
-    let path = CString::new(path.as_os_str().as_bytes())?;
-    let (from_fd, from, to_fd, to) = if restore {
-        (dir.as_raw_fd(), name.as_ptr(), libc::AT_FDCWD, path.as_ptr())
+fn move_recovery_entry(dir: &File, name: &str, path: &Path, restore: bool) -> io::Result<()> {
+    if restore {
+        rename_no_replace_at(Some(dir), Path::new(name), None, path)
     } else {
-        (libc::AT_FDCWD, path.as_ptr(), dir.as_raw_fd(), name.as_ptr())
-    };
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: descriptors and NUL-terminated names remain valid during the call.
-    let rc = unsafe { libc::syscall(libc::SYS_renameat2, from_fd, from, to_fd, to, 1u32) };
-    #[cfg(target_os = "macos")]
-    // SAFETY: descriptors and NUL-terminated names remain valid during the call.
-    let rc = unsafe { libc::renameatx_np(from_fd, from, to_fd, to, libc::RENAME_EXCL) };
-    if rc == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+        rename_no_replace_at(None, path, Some(dir), Path::new(name))
+    }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-fn move_recovery_entry(_: &File, _: &std::ffi::CStr, _: &Path, _: bool) -> io::Result<()> {
-    Err(io::Error::new(ErrorKind::Unsupported, "Exclusive rename unavailable"))
+/// Removes the unused copy and then the directory, which stays when it still holds anything.
+fn clear_recovery(dir: &File, path: &Path, copy: Identity) {
+    if recovery_entry(dir, c"copy").and_then(|f| identity(&f)).is_ok_and(|now| now.1 == copy.1) {
+        let _ = std::fs::remove_file(path.join("copy"));
+    }
+    drop_empty(&path.join("original"));
+    let _ = std::fs::remove_dir(path);
 }
 
 /// Recover only the inode recorded before the move. Unknown entries are left
@@ -196,21 +204,31 @@ pub(super) fn recover_legacy_part(rec: &mut super::DlRecord) {
     { return; }
     let folder = Path::new(&rec.folder);
     let path = super::part_path(folder, &rec.name);
-    let Ok((dir, dir_id)) = open_recovery_dir(&folder.join(&receipt.directory)) else { return; };
-    if dir_id != receipt.directory_identity { return; }
+    let dir_path = folder.join(&receipt.directory);
+    let Ok((dir, dir_id)) = open_recovery_dir(&dir_path) else { return; };
 
-    let current = read_regular(&path).and_then(|f| identity(&f));
-    if current.as_ref().ok() == Some(&receipt.original_identity) {
+    // A restart can renumber the drive, so the inode numbers decide. A memory card changes those too, and then only the
+    // saved record can tell which file is which.
+    let same = |now: &io::Result<Identity>, saved: Identity| now.as_ref().is_ok_and(|now| now.1 == saved.1);
+    let known_dir = dir_id.1 == receipt.directory_identity.1;
+    let original = recovery_entry(&dir, c"original");
+    let original_id = original.as_ref().map_err(|e| io::Error::from(e.kind())).and_then(identity);
+    let known = known_dir && same(&original_id, receipt.original_identity);
+    let ours = known || original.as_ref().is_ok_and(|f| matches_checkpoint(rec, f));
+    // Stopped on the way back: the part's own name is only reserved. A copy that was published can be empty too.
+    let published = known_dir && same(&read_regular(&path).and_then(|f| identity(&f)), receipt.copy_identity);
+    if ours && !published && original.as_ref().is_ok_and(|f| f.metadata().is_ok_and(|m| m.len() > 0)) { drop_empty(&path); }
+    let part = read_regular(&path);
+    let current = part.as_ref().map_err(|e| io::Error::from(e.kind())).and_then(identity);
+    if known_dir && same(&current, receipt.original_identity) {
+        clear_recovery(&dir, &dir_path, receipt.copy_identity);
         rec.legacy_recovery = None;
         return;
     }
-    #[cfg(unix)]
-    let original = recovery_entry(&dir, c"original").and_then(|f| identity(&f));
-    #[cfg(not(unix))]
-    let original: io::Result<Identity> = Err(io::Error::new(ErrorKind::Unsupported, "Unsupported"));
-    if original.ok() != Some(receipt.original_identity) { return; }
-    if current.as_ref().ok() == Some(&receipt.copy_identity) {
-        rec.part_identity = Some(receipt.copy_identity);
+    if !ours { return; }
+    let copied = known_dir && same(&current, receipt.copy_identity);
+    if copied || (!known && part.as_ref().is_ok_and(|f| matches_checkpoint(rec, f))) {
+        rec.part_identity = current.ok();
         rec.part_created = false;
         rec.part_migrated = true;
         rec.legacy_recovery = None;
@@ -219,24 +237,57 @@ pub(super) fn recover_legacy_part(rec: &mut super::DlRecord) {
     // A failed open can also mean a symlink or an inaccessible entry. The
     // exclusive rename is the final authority on whether the name is empty.
     if current.is_ok() { return; }
-    if move_recovery_entry(&dir, c"original", &path, true).is_err() { return; }
-    if read_regular(&path).and_then(|f| identity(&f)).ok() != Some(receipt.original_identity) {
+    if move_recovery_entry(&dir, "original", &path, true).is_err() { return; }
+    if read_regular(&path).and_then(|f| identity(&f)).ok() != original_id.ok() {
         // A same-directory substitution raced the move. Preserve the entry.
-        let _ = move_recovery_entry(&dir, c"original", &path, false);
+        let _ = move_recovery_entry(&dir, "original", &path, false);
         return;
     }
+    clear_recovery(&dir, &dir_path, receipt.copy_identity);
     rec.legacy_recovery = None;
 }
 
-/// Copy only checkpointed ranges into an exclusively created file. The old
-/// inode is never opened for writing and remains available in recovery.
+/// How much never-written space at the end of a range shows that a file is still being downloaded.
+const BLANK: u64 = 1024 * 1024;
+
+/// Whether everything past the saved positions is what Maglev leaves there: space nobody has written yet, perhaps after a
+/// writer that was a little ahead of its last saved position. Going on then overwrites nothing of anybody else's. A file
+/// with other bytes up to its end is not explained by the record.
+fn only_unwritten_past(file: &File, sc: &super::Sidecar) -> bool {
+    use std::os::unix::fs::FileExt;
+    let Ok(length) = file.metadata().map(|m| m.len()) else { return false; };
+    // On a memory card the file only grows, so a file that isn't at its full length yet has its blank space past the end.
+    if length < sc.total.unwrap_or(0) { return true; }
+    sc.segments.iter().all(|s| {
+        let end = s.end.saturating_add(1).min(length);
+        if s.pos >= end { return true; }
+        let from = s.pos.max(end.saturating_sub(BLANK));
+        let mut tail = vec![0u8; (end - from) as usize];
+        file.read_exact_at(&mut tail, from).is_ok() && tail.iter().all(|b| *b == 0)
+    })
+}
+
+/// Goes on in the file that is there, when the saved record describes it and explains every byte past its positions. The
+/// row then uses the file with no right to delete it. `None` when the file has to be kept as it is.
+fn adopt(path: &Path, row: &super::DlRecord, fresh: bool) -> io::Result<Option<(File, Identity)>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = OpenOptions::new().read(true).write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    let id = identity(&file)?;
+    let side = super::sidecar_path(Path::new(&row.folder), &row.name);
+    let Some(sc) = super::Sidecar::load(&side) else { return Ok(None); };
+    if fresh && (row.held != 0 || sc.held() != 0) { return Ok(None); }
+    Ok((checkpoint_matches(row, &file, &sc, fresh) && only_unwritten_past(&file, &sc)).then_some((file, id)))
+}
+
+/// For a file that holds bytes its record doesn't explain. Copy only checkpointed ranges into an exclusively created file.
+/// The old inode is never opened for writing and remains available in recovery: nothing shows Maglev made it.
 fn isolate_legacy(path: &Path, row: &super::DlRecord, fresh: bool,
     journal: impl FnOnce(super::record::LegacyRecovery) -> io::Result<()>) -> io::Result<(File, Identity)> {
     use std::io::{Read, Seek, SeekFrom};
     let invalid = || io::Error::new(ErrorKind::InvalidData, "Legacy checkpoint changed");
     let mut source = read_regular(path)?;
     let old_id = identity(&source)?;
-    if row.part_identity.is_some_and(|id| id != old_id) { return Err(invalid()); }
     let side_path = super::sidecar_path(Path::new(&row.folder), &row.name);
     let sc = super::Sidecar::load(&side_path).ok_or_else(invalid)?;
     if !checkpoint_matches(row, &source, &sc, fresh && row.held == 0)
@@ -245,8 +296,10 @@ fn isolate_legacy(path: &Path, row: &super::DlRecord, fresh: bool,
 
     let dir = recovery_dir(path)?;
     let (dir_handle, directory_identity) = open_recovery_dir(&dir)?;
+    let mut made = None;
     let result = (|| -> io::Result<(File, Identity)> {
         let (mut copy, id) = create_recovery_copy(&dir_handle)?;
+        made = Some(id);
         if !fresh {
             if sc.is_split() { copy.set_len(sc.total.ok_or_else(invalid)?)?; }
             for segment in &sc.segments {
@@ -265,25 +318,19 @@ fn isolate_legacy(path: &Path, row: &super::DlRecord, fresh: bool,
             directory, directory_identity, original_identity: old_id, copy_identity: id,
         })?;
         // Never replace an entry inside the recovery directory.
-        move_recovery_entry(&dir_handle, c"original", path, false)?;
-        #[cfg(unix)]
+        move_recovery_entry(&dir_handle, "original", path, false)?;
         let displaced = recovery_entry(&dir_handle, c"original").and_then(|f| identity(&f)).ok();
-        #[cfg(not(unix))]
-        let displaced: Option<Identity> = None;
         if displaced != Some(old_id) {
-            let _ = move_recovery_entry(&dir_handle, c"original", path, true);
+            let _ = move_recovery_entry(&dir_handle, "original", path, true);
             return Err(invalid());
         }
-        #[cfg(unix)]
         let staged_id = recovery_entry(&dir_handle, c"copy").and_then(|f| identity(&f)).ok();
-        #[cfg(not(unix))]
-        let staged_id: Option<Identity> = None;
         if staged_id != Some(id) {
-            let _ = move_recovery_entry(&dir_handle, c"original", path, true);
+            let _ = move_recovery_entry(&dir_handle, "original", path, true);
             return Err(invalid());
         }
-        if let Err(e) = move_recovery_entry(&dir_handle, c"copy", path, true) {
-            let _ = move_recovery_entry(&dir_handle, c"original", path, true);
+        if let Err(e) = move_recovery_entry(&dir_handle, "copy", path, true) {
+            let _ = move_recovery_entry(&dir_handle, "original", path, true);
             return Err(e);
         }
         if read_regular(path).and_then(|f| identity(&f)).ok() != Some(id) {
@@ -291,7 +338,14 @@ fn isolate_legacy(path: &Path, row: &super::DlRecord, fresh: bool,
         }
         Ok((copy, id))
     })();
-    // Keep recovery entries on failure. Their names may have been substituted.
+    // With the original still at its own name the copy is of no use, and a full disk needs its room back. Otherwise the
+    // entries stay for recovery: their names may have been substituted.
+    if result.is_err() && read_regular(path).and_then(|f| identity(&f)).ok() == Some(old_id) {
+        match made {
+            Some(id) => clear_recovery(&dir_handle, &dir, id),
+            None => { let _ = std::fs::remove_dir(&dir); }
+        }
+    }
     result
 }
 
@@ -334,41 +388,12 @@ fn retire_entry(path: &Path, expected: Option<Identity>, preserve: bool) -> bool
         } else {
             // Never retire a checkpoint after a substitution. If the original
             // name is occupied again, keep the displaced bytes for recovery.
-            if rename_exclusive(&saved, path).is_ok() { let _ = std::fs::remove_dir(&dir); }
+            if rename_no_replace(&saved, path).is_ok() { let _ = std::fs::remove_dir(&dir); }
             return false;
         }
     }
     let _ = std::fs::remove_dir(&dir);
     true
-}
-
-/// Atomically moves an entry to an empty name. Unsupported filesystems leave both paths alone.
-pub(super) fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
-    {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-
-        let from = CString::new(from.as_os_str().as_bytes())?;
-        let to = CString::new(to.as_os_str().as_bytes())?;
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        let rc = {
-            const RENAME_NOREPLACE: libc::c_uint = 1;
-            // SAFETY: both paths are NUL-terminated and valid for the duration of the call.
-            unsafe {
-                libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), RENAME_NOREPLACE)
-            }
-        };
-        #[cfg(target_os = "macos")]
-        // SAFETY: both paths are NUL-terminated and valid for the duration of the call.
-        let rc = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
-        if rc == 0 {
-            return Ok(());
-        }
-        return Err(io::Error::last_os_error());
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-    Err(io::Error::new(io::ErrorKind::Unsupported, "Exclusive rename unavailable"))
 }
 
 impl super::Downloads {
@@ -378,13 +403,14 @@ impl super::Downloads {
         {
             let mut inner = self.inner.lock();
             let r = inner.records.get(id).ok_or(super::Event::ValidatorChanged)?;
-            if r.name != old || r.part_created { return Err(super::Event::ValidatorChanged); }
+            if r.name != old || (r.part_created && is_recorded(r)) { return Err(super::Event::ValidatorChanged); }
             let name = self.keep_name(&inner, Path::new(&r.folder), old, Some(id))
                 .filter(|name| name != old).ok_or(super::Event::ValidatorChanged)?;
             let r = inner.records.get_mut(id).unwrap();
             Self::retire_checkpoint(r);
             r.name = name;
             r.part_identity = None;
+            r.part_created = false;
             r.part_migrated = false;
             r.keep_pending = false;
             r.keep_started = false;
@@ -414,11 +440,18 @@ impl super::Downloads {
             }
         };
         let managed = (row.part_created || row.part_migrated) && expected.is_some();
-        let (file, actual, created, migrated) = if !managed && path.symlink_metadata().is_ok() {
+        let there = path.symlink_metadata().is_ok();
+        let known = managed && (!there || is_recorded(&row));
+        let adopted = if there && !known { adopt(path, &row, fresh).map_err(map_error)? } else { None };
+        let (file, actual, created, migrated) = if let Some((file, actual)) = adopted {
+            (file, actual, false, true)
+        } else if there && !known {
             let (file, actual) = isolate_legacy(path, &row, fresh, |receipt| {
                 let recorded = self.update(id, |r, _| {
+                    // A receipt left by a try that put the original back describes nothing any more.
+                    let open = r.legacy_recovery.as_ref().is_some_and(|old| old.original_identity != receipt.original_identity);
                     if r.id != row.id || r.name != row.name || r.folder != row.folder
-                        || r.part_identity != row.part_identity || r.legacy_recovery.is_some()
+                        || r.part_identity != row.part_identity || open
                     { return false; }
                     r.legacy_recovery = Some(receipt);
                     true
@@ -573,6 +606,126 @@ mod tests {
         }).is_err());
         assert_eq!(identity(&read_regular(&path).unwrap()).unwrap(), old);
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A part of `length` bytes with a saved record that says `held` of them are in, and the row they belong to.
+    fn saved(tag: &str, bytes: &[u8], held: u64, total: u64) -> (std::path::PathBuf, std::sync::Arc<super::super::Downloads>) {
+        let dir = std::env::temp_dir().join(format!("maglev-part-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(super::super::part_path(&dir, "a.bin"), bytes).unwrap();
+        let row = super::super::DlRecord {
+            id: "dl_saved".into(), url: "https://example.test/a.bin".into(),
+            name: "a.bin".into(), folder: dir.to_string_lossy().into_owned(),
+            size: Some(total), validator: Some("v1".into()), resumable: true,
+            held, state: super::super::State::Downloading, ..Default::default()
+        };
+        let mut side = super::super::Sidecar::new(&row.url, &row.name, row.size, row.validator.clone());
+        side.set_single_pos(held);
+        side.save(&super::super::sidecar_path(&dir, "a.bin")).unwrap();
+        let d = super::super::Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, vec![]);
+        {
+            let mut inner = d.inner.lock();
+            inner.live.insert(row.id.clone(), Default::default());
+            inner.records.insert(row.id.clone(), row);
+        }
+        (dir, d)
+    }
+
+    fn folders_in(dir: &Path) -> usize {
+        std::fs::read_dir(dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".maglev-")).count()
+    }
+
+    #[tokio::test]
+    async fn an_older_part_goes_on_in_place_without_a_second_copy() {
+        const MB: usize = 1024 * 1024;
+        // Paused cleanly, and killed with a writer a little ahead of its saved position. The rest was never written.
+        for (tag, ahead) in [("clean", 0), ("ahead", 5000)] {
+            let mut bytes = vec![7u8; MB + ahead];
+            bytes.resize(4 * MB, 0);
+            let (dir, d) = saved(tag, &bytes, MB as u64, 4 * MB as u64);
+            let path = super::super::part_path(&dir, "a.bin");
+            let before = identity(&read_regular(&path).unwrap()).unwrap();
+            let file = d.open_download_part("dl_saved", &path, false).unwrap();
+            assert_eq!(identity(&file).unwrap(), before, "{tag}: the same file, not a copy");
+            assert_eq!(folders_in(&dir), 0, "{tag}");
+            // Without an exclusive create there is no right to delete it.
+            assert!(d.update("dl_saved", |r, _| r.part_migrated && !r.part_created && r.part_identity == Some(before)).unwrap());
+            drop((file, d));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn bytes_the_record_does_not_explain_are_kept_on_storage_without_links_or_flags() {
+        let (dir, d) = saved("unexplained", b"foreign bytes", 4, 13);
+        let _limits = crate::moves::refusing::storage(&dir, libc::EINVAL, libc::EPERM);
+        let path = super::super::part_path(&dir, "a.bin");
+        let original = read_regular(&path).unwrap();
+        let file = d.open_download_part("dl_saved", &path, false).unwrap();
+        assert_ne!(identity(&file).unwrap(), identity(&original).unwrap());
+        let folder = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path())
+            .find(|p| p.file_name().unwrap().to_string_lossy().starts_with(".maglev-legacy-")).unwrap();
+        assert_eq!(std::fs::read(folder.join("original")).unwrap(), b"foreign bytes");
+        drop((file, original, d));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_kept_original_comes_back_after_the_drive_was_renumbered() {
+        // The numbers of the drive change with every restart of the phone, those of the files too on a memory card.
+        for (tag, inodes) in [("drive", 0), ("card", 7)] {
+            let root = std::env::temp_dir().join(format!("maglev-legacy-renumbered-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let dir = root.join(".maglev-legacy-1-0");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("original"), b"original").unwrap();
+            std::fs::write(dir.join("copy"), b"orig").unwrap();
+            let id = |p: &Path| {
+                let (dev, ino) = { use std::os::unix::fs::MetadataExt; let m = std::fs::metadata(p).unwrap(); (m.dev(), m.ino()) };
+                (dev + 1, ino + inodes)
+            };
+            let mut row = super::super::DlRecord {
+                id: "dl_renumbered".into(), url: "https://example.test/a.bin".into(),
+                name: "a.bin".into(), folder: root.to_string_lossy().into_owned(),
+                size: Some(8), validator: Some("v1".into()), held: 4, ..Default::default()
+            };
+            row.legacy_recovery = Some(super::super::record::LegacyRecovery {
+                row_id: row.id.clone(), name: row.name.clone(), folder: row.folder.clone(),
+                directory: ".maglev-legacy-1-0".into(), directory_identity: id(&dir),
+                original_identity: id(&dir.join("original")), copy_identity: id(&dir.join("copy")),
+            });
+            let mut side = super::super::Sidecar::new(&row.url, &row.name, row.size, row.validator.clone());
+            side.set_single_pos(4);
+            side.save(&super::super::sidecar_path(&root, &row.name)).unwrap();
+            recover_legacy_part(&mut row);
+            assert_eq!(std::fs::read(super::super::part_path(&root, "a.bin")).unwrap(), b"original", "{tag}");
+            assert!(row.legacy_recovery.is_none(), "{tag}: an open receipt would stop every later resume");
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_nothing_behind() {
+        let root = std::env::temp_dir().join(format!("maglev-legacy-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let path = super::super::part_path(&root, "a.bin");
+        std::fs::write(&path, b"original").unwrap();
+        let row = super::super::DlRecord {
+            id: "dl_left".into(), url: "https://example.test/a.bin".into(),
+            name: "a.bin".into(), folder: root.to_string_lossy().into_owned(),
+            size: Some(8), validator: Some("v1".into()), held: 4, ..Default::default()
+        };
+        let mut side = super::super::Sidecar::new(&row.url, &row.name, row.size, row.validator.clone());
+        side.set_single_pos(4);
+        side.save(&super::super::sidecar_path(&root, &row.name)).unwrap();
+        for _ in 0..3 {
+            assert!(isolate_legacy(&path, &row, false, |_| Err(io::Error::other("Journal unavailable"))).is_err());
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(folders_in(&root), 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 

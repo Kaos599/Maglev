@@ -3139,6 +3139,12 @@ object EngineHost {
     private fun checkThenResume(id: String, pauseCount: Long): Map<String, Any?>? {
         val c = ctx ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         freedAtStopRefusal(id)?.let { return it }
+        // The check would find nothing where a file held data, and the start after it would download that file again.
+        when (stagedDataGone(id)) {
+            true -> return Json.failure("FILES_MISSING", "Its files aren't on the phone any more. Tap Recheck to download them again.")
+            null -> return Json.failure("FILES_MISSING", "Maglev couldn't confirm the staged files. Try Recheck.")
+            false -> Unit
+        }
         val key = DownloadNoticeModel.keyOfTorrent(id)
         if (!hostPauseAll.recoverStagingCheck(key, pauseCount)) return importSaveFailure()
         startStagedImport(c, id, retry = true)
@@ -3274,7 +3280,13 @@ object EngineHost {
             val lease = copying.reserveCleanup(null, targets) ?: continue
             launchCleanup(lease) {
                 // Read under the reservation: a copy that finished just before may have taken a file back.
-                val proofs = owedCopyDeletes(c).filter { it.first.tree == tree }.mapNotNull { it.second.proof }
+                val owed = owedCopyDeletes(c).filter { it.first.tree == tree }
+                // A torrent that found the file by its bytes uses it now. It keeps the file and takes over the right to delete it.
+                val shared = synchronized(selectionLock) { keepSharedCopies(c, "", owed) }
+                if (shared.isNotEmpty() && !changeOwedCopyDeletes(c) { it - shared.toSet() }) {
+                    Log.w(TAG, "could not settle the record of shared copies")
+                }
+                val proofs = (owed - shared.toSet()).mapNotNull { it.second.proof }
                 for (proof in proofs) SafStorageManager.deleteProvenTorrentDocument(c, uri, proof)
                 settleCopyDeletes(c, uri, proofs)
             }
@@ -5294,7 +5306,9 @@ object EngineHost {
         val c = ctx ?: return null
         if (!StorageManager.freedAtStop(c, id) &&
             id !in prefs(c).getStringSet(stagedFreeWitnessKey, emptySet()).orEmpty()) return null
-        val evidence = if (id in freeingAtStop) null else stillFreedAtStop(c, id)
+        val stopped = if (id in freeingAtStop) null else stillFreedAtStop(c, id)
+        // Pause all changes why the torrent is paused, not where its files are, so the files have the last word.
+        val evidence = if (stopped == false) stagedDataGone(id) else stopped
         if (evidence == false) {
             stagedFreeWitness(c, id, false)
             StorageManager.clearFreedAtStop(c, id)
@@ -5311,15 +5325,24 @@ object EngineHost {
         val detail = call { NativeCore.nativeGetDetail(id) }
         if (!isOk(detail)) return null
         return stagedFilesMissing(detail["snapshot"] as? Map<*, *>, detail["files"],
-            isStaging = { StorageManager.isStagingPath(c, it) }) { folder, rel ->
-            try {
-                android.system.OsConstants.S_ISREG(android.system.Os.stat(File(folder, rel).path).st_mode)
-            } catch (e: android.system.ErrnoException) {
-                if (e.errno == android.system.OsConstants.ENOENT || e.errno == android.system.OsConstants.ENOTDIR) false else null
-            } catch (_: SecurityException) {
-                null
-            }
-        }
+            isStaging = { StorageManager.isStagingPath(c, it) }, exists = ::stagedFileExists)
+    }
+
+    private fun stagedDataGone(id: String): Boolean? {
+        val c = ctx ?: return null
+        val detail = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(detail)) return null
+        return stagedDataGone(detail["snapshot"] as? Map<*, *>, detail["files"],
+            isStaging = { StorageManager.isStagingPath(c, it) }, exists = ::stagedFileExists)
+    }
+
+    /** Null when the look itself failed, which says nothing about the file. */
+    private fun stagedFileExists(folder: String, rel: String): Boolean? = try {
+        android.system.OsConstants.S_ISREG(android.system.Os.stat(File(folder, rel).path).st_mode)
+    } catch (e: android.system.ErrnoException) {
+        if (e.errno == android.system.OsConstants.ENOENT || e.errno == android.system.OsConstants.ENOTDIR) false else null
+    } catch (_: SecurityException) {
+        null
     }
 
     /** Persist a manual Pause before asking Rust, even if the native reply will fail. */
@@ -7188,6 +7211,26 @@ internal fun shouldPauseRestoredTorrent(
 /** A zero-byte result is only conclusive if cleanup completed and did not inherit an older witness. */
 internal fun canClearStagedFreeWitness(freed: Long, uncertain: Boolean, previouslyFreed: Boolean): Boolean =
     freed == 0L && !uncertain && !previouslyFreed
+
+/** True when a staged file that held data is gone, whatever paused the torrent. Null when a look failed. */
+internal fun stagedDataGone(
+    snapshot: Map<*, *>?, files: Any?, isStaging: (String) -> Boolean, exists: (String, String) -> Boolean?,
+): Boolean? {
+    val folder = (snapshot?.get("output_folder") as? String)?.takeIf { it.isNotBlank() } ?: return null
+    if (!isStaging(folder)) return false
+    var unknown = false
+    for (record in files as? List<*> ?: emptyList<Any?>()) {
+        val file = record as? Map<*, *> ?: continue
+        if (file["included"] == false || Json.long(file["progress_bytes"]) <= 0L) continue
+        val path = (file["path"] as? String)?.takeIf { it.isNotBlank() }
+        when (path?.let { exists(folder, it) }) {
+            false -> return true
+            null -> unknown = true
+            true -> Unit
+        }
+    }
+    return if (unknown) null else false
+}
 
 /** True when a needed staged file is absent, false when the marker is obsolete, null for incomplete evidence. */
 internal fun stagedFilesMissing(

@@ -2668,3 +2668,75 @@ async fn migrated_legacy_identity_does_not_authorize_deletion() {
     assert!(rec(&d).keep_pending);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// What a remounted card or a restarted phone does to the identity saved for a part file.
+fn renumber(d: &Arc<Downloads>, dir: &Path) {
+    let (dev, ino) = publication::identity(&File::open(part_path(dir, "a.bin")).unwrap()).unwrap();
+    d.update("dl_a", |r, _| {
+        r.part_identity = Some((dev + 1, ino + 1));
+        r.part_created = true;
+    });
+}
+
+fn checkpoint(d: &Arc<Downloads>, dir: &Path) {
+    let r = rec(d);
+    let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    side.set_single_pos(r.held);
+    side.save(&sidecar_path(dir, &r.name)).unwrap();
+}
+
+#[tokio::test]
+async fn a_paused_download_resumes_after_its_file_identity_changed() {
+    let dir = tmp("identity-resume");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Paused(PauseReason::User));
+    checkpoint(&d, &dir);
+    renumber(&d, &dir);
+    d.resume("dl_a").unwrap();
+    d.update("dl_a", |r, _| r.state = State::Downloading);
+    let (file, held) = d.prepare_part("dl_a").unwrap();
+    assert_eq!(held, 1000, "it goes on from the saved position");
+    let r = rec(&d);
+    assert_eq!(r.part_identity, Some(publication::identity(&file).unwrap()));
+    assert!(!r.part_created, "the right to delete it is gone");
+    drop(file);
+    d.update_side("dl_a", |r, _| Downloads::reset_partial(r));
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap()[..1000], vec![7; 1000][..]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_changed_identity_without_a_matching_record_is_still_refused() {
+    let dir = tmp("identity-refuse");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Paused(PauseReason::User));
+    checkpoint(&d, &dir);
+    renumber(&d, &dir);
+    // Shorter than the record says, then a record of another version of the file.
+    std::fs::write(part_path(&dir, "a.bin"), vec![7; 999]).unwrap();
+    assert!(d.resume("dl_a").is_err());
+    std::fs::write(part_path(&dir, "a.bin"), vec![7; 1000]).unwrap();
+    d.update("dl_a", |r, _| r.validator = Some("\"v2\"".into()));
+    assert!(d.resume("dl_a").is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resumed_download_finishes_on_storage_without_links_or_rename_flags() {
+    let (dir, port) = (tmp("refusing-storage"), serve().await);
+    let _limits = crate::moves::refusing::storage(&dir, libc::EINVAL, libc::EPERM);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| r.url = format!("http://127.0.0.1:{port}/same.bin"));
+    checkpoint(&d, &dir);
+    renumber(&d, &dir);
+    d.resume("dl_a").unwrap();
+    for _ in 0..200 {
+        if matches!(rec(&d).state, State::Finished | State::Error(_)) { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(rec(&d).state, State::Finished, "{:?}", rec(&d).error);
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![7; LEN]);
+    assert!(!part_path(&dir, "a.bin").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
