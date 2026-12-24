@@ -4815,6 +4815,22 @@ object EngineHost {
         val relative = DebridDestination.relative(d, StorageManager.stagingDir(c).absolutePath)
         val root = relative?.let { DebridDestination.root(folder, it) } ?: folder
         val document = when {
+            relative == null && StorageManager.isStagingPath(c, folder) -> {
+                val key = DL_PREFIX + id
+                try {
+                    val copied = StorageManager.copiedUri(c, key)?.let { Uri.parse(it) }?.let {
+                        DocumentsContract.buildTreeDocumentUri(requireNotNull(it.authority), DocumentsContract.getTreeDocumentId(it)).toString()
+                    }
+                    DebridDestination.flatPlace(copied, StorageManager.copiedPrefix(c, key), StorageManager.debridTree(c, folder, null))?.let { (tree, path) ->
+                        val at = Uri.parse(tree)
+                        require(SafStorageManager.hasPersistedPermission(c, at))
+                        requireNotNull(SafStorageManager.findInTree(c, at, path)?.takeIf { it.isDirectory }).uri
+                    }
+                } catch (_: Exception) {
+                    // Better no folder than another one: the file is not in today's default.
+                    return Json.failure("NOT_FOUND", "Folder not found")
+                }
+            }
             relative == null -> null
             StorageManager.isStagingPath(c, folder) -> {
                 val key = DL_PREFIX + id

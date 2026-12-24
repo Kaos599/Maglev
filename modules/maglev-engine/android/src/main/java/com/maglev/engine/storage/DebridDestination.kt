@@ -56,6 +56,17 @@ internal object DebridDestination {
     fun root(folder: String, relative: String): String =
         folder.removeSuffix(relative) + relative.substringBefore('/')
 
+    /**
+     * The tree and the folder in it that hold a file with no folder of its own. [copied] is the tree its copy was written
+     * to and [prefix] the type folder there. [admitted] is the tree picked for a debrid file that is not copied yet. Null
+     * when neither is known. Today's default is never an answer: it can have changed since.
+     */
+    fun flatPlace(copied: String?, prefix: String?, admitted: String?): Pair<String, String>? = when {
+        copied != null -> copied to prefix.orEmpty()
+        admitted != null -> admitted to ""
+        else -> null
+    }
+
     /** SAF can rename a directory on creation. Use the recorded name instead of guessing. */
     fun copiedRoot(prefix: String?): String? = prefix?.takeIf(::valid)?.substringBefore('/')
 
