@@ -217,6 +217,7 @@ function Done({ st, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; o
   if (r.downloadsQueued > 0) lines.push(`${copy.queued(r.downloadsQueued)}.`);
   if (r.downloadsExpired > 0) lines.push(`${copy.expired(r.downloadsExpired)}.`);
   for (const service of r.debridSignIn) lines.push(`${copy.signInAgain(DEBRID_NAMES[service as DebridService] ?? service)}.`);
+  for (const kind of r.secretsRemoved) lines.push(copy.secretRemoved[kind]);
   if (r.defaultFolderCount > 0) lines.push(`${copy.defaultFolder(r.defaultFolderCount)}.`);
   if (r.resetSortFolders.length > 0) {
     lines.push(copy.sortFoldersReset(r.resetSortFolders.map((id) => DEFAULT_SORT_FOLDERS[id])));

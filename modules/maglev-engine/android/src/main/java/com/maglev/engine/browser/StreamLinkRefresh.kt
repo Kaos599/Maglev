@@ -192,11 +192,14 @@ object PackedScript {
     // once per character in java.util.regex and overflows the stack on a real player script (tens of KB).
     private val argsRe = Regex("""\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'""")
     private const val SPLIT = ".split('|')"
+    /** Characters all scripts of one page may unpack to. A few long words used often grow without end; a player script is far smaller. */
+    private const val MAX_UNPACKED = 4_000_000
     private val wordRe = Regex("""\b\w+\b""")
 
-    /** Every packed script found in [text], unpacked. Never throws. */
+    /** The packed scripts found in [text], unpacked, up to [MAX_UNPACKED] characters in all. Never throws. */
     fun unpackAll(text: String): List<String> {
         val out = ArrayList<String>()
+        var left = MAX_UNPACKED
         var from = 0
         while (out.size < 8) {
             val start = text.indexOf("}('", from)
@@ -211,7 +214,10 @@ object PackedScript {
             val count = args.groupValues[2].toIntOrNull() ?: continue
             if (base !in 2..95 || count !in 0..200_000) continue
             val words = unescapeJs(text.substring(wordsStart, wordsEnd)).split('|')
-            out.add(unpack(unescapeJs(text.substring(start + 3, payloadEnd)), base, count, words))
+            // Past the limit the rest of the page's scripts are left packed too, so many such scripts cost no more than one.
+            val script = unpack(unescapeJs(text.substring(start + 3, payloadEnd)), base, count, words, left) ?: break
+            left -= script.length
+            out.add(script)
             from = wordsEnd
         }
         return out
@@ -237,13 +243,23 @@ object PackedScript {
         return head + if (c > 35) (c + 29).toChar().toString() else c.toString(36)
     }
 
-    fun unpack(payload: String, base: Int, count: Int, words: List<String>): String {
+    /** The script [payload] stands for, or null when it is longer than [max]. Measured as it grows, before the memory is used. */
+    private fun unpack(payload: String, base: Int, count: Int, words: List<String>, max: Int): String? {
         val dict = HashMap<String, String>(count * 2)
         for (i in 0 until minOf(count, words.size)) {
             val w = words[i]
             dict[encode(i, base)] = if (w.isEmpty()) encode(i, base) else w
         }
-        return wordRe.replace(payload) { dict[it.value] ?: it.value }
+        val out = StringBuilder()
+        var at = 0
+        for (m in wordRe.findAll(payload)) {
+            val word = dict[m.value] ?: m.value
+            if (out.length + (m.range.first - at) + word.length > max) return null
+            out.append(payload, at, m.range.first).append(word)
+            at = m.range.last + 1
+        }
+        if (out.length + (payload.length - at) > max) return null
+        return out.append(payload, at, payload.length).toString()
     }
 
     private fun unescapeJs(s: String): String {

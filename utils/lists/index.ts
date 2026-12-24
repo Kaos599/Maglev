@@ -12,9 +12,9 @@ import { PROVIDERS } from '../search/aggregate.ts';
 import { SUBTITLE_PROVIDERS } from '../subtitles/providers/index.ts';
 import { getListPrefs, updateListPrefs } from '../prefs/lists.ts';
 import { autoCheckDue, busy, initialState, reduce, type ListsEvent, type ListsNet, type ListsState } from './machine.ts';
-import { countChangedSources, runListCheck, adResultOf, type AdUpdateOutcome, type ListCheckPart, type ListDeps, type TextFetch } from './check.ts';
+import { SOURCES_MAX_BYTES, countChangedSources, runListCheck, adResultOf, type AdUpdateOutcome, type ListCheckPart, type ListDeps, type TextFetch } from './check.ts';
 import { setAppliedFile } from './store.ts';
-import { guardedFetch } from '../guardedFetch.ts';
+import { cappedTextFetch } from '../guardedFetch.ts';
 import { configureListWork } from './native.ts';
 import { startFilters, updateFiltersNow } from '../filters/index.ts';
 import type { SourcesFile } from './schema.ts';
@@ -103,7 +103,7 @@ async function updateFilterLists(manual: boolean): Promise<AdUpdateOutcome> {
 const deps = (): ListDeps => ({
   now: () => Date.now(),
   // Redirects judged hop by hop like every other fetched address: the list file's host may not send Maglev home.
-  fetch: ((url, init) => guardedFetch(url, { signal: init.signal, credentials: init.credentials ?? 'omit' })) as TextFetch,
+  fetch: ((url, init) => cappedTextFetch(url, { signal: init.signal, credentials: init.credentials ?? 'omit' }, SOURCES_MAX_BYTES)) as TextFetch,
   verify: (body, sig) => maglevEngine.verifyListSignature(body, sig),
   known: new Set(PROVIDERS.map((p) => p.id)),
   knownSubtitles: new Set(SUBTITLE_PROVIDERS.map((p) => p.id)),
