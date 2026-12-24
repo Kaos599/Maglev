@@ -361,6 +361,23 @@ async function main() {
   check('announced when the hold ends', /wasHeld\.current && !gate\.held && !doesntFit\) AccessibilityInfo\.announceForAccessibility\(foundTray\.startReady\)/.test(sh5));
   check('with its own words', copy.foundTray.startReady === 'Start is ready.');
 
+  console.log('a check that only timed out');
+  const slow = { ok: false, code: 'INTERNAL', debugMessage: 'That took too long. Try again.' };
+  const tryStart = async (answer, name) => {
+    const calls = [];
+    const res = await startFound({ headersFor: async () => ({}), probeUrl: async () => answer, startDownload: async (u, o) => { calls.push(o); return { ok: true, id: u }; } }, { url: 'https://slow.test/a.jpg', pageUrl: '', userAgent: '' }, {}, undefined, name);
+    return { res, calls };
+  };
+  const timedOut = await tryStart(slow, 'Holiday.jpg');
+  check('a file of known type is added under the name shown', timedOut.res.ok && timedOut.calls.length === 1 && timedOut.calls[0].name === 'Holiday.jpg', timedOut);
+  check('a file of unknown type is not', !(await tryStart(slow, undefined)).res.ok);
+  for (const code of ['NETWORK', 'LINK_REFUSED', 'BLOCKED', 'AUTH_REQUIRED', 'LAN_ADDRESS', 'LOCAL_REDIRECT', 'NOT_A_FILE', 'HTTP_STATUS', 'INTERNAL']) {
+    const got = await tryStart({ ok: false, code, debugMessage: 'no' }, 'Holiday.jpg');
+    check(`${code} still stops the download`, !got.res.ok && got.calls.length === 0);
+  }
+  check('the words are the engine\'s own', read('native/maglev-core/src/engine.rs').includes('"' + slow.debugMessage + '"') && read('components/browser/startFound.ts').includes("'" + slow.debugMessage + "'"));
+  check('the queue passes the name only for a known type', /typeUnknown\(item, item\.name\) \? undefined : savedBatchName\(item, null,/.test(read('app/browser.tsx')));
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');

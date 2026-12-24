@@ -65,7 +65,7 @@ import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { RelinkDownloadsWatcher, useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
-import { queuedBatchName, runBatch } from '../components/browser/foundBatch';
+import { queuedBatchName, runBatch, savedBatchName, typeUnknown } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
@@ -1326,6 +1326,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
           { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}) },
           (probe) => batchName(item, probe),
+          typeUnknown(item, item.name) ? undefined : savedBatchName(item, null, customNames, batchPage, getBrowserPrefs().nameFilesAfterPage, sanitizeFileName),
         ),
       );
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
