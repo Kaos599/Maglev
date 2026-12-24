@@ -13,6 +13,7 @@ import {
   PREF_KEY_LIST,
   buildMagnet,
   isPlainObject,
+  scrubPref,
   scrubSecrets,
   stripDeviceBound,
   type Backup,
@@ -136,7 +137,7 @@ function migrateBackup(raw: unknown): ParseResult {
   for (const key of PREF_KEY_LIST) {
     const value = prefsIn[key];
     if (value === undefined || value === null || typeof value !== 'object') continue;
-    prefs[key] = scrubSecrets(value);
+    prefs[key] = scrubPref(key, value);
   }
   const settings = isPlainObject(raw.settings) ? stripDeviceBound(migrateSettings(scrubSecrets(raw.settings))) : null;
   let resetSortFolders: Backup['resetSortFolders'];

@@ -215,8 +215,11 @@ function videoGroups(items: readonly DownloadPlanItem[], defaultQuality: VideoQu
   return out;
 }
 
-/** A secret saved on this phone that a restore removed: the backup points its owner at another address, or uses no proxy at all. */
-export type RemovedSecret = 'assistantKey' | 'proxyLogin' | 'proxyLoginNoProxy';
+/**
+ * A secret the restore left out. One saved on this phone goes when the backup points its owner at another address, or uses
+ * no proxy at all; the private key in a feed's link (`feedKey`) is never in a backup.
+ */
+export type RemovedSecret = 'assistantKey' | 'proxyLogin' | 'proxyLoginNoProxy' | 'feedKey';
 
 export interface RestoreResult {
   settingsApplied: boolean;
