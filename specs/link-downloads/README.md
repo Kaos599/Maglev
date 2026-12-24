@@ -72,13 +72,13 @@ Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that
 | Action | Code |
 |---|---|
 | `YouAdd`, `YouGiveLink` (the `keep_link` mark) | `native/maglev-core/src/http_dl/driver/actions.rs` `add`, `driver.rs` `NewLinkBind::apply` (`keeps_whole_link`) |
-| `SaveList` | `driver/manager.rs` `save` (`persisted` cuts the query; the set's fingerprint moves `kept_gen`) |
+| `SaveList` | `driver/manager.rs` `save` (`persisted` cuts the query; the set's fingerprint moves `kept_gen`). Each action saves its own change. A rule pass (`driver/govern.rs`) saves once, after its last download |
 | `SyncRead`, `SyncWrite` | `EngineHost.kt` `pollLocked` → `links/KeptLinkStore.kt` `sync` (`nativeKeptLinks`, `kept_links_since`: `links` and `waiting`) and `replaceAll` (keeps what it holds for `waiting`; a failed copy is tried again at the next poll) |
 | `Start` | `EngineHost.kt` `startEngine`: `KeptLinkStore.handToEngine` (`nativeSetKeptLinks`) before `nativeInit`; `driver/manager.rs` `restore` takes the link only when `safe_url` of it equals the saved link, else `SecretsLost` with `not_kept_info` |
 | `KeyLost` | `KeptLinkStore` `readAllLocked`: a ciphertext the Keystore can never open is left out (and deleted at the next copy, or by `giveBackWaiting`). A missing key looks like a Keystore that fails for now, so its link stays stored while the download waits |
 | `CopyAsks`, `CopyWrites` (`KeptKey`) | `KeptLinkStore.sealingKey`, and the rest of `replaceAll` |
 | `KotlinGivesBack` | `KeptLinkStore.giveBackWaiting` → `EngineHost.giveKeptLink` → `refreshDownloadUrl` with `kept_link`; `driver/actions.rs` `refresh_url` refuses it unless `lost_kept_link` and the saved path, probes it like a pasted link to the same file, and checks both again inside the `dispatch_if` step that takes it (the model's one step). A refresh that fails for now (no network yet, Wi-Fi only on mobile data, a busy server) is given again after that download's backoff (`afterGiveBack`); any other answer settles it; the model's step is the one that succeeds |
-| `Write` | the transfer, started after `dispatch` saved the state change that starts it |
+| `Write` | the transfer. The action that gave the link has saved its path; the step that starts the transfer is saved right after the start, or at the end of the rule pass that started it |
 
 ### The part file and its final name (`PartIdentity.tla`, `PublishName.tla`)
 
@@ -209,7 +209,7 @@ stateDiagram-v2
 | `ResumeWrite` | `driver.rs` `transfer`: `recheck_bare` before the first request and after every break or stall of a record with no validator (`run_parts` does it before a split layout goes on), and the strict total in `judge_get` |
 | `Finish` | `driver/transfer.rs` `finish_checked` (`stitched`: `offset > 0` in `transfer`, always for the parts of a split): `check_finished_bare` reads the spread again for a record with no validator whose bytes came from more than one answer; other bytes are `ChangedAtEnd`, a 401, 404, 410 or a page is the `Auth` wait (`LinkExpires`), a 403 is retried with back-off and is that wait only after three in a row (as in a transfer), anything else is retried |
 | `Write`, `LinkExpires` | `driver.rs` `transfer` (bytes) and the `Auth` event (`needs_link`), also sent by `driver/transfer.rs` `wait_after_page` (the marks and the step under one lock) when a resume holding bytes, or a part of a split download (`driver/segments.rs`, `PartReply::Page`), gets a web page back, or the file sent whole with nothing to prove it (`unproven_whole`, the `unproven` mark) |
-| `RuleHolds`, `RuleClears` | governance: `GovBlock` and `GovClear` in `http_dl/machine.rs` |
+| `RuleHolds`, `RuleClears` | governance: `GovBlock` and `GovClear` in `http_dl/machine.rs`, one lock per download. The pass (`driver/govern.rs`) saves the list once, when every download has moved. A kill before that is `AndroidKillsMaglev` before the step: the list still has the state from before the pass, and the next start applies the rules to it under its startup hold (`a_kill_inside_a_rule_pass_ends_where_the_pass_would_have`) |
 | `YouPause`, `YouResume` | `driver.rs` `pause`, `resume` |
 | `YouPauseAll` | `EngineHost.kt` `pauseAll` (Pause all in the app, on the notification and the tile, and Stop Maglev's own pause, `specs/service-restart`): a running or rule-held download gets `driver/actions.rs` `pause` (`UserPause`), and a `needs_link` one the same call, which only saves the `resume_paused` mark |
 | `YouResumeWaiting` | `EngineHost.kt` `resumeAll` (rows with `keeps_pause`), and `resumeDownload` (Start all): `driver/actions.rs` `resume` takes the `resume_paused` mark of a `needs_link` download away and saves, under the lock `refresh_url` reads it in |
