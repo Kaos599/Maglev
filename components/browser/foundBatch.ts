@@ -240,12 +240,25 @@ function fileExtension(name: string): string {
   return trimmed.slice(i);
 }
 
+// Endings a rename may type that release names don't carry: many are also words in a title, so they stay out of the
+// shared table the release parser reads.
+const RENAME_EXT = new Set([
+  ...KNOWN_EXT,
+  // Documents, data and web pages
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'epub', 'mobi', 'azw3', 'md', 'cbz', 'cbr',
+  'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'sql', 'db', 'html', 'htm', 'css',
+  // Images and archives
+  'gif', 'webp', 'bmp', 'heic', 'svg', 'avif', 'tif', 'tiff', 'ico', 'psd', 'zst', 'lz', 'lz4', 'tbz2',
+  // Model weights and other data blobs
+  'safetensors', 'gguf', 'ggml', 'onnx', 'ckpt', 'pt', 'pth', 'h5', 'tflite', 'bin',
+]);
+
 /** True when a typed name ends in a file type the app knows. "Show.S01E02", "v1.2" and "example.com" do not. */
 function hasKnownEnding(name: string): boolean {
   const last = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase();
   // ".com" is far more often a web address in a title than a program.
   if (!last || last === 'com') return false;
-  return COMPOUND_EXT.test(name) || fileKind(name) !== 'other' || isInstaller({ ext: null, name }) || KNOWN_EXT.has(last);
+  return COMPOUND_EXT.test(name) || fileKind(name) !== 'other' || isInstaller({ ext: null, name }) || RENAME_EXT.has(last);
 }
 
 // Endings of a name that say nothing about its type: episodes, versions, picture sizes and codecs.

@@ -272,20 +272,13 @@ const DEFS: Def[] = [
 
 const SOURCE_ORDER: SourceKind[] = ['cam', 'ts', 'tc', 'scr', 'remux', 'bluray', 'webdl', 'webrip', 'web', 'hdtv', 'dvdrip', 'hdrip'];
 // Extensions that are also words or codec names: only a lowercase suffix counts.
-const AMBIGUOUS_EXT = new Set(['ts', 'mp3', 'flac', 'aac', 'opus', 'sub', 'com', 'js', 'sh', 'img', 'iso', 'md', 'pt', 'db', 'bin']);
+const AMBIGUOUS_EXT = new Set(['ts', 'mp3', 'flac', 'aac', 'opus', 'sub', 'com', 'js', 'sh', 'img', 'iso']);
 export const KNOWN_EXT = new Set([
   'mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'flv', 'webm', 'mpg', 'mpeg', 'ts', 'm2ts', 'vob', 'iso', 'img',
   'srt', 'ass', 'ssa', 'sub', 'idx', 'vtt', 'mp3', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'wav',
   'rar', 'zip', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz',
   'exe', 'msi', 'bat', 'cmd', 'scr', 'lnk', 'jar', 'apk', 'dmg', 'com', 'vbs', 'ps1', 'sh', 'js',
   'nfo', 'txt', 'jpg', 'jpeg', 'png', 'pdf', 'torrent',
-  // Documents, data and web pages
-  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'epub', 'mobi', 'azw3', 'md', 'cbz', 'cbr',
-  'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'sql', 'db', 'html', 'htm', 'css',
-  // Images and archives
-  'gif', 'webp', 'bmp', 'heic', 'svg', 'avif', 'tif', 'tiff', 'ico', 'psd', 'zst', 'lz', 'lz4', 'tbz2',
-  // Model weights and other data blobs
-  'safetensors', 'gguf', 'ggml', 'onnx', 'ckpt', 'pt', 'pth', 'h5', 'tflite', 'bin',
 ]);
 const ARCHIVE_EXT = new Set(['rar', 'zip', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz']);
 const EXEC_EXT = new Set(['exe', 'msi', 'bat', 'cmd', 'scr', 'lnk', 'jar', 'apk', 'dmg', 'com', 'vbs', 'ps1', 'sh', 'js']);
