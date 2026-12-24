@@ -38,3 +38,4 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridToken
 modules/maglev-engine/src/MaglevEngine.types.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/KeystoreKey.kt
 native/maglev-core/src/debrid/store.rs
+native/maglev-core/src/debrid/realdebrid.rs

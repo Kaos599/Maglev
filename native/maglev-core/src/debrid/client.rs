@@ -380,13 +380,25 @@ impl Client {
         parse: impl Fn(&HttpReply) -> Result<T, DebridError>,
         current: &(dyn Fn() -> bool + Sync),
     ) -> Result<T, DebridError> {
+        self.rd_send(key, build, parse, current, current).await
+    }
+
+    /// `current` guards the token refreshes. `send` guards the request itself, on the first try and on the retry.
+    async fn rd_send<T>(
+        &self,
+        key: &Token,
+        build: impl Fn(&str) -> RequestSpec,
+        parse: impl Fn(&HttpReply) -> Result<T, DebridError>,
+        current: &(dyn Fn() -> bool + Sync),
+        send: &(dyn Fn() -> bool + Sync),
+    ) -> Result<T, DebridError> {
         let bearer = self.rd_bearer(key, current).await?;
-        match self.call_if(&build(&bearer), current).await.and_then(|r| parse(&r)) {
+        match self.call_if(&build(&bearer), send).await.and_then(|r| parse(&r)) {
             Err(e) if e.code == DebridCode::SignIn => match realdebrid::OAuthKey::decode(key.expose()) {
                 Some(o) => {
                     self.rd_drop(&o.refresh_token, &bearer);
                     let bearer = self.rd_bearer(key, current).await?;
-                    self.call_if(&build(&bearer), current).await.and_then(|r| parse(&r))
+                    self.call_if(&build(&bearer), send).await.and_then(|r| parse(&r))
                 }
                 None => Err(e),
             },
@@ -406,7 +418,9 @@ impl Client {
     /// `downloaded` at once. Right after the add Real-Debrid is often still reading the magnet (`magnet_conversion`),
     /// which says nothing either way, so the status is read again for a few seconds before deciding. A call that got
     /// no answer is tried again in the same way.
-    async fn rd_probe(&self, key: &Token, id: &str) -> Result<realdebrid::Torrent, DebridError> {
+    async fn rd_probe(
+        &self, key: &Token, id: &str, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<realdebrid::Torrent, DebridError> {
         let mut tries = 0;
         let t = loop {
             match self.rd_info(key, id).await {
@@ -421,7 +435,7 @@ impl Client {
         if realdebrid::phase_of(&t.status) != realdebrid::Phase::NeedsSelection {
             return Ok(t);
         }
-        self.rd(key, |b| realdebrid::select_all(b, id), realdebrid::parse_selected).await?;
+        self.rd_if(key, |b| realdebrid::select_all(b, id), realdebrid::parse_selected, current).await?;
         self.rd_info(key, id).await
     }
 
@@ -499,12 +513,13 @@ impl Client {
                 // hundred cover that without walking an account of thousands at every lookup.
                 const PAGE: u32 = 100;
                 for page in 1..=3 {
-                    let list = self.rd(key, |b| realdebrid::torrents_page(b, page, PAGE), realdebrid::parse_list).await?;
-                    if let Some(t) = list.iter().find(|t| t.hash.eq_ignore_ascii_case(hash)) {
+                    let (count, found) =
+                        self.rd(key, |b| realdebrid::torrents_page(b, page, PAGE), |r| realdebrid::lookup_page(r, hash)).await?;
+                    if let Some(t) = found {
                         let ready = realdebrid::phase_of(&t.status) == realdebrid::Phase::Ready;
-                        return Ok(Some(Copy { id: t.id.clone(), ready, name: t.name.clone(), size: t.size }));
+                        return Ok(Some(Copy { id: t.id, ready, name: t.name, size: t.size }));
                     }
-                    if (list.len() as u32) < PAGE {
+                    if count < PAGE as usize {
                         break;
                     }
                 }
@@ -529,11 +544,14 @@ impl Client {
 
     /// Send the add. `only_if_cached` is TorBox's `add_only_if_cached`, so a lookup never takes an active slot.
     /// `DUPLICATE_ITEM` (the torrent is already there) is answered by finding it, never as an error.
-    /// Premiumize reserves the submission after pacing, at the last synchronous step before transport.
+    /// `reserve` runs after every earlier read and any wait for a turn, at the last synchronous step before the create
+    /// leaves. It runs again before a create that is repeated because the first one was refused for its key.
+    /// `current` says whether the job still wants this add. It guards the steps before the create, and the writes to
+    /// the new copy after it.
     pub async fn add(
         &self, svc: Service, key: &Token, source: &Source, hash: &str, only_if_cached: bool,
-        can_rollback: &(dyn Fn() -> bool + Sync),
-        reserve_premiumize: impl FnOnce() -> bool,
+        current: &(dyn Fn() -> bool + Sync),
+        reserve: impl Fn() -> bool + Sync,
     ) -> Result<AddOutcome, DebridError> {
         match svc {
             Service::TorBox => {
@@ -541,7 +559,7 @@ impl Client {
                     Source::Magnet(m) => torbox::AddSource::Magnet(m),
                     Source::File { name, bytes } => torbox::AddSource::TorrentFile { file_name: name, bytes },
                 };
-                let reply = self.call(&torbox::create_torrent(key.expose(), src, only_if_cached)).await;
+                let reply = self.call_if(&torbox::create_torrent(key.expose(), src, only_if_cached), &reserve).await;
                 match reply.and_then(|r| torbox::parse_created(&r)) {
                     Ok(c) => match c.torrent_id {
                         Some(id) => Ok(AddOutcome::Added(Copy { id: id.to_string(), ready: false, name: String::new(), size: 0 })),
@@ -559,25 +577,27 @@ impl Client {
             Service::AllDebrid => {
                 // The ids on the account before the upload: AllDebrid answers an upload of a magnet it already holds
                 // with that magnet's id, and its list may not show hashes, so the id is what proves the copy was there.
-                let reply = self.call(&alldebrid::status_all(key.expose())).await?;
+                let reply = self.call_if(&alldebrid::status_all(key.expose()), current).await?;
                 let (before, _) = alldebrid::inventory(&reply, hash)?;
                 let spec = match source {
                     Source::Magnet(m) => alldebrid::upload_magnet(key.expose(), m),
                     Source::File { name, bytes } => alldebrid::upload_torrent_file(key.expose(), name, bytes),
                 };
-                let up = alldebrid::parse_upload(&self.call(&spec).await?)?;
+                let up = alldebrid::parse_upload(&self.call_if(&spec, &reserve).await?)?;
                 let copy = Copy { id: up.id.to_string(), ready: up.ready, name: up.name, size: up.size };
                 Ok(if before.contains(&up.id) { AddOutcome::Existing(copy) } else { AddOutcome::Added(copy) })
             }
             Service::RealDebrid => {
                 let added = self
-                    .rd(
+                    .rd_send(
                         key,
                         |b| match source {
                             Source::Magnet(m) => realdebrid::add_magnet(b, m),
                             Source::File { bytes, .. } => realdebrid::add_torrent(b, bytes),
                         },
                         realdebrid::parse_added,
+                        current,
+                        &reserve,
                     )
                     .await;
                 let id = match added {
@@ -591,7 +611,7 @@ impl Client {
                     Err(e) => return Err(e),
                 };
                 // The add is made, so the copy exists from here on and an error must not lose its id.
-                match self.rd_probe(key, &id).await {
+                match self.rd_probe(key, &id, current).await {
                     Ok(t) => {
                         let ready = realdebrid::phase_of(&t.status) == realdebrid::Phase::Ready;
                         Ok(AddOutcome::Added(Copy { id, ready, name: t.name, size: t.size }))
@@ -599,7 +619,7 @@ impl Client {
                     // A definite no (too big for the plan, a full account, a torrent it won't take): the copy is no use,
                     // so it comes off before the refusal is reported. Left there, every "Try again" would add another.
                     Err(e) if e.refuses_add() => {
-                        let rollback = self.rd_if(key, |b| realdebrid::delete(b, &id), realdebrid::parse_ok, can_rollback).await;
+                        let rollback = self.rd_if(key, |b| realdebrid::delete(b, &id), realdebrid::parse_ok, current).await;
                         // A lost reply or a changed session cannot prove the new copy is gone.
                         // Keep the creation receipt so a retry checks that ID before another add.
                         match rollback {
@@ -620,8 +640,8 @@ impl Client {
                 // Offcloud may answer a repeat add with the request it already has, so the ids before the add tell a new
                 // copy from one the user had.
                 let before: Vec<String> =
-                    offcloud::parse_history(&self.oc_call(offcloud::history(key.expose()), key).await?)?.into_iter().map(|r| r.id).collect();
-                let r = offcloud::parse_added(&self.oc_call(offcloud::add(key.expose(), &magnet), key).await?)?;
+                    offcloud::parse_history(&self.oc_call_if(offcloud::history(key.expose()), key, current).await?)?.into_iter().map(|r| r.id).collect();
+                let r = offcloud::parse_added(&self.oc_call_if(offcloud::add(key.expose(), &magnet), key, &reserve).await?)?;
                 let copy = Copy { id: r.id.clone(), ready: offcloud::phase_of(&r.status) == offcloud::Phase::Ready, name: r.name, size: 0 };
                 Ok(if before.contains(&r.id) { AddOutcome::Existing(copy) } else { AddOutcome::Added(copy) })
             }
@@ -633,7 +653,7 @@ impl Client {
                     Source::Magnet(m) => premiumize::create_transfer(key.expose(), m),
                     Source::File { name, bytes } => premiumize::create_transfer_file(key.expose(), name, bytes),
                 };
-                let reply = self.call_if(&spec, reserve_premiumize).await?;
+                let reply = self.call_if(&spec, &reserve).await?;
                 let t = match premiumize::parse_created(&reply) {
                     Err(e) if e.code == DebridCode::Unavailable && premiumize::busy_create(&reply) => {
                         return Ok(AddOutcome::Busy(e));
@@ -776,9 +796,12 @@ impl Client {
     }
 
     /// Real-Debrid: pick every file of a copy Maglev added, so it starts. The other services need no pick.
-    pub async fn select_all(&self, svc: Service, key: &Token, id: &str) -> Result<(), DebridError> {
+    /// `current` is asked again just before the pick leaves: it starts the copy, so a job that ended must not send it.
+    pub async fn select_all(
+        &self, svc: Service, key: &Token, id: &str, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), DebridError> {
         match svc {
-            Service::RealDebrid => self.rd(key, |b| realdebrid::select_all(b, id), realdebrid::parse_selected).await,
+            Service::RealDebrid => self.rd_if(key, |b| realdebrid::select_all(b, id), realdebrid::parse_selected, current).await,
             _ => Ok(()),
         }
     }
@@ -994,7 +1017,7 @@ mod tests {
             net.script.lock().entry("realdebrid.select_files").or_default().push_back(reply(403, r#"{"error":"too_big","error_code":29}"#));
             net.fail("realdebrid.delete", DebridError::unreachable(Service::RealDebrid));
             let source = Source::Magnet("magnet:?xt=urn:btih:abc".into());
-            let result = client.add(Service::RealDebrid, &key, &source, "abc", false, &|| allowed, || unreachable!()).await;
+            let result = client.add(Service::RealDebrid, &key, &source, "abc", false, &|| allowed, || true).await;
             assert_eq!(net.count("realdebrid.delete"), usize::from(allowed));
             assert_eq!(result.unwrap(), AddOutcome::Added(Copy { id: "RDID1".into(), ready: false, name: String::new(), size: 0 }));
         }
@@ -1012,7 +1035,7 @@ mod tests {
         net.on("realdebrid.info", r#"{"id":"RDID1","filename":"m","status":"waiting_files_selection","files":[{"id":1,"path":"/m.mkv","bytes":5,"selected":0}],"links":[]}"#);
         net.script.lock().entry("realdebrid.select_files").or_default().push_back(reply(204, ""));
         net.on("realdebrid.info", r#"{"id":"RDID1","filename":"m","bytes":5,"status":"downloaded","files":[{"id":1,"path":"/m.mkv","bytes":5,"selected":1}],"links":["https://real-debrid.com/d/A"]}"#);
-        let out = c.add(Service::RealDebrid, &key, &Source::Magnet("magnet:?xt=urn:btih:abc".into()), "abc", false, &|| true, || unreachable!()).await.unwrap();
+        let out = c.add(Service::RealDebrid, &key, &Source::Magnet("magnet:?xt=urn:btih:abc".into()), "abc", false, &|| true, || true).await.unwrap();
         assert_eq!(out, AddOutcome::Added(Copy { id: "RDID1".into(), ready: true, name: "m".into(), size: 5 }));
         assert_eq!(net.count("realdebrid.info"), 4);
     }

@@ -128,11 +128,11 @@ Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debri
 | `YouAddViaDebrid` | `nativeAddDebridTorrent` calls `DebridJobs::add`. |
 | `YouAddWithMaglev` | `maglevEngine.addTorrent`, as today. |
 | `LookupAnswers` | `DebridJobs::on_lookup` after `Client::look` (TorBox `checkcached`, Premiumize `cache/check`). |
-| `Add` | `DebridJobs::begin_add` saves `sent` (the add does not go out when the save fails) and returns the job; the request goes out; `DebridJobs::on_added` saves the service's id and whether the add's own answer says the copy is Maglev's (TorBox `DUPLICATE_ITEM` and an AllDebrid id the list already held are not). In the model they are one action: the request goes out between them, outside the lock. |
+| `Add` | `Client::add` reads the account's list or fetches a token first and waits for its turn. As the create leaves, `DebridJobs::begin_add` checks the job, account and session again and saves `sent` (the add does not go out when the save fails); `DebridJobs::on_added` saves the service's id and whether the add's own answer says the copy is Maglev's (TorBox `DUPLICATE_ITEM` and an AllDebrid id the list already held are not). In the model they are one action: the request goes out between them, outside the lock. |
 | `AddRefused` | `DebridJobs::on_add_error` clears `sent` only for an answer that proves nothing was added, then `DebridJobs::on_error` (`Refused`); an unreadable or lost reply keeps `sent`. `DebridJobs::on_add_not_cached` for TorBox's `DOWNLOAD_NOT_CACHED`. |
 | `PremiumizeResume` | `step_add` reuses an ID or hash magnet through `on_found`. An unanswered create stops through `on_error`. |
 | `PremiumizeIncomplete` | `premiumize_ids` rejects an incomplete snapshot before create. An incomplete listing from `premiumize_files` stops the job before any child starts. |
-| `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`). Except on Premiumize, a first by-hash lookup also runs before the first add. A hash match can resume the transfer. Only a confirmed creation receipt for that same ID permits cleanup. |
+| `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`). After a create with no answer it waits a minute first. A listed row that can't be read leaves the question open. Except on Premiumize, a first by-hash lookup also runs before the first add. A hash match can resume the transfer. Only a confirmed creation receipt for that same ID permits cleanup. |
 | `YouApprove`, `YouTryAgain` | `nativeDebridJobAction` with `fetch` or `retry` calls `DebridJobs::approve`, `DebridJobs::retry`. |
 | `CloudFinishes`, `CloudFails` | The poller: `DebridJobs::step_cloud` calls `on_cloud_ready` or `on_error`. |
 | `GetLink` | `DebridJobs::step_links`: starts a child link download marked secret (`Downloads::add` with `secret_link`), or calls `Downloads::refresh_url` on the one it has; `finish_links` moves the job to `downloading`. Wi-Fi only and VPN only hold the file downloads, not these calls. A child that ended in an error is handled here too: a dead link (404, 410, ...) is sent to `needs_link` by `Downloads::expire_link` and takes a fresh link through `refresh_url`, so the bytes already on disk are kept (same file, same size and validator rules); three dead links in a row stop the job; a network error gets one retry. |
@@ -664,9 +664,52 @@ replies and the creator evidence are covered separately above.
 | Once | gave_up_waiting retires the matching service ID on a confirmed delete even if Cancel has taken the job. step_remove can still finish local cancellation. premiumize_cancel_during_stall_delete_consumes_receipt_once counts calls across both polls. RepeatDelete makes receipt retirement depend on Fail. |
 | Progress | A current create is dispatched, a current mismatch is reported and a confirmed stall delete retires ownership. |
 
-### Premiumize removal receipts
+### Creates on every service
 
-RemovalReceipt starts with one authorized cleanup, one saved transfer ID and
+CreateDispatch follows one create from the reads before it to its answer, on all
+five services. The user can cancel, disconnect or change the account at any
+point. Only one repeat is possible: a create refused for its key, sent again
+with a new Real-Debrid token or with Offcloud's query form of the key. The
+model assumes that a refused key made nothing and that every request returns or
+times out. If Android closes Maglev between the refusal and the repeat, `sent`
+stays and the next start looks the torrent up. That is safe, so it is left out.
+
+| Rule or action | Code and regression |
+|---|---|
+| ReadsDone | `Client::add`: the plan, AllDebrid and Offcloud lists, the Real-Debrid token. The `current` check (`DebridJobs::is_adding`) guards them. |
+| Dispatch and NoStaleCreate | `Client::call_if` runs `reserve` after pacing. `DebridJobs::begin_add` checks the job, account and session and saves `sent` in one locked step. non_premiumize_create_rechecks_session_and_phase_after_preflight_and_pacing covers four services and premiumize_paced_create_checks_session_at_dispatch covers the fifth. The reserveFirst design saved `sent` before the reads and sent without checking again. |
+| KeyRefused | `Client::rd_send` and `Client::oc_call_if` run `reserve` again before the repeat. blindRetry skips that check. |
+| HonestRecord | `DebridJobs::forget_unsent_add` clears `sent` when the repeat never left. keepReservation leaves a warning about a transfer that does not exist. a_refused_key_retry_rechecks_the_create_and_forgets_its_reservation covers both. |
+
+Two checks sit next to this model. `reserve` reads "If the service doesn't have
+it" again, so a create that needed "Fetch it there" does not leave after the
+setting changes (turning_off_fetch_it_there_stops_a_create_that_is_still_waiting).
+Real-Debrid's file pick starts a copy, so `Client::select_all` checks the job
+just before it leaves
+(realdebrid_picks_no_files_for_a_job_that_ended_while_its_status_was_read).
+
+LostCreate covers a create with no answer on a service that lists transfers by
+hash. WaitOver is `LOST_ADD_WAIT_MS` in `DebridJobs::step_add`. Look is
+`Client::find_copy`. rush looks at once, reads "not there" while the service
+still makes the copy, and adds a second one. skipRow treats a row it can't read
+as proof of absence. See
+an_unanswered_create_gets_a_minute_to_appear_before_the_lookup and
+realdebrid_an_unreadable_row_cannot_prove_a_lost_add_absent. The model assumes an
+accepted create is listed within that minute. None of these services offers a
+create that can be repeated safely, so no client can prove it.
+
+ReturnAccount covers Premiumize, which has no lookup by hash. A job sent on one
+account is stopped by a sign-in to another. The user returns to the first
+account and taps Send again. Add is `DebridJobs::reuse_earlier_transfer`: a kept
+ID is used again, and a create with no answer stops the job. SendAgainAfterGone
+is `DebridJobs::resend`, which drops the receipt once the account's own list says
+the transfer is gone. forget creates a second transfer. keepGone returns to the
+missing transfer forever. See
+premiumize_returning_to_an_account_never_creates_a_second_transfer.
+
+### Removal receipts
+
+RemovalReceipt covers all five services. It starts with one authorized cleanup, one saved transfer ID and
 its creator. It assumes a reply eventually arrives. Settled covers processing
 that answer, including an unknown result, without assuming a successful retry.
 
@@ -677,11 +720,24 @@ that answer, including an unknown result, without assuming a successful retry.
 - Disconnect maps to install_token and Event::Disconnect. Reply maps to
   step_remove, Event::Removed and Job.retire_copy. Retired requires a confirmed
   answer to clear the original receipt even when the job is already cancelled.
-  See premiumize_disconnect_during_delete_preserves_the_answer_on_restart.
+  See premiumize_disconnect_during_delete_preserves_the_answer_on_restart and
+  non_premiumize_late_delete_retires_only_the_matching_saved_receipt.
   The phase design loses the answer after three steps.
 - Replace changes either the owner or the transfer ID before Reply. Preserved
   protects the replacement under the job lock. The blind design clears it
   after three steps. See premiumize_delete_cannot_retire_a_replacement_receipt.
+- SendAgain maps to `DebridJobs::resend` after a sign-in to another account. The
+  receipt moves to the job's history while the delete is on the wire.
+  `DebridJobs::settle_receipt`, shared by step_remove and gave_up_waiting, finds it
+  there by transfer ID and account. KeptRetired rejects activeOnly, which warned
+  about the deleted copy forever. NewJobUntouched rejects failNewJob, where the
+  old stall failed the new job. See
+  a_late_delete_settles_the_receipt_that_send_again_kept.
+
+The account's `still_on_service` number counts each known copy once, including
+receipts kept by Send again. It is a sum over saved receipts, so it needs no
+model. See account_counts_include_retained_receipts_without_exposing_account_identity
+and account_counts_name_each_known_copy_once.
 
 ### Premiumize create refusals
 

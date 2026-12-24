@@ -19,9 +19,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -149,6 +149,9 @@ const REMOVE_TRIES: u32 = 5;
 /// word Maglev doesn't know, a magnet nobody shares or a finished torrent the service never lists links for would
 /// otherwise be polled forever. Two days matches how long the closed-app checks keep going without progress.
 const STALL_MS: i64 = 48 * 3600 * 1000;
+/// How long a create with no answer gets before its torrent is looked up by hash. The service may still be making the
+/// copy, and a lookup that comes too early reads "not there" and leads to a second add.
+const LOST_ADD_WAIT_MS: i64 = 60_000;
 /// The error a Real-Debrid copy the user added waits with: its files are theirs to pick on the service.
 const CHOOSE_ON_SERVICE: &str = "DEBRID_CHOOSE_ON_SERVICE";
 
@@ -778,6 +781,11 @@ impl DebridJobs {
                         retained.push(receipt);
                     }
                 }
+                // The service said this transfer is gone, so an older record of it must not be picked up again.
+                if !j.still_on_service && j.service_id.is_some() && j.error.as_ref().is_some_and(|e| e.code == "DEBRID_GONE") {
+                    let owner = Self::job_owner(j);
+                    retained.retain(|c| c.service_id != j.service_id || c.account_id.as_deref() != owner);
+                }
                 *j = Job::new(id, service, source, hash, at);
                 j.retained_copies = retained;
                 j.folder = folder;
@@ -863,6 +871,27 @@ impl DebridJobs {
             return None;
         }
         Some(sent)
+    }
+
+    /// Whether the job still wants the add that `job` was read for: not cancelled, no copy yet, and the same account
+    /// and session. `sent` tells a request that is still waiting from one that `begin_add` let out.
+    fn is_adding(&self, job: &Job, tok: &Token, sent: bool) -> bool {
+        let inner = self.inner.lock();
+        inner.jobs.get(&job.id).is_some_and(|live| {
+            live.phase == Phase::Adding && live.sent == sent && live.service_id.is_none()
+                && live.service == job.service && live.account_id == job.account_id
+                && self.same_account(live) && self.tokens.is_current(live.service, tok)
+        })
+    }
+
+    /// The service refused this create for its key and the second one never left, so nothing was made. That is true
+    /// whatever became of the job meanwhile, so the record goes even after a cancel or a disconnect.
+    fn forget_unsent_add(&self, id: &str) {
+        self.with(id, |j, _| {
+            if j.sent && j.service_id.is_none() {
+                j.retire_copy();
+            }
+        });
     }
 
     /// Add, step two: the answer came back with the service's id. `ours` is false when the answer says the torrent was
@@ -1312,49 +1341,59 @@ impl DebridJobs {
         }
         // Complete the read before marking an add sent. A failed read is safe to retry.
         let mut creator = None;
-        let _before = if svc == Service::Premiumize {
+        let source = match self.read_source(job) {
+            Ok(s) => s,
+            Err(e) => return self.on_add_error(&job.id, e, now, &tok),
+        };
+        let may_fetch = || job.approved || self.policy().always_wait;
+        let only_if_cached = starts_with_lookup(svc) && !may_fetch();
+        if svc == Service::Premiumize {
             let Some(customer) = self.premiumize_customer(job, &tok, now).await else { return };
             creator = Some(customer);
+            if !only_if_cached && self.reuse_earlier_transfer(job, &tok, &creator, now) {
+                return;
+            }
             match self.client.premiumize_ids(&tok).await {
-                Ok(ids) if self.tokens.is_current(svc, &tok) => ids,
+                Ok(_) if self.tokens.is_current(svc, &tok) => {}
                 Ok(_) => return,
                 Err(e) => return self.on_error(&job.id, e, now, Some(&tok)),
             }
-        } else {
-            Vec::new()
+        }
+        // The client reads the account's list or fetches a token first, and waits for its turn. The user can cancel,
+        // disconnect or change the account meanwhile, so the add is marked sent only as its create leaves.
+        let reserved = AtomicBool::new(false);
+        let vetoed = AtomicBool::new(false);
+        let current = || {
+            let ok = self.is_adding(job, &tok, reserved.load(Ordering::SeqCst));
+            if !ok {
+                vetoed.store(true, Ordering::SeqCst);
+            }
+            ok
         };
-        // Premiumize has no lookup by hash. A request still waiting for a slot must not be
-        // marked sent or survive a disconnect, a replacement key or a cancellation.
-        let reserved;
-        let j = if svc == Service::Premiumize {
-            job
-        } else {
-            let Some(snapshot) = self.begin_add(&job.id, &tok) else { return };
-            reserved = snapshot;
-            &reserved
+        let reserve = || {
+            // The user may have switched "Fetch it there" off since this request was built.
+            if !only_if_cached && starts_with_lookup(svc) && !may_fetch() {
+                vetoed.store(true, Ordering::SeqCst);
+                return false;
+            }
+            // A create repeated after its key was refused is covered by the first record.
+            if reserved.load(Ordering::SeqCst) {
+                return current();
+            }
+            let ok = self.begin_add(&job.id, &tok).is_some();
+            if ok { &reserved } else { &vetoed }.store(true, Ordering::SeqCst);
+            ok
         };
-        let source = match self.read_source(j) {
-            Ok(s) => s,
-            // Nothing left the phone, so the add was not sent.
-            Err(e) => return self.on_add_error(&job.id, e, now, &tok),
-        };
-        let only_if_cached = starts_with_lookup(svc) && !(j.approved || self.policy().always_wait);
-        // Roll back only while this exact add still owns the verified account and session.
-        let can_rollback = || {
-            let inner = self.inner.lock();
-            inner.jobs.get(&j.id).is_some_and(|live| {
-                live.phase == Phase::Adding && live.sent && live.service_id.is_none()
-                    && live.service == svc && live.account_id == j.account_id
-                    && self.same_account(live) && self.tokens.is_current(svc, &tok)
-            })
-        };
-        let mut skipped = false;
-        let result = self.client.add(svc, &tok, &source, &j.infohash, only_if_cached, &can_rollback, || {
-            skipped = self.begin_add(&job.id, &tok).is_none();
-            !skipped
-        }).await;
-        if skipped { return; }
+        let started = Instant::now();
+        let result = self.client.add(svc, &tok, &source, &job.infohash, only_if_cached, &current, &reserve).await;
+        let sent = reserved.load(Ordering::SeqCst);
         match result {
+            // Maglev stopped it: no create left, or the only one that did was refused for its key.
+            Err(e) if e.code == DebridCode::OtherAccount && vetoed.load(Ordering::SeqCst) => {
+                if sent {
+                    self.forget_unsent_add(&job.id);
+                }
+            }
             Ok(AddOutcome::Added(c)) => {
                 self.ok_call(&job.id, &tok);
                 // These services can return an ID created after the inventory read by another client.
@@ -1384,8 +1423,42 @@ impl DebridJobs {
                 });
             }
             // The answer may be lost with the add already made: `sent` stays unless the service refused outright.
-            Err(e) => self.on_add_error(&job.id, e, now, &tok),
+            Err(e) => {
+                let unanswered = sent && e.code == DebridCode::Unavailable;
+                self.on_add_error(&job.id, e, now, &tok);
+                if unanswered {
+                    let settled = now + started.elapsed().as_millis() as i64 + LOST_ADD_WAIT_MS;
+                    self.with_current(&job.id, Some(&tok), |j, _| {
+                        if j.sent {
+                            j.retry_at_ms = Some(j.retry_at_ms.unwrap_or(0).max(settled));
+                        }
+                    });
+                }
+            }
         }
+    }
+
+    /// Premiumize can't look a torrent up by hash. After "Send again" on an account this job already used, the kept
+    /// receipt is the only sign of the first transfer. One with an ID is picked up again. One without records a create
+    /// that was never answered, so the job stops instead of sending a second one.
+    fn reuse_earlier_transfer(&self, job: &Job, tok: &Token, customer: &Option<String>, now: i64) -> bool {
+        let earlier: Vec<_> = job.retained_copies.iter()
+            .filter(|c| c.account_id == *customer && !c.service_id.as_deref().is_some_and(|id| id.starts_with("magnet:")))
+            .collect();
+        if let Some(service_id) = earlier.iter().rev().find_map(|c| c.service_id.clone()) {
+            self.with_current(&job.id, Some(tok), |j, pol| {
+                if j.service_id.is_none() && !j.sent && j.apply(Event::CopyFound(Some(Found { service_id, ready: false })), pol) {
+                    j.account_id = customer.clone();
+                    j.premiumize_account = customer.clone();
+                }
+            });
+            return true;
+        }
+        if !earlier.is_empty() {
+            self.on_error(&job.id, DebridError::unreadable(job.service, None), now, Some(tok));
+            return true;
+        }
+        false
     }
 
     fn read_source(&self, j: &Job) -> Result<Source, DebridError> {
@@ -1451,7 +1524,11 @@ impl DebridJobs {
             // had is theirs, so the job waits and says where to pick.
             Ok(Status::NeedsSelection { name, size }) if job.added_by_maglev => {
                 self.ok_call(&job.id, &tok);
-                match self.client.select_all(job.service, &tok, &sid).await {
+                let current = || self.inner.lock().jobs.get(&job.id).is_some_and(|live| {
+                    live.phase == Phase::Cloud && live.service_id.as_deref() == Some(sid.as_str())
+                        && self.same_account(live) && self.tokens.is_current(live.service, &tok)
+                });
+                match self.client.select_all(job.service, &tok, &sid, &current).await {
                     Ok(()) => {
                         self.with_current(&job.id, Some(&tok), |j, _| {
                             if j.name.is_empty() && !name.is_empty() {
@@ -1462,6 +1539,8 @@ impl DebridJobs {
                             }
                         });
                     }
+                    // The job ended or changed account before the pick left, so there is nothing to report.
+                    Err(e) if e.code == DebridCode::OtherAccount => {}
                     Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
                 }
             }
@@ -1509,10 +1588,15 @@ impl DebridJobs {
         let e = job_error(&DebridError::new(svc, DebridCode::Failed, None, None));
         // A confirmed delete is a durable fact. A failure from a retired session is not a stall verdict.
         self.with_current(&job.id, (!removed).then_some(tok), |j, pol| {
-            if removed && j.service_id.as_deref() == Some(copy_id) {
+            if removed {
+                if !Self::settle_receipt(job, j, copy_id) {
+                    return;
+                }
                 // The delete was confirmed even if cancellation now owns the phase transition.
                 // Leave Cancelling in charge of local child cleanup on the next pass.
                 j.retire_copy();
+            } else if j.service_id.as_deref() != Some(copy_id) {
+                return;
             }
             if j.apply(Event::Fail(e), pol) && !removed && j.service_id.as_deref().is_some_and(|id| {
                 j.service != Service::Premiumize || !id.starts_with("magnet:")
@@ -1904,6 +1988,16 @@ impl DebridJobs {
         self.token(live.service)
     }
 
+    /// The service confirmed that it deleted `copy_id`, which `job` held when the request left. The answer is about that
+    /// one transfer on that one account. "Send again" can have moved its receipt to the job's history by now, and the
+    /// job can hold another transfer. True when `live` still holds the deleted one.
+    fn settle_receipt(job: &Job, live: &mut Job, copy_id: &str) -> bool {
+        let Some(owner) = Self::job_owner(job) else { return false };
+        live.retained_copies.retain(|c| c.service_id.as_deref() != Some(copy_id) || c.account_id.as_deref() != Some(owner));
+        live.service == job.service && live.added_by_maglev && live.service_id.as_deref() == Some(copy_id)
+            && Self::job_owner(live) == Some(owner)
+    }
+
     /// RemoveCopy. A copy Maglev did not add stays. Without a usable key nothing is sent.
     async fn step_remove(&self, job: &Job, now: i64) {
         if job.phase == Phase::Cancelling {
@@ -1945,12 +2039,11 @@ impl DebridJobs {
             Err(e) if svc == Service::Premiumize && e.code == DebridCode::OtherAccount => {
                 self.apply_current(&job.id, &tok, Event::RemoveSkipped);
             }
-            Ok(()) if svc == Service::Premiumize => {
+            Ok(()) => {
                 // Disconnect can finish the job while the delete is in flight. Its answer
                 // still settles this exact receipt, even after the session has ended.
                 self.with(&job.id, |j, pol| {
-                    if j.service != svc || !j.added_by_maglev || j.service_id.as_deref() != Some(copy_id.as_str())
-                        || j.premiumize_account.as_deref() != creator {
+                    if !Self::settle_receipt(job, j, &copy_id) {
                         return;
                     }
                     if self.tokens.is_current(svc, &tok) {
@@ -1960,10 +2053,6 @@ impl DebridJobs {
                         j.retire_copy();
                     }
                 });
-            }
-            Ok(()) => {
-                self.ok_call(&job.id, &tok);
-                self.apply(&job.id, Event::Removed);
             }
             // The old request lost permission. Let the next poll use the live
             // phase and policy without charging a failure to a replacement.
@@ -2095,7 +2184,8 @@ impl DebridJobs {
 
     /// `debridAccounts` of the snapshot: Kotlin learns about a bad key here and saves the mark. `unfinished` counts the
     /// service's files still coming down, so the Disconnect question can say how many stay; `still_on_service` counts
-    /// the copies left on the account.
+    /// the copies left on the accounts used with it, including those from before a "Send again". Only the number is
+    /// shown: whose account a copy is on stays private.
     pub fn account_states(&self) -> Vec<Value> {
         // Copied out first: the registry is a leaf lock, and the children's states come
         // from the host, which is never called under `inner`.
@@ -2107,7 +2197,7 @@ impl DebridJobs {
                 .map(|s| {
                     let jobs: Vec<&Job> = inner.jobs.values().filter(|j| j.service == s).collect();
                     let kids = jobs.iter().flat_map(|j| j.children.iter().map(|c| c.download_id.clone())).collect();
-                    (s, kids, jobs.iter().filter(|j| j.still_on_service).count())
+                    (s, kids, Self::left_on_service(&jobs))
                 })
                 .collect()
         };
@@ -2137,6 +2227,25 @@ impl DebridJobs {
                 Some(v)
             })
             .collect()
+    }
+
+    /// One copy can be on record twice: a second job for the same torrent finds the copy the first one left, and a
+    /// receipt carried over from an older version can name the copy its job still holds. Count each known one once.
+    fn left_on_service(jobs: &[&Job]) -> usize {
+        let mut known = HashSet::new();
+        let mut unknown = 0;
+        for j in jobs {
+            let held = j.still_on_service.then(|| (Self::job_owner(j), j.service_id.as_deref()));
+            let kept = j.retained_copies.iter().map(|c| (c.account_id.as_deref(), c.service_id.as_deref()));
+            for receipt in held.into_iter().chain(kept).collect::<HashSet<_>>() {
+                match receipt {
+                    (Some(owner), Some(id)) => { known.insert((owner, id)); }
+                    // Without both, nothing shows that two records mean the same copy.
+                    _ => unknown += 1,
+                }
+            }
+        }
+        known.len() + unknown
     }
 
     pub fn client(&self) -> &Arc<Client> {
@@ -3051,6 +3160,287 @@ mod tests {
         let text = state.to_string();
         assert!(!text.contains("old-owner") && !text.contains("new-owner") && !text.contains("old-id"));
         assert!(states.iter().all(|v| v["service"] == "torbox" || v["still_on_service"] == 0));
+    }
+
+    #[tokio::test]
+    async fn a_refused_key_retry_rechecks_the_create_and_forgets_its_reservation() {
+        for svc in [Service::RealDebrid, Service::Offcloud] {
+            for action in ["cancel", "disconnect", "replace", "keep"] {
+                let r = rig("refused-key-retry");
+                let key = if svc == Service::RealDebrid {
+                    "rdoauth1:CID-FIXTURE:SECRET-FIXTURE:REFRESH-FIXTURE"
+                } else { KEY };
+                r.jobs.restore_account(svc, key, "owner").unwrap();
+                let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+                r.jobs.with(&id, |j, _| j.looked_up = true);
+                r.jobs.client.rd_remember("REFRESH-FIXTURE", "ACCESS-1", 3600);
+                rd_reply(&r, "realdebrid.add_magnet", 401, r#"{"error":"bad_token","error_code":8}"#);
+                r.net.on("realdebrid.token", r#"{"access_token":"ACCESS-2","expires_in":3600,"refresh_token":"REFRESH-FIXTURE"}"#);
+                rd_reply(&r, "realdebrid.add_magnet", 201, r#"{"id":"RDID1"}"#);
+                r.net.on("realdebrid.info", RD_INFO_READY);
+                r.net.on("offcloud.history", "[]");
+                rd_reply(&r, "offcloud.cloud", 401, "");
+                r.net.on("offcloud.cloud", &format!(r#"{{"requestId":"42","fileName":"x","status":"created","originalLink":"{MAGNET}"}}"#));
+                // The first create is refused for its key, so nothing was made. The change lands before the second.
+                let (submit, refused_at) = match svc {
+                    Service::RealDebrid => ("realdebrid.add_magnet", "realdebrid.token"),
+                    _ => ("offcloud.cloud", "offcloud.cloud"),
+                };
+                let jobs = r.jobs.clone();
+                let job_id = id.clone();
+                r.net.during.lock().insert(refused_at, Box::new(move || match action {
+                    "cancel" => { let _ = jobs.cancel(&job_id); },
+                    "disconnect" => jobs.set_token(svc, ""),
+                    "replace" => jobs.set_token(svc, "replacement"),
+                    _ => {},
+                }));
+                r.jobs.advance(&id, 1_000_000).await;
+                r.net.during.lock().clear();
+                assert_eq!(r.net.count(submit), if action == "keep" { 2 } else { 1 }, "{svc:?} {action}");
+                let job = only_job(&r);
+                assert!(!job.sent && !job.still_on_service, "{svc:?} {action}");
+                assert_eq!(job.service_id.is_some(), action == "keep", "{svc:?} {action}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn turning_off_fetch_it_there_stops_a_create_that_is_still_waiting() {
+        for svc in [Service::TorBox, Service::Premiumize] {
+            let r = rig("late-ask-setting");
+            r.jobs.set_settings(Settings { not_cached: NotCached::Fetch, ..Settings::default() });
+            r.jobs.restore_account(svc, KEY, "101").unwrap();
+            let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+            r.jobs.with(&id, |j, _| {
+                j.phase = Phase::Adding;
+                j.looked_up = true;
+                j.cached = super::super::machine::Seen::No;
+            });
+            let submit = if svc == Service::TorBox {
+                r.jobs.note_plan_for(svc, &r.jobs.token(svc).unwrap(), Plan::Paid);
+                r.net.on("torbox.createtorrent", TB_CREATED);
+                r.jobs.client.delay_next_call(svc);
+                "torbox.createtorrent"
+            } else {
+                r.net.on("premiumize.account", PM_A);
+                r.net.on("premiumize.transfer_list", PM_EMPTY);
+                r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"t"}"#);
+                "premiumize.transfer_create"
+            };
+            tokio::join!(biased;
+                r.jobs.advance(&id, 1_000_000),
+                async { r.jobs.set_settings(Settings::default()) }
+            );
+            assert_eq!(r.net.count(submit), 0, "{svc:?}");
+            assert!(!only_job(&r).sent, "{svc:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_delete_settles_the_receipt_that_send_again_kept() {
+        for svc in [Service::TorBox, Service::AllDebrid, Service::Offcloud, Service::RealDebrid, Service::Premiumize] {
+            for phase in [Phase::Dropping, Phase::Cloud] {
+                let r = rig("late-removal-resent");
+                r.jobs.restore_account(svc, KEY, "101").unwrap();
+                let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+                r.jobs.with(&id, |j, _| {
+                    j.phase = phase;
+                    j.service_id = Some("42".into());
+                    j.added_by_maglev = true;
+                    j.premiumize_account = (svc == Service::Premiumize).then(|| "101".into());
+                });
+                r.jobs.with(&id, |j, _| {
+                    j.waiting_since_ms = 1;
+                    // A different account's copy with the same number is another transfer.
+                    j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("303".into()), service_id: Some("42".into()) }];
+                });
+                let endpoint = match svc {
+                    Service::TorBox => "torbox.controltorrent",
+                    Service::AllDebrid => "alldebrid.magnet_delete",
+                    Service::Offcloud => "offcloud.remove",
+                    Service::RealDebrid => "realdebrid.delete",
+                    Service::Premiumize => "premiumize.transfer_delete",
+                };
+                if svc == Service::RealDebrid { rd_reply(&r, endpoint, 204, ""); }
+                else {
+                    r.net.on("premiumize.account", PM_A);
+                    r.net.on("premiumize.transfer_list", PM_EMPTY);
+                    r.net.on(endpoint, match svc {
+                        Service::TorBox => TB_OK,
+                        Service::AllDebrid => AD_OK,
+                        Service::Premiumize => r#"{"status":"success"}"#,
+                        _ => "",
+                    });
+                }
+                let jobs = r.jobs.clone();
+                let job_id = id.clone();
+                r.net.during.lock().insert(endpoint, Box::new(move || {
+                    jobs.restore_account(svc, "second-key", "202").unwrap();
+                    jobs.restore_account(svc, "second-key", "202").unwrap();
+                    jobs.resend(&job_id).unwrap();
+                }));
+                r.jobs.advance(&id, STALL_MS + 2).await;
+                r.net.during.lock().clear();
+                assert_eq!(r.net.count(endpoint), 1, "{svc:?} {phase:?}");
+                let job = only_job(&r);
+                assert_eq!(job.account_id.as_deref(), Some("202"));
+                assert!(matches!(job.phase, Phase::Checking | Phase::Adding) && job.error.is_none(), "{svc:?} {phase:?} {:?}", job.phase);
+                let kept: Vec<_> = job.retained_copies.iter().map(|c| c.account_id.as_deref()).collect();
+                assert_eq!(kept, [Some("303")], "{svc:?} {phase:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn account_counts_name_each_known_copy_once() {
+        let r = rig("account-count-once");
+        r.jobs.restore_account(Service::TorBox, KEY, "A").unwrap();
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| {
+            j.phase = Phase::Cancelled;
+            j.still_on_service = true;
+            j.service_id = Some("42".into());
+            j.retained_copies = vec![
+                super::super::machine::RetainedCopy { account_id: Some("A".into()), service_id: Some("42".into()) },
+                super::super::machine::RetainedCopy { account_id: Some("B".into()), service_id: Some("42".into()) },
+            ];
+        });
+        // The same torrent, added again, found the copy the first job left behind.
+        let again = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 101).unwrap();
+        r.jobs.with(&again, |j, _| {
+            j.still_on_service = true;
+            j.service_id = Some("42".into());
+        });
+        assert_eq!(r.jobs.account_states()[0]["still_on_service"], 2);
+    }
+
+    #[tokio::test]
+    async fn premiumize_returning_to_an_account_never_creates_a_second_transfer() {
+        let svc = Service::Premiumize;
+        for known in [true, false] {
+            let r = rig("pm-return");
+            r.jobs.restore_account(svc, KEY, "101").unwrap();
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.jobs.with(&id, |j, _| {
+                j.phase = Phase::Adding;
+                if known {
+                    j.service_id = Some("t".into());
+                    j.premiumize_account = Some("101".into());
+                } else {
+                    j.sent = true;
+                }
+            });
+            r.jobs.restore_account(svc, "second-key", "202").unwrap();
+            assert_eq!(only_job(&r).phase, Phase::Failed);
+            r.jobs.restore_account(svc, KEY, "101").unwrap();
+            r.jobs.resend(&id).unwrap();
+            r.net.on("premiumize.cache_check", PM_MISS);
+            ticks(&r, 1).await;
+            assert_eq!(only_job(&r).phase, Phase::Ask);
+            r.jobs.approve(&id).unwrap();
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"second"}"#);
+            ticks(&r, 2).await;
+            assert_eq!(r.net.count("premiumize.transfer_create"), 0, "known={known}");
+            let job = only_job(&r);
+            assert!(!job.added_by_maglev);
+            if !known {
+                assert_eq!(job.phase, Phase::Failed);
+                assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], true);
+                continue;
+            }
+            assert_eq!((job.phase, job.service_id.as_deref()), (Phase::Cloud, Some("t")));
+            // The account's own list says the first transfer is gone, so Send again may create one.
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            ticks(&r, 2).await;
+            assert_eq!(only_job(&r).error.unwrap().code, "DEBRID_GONE");
+            r.jobs.resend(&id).unwrap();
+            r.net.on("premiumize.cache_check", PM_MISS);
+            ticks(&r, 1).await;
+            r.jobs.approve(&id).unwrap();
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            ticks(&r, 2).await;
+            assert_eq!(r.net.count("premiumize.transfer_create"), 1);
+            assert_eq!(only_job(&r).service_id.as_deref(), Some("second"));
+        }
+    }
+
+    #[tokio::test]
+    async fn realdebrid_an_unreadable_row_cannot_prove_a_lost_add_absent() {
+        let r = rig("rd-lost-row");
+        let svc = Service::RealDebrid;
+        r.jobs.restore_account(svc, KEY, "owner").unwrap();
+        let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+        r.jobs.with(&id, |j, _| { j.looked_up = true; j.sent = true; });
+        r.net.on("realdebrid.torrents", r#"[{"filename":"no id yet"}]"#);
+        rd_reply(&r, "realdebrid.add_magnet", 201, r#"{"id":"second"}"#);
+        ticks(&r, 3).await;
+        assert!(only_job(&r).sent);
+        assert_eq!(r.net.count("realdebrid.add_magnet"), 0);
+        // A readable match still counts next to a row that is not readable.
+        r.net.on("realdebrid.torrents", &format!(r#"[{{"filename":"no id yet"}},{{"id":"RDID1","hash":"{HASH}","status":"downloading"}}]"#));
+        let found = r.jobs.client.find_copy(svc, &r.jobs.token(svc).unwrap(), HASH).await.unwrap().unwrap();
+        assert_eq!(found.id, "RDID1");
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_create_gets_a_minute_to_appear_before_the_lookup() {
+        for (svc, submit, lookup) in [
+            (Service::TorBox, "torbox.createtorrent", "torbox.mylist"),
+            (Service::AllDebrid, "alldebrid.magnet_upload", "alldebrid.magnet_status"),
+            (Service::Offcloud, "offcloud.cloud", "offcloud.history"),
+            (Service::RealDebrid, "realdebrid.add_magnet", "realdebrid.torrents"),
+        ] {
+            let r = rig("lost-add-wait");
+            r.jobs.restore_account(svc, KEY, "owner").unwrap();
+            if svc == Service::TorBox { r.jobs.note_plan_for(svc, &r.jobs.token(svc).unwrap(), Plan::Paid); }
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.jobs.with(&id, |j, _| { j.phase = Phase::Adding; j.looked_up = true; });
+            r.net.on("alldebrid.magnet_status", AD_EMPTY);
+            r.net.on("offcloud.history", "[]");
+            r.net.fail(submit, DebridError::unreachable(svc));
+            r.jobs.tick(1_000_000).await;
+            assert_eq!(r.net.count(submit), 1, "{svc:?}");
+            let before = r.net.count(lookup);
+            r.jobs.tick(1_059_000).await;
+            assert_eq!(r.net.count(lookup), before, "{svc:?} looked before the request could settle");
+            assert!(only_job(&r).sent);
+            r.jobs.tick(1_100_000).await;
+            assert_eq!(r.net.count(lookup), before + 1, "{svc:?}");
+            assert_eq!(r.net.count(submit), 1, "{svc:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn realdebrid_picks_no_files_for_a_job_that_ended_while_its_status_was_read() {
+        for action in ["cancel", "disconnect", "replace", "keep"] {
+            let r = rig("rd-late-pick");
+            let svc = Service::RealDebrid;
+            r.jobs.restore_account(svc, KEY, "owner").unwrap();
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.jobs.with(&id, |j, _| {
+                j.phase = Phase::Cloud;
+                j.service_id = Some("RDID1".into());
+                j.added_by_maglev = true;
+            });
+            r.net.on("realdebrid.info", r#"{"id":"RDID1","status":"waiting_files_selection","files":[],"links":[]}"#);
+            rd_reply(&r, "realdebrid.select_files", 204, "");
+            let jobs = r.jobs.clone();
+            let job_id = id.clone();
+            r.net.during.lock().insert("realdebrid.info", Box::new(move || match action {
+                "cancel" => jobs.cancel(&job_id).unwrap(),
+                "disconnect" => jobs.set_token(svc, ""),
+                "replace" => jobs.set_token(svc, "replacement"),
+                _ => {},
+            }));
+            r.jobs.advance(&id, 1_000_000).await;
+            r.net.during.lock().clear();
+            assert_eq!(r.net.count("realdebrid.select_files"), usize::from(action == "keep"), "{action}");
+            assert!(only_job(&r).error.is_none(), "{action}");
+        }
     }
 
     #[tokio::test]

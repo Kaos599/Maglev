@@ -429,7 +429,7 @@ The file downloads use the existing download notifications. One new kind, on the
 | Link | `requestdl?token=&torrent_id=&file_id=&redirect=false` | `link/unlock` (and `link/delayed`) | `unrestrict/link` | the explored link itself | `directdl` for cache hits or `item/details?id=` for cloud files |
 | Remove | `controltorrent` delete | `magnet/delete` | `torrents/delete` | `cloud/remove` | `transfer/delete` only. Cloud files and folders stay. |
 
-Premiumize lists transfer IDs without hashes. Maglev requires an explicit transfer list before adding and leaves existing IDs alone. A malformed or cyclic folder tree or nesting beyond eight levels stops the job before file selection. The account sheet shows reported fair use and booster points, including zero. Only a future expiry counts as paid. A lost create reply stops the job because retrying could create a second copy. Check the account for a leftover transfer. A saved ID survives sign-in. Cached magnets use no account storage and renew each signed link by matching the path and size in a fresh response.
+Premiumize lists transfer IDs without hashes. Maglev requires an explicit transfer list before adding and leaves existing IDs alone. A malformed or cyclic folder tree or nesting beyond eight levels stops the job before file selection. The account sheet shows reported fair use and booster points, including zero. Only a future expiry counts as paid. A lost create reply stops the job because retrying could create a second copy. Check the account for a leftover transfer. A saved ID survives sign-in, and "Send again" on an account the job already used picks its earlier transfer up instead of creating another. Cached magnets use no account storage and renew each signed link by matching the path and size in a fresh response.
 
 For the other services, before any add, the job runs "find a copy by hash" once. If the torrent is already on the account, the job uses that copy and marks it `addedByMaglev: false`. `DUPLICATE_ITEM` and "Download already queued" count as found, not as errors ([rdt-client #1043](https://github.com/rogerfar/rdt-client/issues/1043)).
 
@@ -437,7 +437,7 @@ A hash lookup can resume a download but gives no permission to delete. An ID abs
 
 Direct handoff starts a whole torrent. Once a job has children or an additional selection, Maglev hides this action and refuses stale requests. Pruning a completed job leaves each download its storage reference for copy retries.
 
-An add is never retried blind. `begin_add` saves `sent` before the request; a lost answer (timeout, Android closing Maglev) leads to "find a copy by hash" before another add ([OneCopy](../../specs/debrid/README.md#rules)).
+An add is never retried blind. `begin_add` saves `sent` as the create leaves, after every earlier read and any wait for a turn, and only while the job, account and session still match. A lost answer (timeout, Android closing Maglev) leads to "find a copy by hash" before another add ([OneCopy](../../specs/debrid/README.md#rules)). That lookup waits a minute, because the service may still be making the copy. A listed row that can't be read never counts as "not there".
 
 ### How often
 

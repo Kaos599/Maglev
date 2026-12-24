@@ -408,6 +408,29 @@ pub fn parse_list(reply: &HttpReply) -> Result<Vec<Torrent>, DebridError> {
     }
 }
 
+/// One page of the account's list, read for one hash: how many rows it has, and the match. A match counts next to a row
+/// that can't be read. "Not there" needs every row, because the row that can't be read may be the copy.
+pub(super) fn lookup_page(reply: &HttpReply, hash: &str) -> Result<(usize, Option<Torrent>), DebridError> {
+    let bad = || DebridError::unreadable(S, Some(reply.status));
+    let rows = match read(reply)? {
+        Value::Array(rows) => rows,
+        Value::Null => return Ok((0, None)),
+        _ => return Err(bad()),
+    };
+    let mut unreadable = false;
+    for row in &rows {
+        match parse_torrent(row) {
+            Some(t) if t.hash.eq_ignore_ascii_case(hash) => return Ok((rows.len(), Some(t))),
+            Some(_) => {}
+            None => unreadable = true,
+        }
+    }
+    if unreadable {
+        return Err(bad());
+    }
+    Ok((rows.len(), None))
+}
+
 /// Where a torrent is, from `status`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
