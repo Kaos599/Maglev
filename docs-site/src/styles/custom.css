@@ -401,7 +401,8 @@ h1#_top {
    still tappable, without cluttering every heading. */
 @media (hover: none) {
   .sl-markdown-content .sl-heading-wrapper .sl-anchor-link {
-    opacity: 0.3;
+    /* The # is all there is to find it by, so it keeps 3:1 against the page. */
+    opacity: 0.75;
   }
 }
 
@@ -667,7 +668,8 @@ h1#_top {
 
 @media (hover: none) {
   .maglev-md-copy {
-    opacity: 0.5;
+    /* An icon with no label or outline: 3:1 against the page in both themes. */
+    opacity: 0.75;
   }
 }
 
