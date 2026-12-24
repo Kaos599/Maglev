@@ -176,15 +176,16 @@ function findFooterProblems(source, fileName = 'x.tsx') {
       if (main < 0) main = items.findIndex((i) => i.kind === 'pair' && !i.keepOrder);
       // In a sheet or dialog a destructive action with no filled rival keeps the main place too. Elsewhere a red
       // button is often a settings action beside others, with no main one.
-      if (main < 0 && surface) main = items.findIndex((i) => i.danger);
+      if (main < 0 && surface) main = items.findIndex((i) => (i.kind === 'pair' ? i.buttons.some((b) => b.danger) : i.danger));
       if (main < 0) continue;
       const row = items[main];
       if (items[main + 1]) report(items[main + 1].line, 'a button below the main action');
       // A pair puts its first child lowest when it stacks, so a filled or destructive button anywhere else in it is
       // not where the main action goes.
       if (row.kind === 'pair') {
-        const [first, ...rest] = row.buttons;
-        if (rest.some((b) => b.filled || (b.danger && !first.danger))) report(row.line, 'a button below the main action');
+        // `keepOrder` draws the children as written, so there the main action is the last one.
+        const own = row.keepOrder ? row.buttons[row.buttons.length - 1] : row.buttons[0];
+        if (row.buttons.some((b) => b !== own && (b.filled || (b.danger && !own.danger)))) report(row.line, 'a button below the main action');
       }
     }
   }

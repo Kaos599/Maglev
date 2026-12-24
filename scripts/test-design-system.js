@@ -616,6 +616,8 @@ const FOOTER_ORDER_ALLOW = {
     ['either of two main buttons', `<Sheet>{a ? ${primary} : <MorphButton label="Start" />}</Sheet>`, null],
     ['one main button per state', `<Sheet>{s === 'a' && ${primary}}{(s === 'b' || s === 'c') && ${primary}}</Sheet>`, null],
     ['a red button on the Cancel side', `<Sheet><ButtonPair>${quiet}<Button label="Remove" variant="danger" /></ButtonPair></Sheet>`, 'a button below the main action'],
+    ['keepOrder with the main button first', `<Sheet><ButtonPair keepOrder>${primary}${quiet}</ButtonPair></Sheet>`, 'a button below the main action'],
+    ['keepOrder with Cancel then the main button', `<Sheet><ButtonPair keepOrder>${quiet}${primary}</ButtonPair></Sheet>`, null],
   ];
   const problems = [];
   for (const [name, jsx, want] of samples) {
