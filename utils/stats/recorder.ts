@@ -253,7 +253,7 @@ export function createRecorder(deps: RecorderDeps) {
   let busy: Promise<void> = Promise.resolve();
   /** Item-seconds counted but not written, by local day. Whole seconds are written; the fraction stays. */
   const pending = new Map<string, number>();
-  let latest: { plan: WritePlan; now: number; tz: number | undefined; gen: number } | null = null;
+  let latest: { plan: WritePlan; now: number; tz: number | undefined; gen: number; removed: string[] } | null = null;
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((l) => l());
 
@@ -261,7 +261,7 @@ export function createRecorder(deps: RecorderDeps) {
    * One finish write: the rows, the day counts, the blocker count and the baseline go to the store as a single transaction
    * (store.commitPlan). Memory (`pending`, `baseline`) only moves after it commits, so a failed write is simply tried again.
    */
-  async function commit(plan: WritePlan, now: number, tz: number | undefined, gen: number): Promise<void> {
+  async function commit(plan: WritePlan, now: number, tz: number | undefined, gen: number, removed: readonly string[]): Promise<void> {
     const today = dayKey(now, tz);
     const blocked = takeBlocked();
     const days = new Set<string>([...pending.keys()]);
@@ -284,7 +284,8 @@ export function createRecorder(deps: RecorderDeps) {
     }
     baseline = plan.baseline;
     lastFlushAt = now;
-    deps.removed?.clear();
+    // Only the removals the plan knew. One made since is for the next plan; one it knew and still listed was added again.
+    for (const id of removed) deps.removed?.delete(id);
   }
 
   async function run(torrents: readonly Snapshot[], downloads: readonly DownloadSnapshot[]): Promise<void> {
@@ -314,6 +315,7 @@ export function createRecorder(deps: RecorderDeps) {
     const secs = activeTickSecs(lastTickAt, now, downloadingNow, tickMs);
     lastTickAt = now;
     if (secs > 0) pending.set(dayKey(now, tz), (pending.get(dayKey(now, tz)) ?? 0) + secs);
+    const removed = [...(deps.removed ?? [])];
     const plan = planWrites(baseline, items, { now, tz, origin: deps.origin, removed: deps.removed, resumed: wasOff });
     wasOff = false;
     if (baseline === null) {
@@ -324,8 +326,8 @@ export function createRecorder(deps: RecorderDeps) {
       return;
     }
     const gen = deps.store.gen();
-    latest = { plan, now, tz, gen };
-    if (shouldFlush(lastFlushAt, now, plan.hasEvents)) await commit(plan, now, tz, gen);
+    latest = { plan, now, tz, gen, removed };
+    if (shouldFlush(lastFlushAt, now, plan.hasEvents)) await commit(plan, now, tz, gen, removed);
     emit();
   }
 
@@ -359,10 +361,10 @@ export function createRecorder(deps: RecorderDeps) {
     flush(): Promise<void> {
       busy = busy
         .then(async () => {
-          if (latest) await commit(latest.plan, latest.now, latest.tz, latest.gen);
+          if (latest) await commit(latest.plan, latest.now, latest.tz, latest.gen, latest.removed);
           else if (pending.size > 0 && baseline) {
             const now = deps.now();
-            await commit({ baseline, finished: [], delta: zeroDay(), torrentDownloaded: 0, hasEvents: false }, now, deps.tz?.(), deps.store.gen());
+            await commit({ baseline, finished: [], delta: zeroDay(), torrentDownloaded: 0, hasEvents: false }, now, deps.tz?.(), deps.store.gen(), []);
           }
           emit();
         })

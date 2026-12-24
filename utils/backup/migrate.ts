@@ -140,12 +140,10 @@ function migrateBackup(raw: unknown): ParseResult {
   }
   const settings = isPlainObject(raw.settings) ? stripDeviceBound(migrateSettings(scrubSecrets(raw.settings))) : null;
   let resetSortFolders: Backup['resetSortFolders'];
-  if (
-    isPlainObject(raw.settings) &&
-    isPlainObject(raw.settings.storage) &&
-    raw.settings.storage.sortByType !== undefined
-  ) {
-    const res = sanitizeSortByType(raw.settings.storage.sortByType);
+  // The file holds settings in the store's { version, settings } envelope; migrateSettings opens it the same way.
+  const saved = isPlainObject(raw.settings) && isPlainObject(raw.settings.settings) ? raw.settings.settings : raw.settings;
+  if (isPlainObject(saved) && isPlainObject(saved.storage) && saved.storage.sortByType !== undefined) {
+    const res = sanitizeSortByType(saved.storage.sortByType);
     if (res.resetCategories.length > 0) resetSortFolders = res.resetCategories;
   }
 

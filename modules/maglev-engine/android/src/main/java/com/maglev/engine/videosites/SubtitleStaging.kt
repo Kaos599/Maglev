@@ -244,7 +244,13 @@ object SubtitleStaging {
                 if (written.isNotEmpty()) placedPrefs(context).edit().putStringSet(id, written).apply()
             }
         }
-        synchronized(lock) { dir(context, id).deleteRecursively() }
-        if (!wrote) trouble(d, TROUBLE_NOTE) else if (partial) trouble(d, PARTIAL_NOTE)
+        synchronized(lock) {
+            val waiting = dir(context, id)
+            // Gone while this ran: the download was removed ([discard]), and nothing is said about it. The notice is posted
+            // under the lock too, so a removal that comes now waits and then takes the notice away.
+            if (!waiting.isDirectory) return
+            waiting.deleteRecursively()
+            if (!wrote) trouble(d, TROUBLE_NOTE) else if (partial) trouble(d, PARTIAL_NOTE)
+        }
     }
 }

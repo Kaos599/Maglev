@@ -19,6 +19,7 @@ import { endPrivateSiteChoices, privateSession } from '../utils/browser/privateS
 import { afterFirstFrame } from '../utils/afterFirstFrame';
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
 import { watchRollup } from '../utils/stats';
+import { syncWatchTask } from '../utils/watch/task';
 import { useVideoSiteRefresh } from '../components/transfers/useVideoSiteRefresh';
 import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
 import { UiTraceHost } from '../components/debug/UiTraceHost';
@@ -162,6 +163,7 @@ function AppNavigation() {
     if (!engineReady) return;
     void syncScheduleToNative();
     void syncFeedAutomationToNative();
+    void syncWatchTask();
   }, [engineReady]);
 
   // In-app updates: the daily check when the app becomes active, and the download and install triggers.

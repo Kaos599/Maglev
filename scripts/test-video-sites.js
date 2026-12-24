@@ -291,6 +291,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('the quality setting still caps the pick when 2160p is listed', defaultVideoOption(yt.options, '1080').height === 1080 && defaultVideoOption(yt.options, '2160').height === 2160);
   check('a picture only joins with AAC: a video with only Opus sound lists no joined rows', V.buildVideoSiteInfo({ formats: [opusOnly, ytf('a', 'avc1.640028', 1080, 3000)] }).options.every((o) => !o.audio));
   const subs = V.buildVideoSiteInfo({ ...dubbed, subtitles: { en: ['vtt'], fr: ['vtt'] }, automatic_captions: { es: ['vtt'] } });
+  // The folder of a removed download is gone, which is not a failed fetch: no notice comes back for a deleted video.
+  check('subtitles: a download removed while its files are placed says nothing',
+    /synchronized\(lock\) \{\s*val waiting = dir\(context, id\)[\s\S]{0,400}if \(!waiting\.isDirectory\) return\s*waiting\.deleteRecursively\(\)\s*if \(!wrote\) trouble\(d, TROUBLE_NOTE\) else if \(partial\) trouble\(d, PARTIAL_NOTE\)\s*\}/
+      .test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/SubtitleStaging.kt')));
   check('subtitles: own tracks first, automatic ones never picked by default', subs.subtitles.map((s) => `${s.language}:${s.auto}`).join() === 'en:false,fr:false,es:true' && V.defaultSubtitlePicks(subs, ['es', 'fr']).join() === 'en,fr');
   check('a post with several videos says how many', V.buildVideoSiteInfo({ playlist_count: 3, formats: [] }).postVideos === 3);
 

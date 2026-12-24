@@ -687,6 +687,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         return;
       }
       haptic('fail');
+      save.noteAddFailure(res.code);
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));

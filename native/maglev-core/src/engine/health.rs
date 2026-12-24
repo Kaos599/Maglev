@@ -507,21 +507,27 @@ impl MaglevEngine {
         Ok(released)
     }
 
-    /// Starts a magnet's metadata lookup again with a fresh ten minute clock.
-    fn restart_lookup(self: &Arc<Self>, id: &str) {
+    /// Starts a magnet's metadata lookup again with a fresh ten minute clock. Not for one the user paused: it never
+    /// gives up, so the hourly retry would leave it looking without end. Resume starts its lookup (`resume_with`).
+    pub(super) fn restart_lookup(self: &Arc<Self>, id: &str) {
+        let mut failed = false;
         let pending = self
             .meta
             .lock()
             .update(id, |m| {
+                if m.paused_by.as_deref() == Some(PAUSED_BY_USER) {
+                    return None;
+                }
                 m.resolving_since_ms = Some(now_ms());
                 if let Some(p) = m.pending.as_mut() {
-                    p.error = None;
+                    failed = p.error.take().is_some();
                 }
                 m.pending.clone()
             })
             .flatten();
         if let Some(p) = pending {
-            let running = self.pending_tasks.lock().contains_key(id);
+            // A lookup writes its error last, so one that failed is over even while its task is still registered.
+            let running = !failed && self.pending_tasks.lock().contains_key(id);
             if !running {
                 self.spawn_pending(id.to_string(), p);
             }

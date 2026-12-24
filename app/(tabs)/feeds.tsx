@@ -77,7 +77,13 @@ export default function FeedsScreen() {
 
   // Ids that were unseen when this visit began; keeps "new" stable while the screen is open.
   const seenRef = useRef(seen);
-  seenRef.current = seen;
+  // The one way to change them. The ref moves first: two feeds can answer before the screen renders again, and the
+  // second must build on the first one's list instead of writing over it.
+  const updateSeen = useCallback((next: Record<string, string[]>) => {
+    seenRef.current = next;
+    setSeen(next);
+    saveSeen(next);
+  }, []);
   const statesRef = useRef(states);
   statesRef.current = states;
 
@@ -90,9 +96,9 @@ export default function FeedsScreen() {
       setStates((p) => ({ ...p, [feed.id]: { status: 'ok', items } }));
       // First successful load of a feed seeds "seen" so a new feed does not report everything as new.
       if (!seenRef.current[feed.id]) {
-        const next = { ...seenRef.current, [feed.id]: items.map((i) => i.id) };
-        setSeen(next);
-        saveSeen(next);
+        const ids = items.map((i) => i.id);
+        saveFeedItemIds({ ...loadFeedItemIds(), [feed.id]: ids });
+        updateSeen({ ...seenRef.current, [feed.id]: ids });
       }
     } catch (e) {
       setStates((p) => ({
@@ -100,7 +106,7 @@ export default function FeedsScreen() {
         [feed.id]: { status: 'error', items: p[feed.id]?.items ?? [], error: e instanceof Error ? e.message : 'Could not load this feed.' },
       }));
     }
-  }, []);
+  }, [updateSeen]);
 
   const refreshAll = useCallback(
     async (list: Feed[]) => {
@@ -140,10 +146,8 @@ export default function FeedsScreen() {
       const list = next[feedId] ?? [];
       if (!list.includes(id)) next[feedId] = [...list, id];
     }
-    seenRef.current = next;
-    setSeen(next);
-    saveSeen(next);
-  }, []);
+    updateSeen(next);
+  }, [updateSeen]);
 
   const onRefresh = useCallback(async () => {
     lastRefresh.current = Date.now();
@@ -168,9 +172,9 @@ export default function FeedsScreen() {
         saveFeeds(nextFeeds);
         void syncFeedAutomationToNative();
         setStates((p) => ({ ...p, [feed.id]: { status: 'ok', items } }));
-        const nextSeen = { ...seenRef.current, [feed.id]: items.map((i) => i.id) };
-        setSeen(nextSeen);
-        saveSeen(nextSeen);
+        const ids = items.map((i) => i.id);
+        saveFeedItemIds({ ...loadFeedItemIds(), [feed.id]: ids });
+        updateSeen({ ...seenRef.current, [feed.id]: ids });
         setSelected(feed.id);
         setSheetOpen(false);
         return null;
@@ -178,7 +182,7 @@ export default function FeedsScreen() {
         return e instanceof Error ? e.message : 'Could not load this feed.';
       }
     },
-    [feeds],
+    [feeds, updateSeen],
   );
 
   const removeFeed = useCallback(
@@ -193,12 +197,11 @@ export default function FeedsScreen() {
       });
       const nextSeen = { ...seenRef.current };
       delete nextSeen[feed.id];
-      setSeen(nextSeen);
-      saveSeen(nextSeen);
+      updateSeen(nextSeen);
       setSelected(ALL);
       setRemoving(null);
     },
-    [feeds],
+    [feeds, updateSeen],
   );
 
   const feedById = useMemo(() => new Map(feeds.map((f) => [f.id, f])), [feeds]);

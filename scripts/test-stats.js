@@ -211,6 +211,43 @@ async function main() {
   check('flush: events are immediate', Rec.shouldFlush(T0, T0 + 1, true) === true);
   check('flush: first ever', Rec.shouldFlush(0, T0, false) === true);
 
+  // The app goes to the background between a removal and the next snapshot: the write in between must not forget it.
+  for (const flushBetween of [false, true]) {
+    const gone = new Set();
+    let at = T0;
+    let cancelled = 0;
+    const store = { gen: () => 0, getBaseline: async () => null, setBaseline: async () => {}, commitPlan: async (p) => { for (const d of p.days) cancelled += d.counts.cancelled ?? 0; return true; } };
+    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => at, tz: () => 0, removed: gone });
+    await r.onSnapshot([], [lsnap({ id: 'd9', sessionBytes: 10 })]);
+    at += 1000;
+    await r.onSnapshot([], [lsnap({ id: 'd9', sessionBytes: 20 })]);
+    gone.add('d9');
+    if (flushBetween) await r.flush();
+    for (const wait of [1000, 70_000]) {
+      at += wait;
+      await r.onSnapshot([], []);
+    }
+    check(`a removed download is cancelled once${flushBetween ? ', also with a write before the next snapshot' : ''}`, cancelled === 1 && gone.size === 0, `${cancelled}, ${gone.size} left`);
+  }
+
+  // Removed, added again before the next write, then missing from one list: neither a cancel nor bytes counted twice.
+  {
+    const gone = new Set();
+    let at = T0;
+    const sum = { cancelled: 0, downloaded: 0 };
+    const store = { gen: () => 0, getBaseline: async () => null, setBaseline: async () => {}, commitPlan: async (p) => { for (const d of p.days) for (const k of Object.keys(sum)) sum[k] += d.counts[k] ?? 0; return true; } };
+    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => at, tz: () => 0, removed: gone });
+    const see = async (wait, bytes) => { at += wait; await r.onSnapshot([], bytes === null ? [] : [lsnap({ id: 'd9', sessionBytes: bytes })]); };
+    await see(0, 10);
+    gone.add('d9');
+    await see(1000, 20);
+    await see(60_000, 40);
+    await see(1000, null);
+    await see(1000, 50);
+    await see(60_000, 50);
+    check('a download added again right after its removal is not cancelled by a short list, nor counted twice', sum.cancelled === 0 && sum.downloaded === 40, JSON.stringify(sum));
+  }
+
   // recorder wiring: keepStats off writes nothing, baseline cleared
   const mkRecorder = async (keep) => {
     const dbx = fakeDb();
@@ -1238,6 +1275,39 @@ async function main() {
         JSON.stringify({ hit50, hit49 }),
       );
     }
+  }
+
+  {
+    // The runtime (index.ts): the first snapshots arrive while the database still opens, and Android stops the app later.
+    const live = fakeDb();
+    await Schema.migrate(live);
+    // The last run counted 60 of this download's 100 bytes.
+    await Store.createStatsStore(live, () => ({ keepStats: true, mobileLimitMb: null })).setBaseline({ run: { d: 60, u: 0, w: 0, m: 0, fin: 0, err: 0, r: 0, cd: 60, cw: 0, cm: 0 } });
+    const app = [];
+    globalThis.__stats = { open: async () => { await new Promise((r) => setTimeout(r, 5)); return live; }, app };
+    require('node:module').registerHooks({
+      resolve(spec, ctx, next) {
+        const stub = spec === 'react-native' ? 'export const AppState = { addEventListener: (_, l) => { globalThis.__stats.app.push(l); return { remove() {} }; } };'
+          : spec === './db.ts' ? 'export const openStatsDb = () => globalThis.__stats.open();' : null;
+        return stub ? { url: 'data:text/javascript,' + encodeURIComponent(stub), shortCircuit: true, format: 'module' } : next(spec, ctx);
+      },
+    });
+    const Run = await import('../utils/stats/index.ts');
+    const realNow = Date.now;
+    let now = T0;
+    Date.now = () => now;
+    const one = (sessionBytes) => [lsnap({ id: 'run', state: 'downloading', finishedAt: 0, sessionBytes })];
+    await Promise.all([Run.recordSnapshot([], one(100)), Run.recordSnapshot([], one(100))]);
+    const bytes = (await live.all('SELECT COALESCE(SUM(downloaded), 0) AS n FROM stats_daily'))[0].n;
+    check('snapshots that arrive while the database opens count the new bytes once', bytes === 40, String(bytes));
+    for (let i = 0; i < 20; i++) { now += 1000; await Run.recordSnapshot([], one(100)); }
+    const written = async () => (await live.all('SELECT COALESCE(SUM(active_secs), 0) AS n FROM stats_daily'))[0].n;
+    const before = await written();
+    Run.watchRollup();
+    app.forEach((l) => l('background'));
+    await new Promise((r) => setTimeout(r, 20));
+    check('leaving the app writes the seconds counted since the last write', (await written()) - before >= 20, `${before} then ${await written()}`);
+    Date.now = realNow;
   }
 
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }

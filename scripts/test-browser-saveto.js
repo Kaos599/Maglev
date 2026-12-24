@@ -57,6 +57,8 @@ async function main() {
   const opts = read('app/download-options.tsx');
   check('the options screen shows Save to through the shared card and hook', /<SaveToCard/.test(opts) && /useSaveTo\(/.test(opts) && !/buildSavePreview\(/.test(opts));
 
+  check('the options screen offers the folder again when any kind of save is refused by it', (opts.match(/haptic\('fail'\);\s*save\.noteAddFailure\(res\.code\);/g) || []).length === 3);
+
   const sheet = read('components/browser/FoundDownload.tsx');
   const card = read('components/add/SaveToCard.tsx');
   const hook = read('components/add/useSaveTo.ts');
