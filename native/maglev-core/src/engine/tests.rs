@@ -312,6 +312,22 @@ fn debrid_job(n: u32, phase: crate::debrid::machine::Phase) -> crate::debrid::ma
     j
 }
 
+/// The real engine starts a poll immediately. Only a concurrent claim may
+/// delay this command. Any other refusal, or a stuck claim, fails the test.
+fn handover_after_poll(engine: &MaglevEngine, id: &str) -> String {
+    let start = std::time::Instant::now();
+    loop {
+        match engine.debrid.hand_to_torrent(id) {
+            Ok(hash) => return hash,
+            Err(e) if e.code == ErrorCode::InvalidState && e.message == "Try again when the transfer stops" => {
+                assert!(start.elapsed() < Duration::from_secs(2), "poll did not release {id}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => panic!("hand-over failed for {id}: {e:?}"),
+        }
+    }
+}
+
 // The snapshot (`list`) and "Download with Maglev instead" ran into each other: one held `meta` and waited for the
 // job store, the other the reverse. Both run in a loop here; a deadlock fails on the timeout instead of hanging.
 #[test]
@@ -334,7 +350,7 @@ fn list_and_a_debrid_hand_over_never_deadlock() {
                 let j = debrid_job(n, crate::debrid::machine::Phase::Ask);
                 let id = j.id.clone();
                 e.debrid.insert_for_test(j);
-                e.debrid.hand_to_torrent(&id).unwrap();
+                handover_after_poll(&e, &id);
             }
             let _ = tx.send(());
         })
@@ -799,7 +815,7 @@ fn a_debrid_hand_over_onto_foreign_files_is_held() {
     let job_id = j.id.clone();
     engine.debrid.insert_for_test(j);
     assert!(engine.debrid.owns_hash(&id));
-    assert_eq!(engine.debrid.hand_to_torrent(&job_id).unwrap(), id);
+    assert_eq!(handover_after_poll(&engine, &job_id), id);
     let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
     assert!(engine.find(hash).is_none());
     assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_FILES_FOREIGN));

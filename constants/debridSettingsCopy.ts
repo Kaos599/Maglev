@@ -36,7 +36,7 @@ export const debridSettingsCopy = {
   notCachedFetch: 'Fetch it there',
   notCachedMaglev: 'Download directly',
   removeDoneTitle: 'Remove from the service after download',
-  removeDoneSubtitle: "Tries to remove transfers Maglev added once the files are on your phone. Premiumize keeps cloud files and folders.",
+  removeDoneSubtitle: "Tries to remove transfers Maglev added after saving your files. Turn this off to pick more files later. Premiumize keeps cloud files and folders.",
   seesNote: 'The service sees each torrent you send it and your IP address. Peers see the service, not you.',
   bannerTitle: (service: string) => `${service} signed you out`,
   bannerBody: 'Sign in again to keep your transfers going.',

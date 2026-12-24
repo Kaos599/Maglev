@@ -639,6 +639,18 @@ export interface DebridRow {
   children: readonly DownloadSnapshot[];
 }
 
+/** Native resolves the torrent root using the child's persisted path and SAF copy receipt. */
+export function debridFolderChild(children: readonly DownloadSnapshot[]): DownloadSnapshot | undefined {
+  const saved = children.filter((d) => d.state === 'finished' && !d.fileMissing && !d.copyPending && !d.copyFailed);
+  return saved.find((d) => d.debridSubfolder) ?? saved[0];
+}
+
+/** Only a retained job can extend its selection. Keep the service's exact paths as keys. */
+export function remainingDebridFiles(job: DebridJob): (DebridJob['files'][number] & { index: number })[] {
+  if (!job.canAddFiles || (job.phase !== 'done' && job.phase !== 'downloading')) return [];
+  return job.files.flatMap((f, index) => !f.chosen && !f.downloadId ? [{ ...f, index }] : []);
+}
+
 /** Jobs that have a row. A cancelled one has none (its finished files are ordinary downloads again). */
 export function visibleDebridJobs(jobs: readonly DebridJob[]): DebridJob[] {
   return jobs.filter((j) => j.phase !== 'cancelled');
@@ -901,6 +913,14 @@ export function debridRowButton(r: DebridRow): DebridRowAction | null {
  * is always there except while the job has nothing to remove yet.
  */
 export function debridActions(r: DebridRow): DebridRowAction[] {
+  const actions = phaseActions(r);
+  // The direct handoff starts the entire torrent, including any already saved files.
+  return r.job.retainedSelection || r.children.length > 0 || r.job.files.some(f => f.downloadId)
+    ? actions.filter(a => a.kind !== 'maglev')
+    : actions;
+}
+
+function phaseActions(r: DebridRow): DebridRowAction[] {
   const { job } = r;
   const svc = job.service;
   switch (job.phase) {

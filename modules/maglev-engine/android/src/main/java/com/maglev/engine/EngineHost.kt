@@ -8,6 +8,7 @@ import android.media.MediaScannerConnection
 import android.content.Intent
 import android.os.StatFs
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.os.SystemClock
 import android.service.quicksettings.TileService
 import android.util.Log
@@ -21,6 +22,7 @@ import com.maglev.engine.network.BoostController
 import com.maglev.engine.network.BoostPrefs
 import com.maglev.engine.network.NetworkGovernanceManager
 import com.maglev.engine.storage.Admission
+import com.maglev.engine.storage.DebridDestination
 import com.maglev.engine.storage.DownloadFileCheck
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.feeds.FeedStore
@@ -1288,18 +1290,27 @@ object EngineHost {
         return SystemClock.elapsedRealtime() - since > COPY_START_GRACE_MS
     }
 
+    /** Pruning ends link refresh, but a staged copy still needs its original directory receipts. */
+    private fun debridBatchId(row: Map<String, Any?>): String? =
+        (row["debrid_job_id"] ?: row["debrid_batch_id"]) as? String
+
     /** [res] with `file_missing: true` on finished downloads in [missingDownloads], plus SAF sort fallbacks. */
     private fun withFileMissing(res: Map<String, Any?>): Map<String, Any?> {
         val c = ctx
         val hasFb = c != null && StorageManager.hasAnySortFallback(c)
         // A custom folder in staging mode: a finished download is not in the person's folder until its copy lands.
         val stagingTree = c?.let { StorageManager.customUri(it) }
-        // No custom folder means nothing waits for a copy, so a leftover grace timer must not carry over to a later folder.
-        if (stagingTree == null) copyPendingSince.clear()
-        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty() && stagingTree == null) return res
+        // Bound batches can still be finishing after the default was cleared.
+        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty() && stagingTree == null &&
+            Json.list(res["downloads"]).none { debridBatchId(it) != null }) {
+            copyPendingSince.clear()
+            return res
+        }
         val out = LinkedHashMap(res)
         if (res["downloads"] != null) {
-            out["downloads"] = Json.list(res["downloads"]).map { d ->
+            val downloads = Json.list(res["downloads"])
+            val prior by lazy { c?.let { priorBatchRoots(it, downloads) }.orEmpty() }
+            out["downloads"] = downloads.map { d ->
                 val id = d["id"] as? String
                 val missing = d["state"] == "finished" && id != null && missingDownloads.contains(id)
                 val fallback = hasFb && id != null && c != null && StorageManager.hasSortFallback(c, DL_PREFIX + id)
@@ -1307,8 +1318,16 @@ object EngineHost {
                 val failedBefore = d["state"] == "finished" && id != null && copyFailedAt.containsKey(DL_PREFIX + id)
                 // Finished in app storage, the move into the folder not done yet. Without this the row reads Done for the
                 // seconds the copy takes, and then flips to "Couldn't save" when the copy fails.
-                val awaitingCopy = !failedBefore && d["state"] == "finished" && id != null && c != null && stagingTree != null &&
-                    (d["folder"] as? String)?.let { StorageManager.isStagingPath(c, it) && !StorageManager.isCopied(c, DL_PREFIX + id, it, stagingTree) } == true
+                val awaitingCopy = !failedBefore && d["state"] == "finished" && id != null && c != null &&
+                    (d["folder"] as? String)?.let { folder ->
+                        if (!StorageManager.isStagingPath(c, folder)) return@let false
+                        val job = debridBatchId(d)
+                        val saved = job?.let { StorageManager.batchBinding(c, it) }
+                        val previous = if (job != null && saved == null) prior[job] else null
+                        val fallback = DebridDestination.tree(saved, stagingTree, previous?.first)
+                        val tree = if (job == null) fallback else StorageManager.debridTree(c, folder, fallback)
+                        if (tree == null) job != null else !StorageManager.isCopied(c, DL_PREFIX + id, folder, tree)
+                    } == true
                 // A copy that never starts (no name to copy, or no attempt within the grace time) would read "Finishing"
                 // for ever, so it shows the copy-failed state and its recovery instead.
                 val stuck = awaitingCopy && copyCannotStart(DL_PREFIX + id!!, d["name"] as? String)
@@ -4373,6 +4392,25 @@ object EngineHost {
         emitStorageStatus()
     }
 
+    /** Older builds recorded only the child document and its actual relative parent. */
+    private fun priorBatchRoots(c: Context, downloads: List<Map<String, Any?>>): Map<String, Pair<String, String>> {
+        val roots = mutableMapOf<String, Pair<String, String>>()
+        for (row in downloads) {
+            val job = debridBatchId(row) ?: continue
+            if (StorageManager.batchBinding(c, job) != null) continue
+            val key = DL_PREFIX + (row["id"] as? String ?: continue)
+            val doc = StorageManager.copiedUri(c, key)?.let { Uri.parse(it) } ?: continue
+            val tree = runCatching {
+                DocumentsContract.buildTreeDocumentUri(requireNotNull(doc.authority), DocumentsContract.getTreeDocumentId(doc)).toString()
+            }.getOrDefault("")
+            val actual = DebridDestination.copiedRoot(StorageManager.copiedPrefix(c, key)).orEmpty()
+            val previous = roots[job]
+            // Never choose between conflicting receipts or create a fresh root for an unreadable one.
+            roots[job] = if (previous == null || previous == (tree to actual)) tree to actual else "" to ""
+        }
+        return roots
+    }
+
     /**
      * Copy-on-complete for link downloads written to the staging folder (a custom folder in staging mode).
      * Same rules as torrents: idempotent through the copied marker, retried every [COPY_RETRY_MS] after a failure,
@@ -4380,9 +4418,9 @@ object EngineHost {
      */
     private fun copyStagedDownloads(downloads: List<Map<String, Any?>>) {
         val c = ctx ?: return
-        val treeStr = StorageManager.customUri(c) ?: return
-        val tree = android.net.Uri.parse(treeStr)
-        startSafTempSweep(c)
+        val defaultTree = StorageManager.customUri(c)
+        val prior by lazy { priorBatchRoots(c, downloads) }
+        if (defaultTree != null) startSafTempSweep(c)
         for (d in downloads) {
             if (d["state"] != "finished") continue
             val id = d["id"] as? String ?: continue
@@ -4390,14 +4428,26 @@ object EngineHost {
             val name = d["name"] as? String ?: continue
             val sortedInto = (d["sorted_into"] as? String)?.takeIf { it.isNotBlank() }
             val key = DL_PREFIX + id
-            if (!StorageManager.isStagingPath(c, folder) || StorageManager.isCopied(c, key, folder, treeStr)) continue
+            if (!StorageManager.isStagingPath(c, folder)) continue
+            val relative = DebridDestination.relative(d, StorageManager.stagingDir(c).absolutePath)
+            val requireTree = relative != null || d["debrid_subfolder"] != null
+            val job = debridBatchId(d)?.takeIf { requireTree }
+            val saved = job?.let { StorageManager.batchBinding(c, it) }
+            val previous = if (job != null && saved == null) prior[job] else null
+            val fallback = DebridDestination.tree(saved, defaultTree, previous?.first)
+            val debrid = debridBatchId(d) != null
+            val treeStr = if (debrid) StorageManager.debridTree(c, folder, fallback) else fallback
+            if (treeStr == null && !requireTree && !debrid) continue
+            if (treeStr != null && StorageManager.isCopied(c, key, folder, treeStr)) continue
+            val tree = Uri.parse(treeStr.orEmpty())
             val failedAt = copyFailedAt[key]
             if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < COPY_RETRY_MS) continue
             if (copyNoAutoRetry.contains(key)) continue
             if (!copying.add(key)) continue
             ioScope.launch {
                 try {
-                    copyOneDownload(c, tree, key, folder, name, sortedInto)
+                    copyOneDownload(c, tree, key, folder, name, if (requireTree) relative else sortedInto,
+                        requireTree, job, previous?.second, debrid)
                 } finally {
                     copying.remove(key)
                 }
@@ -4411,11 +4461,24 @@ object EngineHost {
         key: String,
         folder: String,
         name: String,
-        sortedInto: String? = null,
+        subfolder: String?,
+        requireTree: Boolean,
+        batchJob: String?,
+        previousRoot: String?,
+        debrid: Boolean,
     ) {
         val source = File(folder, name)
         // Always a new file in the user's folder (a free name when `name` is taken); never an existing one.
-        val outcome = SafStorageManager.copyNewFileIntoTree(c, tree, name, source, pendingKey = key, subfolder = sortedInto)
+        val outcome = try {
+            if (tree == Uri.EMPTY || ((requireTree || debrid) && !SafStorageManager.hasPersistedPermission(c, tree))) {
+                SafStorageManager.CopyOutcome(SafStorageManager.FOLDER_GONE, null, null)
+            } else SafStorageManager.copyNewFileIntoTree(
+                c, tree, name, source, pendingKey = key, subfolder = subfolder, requireSubfolder = requireTree,
+                batchJob = batchJob, previousRoot = previousRoot,
+            )
+        } catch (_: Exception) {
+            SafStorageManager.CopyOutcome(SafStorageManager.FOLDER_GONE, null, null)
+        }
         val error = outcome.error
         if (cancelledCopies.remove(key)) {
             // Removed while copying. A failed copy already removed what it created. A complete one stays unless
@@ -4431,13 +4494,12 @@ object EngineHost {
         if (error == null && created != null) {
             val target = outcome.name ?: name
             val actualSub = outcome.resolvedSubfolder?.takeIf { it.isNotEmpty() }
-                ?: sortedInto?.takeIf { !it.isNullOrBlank() }
+                ?: subfolder?.takeIf { it.isNotBlank() }
             val copiedRel = if (!outcome.fellBackToRoot && actualSub != null) "$actualSub/$target" else target
-            StorageManager.markCopied(c, key, folder, tree.toString())
+            // The completion marker must never outlive the document and directory it refers to.
             StorageManager.markCopiedUri(c, key, created.toString())
-            if (!outcome.fellBackToRoot && actualSub != null) {
-                StorageManager.markCopiedPrefix(c, key, actualSub)
-            }
+            StorageManager.markCopiedPrefix(c, key, if (outcome.fellBackToRoot) "" else actualSub.orEmpty())
+            StorageManager.markCopied(c, key, folder, tree.toString())
             StorageManager.clearPendingFinal(c, key)
             if (outcome.fellBackToRoot) {
                 StorageManager.markSortFallback(c, key)
@@ -4473,7 +4535,7 @@ object EngineHost {
             if (treePath != null && mediaScanned.add(key)) {
                 try { scanPaths(c, treePath, listOf(copiedRel)) } catch (t: Throwable) { Log.w(TAG, "media scan failed", t) }
             }
-            try { StorageManager.freeStagedDownload(c, folder, name, copiedRel) } catch (t: Throwable) { Log.w(TAG, "staged cleanup failed", t) }
+            try { StorageManager.freeStagedDownload(c, folder, name, copiedRel, tree) } catch (t: Throwable) { Log.w(TAG, "staged cleanup failed", t) }
         } else {
             val firstFailure = copyFailedAt.put(key, SystemClock.elapsedRealtime()) == null
             if (outcome.notWhole && source.length() > FAT32_MAX_FILE) {
@@ -4666,7 +4728,28 @@ object EngineHost {
             ?: return Json.failure("NOT_FOUND", "That download isn't in your list")
         val folder = d["folder"] as? String
         if (folder.isNullOrEmpty()) return Json.failure("NOT_FOUND", "Folder not found")
-        val err = FileActions.openFolder(c, folder)
+        val relative = DebridDestination.relative(d, StorageManager.stagingDir(c).absolutePath)
+        val root = relative?.let { DebridDestination.root(folder, it) } ?: folder
+        val document = when {
+            relative == null -> null
+            StorageManager.isStagingPath(c, folder) -> {
+                val key = DL_PREFIX + id
+                val actual = DebridDestination.copiedRoot(StorageManager.copiedPrefix(c, key))
+                val uri = StorageManager.copiedUri(c, key)?.let { Uri.parse(it) }
+                // A later folder choice must not redirect Open to an unrelated tree.
+                if (actual == null || uri == null) return Json.failure("NOT_FOUND", "Folder not found")
+                runCatching {
+                    val tree = DocumentsContract.buildTreeDocumentUri(requireNotNull(uri.authority), DocumentsContract.getTreeDocumentId(uri))
+                    if (!SafStorageManager.hasPersistedPermission(c, tree)) return@runCatching null
+                    val saved = debridBatchId(d)?.let { StorageManager.batchBinding(c, it) }
+                    SafStorageManager.findInTree(c, tree, actual)?.takeIf {
+                        it.isDirectory && (saved == null || saved.matches(tree.toString(), it.uri.toString()))
+                    }?.uri
+                }.getOrNull() ?: return Json.failure("NOT_FOUND", "Folder not found")
+            }
+            else -> SafStorageManager.documentUriForPath(root)
+        }
+        val err = if (document == null) FileActions.openFolder(c, root) else FileActions.openRecordedFolder(c, document)
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 

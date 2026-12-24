@@ -178,8 +178,7 @@ object StorageManager {
      * unfinished `.part` and `.maglev-dl.json` leftovers. Returns bytes freed.
      * Blocking, call from IO.
      */
-    fun freeStagedDownload(context: Context, folder: String, name: String, targetName: String = name): Long {
-        val tree = customUri(context)?.let { android.net.Uri.parse(it) } ?: return 0L
+    fun freeStagedDownload(context: Context, folder: String, name: String, targetName: String, tree: android.net.Uri): Long {
         if (!isStagingPath(context, folder)) return 0L
         val leftovers = setOf("$name.part", "$name.maglev-dl.json")
         return StagingCleanup.free(stagingDir(context), File(folder), listOf(name) + leftovers) { rel, f ->
@@ -246,6 +245,44 @@ object StorageManager {
         next.add(copiedKey(id, folder, tree))
         p.edit().putStringSet(KEY_COPIED, next).apply()
         copiedCache = next
+    }
+
+    /** Commit the grant before native admission. The job and every child persist this private path. */
+    internal fun debridFolder(context: Context, requested: String? = null): String? {
+        if (!requested.isNullOrBlank() && !isStagingPath(context, requested)) return requested
+        val target = activeTarget(context)
+        if (requested != null && requested != target.path) return null
+        if (target.mode != "staging") return target.path
+        val tree = target.treeUri ?: return null
+        if (!SafStorageManager.hasPersistedPermission(context, android.net.Uri.parse(tree))) return null
+        val key = java.util.UUID.randomUUID().toString()
+        if (!prefs(context).edit().putString("debrid_tree:$key", tree).commit()) return null
+        return File(target.path, ".debrid/$key").absolutePath
+    }
+
+    internal fun debridTree(context: Context, folder: String, fallback: String?): String? =
+        DebridDestination.admittedTree(stagingDir(context).absolutePath, folder, fallback) {
+            prefs(context).getString("debrid_tree:$it", null)
+        }
+
+    /** Bound before writing the first child. Only the job ID is shared by all its receipts. */
+    internal fun batchBinding(context: Context, job: String): DebridDestination.Binding? {
+        val p = prefs(context)
+        val tree = p.getString("batch_tree:$job", null) ?: return null
+        return DebridDestination.Binding(tree, p.getString("batch_root:$job", null).orEmpty(),
+            p.getString("batch_doc:$job", null).orEmpty())
+    }
+
+    /** Called on IO. A competing worker may already have bound this job to a different tree. */
+    @Synchronized
+    internal fun bindBatch(context: Context, job: String, binding: DebridDestination.Binding): Boolean {
+        batchBinding(context, job)?.let { return it == binding }
+        val p = prefs(context)
+        if (p.edit().putString("batch_tree:$job", binding.tree).putString("batch_root:$job", binding.root)
+                .putString("batch_doc:$job", binding.document).commit()) return true
+        // A failed commit can still update the in-memory preferences.
+        p.edit().remove("batch_tree:$job").remove("batch_root:$job").remove("batch_doc:$job").commit()
+        return false
     }
 
     private fun copiedUriKey(id: String) = "copied_uri:$id"

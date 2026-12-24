@@ -2,7 +2,7 @@
 EXTENDS Naturals
 
 (* One torrent downloaded through the user's own debrid account (TorBox and
-   AllDebrid first, Real-Debrid later).
+   AllDebrid, Real-Debrid, Offcloud or Premiumize).
 
    The service fetches the torrent on its own servers, then hands out a direct
    HTTPS link, which Maglev's link downloader fetches like any other link.
@@ -13,8 +13,8 @@ EXTENDS Naturals
    - the torrent isn't ready on the service, and waiting for it there takes one
      of the account's few active slots (TorBox free has one);
    - some services can't say whether they have a torrent without adding it
-     (AllDebrid, Real-Debrid), so Maglev adds it to look, and must take that
-     copy back off before it asks you anything;
+     (AllDebrid, Offcloud, Real-Debrid). A confirmed probe comes off before
+     Ask. An unowned reference stays available for approval;
    - an add times out, or Android closes Maglev right after sending it, and
      the next try adds the same torrent a second time;
    - the account is revoked on the service's website, its key is rotated, or
@@ -33,8 +33,7 @@ EXTENDS Naturals
    is the step that applies the answer. *)
 
 CONSTANTS
-  DESIGN  \* "ships" (Debrid.cfg); rejected: "autoSlot", "retriesBadToken", "startsOver", "keepsJobs",
-          \* "fallsBack", "addsAgain", "asksWithCopy", "cleansEarly" (one .cfg each)
+  DESIGN  \* "ships" (Debrid.cfg), or one rejected behavior named by a negative config
 
 VARIABLES
   account,   \* at the service: "none" (not connected), "ok", or "revoked" (revoked on the website, key
@@ -43,8 +42,8 @@ VARIABLES
   known,     \* disk (Kotlin, next to the token): "ok", or "bad" once a call answered "bad token"
   up,        \* TRUE while Maglev's process runs
   inEngine,  \* memory (Rust): TRUE while Rust holds the token to make calls
-  kind,      \* lookup, probe, or Premiumize hit, new transfer or existing transfer
-             \* (AllDebrid, Real-Debrid: add it, then read whether it is ready). Fixed per service.
+  kind,      \* TorBox lookup, Real-Debrid probe, AllDebrid/Offcloud ambiguous probe,
+             \* or Premiumize hit, new transfer or existing transfer
   job,       \* disk (Rust, maglev-debrid.json): "none", "checking", "adding", "ask", "limit", "cloud",
              \* "failed", "ready", "downloading", "signIn", "dropping", "cancelling", "cleaning",
              \* "done" or "cancelled"
@@ -62,17 +61,22 @@ VARIABLES
   restarted, \* ghost: TRUE once a fresh link threw away bytes a Range request could have kept
   badAnswers,\* ghost: "bad token" answers since the account was last connected (capped at 3)
   leaked,    \* ghost: TRUE once a call reached a service with no connected account
-  cutEarly   \* ghost: TRUE once Maglev deleted the service's copy while the download still needed links
+  cutEarly,  \* ghost: TRUE once Maglev deleted the service's copy while the download still needed links
+  creationConfirmed, \* disk: this exact ID has a creation receipt that permits deletion
+  observedUnowned    \* ghost: an ID for an unowned copy was found and must remain available
 
 vars == <<account, stored, known, up, inEngine, kind, job, sent, svcId, copies, cached, approved,
-          alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+          alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* Jobs where something is moving: the service or the link downloader works on the torrent.
 Premiumize == kind \in {"pmHit", "pmNew", "pmExisting"}
-Protected == sent \/ (Premiumize /\ (kind # "pmNew" \/ ~svcId))
+LooksFirst == kind = "lookup" \/ Premiumize
+StartedWithCopy == kind = "pmExisting"
+Protected == sent \/ ~svcId \/ ~creationConfirmed
 
 Active == {"checking", "adding", "cloud", "ready", "downloading"}
-\* Jobs stopped on a question for the user. Nothing downloads.
+\* Maglev does not poll for files or start a child on a question. An unowned
+\* copy can keep fetching independently on the service.
 Stopped == {"ask", "limit", "failed", "signIn"}
 \* Jobs taking their copy off the service, and where each one goes next.
 Removing == {"dropping", "cancelling", "cleaning"}
@@ -84,7 +88,7 @@ TypeOK ==
   /\ known \in {"ok", "bad"}
   /\ up \in BOOLEAN
   /\ inEngine \in BOOLEAN
-  /\ kind \in {"lookup", "probe", "pmHit", "pmNew", "pmExisting"}
+  /\ kind \in {"lookup", "probe", "ambiguousProbe", "pmHit", "pmNew", "pmExisting"}
   /\ job \in {"none", "done", "cancelled"} \cup Active \cup Stopped \cup Removing
   /\ sent \in BOOLEAN
   /\ svcId \in BOOLEAN
@@ -100,6 +104,8 @@ TypeOK ==
   /\ badAnswers \in 0..3
   /\ leaked \in BOOLEAN
   /\ cutEarly \in BOOLEAN
+  /\ creationConfirmed \in BOOLEAN
+  /\ observedUnowned \in BOOLEAN
 
 Init ==
   /\ account = "none"
@@ -107,11 +113,11 @@ Init ==
   /\ known = "ok"
   /\ up = TRUE
   /\ inEngine = FALSE
-  /\ kind \in {"lookup", "probe", "pmHit", "pmNew", "pmExisting"}
+  /\ kind \in {"lookup", "probe", "ambiguousProbe", "pmHit", "pmNew", "pmExisting"}
   /\ job = "none"
   /\ sent = FALSE
   /\ svcId = FALSE
-  /\ copies = IF kind = "pmExisting" THEN 1 ELSE 0
+  /\ copies = IF StartedWithCopy THEN 1 ELSE 0
   /\ cached = "unknown"
   /\ approved = FALSE
   /\ alwaysWait \in BOOLEAN
@@ -123,15 +129,20 @@ Init ==
   /\ badAnswers = 0
   /\ leaked = FALSE
   /\ cutEarly = FALSE
+  /\ creationConfirmed = FALSE
+  /\ observedUnowned = FALSE
+
+AmbiguousProbeInit == Init /\ kind = "ambiguousProbe"
+PremiumizeMissInit == Init /\ kind = "pmNew"
 
 \* Where a job goes once the service has its copy and the job has the id. Ready if the service
 \* has the files. Otherwise wait there only with the user's tap or the "Fetch it there"
-\* setting; a copy added only to look comes off before the question. The rejected designs start
-\* the fetch anyway (autoSlot) or ask while the copy is still fetching (asksWithCopy).
-AfterAdd ==
+\* setting. Keep an unowned ID in Ask. A confirmed copy added only to look comes off first.
+AfterAdd(ownsCopy, waitNow) ==
   IF cached = "yes" THEN "ready"
-  ELSE IF approved \/ alwaysWait \/ DESIGN = "autoSlot" THEN "cloud"
-  ELSE IF DESIGN = "asksWithCopy" THEN "ask"
+  ELSE IF approved \/ waitNow \/ DESIGN = "autoSlot" THEN "cloud"
+  ELSE IF ~ownsCopy /\ DESIGN = "retainedDrop" THEN "dropping"
+  ELSE IF ~ownsCopy \/ DESIGN = "asksWithCopy" THEN "ask"
   ELSE "dropping"
 
 \* Every call to the service goes through here. Rust makes it only while it holds the token and
@@ -148,7 +159,7 @@ Call(next) ==
                  THEN UNCHANGED <<known, job>>
                  ELSE /\ known' = "bad"
                       /\ job' = IF job \in {"cancelling", "cleaning"} THEN After(job) ELSE "signIn"
-            /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, cutEarly>>
+            /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, cutEarly, creationConfirmed, observedUnowned>>
        ELSE next /\ UNCHANGED <<known, badAnswers>>
 
 \* You connect the account in Settings (device code, PIN, or a pasted key), or sign in again after
@@ -163,9 +174,9 @@ YouConnect ==
   /\ known' = "ok"
   /\ badAnswers' = 0
   /\ job' = IF job # "signIn" THEN job
-            ELSE IF kind # "probe" /\ ~sent /\ ~svcId THEN "checking" ELSE "adding"
+            ELSE IF LooksFirst /\ ~sent /\ ~svcId THEN "checking" ELSE "adding"
   /\ UNCHANGED <<up, kind, sent, svcId, copies, cached, approved, alwaysWait, removeDone, engine, range,
-                 bytes, restarted, leaked, cutEarly>>
+                 bytes, restarted, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* You tap Disconnect. The shipped design deletes the token everywhere and stops every job on the
 \* account; whatever already sits on the service stays there (the token to remove it is gone, and
@@ -181,14 +192,14 @@ YouDisconnect ==
        ELSE /\ inEngine' = FALSE
             /\ job' = IF job \in Active \cup Stopped \cup Removing THEN "cancelled" ELSE job
   /\ UNCHANGED <<up, kind, sent, svcId, copies, cached, approved, alwaysWait, removeDone, engine, range,
-                 bytes, restarted, badAnswers, leaked, cutEarly>>
+                 bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* The account stops working without Maglev knowing.
 ServiceRevokes ==
   /\ account = "ok"
   /\ account' = "revoked"
   /\ UNCHANGED <<stored, known, up, inEngine, kind, job, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* Android closes Maglev. Rust's memory goes, including the token and the direct link; the job
 \* record, the .part file and Kotlin's saved token stay.
@@ -197,7 +208,7 @@ AndroidKillsMaglev ==
   /\ up' = FALSE
   /\ inEngine' = FALSE
   /\ UNCHANGED <<account, stored, known, kind, job, sent, svcId, copies, cached, approved, alwaysWait,
-                 removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* Maglev starts again (you open it, or the service or the wait worker starts it headless). Kotlin
 \* hands Rust the saved token; Rust loads the jobs. A link download that was running has lost its
@@ -207,8 +218,9 @@ MaglevStarts ==
   /\ up' = TRUE
   /\ inEngine' = stored
   /\ job' = IF job = "downloading" THEN "ready" ELSE job
-  /\ UNCHANGED <<account, stored, known, kind, sent, svcId, copies, cached, approved, alwaysWait,
-                 removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+  /\ svcId' = (svcId /\ ~(DESIGN = "retainedForgotten" /\ observedUnowned /\ job = "ask"))
+  /\ UNCHANGED <<account, stored, known, kind, sent, copies, cached, approved, alwaysWait,
+                 removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* On Add torrent you pick "<service>". Offered only while an account is connected and not marked
 \* bad. Whether the service already has the torrent is fixed now, so TLC tries both. A service that
@@ -218,11 +230,11 @@ YouAddViaDebrid(c) ==
   /\ job = "none"
   /\ ~engine
   /\ stored /\ known = "ok"
-  /\ job' = IF kind # "probe" THEN "checking" ELSE "adding"
+  /\ job' = IF LooksFirst THEN "checking" ELSE "adding"
   /\ Premiumize => ((kind = "pmHit") = (c = "yes"))
   /\ cached' = c
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, approved, alwaysWait,
-                 removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* On Add torrent you pick Maglev, as today.
 YouAddWithMaglev ==
@@ -231,7 +243,7 @@ YouAddWithMaglev ==
   /\ ~engine
   /\ engine' = TRUE
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, job, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* TorBox answers checkcached. Nothing is added yet. Add now if it has the files or the user
 \* already agreed to wait; otherwise ask.
@@ -240,25 +252,30 @@ LookupAnswers ==
   /\ CanCall
   /\ Call(/\ job' = IF cached = "yes" \/ approved \/ alwaysWait \/ DESIGN = "autoSlot"
                     THEN "adding" ELSE "ask"
-          /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, cutEarly>>)
+          /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, cutEarly, creationConfirmed, observedUnowned>>)
   /\ UNCHANGED <<account, stored, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
 
 \* Rust saves `sent` to the job record, then sends the add (createtorrent, magnet/upload). The
 \* service makes its copy. The answer may come back with the id, or be lost (timeout, or Android
 \* closes Maglev). The rejected design doesn't look at `sent` and adds again after a lost answer.
+\* An ID-only answer from AllDebrid, Offcloud or Premiumize does not prove creation.
+\* While the request is on the wire, the user can switch Fetch it there to Ask.
 Add ==
   /\ kind # "pmHit" \/ DESIGN = "createsOnHit"
   /\ job = "adding"
   /\ ~svcId
   /\ ~sent \/ DESIGN = "addsAgain"
   /\ CanCall
-  /\ \E answered \in BOOLEAN :
-       Call(/\ sent' = ~answered
-            /\ copies' = IF kind = "pmExisting" THEN copies ELSE IF copies < 2 THEN copies + 1 ELSE 2
-            /\ svcId' = answered
-            /\ job' = IF answered THEN AfterAdd ELSE job
-            /\ UNCHANGED <<cached, approved, bytes, restarted, cutEarly>>)
-  /\ UNCHANGED <<account, stored, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
+  /\ \E answered \in BOOLEAN, waitNow \in (IF alwaysWait THEN BOOLEAN ELSE {FALSE}) :
+       /\ alwaysWait' = waitNow
+       /\ Call(/\ sent' = ~answered
+               /\ copies' = IF StartedWithCopy THEN copies ELSE IF copies < 2 THEN copies + 1 ELSE 2
+               /\ svcId' = answered
+               /\ creationConfirmed' = (answered /\ kind \in {"lookup", "probe"})
+               /\ observedUnowned' = (observedUnowned \/ (answered /\ ~creationConfirmed' /\ copies' > 0))
+               /\ job' = IF answered THEN AfterAdd(creationConfirmed', waitNow) ELSE job
+               /\ UNCHANGED <<cached, approved, bytes, restarted, cutEarly>>)
+  /\ UNCHANGED <<account, stored, up, inEngine, kind, removeDone, engine, range>>
 
 \* The add is refused: every active slot is in use, or the plan's daily or monthly adds are spent.
 \* Nothing is added.
@@ -267,7 +284,7 @@ AddRefused ==
      \/ (Premiumize /\ job \in {"checking", "ready"})
   /\ CanCall
   /\ Call(/\ job' = "limit"
-          /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, cutEarly>>)
+          /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, cutEarly, creationConfirmed, observedUnowned>>)
   /\ UNCHANGED <<account, stored, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
 
 \* A job that sent an add without saving the answer, or that comes back from "Sign in again" with
@@ -280,7 +297,9 @@ LookUpCopy ==
   /\ CanCall
   /\ Call(/\ svcId' = (copies > 0)
           /\ sent' = FALSE
-          /\ job' = IF copies > 0 THEN AfterAdd ELSE job
+          /\ creationConfirmed' = (copies > 0 /\ svcId /\ creationConfirmed)
+          /\ observedUnowned' = (observedUnowned \/ (copies > 0 /\ ~creationConfirmed'))
+          /\ job' = IF copies > 0 THEN AfterAdd(creationConfirmed', alwaysWait) ELSE job
           /\ UNCHANGED <<copies, cached, approved, bytes, restarted, cutEarly>>)
   /\ UNCHANGED <<account, stored, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
 
@@ -289,10 +308,10 @@ LookUpCopy ==
 PremiumizeResume ==
   /\ Premiumize /\ job = "adding" /\ CanCall
   /\ kind = "pmHit" \/ svcId \/ sent
-  /\ job' = IF sent THEN "failed" ELSE AfterAdd
+  /\ job' = IF sent THEN "failed" ELSE AfterAdd(creationConfirmed, alwaysWait)
   /\ svcId' = ~sent
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, copies, cached, approved,
-                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* An incomplete preflight fails before sending. An incomplete tree fails before starting HTTP.
 PremiumizeIncomplete ==
@@ -300,24 +319,27 @@ PremiumizeIncomplete ==
   /\ (job = "adding" /\ ~sent /\ ~svcId /\ kind # "pmHit") \/ job \in {"ready", "cloud"}
   /\ job' = "failed"
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
-\* You tap "Fetch it on <service>". The add happens next.
+\* You tap "Fetch it on <service>". Poll a retained ID directly, or add if none was saved.
 YouApprove ==
-  /\ up
-  /\ job = "ask"
-  /\ approved' = TRUE
-  /\ job' = "adding"
-  /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, alwaysWait,
-                 removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+  LET reuse == svcId /\ ~(observedUnowned /\ DESIGN = "retainedResubmit")
+  IN /\ up
+     /\ job = "ask"
+     /\ approved' = TRUE
+     /\ svcId' = reuse
+     /\ job' = IF reuse THEN "cloud" ELSE "adding"
+     /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, copies, cached, alwaysWait,
+                    removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly,
+                    creationConfirmed, observedUnowned>>
 
 \* You tap "Try again" on a full account.
 YouTryAgain ==
   /\ up
   /\ job = "limit"
-  /\ job' = IF kind # "probe" /\ ~sent /\ ~svcId THEN "checking" ELSE "adding"
+  /\ job' = IF LooksFirst /\ ~sent /\ ~svcId THEN "checking" ELSE "adding"
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* Polling while the service fetches the torrent: it finishes, or gives up (dead torrent, too big,
 \* refused file). The service keeps what it fetched, so cached becomes "yes".
@@ -325,13 +347,13 @@ CloudFinishes ==
   /\ job = "cloud"
   /\ CanCall
   /\ Call(job' = "ready" /\ cached' = "yes"
-          /\ UNCHANGED <<sent, svcId, copies, approved, bytes, restarted, cutEarly>>)
+          /\ UNCHANGED <<sent, svcId, copies, approved, bytes, restarted, cutEarly, creationConfirmed, observedUnowned>>)
   /\ UNCHANGED <<account, stored, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
 
 CloudFails ==
   /\ job = "cloud"
   /\ CanCall
-  /\ Call(job' = "failed" /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, cutEarly>>)
+  /\ Call(job' = "failed" /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, cutEarly, creationConfirmed, observedUnowned>>)
   /\ UNCHANGED <<account, stored, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
 
 \* Hours pass while the service fetches a slow torrent. The rejected design starts Maglev's own
@@ -342,7 +364,7 @@ TimePasses ==
   /\ ~engine
   /\ engine' = TRUE
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, job, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* Maglev asks for a direct link (requestdl, link/unlock) and hands it to the link downloader, the
 \* first time or after the old link stopped working. With Range the downloader keeps its bytes
@@ -356,9 +378,9 @@ GetLink ==
           /\ bytes' = IF DESIGN = "startsOver" \/ ~range THEN "none" ELSE bytes
           /\ restarted' = (restarted \/ (range /\ bytes # "none" /\ bytes' = "none"))
           /\ IF DESIGN = "cleansEarly"
-               THEN copies' = 0 /\ svcId' = FALSE /\ cutEarly' = TRUE
-               ELSE UNCHANGED <<copies, svcId, cutEarly>>
-          /\ UNCHANGED <<sent, cached, approved>>)
+               THEN copies' = 0 /\ svcId' = FALSE /\ cutEarly' = TRUE /\ creationConfirmed' = FALSE
+               ELSE UNCHANGED <<copies, svcId, cutEarly, creationConfirmed>>
+          /\ UNCHANGED <<sent, cached, approved, observedUnowned>>)
   /\ UNCHANGED <<account, stored, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
 
 \* The link downloader at work. No call to the service: the file server needs no token.
@@ -368,7 +390,7 @@ BytesArrive ==
   /\ bytes = "none"
   /\ bytes' = "some"
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, job, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, engine, range, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, engine, range, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* The last byte arrives. With "Remove from the service after download" on, the job takes its copy
 \* off the service next.
@@ -379,7 +401,7 @@ Finishes ==
   /\ bytes' = "all"
   /\ job' = IF removeDone /\ ~Protected THEN "cleaning" ELSE "done"
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, engine, range, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, engine, range, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* The link stops working: it expired, or the phone's IP changed. The downloader keeps the partial
 \* file and the job fetches a fresh link. (Android closing Maglev does the same, in MaglevStarts.)
@@ -388,7 +410,7 @@ LinkStops ==
   /\ job = "downloading"
   /\ job' = "ready"
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* Taking the copy off the service: a copy added only to look (then ask), a cancelled job, or a
 \* finished one. A sent request without a response cannot authorize deletion.
@@ -397,20 +419,22 @@ LinkStops ==
 RemoveCopy ==
   /\ up
   /\ job \in Removing
-  /\ IF CanCall /\ (~Protected \/ (DESIGN = "dropsExisting" /\ svcId) \/ (DESIGN = "dropsUnknown" /\ Premiumize /\ sent))
+  /\ IF CanCall /\ (~Protected \/ (DESIGN = "dropsExisting" /\ StartedWithCopy /\ svcId)
+                    \/ (DESIGN = "dropsUnknown" /\ Premiumize /\ sent)
+                    \/ (DESIGN = "retainedDelete" /\ observedUnowned))
        THEN Call(/\ copies' = IF (svcId \/ sent) /\ copies > 0 THEN copies - 1 ELSE copies
                  /\ svcId' = FALSE
                  /\ sent' = FALSE
                  /\ job' = After(job)
-                 /\ UNCHANGED <<cached, approved, bytes, restarted, cutEarly>>)
+                 /\ creationConfirmed' = FALSE
+                 /\ UNCHANGED <<cached, approved, bytes, restarted, cutEarly, observedUnowned>>)
        ELSE /\ job' = IF job = "dropping" THEN "signIn" ELSE After(job)
-            /\ svcId' = IF CanCall /\ Protected /\ ~sent THEN FALSE ELSE svcId
-            /\ UNCHANGED <<sent, copies, cached, approved, bytes, restarted, badAnswers, leaked,
-                           cutEarly>>
+            /\ UNCHANGED <<sent, svcId, copies, cached, approved, bytes, restarted, badAnswers, leaked,
+                           cutEarly, creationConfirmed, observedUnowned>>
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, alwaysWait, removeDone, engine, range>>
 
-\* You tap "Download with Maglev instead" on a stopped job, or while waiting on the service. The
-\* job takes its copy off the service, and the torrent engine starts in the same call.
+\* You tap "Download with Maglev instead" on a stopped job or while waiting.
+\* The torrent engine takes over. Cancellation removes only a proven copy.
 YouUseMaglevInstead ==
   /\ up
   /\ job \in Stopped \cup {"cloud"}
@@ -418,7 +442,7 @@ YouUseMaglevInstead ==
   /\ job' = "cancelling"
   /\ engine' = TRUE
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* You remove the transfer, or tap Cancel on a question.
 YouCancel ==
@@ -426,7 +450,7 @@ YouCancel ==
   /\ job \in Active \cup Stopped
   /\ job' = "cancelling"
   /\ UNCHANGED <<account, stored, known, up, inEngine, kind, sent, svcId, copies, cached, approved,
-                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly>>
+                 alwaysWait, removeDone, engine, range, bytes, restarted, badAnswers, leaked, cutEarly, creationConfirmed, observedUnowned>>
 
 \* Over. Nothing more happens to this torrent.
 Over ==
@@ -455,8 +479,19 @@ OnlyConnectedService == ~leaked
 \* or chose "Fetch it there" in Settings.
 NoSlotWithoutTap == (job = "cloud" /\ cached # "yes") => (approved \/ alwaysWait)
 
-\* When Maglev asks whether to fetch it there, nothing it added to look is still on the account.
-AskLeavesNothing == job = "ask" => copies = (IF kind = "pmExisting" THEN 1 ELSE 0)
+\* A confirmed probe must be removed before Ask. Only a pre-existing copy
+\* or a saved reference without deletion authority can remain on the account.
+AskLeavesNothing ==
+  job = "ask" =>
+    /\ ~creationConfirmed
+    /\ IF observedUnowned THEN svcId /\ copies = 1
+                          ELSE copies = (IF StartedWithCopy THEN 1 ELSE 0)
+
+RetainedCopyPreserved == observedUnowned => svcId /\ copies = 1 /\ ~creationConfirmed
+RetainedSkipsProbeCleanup == observedUnowned => job # "dropping"
+RetainedApprovalReusesId ==
+  (up /\ job = "ask" /\ observedUnowned) =>
+    ENABLED (YouApprove /\ job' = "cloud" /\ svcId' /\ copies' = copies)
 
 \* One add per torrent: a lost answer or a restart never puts a second copy on the account.
 DirectWithoutCopy == kind = "pmHit" => (copies = 0 /\ ~sent)
@@ -477,6 +512,6 @@ KeepUntilDone == ~cutEarly
 \* After Disconnect no copy of the token is left and no job runs on the account.
 DisconnectForgets == account = "none" => (~stored /\ ~inEngine /\ job \notin Active)
 
-\* The torrent engine and the service never both download the same torrent.
+\* Maglev never runs both the direct torrent and a debrid job for the same torrent.
 NoDoubleDownload == ~(engine /\ job \in Active)
 =============================================================================

@@ -103,7 +103,8 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
             if (DebridService.fromWire(opts["service"] as? String ?: "") == null) {
                 return@debrid Json.failure("INVALID_ARGUMENT", "Unknown debrid service")
             }
-            if (opts["folder"] == null) opts["folder"] = StorageManager.activeTarget(c).path
+            opts["folder"] = StorageManager.debridFolder(c, opts["folder"] as? String)
+                ?: return@debrid Json.failure("STORAGE_UNAVAILABLE", "Pick the download folder again")
             EngineHost.call { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }.also { EngineHost.pollNow() }
         }
     }

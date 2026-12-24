@@ -1,7 +1,7 @@
 /**
  * What a stopped debrid job says and offers, per error code.
  * Pure: no React. Rust picks the code; these are the words. A code the app doesn't know reads as `DEBRID_UNKNOWN`.
- * Every code has a way out, and every stopped job can fall back to Download directly.
+ * A direct handoff is available only before any previous files need preserving.
  */
 import type { DebridCode, DebridService } from 'maglev-engine';
 
@@ -49,7 +49,17 @@ export function isDebridCode(code: string): code is DebridCode {
  * `vpnOnly`: the user's VPN only setting is on, which changes what a refused network should try. `freePlan`: the
  * service's account is on its Free plan, which is when the size cap is worth naming.
  */
-export function debridErrorCopy(code: string, service: DebridService, opts: { vpnOnly?: boolean; freePlan?: boolean } = {}): DebridErrorCopy {
+export function debridErrorCopy(code: string, service: DebridService, opts: { vpnOnly?: boolean; freePlan?: boolean; allowDirect?: boolean } = {}): DebridErrorCopy {
+  const copy = serviceErrorCopy(code, service, opts);
+  if (opts.allowDirect !== false) return copy;
+  const actions = copy.actions.filter(action => action !== 'downloadWithMaglev');
+  if (!actions.includes('remove')) actions.push('remove');
+  return { ...copy, actions };
+}
+
+function serviceErrorCopy(code: string, service: DebridService, opts: { vpnOnly?: boolean; freePlan?: boolean; allowDirect?: boolean }): DebridErrorCopy {
+  const direct = opts.allowDirect !== false;
+  const keep = 'Your earlier downloads are still in Transfers.';
   const n = DEBRID_NAMES[service];
   const c: DebridCode = isDebridCode(code) ? code : 'DEBRID_UNKNOWN';
   switch (c) {
@@ -62,19 +72,19 @@ export function debridErrorCopy(code: string, service: DebridService, opts: { vp
         actions: ['tryAgain', 'downloadWithMaglev'],
       };
     case 'DEBRID_ACCOUNT_CLOSED':
-      return { title: `${n} has closed this account`, body: 'Disconnect it, or download it directly instead.', actions: ['disconnect', 'downloadWithMaglev'] };
+      return { title: `${n} has closed this account`, body: direct ? 'Disconnect it, or download it directly instead.' : 'Disconnect this account in Settings.', actions: ['disconnect', 'downloadWithMaglev'] };
     case 'DEBRID_PLAN':
-      return { title: `Your ${n} plan doesn't allow this`, body: 'Download it directly instead.', actions: ['downloadWithMaglev', 'remove'] };
+      return { title: `Your ${n} plan doesn't allow this`, body: direct ? 'Download it directly instead.' : keep, actions: ['downloadWithMaglev', 'remove'] };
     case 'DEBRID_PLAN_NO_APPS':
       return {
         title: `Your ${n} plan can't be used from apps`,
-        body: `Download it directly, or switch to a paid ${n} plan.`,
+        body: direct ? `Download it directly, or switch to a paid ${n} plan.` : `Switch to a paid ${n} plan.`,
         actions: ['downloadWithMaglev', 'remove'],
       };
     case 'DEBRID_TOO_LARGE':
       return {
         title: `Too big for your ${n} plan`,
-        body: opts.freePlan
+        body: !direct ? keep : opts.freePlan
           ? `${n} Free accounts take torrents up to 10 GB. Download it directly, or use a paid ${n} plan.`
           : `This torrent is over your ${n} plan's size limit. Download it directly instead.`,
         actions: ['downloadWithMaglev', 'remove'],
@@ -93,17 +103,17 @@ export function debridErrorCopy(code: string, service: DebridService, opts: { vp
         actions: ['tryAgain', 'downloadWithMaglev'],
       };
     case 'DEBRID_QUOTA':
-      return { title: `You've used today's ${n} download allowance`, body: 'Try again later, or download it directly.', actions: ['tryAgain', 'downloadWithMaglev'] };
+      return { title: `You've used today's ${n} download allowance`, body: direct ? 'Try again later, or download it directly.' : 'Try again later.', actions: ['tryAgain', 'downloadWithMaglev'] };
     case 'DEBRID_UNAVAILABLE':
       return { title: `${n} isn't answering`, body: 'Maglev will try again by itself.', actions: ['downloadWithMaglev'] };
     case 'DEBRID_FAILED':
       return { title: `${n} couldn't fetch this torrent`, body: 'It may have no one sharing it.', actions: ['downloadWithMaglev', 'remove'] };
     case 'DEBRID_REFUSED':
-      return { title: `${n} refused this torrent`, body: 'Download it directly instead.', actions: ['downloadWithMaglev', 'remove'] };
+      return { title: `${n} refused this torrent`, body: direct ? 'Download it directly instead.' : keep, actions: ['downloadWithMaglev', 'remove'] };
     case 'DEBRID_NETWORK_REFUSED':
       return {
         title: `${n} doesn't allow this network`,
-        body: opts.vpnOnly
+        body: !direct ? 'Try another network.' : opts.vpnOnly
           ? "Maglev's VPN only setting keeps you on a VPN. Download it directly instead."
           : 'Turn off your VPN or try another network.',
         actions: ['tryAgain', 'downloadWithMaglev'],
@@ -121,7 +131,7 @@ export function debridErrorCopy(code: string, service: DebridService, opts: { vp
           actions: ['downloadWithMaglev', 'remove'],
         };
       }
-      return { title: `${n} had a problem`, body: 'Something went wrong. Try again, or download it directly.', actions: ['tryAgain', 'downloadWithMaglev'] };
+      return { title: `${n} had a problem`, body: direct ? 'Something went wrong. Try again, or download it directly.' : 'Try again later.', actions: ['tryAgain', 'downloadWithMaglev'] };
   }
 }
 
@@ -228,15 +238,18 @@ export const debridDetailCopy = {
   back: 'Back to transfers',
   filesHeading: 'Files',
   noFiles: 'The file list shows up once the service has the torrent.',
-  askBody: (service: DebridService) => `${DEBRID_NAMES[service]} can fetch it for you, which uses one of your active downloads there. Or download it directly from people sharing it.`,
+  askBody: (service: DebridService, direct = true) => `${DEBRID_NAMES[service]} can fetch it for you, which uses one of your active downloads there.${direct ? ' Or download it directly from people sharing it.' : ''}`,
   chooseTitle: 'Choose files',
+  moreFiles: 'Download more files',
+  moreHint: 'Only the files you haven’t picked are listed. Your earlier downloads stay in place.',
+  manageCopy: (service: DebridService) => `Manage files on ${DEBRID_NAMES[service]}`,
   chooseHint: 'Pick what to download. The rest stays on the service.',
   chooseStart: (count: number, bytes: string) => (count === 0 ? 'Select a file to start' : `Start download · ${bytes}`),
   copyMagnet: 'Copy magnet link',
   magnetCopied: 'Magnet link copied',
   magnetFailed: "Couldn't copy the magnet link",
   removeTitle: 'Remove this transfer?',
-  removeAlso: (service: DebridService) => `It's also removed from ${DEBRID_NAMES[service]}.`,
+  removeAlso: (service: DebridService) => `Maglev also tries to remove it from ${DEBRID_NAMES[service]} if the account matches.`,
   /** The torrent was already on the service before Maglev sent it, so Remove leaves that copy alone. */
   removeStays: (service: DebridService) => `Maglev will leave any existing copy on ${DEBRID_NAMES[service]}.`,
   removeKeep: 'Remove (keep files)',
@@ -256,7 +269,8 @@ export const debridDetailCopy = {
  * The line on the Remove sheet about the service's copy: a torrent Maglev put there comes off again (until the job is
  * over); one that was already there stays. Null when an older engine did not say, or nothing is left to say.
  */
-export function debridRemoveNote(job: { service: DebridService; phase: string; addedByMaglev?: boolean }): string | null {
+export function debridRemoveNote(job: { service: DebridService; phase: string; addedByMaglev?: boolean; retainedSelection?: boolean }): string | null {
+  if (job.retainedSelection) return `The copy stays on ${DEBRID_NAMES[job.service]}.`;
   if (job.service === 'premiumize') {
     if (job.phase === 'done') return null;
     if (job.addedByMaglev) {

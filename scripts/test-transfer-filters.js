@@ -64,9 +64,49 @@ async function main() {
   const job = (id, phase, extra = {}) => ({ id, service: 'torbox', name: `n-${id}`, phase, cloudProgress: null, noPeers: false, files: [], totalSize: null, error: null, retryAtMs: null, stillOnService: false, addedAt: 100, ...extra });
   const file = (key, size, o = {}) => ({ key, path: key, size, chosen: true, downloadId: null, ...o });
   const kid = (id, jobId, o = {}) => ({ id, debridJobId: jobId, state: 'downloading', downloaded: 0, size: 100, downBps: 0, pausedBy: null, ...o });
+  const nested = fin('nested', { debridSubfolder: 'Show/B' });
+  check('Open folder prefers a saved tree over a legacy child or a pending copy',
+    m.debridFolderChild([fin('old'), { ...nested, copyPending: true }, nested]) === nested);
+  check('Open folder requires a completed destination', !m.debridFolderChild([pend, bad, fin('gone', { fileMissing: true })]));
   const rows = (jobs, kids) => m.splitDebridChildren(jobs, kids).rows;
   const filterOf = (j, kids = []) => m.debridFilterOf({ job: j, children: kids });
 
+  const { MockDebrid } = await import('../modules/maglev-engine/src/MaglevMockDebrid.ts');
+  const { debridSheetCopy, debridSettingsCopy } = await import('../constants/debridSettingsCopy.ts');
+  check('the removal setting explains how to pick more files later', /more files later/.test(debridSettingsCopy.removeDoneSubtitle));
+  const starts = [];
+  let removeDone = false;
+  const mock = new MockDebrid({ changed() {}, folder: () => '/d', removeDone: () => removeDone }, {
+    async add(url) { starts.push(url); return { ok: true, id: String(starts.length) }; },
+    tagForDebrid() {}, stateOf: () => 'finished',
+  });
+  mock.saveKey('torbox', 'fixture');
+  const { jobId } = mock.add('magnet:?xt=urn:btih:' + '1'.repeat(40), { service: 'torbox' });
+  mock.step();
+  const keys = mock.snapshots()[0].files.map(f => f.key);
+  mock.chooseFiles(jobId, [keys[0]]);
+  mock.step();
+  await Promise.resolve();
+  mock.step();
+  check('a retained job exposes only its two remaining files', m.remainingDebridFiles(mock.snapshots()[0]).length === 2);
+  check('another pick extends the same job once', mock.chooseFiles(jobId, [keys[1]]).ok && !mock.chooseFiles(jobId, [keys[1]]).ok);
+  mock.step();
+  await Promise.resolve();
+  check('the earlier child is untouched', starts.length === 2 && mock.snapshots()[0].files[0].downloadId === '1');
+  removeDone = true;
+  mock.step();
+  check('a later setting change leaves the retained copy alone', mock.snapshots()[0].phase === 'done');
+  const partial = job('more', 'done', { canAddFiles: true, files: [
+    file('Show/A/clip.mkv', 10, { downloadId: 'child' }),
+    file('Show/B/clip.mkv', 12, { chosen: false }),
+    file('Show/C/clip.mkv', 7, { chosen: false, downloadId: 'running' }),
+  ] });
+  check('filtered choices keep the original list index', m.remainingDebridFiles(partial)[0].index === 1);
+  check('additional choices exclude prior picks and existing children by full path',
+    m.remainingDebridFiles(partial).map(f => f.key).join() === 'Show/B/clip.mkv');
+  check('old engines, removed copies and unavailable phases cannot reopen',
+    [job('old', 'done'), { ...partial, canAddFiles: false }, { ...partial, phase: 'removing' }]
+      .every(j => m.remainingDebridFiles(j).length === 0));
   const split = m.splitDebridChildren([job('a', 'downloading'), job('b', 'cancelled')], [kid('c1', 'a'), kid('c2', 'b'), kid('c3', undefined)]);
   check('a job keeps its children out of the plain list', split.rows.length === 1 && split.rows[0].children.length === 1 && split.rows[0].children[0].id === 'c1');
   check('children of a cancelled or missing job are ordinary rows again', split.plain.map((x) => x.id).join() === 'c2,c3');
@@ -109,6 +149,12 @@ async function main() {
 
   const acts = (j, kids = []) => m.debridActions({ job: j, children: kids }).map((a) => a.kind).join();
   check('ask offers fetch, maglev, remove', acts(job('x', 'ask')) === 'fetch,maglev,remove');
+  for (const phase of ['limit', 'sign_in', 'failed']) {
+    const interrupted = job('extended', phase, { retainedSelection: true, error: { code: 'DEBRID_GONE' } });
+    check(phase + ' never offers a whole torrent over a retained selection', !acts(interrupted).includes('maglev'));
+    check(phase + ' preserves a prior child even after Send again',
+      !acts({ ...interrupted, retainedSelection: false }, [kid('1', 'extended', { state: 'finished' })]).includes('maglev'));
+  }
   check('limit offers try again and maglev', acts(job('x', 'limit')).startsWith('retry,maglev'));
   check('cloud offers maglev and remove', acts(job('x', 'cloud')) === 'maglev,remove');
   check('choose offers choose files and download all', acts(job('x', 'choose')).startsWith('chooseFiles,downloadAll'));
@@ -123,7 +169,36 @@ async function main() {
   check('a finished torrent of many files offers Open folder', m.debridActions({ job: job('x', 'done'), children: [kid('1', 'x', { state: 'finished' }), kid('2', 'x', { state: 'finished' })] })[0].label === 'Open folder');
   check('every debrid status line starts with the cloud', ['checking', 'cloud', 'ask', 'done', 'failed'].every((p) => st(job('x', p)).cloud === true));
   check('an offline job reads Waiting for a connection', st(job('x', 'downloading', { files: [file('a', 100)] }), [kid('1', 'x', { state: 'paused', pausedBy: 'offline' })]).lead === 'Waiting for a connection');
+  const kotlin = (file) => require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '../modules/maglev-engine/android/src/main/java/com/maglev/engine', file + '.kt'), 'utf8');
+  const host = kotlin('EngineHost');
+  const accounts = kotlin('debrid/DebridAccounts');
+  const refresh = accounts.split('fun refreshAccount(')[1].split('fun syncBadMarks(')[0];
+  check('account refresh captures the sign-in before inspecting the saved key and guards the reply',
+    /sessions\.getValue\(service\)\.refresh\(\{\s*if \(!DebridTokenStore\.hasKey\(c, service\)\)[\s\S]*nativeDebridAccount\(service\.wire\)[\s\S]*\}\) \{ res ->[\s\S]*rememberAccount\(c, service, res\)[\s\S]*setBad\(c, service\)/.test(refresh) &&
+    /fun <T> refresh\([^\n]+\{\s*val started = capture\(\)\s*return publish\(started, request\(\), save\)/.test(accounts) &&
+    /@Synchronized\s+fun <T> publish\([^\n]+\s*if \(started != revision\) null else reply\.also\(save\)/.test(accounts));
+  check('the poll guards account cache updates across native work',
+    /val revisions = DebridAccounts\.captureRevisions\(\)\s+val res = transferList\(\)[\s\S]*syncBadMarks\(it, res, revisions\)/.test(host) &&
+    /sessions\.getValue\(s\)\.publish\(revisions\.getValue\(s\), a\) \{ account ->[\s\S]*setBad\(c, s\)[\s\S]*keepPlan\(c, s, it\)/.test(accounts));
+  for (const entry of ['debrid/DebridModulePart', 'share/ShareDebrid']) {
+    check(entry + ' binds the staged tree before submission',
+      /StorageManager.debridFolder[\s\S]*nativeAddDebridTorrent/.test(kotlin(entry)));
+  }
+  check('both copy status and delivery resolve the admitted tree and delivery checks permission',
+    host.split('StorageManager.debridTree(c, folder, fallback)').length === 3 &&
+    host.includes('(requireTree || debrid) && !SafStorageManager.hasPersistedPermission(c, tree)'));
+  check('a detached child keeps its destination for status, migration, retry and Open folder',
+    host.includes('["debrid_batch_id"]') && (host.match(/debridBatchId\(/g) || []).length >= 6);
   const dc = await import('../utils/debridCopy.ts');
+  check('recovery text never suggests restarting the whole torrent over earlier files',
+    ['DEBRID_PLAN', 'DEBRID_QUOTA', 'DEBRID_REFUSED', 'DEBRID_UNKNOWN', 'DEBRID_PLAN_NO_APPS'].every(code => {
+      const copy = dc.debridErrorCopy(code, 'torbox', { allowDirect: false });
+      return !copy.actions.includes('downloadWithMaglev') && !/directly/.test(copy.body);
+    }) && !/directly/.test(dc.debridDetailCopy.askBody('torbox', false)));
+  check('local removal of an extended selection leaves the service copy alone',
+    dc.debridRemoveNote({ service: 'torbox', phase: 'downloading', addedByMaglev: true, retainedSelection: true }) === 'The copy stays on TorBox.');
+  check('the Remove note says whether the service keeps its copy', dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: false }) === 'Maglev will leave any existing copy on TorBox.' && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: true }) === "Maglev also tries to remove it from TorBox if the account matches." && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud' }) === null);
   check('Premiumize removal leaves both files and folders on the account',
     /files and folders stay/i.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'cloud', addedByMaglev: true })));
   check('Premiumize leaves cloud folders alone and makes no claim about a cached copy',
@@ -133,7 +208,6 @@ async function main() {
     /try/.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'cloud', addedByMaglev: true })) &&
     /may/.test(dc.debridDetailCopy.stillOnService('premiumize')) &&
     /check/i.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'failed', addedByMaglev: false })));
-  const { debridSheetCopy, debridSettingsCopy } = await import('../constants/debridSettingsCopy.ts');
   check('Settings explains that Premiumize retains files and folders', /Premiumize keeps cloud files and folders/.test(debridSettingsCopy.removeDoneSubtitle));
   check('Settings describes best-effort cleanup of owned transfers', /tries.*Maglev added/i.test(debridSettingsCopy.removeDoneSubtitle));
   check('Premiumize shows known limits including zero and omits missing values',
@@ -146,7 +220,11 @@ async function main() {
     !dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').actions.includes('tryAgain') &&
     /account/.test(dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').body));
   check('the warning includes possible copies from earlier accounts', dc.debridDetailCopy.stillOnService('torbox') === 'A copy may still be on TorBox. Check the account you used.');
-  check('the Remove note says whether the service keeps its copy', dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: false }) === 'Maglev will leave any existing copy on TorBox.' && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: true }) === "It's also removed from TorBox." && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud' }) === null);
+  check('a retained Premiumize selection never offers remote cleanup',
+    dc.debridRemoveNote({ service: 'premiumize', phase: 'downloading', addedByMaglev: true, retainedSelection: true }) === 'The copy stays on Premiumize.');
+  const uncertain = dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize', { allowDirect: false });
+  check('an uncertain Premiumize selection cannot resubmit or start a second download',
+    uncertain.actions.length === 1 && uncertain.actions[0] === 'remove' && /account/.test(uncertain.body));
   check('no debrid word says Maglev for the phone path', !/Download with Maglev|Use Maglev|This phone/.test(JSON.stringify([dc.debridErrorCopy('DEBRID_PLAN', 'torbox'), dc.debridActionLabel('maglev', 'torbox'), dc.debridDetailCopy.askBody('torbox')])));
   check('the 10 GB cap is named only for a Free plan', /10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: true }).body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox').body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: false }).body));
   check('the no-apps body says what to do', /directly/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body) && /paid/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body));

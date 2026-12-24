@@ -353,7 +353,7 @@ debrid-realdebrid:
     and to disconnect.
   when: It is experimental and needs a paid plan.
 debrid-remove-done:
-  summary: Tries to remove transfers Maglev added after saving the files. Premiumize keeps files and folders in your cloud storage.
+  summary: Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage.
   default: On
 debrid-services:
   summary: Connects a paid debrid service that downloads torrents on its servers

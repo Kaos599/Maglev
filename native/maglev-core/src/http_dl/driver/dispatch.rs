@@ -170,7 +170,7 @@ impl Downloads {
             let mut n = 0;
             for r in inner.records.values_mut() {
                 if r.debrid_job_id.as_deref().map(|j| !keep(j)).unwrap_or(false) {
-                    r.debrid_job_id = None;
+                    r.debrid_batch_id = r.debrid_job_id.take();
                     r.file_key = None;
                     n += 1;
                 }

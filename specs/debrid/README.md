@@ -137,7 +137,7 @@ Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debri
 | `CloudFinishes`, `CloudFails` | The poller: `DebridJobs::step_cloud` calls `on_cloud_ready` or `on_error`. |
 | `GetLink` | `DebridJobs::step_links`: starts a child link download marked secret (`Downloads::add` with `secret_link`), or calls `Downloads::refresh_url` on the one it has; `finish_links` moves the job to `downloading`. Wi-Fi only and VPN only hold the file downloads, not these calls. A child that ended in an error is handled here too: a dead link (404, 410, ...) is sent to `needs_link` by `Downloads::expire_link` and takes a fresh link through `refresh_url`, so the bytes already on disk are kept (same file, same size and validator rules); three dead links in a row stop the job; a network error gets one retry. |
 | `BytesArrive`, `Finishes`, `LinkStops` | The existing link downloader, `http_dl/driver.rs`. `DebridJobs::step_children` reads the children: all finished moves the job on, one in `needs_link` moves it to `ready`. |
-| `RemoveCopy` | `DebridJobs::step_remove` after `Client::remove` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), skipping protected Premiumize references and unanswered requests for all services. A copy Maglev did not add is never removed. A removal that fails for another reason is retried; a copy taken only to look never reaches the question until it is verified gone. |
+| `RemoveCopy` | `DebridJobs::step_remove` after `Client::remove` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), skipping protected Premiumize references and unanswered requests for all services. A pending add with only `sent` recorded takes RemoveSkipped without a lookup or deletion. A copy Maglev did not add is never removed. A removal that fails for another reason is retried; a copy taken only to look never reaches the question until it is verified gone. |
 | `TimePasses` | Only in the rejected design. |
 | `YouUseMaglevInstead` | `nativeDebridToTorrent` calls `DebridJobs::hand_to_torrent`. The engine takes its own locks to add the torrent, so the store's lock is not held across that call (holding it deadlocked against the snapshot): the job is marked busy, so the poller does not step it; the phase is checked under the lock, the torrent is added, and under the lock again the job goes to `cancelling`. If a tap moved the job meanwhile, it is cancelled instead. With the poller held off, no step of the job can download in between, so the model's single step stays a faithful summary. |
 | `YouCancel` | `nativeDebridJobAction` with `cancel` calls `DebridJobs::cancel`. |
@@ -184,6 +184,183 @@ The design's [phone test plan](../../handbook/designs/debrid.md#phone-test-plan)
 6. **StartsOver.** Pause a half-done file for 3 hours, resume. The bytes stay.
 7. **KeepsJobs.** Disconnect while a torrent waits on TorBox. The row says "Removed" and nothing more reaches TorBox.
 8. **FallsBack.** Wait an hour on a slow torrent on TorBox. Maglev's torrent engine never starts on its own.
+
+### More files from a retained transfer
+
+`selection/MoreFiles.cfg` starts with one of three files already running or
+finished. The retention setting can change at any step. The current account
+can be unknown, verified as the owner or verified as different. Restart
+forgets that verification. A
+choice is one atomic save. A failed save leaves the old record intact.
+`selection/Replace.cfg` rejects replacing that first choice in one step.
+`Discard.cfg` loses a finished child on cancellation in two steps.
+`Delete.cfg` removes the remote copy when the setting changes after the
+choice, in four steps. Both designs must fail.
+
+| Action or rule | Implementation and local regression in debrid/jobs.rs |
+| --- | --- |
+| Choose, Preserve, KeepCopy | `choose_files` and `Event::MoreFiles` add exact keys to the saved selection. `more_files_refuses_invalid_and_unavailable_choices`, `more_files_rolls_back_a_failed_save` and `more_files_rejects_incomplete_lists_and_competing_jobs` cover rejected submissions. |
+| Link, OnlyNew | `step_links` skips running and finished children. `more_files_after_restart_keeps_first_child_and_tree` checks both file paths, the existing child ID and the one new start. |
+| Restart, Resume, Finish, Complete | `Loaded`, `LinkGot` and `ChildrenFinished` reuse the stored file and child lists. `more_files_partial_retained_and_cleaned_jobs_are_distinct` checks availability against the current policy and saved ID. |
+| Change, OnlyNew | `set_settings`, `set_token`, `verified_key`, `note_account_for` and `step_links` gate the picker and link requests on verified ownership. See `more_files_requires_current_verified_identity_after_restart`, `more_files_pasted_key_is_bound_only_when_installed` and `more_files_in_flight_restart_with_other_account_starts_nothing`. |
+| Stop, KeepCopy | `cancel` keeps finished children, removes unfinished children and skips remote removal for continuations. `ChildrenFinished` leaves their copy alone even if the setting changed. See `more_files_cancel_keeps_only_completed_children` and `more_files_never_cleans_after_policy_change`. |
+| Copy | A completed child can reach SAF before or after a restart. A failed copy or missing grant leaves it staged. `debrid_tree_snapshot_survives_record_reload` checks the saved directory and sorting. `DebridDestinationTest` checks staged siblings, older records and the provider's actual root. `EngineHost.copyOneDownload` passes the path to `copyNewFileIntoTree` and `openDownloadFolder` uses the recorded tree. |
+| Pause, Retry, Settles | `on_error`, `TryAgain`, `Connected` and `step_remove` stop on expiry, resume link requests after a limit or sign-in, and skip remote deletion on cancellation. See `more_files_preserves_running_and_stops_on_expiry` and `more_files_retry_and_reconnect_keep_the_saved_id`. |
+
+The small model tracks file identities. Each held file is complete and a
+copy records its identity once. The model abstracts the successful copy and
+receipt as one step. The Android implementation checks the pending document
+before retrying. `mixed_listing_has_one_root_even_when_some_paths_already_include_it`
+and `offcloud_tree_separates_encoded_names_from_real_directories` cover layout
+and parsing outside TLC. It assumes a stable list
+and eventual link progress or a reported stop. It does not verify provider
+availability, path normalization or the timing of Android callbacks. The
+parent model covers the original add, download and cleanup lifecycle.
+Run `node scripts/test-transfer-filters.js` for the picker and mock engine.
+
+### Batch ownership and destination
+
+Batch models one original owner A, two children, two trees and two possible
+provider names. Change includes key replacement, loss of permission and a new
+default. Restart forgets the verified identity but preserves the binding.
+Remove maps to step_remove and stalled cleanup. Owner requires a matching
+verified key, an owned copy and no retained selection. Bind serializes the
+first resolution in DebridDestination and saves the actual root before copy.
+Copy maps to copyOneDownload and its pending document recovery. Together
+requires both receipts to use the saved tree and root. Progress assumes
+successful provider calls with a lasting grant and fair copy scheduling.
+Unchecked, DefaultTree and GuessRoot reject cross-account removal, switching
+defaults and resolving the requested root again. The model abstracts file IO
+and assumes successful persistence. DebridDestinationTest and the jobs tests
+exercise the corresponding decisions.
+
+| Batch rule | Regression |
+|---|---|
+| Owner, Remove | `cancellation_preserves_unverified_and_other_accounts` covers Failed to Cancelling and replacement without an identity. `stalled_cleanup_requires_verified_owner` covers the other removal call. `torbox_cached_torrent_goes_all_the_way_and_removes_its_copy` checks verified cleanup. |
+| Bind, Change, Restart | `restartAndChangedDefaultKeepTheOriginalTreeAndRenamedRoot` and `migrateAnOlderReceiptWithoutCreatingTheRequestedName` check the tree used for status and copying. |
+| Copy, Together | `bindBeforeCopyAndNeverRecreateAMissingDirectory` checks failed saves and retry with a missing root. `cannotAdoptAnotherDirectoryOrLoseTheBindingOnRetry` checks the document identity. |
+| Before Copy | `final_names_and_directory_prefixes_must_be_distinct` checks final HTTP names and both orders of a file/directory conflict outside TLC. |
+
+### Identity and nested batch directories
+
+Identity starts with a restored key and no verified identity. Verify maps to
+advance and note_account_for. Create maps to begin_add under the token lock.
+Lookup maps to CopyFound with the original ID, another ID or no copy.
+Owned limits deletion authority to the original ID. Start, Replace and Reply
+map to Kotlin account reads, key installation and conditional cache writes,
+including rejected-key marks. Cold, Replaced and LateKey break Verified,
+Owned and Current. Progress assumes eventual account verification and replies.
+The bound is one transfer, two successive keys and one outstanding read.
+
+[Cleanup](selection/Cleanup.tla) starts after a restart with one finished
+job, a restored key and no account cache. Ask and Reply map to advance and
+note_account_for. Change replaces the key or disconnects during verification
+or pacing. Keep disables automatic removal. Finish maps to the initial
+step_remove check. Dispatch maps to Client.call_if after the rate limiter.
+The job checks the current phase, policy, creation proof, transfer, owner
+and key again before transport. Refused models one authentication retry
+through oc_call_if or rd_if. Both attempts use the same live check.
+Revocation stops unsent attempts. An already dispatched request may finish.
+
+Owned protects existing and unproven copies. EarlyDelete and RetryDelete
+violate Owned after five and six steps. NoLostCleanup rejects skipping
+an eligible job just because the cache is cold (SkipCold, one step).
+See paced_cleanup_rechecks_policy_and_connection_before_send and
+provider_retries_recheck_removal_after_authentication. Stall cleanup also
+uses removal_token. Real-Debrid rollback after a failed pick checks the
+pending add instead (refused_pick_after_disconnect_cannot_delete).
+These two paths are outside the finished-job model.
+
+Progress assumes a key, eventual service replies and fair polling. The
+startup grace and failure delays are tested separately. See
+default_cleanup_recovers_owner_after_restart_and_retries,
+cold_cleanup_without_a_key_eventually_reports_the_kept_copy,
+cold_cleanup_rejects_replacement_and_changed_setting and
+cold_cleanup_cannot_infer_missing_creation_or_owner.
+
+Batch starts after admission to the card. Bind resolves both the root and
+one nested directory, each with two possible names. Admitted checks that
+Settings changes before the first child cannot move the batch. Together
+checks both levels after restart. LateTree and Nested reject resolving the
+default at completion and recreating a provider-renamed child. The same
+directory rule repeats for deeper paths. Provider availability is assumed
+only for progress, and missing grants leave the source staged.
+
+Replace can also disconnect before the next key. Progress then assumes
+reconnection. Reply covers both the Kotlin epoch and the Rust token check
+under the job lock. See `disconnect_discards_in_flight_key_refusals`,
+`AccountEpochTest`, `cold_cleanup_checks_identity_before_first_send` and
+`reauth_only_preserves_ownership_of_the_exact_transfer`. The batch checks
+map to `DebridDestinationTest` and the two admission paths checked by
+`scripts/test-transfer-filters.js`. TorBox listing validation and unique
+remote IDs are input checks before selection.
+
+### Recovery after an interrupted add or an expired listing
+
+Recovery bounds the remote transfer to a confirmed creation or a hash match
+and one replacement. One finished child may still need its staged copy.
+The actions model independent decisions on these records. Delivered assumes
+access returns and a fair retry succeeds. Provider answers, account identity
+and directory resolution are inputs covered separately by Identity and Batch.
+
+| Rule and rejected design | Production and regression |
+|---|---|
+| Answer, Cancel, Confirmed, GuessOwner | Only Added with creation evidence grants cleanup. CopyFound cannot infer it from sent. step_remove skips ambiguous removals. See recovery_ambiguous_add_cannot_authorize_delete and recovery_legacy_inferred_ownership_cannot_survive_reload. |
+| Replace, Relist, Request, CurrentFile, ReuseFiles | CopyFound invalidates the old listing, step_links refreshes before get_link. See recovery_replacement_invalidates_file_ids and recovery_missing_pick_never_defaults_to_unrelated_single_file. |
+| Fallback, Kept, WholeTorrent | debridActions and hand_over refuse a whole torrent over earlier children or an additional selection. See recovery_no_whole_torrent_fallback_after_expiry and test-transfer-filters. |
+| Prune, Retry, Bound, DetachBatch | release_debrid_children preserves a storage-only batch reference. EngineHost resolves it independently of refresh eligibility. See debrid_tree_snapshot_survives_record_reload and test-transfer-filters. |
+
+The original Debrid model assumes an add that lost its response created
+the only remote copy. Recovery controls removal when that assumption fails.
+
+Before Answer, creation by comparing service IDs requires a complete inventory.
+TorBox lookup_page skips file details only for a different known hash and
+counts all rows for pagination. AllDebrid inventory keeps every ID even when
+a different hash has unreadable status. Offcloud history_match can return
+a positive match among malformed siblings. Missing IDs still prevent a
+negative lookup or an upload based on incomplete history. See
+unrelated_inventory_details_do_not_block_lookup_or_hide_an_existing_id and
+inventory_tolerance_never_hides_an_ambiguous_target.
+Before Relist, the returned transfer ID must match the request. See
+recovery_incomplete_inventory_cannot_establish_creation and
+recovery_status_must_belong_to_requested_transfer. These checks assume the
+service reports accurate identities and a complete account listing. TLC
+does not model concurrent changes by other clients on the same account.
+
+### Initial picks against a changed listing
+
+`selection/InitialPick.tla` bounds the add screen to two paths and the provider
+to one listing with up to two keys, including a shared basename without
+its folder. One restart is optional. Empty picks represent an absent
+add-screen list. The model assumes successful link creation with fair scheduling.
+
+- `ListFiles` maps to `set_files` and `keys_for_picks`. Only a complete one-to-one match
+  resolves the initial picks. An unrequested singleton can start automatically
+  only if the user supplied no selection.
+- `Auto`, `Wanted` and `Choose` map to `needs_choice`, `wanted_files`, the
+  snapshot and `choose_files`. `Restart` preserves the stored selection.
+- `Start` maps to `step_links`. `Authorized` rejects the `DefaultPick` design
+  that starts B when A disappears. `Progress` requires a resolved selection
+  to start without assuming the user will answer a new prompt.
+
+`initial_missing_pick_requires_confirmation_even_after_restart` checks no link
+or child before confirmation and exactly one request afterward.
+
+`CollapsePick` breaks `Authorized` when two input paths match one provider key.
+`initial_picks_cannot_share_a_provider_key` covers two suffix matches and an
+exact match competing with a suffix. Either collision requires confirmation.
+
+### Layout across Send again
+
+`selection/Layout.tla` starts with one child under a named or common root.
+`Resend` maps to `DebridJobs::resend` preserving the root while dropping remote
+file IDs. `Reload` restores the job from disk. `Relist` maps to `set_files` and
+`child_folder` when a replacement suggests a new name or a shorter common path.
+`SameRoot` keeps the second child under the original root. `ForgetRoot` breaks
+it. `Continues` assumes resend and a successful compatible listing, with at
+most one restart. The regression is
+`resend_keeps_batch_root_after_restart_and_shorter_listing`. Android directory
+receipts remain covered separately by Batch.
 
 ### Premiumize delivery and ownership
 
