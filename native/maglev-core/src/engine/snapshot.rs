@@ -348,6 +348,8 @@ impl MaglevEngine {
             let name = view.name.clone().unwrap_or_else(|| "Saved torrent".into());
             let mut row = self.inactive_snapshot(id, &m, name, folder.to_string_lossy().into_owned(), 0, None);
             row.all_skipped = view.all_skipped;
+            // As in `deferred_snapshot`: only a loaded torrent can say it may be shared.
+            row.private_discovery = true;
             row.taking_over = false;
             row.state = if row.paused_by.is_some() || view.all_skipped {
                 TorrentState::Paused

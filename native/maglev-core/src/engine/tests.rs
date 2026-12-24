@@ -360,6 +360,41 @@ fn torrent_removal_retries_while_recheck_has_detached_the_handle() {
 }
 
 #[test]
+fn a_torrent_off_the_session_for_a_recheck_is_not_shown_as_shareable() {
+    admission_fixture("recheck-private-row", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+        engine.add_torrent(&local_pending(engine).source, r#"{"paused":true}"#).unwrap();
+        let old = engine.find(hash).unwrap();
+        engine.run(OP_TIMEOUT, old.wait_until_initialized()).unwrap().unwrap();
+        let row = || {
+            let list = engine.list().unwrap();
+            let row = list["torrents"].as_array().unwrap().iter().find(|t| t["id"] == id.as_str()).cloned();
+            let row = row.expect("the torrent stays in the list");
+            (row["state"].clone(), row["private_discovery"].clone())
+        };
+        assert_eq!(row().1, false, "its loaded metadata says it is public");
+
+        let (reached, detached) = tokio::sync::oneshot::channel();
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let checking = engine.clone();
+        let check_id = id.clone();
+        let before = old.clone();
+        let recheck = engine.handle.spawn(RECHECK_PAUSE.scope(
+            std::cell::RefCell::new(Some((reached, wait))),
+            async move { checking.recheck_async(&check_id, hash, &before, None, None, true).await },
+        ));
+        engine.run(OP_TIMEOUT, detached).unwrap().unwrap();
+        let during = row();
+        release.send(()).unwrap();
+        engine.run(OP_TIMEOUT, recheck).unwrap().unwrap().unwrap();
+        // Paused is the Recheck's own row. A torrent that is only waiting to be loaded shows an error.
+        assert_eq!(during, (serde_json::json!("PAUSED"), serde_json::json!(true)), "nothing loaded can say it may be shared");
+        assert_eq!(row().1, false, "loaded again, it is public again");
+    });
+}
+
+#[test]
 fn torrent_removal_refuses_delayed_pending_registration() {
     admission_fixture("delayed-register", |engine, resolved| {
         let id = &resolved.info_hash;
