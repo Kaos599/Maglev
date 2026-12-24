@@ -252,6 +252,9 @@ function staticChecks() {
     const n = checkLinks(name, html);
     const canon = (html.match(/<link rel="canonical" href="([^"]+)"/) || [])[1];
     if (!canon || canon.endsWith('/')) fail(`${name}: canonical missing or ends with a slash: ${canon}`);
+    // The header's two panels share a name, so the browser closes one when the other opens, keyboard included.
+    const panels = [...html.matchAll(/<details class="(?:menu|lang-menu)"[^>]*>/g)].map((m) => (m[0].match(/ name="([^"]+)"/) || [])[1]);
+    if (panels.length === 2 && (!panels[0] || panels[0] !== panels[1])) fail(`${name}: opening one header panel must close the other (same name on both)`);
     console.log(`static: ${name}: ${f.blocks} JSON-LD blocks, ${f.faq} FAQ items, ${n} links and sources`);
   }
   for (const g of guideList()) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }
