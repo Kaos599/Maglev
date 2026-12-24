@@ -24,6 +24,7 @@ import {
   maglevEngine,
   type MaglevBrowserRef,
   useWebViewAvailable,
+  type DownloadOptions,
 } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
@@ -1336,7 +1337,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Each file goes through the single-download path. One failure never stops the rest; Retry runs the failed ones.
   const runBatchFor = useCallback(
-    async (items: FoundItem[], queued: boolean) => {
+    async (items: FoundItem[], queued: boolean, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>) => {
       // A file of "Download all" is named after its page like a single one. Files of one page share the title, and the
       // engine numbers a name that is already taken, so they stay apart.
       const batchName = (item: FoundItem, probe: { name: string; contentType?: string | null }) => {
@@ -1355,7 +1356,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         startFound(
           deps,
           { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
-          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}) },
+          { ...to, ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}) },
           (probe) => batchName(item, probe),
         ),
       );
@@ -1363,7 +1364,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       showNotice(
         {
           message: notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued),
-          ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued) } : {}),
+          ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, to) } : {}),
         },
         result.failed.length > 0 ? 8000 : 5000,
       );
@@ -1955,7 +1956,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued) => void runBatchFor(items, queued)} />
+      <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued, to) => void runBatchFor(items, queued, to)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet

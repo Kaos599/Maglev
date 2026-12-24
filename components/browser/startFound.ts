@@ -16,7 +16,7 @@ export interface StartDeps {
 export async function startFound(
   deps: StartDeps,
   t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean },
-  extra: Pick<DownloadOptions, 'name' | 'folder' | 'stats' | 'paused' | 'queued'> = {},
+  extra: Pick<DownloadOptions, 'name' | 'sort' | 'category' | 'folder' | 'stats' | 'paused' | 'queued'> = {},
   suggestName?: (probe: UrlProbe) => string | undefined,
 ): Promise<{ ok: true; id: string } | { ok: false; code?: string; debugMessage?: string }> {
   const headers = await deps.headersFor(t);

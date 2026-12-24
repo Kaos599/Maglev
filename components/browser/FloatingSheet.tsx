@@ -13,6 +13,8 @@ export interface FloatingSheetProps {
   subtitle?: string;
   children?: React.ReactNode;
   testID?: string;
+  /** Pinned under the scrolling body, so a tall card never pushes its actions out of reach. */
+  footer?: React.ReactNode;
   /**
    * The control that opened the card. TalkBack focus goes back to it once the card is gone. Optional: without it focus
    * returns to the shared control that was pressed just before the card opened. Pass null for a card that opens by itself
@@ -33,6 +35,7 @@ export function FloatingSheet({
   subtitle,
   children,
   testID,
+  footer,
   returnFocusRef,
 }: FloatingSheetProps) {
   return (
@@ -43,6 +46,7 @@ export function FloatingSheet({
       title={title}
       subtitle={subtitle}
       testID={testID}
+      footer={footer}
       returnFocusRef={returnFocusRef}
     >
       {children}
