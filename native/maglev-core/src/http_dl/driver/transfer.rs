@@ -202,9 +202,15 @@ impl Downloads {
     /// A probe may be followed by a long pause. Check again before either writer reads or rewrites metadata.
     pub(super) fn start_kept_copy(&self, id: &str) -> bool {
         {
-            let inner = self.inner.lock();
-            let Some(r) = inner.records.get(id) else { return false };
-            if !r.keep_pending { return Self::kept_resume_safe(r); }
+            let mut guard = self.inner.lock();
+            let inner = &mut *guard;
+            let Some(r) = inner.records.get_mut(id) else { return false };
+            if !r.keep_pending {
+                let live = inner.live.entry(id.to_string()).or_default();
+                if !Self::restart_if_kept_files_gone(r, live) { return Self::kept_resume_safe(r); }
+                // Nothing is left at the old name, so it is still this download's.
+                if !r.keep_pending { return true; }
+            }
         }
         // As with replacement, serialize publication with other list saves. Until the
         // new name is durable, a restart must still see an unowned reservation.
@@ -825,6 +831,23 @@ impl Downloads {
         Ok(true)
     }
 
+    /// Puts a record at 0 in place of whatever is there, before a new part gets its size: a sized part is full of zeros,
+    /// and an older record would take them for bytes it holds once Android has closed Maglev in between. A record that
+    /// holds a position and can't be replaced stops the start, with the part not yet touched.
+    pub(super) fn start_from_zero(&self, id: &str, mut zero: Sidecar, path: &Path, resumes: bool) -> Result<(), Event> {
+        let stale = Sidecar::load(path).is_some_and(|s| s.held() > 0);
+        if !resumes && !stale { return Ok(()); }
+        // Skipped when the download was removed meanwhile (see `flush_side`).
+        let saved = self.update_side(id, |r, _| {
+            if r.keep_started { zero.origin = Self::keep_stamp(r, &zero.segments); }
+            zero.save(path)
+        });
+        match saved {
+            Some(Err(e)) if stale => Err(io_event(&e, 0)),
+            _ => Ok(()),
+        }
+    }
+
     /// Creates the folder, decides whether the part file can be continued and opens it.
     /// `Err` carries the event to feed the machine.
     pub(super) fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
@@ -874,6 +897,8 @@ impl Downloads {
         }
         let file = self.open_download_part(id, &part, held == 0)?;
         if held == 0 {
+            let zero = Sidecar::new(&url, &name, total, validator.clone()).with_origin(origin.clone());
+            self.start_from_zero(id, zero, &side_path, resumes)?;
             file.set_len(0).map_err(|e| io_event(&e, 0))?;
             if let Some(t) = total {
                 // Never allocate more than the storage can hold, with the reserve left over.
@@ -885,8 +910,10 @@ impl Downloads {
                     file.set_len(t).map_err(|e| io_event(&e, 0))?;
                 }
             }
+            #[cfg(test)]
+            if crate::moves::refusing::stops_once_sized(&folder) { return Err(Event::StorageGone); }
         }
-        if can_resume(resumable, validator.as_deref(), total) {
+        if held > 0 {
             let mut sc = Sidecar::new(&url, &name, total, validator).with_origin(origin);
             sc.set_single_pos(held);
             // Skipped when the download was removed meanwhile (see `flush_side`).

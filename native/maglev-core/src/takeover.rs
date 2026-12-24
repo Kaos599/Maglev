@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha1w::ISha1;
+use tracing::warn;
 
 /// The suffix of a take-over copy. The leading dot keeps it out of galleries while it is incomplete.
 pub const TEMP_SUFFIX: &str = ".maglev-take";
@@ -431,6 +432,11 @@ impl Journal {
     }
 }
 
+/// Nothing is at the path. A look that failed for any other reason says nothing about the file.
+fn missing(path: &Path) -> bool {
+    path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+}
+
 /// The complete copy is there and only an empty file has the real name: a stop between reserving that name and the rename.
 /// The other app's file was never empty when it was copied, so the copy is the only one.
 fn stopped_on_reserved_name(e: &Entry, real: &Path, temp: &Path) -> bool {
@@ -459,7 +465,8 @@ pub fn drop_copy(e: &Entry, real: &Path, temp: &Path) -> bool {
 /// original is untouched). A complete copy whose original is gone is renamed into place, or, when a file came back at
 /// the name, beside it under a free name: a later copy must never be written over the only one. An empty file at the name
 /// is one Maglev reserved it with, and the copy takes its place. A copy whose delete may not have happened goes back to
-/// `Copied` while the original's size and date are there, so the next run looks at it again before deleting it.
+/// `Copied` while the original's size and date are there, so the next run looks at it again before deleting it. An entry
+/// with no copy left has nothing to put anywhere and goes; no file is touched for it.
 /// Returns the names copies were put aside under, for the user.
 pub fn recover_journal(j: &mut Journal, tag: &str) -> Vec<String> {
     let mut keep = BTreeMap::new();
@@ -471,6 +478,14 @@ pub fn recover_journal(j: &mut Journal, tag: &str) -> Vec<String> {
             // The folder, or the card it is on, can't be seen: a missing file says nothing about the copy, so the
             // entry waits as it is until the storage is back.
             keep.insert(i, e);
+            continue;
+        }
+        if e.step != Step::Copying && missing(&temp) {
+            // Closed after the copy was renamed (into place, or beside a file that came back) or dropped, and before that
+            // was saved. A file of another size at the name is one that came back; the next run looks at it as at any other.
+            if real.symlink_metadata().is_ok_and(|m| m.len() != e.stamp.size) {
+                warn!("a file at a name being taken over isn't the one that was copied; its record goes");
+            }
             continue;
         }
         match e.step {
@@ -486,9 +501,9 @@ pub fn recover_journal(j: &mut Journal, tag: &str) -> Vec<String> {
             }
             Step::Copied => {}
             Step::Deleting | Step::Gone => {
-                if real.symlink_metadata().is_err() {
+                if missing(&real) {
                     // The original is gone: the copy is the only one, and it goes into place first.
-                    if rename_no_replace(&temp, &real).is_ok() || !temp.exists() {
+                    if rename_no_replace(&temp, &real).is_ok() {
                         continue;
                     }
                 } else if e.step == Step::Deleting && may_be_original(&e.stamp, &real) {
@@ -509,8 +524,9 @@ pub fn recover_journal(j: &mut Journal, tag: &str) -> Vec<String> {
 
 /// A torrent is removed: its take-over record goes, and nothing of it is left behind. A copy whose original is deleted
 /// is put in place (or beside a file at the name) first, since it is the only one; so is one whose original has lost bytes
-/// since. A copy whose original is still there whole is deleted. Entries on storage that can't be seen stay listed, so a later start or the same torrent added again puts
-/// them straight before anything is copied.
+/// since. A copy whose original is still there whole is deleted. A copy that can't be renamed now, and entries on storage
+/// that can't be seen, stay listed: the next start tries again (`forget_removed`), and so does the same torrent added again,
+/// before anything is copied.
 pub fn forget(session_dir: &Path, id: &str) {
     let path = journal_path(session_dir, id);
     let tag = run_tag(id);
@@ -520,12 +536,31 @@ pub fn forget(session_dir: &Path, id: &str) {
         let real = PathBuf::from(&e.path);
         let seen = real.parent().is_some_and(|p| p.is_dir());
         let temp = temp_path(&real, &tag);
-        if seen && e.step == Step::Copied && real.symlink_metadata().is_ok() {
-            return !drop_copy(e, &real, &temp) && put_aside(&temp, &real).is_err();
+        if !seen || e.step != Step::Copied {
+            return true;
         }
-        true
+        // The other app deleted its file after it was copied: the copy is the only one and gets the real name.
+        let settled = drop_copy(e, &real, &temp)
+            || (missing(&real) && rename_no_replace(&temp, &real).is_ok())
+            || put_aside(&temp, &real).is_ok();
+        if !settled {
+            // Under its temporary name no file manager shows it. As `Gone` the next start puts it at a name of its own.
+            e.step = Step::Gone;
+            warn!("a removed torrent's file couldn't get its name back; the next start tries again");
+        }
+        !settled
     });
     let _ = j.save(&path);
+}
+
+/// Records of torrents that aren't in the list any more: Android closed Maglev between the removal and `forget`, or the
+/// storage couldn't be seen then. Nothing else would ever look at them.
+pub fn forget_removed(session_dir: &Path, listed: impl Fn(&str) -> bool) {
+    for id in journal_ids(session_dir) {
+        if !listed(&id) {
+            forget(session_dir, &id);
+        }
+    }
 }
 
 /// Ids with a saved take-over record, empty ones aside.
@@ -885,6 +920,55 @@ mod tests {
         forget(&session, "id1");
         assert_eq!(std::fs::read(&real).unwrap(), b"the");
         assert_eq!(std::fs::read(d.join("a (1).mkv")).unwrap(), ONLY);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    // Android closed Maglev after the copy got its name and before the record was saved: nothing is left to move.
+    #[test]
+    fn a_stop_after_the_rename_and_before_the_record_leaves_nothing_owed() {
+        for step in [Step::Copied, Step::Deleting, Step::Gone] {
+            // In place, or beside a file that came back at the name.
+            for beside in [false, true] {
+                for removed in [false, true] {
+                    let what = format!("{step:?} beside={beside} removed={removed}");
+                    let (d, real, session) = cut_short("stop-renamed", step);
+                    let theirs = b"other's bytes, and more of them".as_slice();
+                    let copy = if beside { d.join("a (1).mkv") } else { real.clone() };
+                    std::fs::rename(temp_path(&real, "id1"), &copy).unwrap();
+                    if beside { std::fs::write(&real, theirs).unwrap(); }
+                    if removed { forget(&session, "id1"); } else { assert!(recover(&session).waiting.is_empty(), "{what}"); }
+                    assert!(!journal_path(&session, "id1").exists(), "{what}: nothing is owed");
+                    assert_eq!(std::fs::read(&copy).unwrap(), ONLY, "{what}");
+                    if beside { assert_eq!(std::fs::read(&real).unwrap(), theirs, "{what}"); }
+                    std::fs::remove_dir_all(d).unwrap();
+                }
+            }
+        }
+    }
+
+    // The other app deleted its file after it was copied, then the torrent was removed.
+    #[test]
+    fn a_copy_gets_the_name_of_a_vanished_original_when_its_torrent_goes() {
+        for refusing in [false, true] {
+            let (d, real, session) = cut_short("vanished", Step::Copied);
+            let _limits = refusing.then(|| crate::moves::refusing::storage(&d, libc::EINVAL, libc::EPERM));
+            forget(&session, "id1");
+            settled(&real, &session, "vanished");
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    // The folder refuses the rename just then: the copy stays listed, and the next start gives it its name.
+    #[test]
+    fn a_copy_that_could_not_be_renamed_is_tried_again_at_the_next_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, real, session) = cut_short("vanished-later", Step::Copied);
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        forget(&session, "id1");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(std::fs::read(temp_path(&real, "id1")).unwrap(), ONLY);
+        recover(&session);
+        settled(&real, &session, "next start");
         std::fs::remove_dir_all(d).unwrap();
     }
 }

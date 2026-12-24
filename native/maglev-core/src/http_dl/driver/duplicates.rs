@@ -183,6 +183,23 @@ impl Downloads {
         !r.keep_started || Self::kept_checkpoint(r).is_ok()
     }
 
+    /// The part or its record was deleted, which is not the same as one that belongs to something else: nothing is left to
+    /// go on from, so the download may start from 0. What is still there stays, and the new part gets a free name.
+    pub(super) fn kept_files_gone(r: &DlRecord) -> bool {
+        let dir = Path::new(&r.folder);
+        r.keep_started && r.legacy_recovery.is_none() && !card_is_out(dir) && !Self::kept_resume_safe(r)
+            && (absent(&part_path(dir, &r.name)) || absent(&sidecar_path(dir, &r.name)))
+    }
+
+    /// Starts such a download over. True when it did.
+    pub(super) fn restart_if_kept_files_gone(r: &mut DlRecord, live: &mut Live) -> bool {
+        if !Self::kept_files_gone(r) { return false; }
+        live.sidecar_changed();
+        live.acct = Some(0);
+        Self::reset_partial(r);
+        true
+    }
+
     /// Return the checked layout itself so the single writer cannot load a
     /// different, unusable record and silently fall back to offset zero.
     pub(super) fn kept_checkpoint(r: &DlRecord) -> Result<Option<Sidecar>, ()> {
