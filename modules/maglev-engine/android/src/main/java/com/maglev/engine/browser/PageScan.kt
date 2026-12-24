@@ -169,14 +169,16 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   }
   // Page data often escapes an address: a slash as \/ or by its character code, a quote as \" inside quoted JSON.
   function plain(s){
-    return s.replace(/\\+(?:u00|x)([2-7][0-9a-f])/gi, function(_, code){ return String.fromCharCode(parseInt(code, 16)); })
-      .replace(/\\+(["'\/])/g, function(_, c){ return c; });
+    // The optional part makes every run of backslashes match once, so a long run is not tried again from each of its own.
+    return s.replace(/\\+(?:(?:u00|x)([2-7][0-9a-f])|(["'\/]))?/gi, function(all, code, c){
+      return c || (!code ? all : /5c/i.test(code) ? '' : String.fromCharCode(parseInt(code, 16)));
+    });
   }
   // A long script is mostly not about the video. Keep the text around each media address or playlist type, so it
   // costs the text budget no more than a short script does.
   function around(s){
     var out = '', end = 0, m, from, to, edge = /["'\s<>]/;
-    var re = /\.(?:m3u8|mpd|mp4|webm)\b|\btype\\*["']?\s*:\s*\\*["'](?:hls|dash|application)/gi;
+    var re = /\.(?:m3u8|mpd|mp4|webm)\b|\btype\\*["']?\s*:\s*\\*["'](?:hls|dash|application.{1,9}(?:mpegurl|apple\.mpegurl|dash.{1,6}xml))\\*["']/gi;
     while (out.length < 20000 && (m = re.exec(s))) {
       if (m.index < end) continue;
       from = Math.max(end, m.index - 600);
@@ -185,8 +187,8 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
       while (from > end && from > m.index - 2100 && !edge.test(s.charAt(from))) from--;
       while (to < s.length && to < m.index + 2100 && !edge.test(s.charAt(to))) to++;
       to = Math.min(s.length, to + 1);
-      // The separator keeps two far apart pieces from reading as one entry.
-      out += (from > end ? '}\n{' : '') + s.slice(from, to);
+      // The separator tells addresses() where a piece starts, so two far apart pieces never read as one entry.
+      out += (from > end ? '\n\0\n' : '') + s.slice(from, to);
       end = to;
     }
     return out;
@@ -206,16 +208,27 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   }
   // Media addresses in text that is not markup: an inline script or a player's settings.
   function addresses(list, txt){
-    var re, hit, guard = 0, from, to, entry;
+    var re, hit, guard = 0, open = [{}], o, u;
     txt = plain(txt);
-    // An address with no ending counts only when its own entry says it is a playlist.
-    re = /\btype["']?\s*:\s*["'](?:hls|dash|application\/(?:x-mpegurl|vnd\.apple\.mpegurl|dash\+xml))["']/gi;
-    while ((hit = re.exec(txt)) && guard++ < 20) {
-      from = txt.lastIndexOf('{', hit.index);
-      to = txt.indexOf('}', hit.index);
-      if (from < 0 || to < 0 || to - from > 4096) continue;
-      entry = /[{,"'\s](?:file|src|url)["']?\s*:\s*["']((?:https?:)?\/[^"'\s<>{}]{1,2048})["']/i.exec(txt.slice(from, to));
-      if (entry) push(list, entry[1], 'video', 0, 0, null, undefined, undefined, /dash/i.test(hit[0]) ? 'application/dash+xml' : 'application/vnd.apple.mpegurl');
+    // An address with no ending counts only when its own entry says it is a playlist. One pass over the braces and the
+    // quoted values: an entry holds only its own keys, and a brace inside a value is text unless the value is JSON.
+    re = /[{}\0]|([\w-]{1,64})["']?\s*:\s*(?:"(?![{[])([^"]*)"|'(?![{[])([^']*)')/g;
+    while (guard < 20 && (hit = re.exec(txt))) {
+      if (hit[1]) open[open.length - 1][hit[1]] = hit[2] || hit[3];
+      else if (hit[0] === '{') open.push({});
+      else if (hit[0] !== '}') open = [{}];
+      else {
+        o = open.pop();
+        // A piece of a long script can start inside an entry.
+        if (!open.length) open.push({});
+        // A url beside a file or src is usually the video's page.
+        u = o.file || o.src || o.url || '';
+        if (!/^(?:hls|dash|application\/(?:x-mpegurl|vnd\.apple\.mpegurl|dash\+xml))${'$'}/i.test(o.type || '') || !/^(?:https?:)?\/[^"'\s<>{}]{1,2048}${'$'}/i.test(u)) continue;
+        // An address that names a file is that file whatever the entry says. The next pass reads the media ones.
+        if (/\.(?:m3u8|mpd|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|flac|ogg|opus|wav|jpe?g|png|gif|webp|avif|svg|vtt|srt|html?|pdf|zip)${'$'}/i.test(u.split(/[?#]/, 1)[0])) continue;
+        guard++;
+        push(list, u, 'video', 0, 0, null, undefined, undefined, /dash/i.test(o.type) ? 'application/dash+xml' : 'application/vnd.apple.mpegurl');
+      }
     }
     // A quoted address is an address; a bare "video.mp4" in code is not, and neither is a template with {braces}.
     re = /["']([^"'\s<>{}]{1,2048}?\.(?:m3u8|mpd|mp4|webm)(?:[?#][^"'\s<>{}]*)?)["']/gi;
@@ -235,7 +248,8 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   }
   function settings(el){
     var out = '', i, v;
-    if (!describes(el)) return out;
+    // A card that holds a link to its own page previews that page, like one inside a link.
+    if (!describes(el) || (el.querySelector && el.querySelector('a[href]:not([href^="#"]):not([href^="javascript:"])'))) return out;
     for (i = 0; i < DATA.length; i++) if ((v = el.getAttribute(DATA[i]))) out += '"' + v.trim() + '"\n';
     return out;
   }
@@ -407,7 +421,10 @@ $after
             val title = if (type == "video" || type == "audio") {
                 (e.opt("pt") as? String)?.take(120)?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotBlank() }
             } else null
-            val mime = (e.opt("m") as? String)?.takeIf { type == "video" && FoundClassifier.classifyByMime(url, it) != null }
+            // The page's word never turns an address that names another file into a playlist.
+            val mime = (e.opt("m") as? String)?.takeIf {
+                type == "video" && FoundClassifier.classifyPage(url) == null && FoundClassifier.classifyByMime(url, it) != null
+            }
             out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0)), name, embed, e.optInt("slot", 0), title, mime))
         }
         return out
@@ -822,7 +839,7 @@ object StreamSniff {
       pendingHeaders = [];
       candidates = [];
       reserved = 0;
-      assets = styles = pages = xmls = 0;
+      assets = styles = pages = xmls = loads = 0;
       inspect = false;
       active.forEach(function(finish){ finish(); });
       if (observer && observer.disconnect) observer.disconnect();
