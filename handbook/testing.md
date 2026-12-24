@@ -193,6 +193,26 @@ These are not part of `run-checks.js`. They need a device.
 - **Performance snapshot** (`scripts/perf/measure.sh <label>`). Cold start, scroll jank, idle CPU and memory on a device. Run it before and after a change you think affects speed.
 - **Assistant eval** (`npm run eval:assistant`). Runs the real Assistant code against a real model over 25 scenarios. Needs an OpenRouter key in `.env.local`. With `--fake` it uses a scripted model and needs neither a key nor a network, and CI runs that form.
 
+### Checking a browser filter upgrade
+
+Use two PR builds on the same emulator. Open Browser in the older build with
+filtering enabled and wait for the lists to compile. Install the new build over
+it with `adb install -r` so the saved engine and list texts survive. Open Browser
+again. Inspect only the filter messages for the running PR app.
+
+```sh
+adb logcat --pid="$(adb shell pidof com.maglev.pr | tr -d '\r')" -d -s MaglevFilters
+```
+
+When the adblock crate version changes, expect `FILTERS_FORMAT` for the old
+engine followed by a compile from the saved lists. The compile log appears
+before the new engine takes over. In Settings → Browser → Blocking → Filter
+lists, wait for the enabled list count to appear without an update or error.
+Stop the PR app with `adb shell am force-stop com.maglev.pr`,
+reopen Browser and run the log command again. Look for `engine loaded` with
+the saved list count. If the same version mismatch repeats, check the version
+written by the Rust engine against the locked dependency.
+
 ### Reading a PR build over adb (no screenshots)
 
 **Debug levels.** A pull request into `dev` (or any base but `main`) builds an APK with the `build-apk` label, and a second label picks how much debugging that APK carries. Adding or removing a level label starts a new run.

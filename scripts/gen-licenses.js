@@ -86,6 +86,7 @@ rows.push({
 // Gradle files carry no licence field, so each group maps to what it publishes; a group with no entry stops the script.
 const GRADLE_LICENSES = [
   [/^androidx\./, 'Apache-2.0', 'https://developer.android.com/jetpack/androidx'],
+  [/^com\.squareup\.okhttp3$/, 'Apache-2.0', 'https://github.com/square/okhttp'],
   [/^org\.jetbrains\./, 'Apache-2.0', 'https://github.com/JetBrains/kotlin'],
   [/^io\.github\.junkfood02\.youtubedl-android$/, 'GPL-3.0', 'https://github.com/JunkFood02/youtubedl-android'],
 ];
