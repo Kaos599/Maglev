@@ -151,10 +151,15 @@ function hasKnownEnding(name: string): boolean {
   return !!last && (COMPOUND_EXT.test(name) || fileKind(name) !== 'other' || isInstaller({ ext: null, name }) || KNOWN_EXT.has(last.toLowerCase()));
 }
 
+// Draw nothing on screen: format and control characters, every kind of space, and the fillers that are blank glyphs.
+const UNSEEN = '\\p{Cf}\\p{Cc}\\s\\u{34f}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{2800}\\u{3164}\\u{ffa0}';
+const UNSEEN_ALL = new RegExp(`[${UNSEEN}\\u{fe00}-\\u{fe0f}]`, 'gu');
+const EDGES = new RegExp(`^[${UNSEEN}.]+|[${UNSEEN}.]+$`, 'gu');
+
 /** True when a custom name still has real characters after stripping path prefixes, reserved/invisible chars, and edge dots/spaces. */
 function hasRealFileName(raw: string): boolean {
   const last = raw.split(/[/\\]/).pop() ?? '';
-  const stripped = last.replace(RESERVED_OR_INVISIBLE, '').replace(/^[ .]+|[ .]+$/g, '');
+  const stripped = last.replace(RESERVED_OR_INVISIBLE, '').replace(UNSEEN_ALL, '').replace(/^\.+|\.+$/g, '');
   return stripped.length > 0;
 }
 
@@ -171,7 +176,7 @@ export function resolveBatchName(
 ): string | undefined {
   const raw = customNames?.[item.id]?.trim();
   if (raw && hasRealFileName(raw)) {
-    const cleaned = sanitize(raw).replace(/^[ .]+|[ .]+$/g, '');
+    const cleaned = sanitize(raw).replace(EDGES, '');
     if (cleaned && cleaned !== '.' && cleaned !== '..') {
       const fallbackExt = fileExtension(defaultName) || fileExtension(item.name);
       if (!fallbackExt || cleaned.toLowerCase().endsWith(fallbackExt.toLowerCase()) || hasKnownEnding(cleaned)) return cleaned;

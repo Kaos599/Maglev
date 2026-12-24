@@ -202,6 +202,17 @@ async function main() {
   check('a subtitle ending is known', b.resolveBatchName(item('a'), { a: 'ep.vtt' }, 'a.srt', clean) === 'ep.vtt');
   check('typing the original ending again adds nothing', b.resolveBatchName(item('a'), { a: 'w.SafeTensors' }, 'model.safetensors', clean) === 'w.SafeTensors');
 
+  console.log('batch naming: a name nobody can see counts as empty');
+  const cp = String.fromCodePoint;
+  const shy = cp(0xad);
+  const unseen = [shy, shy + shy + '.' + shy, cp(0x200b) + cp(0x200d), cp(0x3164), cp(0x34f), cp(0x2800), cp(0x180e), ' . ' + cp(0xa0) + ' . ', shy + '.pdf'];
+  for (const bad of unseen) {
+    const got = b.resolveBatchName(item('a'), { a: bad }, 'a.pdf', clean);
+    check(`invisible name ${[...bad].map((c) => c.codePointAt(0)).join()} falls back to the original`, got === undefined || (bad.endsWith('.pdf') && got === 'pdf.pdf'), got);
+  }
+  check('invisible characters around a name are trimmed off', b.resolveBatchName(item('a'), { a: shy + 'report' + shy }, 'a.pdf', clean) === 'report.pdf');
+  check('a joined emoji stays whole', b.resolveBatchName(item('a'), { a: '👨‍👩‍👧' }, 'a.pdf', clean) !== undefined);
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
