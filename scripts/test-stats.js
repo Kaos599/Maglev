@@ -158,6 +158,25 @@ async function main() {
   check('flush: events are immediate', Rec.shouldFlush(T0, T0 + 1, true) === true);
   check('flush: first ever', Rec.shouldFlush(0, T0, false) === true);
 
+  // The app goes to the background between a removal and the next snapshot: the write in between must not forget it.
+  for (const flushBetween of [false, true]) {
+    const gone = new Set();
+    let at = T0;
+    let cancelled = 0;
+    const store = { gen: () => 0, getBaseline: async () => null, setBaseline: async () => {}, commitPlan: async (p) => { for (const d of p.days) cancelled += d.counts.cancelled ?? 0; return true; } };
+    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => at, tz: () => 0, removed: gone });
+    await r.onSnapshot([], [lsnap({ id: 'd9', sessionBytes: 10 })]);
+    at += 1000;
+    await r.onSnapshot([], [lsnap({ id: 'd9', sessionBytes: 20 })]);
+    gone.add('d9');
+    if (flushBetween) await r.flush();
+    for (const wait of [1000, 70_000]) {
+      at += wait;
+      await r.onSnapshot([], []);
+    }
+    check(`a removed download is cancelled once${flushBetween ? ', also with a write before the next snapshot' : ''}`, cancelled === 1 && gone.size === 0, `${cancelled}, ${gone.size} left`);
+  }
+
   // recorder wiring: keepStats off writes nothing, baseline cleared
   const mkRecorder = async (keep) => {
     const dbx = fakeDb();
