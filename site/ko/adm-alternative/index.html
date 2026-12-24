@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maglev 대 ADM: 솔직하게 비교한 Android 다운로더</title>
+<meta name="description" content="Maglev와 ADM을 여러 조각 다운로드, 토렌트, 브라우저 도구로 비교해 보세요. ADM에는 위젯이 있고, Maglev는 광고 없이 광고 차단과 yt-dlp를 갖춘 오픈소스예요.">
+<link rel="canonical" href="https://harshdayal.dev/maglev/ko/adm-alternative">
+<link rel="alternate" hreflang="en" href="https://harshdayal.dev/maglev/adm-alternative">
+<link rel="alternate" hreflang="fa" href="https://harshdayal.dev/maglev/fa/adm-alternative">
+<link rel="alternate" hreflang="hi" href="https://harshdayal.dev/maglev/hi/adm-alternative">
+<link rel="alternate" hreflang="ur" href="https://harshdayal.dev/maglev/ur/adm-alternative">
+<link rel="alternate" hreflang="bn" href="https://harshdayal.dev/maglev/bn/adm-alternative">
+<link rel="alternate" hreflang="ar" href="https://harshdayal.dev/maglev/ar/adm-alternative">
+<link rel="alternate" hreflang="pt-BR" href="https://harshdayal.dev/maglev/pt/adm-alternative">
+<link rel="alternate" hreflang="es" href="https://harshdayal.dev/maglev/es/adm-alternative">
+<link rel="alternate" hreflang="fr" href="https://harshdayal.dev/maglev/fr/adm-alternative">
+<link rel="alternate" hreflang="zh-Hans" href="https://harshdayal.dev/maglev/zh/adm-alternative">
+<link rel="alternate" hreflang="ja" href="https://harshdayal.dev/maglev/ja/adm-alternative">
+<link rel="alternate" hreflang="de" href="https://harshdayal.dev/maglev/de/adm-alternative">
+<link rel="alternate" hreflang="ko" href="https://harshdayal.dev/maglev/ko/adm-alternative">
+<link rel="alternate" hreflang="ru" href="https://harshdayal.dev/maglev/ru/adm-alternative">
+<link rel="alternate" hreflang="x-default" href="https://harshdayal.dev/maglev/adm-alternative">
+<meta name="theme-color" content="#05070A">
+<meta name="color-scheme" content="dark">
+<meta name="author" content="Harsh Dayal">
+<link rel="author" href="https://harshdayal.dev">
+<link rel="icon" href="/maglev/favicon.ico" sizes="48x48">
+<link rel="icon" href="/maglev/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/maglev/apple-touch-icon.png">
+<link rel="preload" href="/maglev/assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/maglev/assets/site.css">
+<link rel="alternate" type="text/plain" title="llms.txt" href="/maglev/llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Maglev">
+<meta property="og:title" content="Maglev 대 ADM: 솔직하게 비교한 Android 다운로더">
+<meta property="og:description" content="Maglev와 ADM을 여러 조각 다운로드, 토렌트, 브라우저 도구로 비교해 보세요. ADM에는 위젯이 있고, Maglev는 광고 없이 광고 차단과 yt-dlp를 갖춘 오픈소스예요.">
+<meta property="og:url" content="https://harshdayal.dev/maglev/ko/adm-alternative">
+<meta property="og:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Maglev 픽셀 기차 로고 옆에 적힌 문구: Download almost any link. One small app.">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Maglev 대 ADM: 솔직하게 비교한 Android 다운로더">
+<meta name="twitter:description" content="Maglev와 ADM을 여러 조각 다운로드, 토렌트, 브라우저 도구로 비교해 보세요. ADM에는 위젯이 있고, Maglev는 광고 없이 광고 차단과 yt-dlp를 갖춘 오픈소스예요.">
+<meta name="twitter:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta name="twitter:image:alt" content="Maglev 픽셀 기차 로고 옆에 적힌 문구: Download almost any link. One small app.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://harshdayal.dev/maglev#website",
+      "url": "https://harshdayal.dev/maglev",
+      "name": "Maglev",
+      "publisher": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": [
+        "SoftwareApplication",
+        "MobileApplication"
+      ],
+      "@id": "https://harshdayal.dev/maglev#app",
+      "name": "Maglev",
+      "url": "https://harshdayal.dev/maglev",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Android 7.0 or later",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "isAccessibleForFree": true,
+      "license": "https://github.com/Kaos599/Maglev/blob/main/LICENSE",
+      "downloadUrl": "https://github.com/Kaos599/Maglev/releases/latest",
+      "installUrl": "https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev",
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://harshdayal.dev/maglev/ko/adm-alternative#webpage",
+      "url": "https://harshdayal.dev/maglev/ko/adm-alternative",
+      "isPartOf": {
+        "@id": "https://harshdayal.dev/maglev#website"
+      },
+      "about": {
+        "@id": "https://harshdayal.dev/maglev#app"
+      },
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "breadcrumb": {
+        "@id": "https://harshdayal.dev/maglev/ko/adm-alternative#breadcrumb"
+      },
+      "inLanguage": "ko",
+      "name": "Maglev 대 ADM: 솔직하게 비교한 Android 다운로더",
+      "description": "Maglev와 ADM을 여러 조각 다운로드, 토렌트, 브라우저 도구로 비교해 보세요. ADM에는 위젯이 있고, Maglev는 광고 없이 광고 차단과 yt-dlp를 갖춘 오픈소스예요.",
+      "mentions": [
+        {
+          "@type": "SoftwareApplication",
+          "name": "Advanced Download Manager (ADM)",
+          "url": "https://play.google.com/store/apps/details?id=com.dv.adm",
+          "applicationCategory": "UtilitiesApplication",
+          "operatingSystem": "Android"
+        }
+      ],
+      "datePublished": "2026-11-12",
+      "dateModified": "2026-12-22"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://harshdayal.dev/maglev/ko/adm-alternative#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Maglev",
+          "item": "https://harshdayal.dev/maglev/ko"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "앱 비교",
+          "item": "https://harshdayal.dev/maglev/ko/compare"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Maglev 대 ADM: 솔직하게 비교한 Android 다운로더",
+          "item": "https://harshdayal.dev/maglev/ko/adm-alternative"
+        }
+      ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://harshdayal.dev/#person",
+      "name": "Harsh Dayal",
+      "url": "https://harshdayal.dev",
+      "sameAs": [
+        "https://github.com/Kaos599"
+      ]
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "ADM에는 있고 Maglev에는 없는 기능은 무엇인가요?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "ADM은 .txt 링크 목록 가져오기, 파일 종류별 다운로드 폴더, 홈 화면 위젯, 떠 있는 오버레이 막대, Google Play 업데이트를 지원해요."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "ADM과 달리 Maglev에는 광고가 없나요?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "네. Maglev는 광고와 인앱 구매가 없는 GPL-3.0 오픈소스예요. ADM의 Play 목록에는 광고와 인앱 구매가 있다고 적혀 있어요."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglev는 광고를 차단하고 HLS와 DASH 스트림을 저장할 수 있나요?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "네. Maglev의 브라우저는 광고와 추적기를 막고, 화질과 음성을 골라 필요할 때 HLS(AES-128 포함)와 DASH 스트림을 저장해요."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglev는 Google Play에 있나요?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "아직 없어요. GitHub Releases, Obtainium 또는 Orion Store에서 설치하세요."
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<aside aria-label="Harsh가 만든 다른 앱"><a class="maker-link strip dither" href="https://harshdayal.dev" rel="author"><span class="wrap strip-in"><span class="plate"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>Harsh가 만든 다른 앱</span><span class="strip-url">harshdayal.dev</span></span></span></a></aside>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="/maglev/ko"><img src="/maglev/assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
+    <nav class="links" aria-label="메인">
+      <a href="/maglev/ko#features">기능</a>
+      <a href="/maglev/docs/ko">문서</a>
+      <a href="/maglev/ko/compare" aria-current="page">비교</a>
+      <a href="/maglev/ko#install">설치</a>
+      <a href="/maglev/ko#faq">자주 묻는 질문</a>
+      <a href="/maglev/ko/sponsor">후원</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="메뉴"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg><span>메뉴</span></summary>
+      <nav aria-label="메뉴">
+        <a href="/maglev/ko#features">기능</a>
+        <a href="/maglev/docs/ko">문서</a>
+        <a href="/maglev/ko/compare" aria-current="page">비교</a>
+        <a href="/maglev/ko#install">설치</a>
+        <a href="/maglev/ko#faq">자주 묻는 질문</a>
+        <a href="/maglev/ko/sponsor">후원</a>
+        <a href="/maglev/ko/privacy">개인정보</a>
+      </nav>
+    </details>
+    <details class="lang-menu">
+      <summary aria-label="KO: 언어">KO<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <nav aria-label="언어">
+        <a href="/maglev/adm-alternative" hreflang="en" lang="en">English</a>
+        <a href="/maglev/fa/adm-alternative" hreflang="fa" lang="fa">فارسی</a>
+        <a href="/maglev/hi/adm-alternative" hreflang="hi" lang="hi">हिन्दी</a>
+        <a href="/maglev/ur/adm-alternative" hreflang="ur" lang="ur">اردو</a>
+        <a href="/maglev/bn/adm-alternative" hreflang="bn" lang="bn">বাংলা</a>
+        <a href="/maglev/ar/adm-alternative" hreflang="ar" lang="ar">العربية</a>
+        <a href="/maglev/pt/adm-alternative" hreflang="pt-BR" lang="pt-BR">Português</a>
+        <a href="/maglev/es/adm-alternative" hreflang="es" lang="es">Español</a>
+        <a href="/maglev/fr/adm-alternative" hreflang="fr" lang="fr">Français</a>
+        <a href="/maglev/zh/adm-alternative" hreflang="zh-Hans" lang="zh-Hans">中文</a>
+        <a href="/maglev/ja/adm-alternative" hreflang="ja" lang="ja">日本語</a>
+        <a href="/maglev/de/adm-alternative" hreflang="de" lang="de">Deutsch</a>
+        <a href="/maglev/ko/adm-alternative" hreflang="ko" lang="ko" aria-current="page">한국어</a>
+        <a href="/maglev/ru/adm-alternative" hreflang="ru" lang="ru">Русский</a>
+      </nav>
+    </details>
+    <a class="gh" href="https://github.com/Kaos599/Maglev" rel="noopener" aria-label="GitHub"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHub</span></a>
+    <a class="btn primary dl" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7 다운로드"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>다운로드</span></a>
+  </div>
+</header>
+<script src="/maglev/assets/site.js" defer></script>
+<script type="application/json" id="dl-strings">{"use.arm64":"대부분의 휴대폰용","use.universal":"모든 기기용","use.x86_64":"Chromebook과 에뮬레이터용","file.arm64-v8a":"최근 6년 안에 나온 대부분의 휴대폰","file.armeabi-v7a":"오래된 32비트 휴대폰","file.x86_64":"Chromebook과 에뮬레이터","file.universal":"모든 기기, 잘 모르겠다면 이것","button":"최신 버전 받기","buttonTitle":"Maglev {{VERSION}} 받기","recommended":"추천","picked":"휴대폰에 맞게 골랐어요","heading":"Maglev {{VERSION}} 받는 중","headingDesktop":"휴대폰에 Maglev 설치하기","latest":"최신: Maglev {{VERSION}}","released":"{{DATE}} 출시","next":"다음: 파일을 눌러 설치하세요. 아래 2단계에서 방법을 보여 줘요.","pickTitle":"다른 파일 고르기","pickTitleDesktop":"또는 파일 받기","olderTitle":"이전 버전","qrTitle":"Android 휴대폰으로 스캔하기","qrText":"Maglev는 Android 앱이에요. 휴대폰으로 이 코드를 스캔하면 받을 수 있어요.","qrAlt":"휴대폰에서 이 페이지를 여는 QR 코드","close":"닫기","didntStart":"시작되지 않았나요?","again":"다시 받기","allReleases":"GitHub의 모든 릴리스"}</script>
+<script src="/maglev/assets/download.js" defer></script>
+<main id="main">
+<section class="page-head" aria-labelledby="page-title">
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="crumbs" aria-label="탐색 경로"><ol><li><a href="/maglev/ko">Maglev</a></li><li><a href="/maglev/ko/compare">앱 비교</a></li><li aria-current="page">Maglev 대 ADM: 솔직하게 비교한 Android 다운로더</li></ol></nav>
+    <h1 id="page-title">Maglev 대 ADM: 솔직하게 비교한 Android 다운로더</h1>
+    <p class="lede">Maglev와 ADM은 모두 브라우저, 예약 기능, 저배터리 자동 중지 기능으로 여러 조각 웹 링크와 토렌트를 받습니다. ADM은 16조각 가속, .txt 링크 가져오기, 연결 프로필, 홈 화면 위젯을 지원하며 광고와 인앱 구매가 있습니다. Maglev는 GPL-3.0 오픈소스이며 광고가 없고, 브라우저 광고 차단, HLS/DASH 캡처, yt-dlp 동영상, 토렌트 검색을 더합니다.</p>
+    <p class="meta">2026년 12월 2일에 Advanced Download Manager (ADM)의 공식 페이지와 스토어 목록으로 확인했어요. 그 페이지에 없는 내용은 아니요로 봐요.</p>
+  </div>
+</section>
+
+<section class="cmp-full" aria-labelledby="table-title">
+  <div class="wrap">
+    <h2 id="table-title" class="h2">나란히 비교</h2>
+    <p class="section-lede">Advanced Download Manager (ADM)의 주요 기능이 먼저 나오고, 두 앱이 다른 점이 뒤따라요. <a href="/maglev/ko/compare" rel="noopener">전체 비교</a>에서 모든 항목을 볼 수 있어요.</p>
+    <div class="table-scroll" role="region" aria-label="Advanced Download Manager (ADM) 대비 Maglev" tabindex="0">
+      <table class="cmp duo">
+        <caption class="vh">Advanced Download Manager (ADM) 대비 Maglev</caption>
+        <thead><tr><th scope="col"><span class="vh">기능</span></th><th scope="col" class="me"><a href="https://github.com/Kaos599/Maglev" rel="noopener">Maglev</a><span class="kind">오픈소스</span></th><th scope="col"><a href="https://play.google.com/store/apps/details?id=com.dv.adm" rel="noopener">Advanced Download Manager (ADM)</a><span class="kind">클로즈드 소스</span></th></tr></thead>
+        <tbody>
+          <tr class="grp"><th scope="colgroup" colspan="3">링크 다운로드</th></tr>
+          <tr><th scope="row"><span class="rl">일반 파일 링크(http/https)</span><span class="help">HTTP 또는 HTTPS 주소에서 모든 파일을 바로 내려받아요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td></tr>
+          <tr><th scope="row"><span class="rl">멀티파트 링크 가속</span><span class="help">파일을 여러 연결로 나눠 더 빠르게 받아요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-1" id="ref-1" aria-label="메모 1">1</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-2" id="ref-2" aria-label="메모 2">2</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">링크 일시정지, 이어받기, 재시도</span><span class="help">다운로드를 멈췄다가 나중에 이어받아요. 재시작 후에도 자동 재시도와 함께 이어져요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-3" id="ref-3" aria-label="메모 3">3</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td></tr>
+          <tr><th scope="row"><span class="rl">만료된 다운로드 링크 새로 고침</span><span class="help">만료된 서버 주소를 새것으로 바꾸고 처음부터 다시 받지 않고 이어받아요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-4" id="ref-4" aria-label="메모 4">4</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">.txt 파일에서 링크 목록 가져오기</span><span class="help">텍스트 파일의 여러 URL을 한 번에 대기열에 넣어요.</span></th><td class="me"><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span><sup><a href="#note-5" id="ref-5" aria-label="메모 5">5</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-6" id="ref-6" aria-label="메모 6">6</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">알림과 함께 백그라운드에서 다운로드</span><span class="help">앱을 나가도 진행률 알림과 함께 다운로드가 계속돼요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-7" id="ref-7" aria-label="메모 7">7</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td></tr>
+          <tr><th scope="row"><span class="rl">다운로드 폴더 열기</span><span class="help">완료된 다운로드에서 파일 관리자의 해당 폴더로 바로 이동해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-8" id="ref-8" aria-label="메모 8">8</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span><sup><a href="#note-9" id="ref-9" aria-label="메모 9">9</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">모바일 데이터에서 큰 파일을 추가하기 전에 확인</span><span class="help">모바일 데이터에서는 파일 크기를 보여 주고 확인을 받은 뒤 추가해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-10" id="ref-10" aria-label="메모 10">10</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">브라우저와 스트림</th></tr>
+          <tr><th scope="row"><span class="rl">내장 브라우저</span><span class="help">앱 안에서 북마크와 기록을 갖춘 브라우저로 일반 웹사이트를 둘러봐요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-11" id="ref-11" aria-label="메모 11">11</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td></tr>
+          <tr><th scope="row"><span class="rl">브라우저 광고 차단</span><span class="help">내장 브라우저에서 광고와 추적기가 불러와지기 전에 막아요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-12" id="ref-12" aria-label="메모 12">12</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span><sup><a href="#note-13" id="ref-13" aria-label="메모 13">13</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">브라우저 탭</span><span class="help">여러 페이지를 한 번에 열어 두고 전환할 수 있어요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td></tr>
+          <tr><th scope="row"><span class="rl">팝업 및 리디렉션 제어</span><span class="help">직접 누르지 않은 팝업과 리디렉션은 허용하거나 차단할 때까지 멈춰 둬요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">암호화폐 채굴 스크립트 차단 및 HTTPS 업그레이드</span><span class="help">알려진 채굴 도메인을 차단하고, HTTP로 넘어가기 전에 HTTPS를 먼저 시도해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span><sup><a href="#note-14" id="ref-14" aria-label="메모 14">14</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">광고 목록 자동 업데이트</span><span class="help">앱 업데이트 없이 Wi-Fi에서 매일 차단 목록을 새로 고쳐요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-15" id="ref-15" aria-label="메모 15">15</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">페이지에서 찾기</span><span class="help">내장 브라우저에 열린 페이지에서 단어를 찾아요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">웹 페이지의 동영상과 파일 찾기</span><span class="help">페이지가 재생하거나 링크한 동영상과 파일을 목록으로 보여 주고, 페이지 쿠키와 함께 저장할 수 있어요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-16" id="ref-16" aria-label="메모 16">16</a></sup></td><td><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>일부</span><sup><a href="#note-17" id="ref-17" aria-label="메모 17">17</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">HLS(m3u8) 스트림 저장</span><span class="help">웹 페이지의 .m3u8 조각 스트림을 받아 하나의 파일로 합쳐요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">DASH 스트림 저장</span><span class="help">웹 페이지의 .mpd 조각 스트림을 받아 동영상과 오디오를 합쳐요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">AES-128 암호화 HLS 저장</span><span class="help">표준 AES-128로 암호화된 스트림을 저장해요(DRM은 지원하지 않아요).</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">스트림 화질과 음성 언어 선택</span><span class="help">브라우저의 HLS/DASH 스트림에서 동영상 해상도와 오디오 트랙 언어를 골라요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">라이브 스트림 저장</span><span class="help">방송 중인 라이브를 실시간으로 저장해요.</span></th><td class="me"><span class="cv soon"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6 2h12v2H6zM2 6h2v12H2zm18 0h2v12h-2zm-2-2h2v2h-2zM4 4h2v2H4zm2 18h12v-2H6zm12-2h2v-2h-2zM4 20h2v-2H4zm7-14h2v7h-2zm2 7h2v2h-2zm2 2h2v2h-2z"/></svg>아직 없음</span><sup><a href="#note-18" id="ref-18" aria-label="메모 18">18</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">토렌트 클라이언트</th></tr>
+          <tr><th scope="row"><span class="rl">순차 다운로드 / 받으면서 재생</span><span class="help">조각을 순서대로 받아 다운로드가 끝나기 전에 동영상을 보기 시작할 수 있어요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">다운로드 중 파일 이동</span><span class="help">다운로드 중에 진행률을 잃지 않고 토렌트의 저장 폴더를 바꿔요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">IP 차단 목록 / 필터링</span><span class="help">IP 차단 목록 파일을 불러와 목록에 있는 피어 주소와의 연결을 거부해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-19" id="ref-19" aria-label="메모 19">19</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">프록시 지원</span><span class="help">피어, 트래커, 다운로드 트래픽을 프록시 서버를 거쳐 보내요.</span></th><td class="me"><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>일부</span><sup><a href="#note-20" id="ref-20" aria-label="메모 20">20</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">자동 다운로드 규칙이 있는 RSS 피드</span><span class="help">피드를 따라가며 조건에 맞는 새 릴리스를 자동으로 추가해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">여러 토렌트 소스 검색</span><span class="help">검색창 하나로 공개 토렌트 소스 40곳 이상에 한 번에 물어봐요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">결과 병합 및 가짜 업로드 경고</span><span class="help">여러 소스의 중복 토렌트를 합치고, 가짜 업로드로 알려진 소스에는 경고를 붙여요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">크기로 검색 결과 필터링</span><span class="help">슬라이더나 정확한 KB/MB/GB/TB 범위로 검색 결과를 걸러요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">직접 Jackett 또는 Prowlarr 인덱서 추가</span><span class="help">직접 쓰는 인덱서를 API 키와 함께 안전하게 저장해 검색에 연결해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">드라마·프로그램 따라가기 또는 검색 지켜보기</span><span class="help">드라마·프로그램이나 검색어를 백그라운드에서 지켜보고 새 결과를 알리거나 받아요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">제어</th></tr>
+          <tr><th scope="row"><span class="rl">VPN을 통해서만 다운로드</span><span class="help">VPN이 연결되지 않으면 다운로드를 멈춰요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-21" id="ref-21" aria-label="메모 21">21</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">빠른 설정 타일</span><span class="help">Android 빠른 설정 패널의 토글 타일이에요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span><sup><a href="#note-22" id="ref-22" aria-label="메모 22">22</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">선택 사항인 AI 어시스턴트</span><span class="help">검색하고 저장 공간을 확인하며, 확인을 누를 때까지 기다리는 채팅 도우미예요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-23" id="ref-23" aria-label="메모 23">23</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">스토어 없이 자체 업데이트</span><span class="help">GitHub에서 설치한 경우 새 버전을 확인하고 업데이트를 받아요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-24" id="ref-24" aria-label="메모 24">24</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">최소 Android 버전</span><span class="help">앱이 지원하는 가장 오래된 Android 버전이에요.</span></th><td class="me"><span class="cv t">Android 7</span></td><td><span class="cv t">목록에 없음</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">가격과 개인정보</th></tr>
+          <tr><th scope="row"><span class="rl">오픈소스</span><span class="help">소스 코드가 공개되어 누구나 읽거나 빌드할 수 있어요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">광고 없음</span><span class="help">앱에 광고가 전혀 없어요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span><sup><a href="#note-25" id="ref-25" aria-label="메모 25">25</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">분석 도구나 추적 없음</span><span class="help">분석 도구나 추적 SDK가 없고, 사용하는 사이트와 소스에만 연결해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span><sup><a href="#note-26" id="ref-26" aria-label="메모 26">26</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">인앱 결제 없음</span><span class="help">앱 안의 어떤 기능도 결제 뒤에 잠겨 있지 않아요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">동영상 다운로드</th></tr>
+          <tr><th scope="row"><span class="rl">YouTube, Instagram, X, TikTok 등 여러 사이트의 동영상 페이지</span><span class="help">YouTube 등 동영상 플랫폼에서 페이지 링크만으로 동영상을 저장해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-27" id="ref-27" aria-label="메모 27">27</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">동영상 화질 또는 오디오 전용 선택</span><span class="help">시작 전에 해상도를 고르거나 오디오 트랙만 받을 수 있어요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-28" id="ref-28" aria-label="메모 28">28</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">오디오 변환(MP3 등)과 비트레이트 옵션</span><span class="help">추출한 오디오를 MP3나 M4A로 다시 인코딩하거나, 원하는 오디오 코덱과 비트레이트를 고를 수 있어요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-29" id="ref-29" aria-label="메모 29">29</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">재생목록 전체 다운로드</span><span class="help">재생목록이나 채널 전체를 가져와 항목을 하나씩 고르거나 한꺼번에 편집할 수 있어요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-30" id="ref-30" aria-label="메모 30">30</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">메타데이터, 챕터, 커버 아트 삽입</span><span class="help">저장한 파일에 제목, 아티스트, 챕터, 썸네일 커버 아트를 기록해요.</span></th><td class="me"><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>일부</span><sup><a href="#note-31" id="ref-31" aria-label="메모 31">31</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">동영상 사이트의 자막 삽입 또는 저장</span><span class="help">YouTube나 동영상 사이트가 제공하는 자막을 받아 동영상에 삽입하거나 함께 저장해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-32" id="ref-32" aria-label="메모 32">32</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">비공개 yt-dlp 동영상용 쿠키와 로그인</span><span class="help">앱 안에서 로그인하거나 cookies.txt를 가져와 yt-dlp가 비공개·연령 제한 동영상을 받을 수 있게 해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-33" id="ref-33" aria-label="메모 33">33</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+          <tr><th scope="row"><span class="rl">저장한 동영상의 자막 찾기</span><span class="help">이미 받은 동영상이나 토렌트 안의 동영상에 대해 외부 자막 소스 22곳을 검색해요.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>예</span><sup><a href="#note-34" id="ref-34" aria-label="메모 34">34</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>아니요</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <details class="more src-toggle" id="sources">
+      <summary>출처와 메모(메모 34개, 앱 2개)</summary>
+      <div class="more-body">
+        <ol class="notes">
+          <li id="note-1"><b>Maglev, 멀티파트 링크 가속:</b> HTTP/HTTPS 다운로드마다 1~32개 연결을 동시에 쓰며, 서버가 연결 수를 제한하면 자동으로 줄여요. <a href="#ref-1" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-2"><b>Advanced Download Manager (ADM), 멀티파트 링크 가속:</b> Play 스토어 설명에 최대 16개 연결 멀티스레딩과 최대 5개 동시 파일이 적혀 있어요. <a href="#ref-2" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-3"><b>Maglev, 링크 일시정지, 이어받기, 재시도:</b> 일시정지, 이어받기, 설정 가능한 자동 재시도(1, 5, 15, 60분)는 앱이나 휴대폰을 다시 시작해도 유지돼요. <a href="#ref-3" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-4"><b>Maglev, 만료된 다운로드 링크 새로 고침:</b> 다운로드 페이지의 Change link는 실행 중이거나 느릴 때를 포함해 언제든 작동해요. 같은 파일이나 미러로 가는 새 링크는 기존 진행률을 유지하고, 다른 파일이면 먼저 물어봐요. <a href="#ref-4" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-5"><b>Maglev, .txt 파일에서 링크 목록 가져오기:</b> .torrent 파일 여러 개를 한 번에 받아요. URL이 담긴 .txt 목록은 가져오지 않아요. <a href="#ref-5" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-6"><b>Advanced Download Manager (ADM), .txt 파일에서 링크 목록 가져오기:</b> Play 스토어 설명에 텍스트 파일에서 링크 목록을 가져오는 기능이 적혀 있어요. <a href="#ref-6" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-7"><b>Maglev, 알림과 함께 백그라운드에서 다운로드:</b> Pause all, Resume all, Shut down 작업이 있는 포그라운드 서비스이며, Android 16 이상에서는 실시간 상태 칩도 보여요. <a href="#ref-7" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-8"><b>Maglev, 다운로드 폴더 열기:</b> 완료된 항목에는 Open, Share, Open folder가 있어요. <a href="#ref-8" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-9"><b>Advanced Download Manager (ADM), 다운로드 폴더 열기:</b> 완료된 파일을 여는 기능은 있지만 폴더를 여는 기능은 없어요. <a href="#ref-9" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-10"><b>Maglev, 모바일 데이터에서 큰 파일을 추가하기 전에 확인:</b> Add 화면, 검색, 피드에서 파일 크기를 보여 주고, 모바일 데이터로 시작하기 전에 확인을 받아요. <a href="#ref-10" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-11"><b>Maglev, 내장 브라우저:</b> 북마크, 검색 가능한 방문 기록, 시크릿 브라우징, 어두운 페이지, 시작 페이지가 있는 멀티탭 WebView 브라우저예요. <a href="#ref-11" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-12"><b>Maglev, 브라우저 광고 차단:</b> EasyList, EasyPrivacy, uBlock Origin 목록을 포함한 전체 필터 목록으로 광고와 추적기를 막고, 모든 uBlock Origin 목록, 사용하는 언어의 목록, 사용자 지정 목록, 사이트별 예외도 지원해요. <a href="#ref-12" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-13"><b>Advanced Download Manager (ADM), 브라우저 광고 차단:</b> Play 스토어 설명에 브라우저가 있지만 광고 차단은 언급되지 않아요. <a href="#ref-13" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-14"><b>Advanced Download Manager (ADM), 암호화폐 채굴 스크립트 차단 및 HTTPS 업그레이드:</b> Play 스토어 설명에 암호화폐 채굴 필터나 자동 HTTPS 업그레이드는 언급되지 않아요. <a href="#ref-14" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-15"><b>Maglev, 광고 목록 자동 업데이트:</b> Wi-Fi에서 매일 새로 고치며, 각 목록은 해당 사이트에서, 목록들의 목록은 CDN에서 받아요. <a href="#ref-15" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-16"><b>Maglev, 웹 페이지의 동영상과 파일 찾기:</b> 감지한 파일과 임베디드 플레이어 스트림을 Files 트레이에 표시하고, 쿠키, Referer, Origin, User-Agent를 함께 보내요. <a href="#ref-16" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-17"><b>Advanced Download Manager (ADM), 웹 페이지의 동영상과 파일 찾기:</b> Play 스토어 설명에 브라우저의 고급 미디어 다운로더가 언급되지만 자세한 내용은 없어요. <a href="#ref-17" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-18"><b>Maglev, 라이브 스트림 저장:</b> Maglev는 현재 라이브 스트림을 거부하고 그 이유를 알려 줘요. <a href="#ref-18" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-19"><b>Maglev, IP 차단 목록 / 필터링:</b> Settings &gt; Network &gt; Advanced에서 차단 목록 파일을 불러올 수 있어요. <a href="#ref-19" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-20"><b>Maglev, 프록시 지원:</b> Settings &gt; Network &gt; Advanced에서 SOCKS5 프록시(피어와 웹 트래픽만)를 지원하며, HTTP 프록시는 지원하지 않아요. <a href="#ref-20" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-21"><b>Maglev, VPN을 통해서만 다운로드:</b> Settings &gt; Network에 Only download over a VPN 옵션이 있어요. <a href="#ref-21" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-22"><b>Advanced Download Manager (ADM), 빠른 설정 타일:</b> ADM은 빠른 설정 타일 대신 홈 화면 위젯이 있어요. <a href="#ref-22" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-23"><b>Maglev, 선택 사항인 AI 어시스턴트:</b> 선택 사항이며 기본은 꺼져 있어요. OpenRouter, OpenAI, Anthropic, Groq, Google Gemini 또는 로컬/직접 운영 서버의 키를 넣어 써요. <a href="#ref-23" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-24"><b>Maglev, 스토어 없이 자체 업데이트:</b> 서명된 릴리스 정보로 매일 백그라운드 확인하고, 해시를 검증하며, 이어받기 가능한 다운로드와 github.com 대체 경로를 써요. <a href="#ref-24" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-25"><b>Advanced Download Manager (ADM), 광고 없음:</b> Play 스토어 설명에 ‘광고 포함’이라고 적혀 있어요. <a href="#ref-25" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-26"><b>Advanced Download Manager (ADM), 분석 도구나 추적 없음:</b> Play 데이터 보안에 제3자와 데이터 유형을 공유한다고 적혀 있어요. <a href="#ref-26" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-27"><b>Maglev, YouTube, Instagram, X, TikTok 등 여러 사이트의 동영상 페이지:</b> 휴대폰에서 yt-dlp를 써요. 링크를 공유하면 사용 중이던 앱 위로 카드가 바로 열려요. YouTube, Instagram, X, TikTok, SoundCloud, Twitch 클립, Bilibili 등에서 작동하고, yt-dlp가 읽을 수 있는 다른 사이트의 링크도 시도해요. 브라우저에서 Download를 길게 눌러도 돼요. <a href="#ref-27" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-28"><b>Maglev, 동영상 화질 또는 오디오 전용 선택:</b> 최대 4K까지 8가지 화질과 Audio only를 보여 줘요. 더빙이 있는 동영상에서는 음성 언어를 고를 수 있고, 동영상과 음성 조각을 자동으로 합쳐요. <a href="#ref-28" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-29"><b>Maglev, 오디오 변환(MP3 등)과 비트레이트 옵션:</b> Audio only는 사이트의 음원 파일을 비트레이트와 파일 크기별로 보여 주고, 가장 좋은 것을 그대로(Opus는 태그가 붙은 .opus, AAC는 .m4a) 또는 Opus나 M4A로 저장하거나, 제목·아티스트·커버와 함께 휴대폰에서 MP3로 변환해요. MP3는 가변 비트레이트 또는 96~320 kbps로 저장할 수 있어요. <a href="#ref-29" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-30"><b>Maglev, 재생목록 전체 다운로드:</b> 재생목록 링크를 열면 모든 동영상이 체크된 Choose videos 화면이 열리고, 100개씩 읽으면서 체크된 것들을 백그라운드에서 추가해요. 각 항목의 결과는 알림으로 알려 줘요. <a href="#ref-30" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-31"><b>Maglev, 메타데이터, 챕터, 커버 아트 삽입:</b> MP3나 Opus 파일에는 제목, 업로더, 커버 아트가 태그로 들어가요. 동영상 파일과 M4A 오디오는 메타데이터 없이 저장되고, 챕터는 기록되지 않아요. <a href="#ref-31" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-32"><b>Maglev, 동영상 사이트의 자막 삽입 또는 저장:</b> 다운로드 옵션에서 사이트 자체 자막을 언어별로 동영상 옆에 저장할 수 있어요. 저장한 동영상과 토렌트를 위해 무료 자막 소스 21곳과 직접 발급받은 무료 키로 쓰는 OpenSubtitles.com도 검색해요. <a href="#ref-32" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-33"><b>Maglev, 비공개 yt-dlp 동영상용 쿠키와 로그인:</b> Maglev 브라우저에서 사이트에 로그인하면, 직접 등록한 사이트에 한해 로그인이 필요한 동영상에 그 로그인을 사용해요. 컴퓨터에서 만든 cookies.txt 파일도 쓸 수 있으며, 휴대폰에 암호화되어 보관돼요. <a href="#ref-33" aria-label="표로 돌아가기">↩</a></li>
+          <li id="note-34"><b>Maglev, 저장한 동영상의 자막 찾기:</b> 계정 없이 쓸 수 있는 무료 소스 21곳(Gestdown과 Subf2m은 기본 켜짐, 지역 소스 19곳은 스위치)과 직접 발급받은 무료 API 키로 쓰는 OpenSubtitles.com을 검색하고, Subtis, Napisy24, OpenSubtitles에서는 파일 지문으로 맞추며, 시즌 전체를 한 번에 맞추기할 수 있고, 새 동영상에 자동 실행되게 할 수 있어요. <a href="#ref-34" aria-label="표로 돌아가기">↩</a></li>
+        </ol>
+        <h3 class="src-h">각 항목의 근거</h3>
+        <ul class="sources">
+      <li><b>Maglev</b> <span class="kind">오픈소스</span>: <a href="https://github.com/Kaos599/Maglev" rel="noopener">github.com</a>. yt-dlp로 동영상 링크, 여러 조각으로 된 웹 파일, 브라우저의 HLS·DASH 스트림, 토렌트를 내려받는 무료 GPL-3.0 오픈소스 Android 앱이에요. 40+ 소스 검색, RSS·감시 목록, 22개 소스 자막을 지원하고 광고가 없어요.</li>
+      <li><b>Advanced Download Manager (ADM)</b> <span class="kind">클로즈드 소스</span>: <a href="https://play.google.com/store/apps/details?id=com.dv.adm&amp;hl=en_US" rel="noopener">play.google.com</a>. 최대 16개 조각 가속, 연결 프로필, .txt 일괄 가져오기, 홈 화면 위젯, 토렌트를 지원하는 비공개 소스 Android 다운로드 관리자이자 브라우저예요. 광고와 인앱 구매가 있어요.</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+</section>
+
+<section class="prose-sec" aria-label="Advanced Download Manager (ADM)과 Maglev 더 알아보기">
+  <div class="wrap narrow prose">
+    <h2 class="h2">ADM이 더 강한 점</h2>
+    <p>ADM은 Google Play의 오랜 다운로드 관리자예요. 파일 하나를 최대 16조각으로 받고, .txt 파일에서 링크 목록을 가져오고, 연결 종류별 프로필(2G/3G/4G/Wi-Fi)을 쓰고, 파일 종류마다 다른 폴더에 저장하고, 실시간 속도 제한 슬라이더, 떠 있는 진행 막대, 홈 화면 위젯을 제공해요.</p>
+    <h2 class="h2">같은 점</h2>
+    <p>두 앱 모두 HTTP/HTTPS 링크를 일시정지와 이어받기를 하며 받고, 토렌트와 마그넷 링크를 파일 선택과 함께 처리하고, 북마크와 기록이 있는 탭 브라우저를 갖추고, 다운로드를 예약하고, 배터리가 부족하면 멈추고, 설정과 다운로드를 백업하고, 백그라운드에서 실행돼요.</p>
+    <h2 class="h2">Maglev가 더하는 기능</h2>
+    <p>Maglev는 GPL-3.0 오픈소스이고 광고, 인앱 구매, 추적이 없어요. ADM의 Play 목록에는 광고, 인앱 구매, 제3자 데이터 공유가 적혀 있어요.</p>
+    <p>Maglev의 브라우저는 Brave의 차단 엔진과 uBlock Origin의 필터 목록으로 광고와 추적기를 막아요. 쿠키 안내와 빈 광고 상자를 숨기고, 링크에서 추적 정보를 제거하고, 요청하지 않은 팝업을 막고, HTTPS로 올리고, 화질과 음성을 골라 HLS(AES-128 포함)와 DASH 스트림을 저장해요.</p>
+    <p>Maglev는 yt-dlp로 YouTube, Instagram, X, Reddit, Vimeo, TikTok 동영상 링크를 읽고, 토렌트 소스 40+개을 검색하고, RSS 피드를 따라가고, 22개 소스(무료 21개와 OpenSubtitles.com)에서 자막을 찾아요.</p>
+    <h2 class="h2">앱 바꾸는 법</h2>
+    <p><a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHub Releases</a>, <a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a> 또는 Orion Store에서 Maglev를 받으세요. 링크나 .torrent 파일을 공유하거나 붙여 넣으면 Download/Maglev에 저장돼요.</p>
+  </div>
+</section>
+
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="wrap narrow">
+    <h2 id="faq-title" class="h2">앱을 바꿀 때 자주 묻는 질문</h2>
+    <details>
+      <summary><span class="q">ADM에는 있고 Maglev에는 없는 기능은 무엇인가요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>ADM은 .txt 링크 목록 가져오기, 파일 종류별 다운로드 폴더, 홈 화면 위젯, 떠 있는 오버레이 막대, Google Play 업데이트를 지원해요.</p></div>
+    </details>
+    <details>
+      <summary><span class="q">ADM과 달리 Maglev에는 광고가 없나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>네. Maglev는 광고와 인앱 구매가 없는 GPL-3.0 오픈소스예요. ADM의 Play 목록에는 광고와 인앱 구매가 있다고 적혀 있어요.</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglev는 광고를 차단하고 HLS와 DASH 스트림을 저장할 수 있나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>네. Maglev의 브라우저는 광고와 추적기를 막고, 화질과 음성을 골라 필요할 때 HLS(AES-128 포함)와 DASH 스트림을 저장해요.</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglev는 Google Play에 있나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>아직 없어요. GitHub Releases, Obtainium 또는 Orion Store에서 설치하세요.</p></div>
+    </details>
+  </div>
+</section>
+
+<section class="maker">
+  <div class="wrap narrow">
+    <div class="card cta-card">
+      <h2 class="h3">Maglev 써 보기</h2>
+      <p>무료이고 오픈소스이며 광고가 없어요. Android 7 이상에서 쓸 수 있어요.</p>
+      <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="main" title="Maglev 1.7 다운로드" aria-label="최신 버전 다운로드, Maglev 1.7" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>최신 버전 다운로드</span></a><a class="btn" href="/maglev/ko/compare">모든 앱 비교하기</a></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p class="made">만든 사람 <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+    <ul class="foot-links">
+      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7 다운로드 APK">다운로드</a></li>
+      <li><a href="/maglev/docs/ko">문서</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">소스 코드</a></li>
+      <li><a href="/maglev/ko/compare">앱 비교</a></li>
+      <li><a href="/maglev/ko#faq">자주 묻는 질문</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">버그 신고</a></li>
+      <li><a href="https://www.reddit.com/r/MaglevDownloader/" rel="noopener">Reddit</a></li>
+      <li><a href="/maglev/ko/sponsor">후원</a></li>
+      <li><a href="/maglev/ko/privacy">개인정보</a></li>
+      <li><a href="/maglev/ko/brand">브랜드</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0 라이선스</a></li>
+    </ul>
+    <p class="fine" dir="ltr">언어: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
+    <p class="fine" dir="ltr">아이콘은 Gerrit Halfmann의 <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>(MIT)입니다. 글꼴은 Inter와 Silkscreen(SIL Open Font License)이며 이 사이트에서 제공합니다. Maglev v1.7, 페이지 업데이트 2026년 12월 22일.</p>
+  </div>
+</footer>
+</body>
+</html>

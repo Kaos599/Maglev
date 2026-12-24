@@ -11,6 +11,19 @@ import org.junit.Test
 class VideoNoticesTest {
     private fun counts(total: Int, added: Int) = QueueText.Counts(total, added, total - added)
 
+    @Test fun completedQueueNamesTheSelectedMedia() {
+        fun result(quality: String, vararg kinds: String, songs: Boolean = false): String {
+            val entries = JSONArray(kinds.map { JSONObject().put("kind", it).put("result", "added") })
+            val counts = QueueText.counts(JSONObject().put("quality", quality).put("entries", entries))
+            return QueueText.result("done", counts, songs = songs)
+        }
+        assertEquals("Added all 2 photos.", result("photo", "", ""))
+        assertEquals("Added 1 photo.", result("best", "photo"))
+        assertEquals("Added all 2 items.", result("best", "photo", "video"))
+        assertEquals("Added 1 video.", result("best", "video"))
+        assertEquals("Added all 2 songs.", result("audio", "", "", songs = true))
+    }
+
     @Test fun aFinishedQueueWithEverythingInIsOnlyAConfirmation() {
         assertTrue(QueueText.allAdded("done", counts(total = 2, added = 2)))
         assertTrue(QueueText.allAdded("done", counts(total = 1, added = 1)))

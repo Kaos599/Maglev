@@ -250,8 +250,10 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   ok('Stop Maglev never starts the engine: with none it saves the stop, and the next start pauses (twice if need be) before the startup hold lifts, which stays until that pause works',
     !/engineReadyForAction\("stop"\)/.test(host) &&
     /synchronized\(feedAddGate\) \{\}[\s\S]*?synchronized\(lifecycleLock\)[\s\S]*?StopPolicy\.onStopTap\(initialized, shut\)[\s\S]*?pauseAll\(\)[\s\S]*?putBoolean\(KEY_STOP_PENDING, true\)[\s\S]*?shutdownEngineLocked\(\)/.test(exit) &&
-    start.indexOf('runPendingStop(c)') > 0 && start.indexOf('runPendingStop(c)') < start.indexOf('REASON_STARTUP)') &&
-    /if \(startupHeldForStop\)[\s\S]{0,120}else call \{ NativeCore\.nativeSetTransfersAllowed\(true, REASON_STARTUP\) \}/.test(start) &&
+    start.indexOf('runPendingStop(c)') > 0 && start.indexOf('runPendingStop(c)') < start.indexOf('evaluateGovernance(force = true)') &&
+    /if \(!runPendingStop\(c\)\) return\s+startupHeldForStop = false\s+evaluateGovernance\(force = false\)/.test(fnBody(host, 'private fun retryHeldStart(')) &&
+    fnBody(host, 'private fun evaluateGovernance(').includes('val releaseStartup = startupPending && !startupHeldForStop') &&
+    !host.includes('nativeSetTransfersAllowed(true, REASON_STARTUP)') &&
     /repeat\(2\)[\s\S]*?Thread\.sleep\(PENDING_STOP_RETRY_MS\)[\s\S]*?res\["failed"\][\s\S]*?remove\(KEY_STOP_PENDING\)/.test(pending));
   ok('a stop whose pause the engine refused with the engine up leaves stop_pending, and Resume all tries the held start again',
     /val paused = pauseAll\(\)[\s\S]{0,400}paused\["failed"\][\s\S]{0,200}putBoolean\(KEY_STOP_PENDING, true\)/.test(exit) &&
@@ -298,9 +300,10 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /PlaylistQueue\.kick\(c\.applicationContext\)/.test(fnBody(videoWorkSrc, 'fun resume(c: Context)')) &&
     /releaseVideoHold\(it\)/.test(fnBody(host, 'fun resumeAll(')) &&
     /AsyncFunction\("videoWorkResume"\) \{ id: String\?, promise: Promise ->\s*videoWork\(promise\) \{ com\.maglev\.engine\.videosites\.VideoWork\.resumeHeld\(it, id\) \}/.test(moduleSrc));
-  ok('a playlist queue written while Stop Maglev runs, or for a job it held (a post\'s photos), is held in the lock that writes it (hold first, so a kill leaves an id the next engine start drops), and an item that ends leaves the held set',
-    /synchronized\(addLock\) \{\s*val held = EngineHost\.holdNewVideo\(c, id, parentJob\)\s*VideoWork\.save\(c, q, sync = true\)\s*checkpoint\.markSynced\(\)\s*held\s*\}/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
-    /catch \(t: Throwable\) \{\s*EngineHost\.unholdVideo\(c, id\)/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
+  ok('Stop Maglev holds a new playlist queue before its first write, and a post queue keeps its job’s hold and id through the handoff',
+    /synchronized\(addLock\) \{[\s\S]*?val held = EngineHost\.holdNewVideo\(c, id, parentJob\)\s*VideoWork\.save\(c, q, sync = true\)\s*checkpoint\.markSynced\(\)\s*held\s*\}/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
+    /catch \(t: Throwable\) \{\s*if \(parentJob == null\) EngineHost\.unholdVideo\(c, id\)/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
+    /val id = parentJob \?: VideoWork\.newId\("queue"\)/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
     /dropStaleVideoHolds\(c\)\s*com\.maglev\.engine\.videosites\.VideoWork\.resume\(c\)/.test(fnBody(host, 'private fun startEngine(')) &&
     /held\.filterTo\(HashSet\(\)\) \{ com\.maglev\.engine\.videosites\.VideoWork\.exists\(c, it\) \}/.test(fnBody(host, 'private fun dropStaleVideoHolds(')) &&
     /if \(held\) return mapOf\("ok" to true, "id" to id\)\s*\/\/[^\n]*\n\s*BackgroundStart\.start/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&

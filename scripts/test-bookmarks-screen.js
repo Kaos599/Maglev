@@ -95,6 +95,30 @@ check('a private tab keeps no icon', /onReceivedIcon\(view: WebView, icon: Bitma
 check('icons come from the WebView alone, stay out of backups, and are bounded', /noBackupFilesDir/.test(store) && /MAX_FILES/.test(store) && /SIZE_PX = 64/.test(store) && !/HttpURLConnection|OkHttp|openConnection/.test(store));
 check('clearing browsing data clears icons, and so does the close-time history wipe', /clearSiteIcons\(\)/.test(read('components/browser/ClearHistorySheet.tsx')) && /SiteIcons\.forgetFrequent/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/HistoryWipe.kt')));
 
+// Dark and light icons get a tile. The numbers are what SiteIconTone.kt measures (SiteIconToneTest.kt asserts them).
+{
+  const fontStyles = load('constants/fontStyles.ts');
+  const theme = load('constants/theme.ts', { './fontStyles.ts': fontStyles });
+  let needsTile = () => null;
+  try { needsTile = load('utils/browser/siteIconTone.ts', { '../../constants/theme': theme }).needsTile; } catch (e) { console.error(String(e.message)); }
+  const uri = (tone) => `file:///x.png?v=1&tone=${tone}`;
+  const icons = { black: '0-0', white: '1000-1000', coloured: '213-213', 'transparent edge around black': '0-0', mixed: '0-1000' };
+  const tiled = { oled: ['black', 'transparent edge around black'], dim: ['black', 'transparent edge around black'], light: ['white'] };
+  for (const mode of Object.keys(tiled)) {
+    for (const accent of ['lime', 'violet']) {
+      const bg = theme.buildColors(mode, accent).bg;
+      for (const [name, tone] of Object.entries(icons)) {
+        const want = tiled[mode].includes(name);
+        check(`${mode} ${accent}: ${name} icon ${want ? 'gets a tile' : 'stays bare'}`, needsTile(uri(tone), bg) === want);
+      }
+    }
+  }
+  check('pure black page: a black icon gets a tile', needsTile(uri('0-0'), theme.buildColors('oled', 'lime', true).bg) === true);
+  check('an icon that was not measured stays bare', needsTile('file:///x.png?v=1', '#05070A') === false && needsTile(undefined, '#05070A') === false);
+  check('the tile is a theme colour, drawn only when needed', /needsTile\(uri, colors\.bg\)/.test(icon) && /tile: \{[^}]*backgroundColor: c\.text/.test(icon));
+  check('the measurement is saved with the icon, filled in for older ones, and cleared with it', /SiteIconTone\.measure/.test(store) && /tones\(context\)\.edit\(\)\.clear\(\)/.test(store) && /&tone=/.test(store));
+}
+
 // 5. Copy.
 const copy = read('constants/bookmarkCopy.ts');
 for (const k of ['screenTitle', 'menuRow', 'searchPlaceholder', 'noResults', 'seeAllBookmarksLabel', 'moreLabel']) check(`bookmarkCopy.${k}`, new RegExp(`\\b${k}\\b`).test(copy));

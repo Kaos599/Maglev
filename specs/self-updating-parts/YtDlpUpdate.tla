@@ -68,7 +68,7 @@ Init ==
   /\ reading = "idle"
   /\ lastGood = "builtin"
 
-Owned == DESIGN \in {"owned", "noLock", "unlockBeforeTest", "noStartupRollback"}
+Owned == DESIGN \in {"owned", "ignoreBackup", "noLock", "unlockBeforeTest", "noStartupRollback"}
 
 \* The first read or update after Maglev comes up. The shipped design first puts
 \* back a copy whose test run never finished, and drops a half download. Then the
@@ -86,6 +86,7 @@ MaglevGetsReady ==
 \* You open a video link (or a refused download asks for fresh links): yt-dlp runs
 \* once. The shipped design waits for a swap to finish (read lock).
 ReadStarts ==
+  /\ (DESIGN # "owned" \/ prev = "none")
   /\ app = "up" /\ ready /\ reading = "idle"
   /\ IF DESIGN \in {"today", "noLock"} THEN UNCHANGED lock
      ELSE /\ lock = "free"
@@ -104,6 +105,7 @@ ReadEnds ==
 \* is never downloaded again. Today the library compares a tag it saved.
 CheckFindsNewer ==
   /\ app = "up" /\ ready /\ step = "idle"
+  /\ prev = "none"
   /\ \E r \in Releases :
        /\ r # file
        /\ release' = r
@@ -174,6 +176,14 @@ TestRunPasses ==
   /\ step' = "idle"
   /\ UNCHANGED <<app, ready, file, tmp, release, reading>>
 
+\* If rollback or backup deletion fails, the backup remains authoritative.
+\* No new swap can overwrite it. Process restart can retry recovery.
+RestoreBlocked ==
+  /\ DESIGN \in {"owned", "ignoreBackup"}
+  /\ app = "up" /\ step = "swapped"
+  /\ lock' = "free" /\ step' = "idle"
+  /\ UNCHANGED <<app, ready, file, prev, tmp, release, reading, lastGood>>
+
 TestRunFailsRollBack ==
   /\ Owned /\ app = "up" /\ step = "swapped" /\ ~Works(file)
   /\ file' = prev
@@ -204,7 +214,7 @@ Next ==
   \/ MaglevGetsReady \/ ReadStarts \/ ReadEnds
   \/ CheckFindsNewer \/ Download \/ ChecksumChecked
   \/ TodayDeletesOld \/ TodayCopiesNew
-  \/ KeepPrevious \/ Swap \/ TestRunPasses \/ TestRunFailsRollBack
+  \/ KeepPrevious \/ Swap \/ TestRunPasses \/ TestRunFailsRollBack \/ RestoreBlocked
   \/ AndroidKillsMaglev \/ MaglevStarts
 
 Spec == Init /\ [][Next]_vars

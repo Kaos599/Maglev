@@ -38,8 +38,7 @@ object JsEngine {
     /** yt-dlp's own version pattern for QuickJS and QuickJS-NG (`QuickJsRuntime._info`). */
     private val VERSION_LINE = Regex("""(?m)^QuickJS(?:-ng)?\s+version\s+\S+""")
 
-    @Volatile
-    private var works: Boolean? = null
+    private val answer = EngineAnswer()
 
     private val firstRunLogged = AtomicBoolean(false)
 
@@ -52,20 +51,15 @@ object JsEngine {
     }
 
     /**
-     * True when the engine runs on this phone: `libqjs.so --help` printed QuickJS's version line within [PROBE_MS]. Run
-     * once per process and kept; the file only changes with an app update, which starts a new process. Blocks for up
-     * to [PROBE_MS] the first time, so call it off the main thread.
+     * True when the engine runs on this phone: `libqjs.so --help` printed QuickJS's version line within [PROBE_MS]. The
+     * answer is kept for the process; the file only changes with an app update, which starts a new process. An [early]
+     * check keeps only a yes (see [EngineAnswer]). Blocks for up to [PROBE_MS], so call it off the main thread.
      */
-    fun works(context: Context): Boolean {
-        works?.let { return it }
-        synchronized(this) {
-            works?.let { return it }
-            val f = file(context)
-            val ok = f != null && probe(f)
-            if (!ok) Log.w(TAG, if (f == null) "libqjs.so is missing or can't be run" else "libqjs.so --help gave no QuickJS version line")
-            works = ok
-            return ok
-        }
+    fun works(context: Context, early: Boolean = false): Boolean = answer.get(early) {
+        val f = file(context)
+        val ok = f != null && probe(f)
+        if (!ok) Log.w(TAG, if (f == null) "libqjs.so is missing or can't be run" else "libqjs.so --help gave no QuickJS version line")
+        ok
     }
 
     /** True when yt-dlp of [ytDlpVersion] gets a working engine: it takes `--js-runtimes` and the engine runs. */

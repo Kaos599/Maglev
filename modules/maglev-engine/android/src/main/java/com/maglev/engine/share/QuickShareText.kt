@@ -55,6 +55,7 @@ object QuickShareText {
 
     // The Quick card for a video link. Mirrors `quickShareCopy.video`.
     const val EXPERIMENTAL = "Experimental"
+    const val READING_SONG = "Reading the song…"
     const val READING_VIDEO = "Reading the video…"
     const val LOOKING_FOR_VIDEO = "Looking for a video on this page…"
     const val READING_PLAYLIST = "Reading the playlist…"
@@ -124,14 +125,21 @@ object QuickShareText {
     const val VIDEO = "Video"
     const val AUDIO = "Audio"
     const val PHOTO = "Photo"
-    /** On Photo: one photo with its size when the read gave one, or every photo of a carousel. As `photoCopy` in constants/copy.ts. */
+    /** On Photo: a single photo with its size, or a count for the selected items. As `photoCopy` in constants/copy.ts. */
     fun youllGetPhoto(width: Int?, height: Int?) = if (width != null && height != null) "You'll get the photo · $width × $height" else "You'll get the photo"
-    fun youllGetAllPhotos(n: Int) = "You'll get all $n photos"
+    const val SELECT_ALL = "Select all"
+    const val CLEAR_ALL = "Clear all"
+    const val PREVIOUS_ITEMS = "Previous"
+    const val NEXT_ITEMS = "Next"
+    fun itemRange(first: Int, last: Int, total: Int) = "Items $first–$last of $total"
+    const val NO_PREVIEW = "No preview"
+    const val UNKNOWN_VIDEO = "This video is unavailable."
+    fun picked(n: Int, total: Int) = "$n of $total picked"
+    fun enlarge(name: String) = "Enlarge $name"
+    fun tileName(photo: Boolean, index: Int, total: Int) = "${if (photo) PHOTO else VIDEO} $index of $total"
     const val PHOTOS_ONE_BY_ONE = "Full size, saved one after another."
     /** All, for a post of photos and videos: every item, photos as photos and videos as video. As `photoCopy` in constants/copy.ts. */
     const val ALL = "All"
-    fun youllGetEverything(photos: Int, videos: Int) =
-        "You'll get " + (if (photos == 1) "1 photo" else "$photos photos") + " and " + (if (videos == 1) "1 video" else "$videos videos")
     fun allOneByOne(quality: String) =
         if (quality == "best") "Photos full size, videos at their best, saved one after another." else "Photos full size, videos up to $quality, saved one after another."
 
@@ -147,6 +155,7 @@ object QuickShareText {
         "mp3" -> MP3_AUDIO
         else -> M4A_AUDIO
     }
+    const val NO_SAVEABLE_VIDEO = "Maglev couldn't find a video it can save here."
     const val NO_AUDIO = "This video has no sound Maglev can save."
     const val TALLEST = "The tallest this video has"
     /** The picked height has no decoder on this phone (every other height is the same, or it was picked by hand). */
@@ -175,7 +184,7 @@ object QuickShareText {
      * Error titles (banner style) per read error code. An unknown code is "Couldn't read this video". [source] only
      * matters for a missing sign-in: the cookies file has nothing for the site, or the browser isn't signed in.
      */
-    fun errorTitle(code: String?, source: String? = null, post: Boolean = false): String = when (code) {
+    fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false): String = when (code) {
         "SITE_NOT_SUPPORTED" -> "No video Maglev can read here"
         "SITE_STREAM_ONLY" -> "Save this one from Maglev's browser"
         "SITE_NO_FORMAT" -> "Maglev can't save this video"
@@ -190,20 +199,27 @@ object QuickShareText {
         "SIGN_IN_MISSING" -> if (source == "file") "Not in your cookies file" else "Needs your account"
         "SIGN_IN_FILE_UNREADABLE" -> "Import your cookies file again"
         "SIGN_IN_UNAVAILABLE" -> "Couldn't use your account"
-        "SITE_NO_VIDEO" -> "No video in this post"
+        "SITE_NO_VIDEO" -> if (post) "Couldn't read this post" else "No video in this post"
         "SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"
         "SITE_SNAPCHAT_STORY" -> "Maglev can't save this from Snapchat"
         "STREAM_LIVE" -> "This is a live stream"
         "SITE_UPCOMING" -> "This video hasn't started yet"
         "NETWORK" -> "You're offline"
+        "READ_TIMEOUT" -> "The site took too long"
         "VIDEO_SITES_OUTDATED" -> "Video support needs an update"
+        "SITE_RESTORE_PENDING" -> "Restart Maglev"
+        "SITE_READER_FAILED" -> "Video reader couldn't start"
         "SITE_JS_ENGINE_FAILED" -> "Can't read YouTube on this phone"
         "SITE_BLOCKS_READER" -> "This site is blocking Maglev"
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available"
         "PLAYLIST_EMPTY" -> "Nothing to download in this playlist"
         "LAN_ADDRESS" -> "This address is on your own network"
         // A photo post is not a video: the general title names the post instead. As `videoReadErrorTitle` in constants/copy.ts.
-        else -> if (post) "Couldn't read this post" else "Couldn't read this video"
+        else -> when {
+            song -> "Couldn't read this song"
+            post -> "Couldn't read this post"
+            else -> "Couldn't read this video"
+        }
     }
 
     /**
@@ -233,7 +249,8 @@ object QuickShareText {
             if (source == "file") "The cookies file you imported has nothing for ${site ?: "this site"}." else "${siteOr(site)} only shows this ${if (post) "post" else "video"} to people who are signed in."
         "SIGN_IN_FILE_UNREADABLE" -> "Maglev can't open the cookies file you imported any more."
         "SIGN_IN_UNAVAILABLE" -> "Maglev couldn't use your account just now. Try again."
-        "SITE_NO_VIDEO" -> "There's no video in this post. Open it in Maglev's browser to see it."
+        "SITE_NO_VIDEO" -> if (post) "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser."
+            else "There's no video in this post. Open it in Maglev's browser to see it."
         "SITE_SNAPCHAT_DOWN" -> "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later."
         "SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved."
         "STREAM_LIVE" -> "Maglev can save it once the stream has ended."
@@ -241,7 +258,9 @@ object QuickShareText {
         "READ_TIMEOUT" -> "The site didn't answer in time. Try again."
         "NETWORK" -> "Connect to the internet, then try again."
         "VIDEO_SITES_OUTDATED" -> "Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now."
-        "SITE_JS_ENGINE_FAILED" -> "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it."
+        "SITE_RESTORE_PENDING" -> "Restart Maglev to restore the previous video reader. Then open the link again."
+        "SITE_READER_FAILED" -> "The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again."
+        "SITE_JS_ENGINE_FAILED" -> "The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is."
         "SITE_BLOCKS_READER" -> "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead."
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available in this build."
         "PLAYLIST_EMPTY" -> "It's empty, or every video in it is private or removed."
@@ -269,10 +288,10 @@ object VideoErrorSteps {
         "SITE_RATE_LIMITED" -> ErrorStep.CLOSE to null
         "SITE_NOT_SUPPORTED", "SITE_NO_FORMAT", "SITE_STREAM_ONLY", "SITE_UNAVAILABLE", "SITE_NO_VIDEO", "PLAYLIST_EMPTY" ->
             ErrorStep.BROWSER to ErrorStep.CLOSE
-        "SITE_PROTECTED", "SITE_UPCOMING", "SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
+        "SITE_PROTECTED", "SITE_UPCOMING", "SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY", "LAN_ADDRESS", "SITE_RESTORE_PENDING", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
         "STREAM_LIVE", "SITE_JS_ENGINE_FAILED", "SITE_BLOCKS_READER" -> ErrorStep.CLOSE to ErrorStep.BROWSER
         "VIDEO_SITES_OUTDATED" -> ErrorStep.UPDATE to ErrorStep.CLOSE
-        "NETWORK" -> ErrorStep.RETRY to ErrorStep.CLOSE
+        "NETWORK", "SITE_READER_FAILED" -> ErrorStep.RETRY to ErrorStep.CLOSE
         else -> ErrorStep.RETRY to ErrorStep.BROWSER
     }
 
@@ -284,7 +303,7 @@ object VideoErrorSteps {
      */
     fun jobAction(code: String?): String = when (code) {
         "SITE_UPCOMING" -> "try_again"
-        "SITE_PROTECTED", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE", "SITE_RATE_LIMITED" -> "show"
+        "SITE_PROTECTED", "LAN_ADDRESS", "SITE_RESTORE_PENDING", "VIDEO_SITES_UNAVAILABLE", "SITE_RATE_LIMITED" -> "show"
         "PERMISSION", "DISK_FULL" -> "storage"
         else -> {
             val (main, second) = of(code)

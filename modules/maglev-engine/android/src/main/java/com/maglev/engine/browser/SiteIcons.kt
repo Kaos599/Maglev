@@ -2,6 +2,7 @@ package com.maglev.engine.browser
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.webkit.WebIconDatabase
 import java.io.ByteArrayOutputStream
@@ -21,6 +22,7 @@ object SiteIcons {
     private const val PREFS = "maglev.siteicons"
     private const val BOOKMARKS = "bookmarks"
     private const val FREQUENT = "frequent"
+    private const val TONES = "maglev.siteicon-tones"
 
     /** PNG encoding and file writes stay off the main thread, in the order they were asked for. */
     val io = Executors.newSingleThreadExecutor()
@@ -90,8 +92,11 @@ object SiteIcons {
         val out = HashMap<String, String>()
         for (host in bookmarks + frequent.orEmpty()) {
             val file = fileFor(context, keyOf(host) ?: continue)
+            if (!file.isFile) continue
+            // Icons saved before tones were kept are measured the first time they are asked for.
+            val tone = tones(context).getString(file.name, null) ?: measure(context, file.name, file.readBytes())
             // The time in the address makes the image cache read a replaced icon again.
-            if (file.isFile) out[host] = Uri.fromFile(file).toString() + "?v=" + file.lastModified()
+            out[host] = Uri.fromFile(file).toString() + "?v=" + file.lastModified() + "&tone=" + tone
         }
         return out
     }
@@ -102,6 +107,7 @@ object SiteIcons {
         // The bookmarked hosts stay: they are the bookmark list, not browsing data.
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(FREQUENT).apply()
         dir(context).listFiles()?.forEach { it.delete() }
+        tones(context).edit().clear().apply()
     }
 
     /** History was wiped: only bookmarked hosts keep an icon. */
@@ -157,15 +163,35 @@ object SiteIcons {
         dir(context).mkdirs()
         if (file.isFile && file.readBytes().contentEquals(bytes)) return
         file.writeBytes(bytes)
+        measure(context, file.name, bytes)
         // Over the limit the oldest go first.
         val files = dir(context).listFiles() ?: return
-        if (files.size > MAX_FILES) files.sortedBy { it.lastModified() }.take(files.size - MAX_FILES).forEach { it.delete() }
+        if (files.size > MAX_FILES) files.sortedBy { it.lastModified() }.take(files.size - MAX_FILES).forEach { delete(context, it) }
+    }
+
+    private fun tones(context: Context) = context.getSharedPreferences(TONES, Context.MODE_PRIVATE)
+
+    /** Keeps and returns the tone of the icon in file [name]; "" when it has none, so it isn't decoded again. */
+    private fun measure(context: Context, name: String, bytes: ByteArray): String {
+        val tone = runCatching {
+            val icon = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)!!
+            val pixels = IntArray(icon.width * icon.height)
+            icon.getPixels(pixels, 0, icon.width, 0, 0, icon.width, icon.height)
+            SiteIconTone.measure(pixels)
+        }.getOrNull() ?: ""
+        tones(context).edit().putString(name, tone).apply()
+        return tone
+    }
+
+    private fun delete(context: Context, file: File) {
+        file.delete()
+        tones(context).edit().remove(file.name).apply()
     }
 
     /** Removes the files of hosts that are no longer kept. */
     private fun prune(context: Context, wanted: Set<String>) {
         val files = dir(context).listFiles() ?: return
         val names = wanted.mapTo(HashSet()) { fileFor(context, it).name }
-        for (file in files) if (file.name !in names) file.delete()
+        for (file in files) if (file.name !in names) delete(context, file)
     }
 }

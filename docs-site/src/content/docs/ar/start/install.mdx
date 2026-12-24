@@ -1,0 +1,68 @@
+---
+title: "تثبيت Maglev على Android"
+description: "ثبّت Maglev على Android 7.0 أو أحدث في أقل من دقيقة، واختر ملف APK المناسب لمعمارية هاتفك، وتحقق من مفتاح التوقيع، وابقَ محدّثًا."
+sidebar:
+  order: 1
+---
+
+import { Steps } from '@astrojs/starlight/components';
+import install from '../../../../data/install-facts.json';
+
+<div class="maglev-tldr">
+  <strong>إجابة سريعة:</strong> نزّل <code>Maglev-v{install.version}-universal.apk</code> (يعمل على أي هاتف بنظام Android 7.0 أو أحدث)، وافتحه، واضغط على <strong>Install</strong>. مجاني ومفتوح المصدر ولا يحتاج إلى حساب.
+</div>
+
+## التثبيت في 4 خطوات
+
+<Steps>
+1. افتح [صفحة تنزيل Maglev](https://harshdayal.dev/maglev#install) أو [أحدث إصدار على GitHub](https://github.com/Kaos599/Maglev/releases/latest).
+2. نزّل ملف APK الموصى به لهاتفك (تستخدم معظم الهواتف `arm64-v8a`؛ وإذا لم تكن متأكدًا فاختر `universal`).
+3. افتح الملف الذي نزّلته واضغط على **Install**. إذا طلب Android ذلك، فاسمح لمتصفحك أو مدير الملفات بتثبيت التطبيقات من هذا المصدر.
+4. افتح **Maglev** واتبع شاشات التشغيل الأولى للسماح بالإشعارات واختيار مجلد التنزيل.
+</Steps>
+
+## اعتمد على المصادر الرسمية فقط
+
+ثبّت Maglev فقط من [github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev) أو [harshdayal.dev/maglev](https://harshdayal.dev/maglev).
+
+Maglev تطبيق Android للهواتف والأجهزة اللوحية وأجهزة Chromebook والمحاكيات، على Android 7.0 أو أحدث. تطبيق Android هو Maglev الرسمي الوحيد.
+
+## التحديثات
+
+افتح **Settings → Updates → Check for updates** داخل Maglev لتثبيت الإصدارات الجديدة. يُحدَّث دعم الفيديو ⁦(yt-dlp)⁩ بشكل منفصل على Wi-Fi من **Settings → Video sites**.
+
+## خيارات متقدمة
+
+<details>
+  <summary>أي ملف APK أختار؟ (تنزيلات أصغر)</summary>
+  <p>يتضمن كل إصدار على GitHub أربعة ملفات. الإصدار الحالي: <strong>{install.version}</strong>.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>الملف</th>
+        <th>اختر هذا من أجل</th>
+      </tr>
+    </thead>
+    <tbody>
+      {install.apkFiles.map((a) => (
+        <tr>
+          <td><code>{`Maglev-v${install.version}-${a.kind}.apk`}</code></td>
+          <td>{a.label}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</details>
+
+<details>
+  <summary>التحديث التلقائي باستخدام Obtainium</summary>
+  <p>إذا كنت تستخدم <a href="https://github.com/ImranR98/Obtainium">Obtainium</a>، فأضف عنوان هذا المستودع لتتبع الإصدارات تلقائيًا:</p>
+  <pre><code>https://github.com/Kaos599/Maglev</code></pre>
+</details>
+
+<details>
+  <summary>تأكد من أن الملف أصلي (بصمة SHA-256)</summary>
+  <p>كل ملف APK رسمي من Maglev موقّع بالشهادة نفسها. بصمة SHA-256 الخاصة به هي:</p>
+  <pre><code>{install.fingerprint}</code></pre>
+  <p>يمكنك أيضًا مقارنة تجزئة الملف بقيمة <code>SHA256SUMS</code> في صفحة الإصدار على GitHub، أو تشغيل <code>apksigner verify --print-certs &lt;file.apk&gt;</code>.</p>
+</details>
