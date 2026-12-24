@@ -316,7 +316,7 @@ All TS copy lives in `constants/copy.ts` under `signInCopy`; the card's and noti
 | `ytRisk` | Using your account for lots of downloads can get it limited or banned by YouTube. |
 | `optionsRow` | Your account |
 | `optionsDontUse` / `optionsUse` | Don't use / Use my account |
-| `checkingAgain` | Checking the video again… |
+| `OPTIONS_COPY.readingFor` | Checking the song again… or Checking the video again… |
 | `tabBar` | Signed in? Back to the video |
 | `tabNotPrivate` | This tab isn't private, so you stay signed in. Your private tabs stay private. |
 | `privateSignInTitle` | Private browsing is on |

@@ -841,19 +841,37 @@ async function main() {
   const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
   const jobs = read(ENGINE_KT + 'videosites/VideoJobs.kt');
   const sites = read(ENGINE_KT + 'videosites/VideoSites.kt');
-  check('video card: a read with no picture row switches to audio, one with no audio row to video',
-    /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
+  check('video card: a read without an explicit choice defaults to an available format',
+    /Kind\.VIDEO !in available -> Kind\.AUDIO\s*Kind\.AUDIO !in available -> Kind\.VIDEO/.test(flow));
   check('video card: the Video | Audio switch shows only when both kinds exist', /if \(hasSwitch\(\)\) segment\(\)/.test(flow) && !/if \(hasAudio\(\)\) segment\(\)/.test(flow));
-  // The choices match the post: a video is Video | Audio (never Photo, its cover is not a photo), photos only are Photo
-  // with no switch, photos and videos are All | Video | Audio | Photo opening on All, a sound only is Audio.
-  const kindsFn = /private fun kinds\(\): List<Kind> = listOfNotNull\(([\s\S]*?)\n    \)/.exec(flow);
-  check('video card: the switch lists All, Video, Audio, Photo in that order, each only when the read has it',
-    !!kindsFn && /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(kindsFn[1]));
+  const kindsFn = /private fun kinds\(keepPicked: Boolean = true\): List<Kind> = listOfNotNull\(([\s\S]*?)\n    \)/.exec(flow);
+  check('video card: the switch lists All, Video, Audio, Photo, retaining the tapped Video or Audio if unavailable',
+    !!kindsFn && /Kind\.ALL\.takeIf \{ isMixed\(\) \},\s*Kind\.VIDEO\.takeIf \{ hasVideo\(\) \|\| \(keepPicked && pickedKind == it\) \},\s*Kind\.AUDIO\.takeIf \{ hasAudio\(\) \|\| \(keepPicked && pickedKind == it\) \},\s*Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(kindsFn[1]));
   check('video card: Photo needs photos in the read (a video\'s thumbnail never counts), All needs photos and videos',
-    /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow) && /private fun isMixed\(\): Boolean = video\?\.info\?\.mixed == true && hasVideo\(\)/.test(flow)
+    /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow) && /private fun isMixed\(\): Boolean = video\?\.info\?\.mixed == true$/m.test(flow)
       && /val mixed: Boolean get\(\) = photos\.isNotEmpty\(\) && videoItems\.isNotEmpty\(\)/.test(read(ENGINE_KT + 'videosites/VideoSiteInfo.kt')));
-  check('video card: photos only open on Photo, photos and videos on All, a video or a sound as before',
-    /!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)\s*isMixed\(\) -> setKind\(Kind\.ALL\)/.test(flow));
+  check('video card: mixed posts default to All and keep a Video or Audio tap made during the read',
+    /explicit != null -> explicit\s*Kind\.ALL in available -> Kind\.ALL/.test(flow) &&
+    /setKind\(kindAfterRead\(pickedKind, kind\(\), kinds\(keepPicked = false\)\)\)/.test(flow));
+  check('video card: tapping the selected Video still reaches the flow before Download or Add to queue',
+    /private fun segmentView\([\s\S]*?setOnClickListener \{ onSegment\(i\) \}/.test(read(ENGINE_KT + 'share/QuickShareCard.kt')) &&
+    act.includes('card?.onSegment = flow::pickType') &&
+    /pickedKind = next\.takeIf \{ it == Kind\.VIDEO \|\| it == Kind\.AUDIO \}\s*if \(next == kind\(\)\) return/.test(flow) &&
+    /VideoJobs\.create\(\s*app,[^\n]*queued = queued, videoOnly = videoOnly/.test(flow));
+  check('video card: Video is saved before the job starts and bypasses the mixed-post queue after reload',
+    /val videoOnly = kind\(\) == Kind\.VIDEO && \(phase == Phase\.VIDEO \|\| pickedKind == Kind\.VIDEO\)/.test(flow) &&
+    /if \(videoOnly\) j\.put\("videoOnly", true\)[\s\S]*?VideoWork\.save\(c, j\)/.test(jobs) &&
+    /val videoOnly = j\.optBoolean\("videoOnly"\)[\s\S]*?queuePost\(info, quality, videoOnly, audioOnly\)/.test(jobs) &&
+    /if \(videoOnly\) return null to VideoSiteInfo\.pick\(info, quality\)\?\.takeUnless \{ it\.audioOnly \}/.test(jobs));
+  check('video card: the read disables saving an unavailable explicit choice',
+    /if \(phase == Phase\.VIDEO && kind\(\) !in kinds\(keepPicked = false\)\) return false/.test(flow) &&
+    /if \(!downloadEnabled\(\)\) return/.test(flow) &&
+    /enabled = downloadEnabled\(\)/.test(flow));
+  check('video card: Audio tapped during a read remains a sound-only job after it is saved',
+    /val audioOnly = pickedKind == Kind\.AUDIO/.test(flow) &&
+    /VideoJobs\.create\(\s*app,[^\n]*audioOnly = audioOnly,/.test(flow) &&
+    /if \(audioOnly\) j\.put\("audioOnly", true\)[\s\S]*?VideoWork\.save\(c, j\)/.test(jobs) &&
+    /if \(audioOnly\) return sound to null/.test(jobs));
   check('video card: Photo and All are never "Ask each time"', /private val asks get\(\) = quality == "ask" && !audio && !photo && !all/.test(flow));
   check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
   check('video card: a height the phone can\'t play is not a chip while another plays, and the card says when one was skipped',

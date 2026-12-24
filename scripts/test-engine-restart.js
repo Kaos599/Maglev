@@ -489,9 +489,10 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /PlaylistQueue\.kick\(c\.applicationContext\)/.test(fnBody(videoWorkSrc, 'fun resume(c: Context)')) &&
     /releaseVideoHold\(it\)/.test(fnBody(host, 'fun resumeAll(')) &&
     /AsyncFunction\("videoWorkResume"\) \{ id: String\?, promise: Promise ->\s*videoWork\(promise\) \{ com\.maglev\.engine\.videosites\.VideoWork\.resumeHeld\(it, id\) \}/.test(moduleSrc));
-  ok('a playlist queue written while Stop Maglev runs, or for a job it held (a post\'s photos), is held in the lock that writes it (hold first, so a kill leaves an id the next engine start drops), and an item that ends leaves the held set',
-    /synchronized\(addLock\) \{\s*val held = EngineHost\.holdNewVideo\(c, id, parentJob\)\s*VideoWork\.save\(c, q, sync = true\)\s*checkpoint\.markSynced\(\)\s*held\s*\}/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
-    /catch \(t: Throwable\) \{\s*EngineHost\.unholdVideo\(c, id\)/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
+  ok('Stop Maglev holds a new playlist queue before its first write, and a post queue keeps its job’s hold and id through the handoff',
+    /synchronized\(addLock\) \{[\s\S]*?val held = EngineHost\.holdNewVideo\(c, id, parentJob\)\s*VideoWork\.save\(c, q, sync = true\)\s*checkpoint\.markSynced\(\)\s*held\s*\}/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
+    /catch \(t: Throwable\) \{\s*if \(parentJob == null\) EngineHost\.unholdVideo\(c, id\)/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
+    /val id = parentJob \?: VideoWork\.newId\("queue"\)/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&
     /dropStaleVideoHolds\(c\)\s*com\.maglev\.engine\.videosites\.VideoWork\.resume\(c\)/.test(fnBody(host, 'private fun startEngine(')) &&
     /held\.filterTo\(HashSet\(\)\) \{ com\.maglev\.engine\.videosites\.VideoWork\.exists\(c, it\) \}/.test(fnBody(host, 'private fun dropStaleVideoHolds(')) &&
     /if \(held\) return mapOf\("ok" to true, "id" to id\)\s*\/\/[^\n]*\n\s*BackgroundStart\.start/.test(fnBody(queueSrc, 'fun start(c: Context, spec')) &&

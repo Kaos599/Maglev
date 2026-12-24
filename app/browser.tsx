@@ -55,8 +55,10 @@ import { MediaMenu } from '../components/browser/MediaMenu';
 import { addWithNotice } from '../components/browser/bookmarkActions';
 import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
+import { randomUUID } from 'expo-crypto';
+import { earlyCandidate, scheduleEarlyRead, videoPick } from '../utils/browser/earlyRead';
 import { StreamSheet } from '../components/browser/StreamSheet';
-import { isSameUrl, playlistKind, preferredFoundFileName } from '../components/browser/defaultName';
+import { foundMediaType, isSameUrl, playlistKind, preferredFoundFileName } from '../components/browser/defaultName';
 import { isTorrentDownload } from '../components/browser/torrentLink';
 import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/torrentFile';
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
@@ -66,7 +68,7 @@ import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
-import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage } from '../components/browser/foundFilter';
+import { fillPageTitle, isInstaller, followStreamPage, isNewDocument, mergeFound, navigationAddress, pruneToPage, selectStream, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
 import { useListedCount } from '../components/browser/useFoundSize';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
@@ -143,6 +145,7 @@ const PAGE_NOTE: Record<string, string> = {
   fileFailed: notices.browser.fileFailed,
   fileTooBig: notices.browser.fileTooBig,
   fileNoSpace: notices.browser.fileNoSpace,
+  archiveStopped: notices.browser.retryExpired,
 };
 const pageNoteMessage = (note: string): string => PAGE_NOTE[note] ?? notices.browser.blob;
 
@@ -266,6 +269,34 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const page = data.page;
   const hasPage = !!tab && !isBlank(tab);
   const view = useCallback((id?: string) => viewRefs.current.get(id ?? activeIdRef.current)?.current ?? null, []);
+  // Consent is local to this browser screen. Basic file discovery never depends on it.
+  const [earlySites, setEarlySites] = useState<ReadonlySet<string>>(() => new Set());
+  const activeSignInSite = signInForTab(activeId);
+  const earlyVisit = useMemo(() => ({
+    documentId: page?.documentId,
+    url: page?.url ?? '',
+    visible: showPages && isOwner && hasPage && page?.committed === true && !page.loadFailed &&
+      !data.blockedPage && !data.crashed && !data.loadError && !data.refused,
+    privateTab: tab?.private !== false,
+    privateMode: prefs.privateBrowsing,
+    signingIn: !!activeSignInSite,
+  }), [showPages, isOwner, hasPage, page?.documentId, page?.url, page?.committed, page?.loadFailed,
+    data.blockedPage, data.crashed, data.loadError, data.refused, tab?.private, prefs.privateBrowsing, activeSignInSite]);
+  const earlyProvider = earlyCandidate(earlyVisit);
+  const earlyAllowed = !!earlyProvider && earlySites.has(earlyProvider);
+  useEffect(() => scheduleEarlyRead(
+    { ...earlyVisit, allowed: earlyAllowed && earlyVisit.documentId ? earlyProvider : null },
+    () => {
+      if (getViewOwner() !== instanceId || activeIdRef.current !== activeId ||
+          AppState.currentState !== 'active' || getBrowserPrefs().privateBrowsing || signInForTab(activeId)) return false;
+      // A same-address reload can reach the tab store before the effect cleans up.
+      const current = getTabData(activeId).page;
+      return current?.committed === true && !current.loadFailed &&
+        current.documentId === earlyVisit.documentId && current.url === earlyVisit.url;
+    },
+    (url, id, fresh, mode) => maglevEngine.videoSitesResolve(url, id, fresh, mode),
+    id => maglevEngine.videoSitesCancel(id),
+  ), [activeId, instanceId, earlyAllowed, earlyProvider, earlyVisit]);
   // "Blocking on this site" takes effect with one reload when Site settings closes, so several switches can be changed
   // in one visit to the sheet. By then the new Allowed sites have reached the view, so the reload runs with the new
   // switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
@@ -377,7 +408,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [clearSiteOpen, setClearSiteOpen] = useState(false);
   const [target, setTarget] = useState<DownloadTarget | null>(null);
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
-  const [streamItem, setStreamItem] = useState<FoundItem | null>(null);
+  const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
   // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass.
   const [hintTab, setHintTab] = useState<string | null>(null);
   const hintShown = hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
@@ -411,7 +442,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // The link of the Download options screen that opened each sign-in tab (only that screen reads again on return).
   const signInReads = useRef(new Map<string, string>());
   const [signInBusy, setSignInBusy] = useState(false);
-  const activeSignInSite = signInForTab(activeId);
 
   // The cookie note for a sign-in tab: Kotlin keeps which cookies the site has now, so the tap can tell a sign-in from a visit.
   const beginSignInNote = useCallback((id: string) => {
@@ -925,9 +955,15 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     onPage: (id, e) => {
       let skipRecord = false;
       let newDocument = false;
+      let pageReplaced = false;
       patch(id, (d) => {
+        const previousId = d.page?.documentId;
+        const replaced = !!previousId && !!e.documentId && previousId !== e.documentId;
+        // Turning off blocking emits the old committed page before the replacement starts.
+        const committedNow = e.committed && (replaced || d.page?.committed === false);
         const wasLoading = d.page?.loading === true;
         d.page = e;
+        pageReplaced = replaced;
         if (e.loading) {
           d.crashed = false;
           // A reload is a new document: let the once-per-tab player notes show again.
@@ -947,11 +983,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // The first load has used the Referer up; a later wake or remount must not send it again.
         if (!e.loading && e.url && e.url !== 'about:blank') initialReferrers.delete(id);
         // The blocked page stays over the empty page it replaced, and goes once the tab is somewhere else.
-        if (d.blockedPage && e.url && e.url !== d.blockedPage.url) d.blockedPage = null;
+        if (d.blockedPage && e.url && ((e.visitExempt && committedNow) ||
+            navigationAddress(e.url) !== navigationAddress(d.blockedPage.url))) d.blockedPage = null;
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
         skipRecord = d.crashed || d.refused != null || d.blockedPage != null || d.loadError != null || e.loadFailed === true;
-        if (e.url !== d.lastUrl) {
-          const movedDocument = isNewDocument(d.lastUrl, e.url);
+        if (replaced || e.url !== d.lastUrl) {
+          const movedDocument = replaced || isNewDocument(d.lastUrl, e.url);
           if (d.lastUrl && e.url.split('#', 1)[0] !== d.lastUrl.split('#', 1)[0]) {
             d.blockedRedirects = undefined;
           }
@@ -959,16 +996,19 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           d.lastUrl = e.url;
           d.notes.clear();
           d.hint = 'idle';
-          // A new document starts a new list. Files already tagged with it (found before this event) stay.
-          d.found = pruneToPage(d.found, e.url);
+          // A reload can replace every item without changing the address.
+          d.found = pruneToPage(d.found, e.url, previousId, e.documentId);
           // Only a real move forgets what was cleared. A #fragment change (a player that rewrites it) is the same page.
           if (movedDocument) d.dismissed = new Set();
         }
         // A title that arrives after a file was found names that file's page, never another one.
         if (e.loading === false && e.title) d.found = fillPageTitle(d.found, e.url, e.title);
       });
+      // An open quality sheet stays: the stream was picked on purpose, and the page may have been replaced by an advert.
+      setStreamItem(selected => followStreamPage(selected, id, e, pageReplaced));
       // A new document drops the highlights with it, so the find bar closes.
       if (newDocument && id === findTab.current) closeFind();
+      if (newDocument && id === activeIdRef.current) setUndo(null);
       // Private browsing: remember the host so its cookies are wiped when the browser is left (privateHosts.ts).
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       if (e.loading === false && e.url && pendingBegin.current.delete(id)) beginSignInNote(id);
@@ -983,13 +1023,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         tabs.update(id, { url: e.url, title: e.title ?? '' });
         if (cur.url !== e.url) {
           setPopups((p) => popupsApi.drop(p, id, 'navigated').state);
-          if (id === activeIdRef.current) setUndo(null);
         }
       }
     },
     onFound: (id, e) => {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) for (const it of e.items) privateSession.note(it.url);
-      patch(id, (d) => void (d.found = mergeFound(d.found, e.items)));
+      patch(id, (d) => void (d.found = mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId)));
+      const data = getData(id);
+      if (e.documentId && e.documentId === data.page?.documentId && (e.removedIds?.length || e.items.some(item => item.playerTitle))) {
+        const items = data.found;
+        setStreamItem(selected => withPlayerTitle(selected, id, e.documentId, items, e.removedIds));
+      }
     },
     onBlockedCount: (id, e) => {
       // Private browsing is checked on the pref, not per tab: a block made while it was on is never counted later.
@@ -1030,7 +1074,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // A playlist is a video, not a text file: it goes to the stream sheet.
       const streamKind = e.handed ? null : playlistKind(e.mime, e.url);
       if (streamKind) {
-        openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '' });
+        openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '' }, id);
         return;
       }
       openTarget({
@@ -1062,6 +1106,23 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     onCrashed: (id) => patch(id, (d) => void (d.crashed = true)),
     onPageNote: (id, e) => {
+      if (e.note === 'interruptedDownload') {
+        const remaining = e.expiresAt - Date.now();
+        if (id !== activeIdRef.current || !e.ticket || !Number.isFinite(e.expiresAt) || remaining < 1000) return;
+        showNotice({
+          message: notices.browser.interruptedDownload,
+          actionLabel: browserTabs.retryDownload,
+          expiresAt: e.expiresAt,
+          onAction: async () => {
+            if (id !== activeIdRef.current) return;
+            const started = await view(id)?.retryInterruptedDownload(e.ticket).catch(() => false);
+            if (!started && id === activeIdRef.current) {
+              showNotice({ message: notices.browser.retryExpired }, 4000);
+            }
+          },
+        }, Math.min(8000, remaining));
+        return;
+      }
       const d = getData(id);
       // The two notes about the player show once per tab; a file the user just asked for always says how it went.
       const once = e.note === 'drm' || e.note === 'blob';
@@ -1189,16 +1250,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const notify = useCallback((message: string) => showNotice({ message }, 2500), [showNotice]);
   // A video manifest from the media menu goes through the same stream sheet as a found one.
   // The request's referer (an iframe player) and user agent go with it: the host may check them, as the first probe did.
-  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string }) => {
-    setStreamItem({
+  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string }, tab = activeIdRef.current) => {
+    setStreamItem(selectStream({
       id: `media:${url}`, url, kind: 'video', mime: null, ext: kind === 'hls' ? 'm3u8' : 'mpd', name: nameFromUrl(url), size: null,
       width: null, height: null, source: 'page', stream: kind, pageUrl: from.pageUrl, pageTitle: from.pageTitle,
       ...(from.referer ? { referer: from.referer } : {}), ...(from.noReferer ? { noReferer: true } : {}), ...(from.userAgent ? { userAgent: from.userAgent } : {}),
-    });
+    }, tab, getData(tab).page));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const streamFromHit = useCallback((hit: MediaHit, url: string, kind: 'hls' | 'dash') => {
     const d = getData(activeIdRef.current);
-    setStreamItem({
+    setStreamItem(selectStream({
       id: `media:${url}`,
       url,
       kind: 'video',
@@ -1212,7 +1274,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       stream: kind,
       pageUrl: hit.pageUrl || d.page?.url || '',
       pageTitle: d.page?.title ?? '',
-    });
+    }, activeIdRef.current, d.page));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1243,14 +1305,15 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     async (items: FoundItem[], queued: boolean) => {
       // A file of "Download all" is named after its page like a single one. Files of one page share the title, and the
       // engine numbers a name that is already taken, so they stay apart.
-      const batchName = (item: FoundItem): { name?: string } => {
-        if (!getBrowserPrefs().nameFilesAfterPage || item.stream) return {};
+      const batchName = (item: FoundItem, probe: { name: string; contentType?: string | null }) => {
+        if (!getBrowserPrefs().nameFilesAfterPage || item.stream) return undefined;
         const pageUrl = item.pageUrl || page?.url || '';
         const name = preferredFoundFileName({
           pageTitle: item.pageTitle || (item.pageUrl && isSameUrl(item.pageUrl, page?.url) ? page?.title ?? '' : ''),
-          itemName: item.name, pageUrl, mime: item.mime, video: item.kind === 'video', titleFirst: true,
+          itemName: item.name, probeName: probe.name, pageUrl,
+          mime: foundMediaType(probe.contentType, item.mime), video: item.kind === 'video', titleFirst: true,
         });
-        return name && name !== item.name ? { name: sanitizeFileName(name) } : {};
+        return name && name !== (probe.name || item.name) ? sanitizeFileName(name) : undefined;
       };
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       const userAgent = page?.userAgent ?? '';
@@ -1258,7 +1321,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         startFound(
           deps,
           { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
-          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...batchName(item), ...(queued ? { paused: true, queued: true } : {}) },
+          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}) },
+          (probe) => batchName(item, probe),
         ),
       );
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
@@ -1273,19 +1337,26 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [page?.url, page?.title, page?.userAgent, probeUrl, startDownload, showNotice],
   );
 
+  // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
+  const pickTrayStream = (item: FoundItem) => {
+    setStreamItem(selectStream(item, activeId, page, !prefs.privateBrowsing && !activeSignInSite ? activeId : undefined));
+  };
+
   const pickFile = (item: FoundItem) => {
     setTrayOpen(false);
     // A found stream (HLS or DASH) always opens the stream sheet, whatever site the page is on. Sending it back to a read
     // of the page would loop: a site that only streams answers that read with "Save this one from Maglev's browser".
     if (item.stream) {
-      setStreamItem(item);
+      pickTrayStream(item);
       return;
     }
     // A video found on a video site (YouTube, X, Instagram): its address is the page or a stream the site guards, not
     // a file. The add sheet reads the page through Video sites and lists qualities, like long-press does (mediaHit.ts).
     const sitePage = isReadableSiteUrl(item.url) ? item.url : isReadableSiteUrl(item.pageUrl || page?.url || '') ? item.pageUrl || page?.url || '' : '';
     if (item.kind === 'video' && sitePage) {
-      router.push({ pathname: '/add-download', params: { url: sitePage, ...privateParam() } });
+      const privacy = privateParam();
+      const pick = privacy.private ? {} : videoPick({ ...earlyVisit, url: sitePage }, randomUUID);
+      router.push({ pathname: '/add-download', params: { url: sitePage, ...privacy, ...pick } });
       return;
     }
     openTarget({
@@ -1396,11 +1467,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (page?.canGoBack) view()?.goBack();
     else blankTab(id);
   };
-  const openBlockedAnyway = () => {
+  const openBlockedAnyway = async () => {
     if (!blockedPage) return;
     haptic('tap');
-    patch(activeIdRef.current, (d) => void (d.blockedPage = null));
-    view()?.openAnyway(blockedPage.url);
+    const id = activeIdRef.current;
+    const accepted = await view(id)?.openAnyway(blockedPage.url).catch(() => false);
+    if (accepted) patch(id, (d) => {
+      if (d.blockedPage === blockedPage) d.blockedPage = null;
+    });
   };
   const retryBlockedPage = () => {
     haptic('tap');
@@ -1715,6 +1789,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     desktopMode={desktop}
                     textZoom={prefs.browserTextZoom}
                     privateMode={prefs.privateBrowsing && !signInForTab(t.id)}
+                    mediaInspection={!prefs.privateBrowsing && !signInForTab(t.id)}
                     popupPolicy={prefs.popupPolicy}
                     popupAllowHosts={prefs.popupAllowHosts}
                     popupBlockHosts={prefs.popupBlockHosts}
@@ -1856,15 +1931,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); setStreamItem(item); }} />
+      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued) => void runBatchFor(items, queued)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
+        mediaDiagnostics={streamItem?.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite}
         item={streamItem}
-        pageTitle={page?.title}
-        pageUrl={page?.url}
-        userAgent={page?.userAgent}
+        pageTitle={streamItem?.page?.title}
+        pageUrl={streamItem?.page?.url}
+        userAgent={streamItem?.page?.userAgent}
+        pageLeft={streamItem?.pageLeft}
         onClose={() => setStreamItem(null)}
         onCopyLink={copyQuiet}
       />
@@ -1977,6 +2054,22 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               />
             ) : null}
             <ListRow icon="search" title={findCopy.menuRow} onPress={openFind} />
+            {earlyProvider ? (
+              <ListRow
+                icon="file-video"
+                title={earlyAllowed ? 'Stop checking qualities early' : 'Check qualities early'}
+                subtitle={`Contact ${earlyProvider} after two seconds on each video in this browser session, without your account. Uses data.`}
+                onPress={() => {
+                  setEarlySites(previous => {
+                    const next = new Set(previous);
+                    if (earlyAllowed) next.delete(earlyProvider);
+                    else next.add(earlyProvider);
+                    return next;
+                  });
+                  setMenuOpen(false);
+                }}
+              />
+            ) : null}
             <ListRow
               icon="interface"
               title={pageMenuCopy.desktopSite}

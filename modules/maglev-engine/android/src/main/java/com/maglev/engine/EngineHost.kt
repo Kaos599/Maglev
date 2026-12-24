@@ -3638,8 +3638,15 @@ object EngineHost {
         call { NativeCore.nativeProbeUrl(url, Json.toJson(Json.snakeify(options)), timeoutMs) }
 
     /** Reads an HLS or DASH link: qualities, audio tracks and size estimates. */
-    fun probeStream(url: String, options: Map<String, Any?>, timeoutMs: Long): Map<String, Any?> =
-        call { NativeCore.nativeProbeStream(url, Json.toJson(Json.snakeify(options)), timeoutMs) }
+    fun probeStream(url: String, options: Map<String, Any?>, timeoutMs: Long): Map<String, Any?> {
+        val result = call { NativeCore.nativeProbeStream(url, Json.toJson(Json.snakeify(options - "mediaDiagnostics")), timeoutMs) }
+        if (ctx?.packageName == "com.maglev.pr" && options["mediaDiagnostics"] == true) {
+            val ok = isOk(result)
+            val status = (result["http_status"] as? Number)?.toInt()?.takeIf { it in 100..599 }
+            Log.i("MaglevMedia", "probe ok=$ok status=$status")
+        }
+        return result
+    }
 
     /** Downloads whose join was started and whose state hasn't left `verifying` yet (see [MuxTracker]). */
     private val muxTracker = MuxTracker()

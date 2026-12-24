@@ -60,6 +60,8 @@ pub struct DlRecord {
     /// listed one. Downloads the browser found, plain links and records from before this field are false.
     #[serde(default)]
     pub from_read: bool,
+    /// Only the post queue's generated photo extension may be corrected at the first probe.
+    pub photo_suffix: bool,
     /// The caller's mark from the add (`origin` option). Records from before this field load as None.
     #[serde(default)]
     pub origin: Option<String>,
@@ -194,6 +196,7 @@ impl Default for DlRecord {
             lan_pinned: Vec::new(),
             page_url: None,
             from_read: false,
+            photo_suffix: false,
             origin: None,
             sound: None,
             stats: None,
