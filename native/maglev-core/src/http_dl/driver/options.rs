@@ -97,6 +97,8 @@ pub struct DownloadOptions {
     /// The download was started from a video-site read (Download options, Add a link, the Quick card, a playlist queue).
     /// Kept as `from_read` on the record. Ignored by `refreshDownloadUrl`: the mark never changes after the add.
     pub from_read: bool,
+    /// Only the post queue's generated photo extension may be corrected at the first probe.
+    pub photo_suffix: bool,
     /// Kotlin gives back a link the phone's encrypted store kept (`KeptLinkStore`) to a download a restart left waiting
     /// for it, once the store opens again. `refreshDownloadUrl` then takes it only for that wait, and only for the
     /// saved scheme, host and path; anything else is refused and changes nothing.

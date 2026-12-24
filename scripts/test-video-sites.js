@@ -349,6 +349,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const keepsKt = (flow.match(/PAGE_KEEPS = setOf\(([\s\S]*?)\n\s*\)/) || [])[1] || '';
     const addSrc = read('app/add-download.tsx');
     check('a site blocking the reader keeps its own message on an unlisted page, on the card and on Add a link', keepsKt.includes('VideoSites.BLOCKS_READER') && /PAGE_READ_KEEPS[^;]*'SITE_BLOCKS_READER'/.test(addSrc));
+    check('Quick Share maps both probe failures to the quiet read and shows reader recovery from its reply',
+      /QuickShareAdd\.Answer\.Page, QuickShareAdd\.Answer\.Forbidden -> \{[\s\S]{0,900}startVideo\(url, viaPage = true, fromPage = false\)/
+        .test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt')) &&
+      keepsKt.includes('VideoSites.READER_FAILED') && keepsKt.includes('VideoSites.RESTORE_PENDING') &&
+      /errCode = codeShown\(r\.code, viaPage = via == "page"\)/.test(flow) &&
+      /val code = errCode[\s\S]{0,500}VideoErrorSteps\.of\(code\)/.test(flow));
     check('Add a link titles a blocked read "This site is blocking Maglev", not a bad link', /res\.code === 'SITE_BLOCKS_READER' \? videoReadErrorTitle\(res\.code\)/.test(addSrc) && /phase === 'error' && noVideo\)[\s\S]{0,300}title=\{errorView\?\.title \?\? empty\.addDownload\.badLink\.title\}/.test(addSrc));
     // An album link from Add a link reads on Choose videos: its error takes the code's title and steps (Open in Maglev's browser, no Try again).
     const choose = read('app/choose-videos.tsx');
@@ -356,16 +362,30 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check("Choose videos' read error takes its buttons from videoSiteErrorAction and its title from videoReadErrorTitle",
       /videoSiteErrorAction\(errorCode/.test(errBlock) && /openBrowser\(router/.test(errBlock) && /videoReadErrorTitle\(errorCode\)/.test(errBlock) && /primary=\{button\(steps\.primary\)\}/.test(errBlock) && !/primary=\{\{ label: C\.tryAgain/.test(errBlock));
     const PLb = await import('../utils/videoPlaylist.ts');
+    const oldPost = { quality: 'photo', pageUrl: 'https://x.com/a/status/123456', noSite: true, signIn: 'off',
+      entries: [{ id: 'photo-3', result: 'failed' }] };
+    const reopen = PLb.reselectPost?.(oldPost);
+    check('an old post opens a fresh private chooser instead of retrying a position',
+      reopen?.url === oldPost.pageUrl && reopen.private === '1' && reopen.fresh === '1' && reopen.account === 'off' &&
+      choose.includes('reselectPost(queue)') && choose.includes("pathname: '/download-options'"));
+    for (const result of ['stopped', 'no_space', 'timeout', 'listStopped']) {
+      check('legacy mixed video needs reselection after ' + result, !!PLb.reselectPost?.({
+        ...oldPost, quality: '720p', entries: [{ id: 'video-2', kind: 'video', result }],
+      }));
+    }
+    check('ordinary retries, backups, batches and completed entries stay separate', typeof PLb.reselectPost === 'function' &&
+      [{ batch: true }, { quality: '720p' }, ...['restore-1', 'photo-3@abc'].map(id => ({ entries: [{ id, result: 'failed' }] })),
+        ...['added', 'duplicate'].map(result => ({ entries: [{ id: 'photo-3', result }] }))].every(change => !PLb.reselectPost({ ...oldPost, ...change })));
     const blockedQueue = [{ result: 'failed', code: 'SITE_BLOCKS_READER' }, { result: 'failed', code: 'SITE_FAILED' }, { result: 'timeout' }];
     check('a song or video the site blocked is never offered Try again in a list, one by one or all failed', PLb.retryableEntries(blockedQueue, 'done').length === 2 && PLb.retryableEntries(blockedQueue, 'stopped').length === 2 && /!blocksRetry\(item\.code\)/.test(choose));
-    check('a list whose songs the site blocked still says they couldn\'t be downloaded', PLb.notAddedCount(blockedQueue) === 3 && /C\.summary\.done\(added, q\.total, notAddedCount\(q\.entries\)(, already)?\)/.test(read('components/transfers/WorkRows.tsx')) && /C\.summary\.done\(added, queue\.total, notAddedCount\(queue\.entries\)(, already)?\)/.test(choose));
+    check('a list whose songs the site blocked still says they couldn\'t be downloaded', PLb.notAddedCount(blockedQueue) === 3 && /const requested = q\.total \+ \(q\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(q\.entries\)(, already)?\)/.test(read('components/transfers/WorkRows.tsx')) && /const requested = queue\.total \+ \(queue\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(queue\.entries\)(, already)?\)/.test(choose));
     // The bulk "Try again N failed" goes through Kotlin's retry, and the Transfers row counts what it offers: both skip a blocked read.
     const pqSrc = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     const rowsSrc = read('components/transfers/WorkRows.tsx');
     check('the bulk retry in Kotlin and the Transfers row count skip songs the site blocked',
       /val again = list\.filter \{ x ->[\s\S]{0,300}if \(x\.optString\("code"\) == VideoSites\.BLOCKS_READER\) return@filter false/.test(pqSrc) && /failedCount = q\.entries\.filter\(\(e\) => \(e\.result === 'failed' \|\| e\.result === 'timeout'\) && !blocksRetry\(e\.code\)\)/.test(rowsSrc));
   }
-  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY', 'SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY', 'SITE_BLOCKS_READER']) {
+  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY', 'SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY', 'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
   }
   // The card's and the notification's body is QuickShareText.errorBody. Every code's TS body is in it (a code that names the
@@ -383,7 +403,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.map((x) => x.host);
     const postHosts = hosts.filter((h) => V.isPostLink(`https://${h}/x`));
     check('Kotlin names every post site host', postHosts.length > 0 && postHosts.every((h) => hostsKt.includes(`"${h}"`)), postHosts.join(' '));
-    check('QuickShareText says post for a post link', quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false)') && quickText.includes('Couldn\'t read this post. Try again.') && quickText.includes('if (post) "Couldn\'t read this post" else "Couldn\'t read this video"'));
+    check('QuickShareText distinguishes failed songs, posts and videos',
+      quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false)')
+        && quickText.includes("Couldn't read this post. Try again.")
+        && /song -> "Couldn't read this song"\s+post -> "Couldn't read this post"\s+else -> "Couldn't read this video"/.test(quickText));
   }
   const Q = await import('../constants/copy.ts');
   const titles = Q.quickShareCopy.video.errorTitles;
@@ -427,14 +450,33 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('a direct share checks for a live job of the link and writes its own in one lock step',
       /synchronized\(VideoWork\.lock\) \{[\s\S]*?pageLinkMatches[\s\S]*?if \(!live\) VideoWork\.save\(c, j\)[\s\S]*?\}/.test(direct) && !/"fresh"/.test(direct));
     const cancel = jobs.slice(jobs.indexOf('fun cancel('), jobs.indexOf('/** Runs every job on disk'));
-    const lockEnd = cancel.indexOf('// A killed read');
+    const lockEnd = cancel.indexOf('addedQueue?.let { return PlaylistQueue.takeBack');
     check('cancel deletes the file or takes the recent add under the lock, then kills and removes outside it',
       lockEnd > 0 && /VideoWork\.delete\(c, id\)/.test(cancel.slice(0, lockEnd)) && /recentAdds\.remove\(id\)/.test(cancel.slice(0, lockEnd)) &&
         /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /EngineHost\.removeDownload\(dl, deleteFiles = true\)/.test(cancel.slice(lockEnd)));
+    check('both checks and every save use the same verified page while the job keeps the original URL',
+      jobs.includes('val transfer = TransferPage(url, result, info, postVideoAdmission(j, info), postVideoId(j) != null)')
+      && jobs.split('if (inTransfers(transfer, audio != null))').length === 3
+      && jobs.includes('AudioAdd.add(info, audio, transfer.page,')
+      && jobs.includes('VideoStreams.add(info, row, transfer.page,')
+      && jobs.includes('VideoSiteInfo.addOptions(info, row, transfer.page,')
+      && jobs.includes('clearFailedFor(c, fresh, audio != null, transfer.ordinaryVideo)'));
+    check('video jobs: completion, recovery and duplicates only clear failed jobs of the same intent',
+      jobs.includes('clearFailedFor(c, j, audio, transfer.ordinaryVideo)') && jobs.includes('clearFailedFor(c, j, audio, ordinaryVideo)') &&
+      jobs.includes('clearFailedFor(c, fresh, audio != null, transfer.ordinaryVideo)') &&
+      jobs.includes('settledFailedJobs(VideoWork.all(c), completed, audio, ordinaryVideo)') &&
+      /it\.optBoolean\("videoOnly"\) == completed\.optBoolean\("videoOnly"\)/.test(jobs));
+    check('direct Video Undo records only a newly created download when add also supports refreshing an existing id',
+      /return linkedMapOf\("ok" to true, "id" to id, "refreshed" to true\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt')) &&
+      /newDownloadId\(res\)\?\.let \{ remember\(id, it\) \}/.test(jobs) &&
+      /fun newDownloadId\(.*\): String\?[\s\S]*?result\["ok"\] == true && result\["refreshed"\] != true/.test(jobs));
+    check('mixed-post Video requires a proven item mark before checking space, reusing a transfer or starting an add',
+      /if \(mixed\) postVideo\?\.let \{ mapOf\("origin" to it\.entryId\) \} else emptyMap\(\)/.test(jobs) &&
+      /val videoReceipt = if \(audio != null\) emptyMap\(\) else transfer\.videoReceipt\(\)\s*if \(videoReceipt == null\) \{ fail\(c, id, VideoSites\.VIDEO_UNAVAILABLE\); return false \}[\s\S]*?val extra = hold \+ videoReceipt/.test(jobs));
     check('an add remembers its download for Undo, and a video already in Transfers by page link is not added again',
-      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(url, audio != null\)\) \{ alreadyIn\(c, id, audio != null\)/.test(jobs) && /private fun alreadyIn[\s\S]{0,400}VideoWork\.delete\(c, id\)/.test(jobs));
+      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(transfer, audio != null\)\) \{ alreadyIn\(c, id, audio != null, transfer\.ordinaryVideo\)/.test(jobs) && /private fun alreadyIn[\s\S]{0,400}VideoWork\.delete\(c, id\)/.test(jobs));
     check('the duplicate check runs again inside the lock right before the add, and Undo measures its window from the tap, not from getting the lock',
-      /state"\) != "adding"\) return false[\s\S]{0,600}inTransfers\(url, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)[\s\S]{0,200}synchronized\(VideoWork\.lock\)[\s\S]{0,900}tapped - it\.at < RECENT_ADD_MS/.test(jobs));
+      /state"\) != "adding"\) return false[\s\S]{0,600}inTransfers\(transfer, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)[\s\S]{0,200}synchronized\(VideoWork\.lock\)[\s\S]{0,900}tapped - it\.at < RECENT_ADD_MS/.test(jobs));
     check('a remembered add is kept past the Undo window, so another job\'s add cannot drop it while Undo waits for the lock', /recentAdds\.entries\.removeIf \{ now - it\.value\.at > RECENT_ADD_MS \* 4 \}/.test(jobs));
     check('a waiting job starts its read only while fewer reads than Active downloads run',
       /awaitReadSlot\(c, id\) \|\| !startRead\(c, id\)/.test(jobs) && /max_active_downloads/.test(jobs));
@@ -444,10 +486,17 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         read('modules/maglev-engine/src/MaglevNativeBridge.ts').includes("callNative('videoWorkCancel', id)") &&
         read('modules/maglev-engine/src/MaglevMockEngine.ts').includes('videoWorkCancel(') &&
         read('handbook/engine-boundary.md').includes('`videoWorkCancel(id)`'));
-    check('Undo of a shared post stops its photo list and removes what it added, even when the tap lands while the list is written',
-      /rememberQueue\(id, queue\)/.test(jobs) && /addedQueue\?\.let[\s\S]{0,120}PlaylistQueue\.takeBack\(c, q\)/.test(jobs) &&
-        /if \(cancelled && queue != null\) PlaylistQueue\.takeBack\(c, queue\)/.test(jobs) &&
-        /fun takeBack\(c: Context, id: String\)[\s\S]{0,400}VideoWork\.delete\(c, id\)[\s\S]{0,600}removeDownload\(d, BatchRules\.downloadFilesOurs/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt')));
+    const postUndo = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+    check('Undo of a shared post durably stops the owned queue under its job id before starting removes',
+      /else if \(PlaylistQueue\.isJobReceipt\(j, id\)\)[\s\S]{0,170}addedQueue = id/.test(jobs) &&
+      /addedQueue\?\.let \{ return PlaylistQueue\.takeBack\(c, it\) \}/.test(jobs) &&
+      /fun takeBack\(c: Context, id: String\)[\s\S]{0,100}beginUndo\(c, id, post = true\)/.test(postUndo) &&
+      /private fun beginUndo\([\s\S]*?synchronized\(addLock\)[\s\S]*?isJobReceipt\(q, id\)[\s\S]*?q\.put\("state", "undoing"\)\s*VideoWork\.save\(c, q, sync = true\)[\s\S]*?kick\(c, resumeId = id\)/.test(postUndo));
+    check('post Undo adopts only exact marks, skips preexisting downloads and retains the receipt until removal completes',
+      /adoptAdding\(q, includeStopped = true\)/.test(postUndo) &&
+      /BatchRules\.undoRemoves\(e\.optString\("result"\), e\.optBoolean\("preexisting"\)\)/.test(postUndo) &&
+      /if \(postReceipt && download\?\.get\("origin"\) != BatchRules\.mark\(qid, eid\)\) continue/.test(postUndo) &&
+      /if \(finished && isJobReceipt\(fresh, qid\)\) \{\s*VideoWork\.delete\(c, qid\)/.test(postUndo));
     check('a live job row offers Cancel', /label: C\.cancelJob[\s\S]{0,80}work\.cancel\(j\.id\)/.test(read('components/transfers/WorkRows.tsx')));
   }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
@@ -475,7 +524,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         { position: 2, candidates: [ig('s150.jpg', 150, 150), ig('p640.webp', 640, 800), ig('p1080.webp', 1080, 1350), ig('p1080.jpg', 1080, 1350)] },
         { position: 3, candidates: [ig('n1.jpg'), ig('n2.heic')] },
       ],
-      video_items: [{ position: 1, thumbnail: 'https://scontent.cdninstagram.com/v/v1.jpg', duration: 9 }],
+      video_items: [{ position: 1, media_id: 'clip', thumbnail: 'https://scontent.cdninstagram.com/v/v1.jpg', duration: 9 }],
     };
     const info = V.buildVideoSiteInfo(carousel);
     check('photos: one per place, in order', info.photos.map((p) => p.position).join() === '2,3', info.photos);
@@ -484,6 +533,23 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('photos: a row preview is the smallest size at least 150 wide', info.photos[0].preview.includes('s150.jpg'));
     check('photos: a video with no images has none', V.buildVideoSiteInfo(fixture('youtube')).photos.length === 0);
     const DO = await import('../utils/downloadOptions.ts');
+    for (const formats of [[], [{url:'https://example.test/one.m4a', ext:'m4a', protocol:'https', vcodec:'none', acodec:'aac'}]]) {
+      const first = V.buildVideoSiteInfo({...carousel, formats, images:[carousel.images[0]],
+        video_items:[{position:1, media_id:'one'}, {position:3, media_id:'three'}]});
+      const modes = DO.modeChoices(first.options, first.photos.length, first.videoItems.length);
+      const all = DO.activeModeOf('video', modes, false) === 'all';
+      const tiles = DO.postItemTiles(first.photos, all ? first.videoItems : []);
+      check('mixed post: All keeps later video when first has ' + (formats.length ? 'only audio' : 'no playable formats'),
+        !modes.hasVideo && all && DO.modeOptions(modes).includes('all') &&
+        DO.postEntries(tiles, 'https://www.instagram.com/p/example/', 'Trip', all).map(e => e.kind).join() === 'video,photo,video');
+    }
+    const unavailable = V.videoItemsOf({video_items:[
+      {position:1, media_id:'one', duration:9, unavailable:true}, {position:3, media_id:'three'}]});
+    const availableTiles = DO.postItemTiles([info.photos[0]], unavailable);
+    check('mixed post: unavailable video with id stays disabled and the original positions survive Select all',
+      !availableTiles[0].selectable && !availableTiles[0].checked &&
+      DO.postEntries(availableTiles.map(t => ({...t, checked:true})), 'https://example.test/p/', 'Trip', true)
+        .map(e => e.title).join() === 'Trip 2,Trip 3');
     const mixed = DO.modeChoices(info.options, info.photos.length, info.videoItems.length);
     check('photo switch: a carousel of photos and a video offers All, Video, Audio and Photo', DO.modeOptions(mixed).join() === 'all,video,audio,photo', DO.modeOptions(mixed));
     check('photo switch: it opens on All whatever Save as says, and keeps what you then tap', DO.activeModeOf('video', mixed, false) === 'all' && DO.activeModeOf('audio', mixed, false) === 'all' && DO.activeModeOf('video', mixed, true) === 'video' && DO.activeModeOf('audio', mixed, true) === 'audio' && DO.activeModeOf('photo', mixed, true) === 'photo' && DO.activeModeOf('all', mixed, true) === 'all');
@@ -502,6 +568,48 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const scC = DO.modeChoices(sc.options, sc.photos.length, sc.videoItems.length);
     check('photo switch: a sound only is Audio alone', DO.modeOptions(scC).join() === 'audio' && DO.activeModeOf('video', scC, false) === 'audio' && DO.activeModeOf('photo', scC) === 'audio', DO.modeOptions(scC));
     check('all: the videos use the Video quality setting the queue knows, else best', DO.allQueueQuality('1080') === '1080p' && DO.allQueueQuality('720') === '720p' && DO.allQueueQuality('2160') === 'best' && DO.allQueueQuality('ask') === 'best');
+    // The preview grid: every item in its place, named among its kind, with its detail and its tick in the label.
+    const grid = DO.postItemTiles(info.photos, info.videoItems);
+    check('grid: one tile per item, in the post order (the video at 1, the photos at 2 and 3)', grid.map((t) => `${t.kind}${t.position}`).join() === 'video1,photo2,photo3', grid.map((t) => `${t.kind}${t.position}`));
+    check('grid: a tile names its place among its kind and says its size or length', grid.map((t) => t.name).join() === 'Video 1 of 1,Photo 1 of 2,Photo 2 of 2' && grid.map((t) => t.detail).join() === 'Video · 0:09,1080 × 1350,Full size', grid.map((t) => `${t.name}:${t.detail}`));
+    check('grid: every tile starts ticked, and its label says so', grid.every((t) => t.checked) && grid.map((t) => t.label).join() === 'Video 1 of 1, ticked,Photo 1 of 2, ticked,Photo 2 of 2, ticked', grid.map((t) => t.label));
+    check('grid: a tile shows a photo preview or a video thumbnail', grid[0].preview === info.videoItems[0].thumbnail && grid[1].preview === info.photos[0].preview);
+    check('grid: no original for a missing thumbnail or a fragment-only change', grid[2].preview === null &&
+      DO.postItemTiles([{ ...info.photos[0], preview: info.photos[0].url + '#preview' }])[0].preview === null);
+    check('grid: a broken thumbnail cannot open an empty preview', read('app/download-options.tsx').includes('tile.preview === failed'));
+    check('grid: separate preview button and checkbox, Select all', CP.photoCopy.pickAll === 'Select all' && read('app/download-options.tsx').includes('onPreview={() => setPreview(item)}'));
+    const six = V.buildVideoSiteInfo({ title: 'Garden', formats: [], images: Array.from({ length: 6 }, (_, i) => ({
+      position: i + 1, candidates: [ig(`small${i}.jpg`, 160, 160), ig(`full${i}.jpg`, 1600, 1600)],
+    })) });
+    const two = DO.postItemTiles(six.photos, [], [1, 3, 4, 6]);
+    check('grid: six previews, six full-size originals', two.length === 6 && two.every((t, i) => t.preview.includes(`small${i}.jpg`) && six.photos[i].url.includes(`full${i}.jpg`)));
+    const entries = DO.postEntries(two, 'https://www.instagram.com/p/example/', 'Garden', false);
+    check('grid: saving two of six keeps their original positions and post name', entries.every(e => /^photo-[25]@[a-f0-9]{64}$/.test(e.id)) && entries.map(e => [e.id.split('@')[0], e.title, V.photoPosition(e.url)].join('/')).join() === 'photo-2/Garden 2/2,photo-5/Garden 5/5');
+    check('grid: bulk selection leaves hidden videos alone', DO.bulkOff([1, 3], grid.slice(1), false).join() === '1' && DO.bulkOff([1, 3], grid.slice(1), true).join() === '1,2,3');
+    const unticked = DO.postItemTiles(info.photos, info.videoItems, [2]);
+    check('grid: an unticked place is off, its label says not ticked, and the rest stay on', unticked.map((t) => `${t.checked}:${t.label}`).join() === 'true:Video 1 of 1, ticked,false:Photo 1 of 2, not ticked,true:Photo 2 of 2, ticked' && unticked.filter((t) => t.checked).length === 2, unticked.map((t) => t.label));
+    check('grid: photos alone, a silent video, a video with no thumbnail', DO.postItemTiles(info.photos).map((t) => t.name).join() === 'Photo 1 of 2,Photo 2 of 2' && DO.postItemTiles([], [{ position: 1, mediaId: 'clip', thumbnail: null, durationSec: null }])[0].detail === 'Video' && DO.postItemTiles([], [{ position: 1, mediaId: 'clip', thumbnail: null, durationSec: null }])[0].preview === null);
+    check('grid: a length reads as a clock, and the picked count is the tiles\' own', DO.clockText(9) === '0:09' && DO.clockText(125) === '2:05' && DO.clockText(3725) === '1:02:05' && CP.photoCopy.picked(3, 6) === '3 of 6 picked' && CP.photoCopy.tileName('photo', 3, 6) === 'Photo 3 of 6' && CP.photoCopy.tileName('video', 2, 4) === 'Video 2 of 4');
+    for (const mediaId of [undefined, '', '  ']) {
+      const videos = [{ ...info.videoItems[0], mediaId }, { position: 4, mediaId: 'valid', thumbnail: null }];
+      const mixed = DO.postItemTiles(info.photos, videos);
+      const cleared = DO.bulkOff([], mixed, true);
+      const again = DO.postItemTiles(info.photos, videos, DO.bulkOff(cleared, mixed, false));
+      check('grid: missing video identity stays visible and unavailable after Select all',
+        !mixed[0].checked && !mixed[0].selectable && mixed[0].preview === videos[0].thumbnail &&
+        mixed[0].detail === CP.photoCopy.unknownVideo && mixed[0].label.includes(CP.photoCopy.unknownVideo) &&
+        !DO.postItemTiles(info.photos, videos, cleared).some(t => t.checked) &&
+        again.filter(t => t.checked).map(t => t.position).join() === '2,3,4');
+      check('grid: even stale ticks cannot queue an unidentified video',
+        DO.postEntries(mixed.map(t => ({ ...t, checked: true })), 'https://www.instagram.com/p/example/', 'Garden', true)
+          .map(e => e.id.split('@')[0]).join() === 'photo-2,photo-3,video-4');
+    }
+    const gridSrc = read('app/download-options.tsx');
+    check('grid: Download options draws it as a lazy FlatList, two columns or one with large text, with a live count',
+      /postItemTiles\(photos, activeMode === 'all' \? videoItems : \[\], itemOff\)/.test(gridSrc) &&
+      /<FlatList[\s\S]{0,400}numColumns=\{columns\}/.test(gridSrc) && /const columns = narrow \? 1 : 2/.test(gridSrc) && /windowSize=/.test(gridSrc) &&
+      /accessibilityLiveRegion="polite">\{photoCopy\.picked\(itemCount, available\)\}/.test(gridSrc) &&
+      /accessibilityRole="checkbox"[\s\S]{0,200}accessibilityLabel=\{tile\.label\}/.test(gridSrc));
     const only = V.buildVideoSiteInfo({ title: 'Post', extractor_key: 'Instagram', formats: [], images: [{ position: 1, candidates: [ig('x.jpg', 1080, 1080)] }] });
     const onlyC = DO.modeChoices(only.options, only.photos.length);
     check('photo switch: a post of photos only is Photo with no switch, whatever the setting', DO.activeModeOf('video', onlyC) === 'photo' && DO.activeModeOf('audio', onlyC) === 'photo' && DO.activeModeOf('all', onlyC, false) === 'photo' && DO.modeOptions(onlyC).join() === 'photo');
@@ -518,6 +626,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const KTR = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/';
       const pr = read(`${KTR}PhotoReader.kt`);
       const vs2 = read(`${KTR}VideoSites.kt`);
+      const fallback = vs2.match(/val PHOTO_FALLBACK = setOf\(([^)]+)\)/)?.[1].split(',').map(s => s.trim()) ?? [];
+      check('a failed interpreter cannot disable independent photo reads',
+        fallback.includes('READER_FAILED') && fallback.includes('JS_ENGINE_FAILED') &&
+        !fallback.includes('CANCELLED') && !fallback.includes('NEEDS_LOGIN') &&
+        vs2.includes('if (photos == null) throw e'));
       check('photo sites: pin.it is Pinterest, a Tumblr video page gives no photos, a Bluesky original is offered only when it answers', /h == "pin\.it"/.test(read(`${KTR}VideoHosts.kt`)) && /if \(isVideoPage\(html\)\) return null/.test(pr) && /usable = original\?\.takeIf \{ reachable\(/.test(pr) && /Size\(usable \?: img\.optString\("fullsize"\), w, h\)/.test(pr) && /try \{ pdsOf\(did\) \} catch/.test(pr));
       check('photo sites: a Bluesky server on the local network, by name or by where its name points, or whose name does not answer, is refused, and a redirect from it counts as not reachable', /!OwnNetwork\.isOwn\(host, resolve = true, unresolvedIsOwn = true\)\) return end/.test(pr) && /catch \(_: Exception\) \{\s*unresolvedIsOwn\s*\}/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/util/OwnNetwork.kt')) && /instanceFollowRedirects = false/.test(pr));
       check('photo sites: every redirect of a photo lookup is followed by hand and judged like the first (https, not the local network or this phone)', /for \(hop in 0\.\.MAX_HOPS\) \{[\s\S]{0,300}?val u = publicHttps\(next\) \?: return null/.test(pr) && /fun publicHttps[\s\S]{0,200}OwnNetwork\.isOwn\(OwnNetwork\.hostOf\(u\), resolve = true\)/.test(pr) && !/getAllByName/.test(pr));
@@ -530,39 +643,378 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
       const vs2 = read(`${KT2}videosites/VideoSites.kt`);
       const pr = read(`${KT2}videosites/PhotoReader.kt`);
+      const pattern = pr.match(/X_VARIANT = Regex\("""([^"]+)"""\)/)?.[1];
+      const variant = pattern ? new RegExp(pattern) : null;
+      const cdn = 'https://video.twimg.com/';
+      check('X variant paths supply a media id only from the video CDN', !!variant &&
+        ['ext_tw', 'amplify'].every(kind => variant.exec(cdn + kind + '_video/123456/vid/a.mp4?x=2')?.[1] === '123456') &&
+        ['https://example.org/ext_tw_video/123456/a', cdn + 'x?path=ext_tw_video/123456/a', cdn + 'ext_tw_video/123456a/a',
+          cdn + 'ext_tw_video_thumb/123456/a'].every(url => !variant.test(url)) &&
+        pr.includes('xMediaId(m)') && pr.includes('ids.singleOrNull()'));
       check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
       check('kotlin: only a tweet mixes its photos into a video read, and not when one item is picked', /if \(!PhotoReader\.mixes\(read\.url\) \|\| VideoHosts\.photoPosition\(read\.url\) != null\) return answer/.test(vs2) && /fun mixes\(url: String\): Boolean = siteOf\(url\) == "X"/.test(pr));
       check('kotlin: Pinterest gives its photo pins\' sizes through yt-dlp', /startsWith\("Pinterest", ignoreCase = true\)/.test(vs2) && /VideoHosts\.isInstagram\(url\) \|\| VideoHosts\.isPinterest\(url\)/.test(vs2));
       check('kotlin photo reader: no keys, no cookies kept, public addresses only', !/api_key|client_id|Authorization/.test(pr) && /cdn\.syndication\.twimg\.com\/tweet-result/.test(pr) && /public\.api\.bsky\.app\/xrpc/.test(pr) && /com\.atproto\.sync\.getBlob/.test(pr));
     }
     const RF = await import('../utils/videoSiteRefresh.ts');
+    check('grid: the two entries resolve to their original files, never the small pictures',
+      entries.map(e => RF.pickSamePhoto(six, e.url)?.url).join() === [six.photos[1].url, six.photos[4].url].join());
+    {
+      const page = 'https://www.reddit.com/gallery/abc123';
+      const gallery = () => V.buildVideoSiteInfo({ title: 'Garden', formats: [], extractor_key: 'Reddit',
+        images: Array.from({ length: 6 }, (_, i) => ({
+          position: i + 1, media_id: `Reddit:p${6 - i}`, candidates: [
+            { url: `https://preview.redd.it/${6 - i}-small.jpg`, width: 128, height: 128 },
+            { url: `https://preview.redd.it/${6 - i}.jpg?x=a&y=b`, width: 1600, height: 1600 },
+          ],
+        })) });
+      const choices = DO.postEntries(DO.postItemTiles(gallery().photos, [], [1, 3, 4, 6]), page, 'Garden', false);
+      check('Reddit: positions two and five resolve by media identity to originals five and two',
+        choices.map(e => RF.pickSamePhoto(gallery(), e.url, e.id)?.url).join() ===
+          'https://preview.redd.it/5.jpg?x=a&y=b,https://preview.redd.it/2.jpg?x=a&y=b' &&
+        choices.map(e => e.title).join() === 'Garden 2,Garden 5');
+    }
+    check('grid: image requests wait until a tile is in view', gridSrc.includes('onViewableItemsChanged=') && gridSrc.includes('visibleItems.has(item.position)'));
+    const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+    check('card: actions and mode choices allow tall text', read(`${KT}share/QuickShareCard.kt`).includes('stackActions') && read(`${KT}share/QuickShareCard.kt`).includes('stackModes'));
+    const board = 'https://www.pinterest.com/alice/garden/';
+    check('board: the last queue slot round trips', V.photoPosition(V.photoLink(board, 500)) === 500 && V.photoPosition(V.photoLink(board,501)) === null);
+    const clip = (id) => DO.postItemTiles([], V.videoItemsOf({ video_items: [{ position: 3, media_id: id }] }));
+    check('mixed posts: the same video identity reaches both queues', DO.postEntries(clip('clip'), board, 'Garden', true)[0].id === 'video-3@67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6d' &&
+      DO.postPickKey('all', clip('clip')) !== DO.postPickKey('all', clip('other')));
+    const igFull = ig('same.jpg', 1080, 1350);
+    const igSmall = { ...igFull, url: igFull.url.replace('stp=x', 'stp=small'), width: 240, height: 300 };
+    const igPreview = (...sizes) => V.photosOf({ extractor_key: 'Instagram',
+      images: [{position: 1, candidates: [...sizes, igFull]}] })[0];
+    const photoOf = (...candidates) => V.photosOf({ extractor_key: 'Instagram', images: [{ position: 1, candidates }] })[0];
+    for (const dimension of ['width', 'height']) {
+      const large = { url: igFull.url, [dimension]: 1600 };
+      check('Instagram: larger ' + dimension + ' survives a missing dimension in either order',
+        [[large, igSmall], [igSmall, large]].every(pair => photoOf(...pair).url === large.url));
+      check('Instagram: ' + dimension + '-only originals keep the smaller preview in either order',
+        [[large, igSmall], [igSmall, large]].every(pair => photoOf(...pair).preview === igSmall.url));
+    }
+    const widthOnly = { url: igFull.url, width: 1600 };
+    const heightOnly = { url: igSmall.url, height: 300 };
+    check('Instagram: incomparable partial dimensions consistently follow width before height',
+      photoOf(widthOnly, heightOnly).url === igFull.url && photoOf(heightOnly, widthOnly).url === igFull.url);
+    check('Instagram: a URL without dimensions has no priority over measured sizes',
+      [[{ url: igSmall.url }, igFull], [igFull, { url: igSmall.url }]].every(pair =>
+        photoOf(...pair).url === igFull.url && photoOf(...pair).preview === null));
+    check('unreadable photo posts explain the read failure and keep browser recovery',
+      ['https://www.reddit.com/gallery/abc123', 'https://www.instagram.com/p/example/'].every(url =>
+        V.isPostLink(url) && CP.videoReadErrorTitle('SITE_NO_VIDEO', true) === "Couldn't read this post" &&
+        V.videoSiteErrorMessage('SITE_NO_VIDEO', null, true) === "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser." &&
+        V.videoJobAction('SITE_NO_VIDEO') === 'open_browser') &&
+      CP.videoReadErrorTitle('SITE_NO_VIDEO') === 'No video here');
+    check('Instagram: a smaller query rendition survives identity normalization',
+      DO.postItemTiles([igPreview(igSmall)])[0].preview === igSmall.url && igPreview(igSmall).url === igFull.url);
+    check('Instagram: equal width with less height, or explicit height alone, can identify a smaller picture',
+      [1080, undefined].every(width => igPreview({ ...igSmall, width }).preview === igSmall.url));
+    check('Instagram: skip fragment aliases and keep looking for a distinct preview',
+      igPreview({ ...igSmall, width: 160, url: igFull.url + '#small' }, igSmall).preview === igSmall.url);
+    check('Instagram: no guess for a changed signature, missing size or non-provider host',
+      [{...igFull, url: igSmall.url}, {url: igSmall.url}, {...igSmall, url:'https://127.0.0.1/image.jpg'}]
+        .every(c => igPreview(c).preview === null));
+    const sky = 'https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:abc/photo1@jpeg';
+    const blob = 'https://pds.example/xrpc/com.atproto.sync.getBlob?did=did%3Aplc%3Aabc&cid=photo1#format=png';
+    const skyRead = (preview, count = 1) => V.photosOf({ extractor_key: 'Bluesky',
+      images: Array.from({ length: count }, (_, i) => ({ position: i + 1, preview: preview.replace('photo1', 'photo' + (i + 1)),
+        candidates: [{ url: i ? sky.replace('thumbnail', 'fullsize').replace('photo1', 'photo' + (i + 1)) : blob }] })) });
+    const skyItem = (url, cid) => V.photosOf({ extractor_key: 'Bluesky', images: [
+      { position: 1, media_id: 'Bluesky:did:plc:abc/' + cid, candidates: [{ url }] },
+    ] })[0];
+    const rendition = sky.replace('thumbnail', 'fullsize');
+    check('Bluesky: the reader supplies one DID and CID identity for both renditions',
+      read(`${KT}videosites/PhotoReader.kt`).includes('Bluesky:$did/') &&
+      V.photoIdentity(skyItem(blob, 'photo1')) === V.photoIdentity(skyItem(rendition, 'photo1')) &&
+      V.photoIdentity(skyItem(blob, 'photo1')) !== V.photoIdentity(skyItem(rendition.replace('photo1', 'photo2'), 'photo2')));
+    check('Bluesky: swapped or missing author and CID cannot supply a preview',
+      [sky.replace('photo1', 'photo2'), sky.replace('abc', 'other'), sky.replace('/photo1', '/')].every(hint =>
+        skyRead(hint)[0].preview == null) &&
+      [blob.replace('&cid=photo1', ''), rendition.replace('photo1', 'photo2')].every(url =>
+        V.photosOf({extractor_key:'Bluesky', images:[{position:1, preview:sky, candidates:[{url}]}]})[0].preview == null));
+    check('Bluesky: wrong selection marks and unrelated small candidates cannot bypass preview matching',
+      V.photosOf({extractor_key:'Bluesky', images:[{position:1, media_id:'Bluesky:did:plc:abc/other', preview:sky,
+        candidates:[{url:rendition, width:900, height:900}, {url:sky.replace('photo1','other'), width:200, height:200}]}]})[0].preview == null);
+    const skyPhotos = skyRead(sky, 4);
+    const plainSky = sky.replace('@jpeg', '');
+    const plainPhotos = skyRead(plainSky, 4);
+    check('Bluesky: suffixless CDN thumbnails reach all four tiles without changing the originals',
+      plainPhotos.length === 4 && DO.postItemTiles(plainPhotos).every((tile, i) =>
+        tile.preview === plainSky.replace('photo1', 'photo' + (i + 1)) && V.photoIdentity(plainPhotos[i]) === V.photoIdentity(skyPhotos[i])));
+    check('Bluesky: suffixless thumbnails still reject queries, unknown formats and full-size paths',
+      [plainSky + '?size=full', plainSky + '@other', plainSky.replace('thumbnail', 'fullsize')]
+        .every(url => skyRead(url)[0].preview == null));
+    const skyPicks = DO.postEntries(DO.postItemTiles(skyPhotos, [], [3, 4]), 'https://bsky.app/profile/example/post/1', 'Sky', false);
+    check('Bluesky: four distinct thumbnails, two original picks', skyPhotos.length === 4 && skyPicks.length === 2 &&
+      DO.postItemTiles(skyPhotos).every((tile, i) => tile.preview === sky.replace('photo1', 'photo' + (i + 1))) &&
+      skyPhotos[0].url === blob && skyPhotos[1].url.includes('feed_fullsize') &&
+      skyPicks.every((e, i) => e.id.endsWith(V.photoIdentity(skyPhotos[i])) && !e.url.includes('thumbnail')));
+    check('Bluesky: single photo has a separate preview and unchanged identity',
+      skyRead(sky)[0].preview === sky && V.photoIdentity(skyRead(sky)[0]) === V.photoIdentity(skyRead('')[0]));
+    check('Bluesky: never use originals, lookalikes, local addresses or unexpected queries as previews',
+      ['', blob, sky.replace('thumbnail', 'fullsize'), sky.replace('https:', 'http:'), sky.replace('app/', 'app.example/'),
+       sky.replace('app/', 'app@127.0.0.1/'), sky + '?next=full', sky.replace('photo1', '..') + '/full']
+        .every(url => skyRead(url)[0].preview == null));
+    check('Bluesky: a thumb without any original cannot become a download', !V.photosOf({
+      extractor_key: 'Bluesky', images: [{position:1, preview:sky, candidates:[]}] }).length);
+    check('photo reader passes a separate preview and never falls back to the first original',
+      read(KT + 'videosites/PhotoReader.kt').includes('img.optString("thumb"') &&
+      !read(KT + 'videosites/PhotoReader.kt').includes('first.getJSONObject(0).getString("url")'));
+    const bar = CP.messageBarCopy;
+    const { queueNoun } = await import('../utils/videoPlaylist.ts');
+    for (const [what, q] of [
+      ['photo', {quality:'photo'}], ['photo', {entries:[{kind:'photo'},{kind:'photo'}]}],
+      ['item', {entries:[{kind:'photo'},{kind:'video'}]}], ['video', {entries:[{kind:'video'}]}],
+      ['song', {pageUrl:'https://music.youtube.com/playlist?list=x'}], ['link', {batch:true}],
+    ]) {
+      const noun = queueNoun({ pageUrl: '', entries: [], ...q });
+      check('queue toast, progress and announcement: ' + what, noun === what &&
+        bar.notices.added(2, noun) === 'Added all 2 ' + what + 's.' && bar.notices.added(1, noun) === 'Added 1 ' + what + '.' &&
+        bar.arrived(2, noun) === 'All 2 ' + what + 's added' && bar.adding(1,2,noun) === 'Adding 1 of 2 ' + what + 's' &&
+        bar.addingAnnounce(2,noun) === 'Adding 2 ' + what + 's' && bar.addingAnnounce(1,noun) === 'Adding 1 ' + what);
+    }
+    const xOriginal = 'https://pbs.twimg.com/media/Original?format=png&name=orig';
+    const xPair = V.photosOf({ images: [1, 2].map(position => ({ position, candidates: [{
+      url: xOriginal.replace('Original', 'Photo' + position), width: 1600, height: 900,
+    }] })) });
+    check('X grid: both previews enlarge without downloading either original', xPair.length === 2 &&
+      DO.postItemTiles(xPair).every((tile, i) => tile.preview === 'https://pbs.twimg.com/media/Photo' + (i + 1) + '?format=png&name=small' &&
+        xPair[i].url === xOriginal.replace('Original', 'Photo' + (i + 1))));
+    const foreign = V.photosOf({ images: [{ position: 1, candidates: [{ url: xOriginal.replace('pbs.twimg.com', 'example.test') }] }] });
+    check('X grid: no rendition guessing for other hosts', DO.postItemTiles(foreign)[0].preview === null);
+    const smallOnly = V.photosOf({ images: [{ position: 1, candidates: [ig('tiny.jpg',128,128), ig('original.jpg',1600,1600)] }] });
+    check('grid: prefer a smaller preview over the original even below 150px', smallOnly[0].preview.includes('tiny.jpg'));
+    const indexed = 'https://www.instagram.com/p/example/?img_index=1&img_index=3&x=a%2Bb&img_index=4&%69mg_index=3#old';
+    check('grid: replace every adjacent or separated index', DO.postEntries(two, indexed, 'Garden', false).every((e,i) =>
+      e.url === 'https://www.instagram.com/p/example/?x=a%2Bb&img_index=' + [2,5][i]));
+    check('gallery and board links, excluding discovery pages', V.isVideoLink('https://reddit.com/gallery/abc123') &&
+      V.isVideoLink('https://www.pinterest.com/alice/garden/') && !V.isVideoLink('https://www.pinterest.com/search/pins/'));
+    const nested = 'https://www.instagram.com/p/example/?next=a?img_index=3';
+    check('grid: a query value cannot override the chosen index', V.photoPosition(V.photoLink(nested, 5)) === 5);
+    const shifted = six.photos.map((p,i) => ({ ...six.photos[(i+1)%6], position:p.position }));
+    const renewed = six.photos.map(p => ({ ...p, url:p.url.replace('oe=1','oe=2&oh=new') }));
+    const refreshPicks = photos => DO.reconcilePostOff(two, DO.postItemTiles(photos), [1,3,4,6]);
+    check('quiet refresh before tap moves exclusions with the originals', refreshPicks(shifted).join() === '2,3,5,6' &&
+      gridSrc.includes('reconcilePostOff(previous, next, off)'));
+    check('quiet refresh drops ambiguous picks and excludes a lone replacement',
+      refreshPicks([shifted[0], {...shifted[0],position:2}]).join() === '1,2' && refreshPicks([six.photos[2]]).join() === '3');
+    check('renewed full-size signatures preserve picks', renewed[0].url !== six.photos[0].url &&
+      DO.postPickKey('photo', DO.postItemTiles(renewed,[],[1,3,4,6])) === DO.postPickKey('photo', two));
+    const marked = (photos,e) => RF.pickSamePhoto({photos},e.url,'queue-x:'+e.id);
+    check('transfer refresh follows two and five through reorder', entries.every((e,i) => marked(shifted,e)?.url === six.photos[[1,4][i]].url));
+    check('transfer refuses missing and ambiguous originals', !marked(shifted.slice(1),entries[0]) && !marked([...shifted,shifted[0]],entries[0]));
+    check('transfer follows renewed full-size URLs', entries.every((e,i) => marked(renewed,e)?.url === renewed[[1,4][i]].url));
+    const provider = V.photosOf({images:[{position:1,media_id:'Pinterest:42',candidates:[ig('one.jpg',300,300)]}]})[0];
+    check('provider id survives path changes but different ids never match', provider.mediaId === 'Pinterest:42' &&
+      V.photoIdentity(provider) === V.photoIdentity({...provider,url:'https://i.pinimg.com/two.jpg'}) &&
+      V.photoIdentity(provider) !== V.photoIdentity({...provider,mediaId:'Pinterest:43'}));
+    const queueCode = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+    check('direct and queued photos carry their identity', gridSrc.includes('origin: postId(itemTiles[0])') &&
+      /addDownload\(photo.url,.*"origin" to BatchRules.mark\(qid, eid\)/.test(queueCode));
+    check('interrupted post adds require their own exact mark', queueCode.includes('BatchRules.recoveredAdd(list, qid, eid, batch)'));
+    const request = DO.postPickKey('photo', two);
+    const replacement = {...six.photos[0], mediaId:'new-original'};
+    for (const photos of [[replacement, ...six.photos.slice(1)], [...six.photos, {...replacement, position:7}]]) {
+      const refreshed = DO.postItemTiles(photos, [], refreshPicks(photos));
+      check('refresh: unchanged picks still need confirmation when the post changes ' + photos.length,
+        DO.postEntries(refreshed,indexed,'Garden',false).map(e => e.id).join() === entries.map(e => e.id).join() &&
+        request !== DO.postPickKey('photo', refreshed));
+    }
+    check('refresh: the warning cancels pending submission even for a change outside Photo mode',
+      /if \(postChanged\) \{\s*startAfterReadRef.current = false;\s*setStartAfterRead\(false\);[\s\S]{0,180}setAddError\(photoCopy.changed\)/.test(gridSrc) &&
+      gridSrc.includes('if (startNow && !postChanged)'));
+    for (const shift of [1, 0]) {
+      const changed = DO.postItemTiles(six.photos.map((p,i) => ({ ...six.photos[shift ? (i+1)%6 : 1], position:p.position })), [], [1,3,4,6]);
+      check('grid: reordered or duplicated originals invalidate picks ' + shift, request !== DO.postPickKey('photo', changed) &&
+        entries[1].id !== DO.postEntries(changed, indexed, 'Garden', false)[1].id);
+    }
+    check('refresh: a new position, changed kind or mode requires review, a renewed URL does not',
+      request !== DO.postPickKey('photo', [...two, { ...two[1], position: 7 }]) &&
+      request !== DO.postPickKey('photo', two.map(t => t.position === 2 ? { ...t, kind: 'video' } : t)) &&
+      request !== DO.postPickKey('video', two) &&
+      request === DO.postPickKey('photo', two.map(t => ({ ...t, preview: null }))) &&
+      gridSrc.includes('requestedPost.current !== postPickKey(activeMode, itemTiles)'));
     check('photo refresh: matched by place, never by size (places 2 and 3 share nothing but are told apart)', RF.pickSamePhoto(info, `${post}?img_index=3`)?.position === 3 && RF.pickSamePhoto(info, `${post}?img_index=2`)?.position === 2 && RF.pickSamePhoto(info, `${post}?img_index=9`) === null && RF.pickSamePhoto(only, post)?.position === 1);
     check('photo refresh: a photo name is told from a video or a sound', RF.isPhotoName('Post 2.jpg') && RF.isPhotoName('a.HEIC') && !RF.isPhotoName('a 1080p.mp4') && !RF.isPhotoName('a.m4a'));
     const hook = read('components/transfers/useVideoSiteRefresh.ts');
-    check('photo refresh: a photo is read from its post link, so a mixed post with videos does not refuse its place', /isPhotoName\(d\.name\) && !d\.stream \? postLink\(pageUrl\) : pageUrl[\s\S]{0,120}videoSitesResolve\(readUrl/.test(hook));
-    check('photo refresh: the hook gives a photo download the photo at its place', /isPhotoName\(d\.name\)[\s\S]{0,200}pickSamePhoto\(info, pageUrl\)/.test(hook));
+    check('photo refresh: a photo is read from its post link, so a mixed post with videos does not refuse its place', /hasPhotoOrigin\(d\.origin\) \|\| isPhotoName\(d\.name\)\) && !d\.stream;[\s\S]{0,60}photoDownload \? postLink\(pageUrl\) : pageUrl[\s\S]{0,120}videoSitesResolve\(readUrl/.test(hook));
+    const videoMark = 'queue:' + DO.postId(clip('clip')[0]);
+    check('marked video: reject a different or unidentified video even at the same quality with zero bytes',
+      RF.matchesMarkedVideo(videoMark, 'clip') && !RF.matchesMarkedVideo(videoMark, 'other') &&
+      !RF.matchesMarkedVideo(videoMark, '') && !RF.matchesMarkedVideo('q:video-3@bad', 'clip') &&
+      RF.matchesMarkedVideo('legacy', 'other') && RF.matchesMarkedVideo(undefined, 'other'));
+    check('marked video: check before any refresh offer', /if \(!matchesMarkedVideo\(d.origin, info.id\)\) return READ_FAILED;[\s\S]*?if \(photoDownload\)/.test(hook));
+    check('photo refresh: the hook passes the stored origin', /if \(photoDownload\) \{\s+const photo = pickSamePhoto\(info, pageUrl, d\.origin\)/.test(hook));
+    // Exercise the real transfer entry point with a local read and a recording engine.
+    const ts = require('typescript');
+    const work = {};
+    const playlist = await import('../utils/videoPlaylist.ts');
+    const workJs = ts.transpileModule(read('components/transfers/useVideoWork.ts'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+    require('node:vm').runInNewContext(workJs, {exports:work, require:id => id === '../../utils/videoPlaylist' ? playlist : {}});
+    const complete = {id:'post', state:'done', total:2, entries:[{result:'added'}, {result:'duplicate'}]};
+    const partial = {...complete, omittedVideos:1};
+    // Exercise both completion surfaces through the Transfers callback, including the batch Undo path.
+    const transferScreen = read('app/(tabs)/index.tsx');
+    const completionJs = ts.transpileModule(transferScreen.slice(transferScreen.indexOf('  const onAllAdded ='),
+      transferScreen.indexOf('  const dismissArrival =')) + '\nonAllAdded(q, true, true, false);',
+      {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+    function finishQueue(q) {
+      let toast, arrival;
+      if (work.queueAllAdded(q)) require('node:vm').runInNewContext(completionJs, {
+        q, ...playlist, messageBarCopy:bar, useCallback:fn => fn, addingVisibleRef:{current:true},
+        showNotice:n => { toast = n; }, setArrival:a => { arrival = a.label; },
+        batchCanUndo:() => !!q.batch, batchUndoWindowMs:() => 10000, UNDO_TOAST_MIN_MS:1000, ADDED_TOAST_MS:1000,
+      });
+      return {toast, arrival};
+    }
+    for (const [results, message, label] of [
+      [['added','added'], 'Added all 2 photos.', 'All 2 photos added'],
+      [['added','duplicate'], 'Added 1 of 2. 1 already in Maglev.', '1 added, 1 already in Maglev'],
+      [['duplicate','duplicate'], 'Added 0 of 2. 2 already in Maglev.', '2 already in Maglev'],
+      [['duplicate'], 'Added 0 of 1. 1 already in Maglev.', '1 already in Maglev'],
+    ]) {
+      const {toast, arrival} = finishQueue({...complete, quality:'photo', total:results.length,
+        entries:results.map(result => ({result}))});
+      check('photo completion toast and arrival: ' + results.join(', '), toast?.message === message && arrival === label);
+    }
+    const batchResult = finishQueue({...complete, batch:true, createdAt:Date.now(), counts:{added:1, duplicate:1}});
+    check('link batches keep their handled count and Undo', batchResult.toast?.message === 'Added all 2 links.' &&
+      batchResult.toast.actionLabel === bar.undo && batchResult.arrival === 'All 2 links added');
+    check('background post: a successful subset retains a warning row, an ordinary success clears',
+      work.queueAllAdded(complete) && !work.queueAllAdded(partial) && work.endedWithProblems(partial));
+    check('background post: a restart without a notification cannot dismiss the omission',
+      work.staleQueueIds([partial], new Set(['post']), 10).length === 0);
+    check('background post: the job records omissions with its queue and sends them to both surfaces',
+      read(`${KT}videosites/VideoJobs.kt`).includes('backgroundPostSpec(') &&
+      read(`${KT}videosites/PlaylistQueue.kt`).includes('q.put("omittedVideos"') &&
+      read(`${KT}videosites/PlaylistQueue.kt`).includes('out["omittedVideos"]') &&
+      read('components/transfers/WorkRows.tsx').includes('C.omittedVideos(q.omittedVideos)') &&
+      read('app/choose-videos.tsx').includes('C.omittedVideos(queue.omittedVideos)'));
+    const transfer = {};
+    let pictures = shifted;
+    let videoReply;
+    const reads = [];
+    const offers = [];
+    const deps = {
+      '../../utils/videoSites': V, '../../utils/videoSiteRefresh': RF,
+      '../../utils/playbackSupport': {loadPlaybackSupport: async () => undefined},
+      'maglev-engine': {maglevEngine: {videoSitesResolve: async link => {
+        reads.push(link);
+        if (videoReply) return {ok:true,json:JSON.stringify(videoReply)};
+        const images = pictures.map(p => ({position:p.position, candidates:[p]}));
+        return {ok:true,json:JSON.stringify({title:'Garden',images,formats:[]})};
+      }}},
+    };
+    const js = ts.transpileModule(hook, {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+    require('node:vm').runInNewContext(js, {exports:transfer, require: id => deps[id] ?? {}});
+    const tryRefresh = e => transfer.refreshVideoSiteDownload(
+      {id:e.id,origin:'q:'+e.id,pageUrl:e.url,name:'Renamed'},
+      async (id,link,opts) => { offers.push([link,V.photoPosition(opts.pageUrl)]); return {ok:true}; });
+    for (const e of entries) await tryRefresh(e);
+    check('transfer engine gets originals 2 and 5 at their new places, even after rename',
+      JSON.stringify(offers) === JSON.stringify([[six.photos[1].url,1],[six.photos[4].url,4]]) &&
+      reads.every(link => link === V.postLink(entries[0].url)));
+    pictures = [];
+    check('no offer after all photos disappear', (await tryRefresh(entries[0])).code === 'READ_FAILED' && offers.length === 2);
+    for (const [item, original, moved] of [
+      [entries[0], six.photos[1], shifted],
+      [DO.postEntries(DO.postItemTiles(xPair, []).slice(1), xp, 'Post', false)[0], xPair[1], [{...xPair[1], position:1}]],
+    ]) {
+      pictures = moved;
+      const result = await transfer.refreshVideoSiteDownload(
+        {id:item.id,origin:'q:'+item.id,pageUrl:item.url,downloaded:128,name:'Renamed'},
+        async (_,url,opts) => ({ok:url === original.url && opts.pageUrl === item.url, code:'FILE_CHANGED'}));
+      check('partial photo keeps the engine page key through reorder ' + item.url, result.ok);
+    }
+    for (const downloaded of [0,128]) {
+      for (const [site,page,allowed,saved = xp+'/video/3'] of [
+        ['Twitter',undefined,true], ['Pinterest',board,false], ['Pinterest',undefined,false], ['',undefined,false],
+        ['Twitter',board,false], ['Pinterest',undefined,true,board], ['PinterestCollection',undefined,true,board],
+        ['Instagram',undefined,true,post], ['InstagramStory',undefined,true,'https://www.instagram.com/stories/alice/123/'],
+      ]) {
+        videoReply = {extractor_key:site,id:'clip',title:'Post',formats:[{format_id:'v',url:'https://cdn.example/video.mp4',
+          ext:'mp4',height:720,vcodec:'avc1',acodec:'mp4a',protocol:'https'}]};
+        let count = 0;
+        const result = await transfer.refreshVideoSiteDownload(
+          {id:'v',origin:videoMark,pageUrl:saved,downloaded,name:'Post 720p.mp4'},
+          async () => { count++; return {ok:true}; }, false, page);
+        check('video provider and id must agree ' + [downloaded,site,page], result.ok === allowed && count === Number(allowed));
+      }
+    }
+    check('direct photo and malformed marks', RF.pickSamePhoto({photos:shifted},entries[0].url,entries[0].id)?.position === 1 &&
+      RF.pickSamePhoto(six,entries[0].url,'q:photo-2@bad') === null);
+    check('an old positional origin cannot silently refresh from a new occupant',
+      RF.pickSamePhoto(six, entries[0].url, 'q:photo-2') === null && !RF.matchesMarkedVideo('q:video-3', 'different'));
+    check('all queue recovery paths check selection marks', queueCode.includes('BatchRules.recoveredAdd(downloads,'));
     // Kotlin: the read, the trim, the queue and the card.
-    const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
     const vs = read(`${KT}videosites/VideoSites.kt`);
     check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /keepsPhotos\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && keepsPhotos\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
-    check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
+    check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /out\.put\("playlist_count", videos\.length\(\)\)/.test(vs));
     check('kotlin: a video with a length is never a photo, even when its formats did not come', /fun imagesOf[\s\S]{0,900}optDouble\("duration", 0\.0\) > 0\) return/.test(vs));
-    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,300}trim\(raw, position[,)]/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null[,)]/.test(vs));
+    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(keepsPhotos\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,300}trim\(raw, position[,)]/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null[,)]/.test(vs));
     const pq = read(`${KT}videosites/PlaylistQueue.kt`);
+    check('kotlin queue: a backup restore uses its saved page and has no picker snapshot', read('utils/backup/import.ts').includes('restore-$') &&
+      pq.includes('isPhoto(q, e) && eid.startsWith("photo-")'));
+    check('kotlin queue: compare the resolved item before adding a photo or video', /!batch && \(isPhoto\(q, e\)[\s\S]{0,500}matchesPostEntry\(eid, position, photo, identity\)[\s\S]{0,250}VIDEO_UNAVAILABLE[\s\S]{0,150}return[\s\S]{0,100}addPhoto\(c/.test(pq));
     check('kotlin queue: photo entries read the post without the place, then add the photo at the entry\'s place as a plain file', pq.includes('"photo")') && /isPhoto\(q, e\)\) VideoHosts\.postLink\(url\)/.test(pq) && /fun isPhoto\(q: JSONObject, e: JSONObject\): Boolean = q\.optString\("quality"\) == "photo" \|\| e\.optString\("kind"\) == "photo"/.test(pq) && /\(e\["kind"\] as\? String\)\?\.takeIf \{ it == "photo" \|\| it == "video" \}\?\.let \{ entry\.put\("kind", it\) \}/.test(pq) && /fun addPhoto[\s\S]{0,600}photoPosition\(url\) \?: 1[\s\S]{0,300}it\.position == position/.test(pq) && /internal val addLock: Any get\(\) = VideoWork\.lock/.test(pq) && /synchronized\(addLock\)[\s\S]{0,200}"running"\) return[\s\S]{0,200}EngineHost\.addDownload\(photo\.url/.test(pq));
     check('kotlin queue: a restored queue is saved paused, its adds read the flag under the lock, and Start all clears it then resumes the added downloads', /spec\["paused"\] == true\) q\.put\("paused", true\)/.test(pq) && /private fun holdOf\(q: JSONObject\)[^\n]*optBoolean\("paused", false\)/.test(pq) && /holdOf\(fresh\)/.test(pq) && /fun startAll[\s\S]{0,500}q\.remove\("paused"\)[\s\S]{0,900}EngineHost\.resumeDownload\(d\)/.test(pq) && /videoQueueStartAll[\s\S]{0,200}PlaylistQueue\.startAll/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
     const flow = read(`${KT}share/QuickVideoFlow.kt`);
-    check('kotlin card: the switch is only what the post has (All with photos and videos, Photo only with photos)', /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) && /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow));
-    check('kotlin card: photos only open on Photo, photos and videos on All, a sound only on Audio', /!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)\s*isMixed\(\) -> setKind\(Kind\.ALL\)/.test(flow) && /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
-    check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(withVideos\) e \+ \("kind" to \(if \(isPhoto\) "photo" else "video"\)\)/.test(flow) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
+    check('background and card: mixed positions are independent of first video formats',
+      flow.includes('private fun isMixed(): Boolean = video?.info?.mixed == true') && !flow.includes('mixed == true && hasVideo()') &&
+      read(`${KT}videosites/VideoJobs.kt`).includes('withVideos = info.mixed,'));
+    check('post admission: resolve photo collisions under the add lock before persisting the outcome',
+      /private fun addPhoto[\s\S]*?synchronized\(addLock\)[\s\S]*?videoAddHeld[\s\S]*?EngineHost\.addDownload\(photo.url[\s\S]*?selected\.settlePhotoCollision[\s\S]*?EngineHost::retryDownload[\s\S]*?persistCommitResult/.test(pq));
+    check('post admission: a repeat share checks each marked original before the photo add',
+      /private fun addPhoto[\s\S]*?PostMediaAdmission\(url, eid\)[\s\S]*?val claimSnap = snapshot\(\)\s*val rows = Json\.list\(claimSnap\["downloads"\]\)\s*if \(!claim\(c, qid, eid, there = \{ selected\.hasCopy\(rows\) \}, snap = claimSnap\)\) return[\s\S]*?EngineHost\.addDownload\(photo\.url/.test(pq));
+    check('post admission: a page or an unmarked job cannot prove a video duplicate',
+      pq.includes('if (!batch && e.optString("kind") == "video") PostMediaAdmission(url, eid)') &&
+      pq.includes('postVideo.checkedAdd(res, Json.list(duplicateSnap["downloads"]))') && /answer = checked\s*checked/.test(pq) &&
+      /full = commit\(c, qid, eid, snap = claimSnap\) \{ fresh ->[\s\S]*?duplicateSnap = snapshot\(\)[\s\S]*?postVideo\.hasCopy/.test(pq));
+    check('kotlin card: the switch limits All to mixed posts and Photo to posts with photos',
+      /Kind\.ALL\.takeIf \{ isMixed\(\) \},[\s\S]*?Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) &&
+      /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow));
+    check('kotlin card: Photo and Audio defaults are preserved while explicit choices survive the read',
+      /explicit != null -> explicit\s*Kind\.ALL in available -> Kind\.ALL/.test(flow) &&
+      /Kind\.VIDEO !in available && Kind\.AUDIO !in available && Kind\.PHOTO in available -> Kind\.PHOTO/.test(flow) &&
+      /Kind\.VIDEO !in available -> Kind\.AUDIO\s*Kind\.AUDIO !in available -> Kind\.VIDEO/.test(flow));
+    check('kotlin card: user picks reach the queue, empty picks cannot start it', flow.includes('val picked = selection.picked(postTiles(v.info, withVideos))') &&
+      flow.includes('if (picked.isEmpty()) return') && flow.includes('itemsSpec(v.info, link, withVideos, quality, picked)') && flow.includes('postEntries(picked, count, base, withVideos)'));
+    const picker = read(`${KT}share/PostPicker.kt`);
+    check('large boards build only one page of cells and reset preview bindings before paging',
+      !picker.includes('for (tile in post.tiles)') && picker.includes('postPage(') &&
+      /post.previews.show\(emptyList\(\)\)[\s\S]*strip.removeAllViews\(\)/.test(picker) && picker.includes('pictures.clear()'));
+    const runVideo = pq.slice(pq.indexOf('private fun runVideo('));
+    check('legacy post recovery requires an exact mark before another read',
+      pq.split('if (legacyPost(q, e)) return@recoveredAdd null').length === 3 &&
+      runVideo.indexOf('if (legacyPost(q, e)) {') > runVideo.indexOf('BatchRules.recoveredAdd(list, qid, eid, batch)') &&
+      runVideo.indexOf('if (legacyPost(q, e)) {') < runVideo.indexOf('val holder = "queue-$qid-$eid"'));
+    check('both pickers disable unidentified videos and count only available choices',
+      gridSrc.includes('disabled={disabled || !tile.selectable}') && gridSrc.includes('itemCount === available') &&
+      gridSrc.includes("itemTiles.filter(t => t.kind === 'video' && t.checked)") &&
+      picker.includes('isEnabled = post.enabled && tile.selectable') && picker.includes('n == available') &&
+      read(`${KT}share/QuickShareText.kt`).includes(CP.photoCopy.unknownVideo));
+    check('native previews: evict drawables and click closures, release every slot on detach',
+      picker.includes('image.setImageDrawable(null)') && picker.includes('frame.setOnClickListener(null)') &&
+      picker.includes('post.previews.show(emptyList())') && picker.includes('getLocalVisibleRect'));
+    check('native previews: one loader across card redraws and rejected URLs finish the request',
+      flow.includes('private val postPreviews = PostPreviews<Bitmap>') && flow.includes('return done(null)'));
+    check('kotlin card: only visible tiles load and tapping the bitmap enlarges it', read(`${KT}share/QuickShareCard.kt`).includes('PostPicker(') &&
+      read(`${KT}share/PostPicker.kt`).includes('getLocalVisibleRect') && read(`${KT}share/PostPicker.kt`).includes('setImageBitmap(bitmap)'));
+    check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(withVideos\) e \+ \("kind" to \(if \(isPhoto\) "photo" else "video"\)\)/.test(read(`${KT}share/PostSelection.kt`)) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     const qt = read(`${KT}share/QuickShareText.kt`);
     const C = (await import('../constants/copy.ts')).photoCopy;
     check('kotlin card: the All words are the app\'s', qt.includes(`ALL = "${C.allLabel}"`) && qt.includes(`"${C.allOneByOne('best')}"`) && qt.includes(`"${C.allOneByOne('720p').replace('720p', '$quality')}"`) && C.youllGetItems(3, 2) === "You'll get 3 photos and 2 videos" && C.youllGetItems(1, 1) === "You'll get 1 photo and 1 video" && C.youllGetItems(0, 2) === "You'll get 2 videos");
-    check('kotlin card: the photo words are the app\'s', qt.includes(`PHOTO = "${C.label}"`) && qt.includes(`"${C.youllGetOne(1080, 1350).replace('1080 × 1350', '$width × $height')}"`) && qt.includes(`"${C.cardAll(5).replace('5', '$n')}"`) && qt.includes(`"${C.oneByOne}"`));
+    check('kotlin card: the photo words are the app\'s', qt.includes(`PHOTO = "${C.label}"`) && qt.includes(`"${C.youllGetOne(1080, 1350).replace('1080 × 1350', '$width × $height')}"`) && qt.includes(`"${C.picked(3, 6).replace('3', '$n').replace('6', '$total')}"`) && [C.pickAll, C.clearAll, C.noPreview].every(label => qt.includes(`"${label}"`)) && qt.includes(`"${C.oneByOne}"`));
+    check('post photos mark their generated suffix for the transfer finishing the file',
+      /fun photoAddOptions\([\s\S]*?opts\["photoSuffix"\] = true/.test(kInfo)
+      && read(`${KT}videosites/PlaylistQueue.kt`).includes('VideoSiteInfo.photoAddOptions(photo, url, name, folder'));
     check('kotlin info: both builders pick photos the same way', read(`${KT}videosites/VideoSiteInfo.kt`).includes('fun photosOf') && read(`${KT}videosites/VideoSiteInfo.kt`).includes('photosOf(r),'));
     const opts = read('app/download-options.tsx');
     check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: all \? allQueueQuality\(videoPrefs\.streamQuality\) : 'photo'/.test(opts));
-    check('options: All lists every photo and video to pick, and marks each photo in the queue', /\.\.\.\(all \? \{ kind: it\.photo \? \('photo' as const\) : \('video' as const\) \} : \{\}\)/.test(opts) && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length\)/.test(opts));
+    check('options: All lists every photo and video to pick, and marks each photo in the queue', DO.postEntries(grid, 'https://www.instagram.com/p/example/', 'Garden', true).map(e => e.kind).join() === 'video,photo,photo' && opts.includes('entries: postEntries(itemTiles, url, base, all)') && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length\)/.test(opts));
     check('queue grant: a read that used your account sends its site and the yes with the All and Photo queues, from the screen and from the card', /\.\.\.\(accountSite && accountOn \? \{ usedSite: accountSite, useAccount: true \} : \{\}\)/.test(opts) && /spec \+ mapOf\("usedSite" to askSite, "useAccount" to true\)/.test(flow) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     check('queue names: an All video is saved under the entry title, a playlist video under the site title', /e\.optString\("kind"\) == "video"\) e\.optString\("title"\)\.ifEmpty \{ null \} else null/.test(pq) && /addOptions\(info, row, url, folder, (?:batch|tag), named = named(?:, noSite = hidden)?\)/.test(pq) && /cleanTitle\(named \?: info\.title\)/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
     check('queue retry: each entry keeps its kind from the engine to the retry request, so a retried photo stays a photo', /"kind" to \(if \(e\.has\("kind"\)\) e\.optString\("kind"\) else null\)/.test(pq) && /kind\?: 'photo' \| 'video' \| null/.test(read('modules/maglev-engine/src/MaglevEngine.types.ts')) && /url: e\.url, \.\.\.\(e\.kind === 'photo' \|\| e\.kind === 'video' \? \{ kind: e\.kind \} : \{\}\)/.test(read('app/choose-videos.tsx')));
@@ -615,13 +1067,145 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('jiosaavn: a list starts on Audio whatever the Video setting', PLs.defaultPlaylistQuality('1080', 'video', lists[0]) === 'audio' && PLs.defaultPlaylistQuality('1080', 'video', 'https://www.youtube.com/playlist?list=PL1') === 'best');
     const song = V.buildVideoSiteInfo({ title: 'Leja Re', id: 'OQsEfQFVUXk', extractor_key: 'JioSaavnSong', duration: 224, formats: [128, 320].map((k) => ({ format_id: String(k), url: `https://aac.saavncdn.com/${k}.mp4`, ext: 'm4a', abr: k, vcodec: 'none', protocol: 'https' })) });
     check('jiosaavn: a song is Audio only, from the 320 kbps file', song.options.length > 0 && song.options.every((o) => o.audioOnly) && song.audioSources.some((x) => x.kbps === 320 && x.codec === 'aac'), song.options.map((o) => o.id));
+    const labels = (await import('../utils/downloadOptions.ts')).OPTIONS_COPY;
+    const musicUrl = 'https://michips.bandcamp.com/track/bgm-pack-i-nano';
+    check('The page prompt identifies the host and media and offers a tap to read',
+      labels.readPrompt(musicUrl, 'michips.bandcamp.com').title === 'Read this song from michips.bandcamp.com'
+        && labels.readPrompt(musicUrl, 'michips.bandcamp.com').icon === 'file-audio'
+        && labels.readPrompt('https://youtu.be/aqz-KE-bpKQ', 'youtu.be').icon === 'file-video'
+        && labels.readPrompt(musicUrl, 'michips.bandcamp.com').label === 'Read this song'
+        && labels.readPrompt('https://youtu.be/aqz-KE-bpKQ', 'youtu.be').title === 'Read this video from youtu.be'
+        && read('app/download-options.tsx').includes('onPress: () => void startRead(false, null)'));
+    check('Download options names a song during the first read and retry, leaving videos unchanged',
+      labels.readingFor?.(musicUrl, false) === 'Reading the song…'
+        && labels.readingFor(musicUrl, true) === 'Checking the song again…'
+        && labels.readingFor('https://youtu.be/aqz-KE-bpKQ', false) === 'Reading the video…'
+        && /accessibilityLiveRegion="polite">\{C\.readingFor\(url,/.test(read('app/download-options.tsx')));
+    check('A quiet refresh checks the song or video again using the same link as the full screen',
+      labels.readingFor(musicUrl, true) === 'Checking the song again…'
+        && labels.readingFor('https://youtu.be/aqz-KE-bpKQ', true) === 'Checking the video again…'
+        && /refresh === 'checking'\s*\?\s*<Banner\b[^>]*title=\{C\.readingFor\(url, true\)\}/.test(read('app/download-options.tsx')));
+    check('The heading checks Add a link retries, previous errors and earlier answers',
+      read('app/download-options.tsx').includes('C.readingFor(url, fresh || !!errorCode || !!raw)'));
+    check('Transfers uses the job link for a song read and gives playlists priority',
+      /j\.state === 'reading'\s*\?\s*isPlaylistUrl\(j\.url\) \? C\.reading : OPTIONS_COPY\.readingFor\(j\.url, false\)/.test(read('components/transfers/WorkRows.tsx')));
+    const readingFlow = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
+    const failureTitle = (await import('../constants/copy.ts')).videoReadErrorTitle;
+    check('A failed song read names the song and preserves specific errors and other media',
+      failureTitle('SITE_FAILED', false, true) === "Couldn't read this song"
+        && V.videoSiteErrorMessage('SITE_FAILED', null, false, true) === "Couldn't read this song. Try again."
+        && failureTitle('SITE_FAILED', true) === "Couldn't read this post"
+        && failureTitle('SITE_FAILED') === "Couldn't read this video"
+        && failureTitle('NETWORK', false, true) === failureTitle('NETWORK')
+        && V.videoSiteErrorMessage('SITE_BLOCKS_READER', null, false, true) === V.videoSiteErrorMessage('SITE_BLOCKS_READER'));
+    const songForm = read('app/download-options.tsx');
+    check('The error uses the link type on both the form and the share card, excluding playlists',
+      songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))')
+        && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url))')
+        && readingFlow.includes('song = !isPlaylistLink && VideoHosts.isMusic(app, url)')
+        && quickText.includes("Couldn't read this song"));
+    check('Quick Share gives playlists priority and calls a music link a song while reading',
+      /list -> QuickShareText\.READING_PLAYLIST\s+VideoHosts\.isMusic\(app, url\) -> QuickShareText\.READING_SONG/.test(readingFlow)
+        && read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt').includes('READING_SONG = "Reading the song…"'));
     const ktHosts = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
     check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(c, url)') && ktHosts.includes('fun isSongList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
-    check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /soundOnly[\s\S]{0,120}if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
+    check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /val soundOnly = postVideo == null && info != null && info\.options\.isNotEmpty\(\) && info\.options\.none \{ !it\.audioOnly \}\s*val quality = if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
     // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a broken reader says so.
     check('snapchat: Spotlight, short links, stories and profiles are on the list; the home page is not', ['https://www.snapchat.com/spotlight/W7_abc', 'https://www.snapchat.com/@someone/spotlight/W7_abc', 'https://snapchat.com/t/AbCd1234', 'https://story.snapchat.com/p/x', 'https://www.snapchat.com/add/someone', 'https://www.snapchat.com/@someone'].every((u) => V.isVideoLink(u) && V.videoSiteName(u) === 'Snapchat') && !V.isVideoLink('https://www.snapchat.com/'));
+    {
+      const { spotlightPage, findFinishedSpotlight } = await import('../utils/alreadyDownloaded.ts');
+      const clip = 'https://www.snapchat.com/spotlight/W7_a-b';
+      const result = { site: 'SnapchatSpotlight', id: 'W7_a-b', webpageUrl: clip };
+      const short = 'https://snapchat.com/t/AbCd1234';
+      const creator = 'https://www.snapchat.com/@someone/spotlight/W7_a-b/?ref=abc';
+      const saved = (pageUrl) => ({ state: 'finished', fromRead: true, pageUrl, urlDisplay: 'https://media.sc-cdn.net/file' });
+      check('snapchat: retain the validated public page for refresh across all entry forms',
+        [short, creator, clip, clip + '?share=1', 'https://www.snapchat.com:443/t/AbCd1234'].every(url => spotlightPage(url, result) === clip));
+      check('snapchat: reject mismatched metadata and unrelated, private or malformed URLs',
+        [clip + 'x', creator.replace('W7', 'w7'), short + '/more', 'https://story.snapchat.com/t/AbCd1234', 'https://example.org/t/AbCd1234', short.replace('https://', 'https://user@')].every(url => spotlightPage(url, result) == null)
+        && [null, { ...result, site: 'Generic' }, { ...result, id: 'other' }, { ...result, webpageUrl: clip + '?ref=abc' }].every(info => spotlightPage(short, info) == null));
+      check('snapchat: warn on finished canonical or creator aliases and exact older shares only',
+        [short, creator, clip].every(url => [creator, clip, url].every(old => findFinishedSpotlight(url, clip, [saved(old)])?.pageUrl === old))
+        && findFinishedSpotlight(short, clip, [saved('https://www.snapchat.com:443/t/AbCd1234/?ref=1')]) != null
+        && !findFinishedSpotlight(short, clip, [saved(short + 'x'), saved(short + '?item=other'), saved(short + '#different'), saved(clip.toLowerCase()), { ...saved(clip), state: 'downloading' }]));
+      const sound = { ...saved(clip), sound: true };
+      const image = { ...saved(clip), fromRead: false };
+      check('snapchat: a browser image or audio track is not the video and video is not audio',
+        !findFinishedSpotlight(short, clip, [image, sound], false)
+        && !findFinishedSpotlight(short, clip, [saved(clip)], true)
+        && findFinishedSpotlight(short, clip, [sound], true) === sound);
+      const oldSound = { ...saved(clip), name: 'clip.M4A' };
+      check('snapchat: audio extensions only stand in for a missing sound flag',
+        findFinishedSpotlight(short, clip, [oldSound], true) === oldSound
+        && !findFinishedSpotlight(short, clip, [oldSound])
+        && findFinishedSpotlight(short, clip, [{ ...oldSound, sound: false }]) != null);
+      const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+      check('a Video job pins the shown clip before dropping expired formats and verifies it before lookup or add',
+        /capturePostVideo\(j, answer\)[\s\S]*?if \(state == "adding"\)/.test(jobs) &&
+        /resolvePostVideo\(j, first\)[\s\S]*?VideoHosts\.photoLink\(url, position\)/.test(jobs) &&
+        (jobs.match(/postVideoAdmission\(j, info\)/g) ?? []).length === 2);
+      check('legacy Video jobs preserve their saved clip before expiry, retry, failure or a resumed read can replace the answer',
+        /fun retry\([\s\S]*?preservePostVideo\(j\)\s*j\.put\("state", "waiting"\)/.test(jobs) &&
+        /private fun read\([\s\S]*?preservePostVideo\(j\)[\s\S]*?val first = JSONObject\(VideoSites\.read/.test(jobs) &&
+        /step\(c, id, "adding"\) \{\s*preservePostVideo\(it\)[\s\S]*?it\.remove\("answer"\)/.test(jobs) &&
+        /private fun markFailed\([\s\S]*?preservePostVideo\(j\)\s*j\.remove\("answer"\)/.test(jobs));
+      const recovery = jobs.split('private fun lookUp(')[1].split('private fun add(')[0];
+      const addJob = jobs.split('private fun add(')[1].split('private fun addPhotos(')[0];
+      check('fresh legacy Video jobs persist their selected clip before restart lookup or an add',
+        /private fun loadAddingJob\([\s\S]*?synchronized\(VideoWork\.lock\) \{[\s\S]*?if \(preservePostVideo\(j\)\) VideoWork\.save\(c, j\)/.test(jobs) &&
+        [recovery, addJob].every(body => body.includes('loadAddingJob(c, id)') &&
+          body.indexOf('loadAddingJob(c, id)') < body.indexOf('postVideoAdmission(j, info)')));
+      check('job recovery resolves Spotlight format and requires a picture match for explicit Video',
+        recovery.includes('val videoOnly = j.optBoolean("videoOnly")') &&
+        /kindFor\(.*quality.*videoOnly, audioOnly\)/.test(recovery) &&
+        recovery.includes('val strict = videoOnly || audioOnly') &&
+        recovery.includes('transfer.matches(it, audio, recovering = !strict)'));
+      check('whole-post recovery bypasses single-download lookup before a queue is written',
+        /if \(info == null \|\| queuePost\(info, quality, videoOnly, audioOnly\)\) return step/.test(recovery) &&
+        recovery.indexOf('queuePost(') < recovery.indexOf('nativeListTorrents()'));
+      const queueStart = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt')
+        .split('fun start(c: Context, spec:')[1].split('private fun audioSnapshot')[0];
+      check('whole-post publication replaces only its live parent under the work lock',
+        queueStart.includes('val id = parentJob ?: VideoWork.newId("queue")') &&
+        queueStart.includes('q.put("parentJob", parentJob)') &&
+        /synchronized\(addLock\) \{[\s\S]*?parent\?\.optString\("kind"\) != "job" \|\| parent\.optString\("state"\) != "adding"[\s\S]*?VideoWork\.save\(c, q, sync = true\)/.test(queueStart));
+      const postAdmission = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PostAdmission.kt');
+      check('Quick Video publishes a verified item mark recognizable by All and checks it during recovery',
+        /postVideoId\(job\)\?\.takeIf \{ it\.isNotBlank\(\) && it == info\.id \}/.test(postAdmission) &&
+        postAdmission.includes('PostMediaAdmission(url, VideoSiteInfo.postId(it, photo = false, identity = id), it)') &&
+        /postVideo\?\.hasCopy\(listOf\(row\)\) == true/.test(jobs) &&
+        /postVideo\?\.let \{ mapOf\("origin" to it\.entryId\) \}/.test(jobs) &&
+        /TransferPage\(url, result, info, postVideoAdmission\(j, info\), postVideoId\(j\) != null\)/.test(recovery));
+      check('a single-video add clears either kind of failed Video request while retaining a known whole post',
+        /!it\.optBoolean\("wholePost"\)/.test(jobs) &&
+        /ordinaryVideo && !audio \|\| it\.optBoolean\("videoOnly"\) == completed\.optBoolean\("videoOnly"\)/.test(jobs));
+      check('snapchat: both forms save the validated page and show the finished file',
+        ['app/add-download.tsx', 'app/download-options.tsx'].every(path => {
+          const form = read(path);
+          return form.includes('spotlightPage(') && form.includes('pageUrl: spotlight ??') && form.includes('findFinishedSpotlight(') && form.includes('notices.addDownload.alreadyDownloaded');
+        }));
+    }
+    check('snapchat: only complete clip and share paths match',
+      ['HtTpS://Snapchat.COM/t/AbC/?x=1', 'https://www.snapchat.com/@user/spotlight/W7_a-b/'].every((u) => V.isVideoLink(u))
+      && ['t/id/more', 'spotlight/id/more', '@user/spotlight/id/more', 'spotlight/id.jpg', 't/id.jpg'].every((p) => !V.isVideoLink('https://snapchat.com/' + p)));
+    // Preserve the response code. A successful page with no clip is a different failure.
+    const spotlightRead = /private fun fetchSpotlight\([\s\S]*?\r?\n    \}/.exec(kt)?.[0] ?? '';
+    check('snapchat: only HTTP responses can report a removed clip',
+      !kt.includes('snapchatFailure(404)') && !kt.includes('snapchatFailure(410)')
+      && spotlightRead.includes('val status = conn.responseCode')
+      && spotlightRead.includes('if (status != 200) throw snapchatFailure(status)')
+      && /SnapchatSpotlight\.parse\(page, html\)\s*\?: throw VideoSitesException\(NO_VIDEO,/.test(spotlightRead));
     check('snapchat: both codes end on Close with their own words', ['SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY'].every((c) => V.videoSiteErrorAction(c).primary === 'close' && V.videoSiteErrorAction(c).secondary === null) && M.SITE_SNAPCHAT_DOWN === "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later." && M.SITE_SNAPCHAT_STORY === "Snapchat stories and profiles can't be saved.");
-    check('snapchat: kotlin follows a short link, sorts stories out before the read and maps a broken reader', /if \(VideoHosts\.isSnapchat\(read\.url\)\) read\.target = snapchatTarget\(read\)/.test(kt) && kt.includes('read.error = if (VideoHosts.isSnapchat(read.url)) snapchatError(e) else e') && /YoutubeDLRequest\(read\.target \?: read\.url\)/.test(kt) && /instanceFollowRedirects = false[\s\S]{0,400}isLanHost|isLanHost[\s\S]{0,400}instanceFollowRedirects = false/.test(kt));
+    check('snapchat: public reads use the matching Spotlight page, with guarded redirects and cancellation',
+      kt.includes('SnapchatSpotlight.parse(') && kt.includes('VideoHosts.isSnapchatStory(')
+      && kt.includes('instanceFollowRedirects = false') && kt.includes('OwnNetwork.isOwn(')
+      && kt.includes('read.photoStop.track(') && !kt.includes('snapchatError(e)'));
+    const snapUrl = 'https://cf-st.sc-cdn.net/d/example.27.IRZXSOY';
+    const snap = V.buildVideoSiteInfo({ extractor_key: 'SnapchatSpotlight', duration: 14, formats: [
+      { format_id: 'spotlight', url: snapUrl, protocol: 'https', ext: 'mp4', width: 540, height: 960 },
+    ] });
+    check('snapchat: the extensionless MP4 is a single video download with its own sound',
+      snap.options[0]?.video.url === snapUrl && !snap.options[0].audio && !snap.options[0].audioOnly && snap.options[0].ext === 'mp4');
   }
   check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
   check('vk: one video page, also opened over a feed or wall by ?z=, not a feed, profile or video list; the browser and refresher only take one video there', ['https://vk.com/video-1_2', 'https://vk.com/clip-1_2', 'https://vk.com/video_ext.php?oid=-1&id=2', 'https://vk.com/feed?z=video-1_2%2Fpl_cat', 'https://vk.com/wall-1_2?z=clip-1_2', 'https://vkvideo.ru/video-1_2'].every((u) => V.isVideoLink(u)) && ['https://vk.com/feed', 'https://vk.com/id123', 'https://vk.com/videos-123', 'https://vk.com/video/@club', 'https://vk.com/feed?z=photo1_2'].every((u) => !V.isVideoLink(u) && !V.isReadableSiteUrl(u)) && V.isReadableSiteUrl('https://vk.com/video-1_2') && V.isReadableSiteUrl('https://www.youtube.com/@channel'));
@@ -815,6 +1399,248 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('kotlin: daily unique periodic work, unmetered unless mobile data is allowed, cancelled when off',
     /PeriodicWorkRequest\.Builder\(VideoSitesUpdateWorker::class\.java, 1, TimeUnit\.DAYS\)/.test(upd) && upd.includes('ExistingPeriodicWorkPolicy.KEEP') && /if \(mobileData\) NetworkType\.CONNECTED else NetworkType\.UNMETERED/.test(upd) && upd.includes('cancelUniqueWork(UNIQUE_PERIODIC)'));
   check('module exposes videoSitesStatus and videoSitesConfigure', mod.includes('AsyncFunction("videoSitesStatus")') && mod.includes('AsyncFunction("videoSitesConfigure")') && /public async videoSitesConfigure/.test(bridge));
+  {
+    const dir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/';
+    const updater = read(dir + 'VideoSites.kt');
+    const install = read(dir + 'YtDlpInstall.kt');
+    const match = updater.slice(updater.indexOf('if (running == latest.sha256)'), updater.indexOf('val markedBad'));
+    const skipped = updater.slice(updater.indexOf('if (markedBad && !manual'), updater.indexOf('val priorTries'));
+    check('skipping an old failed release cannot manufacture another rollback', skipped.includes('UPDATE_FAILED') && !skipped.includes('RESULT_ROLLED_BACK'));
+    check('matching bytes require a successful launch before current', /probeInstalled\(context\)[\s\S]*!probe.ok[\s\S]*RESULT_CURRENT/.test(match));
+    check('a failed restored launch has its own outcome', /Os.rename\(prev.path, current.path\)[\s\S]*afterRestore\(test\)[\s\S]*testRun\(context/.test(install) && updater.includes('Outcome.UNAVAILABLE'));
+    check('diagnostics cannot prevent rollback when the library directory is inaccessible',
+      /runCatching\s*\{[^}]*nativeLibraryDir[^}]*libpython\.so[^}]*canExecute/.test(install));
+    check('a failed rollback blocks ordinary reads and version probes inside the shared lock',
+      /r\.lock\(\)\s*try \{\s*if \(backup\.exists\(\)\) throw RestorePending\(\)\s*return block\(\)/.test(install) &&
+      install.includes('reading(prevFile(context), block)') && install.includes('TestRun = reading(context)') &&
+      updater.includes('YtDlpInstall.reading(context) {') && updater.includes('catch (e: YtDlpInstall.RestorePending)'));
+    check('both handoff paths retire a still-reserved source under the same lock',
+      /private fun handOverLocked[\s\S]{0,240}retireReservation\(from, reserved, cancelledEarly\)[\s\S]{0,100}readsByHolder.remove\(from\)/.test(updater));
+    check('the first caller and every joiner stop waiting when their own hold ends',
+      updater.includes('awaitRead(read.done) { synchronized(readsLock) { readsByHolder[holder] === read } }') &&
+      !updater.includes('if (starts) run(context, read) else read.done.await()'));
+    check('a waiting read can leave startup without stopping another reader',
+      updater.includes('startup.await(stopped)') && updater.includes('ensureReadReady(context) { read.killing }') &&
+      read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt').includes('VideoSites.prepare(app, h)'));
+    check('a cancelled read stops after shared initialization and after waiting for a file swap',
+      /startup\.await\(stopped\)[\s\S]{0,150}if \(stopped\(\)\) throw VideoSitesException\(CANCELLED/.test(updater) &&
+      /YtDlpInstall\.reading\(context\) \{\s*if \(read.killing\) throw VideoSitesException\(CANCELLED/.test(updater));
+    check('a backup prevents a successful install report until removed',
+      install.includes('if (!discardBackup(prev)) return InstallResult(Outcome.FAILED)'));
+    check('pending recovery cannot be mistaken for a photo or a retryable site failure',
+      updater.includes('throw VideoSitesException(RESTORE_PENDING,') && /Restart Maglev/.test(M.SITE_RESTORE_PENDING) &&
+      V.videoSiteErrorAction('SITE_RESTORE_PENDING').primary === 'close' && V.videoJobAction('SITE_RESTORE_PENDING') === 'show');
+    check('startup repair probes after library init', /YoutubeDL.init\(context\)[\s\S]{0,600}verifyRecovery\(context\)/.test(updater));
+    const copy = await import('../constants/selfUpdateCopy.ts');
+    const settings = read('components/settings/VideoSiteUpdates.tsx');
+    check('reader help distinguishes the app location from downloads', /Apps.*Maglev.*Storage.*Internal storage/.test(copy.videoSitesCopy.results.unavailable) &&
+      /download folder/i.test(copy.videoSitesCopy.results.unavailable) && !read('constants/selfUpdateCopy.ts').includes('the one that works'));
+    const addReader = read('app/add-download.tsx');
+    const startupGuard = updater.indexOf('readerFailure(t, youtube)');
+    check('current launch evidence precedes outdated advice and uses no persisted status',
+      startupGuard >= 0 && startupGuard < updater.indexOf('if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context))') &&
+      !updater.includes('readerStartFailed(context)') && !addReader.includes('getVideoSitesReport'));
+    check('reader and JS failures both explain how to move the app without changing the download folder',
+      ['SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED'].every(c => /internal storage/i.test(M[c]) &&
+        /download folder/.test(M[c]) && !/reinstall/i.test(M[c])) && V.videoSiteErrorAction('SITE_READER_FAILED').primary === 'retry');
+    check('the app and card both name the reader failure and allow another read',
+      updater.includes('ReaderFailure.READER -> throw VideoSitesException(READER_FAILED, READER_FAILED_MESSAGE)') &&
+      updater.includes('ReaderFailure.JAVASCRIPT -> throw VideoSitesException(JS_ENGINE_FAILED, JS_ENGINE_FAILED_MESSAGE)') &&
+      V.videoSiteErrorMessage('SITE_READER_FAILED') === M.SITE_READER_FAILED &&
+      V.videoJobAction('SITE_READER_FAILED') === 'try_again');
+    check('the manual result carries the current worker failure across the bridge',
+      mod.includes('"failure" to r.failure') && bridge.includes('failure?:') && updater.includes('failure: String?'));
+    check('manual waiting is bounded across update and report', updater.includes('manualCheck.await') &&
+      settings.includes('Promise.race') && /finally\s*\{[\s\S]{0,180}setChecking\(false\)/.test(settings));
+    // Exercise the actual Settings callback with a stalled bridge, then let its answer arrive late.
+    const ts = require('typescript');
+    const js = ts.transpileModule(settings, { compilerOptions: {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX,
+    } }).outputText;
+    const notices = [], writes = [], timers = new Map(), screen = {};
+    let press, late, update, report;
+    const hooks = {
+      useState: value => [value, next => writes.push(next)],
+      useRef: current => ({ current }),
+      useEffect: () => {},
+      useCallback: fn => { press = fn; return fn; },
+    };
+    const modules = {
+      react: hooks, 'react/jsx-runtime': { jsx() {}, jsxs() {} },
+      'maglev-engine': { maglevEngine: { videoSitesUpdate: () => update() } },
+      '../../context/EngineContext': { useEngineActions: () => ({ showNotice: n => notices.push(n.message) }) },
+      '../../constants/copy': { listsCopy: {} }, '../../constants/selfUpdateCopy': copy,
+      '../../utils/prefs/update': { useUpdatePrefs: () => [{}] },
+      '../../utils/videoSitesStatus': { getVideoSitesReport: () => report() },
+    };
+    require('node:vm').runInNewContext(js, {
+      exports: screen, require: name => modules[name] ?? {}, Promise,
+      setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, clearTimeout: fn => timers.delete(fn),
+    });
+    screen.VideoSiteUpdates();
+    update = () => new Promise(resolve => { late = resolve; });
+    report = async () => ({ result: 'current' });
+    const pending = press();
+    check('one overall deadline starts before the native reply', timers.size === 1 && [...timers.values()][0] === 240000);
+    for (const expire of timers.keys()) expire();
+    await pending;
+    check('timeout releases Check now and explains the worker may finish', writes.at(-1) === false &&
+      writes.includes(copy.videoSitesCopy.results.waiting) && !timers.size);
+    late({ ok: true, status: 'current' });
+    await new Promise(resolve => setImmediate(resolve));
+    check('a late answer never announces success', !notices.length && writes.at(-1) === false);
+    update = async () => ({ ok: true, status: 'failed', version: '2026.12.06' });
+    report = async () => ({ result: 'failed', errorKind: 'error', error: 'raw probe error' });
+    await press();
+    check('an earlier launch failure cannot diagnose a new failure', notices.at(-1) === copy.videoSitesCopy.notices.failed);
+    update = async () => ({ ok: true, status: 'failed', failure: 'error', version: null });
+    report = async () => ({ result: 'rolledBack' });
+    await press();
+    check('a failed launch shows recovery without raw errors', notices.at(-1) === copy.videoSitesCopy.notices.unavailable);
+    report = () => new Promise(() => {});
+    const waitingReport = press();
+    await new Promise(resolve => setImmediate(resolve));
+    for (const expire of timers.keys()) expire();
+    await waitingReport;
+    check('a stalled status report shares the same deadline', writes.at(-1) === false &&
+      writes.at(-2) === copy.videoSitesCopy.results.waiting && !timers.size);
+    report = async () => { throw new Error('bridge'); };
+    await press();
+    check('even report rejection releases the button', writes.at(-1) === false && !timers.size);
+    update = async () => ({ ok: false });
+    report = async () => ({ result: 'rolledBack' });
+    await press();
+    check('a broken bridge cannot announce a historical rollback', notices.at(-1) === copy.videoSitesCopy.notices.failed);
+    update = async () => ({ ok: true, status: 'failed', version: null });
+    await press();
+    check('a native wait timeout cannot claim the previous rollback', notices.at(-1) === copy.videoSitesCopy.notices.failed);
+    update = async () => ({ ok: true, status: 'failed', version: '2026.12.06' });
+    await press();
+    check('a version alone cannot tie a saved rollback to this tap', notices.at(-1) === copy.videoSitesCopy.notices.failed);
+
+    // Run Add's actual callback with a clock we can advance without waiting for native work.
+    const callback = /const updateReaderAndRetry = [\s\S]*?\}, \[submit\]\);/.exec(addReader)[0];
+    const addCode = addReader.slice(addReader.indexOf('const PAGE_READ_MS'), addReader.indexOf('export default function')) + callback;
+    const phases = [], errors = [], token = { current: 0 };
+    const retry = require('node:vm').runInNewContext(ts.transpileModule(addCode, {
+      compilerOptions: { target: ts.ScriptTarget.ES2020 },
+    }).outputText + '\nupdateReaderAndRetry', {
+      ...copy, ...modules['maglev-engine'], ...modules['../../utils/videoSitesStatus'], token, Promise,
+      useCallback: fn => fn, submit() { throw Error('unexpected submit'); },
+      setPhase: p => phases.push(p), setErrorView: e => errors.push(e.body),
+      setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, clearTimeout: fn => timers.delete(fn),
+    });
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    let lookups = 0;
+    report = () => { lookups++; return new Promise(() => {}); };
+    void retry();
+    await settle();
+    check('Add never waits for optional history after a failed update',
+      lookups === 0 && phases.at(-1) === 'error' && errors.at(-1) === copy.videoSitesCopy.add.updateFailed && !timers.size);
+    update = async () => ({ ok: true, status: 'failed', failure: 'error' });
+    await retry();
+    check('Add keeps timely launch help', errors.at(-1) === copy.videoSitesCopy.results.unavailable && !timers.size);
+    update = async () => ({ ok: true, status: 'failed', failure: 'timeout' });
+    await retry();
+    check('Add identifies a slow startup and names the visible retry action',
+      errors.at(-1).includes('took too long to start') && errors.at(-1).includes(copy.videoSitesCopy.add.updateNow) &&
+      !errors.at(-1).includes('Check now') && read('app/add-download.tsx').includes('label: videoSitesCopy.add.updateNow, onPress: () => void updateReaderAndRetry()'));
+    update = () => new Promise(resolve => { late = resolve; });
+    const previous = retry();
+    await settle();
+    token.current++;
+    late({ ok: true, status: 'failed', failure: 'error' });
+    await previous;
+    check('leaving Add suppresses late recovery', errors.length === 3 && !timers.size);
+    update = () => new Promise(() => {});
+    void retry();
+    await settle();
+    for (const expire of [...timers.keys()]) expire();
+    await settle();
+    check('a stalled update also releases Add', phases.at(-1) === 'error' && !timers.size);
+    update = async () => ({ ok: true, status: 'failed', failure: 'blocked' });
+    await retry();
+    check('Add preserves a network hold without diagnosing a reader failure',
+      errors.at(-1) === copy.videoSitesCopy.notices.blocked && lookups === 0);
+
+    // Run the actual two Add callbacks and the error card they select. Supply only the screen and bridge edges.
+    const { empty } = await import('../constants/copy.ts');
+    const { isSignInCode } = await import('../utils/signIn.ts');
+    const pageCallbacks = addReader.slice(addReader.indexOf('const readSite = useCallback('), addReader.indexOf('  // Update now:'));
+    const errorCards = addReader.slice(addReader.indexOf("  if (phase === 'error' && noVideo)"), addReader.indexOf('  // ---------- Ready: a video page'));
+    const pageJs = ts.transpileModule(addCode.slice(0, addCode.indexOf('const updateReaderAndRetry')) + pageCallbacks +
+      "function renderError() { const { phase, errorView, siteCode, noVideo, notAFile } = state; " + errorCards +
+      '}\n({ submit, renderError })', {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
+    }).outputText;
+
+    const page = 'https://example.test/video-page';
+    for (const probeCode of ['NOT_A_FILE', 'LINK_REFUSED']) {
+      for (const readerCode of ['SITE_READER_FAILED', 'SITE_RESTORE_PENDING', 'SITE_NO_VIDEO', 'SITE_NOT_SUPPORTED', 'UNRECOGNIZED_READER_ERROR', 'timeout', null]) {
+        const state = {}, reads = [], probes = [], phases = [];
+        let backs = 0;
+        const canceled = [];
+        const setters = Object.fromEntries(['AddError', 'BaseName', 'ErrorView', 'Message', 'NoVideo', 'NotAFile',
+          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem']
+          .map(key => ['set' + key, value => {
+            state[key[0].toLowerCase() + key.slice(1)] = value;
+            if (key === 'Phase') phases.push(value);
+          }]));
+        const add = require('node:vm').runInNewContext(pageJs, {
+          ...V, ...setters, state, empty, isSignInCode, probeErrorView: DC.probeErrorView,
+          token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, allowLanRef: {},
+          Promise, setTimeout: readerCode === 'timeout' ? fn => setTimeout(fn, 0) : setTimeout, clearTimeout, useCallback: fn => fn, resetState() {
+            Object.assign(state, { noVideo: false, notAFile: false, siteCode: null, errorView: null });
+          },
+          normalizeIncoming: url => url, isTorrentSource: () => false, infoHashToMagnet: () => null,
+          isDownloadLink: url => url === page, isCloudShareLink: () => false, isPlaylistUrl: () => false,
+          getLinkHeaders: async () => ({}), streamKindOfLink: () => null, loadPlaybackSupport: async () => null,
+          privateOpen: false, router: {}, probeStream() { throw Error('unexpected stream probe'); },
+          probeUrl: async url => { probes.push(url); return { ok: false, code: probeCode }; },
+          maglevEngine: {
+            videoSitesPeek: async () => null,
+            videoSitesCancel: async holder => { canceled.push(holder); },
+            videoSitesResolve: async (url, holder, fresh) => {
+              reads.push({ url, holder, fresh });
+              if (readerCode === 'timeout') return new Promise(() => {});
+              return readerCode ? { ok: false, code: readerCode } : { ok: true, json: '{"formats":[]}' };
+            },
+          },
+          React: { createElement: (type, props, child) => ({ type, props, child }) },
+          Screen: 'Screen', EmptyBlock: 'EmptyBlock', close() {}, backToInput() { backs++; },
+        });
+        await add.submit(page);
+        const { props } = add.renderError().child;
+        const label = probeCode + ' / ' + (readerCode ?? 'empty formats');
+        check('quiet Add probes and reads the same page for ' + label, probes.join() === page && reads.length === 1 &&
+          reads[0].url === page && !reads[0].fresh && state.pageRead && phases.join() === 'probing,reading,error');
+        if (readerCode === 'timeout') {
+          check('quiet Add releases only its own timed-out read after ' + probeCode,
+            canceled.length === 1 && !!reads[0].holder && canceled[0] === reads[0].holder);
+        }
+        if (readerCode === 'SITE_READER_FAILED') {
+          check('quiet Add keeps installation recovery for ' + probeCode, state.siteCode === readerCode &&
+            props.body === V.videoSiteErrorMessage(readerCode) && props.primary.label === 'Try again');
+          if (props.primary.label === 'Try again') {
+            props.primary.onPress();
+            await settle();
+            check('quiet Add retries the same page with a fresh read after ' + probeCode,
+              probes.length === 2 && reads.length === 2 && reads[1].url === page && reads[1].fresh);
+          }
+        } else if (readerCode === 'SITE_RESTORE_PENDING') {
+          check('quiet Add keeps restart guidance for ' + probeCode, state.siteCode === readerCode &&
+            props.body === V.videoSiteErrorMessage(readerCode) && props.primary.label === 'Back' && !props.secondary);
+          if (props.primary.label === 'Back') props.primary.onPress();
+          check('quiet Add leaves a pending restore without another probe after ' + probeCode, backs === 1 && probes.length === 1);
+        } else {
+          check('quiet Add preserves the original probe fallback for ' + label, state.siteCode === null &&
+            props.body === DC.probeErrorView(probeCode).body &&
+            props.primary.label === (probeCode === 'NOT_A_FILE' ? 'Open in browser' : 'Paste another link'));
+        }
+      }
+    }
+
+  }
   check('module exposes videoSitesUpdate off the main thread', /AsyncFunction\("videoSitesUpdate"\)[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && mod.includes('VideoSites.versionLabel'));
   check('bridge and mock expose videoSitesUpdate', /public async videoSitesUpdate/.test(bridge) && /videoSitesUpdate\(\)[\s\S]{0,200}status: 'current'/.test(mock) && read('modules/maglev-engine/src/MaglevEngine.types.ts').includes('videoSitesUpdate()'));
   check('refreshDownloadUrl passes options through', /refreshDownloadUrl = useCallback\(\(id: string, url: string, options: DownloadOptions = \{\}\) => maglevEngine\.refreshDownloadUrl\(id, url, options\)/.test(read('context/EngineContext.tsx')));
@@ -979,11 +1805,17 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const next = rest.search(/\n    (?:\/\*\*|private |internal |fun |override |@)/);
       return src.slice(i, next < 0 ? src.length : i + sig.length + next);
     };
+    const missingAdoptionResolvers = [...queueSrc.matchAll(/\badoptAdding\s*\(\s*\w+(?:\s*,\s*includeStopped\s*=\s*(?:true|false))?\s*\)(?!\s*\{)/g)]
+      .map((call) => queueSrc.slice(0, call.index).split('\n').length);
+    check('queue: every direct adoption supplies a resolver', missingAdoptionResolvers.length === 0, missingAdoptionResolvers);
+    const batchAdoptionPaths = ['fun stop(', 'private fun storageFull(', 'private fun stopItself(', 'private fun stopSite(', 'private fun beginUndo('];
+    check('queue: Stop, disk full, reader failures and batch Undo use batch adoption',
+      batchAdoptionPaths.every((sig) => /\badoptBatchAdds\(q\)/.test(fnBody(queueSrc, sig))));
     check('queue: every result after a Stop is written only while the queue runs (Stop wins over a read that finishes late)',
       /internal val addLock: Any get\(\) = VideoWork\.lock/.test(queueSrc) &&
       /\): Boolean = synchronized\(addLock\) \{[^}]*optString\("state"\) !in states\) return false/s.test(fnBody(queueSrc, 'private fun update(')) &&
       /\): Boolean = synchronized\(addLock\) \{[^}]*optString\("state"\) !in states\) return false/s.test(fnBody(queueSrc, 'private fun updateMemory(')) &&
-      /\): Boolean = synchronized\(addLock\) \{[^}]*optString\("state"\) != "running"\) return false/s.test(fnBody(queueSrc, 'private fun updateAdding(')) &&
+      /if \(!claim\(c, qid, eid,[^\n]+\) return[\s\S]*?synchronized\(addLock\)[\s\S]*?optString\("state"\) != "running"\) return/.test(fnBody(queueSrc, 'private fun addPhoto(')) &&
       /val RUNNING = setOf\("running"\)/.test(queueSrc) &&
       /commitWithStore\([\s\S]*?lock = addLock/.test(fnBody(queueSrc, 'private fun commit(')) &&
       /synchronized\(lock\) \{[\s\S]*?optString\("state"\) != "running"\) return@synchronized null/.test(fnBody(queueSrc, 'internal fun commitWithStore(')) &&
@@ -992,14 +1824,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // Adding the same playlist again once made "(1)" copies: the look-up in Transfers before `adding` ran for a batch only.
     const runVideoSrc = fnBody(queueSrc, 'private fun runVideo(');
     check('queue: a playlist video already in Maglev (same page, however spelled, same kind, not failed) or on its way in a Quick card job is "Already in Maglev", never added again',
-      /val marked = claim\(\s*c,\s*qid,\s*eid,[^\n]*\n[^\n]*\n\s*there = \{ snap -> copyInMaglev\(Json\.list\(snap\["downloads"\]\), link, wantsSound\) \|\| VideoJobs\.liveJobFor\(c, link, wantsSound\) \}/.test(runVideoSrc) &&
+      /val marked = claim\(\s*c,\s*qid,\s*eid,[^\n]*\n[^\n]*\n\s*there = \{ snap ->\s*val downloads = Json\.list\(snap\["downloads"\]\)\s*if \(postVideo != null\) postVideo\.hasCopy\(downloads\)\s*else copyInMaglev\(downloads, link, wantsSound\) \|\| VideoJobs\.liveJobFor\(c, link, wantsSound\)\s*\}/.test(runVideoSrc) &&
       // A failed (or removed) download is not "in Maglev": adding the playlist again gets that video back.
       /private val NOT_IN_MAGLEV = setOf\("error", "gone"\)/.test(queueSrc) && /d\["state"\] !in NOT_IN_MAGLEV && VideoJobs\.isSound\(d\) == sound && link\.matches/.test(queueSrc) &&
       // A restart at `adding` finds the playlist's own add by its mark, and an older entry only by the same kind.
       /"origin" to BatchRules\.mark\(qid, eid\)\) \+ playlistExtra\(q, e\)/.test(runVideoSrc) && /x\.put\("sound", wantsSound\)/.test(runVideoSrc) &&
       /VideoJobs\.isSound\(d\) == sound\) && copyInMaglev\(listOf\(d\), link/.test(runVideoSrc) &&
       // A failed copy's page is read afresh, and a refusal as that failed download's link tries it again instead.
-      /VideoSites\.read\(c, readUrl, holder, failedCopy,/.test(runVideoSrc) && /else retakeFailed\(c, qid, eid, answer, claimSnap\)/.test(runVideoSrc) &&
+      /VideoSites\.read\(c, readUrl, holder, failedCopy,/.test(runVideoSrc) && /else retakeFailed\(c, qid, eid, answer, duplicateSnap\)/.test(runVideoSrc) &&
       /it\["state"\] == "error" \}\) return/.test(fnBody(queueSrc, 'private fun retakeFailed(')) &&
       !/if \(batch\) snapshot\(\)/.test(runVideoSrc) && !/updateAdding\(/.test(runVideoSrc) &&
       /duplicate: 'Already in Maglev'/.test(copySrc));
@@ -1022,8 +1854,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       PLc.addedCount(again) === 0 && PLc.alreadyCount(again) === 11 &&
       Sc.done(PLc.addedCount(again), 11, 0, PLc.alreadyCount(again)) === 'Added 0 of 11. 11 already in Maglev.' &&
       Sc.done(2, 5, 1, 2) === "Added 2 of 5. 2 already in Maglev. 1 couldn't be downloaded." && Sc.done(3, 3, 0) === 'Added 3 of 3.' &&
-      /C\.summary\.done\(added, queue\.total, notAddedCount\(queue\.entries\), already\)/.test(chooseSrc) &&
-      /C\.summary\.done\(added, q\.total, notAddedCount\(q\.entries\), already\)/.test(read('components/transfers/WorkRows.tsx')) &&
+      /const requested = queue\.total \+ \(queue\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(queue\.entries\), already\)/.test(chooseSrc) &&
+      /const requested = q\.total \+ \(q\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(q\.entries\), already\)/.test(read('components/transfers/WorkRows.tsx')) &&
       /addedCount\(q\.entries\) \+ alreadyCount\(q\.entries\) === q\.total/.test(read('components/transfers/useVideoWork.ts')) &&
       /val alreadyLine = if \(!batch && n\.already > 0\) " \$\{n\.already\} already in Maglev\."/.test(read(`${ktDir}videosites/VideoNotices.kt`)));
   }

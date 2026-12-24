@@ -38,7 +38,10 @@ check('rust: DownloadOptions.page_url', /pub page_url: Option<String>,[\s\S]{0,6
 check('rust: DlRecord.page_url is #[serde(default)]', /#\[serde\(default\)\]\n\s*pub page_url: Option<String>,/.test(rs));
 check('rust: persisted() applies the secret-query rule to the page URL', /r\.page_url = r\.page_url\.as_deref\(\)\.and_then\(persisted_page_url\)/.test(rs) && /has_secret_query\(url\) \|\| !u\.username\(\)\.is_empty\(\)/.test(rs) && /filter\(\|\(k, _\)\| !is_secret_key\(k\)\)/.test(rs));
 check('rust: snapshots return page_url', /"page_url": r\.page_url,/.test(rs));
-check('rust: add stores the page URL', /page_url: clean_page_url\(opts\.page_url\.as_deref\(\)\)/.test(rs));
+check('rust: add stores the page URL and only marks photos from page-backed reads',
+  rs.includes('let page_url = clean_page_url(opts.page_url.as_deref());')
+  && rs.includes('let from_read = opts.from_read && page_url.is_some();')
+  && /let rec = DlRecord \{[\s\S]{0,1400}?\n\s*page_url,\s*(?:\/\/[^\n]*\n\s*)?from_read,\s*photo_suffix: opts\.photo_suffix && from_read,/.test(rs));
 check('rust: refresh updates it for files and streams', /rec\.page_url = Some\(p\)/.test(rs) && /rec\.page_url = Some\(p\)/.test(run));
 check('rust: page URL tests exist', ['a_clean_page_url_is_saved_as_it_is', 'a_secret_looking_page_query_is_cut_off_before_saving', 'the_download_json_carries_the_page_url'].every((n) => rs.includes(`fn ${n}`)));
 
