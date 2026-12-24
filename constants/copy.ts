@@ -253,6 +253,9 @@ export const SEARCH_TURN_ON_MORE = 'Turn on more sources';
 export const SEARCH_ADD_SOURCES = 'Add sources';
 export const offSourcesSentence = (k: number): string => (k === 1 ? '1 more source is off.' : `${k} more sources are off.`);
 
+/** The button on empty.engineStuck, on the waiting screen and over the saved list. */
+export const RESTART_MAGLEV = 'Restart Maglev';
+
 export const empty = {
   settingsFeedRules: { title: 'No rules yet', body: 'A rule picks which new items to download.' },
   settingsFeedRulesNoFeeds: { title: 'No feeds followed', body: 'Add a feed in Feeds first, then make a rule here.' },
@@ -340,9 +343,16 @@ export const empty = {
   engineError: {
     title: "The downloader didn't start",
   },
+  /** app/_layout.tsx, once the start outlasts the splash. A long list can take a while to load, so this is not a warning. */
   engineStarting: {
-    title: 'The downloader is still starting',
-    body: 'This is taking longer than usual.',
+    title: 'Starting the downloader',
+    body: 'Loading your saved downloads.',
+  },
+  /** app/_layout.tsx and NoticeHost, when the start has gone on so long that it may never end. */
+  engineStuck: {
+    title: "The downloader hasn't started",
+    body: 'Restart Maglev to try again. Your downloads stay in the list.',
+    restartFailed: "Maglev couldn't restart. Close it from your recent apps and open it again.",
   },
   /** utils/addErrorNotice.ts, app/add-torrent.tsx, app/engine-error.tsx */
   engineStopped: {

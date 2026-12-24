@@ -840,6 +840,21 @@ class MaglevEngineModule : Module() {
             }
         }
 
+        // Ends this process and opens Maglev again when the engine's start never answered (WebViewSupport.restartStalledStart).
+        // Resolves false when the restart couldn't start. Not queued behind the engine, which is what hangs.
+        AsyncFunction("restartStalledStart") { promise: Promise ->
+            val c = context
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val started = c != null && try {
+                    WebViewSupport.restartStalledStart(c, appContext.currentActivity)
+                } catch (t: Throwable) {
+                    android.util.Log.w("MaglevEngine", "restart of a stalled start failed: ${t.javaClass.simpleName}")
+                    false
+                }
+                promise.resolve(started)
+            }
+        }
+
         // Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps.
         AsyncFunction("openWebViewSettings") { promise: Promise ->
             val c = context

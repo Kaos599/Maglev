@@ -24,7 +24,8 @@ import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests
 import { UiTraceHost } from '../components/debug/UiTraceHost';
 import { DebugActionHost } from '../components/debug/DebugActionHost';
 import { EmptyBlock, Screen } from '../components/ui';
-import { empty } from '../constants/copy';
+import { empty, RESTART_MAGLEV } from '../constants/copy';
+import { restartStalledStart } from '../modules/maglev-engine/src/MaglevBrowser';
 import EngineErrorScreen from './engine-error';
 
 // Load reminder sync after the first frame. ShareHandoff listens for direct URLs while the engine
@@ -48,6 +49,12 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 /** Reveal a waiting screen when startup outlasts the splash. */
 const ENGINE_RESOLVE_TIMEOUT_MS = 15000;
+
+/**
+ * When a start counts as stuck and a restart is offered. Loading a long list on a slow phone can outlast the splash by
+ * a lot and still finish, so this is well past that. The start is never given up on: a late one still opens the app.
+ */
+const ENGINE_STUCK_MS = 60000;
 
 /**
  * Screens a launch link can open that call the engine as soon as they mount (a shared magnet or
@@ -85,6 +92,8 @@ function AppNavigation() {
   const { settings } = useSettings();
   const { engineStatus, hasCachedList } = useEngineStatus();
   const [timedOut, setTimedOut] = useState(false);
+  const [stuck, setStuck] = useState(false);
+  const [restartFailed, setRestartFailed] = useState(false);
   const pathname = usePathname();
   useEffect(() => setCurrentRoute(pathname ?? ''), [pathname]);
 
@@ -102,11 +111,25 @@ function AppNavigation() {
   useEffect(() => {
     if (!starting) {
       setTimedOut(false);
+      setStuck(false);
+      setRestartFailed(false);
       return;
     }
-    const t = setTimeout(() => setTimedOut(true), ENGINE_RESOLVE_TIMEOUT_MS);
-    return () => clearTimeout(t);
+    const wait = setTimeout(() => setTimedOut(true), ENGINE_RESOLVE_TIMEOUT_MS);
+    const long = setTimeout(() => setStuck(true), ENGINE_STUCK_MS);
+    return () => {
+      clearTimeout(wait);
+      clearTimeout(long);
+    };
   }, [starting]);
+
+  // A start that never answers holds the engine's lock, so asking it to start again would only wait behind it. A new
+  // process is the one way out. It comes back here only when Android refused the restart.
+  const restartStuck = useCallback(async () => {
+    if (!(await restartStalledStart())) setRestartFailed(true);
+  }, []);
+  // The saved list stays up during a stuck start, so the restart is offered over it.
+  const stuckStart = stuck && cachedRouteVisible ? { failed: restartFailed, onRestart: restartStuck } : undefined;
 
   useEffect(() => {
     if (resolved) SplashScreen.hideAsync().catch(() => {});
@@ -163,15 +186,24 @@ function AppNavigation() {
     if (starting && (!cachedBoot || ENGINE_FIRST_ROUTE.test(`/${route.name}`))) {
       if (!timedOut) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
       return (
-        <Screen edges={['top', 'bottom', 'left', 'right']} testID="engine-starting">
+        <Screen edges={['top', 'bottom', 'left', 'right']} testID={stuck ? 'engine-stuck' : 'engine-starting'}>
           <View style={{ flex: 1, justifyContent: 'center' }} accessibilityLiveRegion="polite">
-            <EmptyBlock icon="clock" title={empty.engineStarting.title} body={empty.engineStarting.body} />
+            {stuck ? (
+              <EmptyBlock
+                icon="clock"
+                title={empty.engineStuck.title}
+                body={restartFailed ? empty.engineStuck.restartFailed : empty.engineStuck.body}
+                primary={{ label: RESTART_MAGLEV, onPress: restartStuck }}
+              />
+            ) : (
+              <EmptyBlock icon="clock" title={empty.engineStarting.title} body={empty.engineStarting.body} />
+            )}
           </View>
         </Screen>
       );
     }
     return <>{children}</>;
-  }, [cachedBoot, colors.bg, starting, timedOut, unavailable]);
+  }, [cachedBoot, colors.bg, restartFailed, restartStuck, starting, stuck, timedOut, unavailable]);
 
   return (
     <>
@@ -280,7 +312,7 @@ function AppNavigation() {
         </Stack.Protected>
       </Stack>
       <NavigationBarBackdrop />
-      {showTransferHosts ? <NoticeHost /> : null}
+      {showTransferHosts ? <NoticeHost stuckStart={stuckStart} /> : null}
       {showTransferHosts ? <VideoSiteRefresher /> : null}
       {showTransferHosts ? <SubtitleRequestRunner /> : null}
       {main ? (

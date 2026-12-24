@@ -7,7 +7,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
-const { empty } = require('../constants/copy.ts');
+const { empty, RESTART_MAGLEV } = require('../constants/copy.ts');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const parse = (file) => ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
@@ -29,7 +29,11 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
   const effects = [];
   const timers = new Map();
   const handoffs = [];
+  // The native store as ShareHandoff.kt keeps it: a take while the app runs drops a link older than a minute, unless
+  // the app said it saw the link and can't open it yet.
   let pendingShare = null;
+  const restarts = [];
+  let restartWorks = true;
   let notifyShare;
   let notifyUrl;
   let shareSlot = 0;
@@ -41,7 +45,7 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
     'Screen', 'EmptyBlock'];
   const bindings = Object.fromEntries(names.map((name) => [name, name]));
   const render = evaluate(local.join('\n') + '\nAppNavigation;', {
-    ...bindings, exports: {}, React: { createElement, Fragment: 'Fragment' }, Stack, empty,
+    ...bindings, exports: {}, React: { createElement, Fragment: 'Fragment' }, Stack, empty, RESTART_MAGLEV,
     useMemo: (work) => work(), useCallback: (work) => work,
     useState: (initial) => {
       const index = slot++;
@@ -66,9 +70,10 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
     },
     clearTimeout: (key) => timers.delete(key),
     SplashScreen: { preventAutoHideAsync: async () => {}, hideAsync: async () => {} },
-    lazyHost: () => 'NewsSync', installGlobalHandler() {}, setCurrentRoute() {}, afterFirstFrame() {},
+    lazyHost: () => 'NewsSync', installGlobalHandler() {}, setCurrentRoute() {}, afterFirstFrame: () => () => {},
     privateSession: { wipe() {} }, endPrivateSiteChoices() {}, watchRollup() {},
     syncScheduleToNative() {}, syncFeedAutomationToNative() {},
+    restartStalledStart: async () => { restarts.push(now); return restartWorks; },
   });
   function find(node, predicate) {
     if (!node || typeof node !== 'object') return undefined;
@@ -87,7 +92,12 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
       effect?.cleanup?.();
       shareEffects[index] = { deps, cleanup: work() };
     },
-    takeSharedLink: () => { const link = pendingShare; pendingShare = null; return link; },
+    takeSharedLink: () => {
+      const entry = pendingShare;
+      pendingShare = null;
+      return entry && (entry.kept || now - entry.at <= 60000) ? entry.link : null;
+    },
+    keepPendingShare: () => { if (pendingShare && now - pendingShare.at <= 600000) pendingShare.kept = true; },
     redirectSystemPath: ({ path }) => path, appPath: (link) => link,
     isRepickHandoff: () => false, dropPendingShare: () => { pendingShare = null; },
     onShareWaiting: (listener) => { notifyShare = listener; return () => { notifyShare = undefined; }; },
@@ -116,7 +126,10 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
       }
     },
     status(next) { status = next; },
-    share(link) { pendingShare = link; notifyShare?.(); },
+    share(link) { pendingShare = { link, at: now, kept: false }; notifyShare?.(); },
+    restarts,
+    refuseRestart() { restartWorks = false; },
+    notices() { return find(frame(), (node) => node.type === 'NoticeHost')?.props; },
     url(next) { pathname = next; notifyUrl?.(); },
     handoffs,
     scene(name) {
@@ -207,6 +220,99 @@ test('a share received after the newer URL still opens once', () => {
   assert.ok(app.shows('add-torrent', 'Scene'));
   assert.ok(app.shows('add-torrent', 'Scene'));
   assert.deepEqual(app.handoffs, [newerShare]);
+});
+
+test('a share waits out a start longer than its one-minute limit and opens once', () => {
+  const app = layout();
+  assert.ok(app.shows('(tabs)', 'Scene'));
+  app.at(1000);
+  const link = '/add-torrent?source=long-start';
+  app.share(link);
+  app.at(200000);
+  app.status({ kind: 'ready' });
+  assert.ok(app.shows('add-torrent', 'Scene'), 'the share vanished while the downloader was starting');
+  assert.ok(app.shows('add-torrent', 'Scene'));
+  assert.deepEqual(app.handoffs, [link]);
+});
+
+test('a share left before the app could listen also waits out a long start', () => {
+  const app = layout();
+  app.share('/add-torrent?source=before-mount');
+  assert.ok(app.shows('(tabs)', 'Scene'));
+  app.at(90000);
+  app.status({ kind: 'ready' });
+  app.scene('(tabs)');
+  assert.deepEqual(app.handoffs, ['/add-torrent?source=before-mount']);
+});
+
+test('the newest of two shares wins a long start, and a failed start keeps it for the retry', () => {
+  const app = layout();
+  assert.ok(app.shows('(tabs)', 'Scene'));
+  app.share('/add-torrent?source=older');
+  app.at(40000);
+  app.share('/add-torrent?source=newer');
+  app.at(130000);
+  app.status({ kind: 'unavailable', message: 'Storage' });
+  assert.ok(app.shows('(tabs)', 'EngineErrorScreen'));
+  assert.deepEqual(app.handoffs, []);
+  app.at(260000);
+  app.status({ kind: 'ready' });
+  app.scene('(tabs)');
+  app.scene('(tabs)');
+  assert.deepEqual(app.handoffs, ['/add-torrent?source=newer']);
+});
+
+test('a slow restore reads as loading, not as a delay, until it is really stuck', () => {
+  const app = layout({ cache: false });
+  app.scene('(tabs)');
+  app.at(15000);
+  assert.equal(app.scene('(tabs)').props.testID, 'engine-starting');
+  const calm = app.view('(tabs)', 'EmptyBlock').props;
+  assert.equal(calm.primary, undefined);
+  assert.doesNotMatch(calm.title + calm.body, /longer|too long|still|didn't/i, 'a restore in progress must not look like a timeout');
+  app.at(59000);
+  assert.equal(app.scene('(tabs)').props.testID, 'engine-starting');
+  app.status({ kind: 'ready' });
+  assert.ok(app.shows('(tabs)', 'Scene'));
+});
+
+test('a stuck start offers a restart that works, says what to do when it is refused, and clears on a late start', async () => {
+  const app = layout({ cache: false });
+  app.scene('(tabs)');
+  app.at(60000);
+  assert.equal(app.scene('(tabs)').props.testID, 'engine-stuck');
+  let block = app.view('(tabs)', 'EmptyBlock').props;
+  assert.equal(block.title, empty.engineStuck.title);
+  assert.equal(block.primary?.label, RESTART_MAGLEV);
+  app.refuseRestart();
+  await block.primary.onPress();
+  assert.deepEqual(app.restarts, [60000]);
+  block = app.view('(tabs)', 'EmptyBlock').props;
+  assert.equal(block.body, empty.engineStuck.restartFailed);
+  assert.ok(block.primary, 'the restart can be tried again');
+  app.at(75000);
+  app.status({ kind: 'ready' });
+  app.scene('(tabs)');
+  assert.ok(app.shows('(tabs)', 'Scene'));
+  app.status({ kind: 'starting' });
+  app.scene('(tabs)');
+  assert.notEqual(app.scene('(tabs)').props.testID, 'engine-stuck', 'a later start gets its own time');
+});
+
+test('a stuck start keeps the saved list on screen and offers the restart over it', async () => {
+  const app = layout();
+  app.scene('(tabs)');
+  app.at(59000);
+  assert.equal(app.notices().stuckStart, undefined);
+  app.at(60000);
+  assert.ok(app.shows('(tabs)', 'Scene'), 'the saved list stays');
+  const { stuckStart } = app.notices();
+  assert.equal(stuckStart.failed, false);
+  await stuckStart.onRestart();
+  assert.deepEqual(app.restarts, [60000]);
+  app.status({ kind: 'ready' });
+  app.scene('(tabs)');
+  assert.equal(app.notices().stuckStart, undefined, 'a late start clears it');
 });
 
 test('startup retry taps share the provider’s existing init and a settled failure can be retried', async () => {

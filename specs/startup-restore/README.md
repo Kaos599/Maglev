@@ -32,6 +32,23 @@ must expose an endless wait, dropped row, pruned settings, overwrite, late disco
 lost ownership, hidden row, wrong identity and payload deletion. The Rust tests filtered
 by `startup_restore` use the real JSON store, local files and a loopback tracker.
 
+## A start that takes long
+
+LongStart covers a start that outlasts the splash, up to one that never finishes, and a link shared meanwhile. It assumes
+Maglev is in front, so it sees a new link within the minute the store allows, and that a restarted process does start.
+
+| Action | Implementation |
+| --- | --- |
+| Tick | The two timers in `app/_layout.tsx`: after fifteen seconds the wait is explained, and after a minute a restart is offered, on the waiting screen or over the saved list (`components/ui/NoticeHost.tsx`). |
+| Keep | `components/ShareHandoff.tsx` calls `keepPendingShare` while the engine isn't ready. `HandoffHold` binds the hold to that one link and its time, so a newer link never inherits it. |
+| Share, Take | `ShareHandoff.put` replaces the waiting link. `ShareHandoff.take` empties the store before it returns the link. |
+| Restart | `restartStalledStart` opens Maglev afresh and ends the process that is stuck. |
+| Ready | Clears the offer, however late it comes. |
+
+The rejected designs let the link expire (`expire`), hold on to an older link (`older`), offer the restart while a long list
+is still loading (`early`), only show text (`text`), or leave the offer up after a late start (`sticky`).
+`scripts/test-cached-startup.js` and `LocalTorrentTest.kt` run the same sequences on the code.
+
 ## Retry during cleanup
 
 Handoff tracks one old row A, one tick and one possible reuse of its numeric ID by B.

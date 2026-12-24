@@ -435,6 +435,18 @@ export async function restartMaglev(): Promise<{ ok: boolean; code?: 'BUSY' | 'F
   }
 }
 
+/**
+ * Ends Maglev's process and opens it again because the downloader never answered its start. For a tap while the app still
+ * waits: nothing else gets past a start that hangs. Resolves only when the restart couldn't begin (false). Never throws.
+ */
+export async function restartStalledStart(): Promise<boolean> {
+  try {
+    return (await Native?.restartStalledStart?.()) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps. */
 export async function openWebViewSettings(): Promise<boolean> {
   try {

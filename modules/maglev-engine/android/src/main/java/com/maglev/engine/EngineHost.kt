@@ -59,6 +59,8 @@ import com.maglev.engine.storage.DownloadTarget
 import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.SafStorageManager.TorrentPublicationKey
 import com.maglev.engine.storage.SafStorageManager.TorrentPublicationReceipt
+import com.maglev.engine.storage.PublicationRecovery
+import com.maglev.engine.storage.TorrentPublications
 import com.maglev.engine.storage.MediaScanPaths
 import com.maglev.engine.storage.DownloadTree
 import com.maglev.engine.storage.StorageManager
@@ -449,6 +451,7 @@ object EngineHost {
     /** A one-off grant only reopens short copies to that exact tree, including torrent subfolders. */
     fun retryPickedCopies(tree: String) {
         copyFailures.picked(tree)
+        ctx?.let(::retryCopyDeletes)
         setTargetFree(null)
         pollNow()
     }
@@ -3210,25 +3213,61 @@ object EngineHost {
 
     private fun torrentCopyProofs(c: Context, id: String): Map<TorrentPublicationKey, TorrentPublicationReceipt> {
         if (id in unconfirmedTorrentProofRetirements) return emptyMap()
-        val raw = prefs(c).getString(torrentProofKey(id), null) ?: return emptyMap()
-        return runCatching {
-            // Earlier unscoped receipts cannot authorize a delete. The mutable name record cannot
-            // establish which tree those receipts came from.
-            if (!raw.startsWith("[")) return emptyMap()
-            val json = org.json.JSONArray(raw)
-            buildMap {
-                for (i in 0 until json.length()) {
-                    val entry = json.getJSONArray(i)
-                    val key = TorrentPublicationKey(entry.getString(0), entry.getString(1))
-                    val v = entry.optJSONArray(3)
-                    val proof = v?.let {
-                        SafStorageManager.TorrentDocumentProof(it.getString(0), it.getLong(1), it.getLong(2),
-                            it.getLong(3), it.getLong(4), it.getLong(5), it.optLong(6, -1L))
-                    }
-                    put(key, TorrentPublicationReceipt(entry.getString(2), proof))
-                }
+        return TorrentPublications.decode(prefs(c).getString(torrentProofKey(id), null)).toMap()
+    }
+
+    /** Files a removed torrent left in the user's folder because a delete failed. The torrent's own receipts are gone. */
+    private const val COPY_DELETES_KEY = "torrent_copy_deletes"
+    private val copyDeletesLock = Any()
+
+    private fun owedCopyDeletes(c: Context): List<Pair<TorrentPublicationKey, TorrentPublicationReceipt>> =
+        synchronized(copyDeletesLock) { TorrentPublications.decode(prefs(c).getString(COPY_DELETES_KEY, null)) }
+
+    /** False when the change isn't on disk. The previous record is then back in memory too. */
+    private fun changeOwedCopyDeletes(
+        c: Context, change: (List<Pair<TorrentPublicationKey, TorrentPublicationReceipt>>) -> List<Pair<TorrentPublicationKey, TorrentPublicationReceipt>>,
+    ): Boolean = synchronized(copyDeletesLock) {
+        val p = prefs(c)
+        val before = owedCopyDeletes(c)
+        val after = change(before)
+        if (after == before) return@synchronized true
+        if (p.edit().putString(COPY_DELETES_KEY, after.takeIf { it.isNotEmpty() }?.let(TorrentPublications::encode)).commit()) {
+            return@synchronized true
+        }
+        p.edit().putString(COPY_DELETES_KEY, before.takeIf { it.isNotEmpty() }?.let(TorrentPublications::encode)).commit()
+        false
+    }
+
+    /** Drops the record of every file in [tried] that is gone. One that is still there keeps its proof for the next try. */
+    private fun settleCopyDeletes(c: Context, tree: Uri, tried: Collection<SafStorageManager.TorrentDocumentProof>) {
+        val settled = tried.filterNotTo(HashSet()) { SafStorageManager.removalStillOwed(c, tree, it) }
+        if (!changeOwedCopyDeletes(c) { owed -> owed.filterNot { (_, receipt) -> receipt.proof in settled } }) {
+            Log.w(TAG, "could not settle the record of removed copies")
+        }
+    }
+
+    /**
+     * Tries again the deletes that failed when their torrent was removed. Runs once after each start, and when a folder is
+     * picked, which is how lost access comes back. A folder a copy is using is left for the next time.
+     */
+    private fun retryCopyDeletes(c: Context) {
+        for (tree in owedCopyDeletes(c).mapTo(LinkedHashSet()) { it.first.tree }) {
+            val uri = Uri.parse(tree)
+            if (!SafStorageManager.hasPersistedPermission(c, uri)) continue
+            // Torrents write straight into this folder now, so one that was added again may be using the file with no copy
+            // to take its record back. Leaving a file behind is the safe side.
+            if (SafStorageManager.treeToPosixPath(uri)?.let { StorageManager.probeWritable(File(it)) } == true) continue
+            // Only the picked folder is touched, so downloads on the phone can start meanwhile.
+            val staging = StorageManager.stagingDir(c)
+            val targets = copyTargets(staging.path, tree) - cleanupFileTarget(staging)
+            val lease = copying.reserveCleanup(null, targets) ?: continue
+            launchCleanup(lease) {
+                // Read under the reservation: a copy that finished just before may have taken a file back.
+                val proofs = owedCopyDeletes(c).filter { it.first.tree == tree }.mapNotNull { it.second.proof }
+                for (proof in proofs) SafStorageManager.deleteProvenTorrentDocument(c, uri, proof)
+                settleCopyDeletes(c, uri, proofs)
             }
-        }.getOrDefault(emptyMap())
+        }
     }
 
     private fun saveTorrentCopyProofs(
@@ -3237,12 +3276,7 @@ object EngineHost {
         val p = prefs(c)
         val key = torrentProofKey(id)
         val previous = p.getString(key, null)
-        val json = if (proofs.isEmpty()) null else org.json.JSONArray(proofs.map { (slot, receipt) ->
-            val proof = receipt.proof?.let { v ->
-                org.json.JSONArray(listOf(v.uri, v.device, v.inode, v.size, v.modified, v.changed, v.changedNanos))
-            }
-            org.json.JSONArray(listOf(slot.tree, slot.relativePath, receipt.path, proof))
-        }).toString()
+        val json = if (proofs.isEmpty()) null else TorrentPublications.encode(proofs.toList())
         if (previous == json || p.edit().putString(key, json).commit()) {
             unconfirmedTorrentProofRetirements.remove(id)
             return true
@@ -3256,6 +3290,7 @@ object EngineHost {
         var staged: Pair<String, List<String>>? = null
         var copies = emptyList<SafStorageManager.TorrentDocumentProof>()
         var copyTree: Uri? = null
+        var owed = emptyList<Pair<TorrentPublicationKey, TorrentPublicationReceipt>>()
         var savedNames: StorageManager.CopyLocation? = null
         var cleanup: CopyOwners.Cleanup? = null
         var rowRetired = false
@@ -3276,6 +3311,7 @@ object EngineHost {
                         if (deleteFiles && recordedTree != null) {
                             copyTree = Uri.parse(recordedTree)
                             copies = SafStorageManager.torrentProofsInTree(receipts, recordedTree, recordedTree).values.distinct()
+                            owed = receipts.toList().filter { (slot, receipt) -> slot.tree == recordedTree && receipt.proof != null }
                         }
                         staged?.let {
                             val recorded = StorageManager.copyNames(c, id, it.first)
@@ -3304,6 +3340,9 @@ object EngineHost {
                                 awaitingPublication.remove(id)
                                 stagedFreeWitness(c, id, false)
                                 StorageManager.clearFreedAtStop(c, id)
+                                // The torrent's receipts go with it, so the files still to delete are recorded first. A
+                                // delete that fails, or that the process doesn't live to make, can then be tried again.
+                                if (!changeOwedCopyDeletes(c) { (it + owed).distinct() }) Log.w(TAG, "could not record the copies to delete")
                                 forgetTorrentCopyProofs(c, id)
                                 StorageManager.clearCopied(c, id)
                             }
@@ -3326,6 +3365,7 @@ object EngineHost {
                 launchCleanup(lease) {
                     if (c != null && recordedTree != null) {
                         for (proof in toDelete) SafStorageManager.deleteProvenTorrentDocument(c, recordedTree, proof)
+                        settleCopyDeletes(c, recordedTree, toDelete)
                     }
                     if (c != null && stagedFiles != null && copy != null) {
                         freeStagedAsync(c, stagedFiles.first, stagedFiles.second, copy)
@@ -3568,7 +3608,9 @@ object EngineHost {
                     .filterKeys { it.relativePath in rels }
                 val treeUri = Uri.parse(tree)
                 for (proof in selected.values) SafStorageManager.deleteProvenTorrentDocument(c, treeUri, proof)
-                if (selected.isNotEmpty()) saveTorrentCopyProofs(c, id, receipts - selected.keys)
+                // A file that is still there keeps its proof, so removing the torrent with its files can still delete it.
+                val settled = selected.filterValues { !SafStorageManager.removalStillOwed(c, treeUri, it) }
+                if (settled.isNotEmpty()) saveTorrentCopyProofs(c, id, receipts - settled.keys)
             }
             emitStorageStatus()
         }
@@ -5754,6 +5796,7 @@ object EngineHost {
      */
     private fun startSafTempSweep(c: Context) {
         if (!safSweepStarted.compareAndSet(false, true)) return
+        retryCopyDeletes(c)
         val recorded = StorageManager.recordedTemps(c)
         if (recorded.isEmpty()) return
         ioScope.launch {
@@ -5931,24 +5974,40 @@ object EngineHost {
             if (Json.long(f["progress_bytes"]) < Json.long(f["length"])) { error = "Not all files are complete yet"; break }
             if (synchronized(selectionLock) { selectionVersion[id] !== version || work.retired }) return
             val slot = TorrentPublicationKey(treeStr, rel)
-            val previous = receipts[slot]
-            if (previous?.unresolved == true) {
+            // A removed torrent's file that couldn't be deleted is this one's again when it is downloaded anew.
+            val previous = receipts[slot] ?: owedCopyDeletes(c).firstOrNull { (key, receipt) ->
+                key == slot && receipt.proof?.let { SafStorageManager.proofHolds(c, it) } == true
+            }?.second
+            // The process died between saving where this file was going and hearing back from the provider.
+            val recovery = previous?.attempt?.let {
+                SafStorageManager.recoverTorrentPublication(c, tree, previous.path, it, File(folder, rel))
+            }
+            if (recovery == PublicationRecovery.Later) {
+                error = SafStorageManager.UNCHECKED_TORRENT_COPY
+                break
+            }
+            if (previous?.unresolved == true && (recovery == null || recovery == PublicationRecovery.Unproven)) {
                 error = SafStorageManager.UNPROVEN_TORRENT_COPY
                 break
             }
             val destRel = if (prefix.isNotEmpty()) "$prefix/$rel" else rel
             var intentSaved = false
             // A file of the user's in the way gets a free name; the path written is recorded for every later reader.
-            val r = SafStorageManager.copyTorrentFileIntoTree(
+            val finished = (recovery as? PublicationRecovery.Finish)?.let {
+                SafStorageManager.FileCopy(
+                    null, (previous?.path.orEmpty().substringBeforeLast('/', "") + "/" + it.name).trimStart('/'), proof = it.proof,
+                )
+            }
+            val r = finished ?: SafStorageManager.copyTorrentFileIntoTree(
                 c, tree, destRel, File(folder, rel), previous?.path ?: earlier[rel],
-                record = { target ->
+                record = { target, attempt ->
                     copying.allowPublication(work) {
                         synchronized(selectionLock) {
                             if (selectionVersion[id] !== version) false else {
                                 // Durable before the final provider call. A restart cannot treat the
                                 // resulting document as borrowed or create another in the same tree.
                                 val prior = torrentCopyProofs(c, id)
-                                intentSaved = saveTorrentCopyProofs(c, id, prior + (slot to TorrentPublicationReceipt(target)))
+                                intentSaved = saveTorrentCopyProofs(c, id, prior + (slot to TorrentPublicationReceipt(target, attempt = attempt)))
                                 if (intentSaved) StorageManager.recordCopiedFile(c, id, rel, target, treeStr)
                                 intentSaved
                             }
@@ -5998,6 +6057,13 @@ object EngineHost {
                 error = if (r.unproven) SafStorageManager.UNPROVEN_TORRENT_COPY
                     else r.error ?: "Couldn't record the saved file."
                 cutOffBig = r.notWhole && File(folder, rel).length() > FAT32_MAX_FILE
+                break
+            }
+            // The torrent now relies on this file, so an earlier torrent's failed delete must never come back for it.
+            if (written != null && !changeOwedCopyDeletes(c) { owed ->
+                    owed.filterNot { (key, receipt) -> key.tree == treeStr && receipt.path.equals(written, ignoreCase = true) }
+                }) {
+                error = "Couldn't record the saved file."
                 break
             }
             if (written != null) copiedRels.add(written)

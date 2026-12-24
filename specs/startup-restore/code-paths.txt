@@ -17,3 +17,9 @@ native/maglev-core/src/file_health.rs
 native/maglev-core/src/engine/health.rs
 modules/maglev-engine/src/MaglevNativeBridge.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareCard.kt
+app/_layout.tsx
+components/ShareHandoff.tsx
+components/ui/NoticeHost.tsx
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/HandoffWriteGuard.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/ShareHandoff.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/WebViewSupport.kt

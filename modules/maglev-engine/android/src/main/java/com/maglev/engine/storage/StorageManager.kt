@@ -698,18 +698,24 @@ object StorageManager {
     private const val KEY_TEMPS = "saf_temp_uris"
     private val tempLock = Any()
     private fun tempOwnerKey(uri: String) = "saf_temp_owner:$uri"
+    private fun tempNameKey(uri: String) = "saf_temp_name:$uri"
+
+    fun tempOwner(context: Context, uri: String): String? = prefs(context).getString(tempOwnerKey(uri), null)
+    fun tempName(context: Context, uri: String): String? = prefs(context).getString(tempNameKey(uri), null)
 
     /**
      * Remembers a temp document Maglev created in a picked folder, before any byte is written. Startup removes exactly
      * these URIs after an interrupted copy and never anything by name, so a user's own file can't be swept. Written
-     * with commit() so the entry is on disk before the copy can be killed.
+     * with commit() so the entry is on disk before the copy can be killed. [name] is set after a delete failed: only a
+     * document that still has it is that file.
      */
-    fun recordTemp(context: Context, uri: String, owner: String? = null) = synchronized(tempLock) {
+    fun recordTemp(context: Context, uri: String, owner: String? = null, name: String? = null) = synchronized(tempLock) {
         val p = prefs(context)
         val next = HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
         next.add(uri)
         val edit = p.edit().putStringSet(KEY_TEMPS, next)
         if (owner != null) edit.putString(tempOwnerKey(uri), owner)
+        if (name != null) edit.putString(tempNameKey(uri), name)
         edit.commit()
         Unit
     }
@@ -721,7 +727,7 @@ object StorageManager {
     fun forgetTemp(context: Context, uri: String): Boolean = synchronized(tempLock) {
         val p = prefs(context)
         val next = HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
-        next.remove(uri) && p.edit().putStringSet(KEY_TEMPS, next).remove(tempOwnerKey(uri)).commit()
+        next.remove(uri) && p.edit().putStringSet(KEY_TEMPS, next).remove(tempOwnerKey(uri)).remove(tempNameKey(uri)).commit()
     }
 
     internal fun sweepableTemps(uris: Set<String>, cancelled: Set<String>, owner: (String) -> String?): Set<String> =

@@ -5,13 +5,14 @@ import { redirectSystemPath } from '../app/+native-intent';
 import { useEngineStatus } from '../context/EngineContext';
 import { appPath } from '../utils/browserUrl';
 import { onShareWaiting } from '../modules/maglev-engine/src/MaglevQuickShare';
-import { dropPendingShare, isRepickHandoff, takeSharedLink } from '../utils/shareHandoff';
+import { dropPendingShare, isRepickHandoff, keepPendingShare, takeSharedLink } from '../utils/shareHandoff';
 
 /**
  * Opens a link the share card left while the app was already running. At start the same link is read by the start-up
  * routing (app/+native-intent.tsx), so this only catches a link that arrives later: it looks on mount, every time
  * the app comes back to the front, and whenever the card says it left one (the app can stay resumed in split-screen, so
- * an app-state change is not enough). Renders nothing.
+ * an app-state change is not enough). While the downloader starts it only marks the link as seen, so a start longer than
+ * the store's one-minute limit can't lose it. Renders nothing.
  */
 export function ShareHandoff() {
   const router = useRouter();
@@ -25,8 +26,11 @@ export function ShareHandoff() {
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
     const open = () => {
+      if (!ready) {
+        keepPendingShare();
+        return;
+      }
       const link = takeSharedLink();
       if (!link) return;
       // The same routing a shared link always had, so every kind of link lands on the same screen as before.
