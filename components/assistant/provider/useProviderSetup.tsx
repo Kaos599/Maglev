@@ -220,13 +220,16 @@ export function useProviderSetup(opts?: { onExpireCards?: () => void }) {
     [setForm],
   );
 
-  /** Move to editing. From ready, the saved key is filled in so Test model works without pasting it again. */
+  /**
+   * Move to editing. From ready, the saved key is filled in so Test model works without pasting it again, together with
+   * the address it was saved with: the form may still hold another one.
+   */
   const startEdit = useCallback(async () => {
     const wasReady = stateRef.current.kind === 'ready';
     dispatch({ type: 'EDIT' });
     if (wasReady) {
-      const key = await assistantPrefs.readKey(formRef.current.preset);
-      if (key) setForm({ key });
+      const { prefs: saved, key } = await assistantPrefs.readPair();
+      setForm({ ...formFromPrefs(saved, true), key: key ?? '' });
     }
   }, [dispatch, setForm]);
 
