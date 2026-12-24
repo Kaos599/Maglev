@@ -20,7 +20,7 @@ const MB = 1024 * 1024;
 const GB = 1024 * MB;
 
 async function main() {
-  const { sameFields, shareRows, steadyResolvingSecs } = await import('../components/transfers/snapshots.ts');
+  const { sameFields, shareInPlace, shareRows, steadyResolvingSecs } = await import('../components/transfers/snapshots.ts');
   const { lowSpaceWarning, usableFreeOf } = await import('../components/transfers/lowSpace.ts');
   const { ADMISSION_RESERVE_BYTES } = await import('../utils/admission.ts');
   const { smoothRate } = await import('../utils/rates.ts');
@@ -49,6 +49,20 @@ async function main() {
   check('shareRows: an added row is a change', shareRows(prev, [{ id: 'a', v: 1 }, { id: 'b', v: 2 }, { id: 'c', v: 0 }]).length === 3);
   const empty = [];
   check('shareRows: empty to empty returns the previous array', shareRows(empty, []) === empty);
+
+  // ---- shareInPlace (the files, peers and trackers of the download page: a new object for every one each second)
+  const f0 = { index: 0, path: 'a', progressBytes: 5 };
+  const f1 = { index: 1, path: 'b', progressBytes: 0 };
+  const files = [f0, f1];
+  check('shareInPlace: an unchanged list returns the previous array', shareInPlace(files, [{ ...f0 }, { ...f1 }]) === files);
+  const moved = shareInPlace(files, [{ ...f0, progressBytes: 6 }, { ...f1 }]);
+  check('shareInPlace: a changed file is the new object with its new bytes', moved !== files && moved[0] !== f0 && moved[0].progressBytes === 6);
+  check('shareInPlace: the file beside it keeps its object', moved[1] === f1);
+  check('shareInPlace: longer and shorter lists are changes', shareInPlace(files, [{ ...f0 }]).length === 1 && shareInPlace(files, [{ ...f0 }, { ...f1 }, { index: 2 }]).length === 3);
+  check('shareInPlace: a field that went away is a change', shareInPlace([{ url: 'x', onDiskBytes: 3 }], [{ url: 'x' }])[0].onDiskBytes === undefined);
+  const twins = shareInPlace([{ url: 'x' }, { url: 'x' }], [{ url: 'x' }, { url: 'x' }]);
+  check('shareInPlace: two equal rows stay two objects (their list keys are made per object)', twins[0] !== twins[1]);
+  check('shareInPlace: the first list has nothing to share', shareInPlace(undefined, files) === files);
 
   // ---- steadyResolvingSecs
   check('steady: null stays null', steadyResolvingSecs(null) === null && steadyResolvingSecs(undefined) === null);

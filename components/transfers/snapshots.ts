@@ -61,6 +61,23 @@ export function shareRows<T extends { id: string }>(prev: readonly T[], next: re
 }
 
 /**
+ * The same for lists of flat records that keep their places (a torrent's files, peers and trackers): each one that is
+ * equal to the record that was in its place is that record. Compared by place, not by a key, because two peers or
+ * trackers can be equal and must stay two objects.
+ */
+export function shareInPlace<T extends object>(prev: T[] | undefined, next: T[]): T[] {
+  if (!prev) return next;
+  let changed = prev.length !== next.length;
+  const out = next.map((n, i) => {
+    const p = prev[i];
+    if (p && sameFlat(p as Record<string, unknown>, n as Record<string, unknown>)) return p;
+    changed = true;
+    return n;
+  });
+  return changed ? out : prev;
+}
+
+/**
  * Seconds a magnet has looked for peers, in steps for the Transfers list: 5 s for the first minute,
  * 15 s up to ten minutes, then whole minutes. Rounded down, so the shown time is never more than the
  * real one. The row then changes every few seconds instead of every second (a per-second change keeps
