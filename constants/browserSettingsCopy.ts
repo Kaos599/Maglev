@@ -151,6 +151,15 @@ export const browserSettingsCopy = {
     namePage: 'Name found files after the page',
     namePageSubtitle: "When a file's own name means nothing.",
     filesButton: 'Show Files button',
+    filesButtonPlace: 'Files button place',
+    filesButtonPlaces: {
+      'top-left': 'Top left',
+      'top-right': 'Top right',
+      'middle-left': 'Middle left',
+      'middle-right': 'Middle right',
+      'bottom-left': 'Bottom left',
+      'bottom-right': 'Bottom right',
+    },
     filesButtonSubtitle: "Floats over web pages. Hold and drag to move it. Files is always in the page's ⋮ menu too.",
   },
   sites: {

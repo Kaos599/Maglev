@@ -1,8 +1,10 @@
 import React from 'react';
+import { I18nManager } from 'react-native';
 import { Stack } from 'expo-router';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { ListRow, Toggle } from '../../components/ui';
-import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { Card, ChipGroup, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { FILES_BUTTON_PLACES, placeOfSpot, spotForPlace } from '../../utils/browser/filesButton';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 
 /** The browser switches too small for a page each: the found files list and its button, and trying https first. */
@@ -33,6 +35,14 @@ export default function BrowserMoreSettings() {
             accessory={<Toggle value={prefs.showFilesButton} onValueChange={(showFilesButton) => setPrefs({ showFilesButton })} accessibilityLabel={c.filesButton} />}
           />
         </Card>
+        {prefs.showFilesButton ? (
+          <ChipGroup
+            label={c.filesButtonPlace}
+            options={FILES_BUTTON_PLACES.map((value) => ({ value, label: c.filesButtonPlaces[value] }))}
+            value={placeOfSpot(prefs.filesButtonSpot, I18nManager.isRTL)}
+            onChange={(place) => setPrefs({ filesButtonSpot: spotForPlace(place, I18nManager.isRTL) })}
+          />
+        ) : null}
       </Section>
 
       <Section title={browserSettingsCopy.headers.security}>

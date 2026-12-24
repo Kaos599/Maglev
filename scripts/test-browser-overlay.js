@@ -142,6 +142,15 @@ for (const f of ['FoundDownload', 'StreamSheet']) {
   const tight = s.spotToPoint({ side: 'right', y: 1 }, flat, size, 12);
   const tc = s.clampPoint(500, 500, flat, size, 12);
   check('a page area too short for the margins still keeps the button inside', tight.y >= 0 && tight.y + 44 <= 60 && tc.y + 44 <= 60 && tc.x + 120 <= 400);
+  // Moving it needs no drag: Settings has the same places as chips.
+  const places = s.FILES_BUTTON_PLACES;
+  check('six places, each the spot it names', places.length === 6 && JSON.stringify(s.spotForPlace('top-left', false)) === '{"side":"left","y":0}' && JSON.stringify(s.spotForPlace('middle-right', false)) === '{"side":"right","y":0.5}');
+  check('the default is the bottom right chip', s.placeOfSpot(s.DEFAULT_FILES_BUTTON_SPOT, false) === 'bottom-right');
+  check('every place reads back as itself, in both directions of text', places.every((p) => [false, true].every((rtl) => s.placeOfSpot(s.spotForPlace(p, rtl), rtl) === p)));
+  check('in a right-to-left language a chip names the side seen on screen', s.spotForPlace('top-left', true).side === 'right');
+  check('a height it was dragged to matches no chip', s.placeOfSpot({ side: 'left', y: 0.37 }, false) === null);
+  const more = read('app/settings/browser-more.tsx');
+  check('Settings offers the places while the button is on', /prefs\.showFilesButton \? \(\s*<ChipGroup/.test(more) && /value=\{placeOfSpot\(prefs\.filesButtonSpot, I18nManager\.isRTL\)\}/.test(more) && /spotForPlace\(place, I18nManager\.isRTL\)/.test(more));
   check('the other side of left is right', s.otherSide('left') === 'right' && s.otherSide('right') === 'left');
   if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
   console.log('\nall ok');
