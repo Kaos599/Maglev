@@ -1,14 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, I18nManager, StyleSheet, Text, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector, useExclusiveGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../../context/ThemeContext';
+import { useEngineNotice } from '../../context/EngineContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { foundTray } from '../../constants/copy';
 import { Button } from '../ui';
 import { useMotion } from '../ui/useMotion';
+import { useNoticeObstacle } from '../ui/noticeObstacles';
 import { clampPoint, otherSide, pointToSpot, spotToPoint, type FilesButtonSpot, type Size } from '../../utils/browser/filesButton';
 
 export interface FilesButtonProps {
@@ -53,10 +55,13 @@ const onScreen = (s: FilesButtonSpot): FilesButtonSpot => (RTL ? { side: otherSi
  * worklet on the UI thread (react-native-worklets scheduleOnRN for the haptic, the state and the stored spot), so the
  * button follows the finger even while the JS thread is busy with the page.
  */
-export function FilesButton({ label, accessibilityLabel, showButton, spot, onMove, onOpen, hint, beside }: FilesButtonProps) {
+export function FilesButton({ label, accessibilityLabel, showButton, spot, onMove, onOpen, hint: found, beside }: FilesButtonProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { disabled, base, easing } = useMotion();
+  // The app's notice is lifted to about where the hint sits, so the hint waits for it to go.
+  const { notice } = useEngineNotice();
+  const hint = notice ? null : found;
   const [area, setArea] = useState<Size>(NONE);
   const [group, setGroup] = useState<Size>(NONE);
   const [dragging, setDragging] = useState(false);
@@ -71,6 +76,17 @@ export function FilesButton({ label, accessibilityLabel, showButton, spot, onMov
   const still = useSharedValue(disabled);
   const ready = area.w > 0 && area.h > 0 && group.w > 0 && group.h > 0;
   const place = onScreen(spot);
+  // The app's notice stays clear of the button and the chip beside it, wherever they rest.
+  const areaRef = useRef<ComponentRef<typeof View>>(null);
+  useNoticeObstacle(
+    areaRef,
+    (areaY) => {
+      if (!ready) return null;
+      const top = areaY + spotToPoint(place, area, group, EDGE).y;
+      return { top, bottom: top + group.h };
+    },
+    `${ready}:${spot.y}:${area.h}:${group.h}`,
+  );
 
   // Tap and screen reader callbacks run on the JS thread and read the latest values through a ref.
   const live = useRef({ onMove, onOpen, settleTo: null as FilesButtonSpot | null });
@@ -188,6 +204,8 @@ export function FilesButton({ label, accessibilityLabel, showButton, spot, onMov
 
   return (
     <View
+      ref={areaRef}
+      collapsable={false}
       style={styles.area}
       pointerEvents="box-none"
       onLayout={(e: LayoutChangeEvent) => {
