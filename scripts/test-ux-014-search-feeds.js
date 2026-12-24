@@ -173,6 +173,26 @@ async function notices() {
   a.up = true;
   await a.add('b');
   check('an add that works replaces the stopped notice', added(a), a.notice?.message);
+
+  // A removal's Undo has no time limit of its own; a batch's ends at `expiresAt`.
+  for (const [name, expiresAt, ms] of [['removal', undefined, null], ['batch', Date.now() + 8000, 8000]]) {
+    a = noticeApp();
+    a.up = true;
+    a.showNotice({ message: 'Removed X.', actionLabel: 'Undo', onAction() {}, expiresAt }, ms);
+    await a.add();
+    check(`an add leaves a ${name} Undo up`, a.notice?.actionLabel === 'Undo', a.notice?.message);
+    a.showNotice({ message: 'Following Y.', actionLabel: 'Open Feeds', onAction() {} });
+    await a.flush();
+    check(`so does any plain confirmation (${name})`, a.notice?.actionLabel === 'Undo', a.notice?.message);
+    a.remove();
+    await a.flush();
+    check(`the add is said once the ${name} Undo ends`, added(a), a.notice?.message);
+  }
+  a = noticeApp();
+  a.showNotice({ message: 'Removed X.', actionLabel: 'Undo', onAction() {} }, null);
+  a.showNotice({ message: "Couldn't pause.", error: true });
+  await a.flush();
+  check('an error still shows at once', a.notice?.message === "Couldn't pause.", a.notice?.message);
 }
 
 notices().then(() => {
