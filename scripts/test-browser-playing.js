@@ -294,6 +294,126 @@ async function main() {
     assert.deepStrictEqual(f.last(), [[], []]);
   });
 
+  check('a renewed playlist address is the one that is named', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    for (const token of ['old', 'new']) {
+      f.open(video, 'blob:https://site.test/' + token);
+      f.load([cdn + 'v/master.m3u8?token=' + token, HLS]);
+      f.load([cdn + 'v/720/index.m3u8?token=' + token, HLS], [cdn + 'v/720/1.ts']);
+      f.play(video);
+      assert.deepStrictEqual(f.last(), [[], [cdn + 'v/master.m3u8?token=' + token]]);
+      video.paused = true;
+      f.fire(video, 'emptied');
+      f.tick(3000);
+    }
+  });
+  check('a live playlist asked for with a new query each time is one playlist', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    f.open(video, 'blob:https://site.test/live');
+    for (let i = 0; i < 60; i++) f.load([cdn + 'live/index.m3u8?part=' + i, HLS], [cdn + 'live/s' + i + '.ts']);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[], [cdn + 'live/index.m3u8?part=0']]);
+    video.paused = true;
+    f.fire(video, 'emptied');
+    hls(f, 'next', video);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[], [cdn + 'next/master.m3u8']]);
+  });
+  check('two videos at one path: the one fetched ahead does not take the name', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    f.open(video, 'blob:https://site.test/one');
+    f.load([cdn + 'v/list.m3u8?id=1', HLS]);
+    f.load([cdn + 'v/one/index.m3u8', HLS]);
+    f.load([cdn + 'v/list.m3u8?id=2', HLS]);
+    f.load([cdn + 'v/two/index.m3u8', HLS]);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[], [cdn + 'v/list.m3u8?id=1']]);
+  });
+  check('a playlist with no request below it is not guessed, even when it is the only one', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    f.load([cdn + 'preview/x.m3u8', HLS]);
+    f.open(video, 'blob:https://site.test/other');
+    f.load(['https://seg.test/1.m4s']);
+    f.play(video);
+    assert.deepStrictEqual(f.last() ?? [[], []], [[], []]);
+  });
+  check('a playlist nobody claimed leaves another one unnamed, before or after it', () => {
+    for (const order of [['a', 'b'], ['b', 'a']]) {
+      const f = openFrame(assemble), video = media('VIDEO', '');
+      f.open(video, 'blob:https://site.test/a');
+      for (const name of order) {
+        f.load([cdn + name + '/master.m3u8', HLS]);
+        // The segments of the first stream live somewhere else, so nothing tells it apart from one fetched ahead.
+        f.load(name === 'a' ? ['https://seg.test/1.jpg'] : [cdn + 'b/720/index.m3u8', HLS]);
+      }
+      f.play(video);
+      f.load([cdn + 'b/720/1.ts']);
+      f.pause(video);
+      f.play(video);
+      assert.deepStrictEqual(f.last() ?? [[], []], [[], []]);
+    }
+  });
+  check('a stream given up before it played does not block the next one', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    hls(f, 'a', video);
+    f.fire(video, 'emptied');
+    hls(f, 'b', video);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[], [cdn + 'b/master.m3u8']]);
+  });
+  check('a player is named at its first play, so what the page fetched before its own playlist is no name', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    f.open(video, 'blob:https://site.test/main');
+    f.load([cdn + 'preview/master.m3u8', HLS]);
+    f.load([cdn + 'preview/360/index.m3u8', HLS]);
+    f.tick(5000);
+    f.load([cdn + 'main/master.m3u8', HLS]);
+    f.load([cdn + 'main/720/index.m3u8', HLS]);
+    f.play(video);
+    assert.deepStrictEqual(f.last() ?? [[], []], [[], []]);
+  });
+
+  console.log('pages with many players');
+  check('32 clips that never played leave room for the one that does, and for a stream', () => {
+    const f = openFrame(assemble);
+    for (let i = 0; i < 40; i++) f.fire(media('VIDEO', cdn + 'p' + i + '.mp4'), 'loadstart');
+    f.play(media('VIDEO', cdn + 'main.mp4'));
+    assert.deepStrictEqual(f.last(), [[cdn + 'main.mp4'], []]);
+    const video = media('VIDEO', '');
+    hls(f, 'a', video);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[cdn + 'main.mp4'], [cdn + 'a/master.m3u8']]);
+  });
+  check('clips that played and stopped make room again', () => {
+    const f = openFrame(assemble);
+    for (let i = 0; i < 40; i++) { const clip = media('VIDEO', cdn + 'p' + i + '.mp4'); f.play(clip); f.pause(clip); }
+    const video = media('VIDEO', '');
+    hls(f, 'a', video);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[], [cdn + 'a/master.m3u8']]);
+  });
+  check('a player over the limit is marked once others go', () => {
+    const f = openFrame(assemble), wall = [];
+    for (let i = 0; i < 32; i++) { wall.push(media('VIDEO', 'blob:https://site.test/w' + i)); f.fire(wall[i], 'loadstart'); }
+    const main = media('VIDEO', cdn + 'main.mp4');
+    f.play(main);
+    assert.deepStrictEqual(f.said, []);
+    for (const v of wall) v.isConnected = false;
+    f.fire(wall[0], 'emptied');
+    f.tick(5000);
+    assert.deepStrictEqual(f.last(), [[cdn + 'main.mp4'], []]);
+  });
+  check('a camera or worker stream is not the address its element had before', () => {
+    const f = openFrame(assemble);
+    const video = media('VIDEO', '', { src: cdn + 'loop.mp4', srcObject: {}, getAttribute: (a) => (a === 'src' ? cdn + 'loop.mp4' : null) });
+    f.play(video);
+    assert.deepStrictEqual(f.last() ?? [[], []], [[], []]);
+    const stream = media('VIDEO', '');
+    hls(f, 'a', stream);
+    f.play(stream);
+    assert.deepStrictEqual(f.last() ?? [[], []], [[], []], 'two players of unknown source');
+  });
+
   console.log('two players');
   check('two files: only the one that plays', () => {
     const f = openFrame(assemble), one = media('VIDEO', cdn + 'one.mp4'), two = media('VIDEO', cdn + 'two.mp4');
