@@ -169,7 +169,8 @@ fn range_206_matches(resp: &reqwest::Response, offset: u64, length: u64) -> bool
     )
 }
 
-/// Check the declared media type before buffering or streaming. Binary data can start with markup.
+/// True when the reply is labelled a web page. A label alone is weak: PHP puts it on keys and segments too, so
+/// [`fetch_vec_in`] also looks at the bytes. Binary data can start with markup, so the bytes alone are not enough either.
 pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
     resp.headers().get_all(CONTENT_TYPE).iter().any(|value| {
         let mime = value.as_bytes().split(|b| *b == b';').next().unwrap_or_default().trim_ascii();
@@ -218,12 +219,11 @@ async fn fetch_vec_in(
     budget: Option<(&super::ByteBudget, usize)>,
 ) -> Result<Vec<u8>, FetchFail> {
     let mut resp = open(ctx, url, range).await?;
-    if is_page_response(&resp) {
-        return Err(FetchFail::Page);
-    }
+    let labelled_page = is_page_response(&resp);
+    let too_big = || if labelled_page { FetchFail::Page } else { FetchFail::TooBig };
     let promised = range.map(|(_, l)| l).or_else(|| resp.content_length());
     if promised.map(|p| p > cap).unwrap_or(false) {
-        return Err(FetchFail::TooBig);
+        return Err(too_big());
     }
     // With no stated size the whole `cap` is taken and allocated at once: the bytes counted are then the most the
     // body can grow to, and the buffer is never reallocated (a doubling `Vec` could hold more than it counts). Pages
@@ -237,9 +237,12 @@ async fn fetch_vec_in(
     let mut out: Vec<u8> = Vec::with_capacity(reserve as usize);
     while let Some(chunk) = resp.chunk().await.map_err(FetchFail::Body)? {
         if (out.len() + chunk.len()) as u64 > cap {
-            return Err(FetchFail::TooBig);
+            return Err(too_big());
         }
         out.extend_from_slice(&chunk);
+    }
+    if labelled_page && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
+        return Err(FetchFail::Page);
     }
     if let Some(p) = promised {
         if (out.len() as u64) != p {
@@ -266,11 +269,11 @@ pub async fn fetch_text(ctx: &ReqCtx, url: &str) -> Result<(String, String), Fet
     Ok((playlist_text(&out)?, final_url))
 }
 
-/// Decode playlist responses separately from binary segments and keys.
-fn playlist_text(bytes: &[u8]) -> Result<String, FetchFail> {
-    let text = String::from_utf8_lossy(bytes);
-    // A server can label a real playlist as HTML or return a login page with a media label.
-    // Only a document marker at the start counts. A title inside a playlist may contain markup.
+/// How much of a labelled segment or key is read for a document marker: room for a few leading comments.
+const PAGE_START_BYTES: usize = 4096;
+
+/// True when `text` opens a web page. Only a document marker at the start counts.
+fn is_document(text: &str) -> bool {
     let mut start = text.trim_start_matches('\u{feff}').trim_start();
     if let Some((_, rest)) = start.strip_prefix("<?xml ").and_then(|s| s.split_once("?>")) {
         start = rest.trim_start();
@@ -281,11 +284,19 @@ fn playlist_text(bytes: &[u8]) -> Result<String, FetchFail> {
     if let Some((tag, _)) = start.split_once('>') {
         let mut words = tag.split_ascii_whitespace();
         let first = words.next().unwrap_or_default();
-        if first.eq_ignore_ascii_case("<html")
-            || (first.eq_ignore_ascii_case("<!doctype") && words.next().is_some_and(|s| s.eq_ignore_ascii_case("html")))
-        {
-            return Err(FetchFail::Page);
-        }
+        return first.eq_ignore_ascii_case("<html")
+            || (first.eq_ignore_ascii_case("<!doctype") && words.next().is_some_and(|s| s.eq_ignore_ascii_case("html")));
+    }
+    false
+}
+
+/// Decode playlist responses separately from binary segments and keys.
+fn playlist_text(bytes: &[u8]) -> Result<String, FetchFail> {
+    let text = String::from_utf8_lossy(bytes);
+    // A server can label a real playlist as HTML or return a login page with a media label, so the label is not used.
+    // A title inside a playlist may contain markup.
+    if is_document(&text) {
+        return Err(FetchFail::Page);
     }
     Ok(text.into_owned())
 }

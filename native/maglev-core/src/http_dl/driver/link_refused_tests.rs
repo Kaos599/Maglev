@@ -952,6 +952,16 @@ async fn serve_hls() -> u16 {
     serve_media("video/mp4", false).await
 }
 
+const ENC_KEY: &[u8; 16] = b"0123456789abcdef";
+
+/// One AES-128 segment as `/enc.m3u8` describes it.
+fn encrypted(plain: &[u8]) -> Vec<u8> {
+    use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+    let mut iv = [0u8; 16];
+    iv[15] = 1;
+    cbc::Encryptor::<aes::Aes128>::new(ENC_KEY.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(plain)
+}
+
 /// Serve identical bytes with different labels so body guessing cannot satisfy these cases.
 async fn serve_media(mime: &'static str, partial: bool) -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -1010,6 +1020,10 @@ async fn serve_media(mime: &'static str, partial: bool) -> u16 {
                         }
                         (mime, b"<html>\0B".to_vec())
                     }
+                    "/enc.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.php\",IV=0x00000000000000000000000000000001\n#EXTINF:4,\nenc-a.ts\n#EXTINF:4,\nenc-b.ts\n#EXT-X-ENDLIST\n".to_vec()),
+                    "/key.php" => (mime, ENC_KEY.to_vec()),
+                    "/enc-a.ts" => (mime, encrypted(b"<html>\0A")),
+                    "/enc-b.ts" => (mime, encrypted(b"<html>\0B")),
                     "/s0.ts" => ("video/mp2t", ts_packet(1)),
                     "/s1.ts" => ("video/mp2t", ts_packet(2)),
                     _ => ("video/mp4", vec![9u8; 500]),
@@ -1113,6 +1127,12 @@ async fn media_mime_keeps_mislabeled_hls_child() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn media_mime_keeps_mislabeled_dash_manifest() {
     media_case("mislabeled.mpd", "video/mp4", false, false).await;
+}
+
+/// PHP labels everything `text/html` unless told otherwise, so a real key and real segments often carry that label.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_keeps_a_key_and_segments_labelled_as_a_page() {
+    media_case("enc.m3u8", "text/html; charset=UTF-8", false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
