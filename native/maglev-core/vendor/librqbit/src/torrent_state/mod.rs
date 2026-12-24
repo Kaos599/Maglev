@@ -116,6 +116,8 @@ pub(crate) struct ManagedTorrentOptions {
     pub allow_overwrite: bool,
     /// MAGLEV PATCH (hunk 27): see `AddTorrentOptions::keep_missing_files`.
     pub keep_missing_files: bool,
+    /// MAGLEV PATCH: see `AddTorrentOptions::private_discovery`.
+    pub private_discovery: bool,
     pub output_folder: PathBuf,
     pub ratelimits: LimitsConfig,
     pub initial_peers: Vec<SocketAddr>,
@@ -226,6 +228,11 @@ impl ManagedTorrentShared {
     pub(crate) fn client_name_and_version(&self) -> &str {
         &self.client_name_and_version
     }
+
+    /// MAGLEV PATCH: true when the metadata says private, or the torrent was added with a restriction the metadata lacks.
+    pub(crate) fn is_private(&self, metadata: &TorrentMetadata) -> bool {
+        self.options.private_discovery || metadata.info.info().private
+    }
 }
 
 pub struct ManagedTorrent {
@@ -260,6 +267,16 @@ impl ManagedTorrent {
     /// The resolved on-disk folder this torrent's files are written under.
     pub fn output_folder(&self) -> &Path {
         &self.shared.options.output_folder
+    }
+
+    /// MAGLEV PATCH: true when this torrent may use only its own tracker, because its metadata says so or because it was
+    /// added with `AddTorrentOptions::private_discovery`. None while neither is known.
+    pub fn maglev_private(&self) -> Option<bool> {
+        let metadata = self.metadata.load();
+        match metadata.as_ref() {
+            Some(m) => Some(self.shared.is_private(m)),
+            None => self.shared.options.private_discovery.then_some(true),
+        }
     }
 
     pub fn with_metadata<R>(

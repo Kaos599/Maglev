@@ -1,6 +1,6 @@
 // Remembers, per info hash, the pages an add came from, so a magnet that never finds peers can offer them later.
-import { kvGet, kvSet } from '../prefs/kv.ts';
-import { infoHashFromMagnet } from './magnet.ts';
+import { kvGet, kvRemove, kvSet } from '../prefs/kv.ts';
+import { infoHashFromMagnet, privateMagnet } from './magnet.ts';
 
 export interface AddedFrom {
   /** The source's page for the result. */
@@ -42,7 +42,12 @@ export function torrentUrlFromMagnet(magnet: string): string | undefined {
 
 /** Saves the `xs` link of a magnet under the magnet's own hash. */
 export function noteMagnetSource(magnet: string): void {
-  noteAddedFrom(infoHashFromMagnet(magnet), { torrentUrl: torrentUrlFromMagnet(magnet) });
+  const hash = infoHashFromMagnet(magnet);
+  if (hash && privateMagnet(magnet)) {
+    kvRemove(KEY(hash));
+    return;
+  }
+  noteAddedFrom(hash, { torrentUrl: torrentUrlFromMagnet(magnet) });
 }
 
 export function addedFrom(infoHash: string): AddedFrom {

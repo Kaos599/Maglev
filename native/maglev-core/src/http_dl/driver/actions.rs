@@ -34,6 +34,8 @@ impl Downloads {
             .as_deref()
             .map(sanitize_filename)
             .map(|n| if let Some(ext) = convert_ext { with_extension(&n, ext) } else { n });
+        let page_url = clean_page_url(opts.page_url.as_deref());
+        let from_read = opts.from_read && page_url.is_some();
         let should_sort = opts.sort.unwrap_or_else(|| self.sort_config.lock().enabled);
         // A playlist or album's own folder. A sorted download puts it inside the type folder once that is known (after the
         // probe); an unsorted one has it now, below the download folder.
@@ -119,9 +121,10 @@ impl Downloads {
                 segments: opts.segments.unwrap_or(1),
                 start_paused: opts.paused && block.is_none(),
                 allow_lan: opts.allow_lan,
-                page_url: clean_page_url(opts.page_url.as_deref()),
+                page_url,
                 // Only meaningful with a page to read again; without one there is nothing to mark.
-                from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
+                from_read,
+                photo_suffix: opts.photo_suffix && from_read,
                 origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
                 sound: opts.sound,
                 stats: opts.stats.clone().and_then(StatsTag::cleaned),

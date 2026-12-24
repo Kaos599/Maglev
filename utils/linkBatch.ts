@@ -6,6 +6,7 @@ import { isPlaylistUrl } from './videoPlaylist.ts';
 import { isVideoLink } from './videoSites.ts';
 import { findFinishedDownload } from './alreadyDownloaded.ts';
 import { hostOf, isOwnNetworkHost } from './ownNetwork.ts';
+import { privateFileHash } from './search/magnet.ts';
 
 export type FoundKind =
   | 'torrent'
@@ -181,7 +182,8 @@ function describe(raw: string): Omit<FoundLink, 'times'> | null {
   const file = lastSegment(url);
   if (isPlaylistUrl(url)) return { url, key, kind: 'playlist', name: null, ticked: false };
   if (isOwnNetworkHost(hostOf(url))) return { url, key, kind: 'own_network', name: null, ticked: false };
-  if (/\.torrent$/i.test(path)) return { url, key, kind: 'torrent_file', name: file.replace(/\.torrent$/i, '') || null, ticked: true };
+  // A private search result's file link says so itself, whatever its address looks like.
+  if (/\.torrent$/i.test(path) || privateFileHash(url)) return { url, key, kind: 'torrent_file', name: file.replace(/\.torrent$/i, '') || null, ticked: true };
   if (isVideoLink(url)) return { url, key, kind: 'video', name: null, ticked: true };
   if (/\.(?:m3u8|mpd)$/i.test(path)) return { url, key, kind: 'stream', name: file || null, ticked: true };
   if (/\.[a-z0-9]{1,6}$/i.test(file)) return { url, key, kind: 'file', name: file, ticked: true };
@@ -200,6 +202,8 @@ export function extractLinks(text: string): FoundLink[] {
     const seen = at.get(d.key);
     if (seen !== undefined) {
       out[seen].times++;
+      // The same address with and without a private result's restriction: the restriction stays.
+      if (privateFileHash(d.url) && !privateFileHash(out[seen].url)) out[seen] = { ...d, times: out[seen].times };
       return;
     }
     at.set(d.key, out.length);

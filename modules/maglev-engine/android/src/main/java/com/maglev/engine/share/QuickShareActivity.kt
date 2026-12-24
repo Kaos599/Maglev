@@ -168,6 +168,13 @@ class QuickShareActivity : Activity() {
         // With a debrid service connected, a magnet is not read from peers before the user chose where it downloads: it goes
         // straight to the default service, or opens Add torrent where the choice is made. The card reads nothing.
         if (cls.kind == ShareKind.MAGNET) {
+            val restricted = cls.source?.trim()?.substringAfter('?', "")?.split('&')?.any {
+                it == "x.maglev.private=1" || it == "x.maglev.private=unknown"
+            } == true
+            if (restricted) {
+                openMaglev(null)
+                return
+            }
             when (val route = ShareDebrid.routeFor(applicationContext, QuickSharePrefs.addWithoutAsking(applicationContext) && !fromBrowser)) {
                 ShareDebrid.Route.Maglev -> {}
                 ShareDebrid.Route.OpenAdd -> { openMaglev(null); return }

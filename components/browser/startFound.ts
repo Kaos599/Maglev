@@ -4,6 +4,7 @@
  * The engine and the header builder are passed in so the function runs without React or native modules.
  */
 import type { DownloadOptions, EngineResult, UrlProbe } from '../../modules/maglev-engine/src/MaglevEngine.types';
+import { mediaName } from './defaultName';
 import { pageUrlOption } from './pageUrlOption';
 
 export interface StartDeps {
@@ -16,10 +17,18 @@ export async function startFound(
   deps: StartDeps,
   t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean },
   extra: Pick<DownloadOptions, 'name' | 'folder' | 'stats' | 'paused' | 'queued'> = {},
+  suggestName?: (probe: UrlProbe) => string | undefined,
 ): Promise<{ ok: true; id: string } | { ok: false; code?: string; debugMessage?: string }> {
   const headers = await deps.headersFor(t);
   const probe = await deps.probeUrl(t.url, { headers });
   if (!probe.ok) return { ok: false, code: probe.code, debugMessage: probe.debugMessage };
-  const res = await deps.startDownload(t.url, { headers, ...pageUrlOption(t.pageUrl), ...extra });
+  // The browser may have found the URL before the server sent a media type.
+  const suggested = extra.name || suggestName?.(probe);
+  const original = suggested || probe.name;
+  const name = original && mediaName(original, probe.contentType);
+  const res = await deps.startDownload(t.url, {
+    headers, ...pageUrlOption(t.pageUrl), ...extra,
+    ...(name && (suggested || name !== original) ? { name } : {}),
+  });
   return res.ok ? { ok: true, id: res.id } : { ok: false, code: res.code, debugMessage: res.debugMessage };
 }

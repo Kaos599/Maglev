@@ -7,7 +7,7 @@
 import { isCloudflareChallenge } from './challenge.ts';
 import { clearanceForSite, dropClearance } from './clearance.ts';
 import { decodeWindows1251, isWindows1251 } from './charset.ts';
-import { guardedFetch } from '../guardedFetch.ts';
+import { guardedFetch, readCapped, stoppable } from '../guardedFetch.ts';
 
 export const APP_VERSION = '0.1.0';
 export const USER_AGENT = `Maglev/${APP_VERSION} (Android)`;
@@ -53,16 +53,20 @@ export const API_KEY_REFUSED_MESSAGE = 'This source refused the search. Check it
 /** Words a bot-check page carries (DDoS-Guard, Cloudflare, captcha walls). A plain maintenance page has none. */
 const BOT_CHECK_MARKERS = /ddos-guard|ddos guard|cloudflare|cf-chl|challenge-platform|just a moment|checking your browser|captcha|attention required|enable javascript and cookies|sucuri|verify you are human/i;
 
+/** The most one page or JSON answer may hold, so an endless or huge reply never fills the phone's memory. */
+const MAX_TEXT_BYTES = 32 * 1024 * 1024;
+
 export async function httpText(url: string, opts: HttpOptions): Promise<string> {
   const headers: Record<string, string> = { ...opts.headers, Accept: opts.accept };
   if (opts.contentType) headers['Content-Type'] = opts.contentType;
   // The cleared host whose check the answering hop used, if any.
   const last: { clearedHost: string | null } = { clearedHost: null };
   let res: Response;
+  const request = stoppable(opts.signal);
   try {
     res = await guardedFetch(url, {
       method: opts.method ?? 'GET',
-      signal: opts.signal,
+      signal: request.signal,
       headers,
       body: opts.body,
       allowOwnStart: opts.allowOwnStart,
@@ -79,9 +83,13 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
   const type = res.headers.get('content-type') ?? '';
   let text: string;
   try {
-    // fetch().text() always reads UTF-8; some Cyrillic sites still answer in windows-1251.
-    text = isWindows1251(type) ? decodeWindows1251(new Uint8Array(await res.arrayBuffer())) : await res.text();
+    const bytes = await readCapped(res, MAX_TEXT_BYTES, request.stop);
+    if (!bytes) throw new ProviderError('parse', 'Unexpected response');
+    // Decoded once, from all the bytes, so a character split between two pieces stays whole. UTF-8 unless the site
+    // says otherwise: some Cyrillic sites still answer in windows-1251.
+    text = isWindows1251(type) ? decodeWindows1251(bytes) : new TextDecoder().decode(bytes);
   } catch (e) {
+    if (e instanceof ProviderError) throw e;
     if (opts.signal.aborted) throw new ProviderError('cancelled', 'Canceled');
     throw new ProviderError('network', e instanceof Error ? e.message : 'Network error');
   }

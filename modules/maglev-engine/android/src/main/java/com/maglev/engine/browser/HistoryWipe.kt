@@ -57,6 +57,8 @@ object HistoryWipe {
                 db.close()
             }
             bumpWipeCount(context)
+            // Icons of often-visited sites would say where the person had been.
+            SiteIcons.forgetFrequent(context.applicationContext)
         } catch (_: Throwable) {
         }
     }

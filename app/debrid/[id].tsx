@@ -139,7 +139,7 @@ export default function DebridScreen() {
   }, [job, choices, adding, picked, busy, showNotice]);
 
   const copyMagnet = useCallback(async () => {
-    if (!job) return;
+    if (!job || job.privateDiscovery) return;
     setMoreOpen(false);
     const magnet = await actions.magnet(job.id);
     if (!magnet) {
@@ -366,7 +366,7 @@ export default function DebridScreen() {
             void Linking.openURL(DEBRID_SITES[svc]).catch(() => showNotice({ message: copy.actionFailed }));
           }} />
         ) : null}
-        <ListRow title={copy.copyMagnet} icon="magnet" onPress={() => void copyMagnet()} />
+        {!job.privateDiscovery && <ListRow title={copy.copyMagnet} icon="magnet" onPress={() => void copyMagnet()} />}
         <ListRow
           title={debridActionLabel('remove', svc)}
           icon="trash"

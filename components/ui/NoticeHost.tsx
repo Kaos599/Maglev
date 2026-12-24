@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useEngineActions, useEngineNotice } from '../../context/EngineContext';
 import { spacing } from '../../constants/theme';
 import { Banner } from './Banner';
+import { ViewNotice } from './ViewNotice';
 
 /** Bottom of the tab bar (56) plus a gap. Matches where Transfers used to place its own notice. */
 const TAB_BAR_CLEARANCE = 56 + spacing.sm;
@@ -15,7 +16,8 @@ const NO_TAB_BAR_SCREENS = new Set(['browser-history', 'browser-bookmarks']);
 /**
  * The one place engine notices ("Added to Transfers.", "Link copied.", Undo after a remove) show.
  * It sits at the app root so every screen and sheet can raise one. It is a one-line snackbar: the message, then its
- * action (Undo, Retry…) inline, kept until the engine times it out, or a dismiss button for a plain one.
+ * action (Undo, Retry…) inline, kept until the engine times it out, or a dismiss button for a plain one. A brief one
+ * ("Added to Transfers." View) is a small pill instead: tap to open, swipe to dismiss.
  */
 export function NoticeHost() {
   const { notice } = useEngineNotice();
@@ -26,14 +28,18 @@ export function NoticeHost() {
   const clearance = NO_TAB_BAR_SCREENS.has(screen) ? 0 : TAB_BAR_CLEARANCE;
   return (
     <View style={[styles.wrap, { bottom: insets.bottom + spacing.lg + clearance }]} pointerEvents="box-none">
-      <Banner
-        tone="neutral"
-        compact
-        title={notice.message}
-        actionLabel={notice.actionLabel}
-        onAction={notice.onAction}
-        onDismiss={notice.actionLabel ? undefined : dismissNotice}
-      />
+      {notice.brief && notice.onAction && notice.actionLabel ? (
+        <ViewNotice key={notice.id} message={notice.message} actionLabel={notice.actionLabel} onAction={notice.onAction} onDismiss={dismissNotice} />
+      ) : (
+        <Banner
+          tone="neutral"
+          compact
+          title={notice.message}
+          actionLabel={notice.actionLabel}
+          onAction={notice.onAction}
+          onDismiss={notice.actionLabel ? undefined : dismissNotice}
+        />
+      )}
     </View>
   );
 }

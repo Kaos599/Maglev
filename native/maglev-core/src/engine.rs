@@ -298,6 +298,7 @@ fn limits_config(l: TorrentLimits) -> LimitsConfig {
 
 /// What the snapshot builder needs to show a torrent while its files are moving.
 struct MoveEntry {
+    private_discovery: bool,
     progress: Arc<MoveProgress>,
     name: String,
     total_bytes: u64,
@@ -370,6 +371,8 @@ fn peer_timeout_is_never(cfg: &NativeConfig) -> bool {
 
 fn default_meta(h: &Handle20, now: i64) -> TorrentMeta {
     TorrentMeta {
+        // The session's own record still knows a tracker-only torrent when Maglev's was lost.
+        private_discovery: h.maglev_private().unwrap_or(false),
         added_at: now,
         // A torrent librqbit restored as paused, with no record of why, is treated as user-paused.
         paused_by: if h.is_paused() {
@@ -383,6 +386,8 @@ fn default_meta(h: &Handle20, now: i64) -> TorrentMeta {
 }
 
 struct Resolved {
+    /// It may use only its own tracker: the file says so, or the indexer called the result private.
+    private: bool,
     info_hash: String,
     name: String,
     file_count: usize,

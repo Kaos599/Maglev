@@ -144,11 +144,24 @@ export async function guardedFetch(url: string, init: GuardedInit = {}): Promise
 }
 
 /**
- * The body of [res] as bytes, or null once it passes [maxBytes]. A stated length past the cap is refused before reading.
- * Where the fetch offers the body as a stream it is read in pieces and dropped at the cap, so an endless answer never
- * fills memory; a fetch without one (React Native's own) is read whole and then measured.
+ * A signal for one request: it aborts with the caller's `signal`, and on `stop()`. A reader that gives up on a body uses
+ * `stop`, because canceling only the stream leaves Android's request open until the server sends something more.
  */
-export async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array | null> {
+export function stoppable(signal: AbortSignal): { signal: AbortSignal; stop: () => void } {
+  const own = new AbortController();
+  if (signal.aborted) own.abort();
+  else signal.addEventListener('abort', () => own.abort(), { once: true });
+  return { signal: own.signal, stop: () => own.abort() };
+}
+
+/**
+ * The body of [res] as bytes, or null once it passes [maxBytes]. A stated length past the cap is refused before reading.
+ * Where the fetch offers the body as a stream (the app's own `fetch` does) it is read in pieces and dropped at the cap,
+ * so an endless answer never fills memory; a fetch without one is read whole and then measured. The pieces are counted
+ * after decompression, so a small compressed reply that unpacks to a huge one is stopped too. [stop] ends the request
+ * when the body is refused.
+ */
+export async function readCapped(res: Response, maxBytes: number, stop?: () => void): Promise<Uint8Array | null> {
   const stated = res.headers.get('content-length');
   if (stated !== null && Number(stated) > maxBytes) {
     try {
@@ -156,6 +169,7 @@ export async function readCapped(res: Response, maxBytes: number): Promise<Uint8
     } catch {
       // A body that cannot be canceled is left to the garbage collector.
     }
+    stop?.();
     return null;
   }
   const reader = res.body && typeof res.body.getReader === 'function' ? res.body.getReader() : null;
@@ -172,6 +186,7 @@ export async function readCapped(res: Response, maxBytes: number): Promise<Uint8
     total += value.byteLength;
     if (total > maxBytes) {
       void reader.cancel().catch(() => undefined);
+      stop?.();
       return null;
     }
     chunks.push(value);

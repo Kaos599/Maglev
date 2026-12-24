@@ -128,6 +128,7 @@ impl MaglevEngine {
             all_skipped,
             main_file: main_file(h),
             resolving_secs: None,
+            private_discovery: m.private_discovery || h.maglev_private().unwrap_or(true),
             stalled_secs: m.stalled_since_ms.map(|since| resolving_secs(since, now_ms())),
             allowed_anyway: m.allowed_anyway,
             active_secs: m.timing.active_secs(),
@@ -200,6 +201,7 @@ impl MaglevEngine {
             all_skipped: false,
             main_file: None,
             resolving_secs: None,
+            private_discovery: e.private_discovery,
             stalled_secs: None,
             allowed_anyway: m.allowed_anyway,
             active_secs: m.timing.active_secs(),
@@ -279,6 +281,7 @@ impl MaglevEngine {
             all_skipped: false,
             main_file: None,
             resolving_secs: resolving,
+            private_discovery: m.private_discovery,
             stalled_secs: None,
             allowed_anyway: false,
             active_secs: m.timing.active_secs(),
@@ -455,7 +458,14 @@ impl MaglevEngine {
             .trackers()
             .into_iter()
             .map(|url| TrackerDetail {
-                url,
+                // Paths, user info and query strings can contain account credentials.
+                url: if snapshot.private_discovery {
+                    reqwest::Url::parse(&url).ok()
+                        .and_then(|u| u.host_str().map(str::to_owned))
+                        .unwrap_or_default()
+                } else {
+                    url
+                },
                 // librqbit does not expose per-tracker status.
                 status: "unknown".to_string(),
                 message: None,

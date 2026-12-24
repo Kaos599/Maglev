@@ -114,6 +114,8 @@ export interface TorrentTelemetry {
   missingFiles?: number;
   /** True while another app's files are being taken over: the card's button is Cancel. */
   takingOver?: boolean;
+  /** Protected sources cannot export tracker addresses or reuse external recovery links. */
+  privateDiscovery?: boolean;
   /** Seconds a magnet has been looking for its metadata, null once it has it. */
   resolvingSecs?: number | null;
   /** Seconds spent downloading (not paused, queued, waiting, checking or seeding). 0 for items from before 0.26: show "—". */
@@ -582,6 +584,8 @@ export interface Snapshot {
   mainFile?: string | null;
   /** What deleting the files frees: downloaded bytes of every file, skipped ones too. */
   heldBytes?: number;
+  /** Protected sources cannot export tracker addresses or reuse external recovery links. */
+  privateDiscovery?: boolean;
   /** Seconds a magnet has been looking for its metadata; null once it has it. */
   resolvingSecs: number | null;
   /** Seconds a torrent with metadata has waited with no peer and no byte; null otherwise. */
@@ -735,6 +739,11 @@ export interface AddTorrentOptions {
   category?: string | null;
   /** Where the add came from, for the Stats screen. Stored with the torrent and echoed on its snapshot. */
   stats?: StatsTag;
+  /**
+   * The source is a private search result's own .torrent file, and this is the hash it must have. The torrent then never
+   * uses DHT, peer exchange or local discovery, even when it has no private flag.
+   */
+  trackerOnlyHash?: string | null;
 }
 
 export interface FreeSpace {
@@ -1120,6 +1129,7 @@ export interface DebridJob {
   /** The torrent is, or may be, on the service now. Absent from an older engine. */
   onService?: boolean;
   /** A copy Maglev could not remove from the service. */
+  privateDiscovery?: boolean;
   stillOnService: boolean;
   /** Maglev put the copy on the service, so Remove takes it off again. False for a torrent that was already there. Absent from an older engine. */
   addedByMaglev?: boolean;
@@ -1172,6 +1182,8 @@ export interface StreamVariant {
   estBytes: number | null;
   /** `muxed` (audio inside), `separate` (its own track, joined at the end) or `none`. */
   audio: 'muxed' | 'separate' | 'none';
+  /** Original HLS track IDs for this quality. Omitted when all tracks are shared. */
+  audioTrackIds?: string[];
 }
 
 export interface StreamAudioTrack {
@@ -1205,6 +1217,10 @@ export interface VideoTags {
 }
 
 export interface DownloadOptions {
+  /** Only the interactive quality sheet requests alternate HLS playlist probes. */
+  listStreamQualities?: boolean;
+  /** Only for stream probes from an ordinary browser tab. Kotlin consumes this before JNI. */
+  mediaDiagnostics?: boolean;
   name?: string | null;
   folder?: string | null;
   paused?: boolean;
@@ -1234,7 +1250,10 @@ export interface DownloadOptions {
    * its query when the query looks like a secret. Also accepted by `refreshDownloadUrl`, to update it.
    */
   pageUrl?: string;
-  /** A mark the engine saves with the download and returns as `origin` in the list. The batch queue sets `<batchId>:<entryId>`. */
+  /**
+   * A mark the engine saves with the download and returns as `origin` in the list. The batch queue sets `<batchId>:<entryId>`.
+   * One photo or video of a post saved alone sets the entry id by itself.
+   */
   origin?: string;
   /**
    * Set by the screens and jobs that add a download from a video-site read, so an expired link can be read again from
@@ -1826,7 +1845,7 @@ export interface MaglevEngineApi {
   /** Schedules (enabled) or cancels the daily background yt-dlp update; `mobileData` also allows a metered network. */
   videoSitesConfigure(enabled: boolean, mobileData: boolean): Promise<void>;
   /** Downloads the newest yt-dlp. `failed` is a normal answer (no network), not an error. */
-  videoSitesUpdate(): Promise<EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null }>>;
+  videoSitesUpdate(): Promise<EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null; failure?: 'error' | 'timeout' | 'blocked' | null }>>;
   pauseDownload(id: string): Promise<EngineResult>;
   resumeDownload(id: string): Promise<ResumeResult>;
   /** The same for a link download. */
@@ -2111,6 +2130,8 @@ export interface VideoQueueEntry {
 }
 
 export interface VideoQueue {
+  /** Unavailable videos skipped before a background post entered the queue. */
+  omittedVideos?: number;
   id: string;
   title: string;
   pageUrl: string;
