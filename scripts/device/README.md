@@ -37,6 +37,13 @@ first; the script only opens the card and presses Back, so nothing is added.
 Every row must end on a card except an unreadable `maglev://` route, the only hand-off allowed to close without a
 word. When a report's Copy details shows a new shape, add it as a row. Run it before a release; it takes under a minute.
 
+## interrupted-download-server.js
+
+A page whose menu cancels the file request it just started, for checking that the browser offers Retry. The steps and
+what to expect are in [check-interrupted-download.md](check-interrupted-download.md).
+
+    node scripts/device/interrupted-download-server.js
+
 ## fetch-apk.sh
 
 Downloads the APK a CI run built, for testing on a phone. It takes the unzipped arm64 artifact (one file, about a quarter
