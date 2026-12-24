@@ -19,6 +19,34 @@ class PackedScriptTest {
         )
     }
 
+    /** Counts the characters read from a page, so its cost is checked without a clock. */
+    private class Counted(private val text: String) : CharSequence {
+        var reads = 0L
+        override val length: Int get() = text.length
+        override fun get(index: Int): Char {
+            reads++
+            return text[index]
+        }
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence {
+            reads += endIndex - startIndex
+            return text.substring(startIndex, endIndex)
+        }
+        override fun toString(): String = text
+    }
+
+    @Test fun aPageFullOfUnfinishedScriptsIsReadAFixedNumberOfTimes() {
+        for (start in listOf("}('", "}('a',", "}('a' ", "}('a',36,", "}('a',36,1,'", "}('a',36,1,'b'")) {
+            val text = Counted(start.repeat(10_000))
+            assertEquals(start, emptyList<String>(), PackedScript.unpackAll(text))
+            assertTrue("$start read ${text.reads} characters of ${text.length}", text.reads <= 10L * text.length)
+        }
+    }
+
+    @Test fun spacesBetweenTheArgumentsAreAllowed() {
+        val spaced = "}('0 = 1;' , 36 ,\n2 , 'a|b'.split('|')"
+        assertEquals(listOf("a = b;"), PackedScript.unpackAll(spaced))
+    }
+
     @Test fun aLargePlayerScriptIsUnpacked() {
         val text = PackedScript.unpackAll(page("0 ".repeat(50_000), 1, "x".repeat(20))).single()
         assertEquals(50_000 * 21, text.length)
