@@ -83,5 +83,20 @@ const copy = read('constants/copy.ts');
 check('copy: empty transfers title', /none: \{ title: 'Nothing downloading'/.test(copy));
 check('copy: Wi-Fi wait title', /waitingForNetwork: \{ title: 'Waiting for Wi-Fi' \}/.test(copy));
 
+// --- One toast: Search and Feeds raise the app's notice instead of a banner of their own that pushes the page down.
+check('no second toast component', !exists('components/search/Notice.tsx'));
+for (const [name, src] of [['Search', search], ['Feeds', feeds]]) {
+  check(`${name} raises showNotice`, /showNotice\(/.test(src) && !/useNotice|NoticeBanner/.test(src));
+}
+check('Feeds says an add with the app notice and View', /showNotice\(\{ message: [^\n]*notices\.browser\.addedToTransfers[^\n]*actionLabel: 'View'/.test(feeds));
+{
+  const { addErrorNotice, addErrorSnackbar } = require('../utils/addErrorNotice.ts');
+  const say = (e, start) => addErrorSnackbar(addErrorNotice(e, start).notice);
+  const [stopped, ms] = say({ code: 'NOT_INITIALIZED', message: "The download engine isn't running yet." }, () => {});
+  check('a stopped downloader keeps its reason, its button and 12 s', stopped.message === "The downloader stopped. It couldn't be started again." && stopped.actionLabel === 'Start the downloader' && stopped.error === true && ms === 12000, JSON.stringify([stopped, ms]));
+  check('a duplicate is a sentence, not an error', say({ code: 'DUPLICATE' })[0].message === 'Already in Transfers.' && !say({ code: 'DUPLICATE' })[0].error);
+  check('every add notice ends its sentences', ['DUPLICATE', 'INVALID_SOURCE', 'INTERNAL'].every((code) => /[.!?]$/.test(say({ code })[0].message)));
+}
+
 console.log(failed ? `\nux-014 search/feeds: ${failed} failed` : '\nux-014 search/feeds: all passed');
 process.exit(failed ? 1 : 0);

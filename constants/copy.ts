@@ -110,6 +110,20 @@ export const notices = {
       `${toName(verb)} ${toName(done)}. Couldn't finish ${toName(failed)}.`,
     allFailed: (failed: string | number, verb: string | number) => `Couldn't ${toName(verb)} ${toName(failed)}.`,
   },
+  /** app/(tabs)/search.tsx */
+  search: {
+    noTracker: "The indexer didn't supply a tracker.",
+    insecureLink: "This link isn't secure, so Maglev won't download it.",
+    following: (title: string | number) => `Following ${toName(title)}.`,
+    alreadyFollowing: (title: string | number) => `Already following ${toName(title)}.`,
+  },
+  /** An add from Search or Feeds that didn't go through (utils/addErrorNotice.ts). */
+  addError: {
+    duplicate: 'Already in Transfers.',
+    badLink: 'That link is not a valid torrent.',
+    failed: "Couldn't add the torrent.",
+    tryAgain: 'Try again in a moment.',
+  },
   browser: {
     popup: 'Blocked a pop-up.',
     scheme: 'Blocked a link that opens another app.',

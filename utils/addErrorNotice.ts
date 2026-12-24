@@ -1,4 +1,4 @@
-import { empty } from '../constants/copy.ts';
+import { empty, notices } from '../constants/copy.ts';
 
 /** Button labels (buttons are not sentences, so they live here and not in the copy voice lint). */
 export const START_ENGINE_LABEL = 'Start the downloader';
@@ -39,10 +39,10 @@ export function addErrorNotice(
 ): { duplicate: boolean; notice: AddNotice } {
   const code = (e as { code?: string } | null)?.code;
   if (code === 'DUPLICATE') {
-    return { duplicate: true, notice: { tone: 'info', title: 'Already in your list' } };
+    return { duplicate: true, notice: { tone: 'info', title: notices.addError.duplicate } };
   }
   if (code === 'INVALID_SOURCE') {
-    return { duplicate: false, notice: { tone: 'danger', title: 'That link is not a valid torrent' } };
+    return { duplicate: false, notice: { tone: 'danger', title: notices.addError.badLink } };
   }
   if (isEngineStopped(e)) {
     return {
@@ -55,8 +55,25 @@ export function addErrorNotice(
       },
     };
   }
-  const message = e instanceof Error && e.message ? e.message : 'Try again in a moment.';
-  return { duplicate: false, notice: { tone: 'danger', title: 'Could not add the torrent', body: message } };
+  const message = e instanceof Error && e.message ? e.message : notices.addError.tryAgain;
+  return { duplicate: false, notice: { tone: 'danger', title: notices.addError.failed, body: message } };
+}
+
+/** A title and what follows it as one line of sentences: the app's notice has no separate body. */
+export function noticeLine(title: string, body?: string): string {
+  return [title, body].filter((s): s is string => !!s).map((s) => (/[.!?]$/.test(s) ? s : `${s}.`)).join(' ');
+}
+
+/** The arguments for `showNotice` that say an add failed: the same words, button and time on screen. */
+export function addErrorSnackbar(n: AddNotice): [{ message: string; actionLabel?: string; onAction?: () => void; error?: boolean }, number | undefined] {
+  return [
+    {
+      message: noticeLine(n.title, n.body),
+      ...(n.actionLabel ? { actionLabel: n.actionLabel, onAction: n.onAction } : {}),
+      ...(n.tone === 'danger' ? { error: true } : {}),
+    },
+    n.durationMs,
+  ];
 }
 
 export type EngineFailureAction = 'startEngine' | 'pickFolder';

@@ -11,7 +11,7 @@ import { NewFeedSheet } from '../../components/feeds/NewFeedSheet';
 import { MobileDataSheet } from '../../components/search/MobileDataSheet';
 import { oneTapAddNote } from '../../utils/addChecks';
 import { SkeletonRows } from '../../components/search/SkeletonRows';
-import { NoticeBanner, addErrorNotice, useNotice } from '../../components/search/Notice';
+import { addErrorNotice, addErrorSnackbar } from '../../utils/addErrorNotice';
 import {
   Feed,
   FeedItem,
@@ -28,7 +28,7 @@ import {
   setFeedsNewCount,
 } from '../../utils/feeds';
 import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
-import { banners, empty } from '../../constants/copy';
+import { banners, empty, notices } from '../../constants/copy';
 import { RefreshTrain, renderRefreshScroll } from '../../components/transfers/RefreshTrain';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
@@ -47,7 +47,7 @@ export default function FeedsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { startTorrent, restartEngine } = useEngineActions();
+  const { startTorrent, restartEngine, showNotice } = useEngineActions();
   const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
   // A one-tap add reaches peers at once. With a debrid default it goes through Add torrent, where the choice is made.
@@ -74,7 +74,6 @@ export default function FeedsScreen() {
   const [removing, setRemoving] = useState<Feed | null>(null);
   const [mobileAsk, setMobileAsk] = useState<{ item: FeedItem; note: string } | null>(null);
   const lastRefresh = useRef(0);
-  const { notice, show, dismiss } = useNotice();
 
   // Ids that were unseen when this visit began; keeps "new" stable while the screen is open.
   const seenRef = useRef(seen);
@@ -266,7 +265,7 @@ export default function FeedsScreen() {
         await startTorrent(item.source);
         setSessionAdded((p) => new Set(p).add(key));
         markSeen([item]);
-        show({ tone: 'success', title: 'Added to Transfers', body: note ?? undefined, actionLabel: 'View', onAction: () => router.push('/' as never) });
+        showNotice({ message: [notices.browser.addedToTransfers, note].filter(Boolean).join(' '), actionLabel: 'View', onAction: () => router.push('/' as never) });
       } catch (e) {
         const { duplicate, notice: n } = addErrorNotice(e, () => {
           void restartEngine().then((ok) => {
@@ -274,12 +273,12 @@ export default function FeedsScreen() {
           });
         });
         if (duplicate) setSessionAdded((p) => new Set(p).add(key));
-        show(n);
+        showNotice(...addErrorSnackbar(n));
       } finally {
         setBusyId(null);
       }
     },
-    [show, startTorrent, restartEngine, onMeteredNetwork, settings.network.wifiOnly, markSeen, router, peersFirst],
+    [showNotice, startTorrent, restartEngine, onMeteredNetwork, settings.network.wifiOnly, markSeen, router, peersFirst],
   );
 
   const renderItem = useCallback(
@@ -341,7 +340,6 @@ export default function FeedsScreen() {
 
   const header = (
     <View>
-      {notice ? <NoticeBanner notice={notice} onDismiss={dismiss} /> : null}
       {errored.map((f) => (
         <View key={f.id} style={styles.errorWrap}>
           <Banner
