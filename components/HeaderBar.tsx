@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../constants/theme';
@@ -63,7 +63,7 @@ export interface HeaderBarProps {
   cruising?: boolean;
 }
 
-export function HeaderBar({ actions, selection, cruising = false }: HeaderBarProps) {
+export const HeaderBar = memo(function HeaderBar({ actions, selection, cruising = false }: HeaderBarProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const dash = useCruiseBurst(cruising);
@@ -98,7 +98,7 @@ export function HeaderBar({ actions, selection, cruising = false }: HeaderBarPro
       <View style={styles.actions}>{actions}</View>
     </View>
   );
-}
+});
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({

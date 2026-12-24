@@ -212,6 +212,12 @@ export default function TransfersScreen() {
   }, [filterParam, router]);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const toggleSearch = useCallback(() => {
+    setSearchOpen((open) => {
+      if (open) setQuery('');
+      return !open;
+    });
+  }, []);
   const [sortOpen, setSortOpen] = useState(false);
   const sortRef = useRef<any>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -335,6 +341,26 @@ export default function TransfersScreen() {
     for (const f of FILTERS) c[f.id] += allWorkRows.filter((r) => rowShown(r.working, f.id, r.paused)).length;
     return c;
   }, [all, plainDownloads, debridRows, allWorkRows]);
+
+  // The same object while no number changes, so the pills are not drawn again on every tick.
+  const shownCounts = useRef(counts);
+  if (!sameFields(shownCounts.current, counts)) shownCounts.current = counts;
+  const headerActions = useMemo(
+    () => (
+      <>
+        <IconButton icon="sort" accessibilityLabel="Sort transfers" pressableRef={sortRef} onPress={() => setSortOpen(true)} />
+        <IconButton
+          icon="search"
+          accessibilityLabel={searchOpen ? 'Close filter' : 'Filter transfers by name'}
+          selected={searchOpen}
+          color={searchOpen ? colors.accentText : undefined}
+          onPress={toggleSearch}
+        />
+        <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
+      </>
+    ),
+    [searchOpen, colors, toggleSearch],
+  );
 
   const nothingHere = all.length === 0 && downloads.length === 0 && debridRows.length === 0 && allWorkRows.length === 0;
   const noTransfers = all.length === 0 && downloads.length === 0 && debridRows.length === 0;
@@ -735,13 +761,6 @@ export default function TransfersScreen() {
     }
   }, [router, showNotice]);
 
-  const toggleSearch = useCallback(() => {
-    setSearchOpen((open) => {
-      if (open) setQuery('');
-      return !open;
-    });
-  }, []);
-
   const renderTorrent = useCallback(
     (item: TransferItem<TransferTelemetry> & { kind: 'torrent' }) => (
       <TransferCard
@@ -865,19 +884,7 @@ export default function TransfersScreen() {
               }
             : undefined
         }
-        actions={
-          <>
-            <IconButton icon="sort" accessibilityLabel="Sort transfers" pressableRef={sortRef} onPress={() => setSortOpen(true)} />
-            <IconButton
-              icon="search"
-              accessibilityLabel={searchOpen ? 'Close filter' : 'Filter transfers by name'}
-              selected={searchOpen}
-              color={searchOpen ? colors.accentText : undefined}
-              onPress={toggleSearch}
-            />
-            <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
-          </>
-        }
+        actions={headerActions}
       />
 
       {searchOpen && !selectionMode ? (
@@ -916,7 +923,7 @@ export default function TransfersScreen() {
         <TeachingEmptyState onAdd={goAdd} onOpenFile={openFile} onSearch={() => router.navigate('/search')} onBrowse={() => openBrowser(router)} searchSources={searchPrefs.enabled.length} />
       ) : (
         <ProgressMotionContext.Provider value={progressMotion}>
-          <FilterPills value={filter} counts={counts} onChange={setFilter} />
+          <FilterPills value={filter} counts={shownCounts.current} onChange={setFilter} />
           {filter === 'done' && finishedCount > 0 && !selectionMode ? (
             <View style={[styles.clearRow, stackClearRow && styles.clearRowStacked]}>
               <Text style={styles.clearCount}>{transfersMenuCopy.finishedCount(finishedCount)}</Text>
