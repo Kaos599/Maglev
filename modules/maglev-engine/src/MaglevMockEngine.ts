@@ -50,6 +50,7 @@ import type {
   SortPreviewFile,
   SortPreviewRequest,
   SortPreviewResult,
+  FilesLeftEvent,
   StorageStatus,
   PlaybackSupport,
   TelemetryEvent,
@@ -2250,6 +2251,11 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   /** The simulator is always online on an unmetered link, so it never emits. */
   public onNetworkChanged(_listener: (event: NetworkChangeEvent) => void): Unsubscribe {
+    return () => {};
+  }
+
+  /** The simulator keeps no files, so none can stay behind. */
+  public onFilesLeft(_listener: (event: FilesLeftEvent) => void): Unsubscribe {
     return () => {};
   }
 

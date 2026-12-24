@@ -2606,7 +2606,8 @@ object EngineHost {
             }
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 if (needsStagingRecovery(id, t)) {
-                    rememberFailure(stagingRecoveryRequired())
+                    val refused = checkThenResume(id, pausesAtResume)
+                    if (refused == null) n++ else rememberFailure(refused)
                     continue
                 }
                 val folder = t["output_folder"] as? String
@@ -3130,8 +3131,19 @@ object EngineHost {
             StorageManager.isStagingPath(c, folder) && !hostPauseAll.hasFinishedImport(key)
     }
 
-    private fun stagingRecoveryRequired() =
-        Json.failure("UNSUPPORTED", "Open the torrent and tap Recheck to check its staged files.")
+    /**
+     * A staged torrent added by an older version, or whose import record couldn't be saved, has nothing that says its
+     * files on the phone were checked. Resume checks them first and then starts it, once: the check leaves a record.
+     * Null when that is under way. A torrent whose staged files were freed has nothing to check, so it says so instead.
+     */
+    private fun checkThenResume(id: String, pauseCount: Long): Map<String, Any?>? {
+        val c = ctx ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        freedAtStopRefusal(id)?.let { return it }
+        val key = DownloadNoticeModel.keyOfTorrent(id)
+        if (!hostPauseAll.recoverStagingCheck(key, pauseCount)) return importSaveFailure()
+        startStagedImport(c, id, retry = true)
+        return null
+    }
 
     private fun stagedImportBusy(
         id: String, userRecheck: Boolean = false, recoverUntracked: Boolean = true,
@@ -3141,8 +3153,7 @@ object EngineHost {
             if (!recoverUntracked || hostPauseAll.hasFinishedImport(key)) return null
             val snapshot = call { NativeCore.nativeGetDetail(id) }["snapshot"] as? Map<*, *> ?: return null
             if (!needsStagingRecovery(id, snapshot)) return null
-            // Without the original tree, only an explicit Recheck may recover this row.
-            if (!userRecheck) return stagingRecoveryRequired()
+            if (!userRecheck) return checkThenResume(id, pauseAlls.get()) ?: mapOf("ok" to true)
             if (!hostPauseAll.recoverStagingCheck(key)) return importSaveFailure()
         }
         ctx?.let { startStagedImport(it, id, retry = true, userRecheck = userRecheck) }
@@ -3291,6 +3302,7 @@ object EngineHost {
         var copies = emptyList<SafStorageManager.TorrentDocumentProof>()
         var copyTree: Uri? = null
         var owed = emptyList<Pair<TorrentPublicationKey, TorrentPublicationReceipt>>()
+        var saved: Pair<String, List<String>>? = null
         var savedNames: StorageManager.CopyLocation? = null
         var cleanup: CopyOwners.Cleanup? = null
         var rowRetired = false
@@ -3306,6 +3318,7 @@ object EngineHost {
                     val c = ctx
                     if (!deleteFiles) staged = stagedFilesOf(id)
                     if (c != null) {
+                        if (deleteFiles) saved = savedCopies(c, id)
                         val receipts = torrentCopyProofs(c, id)
                         val recordedTree = StorageManager.copiedFilesTree(c, id)
                         if (deleteFiles && recordedTree != null) {
@@ -3340,6 +3353,10 @@ object EngineHost {
                                 awaitingPublication.remove(id)
                                 stagedFreeWitness(c, id, false)
                                 StorageManager.clearFreedAtStop(c, id)
+                                val shared = keepSharedCopies(c, id, owed)
+                                copies = copies - shared.mapNotNull { it.second.proof }.toSet()
+                                owed = owed - shared.toSet()
+                                saved = saved?.let { (tree, paths) -> tree to paths - copyUsers(c, id, tree, paths).keys }
                                 // The torrent's receipts go with it, so the files still to delete are recorded first. A
                                 // delete that fails, or that the process doesn't live to make, can then be tried again.
                                 if (!changeOwedCopyDeletes(c) { (it + owed).distinct() }) Log.w(TAG, "could not record the copies to delete")
@@ -3361,12 +3378,14 @@ object EngineHost {
             val recordedTree = copyTree
             val stagedFiles = staged
             val copy = savedNames
+            val left = saved
             cleanup?.let { lease ->
                 launchCleanup(lease) {
                     if (c != null && recordedTree != null) {
                         for (proof in toDelete) SafStorageManager.deleteProvenTorrentDocument(c, recordedTree, proof)
                         settleCopyDeletes(c, recordedTree, toDelete)
                     }
+                    if (c != null) left?.let { (tree, paths) -> reportFilesLeft(c, tree, paths) }
                     if (c != null && stagedFiles != null && copy != null) {
                         freeStagedAsync(c, stagedFiles.first, stagedFiles.second, copy)
                     }
@@ -3378,6 +3397,60 @@ object EngineHost {
         }
         pollNow()
         return res
+    }
+
+    /**
+     * The picked folder and the paths in it that hold this torrent's files, saved by this version or an earlier one. Only
+     * for saying what a removal left behind: most of what an older version saved can't be shown to be Maglev's, so it is
+     * never deleted, and leaving it without a word would read as deleted.
+     */
+    private fun savedCopies(c: Context, id: String): Pair<String, List<String>>? {
+        val detail = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(detail)) return null
+        val folder = (detail["snapshot"] as? Map<*, *>)?.get("output_folder") as? String ?: return null
+        if (!StorageManager.isStagingPath(c, folder)) return null
+        val names = StorageManager.copyNames(c, id, folder)
+        val tree = StorageManager.copiedFilesTree(c, id) ?: names.tree?.takeIf { StorageManager.wasCopiedIn(c, id, it) } ?: return null
+        val paths = StorageManager.copiedFiles(c, id)?.values?.toList()
+            ?: Json.list(detail["files"]).filter { it["included"] != false }.mapNotNull { f -> (f["path"] as? String)?.let(names.name) }
+        return tree to paths.distinct()
+    }
+
+    /**
+     * Two torrents with the same file at the same path share one saved copy: the second finds the bytes there and saves
+     * nothing. Removing the first must leave that copy, and the right to delete it moves to the torrent that still uses
+     * it. Returns the entries of [owed] that stay. Runs under the cleanup reservation, so no copy into the folder is running.
+     */
+    private fun keepSharedCopies(
+        c: Context, id: String, owed: List<Pair<TorrentPublicationKey, TorrentPublicationReceipt>>,
+    ): List<Pair<TorrentPublicationKey, TorrentPublicationReceipt>> {
+        val tree = owed.firstOrNull()?.first?.tree ?: return emptyList()
+        val users = copyUsers(c, id, tree, owed.map { it.second.path })
+        return owed.filter { (_, receipt) ->
+            val use = users[receipt.path]?.first() ?: return@filter false
+            val theirs = torrentCopyProofs(c, use.id)
+            val key = TorrentPublicationKey(use.tree, use.rel)
+            if (theirs[key]?.proof == null && theirs[key]?.attempt == null &&
+                !saveTorrentCopyProofs(c, use.id, theirs + (key to receipt.copy(path = use.path)))
+            ) Log.w(TAG, "a shared copy stays without a record of who may delete it")
+            true
+        }
+    }
+
+    /** [StorageManager.copyUsers] without records that outlived their torrent. A row the engine can't tell about still counts. */
+    private fun copyUsers(c: Context, id: String, tree: String, paths: Collection<String>): Map<String, List<StorageManager.CopyUser>> {
+        val users = StorageManager.copyUsers(c, id, tree, paths)
+        val gone = users.values.flatten().mapTo(HashSet()) { it.id }
+            .filterTo(HashSet()) { call { NativeCore.nativeGetDetail(it) }["code"] == "NOT_FOUND" }
+        return users.mapValues { (_, list) -> list.filter { it.id !in gone } }.filterValues { it.isNotEmpty() }
+    }
+
+    /** Tells the app how many files a removal left in the picked folder, and which folder that is. */
+    private fun reportFilesLeft(c: Context, tree: String, paths: List<String>) {
+        if (paths.isEmpty()) return
+        val uri = Uri.parse(tree)
+        val count = SafStorageManager.filesStillIn(c, uri, paths)
+        if (count > 0) emit("onFilesLeft", mapOf("count" to count, "folder" to SafStorageManager.displayName(c, uri)))
     }
 
     /** (outputFolder, relPaths) when [id] writes into the staging folder and a custom folder is set, else null. */
@@ -3604,13 +3677,20 @@ object EngineHost {
             val tree = StorageManager.deliveryTree(c, id, folder)
             if (tree != null && StorageManager.copiedFilesTree(c, id) == tree) {
                 val receipts = torrentCopyProofs(c, id)
+                val shared = keepSharedCopies(c, id, receipts.toList().filter { (slot, receipt) ->
+                    slot.tree == tree && slot.relativePath in rels && receipt.proof != null
+                }).map { it.first }.toSet()
                 val selected = SafStorageManager.torrentProofsInTree(receipts, tree, tree)
-                    .filterKeys { it.relativePath in rels }
+                    .filterKeys { it.relativePath in rels } - shared
+                val paths = StorageManager.copiedFilesIn(c, id, tree).orEmpty().filterKeys { it in rels }.values
+                    .let { it - copyUsers(c, id, tree, it).keys }
                 val treeUri = Uri.parse(tree)
                 for (proof in selected.values) SafStorageManager.deleteProvenTorrentDocument(c, treeUri, proof)
                 // A file that is still there keeps its proof, so removing the torrent with its files can still delete it.
                 val settled = selected.filterValues { !SafStorageManager.removalStillOwed(c, treeUri, it) }
-                if (settled.isNotEmpty()) saveTorrentCopyProofs(c, id, receipts - settled.keys)
+                if (settled.isNotEmpty() || shared.isNotEmpty()) saveTorrentCopyProofs(c, id, receipts - settled.keys - shared)
+                StorageManager.forgetCopiedFiles(c, id, rels)
+                reportFilesLeft(c, tree, paths)
             }
             emitStorageStatus()
         }
@@ -5986,10 +6066,7 @@ object EngineHost {
                 error = SafStorageManager.UNCHECKED_TORRENT_COPY
                 break
             }
-            if (previous?.unresolved == true && (recovery == null || recovery == PublicationRecovery.Unproven)) {
-                error = SafStorageManager.UNPROVEN_TORRENT_COPY
-                break
-            }
+            // A receipt without proof goes on: the copy compares that file's bytes and uses it, or takes a free name.
             val destRel = if (prefix.isNotEmpty()) "$prefix/$rel" else rel
             var intentSaved = false
             // A file of the user's in the way gets a free name; the path written is recorded for every later reader.
@@ -6054,8 +6131,13 @@ object EngineHost {
                 return
             }
             if (proofSaveFailed || r.error != null) {
-                error = if (r.unproven) SafStorageManager.UNPROVEN_TORRENT_COPY
-                    else r.error ?: "Couldn't record the saved file."
+                error = when {
+                    // The copy went in, but the provider gives files no identity. The next try compares its bytes.
+                    r.unproven && r.error == SafStorageManager.UNPROVEN_TORRENT_COPY -> SafStorageManager.UNCHECKED_TORRENT_COPY
+                    // A cut-off file stays in the folder, so trying again by itself would leave another each time.
+                    r.unproven -> SafStorageManager.UNPROVEN_TORRENT_COPY
+                    else -> r.error ?: "Couldn't record the saved file."
+                }
                 cutOffBig = r.notWhole && File(folder, rel).length() > FAT32_MAX_FILE
                 break
             }
@@ -6919,11 +7001,13 @@ internal class HostPauseAllState(
         unjournaled[key] = Import(tree, null, manualPause = true)
     }
 
+    /** [resumeAt] is the pause count of the Resume that asked for the check, or null for a check that starts nothing. */
     @Synchronized
-    fun recoverStagingCheck(key: String): Boolean {
+    fun recoverStagingCheck(key: String, resumeAt: Long? = null): Boolean {
         if (isImporting(key) || hasFinishedImport(key)) return true
         val current = state()
-        return write(current.copy(imports = current.imports + (key to Import("", null, Step.CHECK, manualPause = true))))
+        val plan = Import("", resumeAt, Step.CHECK, manualPause = resumeAt == null)
+        return write(current.copy(imports = current.imports + (key to plan)))
     }
 
     @Synchronized

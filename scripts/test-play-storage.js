@@ -262,6 +262,16 @@ async function main() {
       del.includes('for (proof in toDelete) SafStorageManager.deleteProvenTorrentDocument(c, recordedTree, proof)') &&
       !/deleteFromTree\(|deleteDocument\(/.test(del) &&
       del.indexOf('if (deleteFiles && recordedTree != null)') < del.indexOf('rowRetired = true'));
+    check('files another torrent uses are taken out before the delete, in both removals',
+      /val shared = keepSharedCopies\(c, id, owed\)\s*copies = copies - shared[^\n]*\s*owed = owed - shared/.test(del) &&
+      del.indexOf('keepSharedCopies(') < del.indexOf('changeOwedCopyDeletes(c)') && del.indexOf('keepSharedCopies(') < del.indexOf('val toDelete = copies') &&
+      /val shared = keepSharedCopies\(/.test(rm) && /\.filterKeys \{ it\.relativePath in rels \} - shared/.test(rm) &&
+      rm.indexOf('keepSharedCopies(') < rm.indexOf('deleteProvenTorrentDocument('));
+    check('a removal says what stayed in the folder, after the deletes',
+      del.indexOf('deleteProvenTorrentDocument(') < del.indexOf('reportFilesLeft(') && rm.indexOf('deleteProvenTorrentDocument(') < rm.indexOf('reportFilesLeft(') &&
+      /emit\("onFilesLeft", mapOf\("count" to count, "folder" to /.test(host));
+    check('a changed identity is settled by the bytes, never refused before they are compared',
+      /TorrentPublications\.earlierFile\(/.test(tcopy) && !/UNPROVEN_TORRENT_COPY/.test(tcopy) && !/previous\?\.unresolved/.test(copyOne));
     // A record keeps the folder it was written in; a copy, a delete or a removal never reads it against another one.
     check('the record keeps its folder and clears with the others', /KEY_COPIED_FILES_TREE = "copied_files_tree:"/.test(sm) && /fun copiedFilesTree\(/.test(sm) && /KEY_COPIED_FILES_TREE \+ id\)\) \{ ed\.remove/.test(sm) && /putString\(KEY_COPIED_FILES_TREE \+ id, tree\)/.test(sm));
     const recFn = sm.slice(sm.indexOf('fun recordCopiedFile('), sm.indexOf('/** True once a copy of [id] into the user'));

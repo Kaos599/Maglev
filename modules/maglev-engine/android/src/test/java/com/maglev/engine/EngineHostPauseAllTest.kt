@@ -365,6 +365,44 @@ class EngineHostPauseAllTest {
         assertEquals(false, state.finishImport(key, check, 0L, stopping = false))
     }
 
+    @Test fun resumeOfARowFromAnOlderVersionChecksItFirstAndStartsItOnce() {
+        val disk = Disk()
+        val state = disk.open()
+        assertTrue(state.recoverStagingCheck(key, 3L))
+        val check = checkNotNull(state.claimImport(key, retry = true))
+        assertEquals(HostPauseAllState.Step.CHECK, check.import.step)
+        assertEquals("nothing starts unchecked", null, state.finishImport(key, check, 3L, stopping = false))
+        ready(state, check)
+        assertEquals(true, state.finishImport(key, check, 3L, stopping = false))
+        // The record stays, so the next Resume goes straight through, also after a restart.
+        assertTrue(disk.open(restarted = true).hasFinishedImport(key))
+    }
+
+    @Test fun aPauseDuringThatCheckKeepsTheRowPaused() {
+        val byHand = Disk().open()
+        assertTrue(byHand.recoverStagingCheck(key, 3L))
+        val first = checkNotNull(byHand.claimImport(key, retry = true))
+        assertTrue(byHand.pauseImportByHand(key))
+        ready(byHand, first)
+        assertEquals(false, byHand.finishImport(key, first, 3L, stopping = false))
+
+        val byAll = Disk().open()
+        assertTrue(byAll.recoverStagingCheck(key, 3L))
+        val second = checkNotNull(byAll.claimImport(key, retry = true))
+        ready(byAll, second)
+        assertEquals(false, byAll.finishImport(key, second, 4L, stopping = false))
+        assertEquals("Start all still covers it", setOf(key), byAll.keys())
+    }
+
+    @Test fun aRestartDuringThatCheckStillOwesTheStart() {
+        val disk = Disk()
+        assertTrue(disk.open().recoverStagingCheck(key, 3L))
+        val restarted = disk.open(restarted = true)
+        val check = checkNotNull(restarted.claimImport(key, retry = false))
+        ready(restarted, check)
+        assertEquals(true, restarted.finishImport(key, check, 0L, stopping = false))
+    }
+
     @Test fun explicitForeignChoiceCannotRaceAnImportOwner() {
         val disk = Disk()
         val state = disk.open()

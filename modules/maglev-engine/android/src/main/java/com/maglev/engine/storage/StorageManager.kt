@@ -927,6 +927,58 @@ object StorageManager {
         Unit
     }
 
+    /** One torrent's record of a saved file: the picked folder, the torrent's own path for it and the path it was saved at. */
+    internal data class CopyUser(val id: String, val tree: String, val rel: String, val path: String)
+
+    /**
+     * For each of [paths] in [tree], the other torrents whose saved file is that one. Torrents that share a file share one
+     * copy, so removing one must leave it for the rest. [root] names the folder a tree stands for, because the same folder
+     * can be picked through two trees.
+     */
+    internal fun copyUsers(
+        saved: Map<String, *>, id: String, tree: String, paths: Collection<String>, root: (String) -> String,
+    ): Map<String, List<CopyUser>> {
+        if (paths.isEmpty()) return emptyMap()
+        val here = root(tree)
+        val wanted = paths.associateBy { "$here/$it".lowercase() }
+        val finished = (saved[KEY_COPIED] as? Set<*>).orEmpty().filterIsInstance<String>()
+        val users = HashMap<String, MutableList<CopyUser>>()
+        for ((key, raw) in saved) {
+            if (!key.startsWith(KEY_COPIED_FILES) || raw !is String) continue
+            val other = key.removePrefix(KEY_COPIED_FILES)
+            if (other == id) continue
+            // A record from before trees were saved belongs to a tree only when a finished copy into it is on file.
+            val otherTree = saved[KEY_COPIED_FILES_TREE + other] as? String
+                ?: if (finished.any { it.startsWith("$other|") && it.endsWith("|$tree") }) tree else continue
+            val files = try { org.json.JSONObject(raw) } catch (_: Exception) { continue }
+            val there = root(otherTree)
+            for (rel in files.keys()) {
+                val written = files.optString(rel)
+                val path = wanted["$there/$written".lowercase()] ?: continue
+                users.getOrPut(path) { ArrayList() }.add(CopyUser(other, otherTree, rel, written))
+            }
+        }
+        return users
+    }
+
+    internal fun copyUsers(context: Context, id: String, tree: String, paths: Collection<String>): Map<String, List<CopyUser>> =
+        copyUsers(prefs(context).all, id, tree, paths) {
+            val folder = try { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) } catch (_: Exception) { null }
+            folder?.trimEnd('/') ?: it
+        }
+
+    /** Drops the saved names of files the user removed from a torrent, so it no longer counts as using them. */
+    fun forgetCopiedFiles(context: Context, id: String, rels: Collection<String>) {
+        synchronized(copiedFilesLock) {
+            val p = prefs(context)
+            val raw = p.getString(KEY_COPIED_FILES + id, null) ?: return
+            val files = try { org.json.JSONObject(raw) } catch (_: Exception) { return }
+            var changed = false
+            for (rel in rels) if (files.remove(rel) != null) changed = true
+            if (changed) p.edit().putString(KEY_COPIED_FILES + id, files.toString()).commit()
+        }
+    }
+
     /** True once a copy of [id] into the user's tree finished, by any version. */
     fun wasCopied(context: Context, id: String): Boolean =
         copiedSet(context).any { it.startsWith("$id|") }

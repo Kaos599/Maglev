@@ -791,6 +791,13 @@ export interface BoostStatus {
 }
 
 /** Pushed whenever the default network changes while a listener is attached. Same meaning as {@link NetworkState}. */
+/** Files a removal left in the picked folder, because Maglev couldn't confirm it saved them or couldn't delete them. */
+export interface FilesLeftEvent {
+  count: number;
+  /** The folder's display name. */
+  folder: string;
+}
+
 export interface NetworkChangeEvent {
   connected: boolean;
   metered: boolean;
@@ -1928,6 +1935,8 @@ export interface MaglevEngineApi {
   onTorrentCompleted(listener: (event: TorrentCompletedEvent) => void): Unsubscribe;
   onNotificationAction(listener: (event: NotificationActionEvent) => void): Unsubscribe;
   onStorageStatus(listener: (event: StorageStatus) => void): Unsubscribe;
+  /** After a removal with its files, only when some stayed. */
+  onFilesLeft(listener: (event: FilesLeftEvent) => void): Unsubscribe;
   /** Online/offline and Wi-Fi/mobile-data changes. Native watches the network only while a listener is attached. */
   onNetworkChanged(listener: (event: NetworkChangeEvent) => void): Unsubscribe;
   onUpdateProgress(listener: (event: UpdateProgressEvent) => void): Unsubscribe;

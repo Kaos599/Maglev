@@ -12,8 +12,13 @@ PublicationRestart follows one finished file from its temporary document to its 
 twice at any step, a sweep of temporary files, lost access and a file of the user's under the same name. Before the
 provider is asked for the final name, the receipt is saved with the document that is about to get it
 (`PublicationAttempt`, `EngineHost.copyOne`). `TorrentPublications.recover` then decides from the folder alone: finish with
-the same document, start the copy again, wait until the folder can be read, or stop where the provider gives files no
-identity. It never deletes.
+the same document, start the copy again, or wait until the folder can be read. It never deletes.
+
+A saved identity can stop matching with the file untouched: a memory card gives out new inode numbers each time it is
+mounted, and a phone restart can renumber the drive. The next copy then compares the bytes
+(`TorrentPublications.earlierFile`). The same bytes are used without the right to delete the file, and different ones stay
+in place while the copy takes a free name. `Publication.tla` covers one attempt, so a document that attempt can't identify
+still isn't recorded by it; the next attempt settles it by its bytes.
 
 | Config | Design | Result |
 | --- | --- | --- |
@@ -22,6 +27,7 @@ identity. It never deletes.
 | `PublicationRestart-forget.cfg` | An open receipt is thrown away | A second copy |
 | `PublicationRestart-unread.cfg` | Decides while the folder can't be read | A second copy |
 | `PublicationRestart-bytes.cfg` | Takes any file with the same bytes | Claims the user's file |
+| `PublicationRestart-identity.cfg` | A changed identity stops the torrent before the bytes are compared | Never finishes |
 | `PublicationRestart-erase.cfg` | Deletes whatever has the wanted name | Deletes the user's file |
 
 The model takes a provider call as settled once its caller has died. A rename that lands after the next process has
@@ -35,5 +41,14 @@ torrent's receipts go, and leave it only when the file is known to be gone or ch
 (`TorrentPublications.proofStillNeeded`). `EngineHost.retryCopyDeletes` tries again after a start and when a folder is picked.
 A new download that relies on the file takes the proof back first. `OwedDelete-drop.cfg` forgets the proof on failure and
 `OwedDelete-stale.cfg` leaves it behind for a torrent that uses the file again; both break a rule.
+
+## One file, two torrents
+
+Two torrents with the same file at the same path share one saved copy: the second finds the bytes there and saves nothing,
+and its own copy on the phone can be freed later. SharedCopy covers removing one of them with its files. The copy stays
+while another torrent's record names it, and the right to delete it moves to that torrent (`EngineHost.keepSharedCopies`,
+`StorageManager.copyUsers`). `SharedCopy-alone.cfg` deletes without looking and takes the other torrent's only copy.
+`SharedCopy-drop.cfg` forgets the right, so the file stays after both are removed. The cleanup reservation keeps a copy
+from starting in between, so a removal is one step.
 
 Safe.cfg checks both races and unrelated progress. OldCleanup.cfg and ResumeRace.cfg deliberately remove the fences and should each violate the named invariant.

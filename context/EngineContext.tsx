@@ -44,7 +44,7 @@ import {
 } from '../utils/optimistic';
 import { sameJob, shareRows } from '../components/transfers/snapshots';
 import { router } from 'expo-router';
-import { notices, queueCopy, quickShareCopy, spaceCheckCopy } from '../constants/copy';
+import { notices, queueCopy, quickShareCopy, spaceCheckCopy, storageCopy } from '../constants/copy';
 import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice, type QueuedRow } from '../components/transfers/resumeRules';
 import { isAddableLink } from '../utils/addableLink';
 import { duplicateIsPendingRemoval, type PendingRow } from '../utils/pendingDuplicate';
@@ -828,6 +828,22 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     });
 
+    // One notice for a whole selection: each torrent of it reports on its own, moments apart.
+    const stayed = { count: 0, folders: new Set<string>() };
+    let stayedTimer: ReturnType<typeof setTimeout> | undefined;
+    const offFilesLeft = maglevEngine.onFilesLeft(({ count, folder }) => {
+      stayed.count += count;
+      stayed.folders.add(folder);
+      clearTimeout(stayedTimer);
+      stayedTimer = setTimeout(() => {
+        const [first] = stayed.folders;
+        const where = stayed.folders.size > 1 ? storageCopy.yourFolders : first || storageCopy.yourFolder;
+        showNotice({ message: notices.storage.filesStayed(stayed.count, where) }, 12_000);
+        stayed.count = 0;
+        stayed.folders.clear();
+      }, 800);
+    });
+
     const start = async () => {
       await requestEngineStart(true);
       if (cancelled) return;
@@ -848,6 +864,8 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       offCompleted();
       offAction();
       offStorage();
+      offFilesLeft();
+      clearTimeout(stayedTimer);
     };
   }, [refreshDetail, afterStart, ingest, ingestDownloads, showNotice, hasCachedList, requestEngineStart]);
 

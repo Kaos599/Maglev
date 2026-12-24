@@ -17,7 +17,7 @@ class TorrentPublicationRecoveryTest {
     private val whole = "every byte of the movie"
     private val slot = TorrentPublicationKey("tree", "movie.mkv")
 
-    private data class Doc(var name: String, var uri: String, var bytes: String, val inode: Long, var device: Long, var modified: Long)
+    private data class Doc(var name: String, var uri: String, var bytes: String, var inode: Long, var device: Long, var modified: Long)
 
     /** [identity]: false for a provider that gives files no inode. [renamesTo]: the name it really uses, null for as asked. */
     private inner class Folder(val identity: Boolean = true, val renamesTo: String? = null) {
@@ -48,6 +48,11 @@ class TorrentPublicationRecoveryTest {
                 FolderFile(doc.name, doc.uri, { proof(doc) }, { if (readable) doc.bytes == whole else null })
             })
         }
+
+        /** What the next copy does with [doc], the file saved under [proof]. */
+        fun earlier(proof: TorrentDocumentProof?, doc: Doc) = TorrentPublications.earlierFile(
+            proof, proof(doc), { if (readable) doc.bytes == whole else null }, { readable },
+        )
 
         fun names() = docs.map { it.name }.toSet()
     }
@@ -107,15 +112,21 @@ class TorrentPublicationRecoveryTest {
         assertEquals(PublicationRecovery.StartAgain, folder.recover())
     }
 
-    @Test fun aProviderWithoutIdentityOnlyStopsWhenAWholeFileIsThere() {
+    @Test fun aProviderWithoutIdentityStartsTheCopyAgainUnlessTheFileCannotBeRead() {
         val folder = Folder(identity = false)
         val made = folder.create(temp, whole)
         folder.save("movie.mkv", folder.attempt(made))
         assertEquals("the rename never happened", PublicationRecovery.StartAgain, folder.recover())
         folder.rename(made, "movie.mkv")
-        assertEquals(PublicationRecovery.Unproven, folder.recover())
+        // The copy then finds the whole file by its bytes and uses it without a right to delete it.
+        assertEquals(PublicationRecovery.StartAgain, folder.recover())
+        assertEquals(EarlierFile.BORROWED, folder.earlier(null, made))
+        folder.readable = false
+        assertEquals(PublicationRecovery.Later, folder.recover())
+        folder.readable = true
         made.bytes = "a different file"
         assertEquals(PublicationRecovery.StartAgain, folder.recover())
+        assertEquals(EarlierFile.ANOTHER_NAME, folder.earlier(null, made))
     }
 
     @Test fun aFolderThatCannotBeReadDecidesNothing() {
@@ -144,6 +155,59 @@ class TorrentPublicationRecoveryTest {
         made.bytes = whole
         made.modified++
         assertTrue(folder.recover() is PublicationRecovery.Finish)
+    }
+
+    @Test fun aSavedFileWhoseIdentityChangedIsUsedWithoutTheRightToDeleteIt() {
+        val changes = mapOf<String, (Doc) -> Unit>(
+            "a memory card mounted again gives out new inode numbers" to { it.inode += 100 },
+            "a phone restart renumbers the drive" to { it.device = 99L },
+            "another app rewrote the same bytes" to { it.modified += 100 },
+        )
+        for ((why, change) in changes) {
+            val folder = Folder()
+            val made = folder.create("movie.mkv", whole)
+            val saved = folder.proof(made)
+            assertEquals(EarlierFile.OWN, folder.earlier(saved, made))
+            change(made)
+            assertEquals(why, EarlierFile.BORROWED, folder.earlier(saved, made))
+        }
+    }
+
+    @Test fun aSavedFileTheUserChangedKeepsItsNameAndTheCopyTakesAnother() {
+        val folder = Folder()
+        val made = folder.create("movie.mkv", whole)
+        val saved = folder.proof(made)
+        made.bytes = "the user's own cut of it"
+        made.modified++
+        assertEquals(EarlierFile.ANOTHER_NAME, folder.earlier(saved, made))
+    }
+
+    @Test fun aSavedFileThatCannotBeReadWaitsForItsFolder() {
+        val folder = Folder()
+        val made = folder.create("movie.mkv", whole)
+        val saved = folder.proof(made)
+        folder.readable = false
+        assertEquals(EarlierFile.WAIT, folder.earlier(saved, made))
+        // The folder answers and only this file doesn't. It stays where it is and the copy takes a free name.
+        assertEquals(EarlierFile.ANOTHER_NAME, TorrentPublications.earlierFile(saved, null, { null }, { true }))
+        // Without a proof the next try would find the same file again, so another name each time would never end.
+        assertEquals(EarlierFile.WAIT, TorrentPublications.earlierFile(null, null, { null }, { true }))
+    }
+
+    @Test fun anEmptyFileIsTheSameAsAnEmptyFileOnlyWhenItCanBeRead() {
+        val empty = java.io.File.createTempFile("empty", ".nfo")
+        val full = java.io.File.createTempFile("full", ".nfo").apply { writeText(whole) }
+        try {
+            assertTrue(SafStorageManager.sameBytes(0L, empty) { "".byteInputStream() })
+            assertFalse("nothing opened", SafStorageManager.sameBytes(0L, empty) { null })
+            assertFalse("unreadable", SafStorageManager.sameBytes(0L, empty) { throw java.io.IOException() })
+            assertFalse("a size the provider doesn't know", SafStorageManager.sameBytes(0L, empty) { whole.byteInputStream() })
+            assertFalse(SafStorageManager.sameBytes(0L, full) { "".byteInputStream() })
+            assertTrue(SafStorageManager.sameBytes(full.length(), full) { whole.byteInputStream() })
+        } finally {
+            empty.delete()
+            full.delete()
+        }
     }
 
     @Test fun receiptsSurviveARestartWithTheirAttempt() {

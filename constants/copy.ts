@@ -184,6 +184,9 @@ export const notices = {
   storage: {
     folderUpdated: 'Download folder updated.',
     defaultFolderRestored: 'Using the default download folder.',
+    /** After Delete files, when some couldn't be shown to be Maglev's or couldn't be deleted. */
+    filesStayed: (n: number | string, folder: string) =>
+      Number(n) === 1 ? `1 file stayed in ${toName(folder)}. Delete it in a file manager.` : `${n} files stayed in ${toName(folder)}. Delete them in a file manager.`,
   },
 } as const;
 
@@ -1044,7 +1047,12 @@ export const storageCopy = {
   removeSelected: (n: number) => `Remove and delete ${n} ${n === 1 ? 'item' : 'items'}`,
   confirmTitle: 'Delete files from your phone?',
   confirmBody: (count: number, size: string) =>
-    `This removes ${count} ${count === 1 ? 'item' : 'items'} and deletes ${size} from your phone. There is no undo.`,
+    `This removes ${count} ${count === 1 ? 'item' : 'items'} and deletes up to ${size} from your phone. There is no undo.`,
+  /** Where files stayed, when the folder has no name or there is more than one (notices.storage.filesStayed). */
+  yourFolder: 'your folder',
+  yourFolders: 'your folders',
+  /** Under every question that deletes files. A picked folder can hold files saved by an earlier version, or changed since. */
+  someMayStay: "Files Maglev can't confirm it saved stay in your folder.",
   removed: (count: number) => `Removed ${count} ${count === 1 ? 'item' : 'items'}.`,
   removeFailed: "Couldn't remove everything. Try again.",
   selectNone: 'Select none',

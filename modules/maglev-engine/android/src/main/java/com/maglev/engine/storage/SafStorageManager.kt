@@ -749,6 +749,23 @@ object SafStorageManager {
         }
     }.getOrNull()
 
+    /**
+     * How many of [paths] are still in the picked folder after a removal. A folder Maglev has lost access to can't be
+     * looked at, so everything in it counts as still there.
+     */
+    internal fun filesStillIn(context: Context, tree: Uri, paths: Collection<String>): Int {
+        val cache = SafDocumentCache()
+        val readable = try {
+            hasPersistedPermission(context, tree) && cache.root(context, tree)?.canRead() == true
+        } catch (_: Exception) {
+            false
+        }
+        if (!readable) return paths.size
+        return paths.count { path ->
+            try { findInTree(context, tree, path, cache)?.isFile == true } catch (_: Exception) { true }
+        }
+    }
+
     /** True while the document is exactly the one [proof] was made for. */
     internal fun proofHolds(context: Context, proof: TorrentDocumentProof): Boolean =
         proof.canDelete(torrentDocumentProof(context, Uri.parse(proof.uri)))
@@ -886,11 +903,22 @@ object SafStorageManager {
         val provenOld = earlierProof?.takeIf { proof ->
             ownEntry?.node?.uri?.toString() == proof.uri && torrentDocumentProof(context, Uri.parse(proof.uri)) == proof
         }
-        if (ownEntry != null && earlierProof != null && ownEntry.node.uri.toString() == earlierProof.uri && provenOld == null) {
-            return done(FileCopy(UNPROVEN_TORRENT_COPY, relOf(ownEntry.name), unproven = true))
+        // Not found in a folder that doesn't answer says nothing. The flag allows one more walk, for a stale folder handle.
+        if (ownName != null && ownEntry == null && listChildrenOrNull(context, dir) == null) {
+            return FileCopy(UNCHECKED_TORRENT_COPY, null) to true
         }
-        if (ownEntry != null && sameBytes(context, ownEntry.node, source)) {
-            return done(FileCopy(null, relOf(ownEntry.name), proof = provenOld))
+        if (ownEntry != null) {
+            val verdict = TorrentPublications.earlierFile(
+                proof = earlierProof, now = provenOld,
+                whole = { if (ownEntry != null && sameBytes(context, ownEntry.node, source)) true else wholeOrNull(context, ownEntry.node, source) },
+                folderReads = { listChildrenOrNull(context, dir) != null },
+            )
+            when (verdict) {
+                // [provenOld] is null for a borrowed file, so nothing can delete it for this torrent.
+                EarlierFile.OWN, EarlierFile.BORROWED -> return done(FileCopy(null, relOf(ownEntry.name), proof = provenOld))
+                EarlierFile.WAIT -> return done(FileCopy(UNCHECKED_TORRENT_COPY, null))
+                EarlierFile.ANOTHER_NAME -> Unit
+            }
         }
         // A file already there with the very same bytes (read in before the download, or put there by the user) needs
         // no second copy. Equal size alone proves nothing, so a different file keeps its name and this one gets a free name.
@@ -1481,14 +1509,19 @@ object SafStorageManager {
 
     /**
      * True when [doc] and [source] are the same size and hash the same (SHA-256 of each, read through the provider).
-     * An empty file or one that can't be read is never "the same": the caller then copies or keeps both.
+     * Two empty files are the same, so an empty file isn't saved again on every try. One that can't be read is never "the
+     * same", also when its size says 0, because both are opened and read: the caller then copies or keeps both.
      */
     fun sameBytes(context: Context, doc: DocumentFile, source: File): Boolean {
         if (!doc.isFile || !source.isFile) return false
-        val len = source.length()
-        if (len <= 0L || doc.length() != len) return false
+        return sameBytes(doc.length(), source) { context.contentResolver.openInputStream(doc.uri) }
+    }
+
+    /** [length] is what the provider says; [open] reads the document. */
+    internal fun sameBytes(length: Long, source: File, open: () -> java.io.InputStream?): Boolean {
+        if (length != source.length()) return false
         return try {
-            val theirs = context.contentResolver.openInputStream(doc.uri)?.use { sha256(it) } ?: return false
+            val theirs = open()?.use { sha256(it) } ?: return false
             val ours = source.inputStream().use { sha256(it) }
             theirs.contentEquals(ours)
         } catch (_: Exception) {

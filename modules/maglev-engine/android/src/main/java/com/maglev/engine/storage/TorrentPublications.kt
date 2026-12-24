@@ -27,13 +27,37 @@ internal sealed interface PublicationRecovery {
     data class Finish(val name: String, val proof: TorrentDocumentProof) : PublicationRecovery
     /** Nothing whole of Maglev's has a final name. A new copy can start, and what is in the folder stays as it is. */
     data object StartAgain : PublicationRecovery
-    /** A whole file is there, but this provider can't tell Maglev's from someone else's. */
-    data object Unproven : PublicationRecovery
     /** The folder can't be read right now, so nothing is known. */
     data object Later : PublicationRecovery
 }
 
+/** What a copy does with the file an earlier run recorded for this torrent. */
+internal enum class EarlierFile {
+    /** The file Maglev made, whole and unchanged. The torrent keeps the right to delete it. */
+    OWN,
+    /** It holds every byte, but it can't be shown to be the one Maglev made. The torrent uses it and never deletes it. */
+    BORROWED,
+    /** It holds something else, so it stays and this torrent's file gets a free name. */
+    ANOTHER_NAME,
+    /** Nothing is known right now. */
+    WAIT,
+}
+
 internal object TorrentPublications {
+    /**
+     * An identity can change with the file untouched: a memory card gives out new inode numbers each time it is mounted,
+     * and a phone restart can renumber the drive. So a proof that no longer matches takes away only the right to delete.
+     * The bytes decide whether the file can be used. [proof] is null when none was ever saved. A file that can't be
+     * read then waits, because giving each try another name would add a copy every time.
+     */
+    fun earlierFile(
+        proof: TorrentDocumentProof?, now: TorrentDocumentProof?, whole: () -> Boolean?, folderReads: () -> Boolean,
+    ): EarlierFile = when (whole()) {
+        true -> if (proof != null && proof.canDelete(now)) EarlierFile.OWN else EarlierFile.BORROWED
+        false -> EarlierFile.ANOTHER_NAME
+        null -> if (proof == null || !folderReads()) EarlierFile.WAIT else EarlierFile.ANOTHER_NAME
+    }
+
     /**
      * Decides what became of [attempt] from the [files] now in its folder. It never deletes or writes. [target] is the
      * name that was asked for, but a provider may have used another, so an identity is looked for under every name.
@@ -63,13 +87,9 @@ internal object TorrentPublications {
             it.name.equals(target, ignoreCase = true) || (it.uri == attempt.uri && !SafCopyTemp.isTempName(it.name))
         }
         for (file in candidates) {
-            // With an identity to compare, a file that has a different one is someone else's.
-            if (made != null && file.identity() != null) continue
-            when (file.whole()) {
-                true -> return if (made == null) PublicationRecovery.Unproven else PublicationRecovery.Later
-                null -> return PublicationRecovery.Later
-                false -> Unit
-            }
+            // It can't be shown to be Maglev's. The copy compares its bytes and can use it without a right to delete it.
+            // One that can't be read decides nothing yet: starting over could add a second copy next to it.
+            if (file.whole() == null) return PublicationRecovery.Later
         }
         return PublicationRecovery.StartAgain
     }

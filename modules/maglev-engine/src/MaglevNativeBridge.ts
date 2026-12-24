@@ -59,6 +59,7 @@ import type {
   Snapshot,
   SortPreviewRequest,
   SortPreviewResult,
+  FilesLeftEvent,
   StorageStatus,
   PlaybackSupport,
   TelemetryEvent,
@@ -247,6 +248,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   private completedListeners = new Set<(e: TorrentCompletedEvent) => void>();
   private actionListeners = new Set<(e: NotificationActionEvent) => void>();
   private storageListeners = new Set<(e: StorageStatus) => void>();
+  private filesLeftListeners = new Set<(e: FilesLeftEvent) => void>();
   private blocksListeners = new Set<(blocks: ActiveBlock[]) => void>();
   private networkListeners = new Set<(e: NetworkChangeEvent) => void>();
   /** Held only while someone listens, so the native side watches the network only then. */
@@ -435,6 +437,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       sub('onTorrentCompleted', (p) => this.completedListeners.forEach((l) => l(p)));
       sub('onNotificationAction', (p) => this.actionListeners.forEach((l) => l(p)));
       sub('onStorageStatus', (p) => this.storageListeners.forEach((l) => l(p)));
+      sub('onFilesLeft', (p) => this.filesLeftListeners.forEach((l) => l(p)));
       sub('onBlocksChanged', (p) => {
         const blocks = cleanBlocks(p?.blocks);
         this.blocksListeners.forEach((l) => l(blocks));
@@ -1464,6 +1467,13 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       this.networkSub.remove();
       this.networkSub = null;
     }
+  }
+
+  public onFilesLeft(listener: (e: FilesLeftEvent) => void): Unsubscribe {
+    this.filesLeftListeners.add(listener);
+    return () => {
+      this.filesLeftListeners.delete(listener);
+    };
   }
 
   public onStorageStatus(listener: (e: StorageStatus) => void): Unsubscribe {

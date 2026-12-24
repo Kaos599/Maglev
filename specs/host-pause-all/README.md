@@ -84,6 +84,20 @@ directory. Without the old tree reference, this recovery leaves the tree
 alone. A late foreign-file hold yields to an explicit file choice after
 the import worker releases ownership.
 
+## Resume of a row without a record
+
+Versions before the import record saved nothing for a staged torrent. `UntrackedResume.tla` covers its first Resume: one
+saved record holds the check and the start it owes, so one tap checks the files and then starts the torrent, a Pause in
+between wins, and a restart carries on (`EngineHost.checkThenResume`). A torrent whose staged files were freed after
+sharing is refused before the check, because a check would find nothing and download it all again.
+
+| Configuration | Expected result |
+|---|---|
+| `untracked-safe.cfg` | One tap starts it, only after its check. |
+| `untracked-refuse.cfg` | Refusing until Recheck leaves the tap without effect. |
+| `untracked-trust.cfg` | Starting without a check runs on files nobody checked. |
+| `untracked-freed.cfg` | Checking a freed row downloads its files again. |
+
 ## Paused fallback and a tap during Resume
 
 `TicketFallback.tla` checks that an owned ticket can be abandoned by
