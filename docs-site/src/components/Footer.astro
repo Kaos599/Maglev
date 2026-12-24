@@ -34,4 +34,17 @@ const t = getUiStrings(Astro.locals.starlightRoute?.lang);
     if (document.readyState === 'loading') addEventListener('DOMContentLoaded', openForHash);
     else openForHash();
   })();
+
+  // A table that scrolls sideways is a Tab stop, so arrow keys reach the hidden columns in every browser.
+  // One that fits is not, so Tab does not stop on it.
+  (() => {
+    if (!('ResizeObserver' in window)) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        if (target.scrollWidth > target.clientWidth) target.tabIndex = 0;
+        else target.removeAttribute('tabindex');
+      }
+    });
+    document.querySelectorAll('.sl-markdown-content table').forEach((table) => observer.observe(table));
+  })();
 </script>
