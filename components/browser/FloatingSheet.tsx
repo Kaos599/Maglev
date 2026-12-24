@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { PixelIcon } from '../PixelIcon';
 import { Sheet } from '../ui/Sheet';
+import { overlayComing } from '../../utils/lastPressed';
 
 export interface FloatingSheetProps {
   visible: boolean;
@@ -75,5 +76,7 @@ const AFTER_CLOSE_MS = 360;
  * Android, so a notice raised while it is still up sits under it and can expire unseen.
  */
 export function afterSheetCloses(fn: () => void): void {
+  // `fn` may open another sheet. The closing one hands TalkBack focus back before that, so ask it to wait.
+  overlayComing(AFTER_CLOSE_MS + 150);
   setTimeout(fn, AFTER_CLOSE_MS);
 }

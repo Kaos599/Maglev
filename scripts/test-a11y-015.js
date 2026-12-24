@@ -30,6 +30,54 @@ const press = read('components/ui/PressableScale.tsx');
 const row = strip(read('components/search/ResultRow.tsx'));
 const icons = strip(read('components/settings/AppIconSection.tsx'));
 
+console.log('Menu to sheet');
+{
+  // The real modules under a fake clock: a menu closes, the sheet it opens comes AFTER_CLOSE_MS later.
+  const ts = require('typescript');
+  const run = (reduce) => {
+    let now = 0;
+    let timers = [];
+    const later = (fn, ms) => timers.push({ at: now + ms, fn });
+    const focused = [];
+    const lp = { exports: {} };
+    const js = ts.transpileModule(read('utils/lastPressed.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+    const rn = { AccessibilityInfo: { setAccessibilityFocus: (n) => focused.push({ n, at: now }) }, findNodeHandle: (n) => n };
+    new Function('module', 'exports', 'require', 'setTimeout', 'Date', js)(lp, lp.exports, () => rn, later, { now: () => now });
+    const fs2 = read('components/browser/FloatingSheet.tsx');
+    const after = fs2.slice(fs2.indexOf('const AFTER_CLOSE_MS'));
+    const afterJs = ts.transpileModule(after, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+    const mod = { exports: {} };
+    new Function('module', 'exports', 'setTimeout', 'overlayComing', afterJs)(mod, mod.exports, later, lp.exports.overlayComing);
+    const advance = (to) => {
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at);
+        if (!timers.length || timers[0].at > to) break;
+        const t = timers.shift();
+        now = t.at;
+        t.fn();
+      }
+      now = to;
+    };
+    return { lp: lp.exports, after: mod.exports.afterSheetCloses, advance, focused, reduce };
+  };
+  for (const [name, closeAt] of [['with the slide-out', 220], ['with reduce motion', 0]]) {
+    const t = run();
+    const menu = t.lp.overlayOpened();
+    let next = 0;
+    t.after(() => { next = t.lp.overlayOpened(); });
+    t.advance(closeAt);
+    t.lp.returnFocusTo({ current: 1 }, menu);
+    t.advance(2000);
+    check(`the menu button does not take focus back before the next sheet (${name})`, next > menu && t.focused.length === 0);
+  }
+  const t = run();
+  const menu = t.lp.overlayOpened();
+  t.after(() => {});
+  t.lp.returnFocusTo({ current: 1 }, menu);
+  t.advance(700);
+  check('when only a notice follows, focus still returns within 0.7 s', t.focused.length > 0);
+}
+
 console.log('Sheet');
 check('Sheet calls setAccessibilityFocus', /setAccessibilityFocus/.test(sheet));
 check('Sheet takes returnFocusRef', /returnFocusRef/.test(sheet));
@@ -78,7 +126,7 @@ check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOf
   const lp = read('utils/lastPressed.ts');
   check('the shared focus hand-back skips while a newer overlay is up, and that overlay falls back to its control', /export function overlayOpened\(\)/.test(lp) && /export function returnFocusTo\(to: FocusRef \| false \| null \| undefined, overlay\?: number \| null\)/.test(lp) && /if \(!fallbacks\.has\(o\)\) fallbacks\.set\(o, target\)/.test(lp) && /return own\.current \?\? fallback\.current;/.test(lp) && /fallbacks\.set\(lastOverlay, lastReturn\.target\)/.test(lp));
   check('the hand-back keeps refs and reads them when focus moves, skipping a control that is gone', /export type FocusRef = \{ readonly current: unknown \}/.test(lp) && /const fallbacks = new Map<number, FocusRef>\(\)/.test(lp) && /function focusNow\(target: FocusRef\): void \{\s*const node = target\.current;\s*if \(!node\) return;/.test(lp) && /return explicit\?\.current \?\? opener\?\.current \?\? null;/.test(lp));
-  check('an overlay announced as coming, or opened since, drops an older hand-back', /export function overlayComing\(\)/.test(lp) && /if \(lastOverlay > seen\) return;/.test(lp) && /const wait = comingUntil - Date\.now\(\);\s*if \(wait > 0\) \{\s*setTimeout\(attempt, wait\);/.test(lp) && /openOverlays\.add\(lastOverlay\);\s*comingUntil = 0;/.test(lp));
+  check('an overlay announced as coming, or opened since, drops an older hand-back', /export function overlayComing\(ms = COMING_MS\)/.test(lp) && /if \(lastOverlay > seen\) return;/.test(lp) && /const wait = comingUntil - Date\.now\(\);\s*if \(wait > 0\) \{\s*setTimeout\(attempt, wait\);/.test(lp) && /openOverlays\.add\(lastOverlay\);\s*comingUntil = 0;/.test(lp));
   const sw = read('components/browser/TabSwitcher.tsx');
   const gpg = read('components/browser/GroupPage.tsx');
   check('a tab that leaves a group page, or joins a group from the list, hands focus to the page title or the group card', /if \(tab\?\.group !== onPage\) return titleRef\.current;/.test(sw) && /rowRefs\.current\.get\(id\) \?\? \(tab\?\.group \? cardRefs\.current\.get\(tab\.group\) : null\)/.test(sw) && /groups\.removeFromGroup\(id\);\s*returnFocusTo\(tabRowRef\);/.test(sw) && /onRemove=\{removeFromPage\}/.test(sw));
