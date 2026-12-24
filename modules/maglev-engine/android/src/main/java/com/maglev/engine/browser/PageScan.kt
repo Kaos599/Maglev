@@ -529,9 +529,6 @@ object StreamSniff {
     const val PROBE_TIMEOUT_MS = 4000
     const val MAX_MESSAGE_CHARS = 8 * 1024
 
-    /** Re-checks playback after a same-document navigation (`pushState`/`replaceState`). */
-    const val RECHECK_PLAYING_JS = "try{document.dispatchEvent(new Event('__maglev_recheck_playing'))}catch(e){}"
-
     /** The script for the isolated world. */
     val SCRIPT = script(WORLD_OBJECT)
 
@@ -657,7 +654,6 @@ object StreamSniff {
       send({ t: 'p', n: owner, u: urls, s: streams });
     }
     ['loadstart', 'playing', 'pause', 'ended', 'emptied'].forEach(function(k){ document.addEventListener(k, follow, true); });
-    document.addEventListener('__maglev_recheck_playing', function(){ playing.again(); }, true);
     return {
       follow: follow,
       heard: heard,
@@ -1091,7 +1087,6 @@ object StreamSniff {
         observer = new PerformanceObserver(function(l){ check(l.getEntries(), generation); });
         observer.observe({ type: 'resource', buffered: first });
       }
-      if (first && playing) playing.again();
       first = false;
       // Only the top frame knows the route boundary. Recover loads completed before the new binding.
       if (recover && window.performance && window.performance.getEntriesByType) {
@@ -1100,6 +1095,8 @@ object StreamSniff {
         }), generation);
       }
       if (pendingBlob) notifyBlob();
+      // A player goes on through an address change. The app forgot it, so this frame says so again.
+      if (playing) playing.again();
     };
     window.addEventListener('pagehide', function(event){
       if (!event.isTrusted || detached) return;

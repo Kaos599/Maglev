@@ -74,6 +74,10 @@ class PlayingMediaTest {
         // One frame's pause leaves the other frame's file marked.
         frames.report("page", Playing())
         assertEquals(show, frames.change())
+        frames.gone("page")
+        assertNull(frames.change())
+        frames.gone("inner")
+        assertEquals(Playing(), frames.change())
     }
 
     @Test fun theAppHearsOnlyChanges() {

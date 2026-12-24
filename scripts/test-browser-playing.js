@@ -38,16 +38,22 @@ function media(tag, src, more = {}) {
  * Runs the real script in a fake frame. `load` lists requests the frame's own scripts made, as Resource Timing does,
  * `tick` lets time pass, and `said` holds the playback messages the app would get.
  */
-function openFrame(assemble, world = 'maglevSniff', bind = 'A') {
+function openFrame(assemble, world = 'maglevSniff', bind = 'A', top = false) {
   const said = [], other = [], docOn = {}, winOn = {}, timers = [];
-  let now = 1000, feed = null, id = 0;
-  const channel = { postMessage: (m) => { const o = JSON.parse(m); (o.t === 'p' ? said : other).push(o); } };
+  let now = 1000, feed = null, id = 0, navigated = () => {};
+  const channel = { postMessage: (m) => {
+    if (m.startsWith('confirm:')) return tell(m);
+    const o = JSON.parse(m);
+    (o.t === 'p' ? said : other).push(o);
+  } };
   const add = (into) => (type, fn, capture) => {
     assert.strictEqual(capture, true, 'listener for ' + type + ' must use capture phase');
     (into[type] = into[type] || []).push(fn);
   };
   const win = { [world]: channel, addEventListener: add(winOn) };
-  win.top = {};
+  win.top = top ? win : {};
+  win.location = { href: 'https://site.test/watch/1' };
+  win.navigation = { addEventListener: (_, fn) => { navigated = fn; } };
   const doc = {
     baseURI: 'https://site.test/watch/1', addEventListener: add(docOn),
     querySelectorAll() { throw new Error('the script searched the page'); },
@@ -87,6 +93,11 @@ function openFrame(assemble, world = 'maglevSniff', bind = 'A') {
     pause: (el) => { el.paused = true; fire(el, 'pause'); tick(5000); },
     // A media-source player is given a new blob: address, then fills it.
     open: (el, src) => { el.currentSrc = src; el.readyState = 0; fire(el, 'loadstart'); now += 5; },
+    go: (path) => {
+      const from = { url: win.location.href };
+      win.location.href = 'https://site.test' + path;
+      navigated({ from });
+    },
     last: () => { const m = said.at(-1); return m ? [m.u, m.s] : null; },
   };
   if (bind) tell(bind);
@@ -325,6 +336,52 @@ async function main() {
     assert.deepStrictEqual(Object.keys(video.on), []);
   });
 
+  console.log('address changes and frames that go');
+  check('a frame whose player goes on reports again for the new address', () => {
+    for (const message of ['B', 'history:B']) {
+      const f = openFrame(assemble), video = media('VIDEO', '');
+      hls(f, 'a', video);
+      f.play(video);
+      f.tell(message);
+      f.tick(5000);
+      assert.deepStrictEqual(f.said.map((m) => m.n), ['A', 'B']);
+      assert.deepStrictEqual(f.last(), [[], [cdn + 'a/master.m3u8']]);
+    }
+  });
+  check('the main frame reports again once it confirmed the new address', () => {
+    const f = openFrame(assemble, 'maglevSniff', 'bind:A:/watch/1', true), video = media('VIDEO', cdn + 'clip.mp4');
+    f.play(video);
+    f.go('/watch/2');
+    f.tick(5000);
+    assert.strictEqual(f.said.length, 1);
+    f.tell('history:bind:B:/watch/2');
+    f.tick(5000);
+    assert.deepStrictEqual(f.said.map((m) => [m.n, m.u]), [['A', [cdn + 'clip.mp4']], ['B', [cdn + 'clip.mp4']]]);
+  });
+  check('a frame with nothing playing stays quiet, and the same address asks nothing', () => {
+    const f = openFrame(assemble), video = media('VIDEO', cdn + 'clip.mp4');
+    f.tell('B');
+    f.tick(5000);
+    assert.deepStrictEqual(f.said, []);
+    f.play(video);
+    f.tell('B');
+    f.tick(5000);
+    assert.strictEqual(f.said.length, 1);
+  });
+  check('a frame that goes says so, and reports again if it comes back', () => {
+    const f = openFrame(assemble), video = media('VIDEO', cdn + 'clip.mp4');
+    f.play(video);
+    f.window('pagehide');
+    f.fire(video, 'playing');
+    f.tick(5000);
+    assert.deepStrictEqual(f.other, [{ ready: true }, { gone: true }]);
+    assert.strictEqual(f.said.length, 1);
+    f.window('pageshow');
+    f.tell('B');
+    f.tick(5000);
+    assert.deepStrictEqual(f.last(), [[cdn + 'clip.mp4'], []]);
+  });
+
   console.log('the row the tray marks');
   {
     const { playingIds } = await import('../components/browser/nowPlaying.ts');
@@ -419,6 +476,15 @@ async function main() {
     assert.ok(/alpha\(c\.accent/.test(tray) && /borderColor: c\.accent/.test(tray));
     assert.ok(/playing && !selecting && styles\.thumbPlaying/.test(tray));
     assert.ok(/foundTray\.playing/.test(tray) && /playing:\s*'Playing'/.test(copy));
+  });
+  check('Maglev leaves nothing on the page to notice', () => {
+    assert.ok(!/__maglev_recheck|dispatchEvent|new (?:Custom)?Event\(/.test(playingJs + view + sniffJs), 'the page could see an event');
+    assert.ok(!/setAttribute|dataset|window\.\w+ =|MutationObserver/.test(playingJs), 'the playback part must only read');
+  });
+  check('every frame channel is asked again, and a frame that goes takes its mark along', () => {
+    assert.ok(/for \(\(reply, main\) in sniffers\) bindSniffer\(reply, main\)/.test(body('bindSniffers')));
+    assert.ok(/resetPageState\(\)\s*emitPage\(\)[\s\S]*?bindSniffers\(\)/.test(view));
+    assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*tellPlaying\(\)\s*return/.test(body('onSniffMessage')));
   });
 
   if (failed) {

@@ -15,6 +15,11 @@ internal class PlayingFrames<F : Any> {
         if (now == Playing()) frames.remove(frame) else frames[frame] = now
     }
 
+    /** The frame was removed or opened another document. What it played went with it. */
+    fun gone(frame: F) {
+        frames.remove(frame)
+    }
+
     /** The document was replaced. The app drops marks of another document itself. */
     fun clear() {
         frames.clear()

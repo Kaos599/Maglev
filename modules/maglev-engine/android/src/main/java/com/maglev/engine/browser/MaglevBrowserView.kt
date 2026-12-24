@@ -2141,6 +2141,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (data == """{"gone":true}""") {
             withdrawDeclarations(reply)
             sniffers.remove(reply)
+            playing.gone(reply)
+            tellPlaying()
             return
         }
         if (data == """{"ready":true}""") {
@@ -3214,7 +3216,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 docUrl = url
                 mainHandler.removeCallbacks(scanRunnable)
                 resetPageState()
-                view.evaluateJavascript(StreamSniff.RECHECK_PLAYING_JS, null)
                 emitPage()
                 if (pageCommitted) bindFrameScanners()
                 bindSniffers()
