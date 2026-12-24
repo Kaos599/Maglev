@@ -462,6 +462,10 @@ async function main() {
       p1 = await proxied({ enabled: true, ...change });
       check('proxy login: another ' + what + ' removes it, and the result says so', !p1.username && !p1.password && p1.said === 'proxyLogin', JSON.stringify(p1));
     }
+    p1 = await proxied(DEFAULT_SETTINGS.network.proxy);
+    check('proxy login: a backup with no proxy removes it, and the result gives that reason', !p1.username && !p1.password && p1.said === 'proxyLoginNoProxy', JSON.stringify(p1));
+    const { backupCopy } = await import('../constants/copy.ts');
+    check('proxy login: only a backup with a proxy is said to use another address', /uses another proxy address/.test(backupCopy.secretRemoved.proxyLogin) && /doesn't use a proxy/.test(backupCopy.secretRemoved.proxyLoginNoProxy));
     const noLogin = JSON.parse(JSON.stringify(settings));
     delete noLogin.network.proxy.username;
     delete noLogin.network.proxy.password;
