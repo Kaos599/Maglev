@@ -1,0 +1,804 @@
+#!/usr/bin/env python3
+"""Drives a pull request build of Maglev on a GitHub emulator and checks what really happened.
+
+    lane.py run --apk app-x86_64-release.apk --scenarios a,b,c --out lane-out
+    lane.py summary --results lane-out/results.json      (a Markdown table for the job summary)
+
+A file server runs in this process; the emulator reaches it at 10.0.2.2. Every file's bytes depend on its seed and
+their position, so a part written at the wrong place, or left over from another file, changes the SHA-256.
+
+Taps go to a control found in a fresh uiautomator dump, after a screenshot. uiautomator gives up while the screen
+keeps changing (a running download redraws every second); then the control is pressed through the build's own debug
+action, which calls the same handler, and the step is marked "pressed by action".
+
+Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
+Standard library only.
+"""
+import argparse, hashlib, json, os, re, shlex, socket, subprocess, sys, threading, time, traceback
+import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PKG = 'com.maglev.pr'
+MAIN = PKG + '/com.maglev.MainActivity'
+DEBUG_DIR = '/sdcard/Android/data/' + PKG + '/files/debug'
+SAVE_DIR = '/sdcard/Download/Maglev'
+KB, MB = 1024, 1024 * 1024
+BLOCK = 16 * KB
+
+
+class Failed(Exception):
+    """A pass rule that did not hold, or a wait that ran out."""
+
+
+# ---- the file server
+
+def file_bytes(seed, offset, length):
+    out = bytearray()
+    while length > 0:
+        index, start = divmod(offset, BLOCK)
+        count = min(length, BLOCK - start)
+        out += hashlib.shake_128(('%s:%d' % (seed, index)).encode()).digest(BLOCK)[start:start + count]
+        offset += count
+        length -= count
+    return bytes(out)
+
+
+def file_sha256(seed, size):
+    h = hashlib.sha256()
+    for offset in range(0, size, BLOCK):
+        h.update(file_bytes(seed, offset, min(BLOCK, size - offset)))
+    return h.hexdigest()
+
+
+class Served:
+    """One file and how the server misbehaves for it. A scenario changes the fields while it runs."""
+
+    def __init__(self, name, size, seed=None, ranges=True, rate=0, delay=0, drop=0, status=0):
+        self.name, self.size, self.seed = name, size, seed or name
+        self.ranges = ranges          # False: no Accept-Ranges, no ETag, always 200 from the start
+        self.rate = rate              # bytes a second over all connections together, 0 for no limit
+        self.delay = delay            # seconds before a request for more than one byte is answered
+        self.drop = drop              # percent of the first answer at each offset that is sent before a reset
+        self.status = status          # answer every request with this status (403)
+        self.no_length = False        # 200 from the start with no length and no ETag: nothing proves the file
+        self.cuts = 0                 # raised by cut(): every open connection is reset
+        self.requests = []
+        self.seen = set()
+        self.lock = threading.Lock()
+        self.free_at = 0.0
+
+    @property
+    def etag(self):
+        return '"%s"' % hashlib.sha256(('%s:%d' % (self.seed, self.size)).encode()).hexdigest()[:16]
+
+    def change(self, seed, size=None):
+        """The file on the server is another one from now on."""
+        self.seed, self.size = seed, size or self.size
+
+    def cut(self):
+        self.cuts += 1
+
+    def pace(self, count):
+        if not self.rate:
+            return
+        with self.lock:
+            now = time.monotonic()
+            self.free_at = max(self.free_at, now) + count / self.rate
+            wait = self.free_at - now
+        if wait > 0:
+            time.sleep(wait)
+
+    def sent_since(self, t0):
+        return sum(r['sent'] for r in list(self.requests) if r['t'] >= t0)
+
+    def sha256(self):
+        return file_sha256(self.seed, self.size)
+
+
+class Server:
+    def __init__(self, port, host, log_path, bind='127.0.0.1'):
+        self.files, self.pages = {}, {}
+        self.log = open(log_path, 'a', buffering=1)
+        self.log_lock = threading.Lock()
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *_):
+                pass
+
+            def do_HEAD(self):
+                outer.answer(self, True)
+
+            def do_GET(self):
+                outer.answer(self, False)
+
+        ThreadingHTTPServer.daemon_threads = True
+        self.httpd = ThreadingHTTPServer((bind, port), Handler)
+        self.base = 'http://%s:%d' % (host, self.httpd.server_address[1])
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def add(self, name, size, **how):
+        self.files[name] = Served(name, size, **how)
+        return self.files[name]
+
+    def url(self, served):
+        return '%s/f/%s' % (self.base, served.name)
+
+    def note(self, record):
+        with self.log_lock:
+            self.log.write(json.dumps(record) + '\n')
+
+    def answer(self, h, head):
+        path = h.path.split('?')[0]
+        if path in self.pages:
+            kind, body = self.pages[path]
+            body = body() if callable(body) else body
+            h.send_response(200)
+            h.send_header('Content-Type', kind)
+            h.send_header('Content-Length', str(len(body)))
+            h.end_headers()
+            if not head:
+                h.wfile.write(body)
+            return
+        f = self.files.get(path[3:]) if path.startswith('/f/') else None
+        if not f or f.status:
+            h.send_response(f.status if f else 404)
+            h.send_header('Content-Length', '0')
+            h.end_headers()
+            self.note({'t': time.time(), 'path': path, 'status': f.status if f else 404})
+            return
+        # One view of the file for the whole answer, even if a scenario changes it meanwhile.
+        seed, size, etag, no_length, cuts = f.seed, f.size, f.etag, f.no_length, f.cuts
+        ranged = f.ranges and not no_length
+        start, end, status = 0, size - 1, 200
+        asked, if_range = h.headers.get('Range'), h.headers.get('If-Range')
+        m = re.fullmatch(r'bytes=(\d+)-(\d*)', (asked or '').strip())
+        if ranged and m and if_range in (None, etag):
+            start, end, status = int(m[1]), min(int(m[2]) if m[2] else size - 1, size - 1), 206
+            if start >= size:
+                h.send_response(416)
+                h.send_header('Content-Range', 'bytes */%d' % size)
+                h.send_header('Content-Length', '0')
+                h.end_headers()
+                return
+        record = {'t': time.time(), 'path': path, 'head': head, 'range': asked, 'status': status, 'start': start, 'sent': 0, 'end': 'ok'}
+        probe = end - start < KB
+        with f.lock:
+            first = start not in f.seen
+            if not head and not probe:
+                f.seen.add(start)
+            f.requests.append(record)
+        try:
+            if f.delay and not head and not probe:
+                time.sleep(f.delay)
+            h.send_response(status)
+            h.send_header('Content-Type', 'application/octet-stream')
+            if no_length:
+                h.send_header('Connection', 'close')
+                h.close_connection = True
+            else:
+                h.send_header('Content-Length', str(end - start + 1))
+            if ranged:
+                h.send_header('Accept-Ranges', 'bytes')
+                h.send_header('ETag', etag)
+                if status == 206:
+                    h.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
+            h.end_headers()
+            if head:
+                return
+            stop = (end - start + 1) * f.drop // 100 if f.drop and first and not probe else None
+            pos = start
+            while pos <= end:
+                if f.cuts != cuts or (stop is not None and pos - start >= stop):
+                    record['end'] = 'cut'
+                    h.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b'\x01\0\0\0\0\0\0\0')
+                    h.wfile.flush()
+                    os.close(h.connection.detach())
+                    h.close_connection = True
+                    return
+                n = min(BLOCK - pos % BLOCK, end - pos + 1)
+                f.pace(n)
+                h.wfile.write(file_bytes(seed, pos, n))
+                pos += n
+                record['sent'] += n
+        except OSError:
+            record['end'] = 'client closed'
+            h.close_connection = True
+        finally:
+            self.note(record)
+
+
+# ---- the emulator
+
+class Node:
+    def __init__(self, e):
+        self.text, self.desc = e.get('text') or '', e.get('content-desc') or ''
+        self.id, self.package = e.get('resource-id') or '', e.get('package') or ''
+        self.kind = e.get('class') or ''
+        self.enabled, self.clickable = e.get('enabled') != 'false', e.get('clickable') == 'true'
+        b = [int(n) for n in re.findall(r'-?\d+', e.get('bounds') or '')]
+        self.box = b if len(b) == 4 else [0, 0, 0, 0]
+
+    @property
+    def shown(self):
+        return self.box[2] > self.box[0] and self.box[3] > self.box[1]
+
+    @property
+    def middle(self):
+        return (self.box[0] + self.box[2]) // 2, (self.box[1] + self.box[3]) // 2
+
+    def matches(self, want):
+        """want: the whole label, or a compiled pattern found in it."""
+        for value in (self.desc, self.text):
+            if value and (want.search(value) if hasattr(want, 'search') else value == want):
+                return True
+        return False
+
+
+class Phone:
+    def __init__(self, out, adb='adb'):
+        self.out, self.adb_path = out, adb
+        self.shots = self.ids = 0
+        self.api = 0
+        self.steps = []
+        self.last_dump = ''
+        self.last_time = None
+        self.logcat = None
+        self.logcat_path = os.path.join(out, 'logcat.txt')
+        os.makedirs(os.path.join(out, 'screens'), exist_ok=True)
+
+    # -- adb
+    def adb(self, *args, timeout=60):
+        """stdout as bytes; a command that fails or hangs answers with what it printed."""
+        try:
+            return subprocess.run([self.adb_path, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout).stdout
+        except subprocess.TimeoutExpired as e:
+            self.step('adb %s took over %d s' % (' '.join(args)[:80], timeout))
+            return e.stdout or b''
+
+    def sh(self, command, timeout=60):
+        return self.adb('shell', command, timeout=timeout).decode('utf-8', 'replace').replace('\r', '')
+
+    def step(self, text, **more):
+        self.steps.append(dict({'at': time.strftime('%H:%M:%S'), 'step': text}, **more))
+        print('   ', text, flush=True)
+
+    def refuse_real_phone(self):
+        serial = self.adb('get-serialno').decode().strip()
+        if not re.fullmatch(r'emulator-\d+', serial):
+            raise SystemExit('Not an emulator: %r. This script only runs on emulators.' % serial)
+        said = [self.sh('getprop ' + p).strip() for p in ('ro.kernel.qemu', 'ro.boot.qemu', 'ro.hardware')]
+        if '1' not in said[:2] and said[2] not in ('ranchu', 'goldfish'):
+            raise SystemExit('The device does not say it is an emulator.')
+
+    def set_up(self, apk):
+        self.refuse_real_phone()
+        self.api = int(self.sh('getprop ro.build.version.sdk').strip())
+        self.start_logcat()
+        for command in ('settings put global hide_error_dialogs 1', 'settings put system screen_off_timeout 1800000',
+                        'svc power stayon true', 'input keyevent KEYCODE_WAKEUP', 'wm dismiss-keyguard'):
+            self.sh(command)
+        if apk:
+            said = self.adb('install', '-r', apk, timeout=300).decode('utf-8', 'replace')
+            if 'Success' not in said:
+                raise Failed('adb install: ' + said.strip()[-300:])
+        if 'package:' + PKG not in self.sh('pm list packages ' + PKG).split():
+            raise Failed(PKG + ' is not installed')
+
+    def start_logcat(self):
+        if self.logcat:
+            self.logcat.kill()
+        with open(self.logcat_path, 'ab') as f:
+            self.logcat = subprocess.Popen([self.adb_path, 'logcat', '-v', 'threadtime', '-b', 'main', '-b', 'system', '-b', 'crash'],
+                                           stdout=f, stderr=subprocess.DEVNULL)
+
+    def crashes_since(self, offset):
+        """Lines that say Maglev itself crashed or hung. A process this script killed logs none of them."""
+        with open(self.logcat_path, 'rb') as f:
+            f.seek(offset)
+            text = f.read().decode('utf-8', 'replace')
+        name = re.escape(PKG)
+        return re.findall(r'.*(?:AndroidRuntime.*Process: %s\b|>>> %s\b|ANR in %s\b).*' % (name, name, name), text)
+
+    # -- the screen
+    def shot(self, label):
+        self.shots += 1
+        name = '%03d-%s.png' % (self.shots, re.sub(r'[^A-Za-z0-9]+', '-', label).strip('-')[:50])
+        data = self.adb('exec-out', 'screencap', '-p')
+        with open(os.path.join(self.out, 'screens', name), 'wb') as f:
+            f.write(data)
+        return name
+
+    def nodes(self):
+        """What is on screen now, or None when uiautomator could not read it (never an old dump)."""
+        path = '/data/local/tmp/lane-ui.xml'
+        raw = self.sh('rm -f %s; uiautomator dump %s >/dev/null 2>&1; cat %s' % (path, path, path), timeout=45)
+        at, end = raw.find('<hierarchy'), raw.rfind('</hierarchy>')
+        if at < 0 or end < 0:
+            return None
+        self.last_dump = raw[at:end + len('</hierarchy>')]
+        try:
+            return [n for n in map(Node, ET.fromstring(self.last_dump).iter('node')) if n.shown]
+        except ET.ParseError:
+            return None
+
+    def find(self, want, nodes=None, package=PKG, field=False):
+        """The enabled control with this label: a clickable one first, the topmost (last drawn) of several."""
+        nodes = self.nodes() if nodes is None else nodes
+        hits = [n for n in nodes or [] if n.enabled and n.package == package and n.matches(want) and (not field or 'EditText' in n.kind)]
+        return (([n for n in hits if n.clickable] or hits) or [None])[-1]
+
+    def wait(self, check, seconds, what, every=1.0):
+        """The first true answer of check, or Failed once the time is up."""
+        end = time.monotonic() + seconds
+        while True:
+            got = check()
+            if got:
+                return got
+            if time.monotonic() >= end:
+                raise Failed('no %s after %d s' % (what, seconds))
+            time.sleep(every)
+
+    def see(self, want, seconds=30):
+        return self.wait(lambda: self.find(want), seconds, 'control or text %r on screen' % label_of(want))
+
+    def tap(self, want, seconds=25, field=False):
+        end = time.monotonic() + seconds
+        while True:
+            node = self.find(want, field=field)
+            if node:
+                shot = self.shot('tap ' + label_of(want))
+                self.sh('input tap %d %d' % node.middle)
+                self.step('tap %r' % label_of(want), screen=shot)
+                return node
+            if time.monotonic() >= end:
+                break
+            time.sleep(0.5)
+        if isinstance(want, str) and not field:
+            shot = self.shot('press ' + want)
+            said = self.action('press', {'button': want}, must=False)
+            if said.get('ok'):
+                self.step('%r pressed by action' % want, screen=shot)
+                return None
+            raise Failed('no %r to tap after %d s, and the press action said: %s' % (want, seconds, said.get('error')))
+        raise Failed('no %r to tap after %d s' % (label_of(want), seconds))
+
+    def allow(self, seconds=20):
+        """The Allow button of Android's own permission dialog."""
+        def button():
+            return next((n for n in self.nodes() or [] if n.package != PKG and n.id.endswith('permission_allow_button')), None)
+        node = self.wait(button, seconds, 'permission dialog')
+        shot = self.shot('system allow')
+        self.sh('input tap %d %d' % node.middle)
+        self.step('allow in the system dialog', screen=shot)
+
+    def type_into(self, label, text):
+        """Types text into a field and reads it back; a slow emulator can drop keys."""
+        for _ in range(3):
+            self.tap(label, field=True)
+            self.sh('input text ' + shlex.quote(text))
+            try:
+                self.wait(lambda: any('EditText' in n.kind and n.text == text for n in self.nodes() or []), 12, 'typed text')
+                self.step('typed the link')
+                return
+            except Failed:
+                self.step('the field does not hold the whole text, typing it again')
+                self.sh('input keyevent KEYCODE_MOVE_END')
+                self.sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * (len(text) + 5)))
+        raise Failed('could not type into %r' % label)
+
+    # -- the app
+    def pid(self):
+        return (self.sh('pidof ' + PKG).split() or [''])[0]
+
+    def launch(self):
+        said = self.sh('am start -W -n ' + MAIN, timeout=120)
+        m = re.search(r'TotalTime: (\d+)', said)
+        self.step('open Maglev' + (' (%s ms)' % m[1] if m else ''))
+        return int(m[1]) if m else None
+
+    def kill(self):
+        """What Android does when it needs memory: the process ends at once, with nothing saved on the way out."""
+        pid = self.pid()
+        if not pid:
+            raise Failed('Maglev was not running, so it could not be killed')
+        self.shot('before kill')
+        self.sh('su 0 kill -9 ' + pid)
+        self.wait(lambda: self.pid() != pid, 10, 'end of process ' + pid, every=0.3)
+        self.step('killed process ' + pid)
+
+    def action(self, name, args=None, must=True, seconds=110):
+        self.ids += 1
+        action_id = 'lane%d-%d' % (os.getpid(), self.ids)
+        self.sh('am broadcast -a %s.DEBUG_ACTION -n %s/com.maglev.engine.debug.DebugActionReceiver --es action %s --es args %s --es id %s'
+                % (PKG, PKG, name, shlex.quote(json.dumps(args or {})), action_id))
+        said = {}
+
+        def done():
+            nonlocal said
+            said = read_json(self.sh('cat %s/action-%s.json 2>/dev/null' % (DEBUG_DIR, action_id))) or {}
+            return said.get('status') == 'done'
+        try:
+            self.wait(done, seconds, 'answer to the action ' + name, every=0.3)
+        except Failed as e:
+            said = {'ok': False, 'error': str(e)}
+        if must and not said.get('ok'):
+            raise Failed('action %s: %s' % (name, said.get('error')))
+        return said
+
+    def state(self):
+        """The debug dump, or None when no new one came."""
+        self.sh('am broadcast -a %s.DEBUG_DUMP -n %s/com.maglev.engine.debug.DebugDumpReceiver' % (PKG, PKG))
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            got = read_json(self.sh('cat %s/state.json 2>/dev/null' % DEBUG_DIR))
+            if got and got.get('time') != self.last_time:
+                self.last_time = got.get('time')
+                return got
+            time.sleep(0.3)
+        return None
+
+    def downloads(self):
+        return ((self.state() or {}).get('transfers') or {}).get('downloads') or []
+
+    def row(self, name=None, id=None):
+        return next((d for d in self.downloads() if (d.get('id') == id if id else d.get('name') == name)), None)
+
+    def wait_row(self, check, seconds, what, **which):
+        last = {}
+
+        def look():
+            nonlocal last
+            last = self.row(**which) or {}
+            return last if last and check(last) else None
+        try:
+            return self.wait(look, seconds, what, every=0.5)
+        except Failed as e:
+            raise Failed('%s; the download is now %s' % (e, brief(last)))
+
+    def ready(self):
+        """Maglev open on Transfers with first-run setup done, whatever ran before."""
+        if not self.pid() or 'MainActivity' not in self.sh('dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity"'):
+            self.launch()
+        at_start = re.compile('^(Get started|Add a link or torrent|Transfers)$')
+        if self.see(at_start, 120).matches('Get started'):
+            if self.api <= 29:
+                for p in ('READ', 'WRITE'):
+                    self.sh('pm grant %s android.permission.%s_EXTERNAL_STORAGE' % (PKG, p))
+            if self.api >= 33:
+                self.sh('pm grant %s android.permission.POST_NOTIFICATIONS' % PKG)
+            self.tap('Skip setup')
+            self.see('Transfers', 40)
+
+    def add_link(self, url):
+        """Hands the link over as a share does and presses Start on the Add a link screen."""
+        self.sh('am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT %s -n %s' % (shlex.quote(url), MAIN))
+        self.tap('Start', 60)
+
+    def saved(self, name):
+        return [p for p in self.sh('find %s -type f -name %s 2>/dev/null' % (SAVE_DIR, shlex.quote(name))).splitlines() if p.startswith('/')]
+
+    def pull_sha(self, name, seconds=30):
+        paths = self.wait(lambda: self.saved(name), seconds, 'file %s in %s' % (name, SAVE_DIR))
+        if len(paths) != 1:
+            raise Failed('several files named %s: %s' % (name, paths))
+        here = os.path.join(self.out, 'pulled.bin')
+        said = self.adb('pull', paths[0], here, timeout=180).decode('utf-8', 'replace').strip()
+        if not os.path.exists(here):
+            raise Failed('adb pull: ' + said[-200:])
+        h = hashlib.sha256()
+        with open(here, 'rb') as f:
+            for part in iter(lambda: f.read(MB), b''):
+                h.update(part)
+        size = os.path.getsize(here)
+        os.remove(here)
+        self.step('pulled %s (%d bytes)' % (paths[0], size))
+        return h.hexdigest(), size
+
+
+def label_of(want):
+    return want.pattern if hasattr(want, 'pattern') else want
+
+
+def read_json(text):
+    try:
+        got = json.loads(text)
+        return got if isinstance(got, dict) else None
+    except ValueError:
+        return None
+
+
+def brief(row):
+    return {k: row.get(k) for k in ('state', 'pausedBy', 'progressBytes', 'totalBytes', 'errorCode')} if row else 'not in the list'
+
+
+class Run:
+    """What one scenario gets: the phone, the server and a place for its checks."""
+
+    def __init__(self, phone, server):
+        self.phone, self.server = phone, server
+        self.checks, self.notes = [], []
+
+    def check(self, ok, rule, detail=''):
+        self.checks.append({'rule': rule, 'ok': bool(ok), 'detail': str(detail)})
+        print('  ', 'ok  ' if ok else 'FAIL', rule, detail, flush=True)
+        return ok
+
+    def note(self, text):
+        self.notes.append(text)
+        print('   note', text, flush=True)
+
+    def part(self, name, work, *args):
+        """One part of a scenario. When it breaks, the failure is kept and the next part starts from a fresh app."""
+        try:
+            work(self, *args)
+        except Exception as e:
+            self.broke(name, e)
+
+    def broke(self, name, e):
+        p = self.phone
+        self.check(False, name + ' ran to its end', e if isinstance(e, Failed) else repr(e))
+        if not isinstance(e, Failed):
+            traceback.print_exc()
+        file = os.path.join(p.out, 'failed-' + re.sub(r'[^A-Za-z0-9]+', '-', name))
+        p.shot('failed ' + name)
+        p.nodes()
+        with open(file + '-ui.xml', 'w') as f:
+            f.write(p.last_dump)
+        with open(file + '-state.json', 'w') as f:
+            json.dump(p.state(), f, indent=1)
+        p.sh('am force-stop ' + PKG)
+
+    def check_file(self, served, name=None):
+        sha, size = self.phone.pull_sha(name or served.name)
+        self.check(sha == served.sha256(), 'the saved %s has the server\'s SHA-256' % served.name, '%d of %d bytes, %s' % (size, served.size, sha[:16]))
+
+
+# ---- scenarios
+
+def first_run(run):
+    """Start-up without a crash and first-run screens"""
+    p = run.phone
+    p.sh('pm clear ' + PKG)
+    ms = p.launch()
+    p.see('Get started', 120)
+    run.check(True, 'the first screen shows', 'cold start %s ms' % ms)
+    pid = p.pid()
+    p.see('Download almost any link')
+    p.tap('Get started')
+    if p.api >= 33:
+        p.see('Know when it is done')
+        p.tap('Allow')
+        p.allow()
+    p.see('Download folder')
+    p.tap('Use this folder')
+    if p.api <= 29:
+        p.allow()
+    p.see('Keep running')
+    p.tap('Skip')
+    p.see('Download on mobile data?')
+    p.tap('Continue')
+    p.see('Want occasional reminders?')
+    p.tap('Keep off')
+    p.see('Transfers', 40)
+    p.shot('transfers after setup')
+    run.check(p.pid() == pid, 'one process from the first screen to Transfers', '%s, then %s' % (pid, p.pid()))
+    p.sh('am force-stop ' + PKG)
+    p.launch()
+    first = p.see(re.compile('^(Get started|Transfers)$'), 90)
+    p.shot('second start')
+    run.check(first.matches('Transfers'), 'the second start goes straight to Transfers')
+    up = p.wait(lambda: ((p.state() or {}).get('transfers') or {}).get('engine') == 'up', 60, 'running engine in the state dump')
+    run.check(up, 'the engine runs')
+
+
+def pause_kill_resume(run):
+    """Link download, pause, kill the app, resume, hash"""
+    for kind, how in (('ranges', {}), ('no-ranges', {'ranges': False}), ('cut-connections', {'drop': 40})):
+        run.part(kind, one_pause_kill_resume, kind, how)
+
+
+def one_pause_kill_resume(run, kind, how):
+    p = run.phone
+    # Slow enough that the pause lands long before the end, even when reading the screen takes 20 seconds.
+    f = run.server.add('lane-b-%s.bin' % kind, 32 * MB, rate=700 * KB, **how)
+    p.ready()
+    p.add_link(run.server.url(f))
+    p.wait_row(lambda d: (d['progressBytes'] or 0) >= 3 * MB, 60, '3 MB of ' + f.name, name=f.name)
+    p.tap('Pause ' + f.name, 8)
+    d = p.wait_row(lambda d: d['state'] == 'paused', 20, 'pause of ' + f.name, name=f.name)
+    run.check(d['pausedBy'] == 'user', '%s: paused by you' % kind, brief(d))
+    held = d['progressBytes'] or 0
+    p.kill()
+    p.launch()
+    p.see('Transfers', 90)
+    d = p.wait_row(lambda d: True, 60, f.name + ' after the restart', name=f.name)
+    run.check(d['state'] == 'paused', '%s: still paused after the kill' % kind, brief(d))
+    if f.ranges:
+        run.check((d['progressBytes'] or 0) >= held - MB, '%s: the kill lost no more than 1 MB' % kind, '%d, then %s' % (held, d['progressBytes']))
+    resumed = time.time()
+    f.rate = 6 * MB
+    p.tap('Resume ' + f.name)
+    p.wait_row(lambda d: d['state'] == 'finished', 150, 'finished ' + f.name, name=f.name)
+    p.shot('finished ' + kind)
+    run.check_file(f)
+    if f.ranges:
+        again = f.sent_since(resumed) - (f.size - held)
+        run.check(again <= 4 * MB, '%s: went on from the saved position' % kind, '%d bytes sent twice' % max(again, 0))
+
+
+def pause_after_start_over(run, f, download_id, started, seconds):
+    """Pauses the new download, checks the position it kept, resumes it and checks the file."""
+    p = run.phone
+    time.sleep(seconds)
+    d = {}
+
+    def paused():
+        nonlocal d
+        d = p.row(id=download_id) or {}
+        if d.get('state') in ('paused', 'finished'):
+            return True
+        p.action('transfer', {'id': download_id, 'op': 'pause'}, must=False)
+        return False
+    p.wait(paused, 40, 'pause after Start over', every=0.2)
+    sent = f.sent_since(started)
+    # A position from before Start over is larger than anything the server has sent of the new file.
+    if run.check(d['state'] == 'paused', 'paused after Start over', brief(d)):
+        run.check((d['progressBytes'] or 0) <= sent, 'the kept position is the new file\'s', '%s kept, %d sent' % (d['progressBytes'], sent))
+        p.shot('paused after start over')
+        p.tap('Resume')
+    f.rate = 6 * MB
+
+
+def start_over_ignoring_ranges(run):
+    """Start over, pause, resume on a server that ignores ranges"""
+    # The new file answers slowly at first, so a pause lands both before its first byte and in the middle of it.
+    for turn, seconds in enumerate((0, 1.5, 5), 1):
+        run.part('new link, pause after %s s' % seconds, start_over_with_new_link, turn, seconds)
+    run.part('same link', start_over_on_same_link)
+
+
+def start_over_with_new_link(run, turn, seconds):
+    """A paused download gets a link to another file."""
+    p, s = run.phone, run.server
+    old = s.add('lane-c-old-%d.bin' % turn, 30 * MB, ranges=False, rate=700 * KB)
+    new = s.add('lane-c-new-%d.bin' % turn, 14 * MB, ranges=False, rate=900 * KB, delay=2)
+    p.ready()
+    p.add_link(s.url(old))
+    d = p.wait_row(lambda d: (d['progressBytes'] or 0) >= 5 * MB, 60, '5 MB of ' + old.name, name=old.name)
+    download_id = d['id']
+    p.tap('Pause ' + old.name, 8)
+    p.wait_row(lambda d: d['state'] == 'paused', 20, 'pause of ' + old.name, id=download_id)
+    p.tap(re.compile('^%s, ' % re.escape(old.name)))
+    p.tap(re.compile(r'^Link, .*Change the link\.$'))
+    p.type_into('Paste a new link to the same file', s.url(new))
+    p.sh('input keyevent KEYCODE_ENTER')
+    p.see('Start over with this link', 40)
+    started = time.time()
+    p.tap('Start over with this link')
+    pause_after_start_over(run, new, download_id, started, seconds)
+    p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished ' + new.name, id=download_id)
+    run.check_file(new)
+    p.sh('input keyevent KEYCODE_BACK')
+
+
+def start_over_on_same_link(run):
+    """The connection breaks and the server then sends the whole file again with no length and no ETag: nothing proves
+    the saved bytes, so the download waits and offers Start over on the link it has."""
+    p, s = run.phone, run.server
+    f = s.add('lane-c-unproven.bin', 7 * MB, rate=500 * KB)
+    p.ready()
+    p.add_link(s.url(f))
+    d = p.wait_row(lambda d: (d['progressBytes'] or 0) >= MB, 60, '1 MB of ' + f.name, name=f.name)
+    f.no_length = True
+    f.cut()
+    p.wait_row(lambda d: d['state'] == 'needs_link', 120, 'wait for a link', id=d['id'])
+    p.tap(re.compile('^%s, ' % re.escape(f.name)))
+    started = time.time()
+    f.delay = 2
+    p.tap('Start over')
+    pause_after_start_over(run, f, d['id'], started, 1)
+    end = p.wait_row(lambda d: d['state'] in ('finished', 'needs_link', 'error'), 90, 'finished ' + f.name, id=d['id'])
+    if end['state'] == 'needs_link':
+        run.note('after the resume it asked to start over once more')
+        p.tap('Start over')
+        p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished ' + f.name, id=d['id'])
+    run.check_file(f)
+    p.sh('input keyevent KEYCODE_BACK')
+
+
+SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges}
+
+
+# ---- running them
+
+def run_all(phone, server, ids, out, end_by, apk):
+    results = {'api': None, 'image': None, 'scenarios': []}
+    path = os.path.join(out, 'results.json')
+
+    def save():
+        # After every scenario, so a job that runs out of time still says what passed.
+        with open(path, 'w') as f:
+            json.dump(results, f, indent=1)
+    save()
+    try:
+        phone.set_up(apk)
+    except Failed as e:
+        results['setup'] = str(e)
+        save()
+        return False
+    results['api'], results['image'] = phone.api, phone.sh('getprop ro.build.fingerprint').strip()
+    for key in ids:
+        work = SCENARIOS[key]
+        entry = {'id': key, 'title': work.__doc__, 'status': 'skipped', 'seconds': 0, 'checks': [], 'notes': []}
+        results['scenarios'].append(entry)
+        if time.monotonic() > end_by:
+            entry['notes'] = ['out of time, not run']
+            save()
+            continue
+        print('==', key, work.__doc__, flush=True)
+        run, phone.steps, t0 = Run(phone, server), [], time.monotonic()
+        log_from = os.path.getsize(phone.logcat_path)
+        try:
+            work(run)
+        except Exception as e:  # one broken scenario must not lose the others
+            run.broke('scenario ' + key, e)
+        crashes = phone.crashes_since(log_from)
+        run.check(not crashes, 'no crash and no hang', ' | '.join(crashes[:3]))
+        entry.update(status='pass' if all(c['ok'] for c in run.checks) else 'fail', seconds=round(time.monotonic() - t0),
+                     checks=run.checks, notes=run.notes, steps=phone.steps)
+        print('==', key, entry['status'], '%d s' % entry['seconds'], flush=True)
+        save()
+    return all(e['status'] == 'pass' for e in results['scenarios'])
+
+
+def summary(path):
+    try:
+        with open(path) as f:
+            r = json.load(f)
+    except (OSError, ValueError):
+        return 'No results: the emulator did not start or the script did not run.\n'
+    cell = lambda s: str(s).replace('|', '\\|').replace('\n', ' ')[:300]
+    lines = ['### Android API %s' % r.get('api'), '']
+    if r.get('setup'):
+        return '\n'.join(lines + ['Set-up failed: ' + cell(r['setup']), ''])
+    lines += ['| Scenario | Result | Time | What failed |', '| --- | --- | --- | --- |']
+    for e in r['scenarios']:
+        bad = ['%s (%s)' % (c['rule'], c['detail']) for c in e['checks'] if not c['ok']] + e['notes']
+        lines.append('| %s. %s | %s | %d s | %s |' % (e['id'], cell(e['title']), e['status'], e['seconds'], cell('; '.join(bad))))
+    return '\n'.join(lines + [''])
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Maglev on a GitHub emulator')
+    sub = ap.add_subparsers(dest='what', required=True)
+    r = sub.add_parser('run')
+    r.add_argument('--apk')
+    r.add_argument('--scenarios', default=','.join(SCENARIOS))
+    r.add_argument('--out', default='lane-out')
+    r.add_argument('--port', type=int, default=8799)
+    r.add_argument('--minutes', type=int, default=36, help='start no scenario after this many minutes')
+    s = sub.add_parser('summary')
+    s.add_argument('--results', required=True)
+    args = ap.parse_args()
+    if args.what == 'summary':
+        print(summary(args.results))
+        return 0
+    ids = [i for i in re.split(r'[\s,]+', args.scenarios.lower()) if i]
+    unknown = [i for i in ids if i not in SCENARIOS]
+    if unknown or not ids:
+        raise SystemExit('Unknown scenarios %s; there are %s' % (unknown, ', '.join(SCENARIOS)))
+    os.makedirs(args.out, exist_ok=True)
+    server = Server(args.port, '10.0.2.2', os.path.join(args.out, 'server.jsonl'))
+    phone = Phone(args.out)
+    try:
+        return 0 if run_all(phone, server, ids, args.out, time.monotonic() + args.minutes * 60, args.apk) else 1
+    finally:
+        if phone.logcat:
+            phone.logcat.kill()
+
+
+if __name__ == '__main__':
+    sys.exit(main())
