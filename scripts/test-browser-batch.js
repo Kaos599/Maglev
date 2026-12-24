@@ -87,6 +87,265 @@ async function main() {
   check('nothing new, all duplicates', s(0, 2, 0) === '2 already in Transfers.');
   check('one failed says file, not files', s(0, 0, 1) === "Couldn't add 1 file.");
 
+  console.log('batch naming');
+  const { sanitizeFileName: clean } = await import('../modules/maglev-engine/src/downloadLink.ts');
+  const genericVideo = item('vid1', {
+    name: 'videoplayback.mp4',
+    kind: 'video',
+    mime: 'video/mp4',
+    ext: 'mp4',
+    pageUrl: 'https://site.test/watch?v=1',
+    pageTitle: '',
+  });
+  check(
+    'defaultBatchName keeps item name when nameFilesAfterPage is off',
+    b.defaultBatchName(genericVideo, { url: 'https://site.test/watch?v=1', title: 'Cool Video' }, false, clean) === 'videoplayback.mp4',
+  );
+  check(
+    'defaultBatchName uses current page title when url matches and nameFilesAfterPage is on',
+    b.defaultBatchName(genericVideo, { url: 'https://site.test/watch?v=1', title: 'Cool Video' }, true, clean) === 'Cool Video.mp4',
+  );
+  check(
+    'defaultBatchName ignores current page title when url differs',
+    b.defaultBatchName(genericVideo, { url: 'https://other.test/page', title: 'Wrong Title' }, true, clean) === 'videoplayback.mp4',
+  );
+  check(
+    'defaultBatchName sanitizes computed name',
+    b.defaultBatchName(genericVideo, { url: 'https://site.test/watch?v=1', title: 'A:B*C' }, true, clean) === 'A_B_C.mp4',
+  );
+  check(
+    'defaultBatchName leaves stream item name untouched',
+    b.defaultBatchName(hls, { url: 'https://site.test/a', title: 'Stream Title' }, true, clean) === 'v.m3u8',
+  );
+  check(
+    'resolveBatchName prefers sanitized custom name over default',
+    b.resolveBatchName(item('a'), { a: '  dir/my:file.pdf  ' }, 'default.pdf', clean) === 'my_file.pdf',
+  );
+  check(
+    'resolveBatchName preserves default extension when user omits extension',
+    b.resolveBatchName(genericVideo, { vid1: 'my clip' }, 'Cool Video.mp4', clean) === 'my clip.mp4',
+  );
+  check(
+    'resolveBatchName preserves item extension when default has none',
+    b.resolveBatchName(item('a'), { a: 'report' }, 'doc', clean) === 'report.pdf',
+  );
+  check(
+    'resolveBatchName preserves compound extension like .tar.gz',
+    b.resolveBatchName(item('arc', { name: 'data.tar.gz', ext: 'gz' }), { arc: 'backup' }, 'data.tar.gz', clean) === 'backup.tar.gz',
+  );
+  check(
+    'resolveBatchName keeps explicit extension typed by user',
+    b.resolveBatchName(genericVideo, { vid1: 'my clip.webm' }, 'Cool Video.mp4', clean) === 'my clip.webm',
+  );
+  check(
+    'resolveBatchName keeps long explicit extension without appending default',
+    b.resolveBatchName(item('a'), { a: 'model.safetensors' }, 'a.pdf', clean) === 'model.safetensors',
+  );
+  check(
+    'resolveBatchName preserves long extension when user omits extension',
+    b.resolveBatchName(item('m', { name: 'model.safetensors', ext: 'safetensors' }), { m: 'backup' }, 'model.safetensors', clean) === 'backup.safetensors',
+  );
+  check(
+    'resolveBatchName allows emoji-only name and preserves extension',
+    b.resolveBatchName(item('a'), { a: '🎉' }, 'a.pdf', clean) === '🎉.pdf',
+  );
+  check(
+    'resolveBatchName strips path traversal and preserves basename',
+    b.resolveBatchName(genericVideo, { vid1: '../../evil.mp4' }, 'Cool Video.mp4', clean) === 'evil.mp4',
+  );
+  check(
+    'resolveBatchName strips path traversal and appends extension when omitted',
+    b.resolveBatchName(genericVideo, { vid1: '..\\..\\evil' }, 'Cool Video.mp4', clean) === 'evil.mp4',
+  );
+  check(
+    'resolveBatchName replaces reserved characters and preserves extension',
+    b.resolveBatchName(genericVideo, { vid1: 'my:bad*file?"<>|' }, 'Cool Video.mp4', clean) === 'my_bad_file_____.mp4',
+  );
+  check(
+    'resolveBatchName falls back to default on dot-only, traversal-only, punctuation-only, or invisible input',
+    ['...', '..', '. . .', '../../', 'foo/', '///', ':::*?"<>|', '***', '\u200b\u202e'].every(
+      (bad) => b.resolveBatchName(item('a'), { a: bad }, 'page-title.pdf', clean) === 'page-title.pdf',
+    ),
+  );
+  check(
+    'resolveBatchName returns undefined when invalid custom name collapses and default matches item name',
+    ['...', '../../', '***', '   '].every(
+      (bad) => b.resolveBatchName(item('a'), { a: bad }, 'a.pdf', clean) === undefined,
+    ),
+  );
+  check(
+    'resolveBatchName keeps literal "download" when typed intentionally',
+    b.resolveBatchName(item('a'), { a: 'download' }, 'a.pdf', clean) === 'download.pdf',
+  );
+  check(
+    'resolveBatchName falls back to default when custom name is blank or whitespace',
+    b.resolveBatchName(item('a'), { a: '   ' }, 'page-title.pdf', clean) === 'page-title.pdf',
+  );
+  check(
+    'resolveBatchName returns undefined when custom name is blank and default matches item name',
+    b.resolveBatchName(item('a'), { a: '  ' }, 'a.pdf', clean) === undefined,
+  );
+  check(
+    'resolveBatchName returns undefined when no custom name and default matches item name',
+    b.resolveBatchName(item('a'), undefined, 'a.pdf', clean) === undefined,
+  );
+  check(
+    'resolveBatchName returns default when it differs from item name and no custom name is set',
+    b.resolveBatchName(item('a'), {}, 'renamed.pdf', clean) === 'renamed.pdf',
+  );
+
+  console.log('batch naming: only a known file ending replaces the original');
+  const mp4 = item('ep', { name: 'ep.mp4', ext: 'mp4', kind: 'video' });
+  check('an episode number is not a file ending', b.resolveBatchName(mp4, { ep: 'Show.S01E02' }, 'ep.mp4', clean) === 'Show.S01E02.mp4');
+  check('a version number is not a file ending', b.resolveBatchName(item('a'), { a: 'v1.2' }, 'a.pdf', clean) === 'v1.2.pdf');
+  check('a known ending the person typed wins', b.resolveBatchName(item('a'), { a: 'photo.APK' }, 'photo.jpg', clean) === 'photo.APK');
+  check('a subtitle ending is known', b.resolveBatchName(item('a'), { a: 'ep.vtt' }, 'a.srt', clean) === 'ep.vtt');
+  check('typing the original ending again adds nothing', b.resolveBatchName(item('a'), { a: 'w.SafeTensors' }, 'model.safetensors', clean) === 'w.SafeTensors');
+
+  console.log('batch naming: a name nobody can see counts as empty');
+  const cp = String.fromCodePoint;
+  const shy = cp(0xad);
+  const unseen = [shy, shy + shy + '.' + shy, cp(0x200b) + cp(0x200d), cp(0x3164), cp(0x34f), cp(0x2800), cp(0x180e), ' . ' + cp(0xa0) + ' . ', shy + '.pdf'];
+  for (const bad of unseen) {
+    const got = b.resolveBatchName(item('a'), { a: bad }, 'a.pdf', clean);
+    check(`invisible name ${[...bad].map((c) => c.codePointAt(0)).join()} falls back to the original`, got === undefined || (bad.endsWith('.pdf') && got === 'pdf.pdf'), got);
+  }
+  check('invisible characters around a name are trimmed off', b.resolveBatchName(item('a'), { a: shy + 'report' + shy }, 'a.pdf', clean) === 'report.pdf');
+  check('a joined emoji stays whole', b.resolveBatchName(item('a'), { a: '👨‍👩‍👧' }, 'a.pdf', clean) !== undefined);
+
+  console.log('batch naming: the name shown is the name saved');
+  const dl = item('d', { name: 'download', ext: '', mime: '' });
+  const server = { name: 'Report 2026.pdf', contentType: 'application/pdf' };
+  const at = { url: 'https://site.test/', title: 'Site' };
+  check('an unedited row takes the name the server gives', b.savedBatchName(dl, server, undefined, at, false, clean) === 'Report 2026.pdf');
+  check('the same with names taken after the page', b.savedBatchName(dl, server, undefined, at, true, clean) === 'Report 2026.pdf');
+  check('before the server answers the row keeps the found name', b.savedBatchName(dl, null, undefined, at, false, clean) === 'download');
+  check('an edited row wins, with the ending of the server name', b.savedBatchName(dl, server, { d: 'mine' }, at, false, clean) === 'mine.pdf');
+  check('a .php address does not give the edited name its ending', b.savedBatchName(item('d', { name: 'get.php' }), server, { d: 'mine' }, at, false, clean) === 'mine.pdf');
+  check('an invisible edit leaves the server name', b.savedBatchName(dl, server, { d: cp(0xad) }, at, false, clean) === 'Report 2026.pdf');
+
+  console.log('batch installer warning uses the final name');
+  const ff = await import('../components/browser/foundFilter.ts');
+  const jpg = item('p', { name: 'photo.jpg', ext: 'jpg', kind: 'image' });
+  const typed = b.savedBatchName(jpg, null, { p: 'x.apk' }, null, false, clean);
+  check('photo.jpg renamed x.apk warns', ff.warnsInstaller(ff.isInstaller(jpg), [undefined, typed]) === true);
+  check('a plain rename does not warn', ff.warnsInstaller(null, [b.savedBatchName(jpg, null, { p: 'x' }, null, false, clean)]) === false);
+  check('an installer only the server names warns', ff.warnsInstaller(null, ['setup.exe', 'setup']) === true);
+  check('a renamed installer still warns', ff.warnsInstaller(true, ['notes.txt']) === true);
+  check('the sheet and the single download share the rule', /warnsInstaller\(/.test(read('components/browser/BatchSheet.tsx')) && /warnsInstaller\(/.test(read('components/browser/FoundDownload.tsx')));
+
+  console.log('batch rename copy');
+  check('rename labels come from the copy file', !/accessibilityLabel=(?:"|\{`)(?:File name|Done renaming|Rename )/.test(read('components/browser/BatchSheet.tsx')));
+  check('each name field says which file it renames', copy.foundTray.nameField('a.pdf') === 'File name for a.pdf');
+
+  console.log('batch naming: typed endings');
+  const named = (typed, original) => b.resolveBatchName(item('a', { name: original }), { a: typed }, original, clean);
+  const is = (typed, original, want) => check(`${typed} over ${original} is ${want}`, named(typed, original) === want, named(typed, original));
+  is('report.csv', 'export.php', 'report.csv');
+  is('deck.pptx', 'deck.ppt', 'deck.pptx');
+  is('data.xlsx', 'data.bin', 'data.xlsx');
+  is('data.xlsx', 'data.pdf', 'data.xlsx');
+  is('page.html', 'a.pdf', 'page.html');
+  is('net.onnx', 'a.pdf', 'net.onnx');
+  for (const weak of ['export.php', 'export.bin', 'export.aspx', 'export']) is('out.newkind', weak, 'out.newkind');
+  is('report', 'export.php', 'report');
+  is('fw', 'fw.bin', 'fw.bin');
+  is('Show.S01E02', 'ep.mp4', 'Show.S01E02.mp4');
+  is('Show.S01E02', 'get.bin', 'Show.S01E02.bin');
+  is('v1.2', 'a.mp4', 'v1.2.mp4');
+  is('Movie.2024.1080p.x264', 'a.mp4', 'Movie.2024.1080p.x264.mp4');
+  is('Movie.h265', 'a.mp4', 'Movie.h265.mp4');
+  is('example.com', 'a.mp4', 'example.com.mp4');
+
+  console.log('batch naming: what Start sends is what gets saved');
+  const late = { name: 'x.pdf', contentType: 'application/pdf' };
+  const q = (typed, server) => b.queuedBatchName(dl, server, { d: typed }, at, false, clean);
+  check('a typed ending is final when the server answers later', q('out.newkind', late) === 'out.newkind', q('out.newkind', late));
+  check('a name typed with no ending still gets the server one', q('report', late) === 'report.pdf');
+  check('an episode number still gets the server ending', q('Show.S01E02', late) === 'Show.S01E02.pdf');
+  check('an untouched row takes the server name', b.queuedBatchName(dl, late, {}, at, false, clean) === 'x.pdf');
+
+  console.log('batch checks before Start');
+  const sent = [];
+  let open = true;
+  const two = [item('one'), item('two')];
+  await b.askServer(two, async () => { open = false; return {}; }, async (url) => { sent.push(url); return { ok: false }; }, () => open, () => {});
+  check('closing during the cookie read sends no request', sent.length === 0, sent.length);
+  const answered = [];
+  await b.askServer(two, async () => ({}), async () => { throw new Error('offline'); }, () => true, (id, file) => answered.push([id, file]));
+  check('a check that fails still counts as answered', answered.length === 2 && answered.every(([, f]) => f === null));
+  check('Start and Add to queue are held by the gate only', (read('components/browser/BatchSheet.tsx').match(/disabled=\{[^}]*gate\.held/g) ?? []).length === 2);
+
+  console.log('how long Start waits');
+  let now = 0; // fake clock: ms since the sheet opened
+  const gate = (rows, answers) => b.batchGate(rows, (i) => i.name, answers, now);
+  const images = Array.from({ length: 25 }, (_, n) => item(`i${n}`, { name: `p${n}.jpg`, ext: 'jpg', kind: 'image', mime: '', url: 'https://cdn.test/x' }));
+  check('25 known images start at once with no answers', gate(images, {}).held === false && gate(images, {}).unchecked === 0);
+  const blind = item('u', { name: 'get', ext: '', kind: 'other', mime: '', url: 'https://cdn.test/get?f=a.jpg' });
+  const known = [
+    { name: 'get', kind: 'video' }, { name: 'get', kind: 'audio' }, { name: 'get', kind: 'document' },
+    { name: 'a.zip' }, { url: 'https://cdn.test/a.zip?sig=1' }, { mime: 'application/zip' },
+  ].map((extra) => ({ ...blind, ...extra }));
+  check('a kind, an ending or a content type is enough', known.every((i) => !gate([i], {}).held));
+  check('a generic content type is not', gate([{ ...blind, mime: 'application/octet-stream' }], {}).held);
+  const mixed2 = [...images, blind];
+  check('one unknown file holds Start', gate(mixed2, {}).held === true);
+  check('its answer releases it', gate(mixed2, { u: { name: 'a.pdf' } }).held === false && gate(mixed2, { u: { name: 'a.pdf' } }).unchecked === 0);
+  now = 3999;
+  check('still held just before the limit', gate(mixed2, {}).held === true);
+  const exe = { u: { name: 'setup.apk' } };
+  check('an installer answer before the limit warns', !gate(mixed2, exe).held && ff.warnsInstaller(false, [exe.u.name, blind.name]));
+  now = 4000;
+  check('the limit releases Start', gate(mixed2, {}).held === false && gate(mixed2, {}).unchecked === 1);
+  now = 0;
+  check('a failed check releases Start and is counted', gate(mixed2, { u: null }).held === false && gate(mixed2, { u: null }).unchecked === 1);
+  check('the line for it', copy.foundTray.unchecked(1) === "Couldn't check 1 file. It may be an app." && copy.foundTray.unchecked(2) === "Couldn't check 2 files. They may be apps.");
+  const sh = read('components/browser/BatchSheet.tsx');
+  check('the sheet times the limit and shows both lines', /setTimeout\([^;]*CHECK_LIMIT_MS\)/.test(sh) && /gate\.held \? <NoteRow text=\{foundTray\.checking\}/.test(sh) && /foundTray\.unchecked\(gate\.unchecked\)/.test(sh));
+
+  console.log('two files with one name');
+  // startFound pulls in browser prefs, which Node can't load: its two imports are handed to it.
+  const ts = require('typescript');
+  const mod = { exports: {} };
+  const code = ts.transpileModule(read('components/browser/startFound.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const imports = { './defaultName': await import('../components/browser/defaultName.ts'), './pageUrlOption': { pageUrlOption: () => ({}) } };
+  new Function('module', 'exports', 'require', code)(mod, mod.exports, (n) => imports[n]);
+  const { startFound } = mod.exports;
+  const added = [];
+  const deps = { headersFor: async () => ({}), probeUrl: async () => ({ ok: true, name: 'x.pdf' }), startDownload: async (url, o) => { added.push([url, o.name]); return { ok: true, id: url }; } };
+  const both = await b.runBatch(two, (i) => startFound(deps, { url: i.url, pageUrl: '', userAgent: '' }, {}, (probe) => b.queuedBatchName(i, probe, { one: 'same', two: 'same' }, null, false, clean)));
+  check('both are added under the typed name, for the engine to number', both.added === 2 && added.length === 2 && added[0][0] !== added[1][0] && added.every(([, n]) => n === 'same.pdf'), added);
+
+  console.log('app content type and .bin');
+  const app = item('x', { name: 'get', ext: '', kind: 'other', mime: 'application/vnd.android.package-archive', url: 'https://cdn.test/get' });
+  check("Android's app type is an installer at once", ff.isInstaller(app) === true && !b.typeUnknown(app, 'get') && !b.isBatchable(app));
+  const bin = { ...app, mime: '' };
+  check('a .bin address says nothing', b.typeUnknown({ ...bin, url: 'https://cdn.test/a.bin?x=1' }, 'get'));
+  check('a .bin name says nothing', b.typeUnknown(bin, 'a.bin'));
+
+  console.log('a cleared name before the server answers');
+  const php = item('d', { name: 'export.php', ext: 'php' });
+  const real = { name: 'Real Report.pdf', contentType: 'application/pdf' };
+  for (const cleared of ['', '  ', cp(0xad)]) {
+    const sentNames = b.renamedRows([php], { d: cleared }, (i) => b.savedBatchName(i, null, { d: cleared }, null, false, clean));
+    check(`cleared name ${[...cleared].map((c) => c.codePointAt(0)).join()} takes the server name`, b.queuedBatchName(php, real, sentNames, null, false, clean) === 'Real Report.pdf', sentNames);
+  }
+  check('a typed name is sent as shown', b.renamedRows([php], { d: 'mine' }, () => 'mine.pdf').d === 'mine.pdf');
+  check('the sheet sends renamed rows only', /onStart\(list,\s*queued,\s*finalNames\)/.test(read('components/browser/BatchSheet.tsx')) && /renamedRows\(list, customNames, /.test(read('components/browser/BatchSheet.tsx')));
+
+  console.log('a word after a dot on a media file');
+  is('Track.Md', 'a.mp3', 'Track.Md.mp3');
+  is('Notes.Doc', 'a.mp4', 'Notes.Doc.mp4');
+  is('track.md', 'a.mp3', 'track.md');
+  is('Cover.Png', 'a.jpg', 'Cover.Png');
+  is('Game.Apk', 'a.mp4', 'Game.Apk');
+  is('Track.Md', 'a.pdf', 'Track.Md');
+
+  console.log('TalkBack hears Start come free');
+  const sh5 = read('components/browser/BatchSheet.tsx');
+  check('announced when the hold ends', /wasHeld\.current && !gate\.held && !doesntFit\) AccessibilityInfo\.announceForAccessibility\(foundTray\.startReady\)/.test(sh5));
+  check('with its own words', copy.foundTray.startReady === 'Start is ready.');
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
@@ -98,9 +357,14 @@ async function main() {
   check('Select all uses selectAllIds', /selectAllIds\(/.test(tray));
   check('the batch sheet checks space once for the summed size', /useDownloadAdmission\(/.test(sheet) && /batchTotals\(/.test(sheet));
   check('the batch sheet says when sizes are unknown', /foundTray\.unknownSizes|batch\.unknown/.test(sheet));
-  check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /isInstaller\(/.test(sheet));
+  check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /warnsInstaller\(/.test(sheet));
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(scr) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
+  check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
+  check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
+  check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
+  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
+  check('runBatchFor names files with savedBatchName and preserves customNames on Retry', /queuedBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames\)/.test(scr));
 }
 
 main().then(() => {

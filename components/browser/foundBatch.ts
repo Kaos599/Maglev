@@ -4,6 +4,9 @@
  * can still tick an installer by hand; the batch sheet then shows the installer warning. A stream cannot be ticked.
  */
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
+import { fileKind } from '../../utils/fileKind.ts';
+import { KNOWN_EXT } from '../../utils/assistant/releaseName.ts';
+import { foundMediaType, isSameUrl, mediaName, preferredFoundFileName, SCRIPT_EXTS } from './defaultName.ts';
 import { isInstaller } from './foundFilter.ts';
 
 /** The most files one batch starts. Keeps the admission check and the notifications sane. */
@@ -103,4 +106,221 @@ export async function runBatch(items: readonly FoundItem[], startOne: (item: Fou
     duplicate: outcomes.filter((o) => o === 'duplicate').length,
     failed: list.filter((_, i) => outcomes[i] === 'failed'),
   };
+}
+
+/** What the check before saving says about a file. */
+export interface ServerFile {
+  name?: string | null;
+  contentType?: string | null;
+}
+
+/**
+ * The name a file of a batch gets when it was not renamed: the server's, or the page's title when
+ * `nameFilesAfterPage` is on and the server's name says nothing. Before the server has answered (`server` null) the
+ * name the browser found stands in for it.
+ */
+export function defaultBatchName(
+  item: Pick<FoundItem, 'name' | 'stream' | 'pageUrl' | 'pageTitle' | 'mime' | 'kind'>,
+  page: { url?: string; title?: string } | null | undefined,
+  nameFilesAfterPage: boolean,
+  sanitize: (raw: string) => string,
+  server?: ServerFile | null,
+): string {
+  const original = server?.name || item.name;
+  const found = mediaName(original, server?.contentType);
+  if (!nameFilesAfterPage || item.stream) return found;
+  const pageUrl = item.pageUrl || page?.url || '';
+  const name = preferredFoundFileName({
+    pageTitle: item.pageTitle || (item.pageUrl && isSameUrl(item.pageUrl, page?.url) ? page?.title ?? '' : ''),
+    itemName: item.name,
+    probeName: server?.name,
+    pageUrl,
+    mime: foundMediaType(server?.contentType, item.mime),
+    video: item.kind === 'video',
+    titleFirst: true,
+  });
+  return name && name !== original ? mediaName(sanitize(name), server?.contentType) : found;
+}
+
+/** The name one row is saved under, for the sheet to show and the queue to send: a rename wins over the default. */
+export function savedBatchName(
+  item: Parameters<typeof defaultBatchName>[0] & Pick<FoundItem, 'id'>,
+  server: ServerFile | null | undefined,
+  customNames: Record<string, string> | undefined,
+  page: Parameters<typeof defaultBatchName>[1],
+  nameFilesAfterPage: boolean,
+  sanitize: (raw: string) => string,
+): string {
+  const fallback = defaultBatchName(item, page, nameFilesAfterPage, sanitize, server);
+  return resolveBatchName(item, customNames, fallback, sanitize) ?? fallback;
+}
+
+/** What the sheet showed for the rows with a real typed name. A cleared one is left to the server. */
+export function renamedRows<I extends Pick<FoundItem, 'id'>>(
+  items: readonly I[],
+  typed: Record<string, string>,
+  shown: (item: I) => string,
+): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const item of items) if (hasRealFileName(typed[item.id]?.trim() ?? '')) names[item.id] = shown(item);
+  return names;
+}
+
+/**
+ * The name the queue saves a file under. `names` holds what the sheet showed for the renamed rows: one that already
+ * ends in a type is final, whatever the server says now. One with no ending still takes the server's.
+ */
+export function queuedBatchName(
+  item: Parameters<typeof savedBatchName>[0],
+  server: ServerFile,
+  names: Record<string, string> | undefined,
+  page: Parameters<typeof defaultBatchName>[1],
+  nameFilesAfterPage: boolean,
+  sanitize: (raw: string) => string,
+): string {
+  const shown = names?.[item.id];
+  if (shown && looksLikeEnding(shown)) return sanitize(shown);
+  return savedBatchName(item, server, names, page, nameFilesAfterPage, sanitize);
+}
+
+/** The longest the whole sheet holds Start for the server's answers, counted from opening. */
+export const CHECK_LIMIT_MS = 4000;
+
+/** True when nothing the page scan saw says what a file is, so only the server can tell whether it is an app. */
+export function typeUnknown(item: Pick<FoundItem, 'kind' | 'mime' | 'url' | 'name' | 'ext'>, name: string): boolean {
+  if (item.kind !== 'other' || isInstaller(item)) return false;
+  const type = (item.mime ?? '').split(';')[0].trim().toLowerCase();
+  if (type && type !== 'application/octet-stream') return false;
+  const names = [name, item.url.split(/[?#]/)[0]];
+  // `.bin` is what a server calls a file it knows nothing about.
+  return names.some((n) => /\.bin$/i.test(n)) || !names.some(hasKnownEnding);
+}
+
+/**
+ * Whether Start waits, and how many files of unknown type got no answer. A failed check counts at once, a slow one once
+ * the limit has passed.
+ */
+export function batchGate<I extends Parameters<typeof typeUnknown>[0] & Pick<FoundItem, 'id'>>(
+  items: readonly I[],
+  nameOf: (item: I) => string,
+  answers: Record<string, ServerFile | null>,
+  waitedMs: number,
+): { held: boolean; unchecked: number } {
+  const unknown = items.filter((i) => typeUnknown(i, nameOf(i)));
+  const waiting = unknown.filter((i) => answers[i.id] === undefined).length;
+  const failed = unknown.filter((i) => answers[i.id] === null).length;
+  const over = waitedMs >= CHECK_LIMIT_MS;
+  return { held: !over && waiting > 0, unchecked: failed + (over ? waiting : 0) };
+}
+
+/**
+ * Asks the server about each file of the batch sheet, a few at a time. Each file is answered once, with null when the
+ * check failed. Nothing more is requested or answered once `live` turns false (the sheet closed or the batch started).
+ */
+export async function askServer<H>(
+  items: readonly FoundItem[],
+  headersFor: (item: FoundItem) => Promise<H>,
+  probe: (url: string, options: { headers: H }) => Promise<{ ok: boolean; name?: string; contentType?: string | null }>,
+  live: () => boolean,
+  answer: (id: string, file: ServerFile | null) => void,
+): Promise<void> {
+  await runBatch(items, async (item) => {
+    let file: ServerFile | null = null;
+    try {
+      if (!live()) return { ok: true };
+      const headers = await headersFor(item);
+      if (!live()) return { ok: true };
+      const res = await probe(item.url, { headers });
+      if (res.ok) file = { name: res.name, contentType: res.contentType };
+    } catch {
+      // Answered with nothing: the queue checks again and reports what is wrong.
+    }
+    if (live()) answer(item.id, file);
+    return { ok: true };
+  });
+}
+
+const RESERVED_OR_INVISIBLE = /[\u0000-\u001f\u007f:*?"<>|\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const COMPOUND_EXT = /^(.+?)(\.tar\.(?:gz|bz2|xz|zst|lz|lz4)|\.part\d+\.rar|\.user\.js)$/i;
+
+/** Extracts the file extension (including dot), respecting compound extensions and long extensions. */
+function fileExtension(name: string): string {
+  const trimmed = name.trim();
+  const compound = COMPOUND_EXT.exec(trimmed);
+  if (compound) return compound[2];
+  const i = trimmed.lastIndexOf('.');
+  if (i <= 0 || i >= trimmed.length - 1 || /\s/.test(trimmed.slice(i))) return '';
+  return trimmed.slice(i);
+}
+
+// Endings a rename may type that release names don't carry: many are also words in a title, so they stay out of the
+// shared table the release parser reads.
+const RENAME_EXT = new Set([
+  ...KNOWN_EXT,
+  // Documents, data and web pages
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'epub', 'mobi', 'azw3', 'md', 'cbz', 'cbr',
+  'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'sql', 'db', 'html', 'htm', 'css',
+  // Images and archives
+  'gif', 'webp', 'bmp', 'heic', 'svg', 'avif', 'tif', 'tiff', 'ico', 'psd', 'zst', 'lz', 'lz4', 'tbz2',
+  // Model weights and other data blobs
+  'safetensors', 'gguf', 'ggml', 'onnx', 'ckpt', 'pt', 'pth', 'h5', 'tflite', 'bin',
+]);
+
+/** True when a typed name ends in a file type the app knows. "Show.S01E02", "v1.2" and "example.com" do not. */
+function hasKnownEnding(name: string): boolean {
+  const last = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase();
+  // ".com" is far more often a web address in a title than a program.
+  if (!last || last === 'com') return false;
+  return COMPOUND_EXT.test(name) || fileKind(name) !== 'other' || isInstaller({ ext: null, name }) || RENAME_EXT.has(last);
+}
+
+// Endings of a name that say nothing about its type: episodes, versions, picture sizes and codecs.
+const NOT_A_TYPE = /^(?:s\d+(?:e\d+)?|e\d+|ep\d+|v\d+|\d{3,4}[pi]|\d+k|x26[45]|h26[45]|hevc)$/i;
+
+/** True when a name ends in something that can be a file type, known to the app or not. */
+function looksLikeEnding(name: string): boolean {
+  const last = /\.([A-Za-z0-9]+)$/.exec(name)?.[1];
+  return !!last && /[A-Za-z]/.test(last) && !NOT_A_TYPE.test(last);
+}
+
+// Draw nothing on screen: format and control characters, every kind of space, and the fillers that are blank glyphs.
+const UNSEEN = '\\p{Cf}\\p{Cc}\\s\\u{34f}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{2800}\\u{3164}\\u{ffa0}';
+const UNSEEN_ALL = new RegExp(`[${UNSEEN}\\u{fe00}-\\u{fe0f}]`, 'gu');
+const EDGES = new RegExp(`^[${UNSEEN}.]+|[${UNSEEN}.]+$`, 'gu');
+
+/** True when a custom name still has real characters after stripping path prefixes, reserved/invisible chars, and edge dots/spaces. */
+function hasRealFileName(raw: string): boolean {
+  const last = raw.split(/[/\\]/).pop() ?? '';
+  const stripped = last.replace(RESERVED_OR_INVISIBLE, '').replace(UNSEEN_ALL, '').replace(/^\.+|\.+$/g, '');
+  return stripped.length > 0;
+}
+
+/**
+ * Resolves the filename to pass to `startFound` for a batch item. A valid user-entered name overrides the
+ * default (sanitized). The original extension is kept unless the user typed a known one, or typed any likely one over a
+ * server ending that says nothing (`.php`, `.bin`). Empty, dot-only, traversal-only,
+ * or reserved/invisible-only inputs fall back to `defaultName` (returning `undefined` when it matches `item.name`).
+ */
+export function resolveBatchName(
+  item: Pick<FoundItem, 'id' | 'name'>,
+  customNames: Record<string, string> | undefined,
+  defaultName: string,
+  sanitize: (raw: string) => string,
+): string | undefined {
+  const raw = customNames?.[item.id]?.trim();
+  if (raw && hasRealFileName(raw)) {
+    const cleaned = sanitize(raw).replace(EDGES, '');
+    if (cleaned && cleaned !== '.' && cleaned !== '..') {
+      const fallbackExt = fileExtension(defaultName) || fileExtension(item.name);
+      // "Track.Md" over a song is a title with a word after a dot, not a wish for a Markdown file.
+      const media = ['video', 'audio', 'image'].includes(fileKind(fallbackExt));
+      const word = media && /\.[A-Z][a-z]+$/.test(cleaned) && fileKind(cleaned) !== fileKind(fallbackExt) && !isInstaller({ ext: null, name: cleaned });
+      if (!fallbackExt || cleaned.toLowerCase().endsWith(fallbackExt.toLowerCase()) || (!word && hasKnownEnding(cleaned))) return cleaned;
+      // A script's ending is never the file's type, so it is never added.
+      const script = SCRIPT_EXTS.has(fallbackExt.slice(1).toLowerCase());
+      if (script || (fallbackExt.toLowerCase() === '.bin' && looksLikeEnding(cleaned))) return cleaned;
+      return `${cleaned}${fallbackExt}`;
+    }
+  }
+  return defaultName && defaultName !== item.name ? defaultName : undefined;
 }
