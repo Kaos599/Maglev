@@ -271,15 +271,18 @@ unknown reply to replace the original probe error. The callback checks in
 
 ProbeStart models one library initialization, one optional worker and one cancellation.
 Start maps to startOptionalProbe in VideoSites.ensureInit, including failure to launch.
-Complete maps to the cached JsEngine.works check. Cancel releases a read, leaving
+EarlyDone maps to that worker's JsEngine.works call: a yes is kept, and a no is
+only unsure, because the check can run out of time beside the unpacking. KeptEarlyFailure
+rejects keeping that no for the process. Complete maps to the check a read asks for, whose
+answer is kept either way (EngineAnswer). Cancel releases a read, leaving
 the process-wide probe alone. Finish maps to YoutubeDL.init returning or failing.
 Optional forbids a launch failure from blocking library startup. RequiredProbe
 rejects the old dependency. Progress assumes library initialization eventually
 returns or throws. Neither process timing nor the platform scheduler is modeled.
-ProbeStartTest exercises rejected launches and a late failing worker.
+ProbeStartTest exercises rejected launches, a late failing worker and which answers are kept.
 
 Two callers wait for readiness. Cancel can withdraw the first. Demand maps to
 the synchronized JsEngine.works call on a supported reader after a rejected
-launch. Answer releases callers on a cached result or library error. Progress
+launch or an unsure early check. Answer releases callers on a cached result or library error. Progress
 assumes a scheduled probe returns and each continuously enabled action runs.
 It checks that the second caller can finish even if the first cancels.

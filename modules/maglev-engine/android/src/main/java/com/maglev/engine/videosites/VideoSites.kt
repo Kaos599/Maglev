@@ -426,7 +426,7 @@ object VideoSites {
                 YtDlpInstall.recover(context)
                 // If the worker cannot start, the first read still checks the engine on demand.
                 val app = context.applicationContext
-                startOptionalProbe { JsEngine.works(app) }
+                startOptionalProbe { JsEngine.works(app, early = true) }
                 try {
                     YoutubeDL.init(context)
                 } catch (e: NoSuchMethodError) {
