@@ -69,6 +69,10 @@ check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet
   check(lift(80, 44, [{ low: 128, high: 172 }], 8) === 180, 'a button just above, inside the gap, is cleared too');
   check(lift(80, 90, [{ low: 160, high: 204 }], 8) === 212, 'a tall notice (large text) is measured, not assumed');
   check(lift(80, 44, [{ low: 150, high: 200 }, { low: 76, high: 120 }], 8) === 208, 'lifting past one does not land on the next');
+  check(lift(80, 90, [{ low: 160, high: 204 }], 8, 250) === 160, 'a short window: the whole notice stays below the status bar');
+  check(lift(80, 90, [], 8, 60) === 0, 'a window shorter than the notice keeps it at the bottom edge');
+  check(/noticeBottom\([^;]*window\.height - insets\.top/.test(host), 'NoticeHost gives the window top as the limit');
+  check(/const hint = notice \? null : found;/.test(read('components/browser/FilesButton.tsx')), 'the found-files hint waits while a notice shows');
   // Measuring: the old places stay until every answer is in, then change once.
   {
     const shown = [];

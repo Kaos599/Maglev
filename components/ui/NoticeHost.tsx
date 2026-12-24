@@ -72,7 +72,7 @@ export function NoticeHost({ stuckStart }: { stuckStart?: { failed: boolean; onR
 
   if (!notice && !stuckStart) return null;
   const clearance = NO_TAB_BAR_SCREENS.has(screen) ? 0 : TAB_BAR_CLEARANCE;
-  const bottom = noticeBottom(insets.bottom + spacing.lg + clearance, height, spans, spacing.sm);
+  const bottom = noticeBottom(insets.bottom + spacing.lg + clearance, height, spans, spacing.sm, window.height - insets.top);
   return (
     <View ref={host} style={StyleSheet.absoluteFill} pointerEvents="box-none" collapsable={false} onLayout={look}>
       <View style={[styles.wrap, { bottom }]} pointerEvents="box-none" onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>

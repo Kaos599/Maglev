@@ -4,6 +4,7 @@ import { GestureDetector, useExclusiveGestures, usePanGesture, useTapGesture } f
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../../context/ThemeContext';
+import { useEngineNotice } from '../../context/EngineContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { foundTray } from '../../constants/copy';
@@ -54,10 +55,13 @@ const onScreen = (s: FilesButtonSpot): FilesButtonSpot => (RTL ? { side: otherSi
  * worklet on the UI thread (react-native-worklets scheduleOnRN for the haptic, the state and the stored spot), so the
  * button follows the finger even while the JS thread is busy with the page.
  */
-export function FilesButton({ label, accessibilityLabel, showButton, spot, onMove, onOpen, hint, beside }: FilesButtonProps) {
+export function FilesButton({ label, accessibilityLabel, showButton, spot, onMove, onOpen, hint: found, beside }: FilesButtonProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { disabled, base, easing } = useMotion();
+  // The app's notice is lifted to about where the hint sits, so the hint waits for it to go.
+  const { notice } = useEngineNotice();
+  const hint = notice ? null : found;
   const [area, setArea] = useState<Size>(NONE);
   const [group, setGroup] = useState<Size>(NONE);
   const [dragging, setDragging] = useState(false);
