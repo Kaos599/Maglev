@@ -8,9 +8,9 @@
  *   node scripts/gen-search-providers.js           write the file
  *   node scripts/gen-search-providers.js --check   compare, exit 1 when out of date
  *
- * Only the fields the Search screen reads are emitted: id, name, categories, nsfw,
- * enabledByDefault, the unsafe warning and the Cloudflare solver page. Mirrors, API keys,
- * list overrides and the search itself stay on the TypeScript side.
+ * Only the fields the Compose screens read are emitted: id, name, the monogram, method,
+ * categories, nsfw, enabledByDefault, mirrors, the unsafe warning and the Cloudflare solver page.
+ * API keys, list overrides and the search itself stay on the TypeScript side.
  */
 'use strict';
 const fs = require('fs');
@@ -35,7 +35,7 @@ function render(providers) {
   lines.push('');
   lines.push('/**');
   lines.push(' * The built-in search sources, in the RN default priority order, with only the fields');
-  lines.push(' * the Search screen reads. A Torznab source is added from the saved prefs instead.');
+  lines.push(' * the Compose screens read. A Torznab source is added from the saved prefs instead.');
   lines.push(' */');
   lines.push('internal val SEARCH_PROVIDERS: List<ProviderInfo> = listOf(');
   for (const p of providers) {
@@ -43,9 +43,12 @@ function render(providers) {
     const args = [
       `id = ${JSON.stringify(p.id)}`,
       `name = ${JSON.stringify(p.name)}`,
+      `abbr = ${JSON.stringify(p.abbr)}`,
+      `method = ${JSON.stringify(p.method)}`,
       `categories = listOf(${cats})`,
       `nsfw = ${p.nsfw === true}`,
       `enabledByDefault = ${p.enabledByDefault === true}`,
+      `mirrors = listOf(${(p.mirrors || []).map((m) => JSON.stringify(m)).join(', ')})`,
     ];
     if (p.unsafeReason) args.push(`unsafeReason = ${JSON.stringify(p.unsafeReason)}`);
     if (p.cloudflare?.solverUrl) args.push(`cloudflareSolverUrl = ${JSON.stringify(p.cloudflare.solverUrl)}`);

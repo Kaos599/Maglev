@@ -36,6 +36,9 @@ internal object ComposeData {
         val tabPrefs: TabPrefsStore = TabPrefsStore.open(context)
         val nameLines: NameLinesStore = NameLinesStore.open(context)
         val hub: SettingsHubStore = SettingsHubStore.open(context)
+        val search: SearchStore = SearchStore.open(context)
+        val torznabKeys: IndexerKeyStore = IndexerKeyStore(context)
+        val sourceLists: SourceListsStore = SourceListsStore.open(context)
     }
 
     /** The settings holder, or null before [attach] ran (no host, no settings). */
@@ -53,6 +56,25 @@ internal object ComposeData {
     /** The Settings hub's payload reads. */
     val hub: SettingsHubStore?
         get() = attached?.hub
+
+    /** The one search-prefs store: the Search screen and Settings › Search Providers share it. */
+    val search: SearchStore?
+        get() = attached?.search
+
+    /** The Torznab API keys, in the secure store the React Native side reads. */
+    val torznabKeys: IndexerKeyStore?
+        get() = attached?.torznabKeys
+
+    /** The applied signed source list (mirrors, warnings, turned-off sources). */
+    val sourceLists: SourceListsStore?
+        get() = attached?.sourceLists
+
+    /**
+     * The host's bridge for one source's Test now, set when the one search stack exists. Null
+     * keeps the Test now action off: the sheet cannot test without it.
+     */
+    @Volatile
+    var providerTester: ProviderTester? = null
 
     /** Whether the Assistant exists, the gate on its tab and its settings row. */
     val assistantOn: StateFlow<Boolean> = assistant.asStateFlow()
@@ -82,6 +104,8 @@ internal object ComposeData {
         val now = attached ?: return
         now.settings.reload(systemLight())
         now.hub.reload()
+        now.search.reload()
+        now.sourceLists.reload()
         appContext?.let {
             assistant.value = assistantEnabled(it)
             // The person may have changed a permission in the system settings; the answer is read again, not cached.

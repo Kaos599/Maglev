@@ -101,9 +101,10 @@ internal data class SearchUpdate(
 )
 
 /**
- * What the Search screen needs to know about a source. The built-in list is generated from
- * utils/search/providers/index.ts; a Torznab source comes from the saved prefs, and
- * [turnedOff] is the signed source list's answer when the host has one.
+ * What the Search screen and Settings › Search Providers need to know about a source. The
+ * built-in list is generated from utils/search/providers/index.ts; a Torznab source comes from
+ * the saved prefs, and [turnedOff] (with [turnedOffNote]) is the signed source list's answer when
+ * the host has one.
  */
 internal data class ProviderInfo(
     val id: String,
@@ -115,7 +116,18 @@ internal data class ProviderInfo(
     val cloudflareSolverUrl: String? = null,
     val custom: Boolean = false,
     val turnedOff: Boolean = false,
+    /** The source list's note when it turned this source off (shown on the row). */
+    val turnedOffNote: String? = null,
+    /** The two-letter monogram (search/meta.ts abbr); a Torznab entry derives it from its name. */
+    val abbr: String = "",
+    /** How the source answers: json, rss, html or torznab (methodLine). */
+    val method: String = "json",
+    /** Addresses the source is reached at, the user's mirror override aside. */
+    val mirrors: List<String> = emptyList(),
 )
+
+/** One host the person passed a Cloudflare check on, with the user agent the WebView used (clearance.ts). */
+internal data class Clearance(val host: String, val userAgent: String, val at: Long = 0)
 
 /** The size filter in use, in bytes. A missing side means no limit on it (components/search/sizeRange.ts). */
 internal data class SizeFilter(val minBytes: Long? = null, val maxBytes: Long? = null)
@@ -151,6 +163,8 @@ internal data class SearchPrefs(
     val recents: List<String> = emptyList(),
     val torznab: List<TorznabConfig> = emptyList(),
     val needsCheck: List<String> = emptyList(),
+    /** Hosts whose Cloudflare check the person passed, read and written by the solver. */
+    val clearances: List<Clearance> = emptyList(),
     val fixHintDismissedAt: Long = 0,
     val defaultsAdded: List<String> = emptyList(),
     val defaultsRemoved: List<String> = emptyList(),
