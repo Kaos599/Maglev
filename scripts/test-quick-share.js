@@ -524,6 +524,19 @@ async function main() {
     /handover\([\s\S]*DebridTokenStore\.readForRestore\(c, s\)[\s\S]*read == null \|\| !DebridTokenStore\.isCurrentRestore\(c, s, read\.pair\)[\s\S]*return@handover[\s\S]*when \(val key = read\.key\)[\s\S]*nativeRestoreDebridAccount\(s\.wire, key\.plain, read\.pair\.accountId\)/.test(startup) &&
     tokenStore.includes('if (proof != pairProof(service, sealed, json)) return null') &&
     !startup.includes('nativeSetDebridToken') && !startup.includes('nativeCommitDebridAccount') && !/validated\s*=\s*true/.test(cachedAccounts));
+  const savedKeyCheck = read(ENGINE_KT + 'debrid/SavedKeyCheck.kt');
+  check('a key saved without its account is checked with the service and never restored from the saved account',
+    /if \(SavedKeyCheck\.hold\(c, s, sessions\.getValue\(s\)\)\) \{[\s\S]*?continue/.test(startup) &&
+    savedKeyCheck.split('nativeCommitDebridAccount(').length === 2 &&
+    /synchronized\(publication\)[\s\S]*nativeCommitDebridAccount\([\s\S]*account\["account_id"\] as String[\s\S]*DebridTokenStore\.proveKey\(c, service, saved, DebridAccounts\.accountJson\(account\)\)/.test(savedKeyCheck) &&
+    !/DebridTokenStore\.account\(|nativeRestoreDebridAccount/.test(savedKeyCheck));
+  check('only the refusal of the service marks an unchecked key',
+    /REFUSALS = setOf\("DEBRID_SIGN_IN", "DEBRID_ACCOUNT_CLOSED"\)/.test(savedKeyCheck) &&
+    /reply\["code"\] in REFUSALS -> refuse\(saved\.sealed\)/.test(savedKeyCheck));
+  check('an account being checked is shown as such, not as signed out',
+    /saved\.checking -> "checking"[\s\S]*"sign_in"/.test(cachedAccounts) &&
+    /a\.state === 'checking'\) return \{ text: copy\.checkingAccount, danger: false \}/.test(read('utils/debridAccounts.ts')) &&
+    /checkingAccount \? null : <Button label=\{debridCopy\.signIn\}/.test(read('app/add-torrent.tsx')));
   check('only a winning sign-in commits its key, account and plan together with the Keystore save',
     cachedAccounts.split('nativeCommitDebridAccount(').length === 2 &&
     /nativeCommitDebridAccount\(\s*service\.wire,\s*token\.trim\(\),\s*account\["account_id"\][^,]*,\s*account\["plan"\][^,]*,\s*BooleanSupplier \{ session\.replace \{ DebridTokenStore\.save\(c, service, token, cached\)/.test(connectAccount) &&

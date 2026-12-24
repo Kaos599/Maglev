@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,11 @@ pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// How long a call waits for Maglev's own rate limit before giving up. Every window is a minute or less, so this
 /// covers a busy burst; past it the call backs off like a busy service.
 const MAX_PACE_WAIT_MS: u64 = 30_000;
+
+/// How old an account's list may be when the create leaves and still say what was there just before it. Maglev spaces
+/// out its calls, so a create can wait up to `MAX_PACE_WAIT_MS` after the list was read, long enough for another app to
+/// add the same torrent.
+pub(super) const LISTING_FRESH_MS: u64 = 3_000;
 
 /// Real-Debrid reads a magnet's file list (`magnet_conversion`) before it can say whether it has the torrent. For a
 /// cached torrent that takes a moment, so the add asks again this many times, a second apart, before deciding.
@@ -76,11 +81,14 @@ pub struct Copy {
 pub enum AddOutcome {
     /// Premiumize explicitly declined this create. No transfer was made.
     Busy(DebridError),
-    /// The service returned this copy on submission. On AllDebrid, Offcloud and Premiumize,
-    /// an earlier listing can miss an existing ID, so this result alone cannot authorize deletion.
+    /// The service returned this copy on submission. On AllDebrid and Offcloud it also means that the account's complete
+    /// list, read just before, did not hold the torrent (`made_by_this_add`), which makes the copy Maglev's to remove.
+    /// Another app adding the same torrent in that same moment looks the same; that small chance is accepted.
+    /// Premiumize gives no such list, so there this result alone cannot authorize deletion.
     Added(Copy),
     /// The service said the torrent was already on the account (TorBox `DUPLICATE_ITEM`, Real-Debrid "torrent already
-    /// active", or an AllDebrid or Offcloud id that was in the list before the add). The copy is the user's: it is used and never taken off.
+    /// active", or an AllDebrid or Offcloud torrent that was in the list before the add), or Maglev can't tell because
+    /// that list had become old. The copy counts as the user's: it is used and never taken off.
     Existing(Copy),
     /// TorBox, with `add_only_if_cached`: it does not have the torrent, and nothing was added.
     NotCached,
@@ -120,6 +128,12 @@ pub struct Client {
     rd_mismatch: Mutex<HashMap<String, u32>>,
     /// The Offcloud server answered 401 to the header and took the key as `?key=`: this client sends it that way.
     oc_query_key: AtomicBool,
+}
+
+/// Whether an AllDebrid or Offcloud add made the copy whose ID it returned. Neither service says. Its complete list from
+/// just before (`listed_ms`) must not hold the torrent, and the create must have left (`left_ms`) while that list was fresh.
+fn made_by_this_add(was_listed: bool, listed_ms: u64, left_ms: u64) -> bool {
+    !was_listed && left_ms.saturating_sub(listed_ms) <= LISTING_FRESH_MS
 }
 
 impl Client {
@@ -553,6 +567,12 @@ impl Client {
         current: &(dyn Fn() -> bool + Sync),
         reserve: impl Fn() -> bool + Sync,
     ) -> Result<AddOutcome, DebridError> {
+        let left_ms = AtomicU64::new(u64::MAX);
+        let leaves = || {
+            let ok = reserve();
+            left_ms.store(self.now_ms(), Ordering::Relaxed);
+            ok
+        };
         match svc {
             Service::TorBox => {
                 let src = match source {
@@ -578,14 +598,16 @@ impl Client {
                 // The ids on the account before the upload: AllDebrid answers an upload of a magnet it already holds
                 // with that magnet's id, and its list may not show hashes, so the id is what proves the copy was there.
                 let reply = self.call_if(&alldebrid::status_all(key.expose()), current).await?;
-                let (before, _) = alldebrid::inventory(&reply, hash)?;
+                let (before, same) = alldebrid::inventory(&reply, hash)?;
+                let listed_ms = self.now_ms();
                 let spec = match source {
                     Source::Magnet(m) => alldebrid::upload_magnet(key.expose(), m),
                     Source::File { name, bytes } => alldebrid::upload_torrent_file(key.expose(), name, bytes),
                 };
-                let up = alldebrid::parse_upload(&self.call_if(&spec, &reserve).await?)?;
+                let up = alldebrid::parse_upload(&self.call_if(&spec, &leaves).await?)?;
                 let copy = Copy { id: up.id.to_string(), ready: up.ready, name: up.name, size: up.size };
-                Ok(if before.contains(&up.id) { AddOutcome::Existing(copy) } else { AddOutcome::Added(copy) })
+                let ours = made_by_this_add(same.is_some() || before.contains(&up.id), listed_ms, left_ms.load(Ordering::Relaxed));
+                Ok(if ours { AddOutcome::Added(copy) } else { AddOutcome::Existing(copy) })
             }
             Service::RealDebrid => {
                 let added = self
@@ -639,11 +661,13 @@ impl Client {
                 };
                 // Offcloud may answer a repeat add with the request it already has, so the ids before the add tell a new
                 // copy from one the user had.
-                let before: Vec<String> =
-                    offcloud::parse_history(&self.oc_call_if(offcloud::history(key.expose()), key, current).await?)?.into_iter().map(|r| r.id).collect();
-                let r = offcloud::parse_added(&self.oc_call_if(offcloud::add(key.expose(), &magnet), key, &reserve).await?)?;
+                let before = offcloud::parse_history(&self.oc_call_if(offcloud::history(key.expose()), key, current).await?)?;
+                let listed_ms = self.now_ms();
+                let r = offcloud::parse_added(&self.oc_call_if(offcloud::add(key.expose(), &magnet), key, &leaves).await?)?;
                 let copy = Copy { id: r.id.clone(), ready: offcloud::phase_of(&r.status) == offcloud::Phase::Ready, name: r.name, size: 0 };
-                Ok(if before.contains(&r.id) { AddOutcome::Existing(copy) } else { AddOutcome::Added(copy) })
+                let was_listed = offcloud::find_by_id(&before, &r.id).or_else(|| offcloud::find_by_hash(&before, hash)).is_some();
+                let ours = made_by_this_add(was_listed, listed_ms, left_ms.load(Ordering::Relaxed));
+                Ok(if ours { AddOutcome::Added(copy) } else { AddOutcome::Existing(copy) })
             }
             Service::Premiumize => {
                 if only_if_cached {

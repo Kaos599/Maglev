@@ -239,6 +239,7 @@ export type DebridCode =
   | 'DEBRID_NETWORK_REFUSED'
   | 'DEBRID_GONE'
   | 'DEBRID_OTHER_ACCOUNT'
+  | 'DEBRID_ACCOUNT_UNKNOWN'
   | 'DEBRID_UNKNOWN';
 
 export type EngineErrorCode =
@@ -1007,8 +1008,11 @@ export interface DownloadSnapshot {
 /** All five are labelled Experimental in the app, and each needs a paid plan with that service. */
 export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
 
-/** `sign_in`: the service refused the saved key, so the account needs "Sign in again". */
-export type DebridAccountStatus = 'ok' | 'sign_in';
+/**
+ * `sign_in`: the service refused the saved key, so the account needs "Sign in again". `checking`: an older version saved
+ * the key without its account, and Maglev is asking the service about it. Nothing can be sent there until it answers.
+ */
+export type DebridAccountStatus = 'ok' | 'checking' | 'sign_in';
 
 /** One entry of `debridAccounts()`. Never holds a key. */
 export interface DebridAccount {
@@ -1104,6 +1108,12 @@ export interface DebridJob {
   error: DebridJobError | null;
   /** Epoch ms of the next automatic try, or null. */
   retryAtMs: number | null;
+  /** The torrent was sent but the service did not answer: epoch ms at which Maglev looks for it. Null or absent otherwise. */
+  addCheckAtMs?: number | null;
+  /** Stopped or removed while the request was still out. Nothing more can be done until the service answers. */
+  waitingForAnswer?: boolean;
+  /** The torrent is, or may be, on the service now. Absent from an older engine. */
+  onService?: boolean;
   /** A copy Maglev could not remove from the service. */
   stillOnService: boolean;
   /** Maglev put the copy on the service, so Remove takes it off again. False for a torrent that was already there. Absent from an older engine. */
@@ -1117,7 +1127,7 @@ export interface DebridJob {
 }
 
 /**
- * `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone; `forget` takes a
+ * `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone or can't be used by this account; `forget` takes a
  * finished or stopped-for-good job out of the list (only a job that is over); `magnet` answers `{ magnet }` for Copy magnet link.
  */
 export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend' | 'forget' | 'magnet';

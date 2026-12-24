@@ -62,6 +62,68 @@ class DebridTokenStoreTest {
         assertEquals(legacy + ("acct_torbox" to candidate), disk.open().all)
     }
 
+    @Test fun aKeySavedWithoutAProofWaitsForTheServiceToNameItsAccount() {
+        val legacy = beforeReset + ("key_torbox" to "sealed-old")
+        val disk = DebridPreferenceDisk(legacy)
+        val prefs = disk.open()
+        assertEquals("sealed-old", DebridTokenStore.unprovenKey(prefs, service))
+
+        // The saved text says account B. The service says A, and only that is recorded.
+        assertTrue(DebridTokenStore.proveKey(prefs, service, "sealed-old", candidate))
+        assertPaired(legacy + ("acct_torbox" to candidate), disk.open())
+        assertNull(DebridTokenStore.unprovenKey(disk.open(), service))
+    }
+
+    @Test fun onlyAKeyWithNoProofAndNoRefusalIsChecked() {
+        assertNull(DebridTokenStore.unprovenKey(DebridPreferenceDisk(emptyMap()).open(), service))
+        assertNull(DebridTokenStore.unprovenKey(DebridPreferenceDisk(previous).open(), service))
+
+        val prefs = DebridPreferenceDisk(emptyMap()).open()
+        assertTrue(DebridTokenStore.saveSealed(prefs, service, "sealed-A", candidate))
+        assertNull(DebridTokenStore.unprovenKey(prefs, service))
+        // A proof that no longer matches: the entries were written apart, and only a new sign-in settles that.
+        assertTrue(prefs.edit().putString("key_torbox", "sealed-B").commit())
+        assertNull(DebridTokenStore.restorePair(prefs, service))
+        assertNull(DebridTokenStore.unprovenKey(prefs, service))
+        assertFalse(DebridTokenStore.proveKey(prefs, service, "sealed-B", candidate))
+    }
+
+    @Test fun aLateAnswerAboutAnOldKeyCannotTouchTheKeyThatReplacedIt() {
+        val legacy = beforeReset + ("key_torbox" to "sealed-old")
+        for (change in listOf("new sign-in", "refused", "disconnected")) {
+            val prefs = DebridPreferenceDisk(legacy).open()
+            when (change) {
+                "new sign-in" -> assertTrue(DebridTokenStore.saveSealed(prefs, service, "sealed-A", candidate))
+                "refused" -> DebridTokenStore.refuseUnproven(prefs, service, "sealed-old")
+                else -> assertTrue(prefs.edit().remove("key_torbox").remove("acct_torbox").commit())
+            }
+            val after = prefs.all
+            assertFalse(change, DebridTokenStore.proveKey(prefs, service, "sealed-old", """{"account_id":"B"}"""))
+            DebridTokenStore.refuseUnproven(prefs, service, "sealed-old")
+            assertEquals(change, after, prefs.all)
+        }
+    }
+
+    @Test fun aRefusedOldKeyIsKeptAndAsksForASignIn() {
+        val prefs = DebridPreferenceDisk(beforeReset).open()
+        DebridTokenStore.refuseUnproven(prefs, service, "another key")
+        assertEquals(beforeReset, prefs.all)
+        DebridTokenStore.refuseUnproven(prefs, service, "sealed-B")
+        assertTrue(prefs.edit().commit())
+        assertEquals(beforeReset + ("bad_torbox" to true), prefs.all)
+        assertNull(DebridTokenStore.unprovenKey(prefs, service))
+    }
+
+    @Test fun anInterruptedProofLeavesTheOldKeyToCheckAgain() {
+        for (rollback in listOf(ACKNOWLEDGED, FAILED)) {
+            val disk = DebridPreferenceDisk(beforeReset, listOf(FAILED, rollback))
+            val prefs = disk.open()
+            assertFalse(DebridTokenStore.proveKey(prefs, service, "sealed-B", candidate))
+            assertEquals("sealed-B", DebridTokenStore.unprovenKey(prefs, service))
+            assertEquals(beforeReset, disk.open().all)
+        }
+    }
+
     @Test fun independentRewritesCannotReuseAnEarlierProof() {
         for ((name, value) in mapOf("key_torbox" to "sealed-B", "acct_torbox" to """{"account_id":"B"}""")) {
             val disk = DebridPreferenceDisk(emptyMap())

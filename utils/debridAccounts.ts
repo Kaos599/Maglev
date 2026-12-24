@@ -42,12 +42,14 @@ export function planText(a: Pick<DebridAccount, 'plan' | 'premiumUntil' | 'isTri
 
 /** A service's line in the picker sheet: "Connected · Free plan". */
 export function sheetSubtitle(a: DebridAccount): string {
+  if (a.state === 'checking') return copy.checkingAccount;
   return ['Connected', planText(a)].filter(Boolean).join(' · ');
 }
 
 /** The subtitle of a service's row. */
 export function serviceSubtitle(a: DebridAccount): { text: string; danger: boolean } {
   if (!a.connected) return { text: copy.notConnected, danger: false };
+  if (a.state === 'checking') return { text: copy.checkingAccount, danger: false };
   if (a.state === 'sign_in') return { text: copy.signedOut, danger: true };
   return { text: copy.connectedAs(a.name, planText(a)), danger: false };
 }
@@ -72,6 +74,7 @@ export async function activeJobCount(service: DebridService): Promise<number> {
 /** Account details are asked of the service when the page opens, at most this often (a Free TorBox plan is always asked). */
 const REFRESH_EVERY_MS = 10 * 60 * 1000;
 const lastRefresh = new Map<DebridService, number>();
+const CHECKING_READ_MS = 3000;
 
 /**
  * The accounts as Kotlin saved them (no network). `refresh` asks each connected service for fresh details, at most once
@@ -96,6 +99,8 @@ export function useDebridAccounts(): {
       alive.current = false;
     };
   }, []);
+  // The check of a saved account ends in native code. Read again until it has, so the screens go on by themselves.
+  const checking = accounts.some((a) => a.connected && a.state === 'checking');
   const reload = useCallback(async () => {
     const read = ++latestRead.current;
     const res = await maglevEngine.debridAccounts();
@@ -104,13 +109,18 @@ export function useDebridAccounts(): {
     setFailed(!res.ok);
     setLoaded(true);
   }, []);
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setInterval(() => void reload(), CHECKING_READ_MS);
+    return () => clearInterval(timer);
+  }, [checking, reload]);
   const refresh = useCallback(async () => {
     const res = await maglevEngine.debridAccounts();
     if (!res.ok) return;
     const now = Date.now();
     // A Free TorBox account is read every time: an upgrade has to lift the gate as soon as the page is opened again.
     const due = res.accounts.filter(
-      (a) => DEBRID_SERVICES.includes(a.service) && a.connected && (isFreeTorBox(a) || now - (lastRefresh.get(a.service) ?? 0) > REFRESH_EVERY_MS),
+      (a) => DEBRID_SERVICES.includes(a.service) && a.connected && (a.state === 'checking' || isFreeTorBox(a) || now - (lastRefresh.get(a.service) ?? 0) > REFRESH_EVERY_MS),
     );
     // Only an answer counts: a refresh that failed on the network is tried again the next time the page opens.
     await Promise.all(

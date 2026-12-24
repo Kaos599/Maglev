@@ -9,22 +9,22 @@
 //!
 //! | Model action | Event | Function that applies it |
 //! |---|---|---|
-//! | YouConnect | `Connected` | `DebridJobs::set_token` |
-//! | YouDisconnect | `Disconnect` | `DebridJobs::set_token` with an empty key |
+//! | YouConnect | `Connected` | `DebridJobs::commit_account`, `DebridJobs::restore_account` |
+//! | YouDisconnect | `Disconnect` | `DebridJobs::forget_account` |
 //! | (the "bad token" branch of `Call`) | `BadToken` | `DebridJobs::on_error` |
 //! | MaglevStarts | `Loaded` | `DebridJobs::load` |
 //! | YouAddViaDebrid | `Job::new` | `DebridJobs::add` |
 //! | LookupAnswers | `Looked` | `DebridJobs::on_lookup` |
 //! | Add | `Added` (after `begin_add` saved `sent`) | `DebridJobs::begin_add`, `DebridJobs::on_added` |
-//! | AddRefused | `Refused`, `AddNotCached` | `DebridJobs::on_error`, `DebridJobs::on_add_not_cached` |
-//! | LookUpCopy | `CopyFound` | `DebridJobs::on_found` |
+//! | AddRefused | `Refused`, `AddNotCached` | `DebridJobs::on_add_error`, `DebridJobs::step_add` |
+//! | LookUpCopy | `CopyFound` | `DebridJobs::step_add` |
 //! | YouApprove | `Approve` | `DebridJobs::approve` |
 //! | YouTryAgain | `TryAgain` | `DebridJobs::retry` |
-//! | CloudFinishes, CloudFails | `CloudReady`, `Fail` | `DebridJobs::on_status` |
-//! | GetLink | `LinkGot` | `DebridJobs::on_links` |
-//! | BytesArrive, Finishes | `ChildrenFinished` | `DebridJobs::on_children` |
-//! | LinkStops | `LinkStopped` | `DebridJobs::on_children` |
-//! | RemoveCopy | `Removed`, `RemoveSkipped` | `DebridJobs::on_removed` |
+//! | CloudFinishes, CloudFails | `CloudReady`, `Fail` | `DebridJobs::on_cloud_ready`, `DebridJobs::on_error` |
+//! | GetLink | `LinkGot` | `DebridJobs::get_link`, `DebridJobs::finish_links` |
+//! | BytesArrive, Finishes | `ChildrenFinished` | `DebridJobs::step_children` |
+//! | LinkStops | `LinkStopped` | `DebridJobs::step_children` |
+//! | RemoveCopy | `Removed`, `RemoveSkipped` | `DebridJobs::step_remove` |
 //! | YouUseMaglevInstead | `UseMaglev` | `DebridJobs::hand_to_torrent` |
 //! | YouCancel | `Cancel` | `DebridJobs::cancel` |
 
@@ -144,6 +144,10 @@ pub struct Job {
     pub phase: Phase,
     /// An add was sent and its answer is not saved yet.
     pub sent: bool,
+    /// When (poller's clock, ms) a create with no answer may be looked up. Saved with `sent` and kept through a restart
+    /// and a new sign-in, because the service may still be making the copy however Maglev's own state changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settle_at_ms: Option<i64>,
     /// The service's id for its copy.
     pub service_id: Option<String>,
     /// Maglev made the copy, so Maglev takes it off. False when the lookup found it already on the account.
@@ -201,6 +205,7 @@ impl Default for Job {
             name: String::new(),
             phase: Phase::Checking,
             sent: false,
+            settle_at_ms: None,
             service_id: None,
             added_by_maglev: false,
             retained_selection: false,
@@ -316,10 +321,16 @@ impl Job {
     }
 
     /// A Premiumize cache reference renews a link without creating a cloud transfer.
-    fn may_have_copy(&self) -> bool {
+    pub(super) fn may_have_copy(&self) -> bool {
         self.sent || self.service_id.as_deref().is_some_and(|id| {
             self.service != Service::Premiumize || !id.starts_with("magnet:")
         })
+    }
+
+    /// The last create has an outcome: a copy, a refusal, or a lookup that found nothing after the wait.
+    pub(super) fn create_settled(&mut self) {
+        self.sent = false;
+        self.settle_at_ms = None;
     }
 
     /// Forget the remote receipt without changing the phase chosen by a concurrent disconnect.
@@ -327,7 +338,7 @@ impl Job {
         self.service_id = None;
         self.added_by_maglev = false;
         self.premiumize_account = None;
-        self.sent = false;
+        self.create_settled();
         self.still_on_service = false;
     }
 
@@ -425,14 +436,14 @@ impl Job {
                 if self.sent && self.service_id.is_none() && matches!(p, Cancelling | Cancelled | Failed | SignIn) =>
             {
                 self.service_id = Some(service_id);
-                self.sent = false;
+                self.create_settled();
                 self.added_by_maglev = ours;
                 true
             }
             // Add: the service made its copy and the answer came back with the id.
             Event::Added { service_id, ready, ours } if p == Adding && self.service_id.is_none() => {
                 self.service_id = Some(service_id);
-                self.sent = false;
+                self.create_settled();
                 // Only the add's own answer decides. A copy the service already had is never marked as Maglev's.
                 self.added_by_maglev = ours;
                 if ready {
@@ -491,7 +502,7 @@ impl Job {
                         // continuing the transfer but cannot authorize deleting the copy.
                         self.added_by_maglev = same && self.added_by_maglev;
                         self.service_id = Some(f.service_id);
-                        self.sent = false;
+                        self.create_settled();
                         if f.ready {
                             self.cached = Seen::Yes;
                         }
@@ -501,7 +512,7 @@ impl Job {
                         self.service_id = None;
                         self.added_by_maglev = false;
                         self.premiumize_account = None;
-                        self.sent = false;
+                        self.create_settled();
                     }
                 }
                 self.failures = 0;

@@ -32,10 +32,15 @@ object DebridAccounts {
     /**
      * Gives Rust each saved key that is not marked bad. A service with no usable key gets nothing: an empty key would
      * cancel its jobs, and a job that waits for "Sign in again" must keep waiting. Forgetting is [disconnect]'s job.
+     * A key saved without a record of its account goes to [SavedKeyCheck] first, which never holds up the start.
      */
     fun handTokensToEngine(c: Context) {
         if (!NativeCore.loaded) return
         for (s in DebridService.values()) {
+            if (SavedKeyCheck.hold(c, s, sessions.getValue(s))) {
+                unopened -= s.wire
+                continue
+            }
             sessions.getValue(s).handover(
                 usable = { DebridTokenStore.hasKey(c, s) && !DebridTokenStore.isBad(c, s) },
                 read = {
@@ -70,7 +75,11 @@ object DebridAccounts {
                 }
             }
         }
+        SavedKeyCheck.runDue(c, now = true)
     }
+
+    internal fun checkSavedKey(c: Context, service: DebridService): Boolean =
+        SavedKeyCheck.run(c, service, sessions.getValue(service), publication)
 
     /** Called under the winning attempt's lock. Rust asks for the save only after admitting the commit. */
     private fun connect(c: Context, service: DebridService, token: String, account: Map<String, Any?>): Map<String, Any?> {
@@ -141,7 +150,12 @@ object DebridAccounts {
         linkedMapOf<String, Any?>(
             "service" to s.wire,
             "connected" to connected,
-            "state" to if (connected && (!saved.canRestore || s.wire in unopened)) "sign_in" else "ok",
+            "state" to when {
+                !connected -> "ok"
+                saved.checking -> "checking"
+                !saved.canRestore || s.wire in unopened -> "sign_in"
+                else -> "ok"
+            },
             "name" to (if (connected) cached["name"] else null),
             "plan" to when {
                 !connected -> "unknown"
@@ -206,8 +220,15 @@ object DebridAccounts {
 
     /** Asks the service about the saved key. A refused key is marked bad here, so the Settings page says "Sign in again". */
     fun refreshAccount(c: Context, service: DebridService): Map<String, Any?> {
+        // Rust has no key to ask with until the check ends, and "no key" must not mark a good one as refused.
+        if (DebridTokenStore.isUnproven(c, service)) {
+            checkSavedKey(c, service)
+            return linkedMapOf("ok" to true)
+        }
         return sessions.getValue(service).refresh({
             if (!DebridTokenStore.hasKey(c, service)) linkedMapOf("ok" to true)
+            // A key the Keystore could not open at the start is not in Rust either. It stays for the next start.
+            else if (service.wire in unopened) linkedMapOf("ok" to true)
             else call { NativeCore.nativeDebridAccount(service.wire) }
         }) { res ->
             when {

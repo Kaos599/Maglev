@@ -215,6 +215,43 @@ object DebridTokenStore {
         restorePair(prefs(c), service) == pair
     }
 
+    /**
+     * The sealed key of a service whose account was never recorded beside it. Versions before the proof saved keys this
+     * way, so this is every signed-in user's first start after the update. The key is good until the service says
+     * otherwise, but the saved account ID proves nothing. A proof that no longer matches is not this case: the two
+     * entries were written apart, and only a new sign-in settles that.
+     */
+    internal fun unprovenKey(p: SharedPreferences, service: DebridService): String? {
+        if (p.getBoolean(BAD_PREFIX + service.wire, false) || p.contains(PAIR_PREFIX + service.wire)) return null
+        return p.getString(KEY_PREFIX + service.wire, null)
+    }
+
+    /** Saves what the service said about an unproven key. False when that key was replaced, refused or removed since. */
+    internal fun proveKey(p: SharedPreferences, service: DebridService, sealed: String, accountJson: String): Boolean =
+        unprovenKey(p, service) == sealed && saveSealed(p, service, sealed, accountJson)
+
+    /** Marks an unproven key refused, unless another key took its place. */
+    internal fun refuseUnproven(p: SharedPreferences, service: DebridService, sealed: String) {
+        if (unprovenKey(p, service) == sealed) markBad(p, service)
+    }
+
+    internal data class UnprovenRead(val sealed: String, val key: Read)
+
+    internal fun isUnproven(c: Context, service: DebridService): Boolean = synchronized(lock) {
+        unprovenKey(prefs(c), service) != null
+    }
+
+    internal fun readUnproven(c: Context, service: DebridService): UnprovenRead? = synchronized(lock) {
+        val sealed = unprovenKey(prefs(c), service) ?: return null
+        UnprovenRead(sealed, decrypt(c, sealed))
+    }
+
+    internal fun proveKey(c: Context, service: DebridService, sealed: String, accountJson: String): Boolean =
+        synchronized(lock) { proveKey(prefs(c), service, sealed, accountJson) }
+
+    internal fun refuseUnproven(c: Context, service: DebridService, sealed: String) =
+        synchronized(lock) { refuseUnproven(prefs(c), service, sealed) }
+
     /** Opens the saved key. Changes nothing: the debug-log export reads keys through here too. */
     fun read(c: Context, service: DebridService): Read? = synchronized(lock) {
         val packed = prefs(c).getString(KEY_PREFIX + service.wire, null) ?: return null
@@ -248,13 +285,15 @@ object DebridTokenStore {
         edit.apply()
     }
 
-    internal data class SavedAccount(val hasKey: Boolean, val canRestore: Boolean, val json: String?)
+    /** [checking]: the key waits for the service to say whose it is (see [unprovenKey]). */
+    internal data class SavedAccount(val hasKey: Boolean, val canRestore: Boolean, val checking: Boolean, val json: String?)
 
     internal fun savedAccount(c: Context, service: DebridService): SavedAccount = synchronized(lock) {
         val p = prefs(c)
         SavedAccount(
             hasKey = p.contains(KEY_PREFIX + service.wire),
             canRestore = restorePair(p, service) != null,
+            checking = unprovenKey(p, service) != null,
             json = p.getString(ACCOUNT_PREFIX + service.wire, null),
         )
     }
@@ -267,8 +306,10 @@ object DebridTokenStore {
         prefs(c).contains(KEY_PREFIX + service.wire)
     }
 
-    fun setBad(c: Context, service: DebridService) = synchronized(lock) {
-        prefs(c).edit().putBoolean(BAD_PREFIX + service.wire, true).remove(PAIR_PREFIX + service.wire).apply()
+    fun setBad(c: Context, service: DebridService) = synchronized(lock) { markBad(prefs(c), service) }
+
+    private fun markBad(p: SharedPreferences, service: DebridService) {
+        p.edit().putBoolean(BAD_PREFIX + service.wire, true).remove(PAIR_PREFIX + service.wire).apply()
     }
 
     fun isBad(c: Context, service: DebridService): Boolean = synchronized(lock) {

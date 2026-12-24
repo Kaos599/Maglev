@@ -18,6 +18,7 @@ import com.maglev.engine.service.TileModel
 import com.maglev.engine.debrid.DebridAccounts
 import com.maglev.engine.debrid.DebridAlerts
 import com.maglev.engine.debrid.DebridWait
+import com.maglev.engine.debrid.SavedKeyCheck
 import com.maglev.engine.network.BoostController
 import com.maglev.engine.network.BoostPrefs
 import com.maglev.engine.network.NetworkGovernanceManager
@@ -1050,6 +1051,7 @@ object EngineHost {
         val c = ctx ?: return
         // Opening Maglev starts the closed-app debrid checks again after they gave up on a job that made no progress.
         DebridWait.onAppOpened(c)
+        SavedKeyCheck.runDue(c, now = true)
         onForegroundHealth()
         startForegroundScans()
         val p = prefs(c)
@@ -1180,6 +1182,7 @@ object EngineHost {
         ctx?.let { heartbeat(it) }
         boost?.poll()
         ctx?.let { DebridAccounts.syncBadMarks(it, res, revisions) }
+        ctx?.let { SavedKeyCheck.runDue(it) }
         val torrents = Json.list(res["torrents"])
         val downloads = Json.list(res["downloads"])
         ctx?.let { NotStarted.settle(it, addsBefore, torrents, downloads) }
@@ -4922,6 +4925,8 @@ object EngineHost {
         val c = ctx ?: return null
         if (RestartPolicy.decide(RestartPrefs.input(c).copy(activeTorrents = RestartPolicy.UNKNOWN_COUNT)) == RestartDecision.StayStopped) return null
         if (!isOk(ensureStarted())) return null
+        // An engine that already ran may be waiting to ask about a saved key again. Its jobs can't move before that.
+        SavedKeyCheck.runDue(c, now = true)
         val started = SystemClock.elapsedRealtime()
         while (true) {
             delay(DEBRID_ROUND_STEP_MS)
@@ -4930,7 +4935,7 @@ object EngineHost {
             if (elapsed < DEBRID_ROUND_MS) continue
             val res = call { NativeCore.nativeListTorrents() }
             if (!isOk(res)) break
-            if (Json.list(res["debrid_jobs"]).none { it["phase"] in DebridWait.MID_STEP }) break
+            if (!SavedKeyCheck.pending() && Json.list(res["debrid_jobs"]).none { it["phase"] in DebridWait.MID_STEP }) break
         }
         try {
             pollOnce()

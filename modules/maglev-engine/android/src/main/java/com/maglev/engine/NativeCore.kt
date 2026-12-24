@@ -37,6 +37,8 @@ object NativeCore {
     /** Forgets the debrid key and cancels its jobs. The token argument is empty. */
     @JvmStatic external fun nativeSetDebridToken(service: String, token: String, validated: Boolean): String
     @JvmStatic external fun nativeSuspendDebridSessions(): String
+    /** While held, the service's jobs wait for their key instead of asking for a sign-in. A commit or disconnect ends it. */
+    @JvmStatic external fun nativeHoldDebridAccount(service: String, held: Boolean): String
     @JvmStatic external fun nativeRestoreDebridAccount(service: String, token: String, accountId: String): String
     @JvmStatic external fun nativeCommitDebridAccount(
         service: String, token: String, accountId: String, plan: String, saveCredential: BooleanSupplier,

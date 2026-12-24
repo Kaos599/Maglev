@@ -13,8 +13,8 @@ EXTENDS Naturals
    - the torrent isn't ready on the service, and waiting for it there takes one
      of the account's few active slots (TorBox free has one);
    - some services can't say whether they have a torrent without adding it
-     (AllDebrid, Offcloud, Real-Debrid). A confirmed probe comes off before
-     Ask. An unowned reference stays available for approval;
+     (AllDebrid, Offcloud, Real-Debrid). A copy Maglev can prove it made comes
+     off before Ask. Any other copy stays and is used when you approve;
    - an add times out, or Android closes Maglev right after sending it, and
      the next try adds the same torrent a second time;
    - the account is revoked on the service's website, its key is rotated, or
@@ -42,7 +42,8 @@ VARIABLES
   known,     \* disk (Kotlin, next to the token): "ok", or "bad" once a call answered "bad token"
   up,        \* TRUE while Maglev's process runs
   inEngine,  \* memory (Rust): TRUE while Rust holds the token to make calls
-  kind,      \* TorBox lookup, Real-Debrid probe, AllDebrid/Offcloud ambiguous probe,
+  kind,      \* TorBox lookup; "probe" (Real-Debrid, and AllDebrid or Offcloud when the torrent was
+             \* not in the account's list just before); "ambiguousProbe" (AllDebrid or Offcloud otherwise),
              \* or Premiumize hit, new transfer or existing transfer
   job,       \* disk (Rust, maglev-debrid.json): "none", "checking", "adding", "ask", "limit", "cloud",
              \* "failed", "ready", "downloading", "signIn", "dropping", "cancelling", "cleaning",
@@ -258,7 +259,8 @@ LookupAnswers ==
 \* Rust saves `sent` to the job record, then sends the add (createtorrent, magnet/upload). The
 \* service makes its copy. The answer may come back with the id, or be lost (timeout, or Android
 \* closes Maglev). The rejected design doesn't look at `sent` and adds again after a lost answer.
-\* An ID-only answer from AllDebrid, Offcloud or Premiumize does not prove creation.
+\* An ID-only answer from Premiumize does not prove creation. From AllDebrid or Offcloud it does
+\* only when the complete list read just before did not hold the torrent (AbsentBefore.tla).
 \* While the request is on the wire, the user can switch Fetch it there to Ask.
 Add ==
   /\ kind # "pmHit" \/ DESIGN = "createsOnHit"

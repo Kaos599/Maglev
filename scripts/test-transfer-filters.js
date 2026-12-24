@@ -229,6 +229,30 @@ async function main() {
   check('the 10 GB cap is named only for a Free plan', /10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: true }).body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox').body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: false }).body));
   check('the no-apps body says what to do', /directly/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body) && /paid/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body));
   check('every debrid service is marked Experimental', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'].every((s) => dc.isExperimentalService(s)));
+  for (const [svc, name] of [['alldebrid', 'AllDebrid'], ['offcloud', 'Offcloud']]) {
+    const sent = job('x', 'ask', { service: svc, onService: true, addedByMaglev: false });
+    const body = dc.debridDetailCopy.askBody(svc, true, true);
+    check(`${name}: the question says a copy is there already and stays`,
+      st(sent).lead === `${name} has this, but it isn't ready yet` && /already on your/.test(body) && /will leave it there/.test(body) && !/can fetch it for you/.test(body));
+    check(`${name}: no button offers to fetch what is already there`,
+      m.debridActions({ job: sent, children: [] }).map((a) => a.label).join() === `Wait for ${name},Download directly,Remove`);
+    check(`${name}: Remove and Download directly say such a copy stays`,
+      /will leave any existing copy/.test(dc.debridRemoveNote(sent)) && /may stay/.test(dc.debridDetailCopy.handedMayStay?.(svc)));
+    check(`${name}: Remove takes off the copy Maglev added`, /tries to remove it/.test(dc.debridRemoveNote({ ...sent, addedByMaglev: true })));
+  }
+  check('TorBox still offers to fetch what it does not have', st(job('x', 'ask', { onService: false })).lead === "TorBox doesn't have this yet" && m.debridActions({ job: job('x', 'ask', { onService: false }), children: [] })[0].label === 'Fetch it on TorBox');
+  check('Remove says nothing about a copy before anything was sent', dc.debridRemoveNote({ service: 'torbox', phase: 'ask', addedByMaglev: false, onService: false }) === null);
+  check('the removal setting names the one service it does not apply to',
+    /doesn't apply to Premiumize/.test(debridSettingsCopy.removeDoneSubtitle) && !/AllDebrid|Offcloud/.test(debridSettingsCopy.removeDoneSubtitle));
+  check('a create without an answer says when Maglev checks',
+    st(job('x', 'adding', { addCheckAtMs: 60_000, retryAtMs: 5_000, error: { code: 'DEBRID_UNAVAILABLE', message: '' } })).lead === 'Waiting to hear from TorBox. Checking in 1 min.');
+  check('a cancel that waits says for what', st(job('x', 'removing', { waitingForAnswer: true })).lead === 'Waiting for TorBox to answer before removing');
+  check('an uncertain Premiumize send names steps the screen has',
+    /remove it here and add it again/.test(dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').body) && dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').actions.includes('remove'));
+  const ownerless = job('x', 'failed', { error: { code: 'DEBRID_ACCOUNT_UNKNOWN', message: '' } });
+  check('a job from an older version admits its account is unknown and can be sent again',
+    st(ownerless).lead === "Maglev can't tell which TorBox account this was sent with" && acts(ownerless) === 'resend,remove');
+  check('notifications use the same words as the row', ["isn't ready yet", "can't tell which"].every((s) => kotlin('debrid/DebridAlerts').includes(s)));
   check('removing offers nothing', acts(job('x', 'removing')) === '');
   check('archives are named when a job holds them', m.debridArchiveLine(job('x', 'done', { files: [file('a.rar', 1), file('b.rar', 1), file('c.rar', 1)] })) === 'Saved as they came: 3 .rar files.');
 

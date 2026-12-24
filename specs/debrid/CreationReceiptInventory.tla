@@ -1,6 +1,8 @@
 ----------------------- MODULE CreationReceiptInventory -----------------------
-\* One account and one provider ID. Another client can create the transfer
-\* after the inventory read. An ID-only response can describe either creator.
+\* Premiumize: one account and one provider ID. Another client can create the
+\* transfer after the inventory read, and the list has no hash to compare. An
+\* ID-only response can describe either creator, so it never permits a delete.
+\* AllDebrid and Offcloud follow AbsentBefore.tla instead.
 CONSTANT Design
 VARIABLES phase, creator, seenBefore, answer, authorized, deleted
 vars == <<phase, creator, seenBefore, answer, authorized, deleted>>

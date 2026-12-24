@@ -34,6 +34,8 @@ pub enum DebridCode {
     /// The torrent is no longer on the service.
     Gone,
     OtherAccount,
+    /// The job was saved without the account it was sent with, so nothing shows that it was this one.
+    AccountUnknown,
     /// The service answered in a way Maglev does not understand.
     Unknown,
     /// The magnet or torrent is not valid. Sent as the existing `INVALID_SOURCE` code.
@@ -65,6 +67,7 @@ impl DebridCode {
             DebridCode::NetworkRefused => "DEBRID_NETWORK_REFUSED",
             DebridCode::Gone => "DEBRID_GONE",
             DebridCode::OtherAccount => "DEBRID_OTHER_ACCOUNT",
+            DebridCode::AccountUnknown => "DEBRID_ACCOUNT_UNKNOWN",
             DebridCode::Unknown => "DEBRID_UNKNOWN",
             DebridCode::InvalidSource => "INVALID_SOURCE",
             DebridCode::AlreadyOnService | DebridCode::NotCached | DebridCode::AuthPending => return None,
@@ -89,6 +92,7 @@ impl DebridCode {
             DebridCode::NetworkRefused => format!("{n} doesn't allow this network"),
             DebridCode::Gone => format!("This torrent is no longer on {n}"),
             DebridCode::OtherAccount => format!("This was sent with another {n} account"),
+            DebridCode::AccountUnknown => format!("Maglev can't tell which {n} account this was sent with"),
             DebridCode::Unknown => format!("{n} answered in a way Maglev doesn't understand"),
             DebridCode::InvalidSource => "This magnet link isn't valid".to_string(),
             DebridCode::AlreadyOnService => format!("This torrent is already on {n}"),

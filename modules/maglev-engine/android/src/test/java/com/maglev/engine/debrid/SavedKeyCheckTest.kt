@@ -1,0 +1,149 @@
+package com.maglev.engine.debrid
+
+import com.maglev.engine.debrid.DebridTokenStore.Read
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A key saved by a version that recorded no account beside it: one check with the service decides whose it is. */
+class SavedKeyCheckTest {
+    private val service = DebridService.TORBOX
+    private val legacy = mapOf<String, Any>(
+        "key_torbox" to "sealed-old",
+        "acct_torbox" to """{"account_id":"cached","plan":"paid"}""",
+    )
+    private val approved = mapOf<String, Any?>("ok" to true, "account_id" to "A", "plan" to "paid")
+
+    private class Rig(val service: DebridService, saved: Map<String, Any>, var opens: Read = Read.Key("plain-old")) {
+        val disk = DebridPreferenceDisk(saved)
+        val prefs = disk.open()
+        val session = AccountSession()
+        val asked = mutableListOf<String>()
+        val installed = mutableListOf<Pair<String, String>>()
+
+        fun check(answer: () -> Map<String, Any?>): Boolean = SavedKeyCheck.check(
+            session,
+            read = { DebridTokenStore.unprovenKey(prefs, service)?.let { DebridTokenStore.UnprovenRead(it, opens) } },
+            ask = { key -> asked += key; answer() },
+            commit = { sealed, key, account ->
+                if (DebridTokenStore.proveKey(prefs, service, sealed, DebridAccounts.accountJson(account))) {
+                    installed += key to account["account_id"] as String
+                }
+            },
+            refuse = { DebridTokenStore.refuseUnproven(prefs, service, it) },
+        )
+
+        fun owner() = DebridTokenStore.restorePair(prefs, service)?.accountId
+        fun waits() = DebridTokenStore.unprovenKey(prefs, service) != null
+        fun refused() = prefs.getBoolean("bad_torbox", false)
+    }
+
+    private fun failure(code: String) = mapOf<String, Any?>("ok" to false, "code" to code)
+
+    @Test fun theServicesAnswerDecidesTheAccountNotTheSavedText() {
+        val r = Rig(service, legacy)
+        r.check { approved }
+        assertEquals(listOf("plain-old"), r.asked)
+        assertEquals("A", r.owner())
+        assertEquals(listOf("plain-old" to "A"), r.installed)
+        // Nothing is left to ask about.
+        assertTrue(r.check { error("asked twice") })
+    }
+
+    @Test fun aServiceThatCannotAnswerKeepsTheKeyWaiting() {
+        val codes = listOf("NETWORK", "DEBRID_UNAVAILABLE", "DEBRID_CONFIRM", "DEBRID_NETWORK_REFUSED", "DEBRID_UNKNOWN", "INTERNAL", "ENGINE_UNAVAILABLE")
+        val replies = codes.map(::failure) + listOf(mapOf<String, Any?>("ok" to true, "account_id" to " "), mapOf<String, Any?>("ok" to true))
+        for (reply in replies) {
+            val r = Rig(service, legacy)
+            assertFalse(r.check { reply })
+            assertTrue("$reply", r.waits())
+            assertFalse("$reply", r.refused())
+            assertEquals(legacy, r.prefs.all)
+            r.check { approved }
+            assertEquals("A", r.owner())
+        }
+    }
+
+    @Test fun onlyTheServicesRefusalAsksForASignIn() {
+        for (code in listOf("DEBRID_SIGN_IN", "DEBRID_ACCOUNT_CLOSED")) {
+            val r = Rig(service, legacy)
+            r.check { failure(code) }
+            assertTrue(code, r.refused())
+            assertFalse(code, r.waits())
+            assertEquals("the key is kept", "sealed-old", r.prefs.getString("key_torbox", null))
+        }
+    }
+
+    @Test fun aKeystoreThatIsNotReadyIsNotARefusal() {
+        val r = Rig(service, legacy, opens = Read.Later)
+        r.check { error("no key to ask with") }
+        assertTrue(r.waits())
+        r.opens = Read.Dead
+        r.check { error("no key to ask with") }
+        assertTrue(r.refused())
+    }
+
+    @Test fun whateverTheUserDidDuringTheCheckWins() {
+        for (reply in listOf(approved, failure("DEBRID_SIGN_IN"))) {
+            for (action in listOf("sign in", "disconnect")) {
+                val r = Rig(service, legacy)
+                r.check {
+                    if (action == "sign in") {
+                        r.session.replace { DebridTokenStore.saveSealed(r.prefs, service, "sealed-new", """{"account_id":"B"}""") }
+                    } else {
+                        r.session.forget(r.session.cancelAttempts()) {
+                            assertTrue(r.prefs.edit().remove("key_torbox").remove("acct_torbox").commit())
+                        }
+                    }
+                    reply
+                }
+                assertTrue("$action, $reply", r.installed.isEmpty())
+                assertFalse("$action, $reply", r.refused())
+                assertEquals(if (action == "sign in") "B" else null, r.owner())
+            }
+        }
+    }
+
+    @Test fun aSignInOrDisconnectStartedBeforeTheAnswerStillFinishes() {
+        val r = Rig(service, legacy)
+        val attempt = r.session.beginAttempt()
+        r.check { approved }
+        assertTrue(r.session.finish(attempt) {
+            r.session.replace { DebridTokenStore.saveSealed(r.prefs, service, "sealed-new", """{"account_id":"B"}""") }
+        }!!)
+        assertEquals("B", r.owner())
+
+        val d = Rig(service, legacy)
+        val revision = d.session.cancelAttempts()
+        d.check { approved }
+        assertTrue(d.session.forget(revision) { assertTrue(d.prefs.edit().remove("key_torbox").commit()) })
+    }
+
+    @Test fun failedChecksWaitLongerEachTimeAndNeverOverlap() {
+        val p = CheckPacer()
+        assertTrue(p.due(0))
+        assertFalse("one check at a time", p.due(0, skipWait = true))
+        assertFalse(p.run({ 0 }) { false })
+        assertFalse(p.due(CheckPacer.FIRST_WAIT_MS - 1))
+        assertTrue("opening the app does not wait", p.due(1, skipWait = true))
+        p.run({ 0 }) { false }
+        assertFalse(p.due(CheckPacer.FIRST_WAIT_MS))
+        assertTrue(p.due(2 * CheckPacer.FIRST_WAIT_MS))
+        repeat(10) { p.run({ 0 }) { false } }
+        assertFalse(p.due(CheckPacer.LONGEST_WAIT_MS - 1))
+        assertTrue(p.due(CheckPacer.LONGEST_WAIT_MS))
+        assertTrue(p.run({ 0 }) { true })
+        assertTrue(p.due(0))
+    }
+
+    @Test fun anUnexpectedFailureDoesNotStopLaterChecks() {
+        val p = CheckPacer()
+        assertTrue(p.due(0))
+        try {
+            p.run({ 0 }) { error("boom") }
+        } catch (_: IllegalStateException) {
+        }
+        assertTrue(p.due(CheckPacer.FIRST_WAIT_MS))
+    }
+}

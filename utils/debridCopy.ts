@@ -38,7 +38,7 @@ export const isExperimentalService = (service: DebridService): boolean => DEBRID
 
 const CODES: ReadonlySet<string> = new Set<DebridCode>([
   'DEBRID_SIGN_IN', 'DEBRID_CONFIRM', 'DEBRID_ACCOUNT_CLOSED', 'DEBRID_PLAN', 'DEBRID_PLAN_NO_APPS', 'DEBRID_TOO_LARGE', 'DEBRID_LIMIT', 'DEBRID_QUOTA', 'DEBRID_UNAVAILABLE',
-  'DEBRID_FAILED', 'DEBRID_REFUSED', 'DEBRID_NETWORK_REFUSED', 'DEBRID_GONE', 'DEBRID_OTHER_ACCOUNT', 'DEBRID_UNKNOWN',
+  'DEBRID_FAILED', 'DEBRID_REFUSED', 'DEBRID_NETWORK_REFUSED', 'DEBRID_GONE', 'DEBRID_OTHER_ACCOUNT', 'DEBRID_ACCOUNT_UNKNOWN', 'DEBRID_UNKNOWN',
 ]);
 
 export function isDebridCode(code: string): code is DebridCode {
@@ -122,12 +122,18 @@ function serviceErrorCopy(code: string, service: DebridService, opts: { vpnOnly?
       return { title: `This torrent is no longer on ${n}`, body: 'It was removed there.', actions: ['sendAgain', 'downloadWithMaglev', 'remove'] };
     case 'DEBRID_OTHER_ACCOUNT':
       return { title: `This was sent with another ${n} account`, body: 'Send it again with the account you use now.', actions: ['sendAgain', 'remove'] };
+    case 'DEBRID_ACCOUNT_UNKNOWN':
+      return {
+        title: `Maglev can't tell which ${n} account this was sent with`,
+        body: `Send it again with the account you use now. A copy may already be on ${n}.`,
+        actions: ['sendAgain', 'remove'],
+      };
     case 'DEBRID_UNKNOWN':
     default:
       if (service === 'premiumize') {
         return {
           title: "Couldn't confirm the Premiumize response",
-          body: 'Check your Premiumize account before sending this torrent again. It may already be there.',
+          body: "Check your Premiumize account. If the torrent isn't there, remove it here and add it again.",
           actions: ['downloadWithMaglev', 'remove'],
         };
       }
@@ -166,10 +172,11 @@ export const ERROR_ACTION_KIND: Record<DebridErrorAction, DebridRowActionKind> =
   sendAgain: 'resend',
 };
 
-export function debridActionLabel(kind: DebridRowActionKind, service: DebridService): string {
+/** `onService`: a copy Maglev can't call its own is on the account, so there is nothing left to send. */
+export function debridActionLabel(kind: DebridRowActionKind, service: DebridService, onService = false): string {
   switch (kind) {
     case 'fetch':
-      return `Fetch it on ${DEBRID_NAMES[service]}`;
+      return onService ? `Wait for ${DEBRID_NAMES[service]}` : `Fetch it on ${DEBRID_NAMES[service]}`;
     case 'maglev':
       return 'Download directly';
     case 'remove':
@@ -204,7 +211,14 @@ export const debridRowCopy = {
   via: (service: DebridService) => `via ${DEBRID_NAMES[service]}`,
   checking: (service: DebridService) => `Checking ${DEBRID_NAMES[service]}`,
   adding: (service: DebridService) => `Sending to ${DEBRID_NAMES[service]}`,
-  ask: (service: DebridService) => `${DEBRID_NAMES[service]} doesn't have this yet`,
+  /** A create got no answer. Maglev looks for the torrent once the service had time to finish it. */
+  addCheck: (service: DebridService, atMs: number, nowMs: number) =>
+    `Waiting to hear from ${DEBRID_NAMES[service]}. Checking in ${Math.max(1, Math.ceil((atMs - nowMs) / 60_000))} min.`,
+  /** Removed while the request was still out: its answer says what there is to remove. */
+  waitingForAnswer: (service: DebridService) => `Waiting for ${DEBRID_NAMES[service]} to answer before removing`,
+  waitingForAnswerNotice: (service: DebridService) => `Waiting for ${DEBRID_NAMES[service]} to answer before removing.`,
+  ask: (service: DebridService, onService = false) =>
+    onService ? `${DEBRID_NAMES[service]} has this, but it isn't ready yet` : `${DEBRID_NAMES[service]} doesn't have this yet`,
   limit: (service: DebridService) => `Your ${DEBRID_NAMES[service]} account is full`,
   fetching: (service: DebridService) => `${DEBRID_NAMES[service]} is fetching it`,
   noPeers: (service: DebridService) => `${DEBRID_NAMES[service]} can't find anyone sharing this yet`,
@@ -238,7 +252,9 @@ export const debridDetailCopy = {
   back: 'Back to transfers',
   filesHeading: 'Files',
   noFiles: 'The file list shows up once the service has the torrent.',
-  askBody: (service: DebridService, direct = true) => `${DEBRID_NAMES[service]} can fetch it for you, which uses one of your active downloads there.${direct ? ' Or download it directly from people sharing it.' : ''}`,
+  askBody: (service: DebridService, direct = true, onService = false) => onService
+    ? `This torrent is already on your ${DEBRID_NAMES[service]} account, and Maglev will leave it there. Wait for ${DEBRID_NAMES[service]} to fetch it${direct ? ', or download it directly from people sharing it' : ''}.`
+    : `${DEBRID_NAMES[service]} can fetch it for you, which uses one of your active downloads there.${direct ? ' Or download it directly from people sharing it.' : ''}`,
   chooseTitle: 'Choose files',
   moreFiles: 'Download more files',
   moreHint: 'Only the files you haven’t picked are listed. Your earlier downloads stay in place.',
@@ -261,6 +277,7 @@ export const debridDetailCopy = {
   fileSkipped: 'Not downloading',
   fileWaiting: 'Waiting for a link',
   handedToMaglev: 'Downloading directly.',
+  handedMayStay: (service: DebridService) => `Downloading directly. A copy may stay on ${DEBRID_NAMES[service]}.`,
   actionFailed: "Couldn't do that. Try again.",
   viaLine: (service: DebridService) => `via ${DEBRID_NAMES[service]}`,
 };
@@ -269,7 +286,7 @@ export const debridDetailCopy = {
  * The line on the Remove sheet about the service's copy: a torrent Maglev put there comes off again (until the job is
  * over); one that was already there stays. Null when an older engine did not say, or nothing is left to say.
  */
-export function debridRemoveNote(job: { service: DebridService; phase: string; addedByMaglev?: boolean; retainedSelection?: boolean }): string | null {
+export function debridRemoveNote(job: { service: DebridService; phase: string; addedByMaglev?: boolean; retainedSelection?: boolean; onService?: boolean }): string | null {
   if (job.retainedSelection) return `The copy stays on ${DEBRID_NAMES[job.service]}.`;
   if (job.service === 'premiumize') {
     if (job.phase === 'done') return null;
@@ -282,7 +299,11 @@ export function debridRemoveNote(job: { service: DebridService; phase: string; a
     return null;
   }
   if (job.addedByMaglev === true) return job.phase !== 'done' ? debridDetailCopy.removeAlso(job.service) : null;
-  if (job.addedByMaglev === false) return debridDetailCopy.removeStays(job.service);
+  if (job.addedByMaglev === false) {
+    // Nothing was sent yet, so there is nothing to say about a copy.
+    if (job.onService === false) return null;
+    return debridDetailCopy.removeStays(job.service);
+  }
   return null;
 }
 

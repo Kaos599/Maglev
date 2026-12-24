@@ -212,6 +212,11 @@ impl MaglevEngine {
         self.debrid.forget_account(svc);
     }
 
+    pub fn debrid_hold_account(&self, service: &str, held: bool) -> Result<(), EngineError> {
+        self.debrid.hold_account(service_of(service)?, held);
+        Ok(())
+    }
+
     pub fn debrid_restore_account(&self, service: &str, key: &str, account_id: &str) -> Result<(), EngineError> {
         self.debrid.restore_account(service_of(service)?, key, account_id)
     }
@@ -308,8 +313,7 @@ impl MaglevEngine {
     }
 
     fn debrid_token(&self, svc: Service) -> Result<Token, EngineError> {
-        self.debrid.token(svc)
-            .ok_or_else(|| engine_error(&DebridError::new(svc, DebridCode::SignIn, None, None)))
+        self.debrid.token(svc).ok_or_else(|| self.debrid.no_key_error(svc))
     }
 
     // ---- sign-in (Kotlin only) -------------------------------------------------------------------------------

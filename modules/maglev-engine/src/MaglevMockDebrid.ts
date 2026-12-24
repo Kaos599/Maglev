@@ -257,7 +257,7 @@ export class MockDebrid {
         this.cancelJob(j);
         break;
       case 'resend':
-        if (j.phase !== 'failed' || (j.error?.code !== 'DEBRID_GONE' && j.error?.code !== 'DEBRID_OTHER_ACCOUNT')) return stuck();
+        if (j.phase !== 'failed' || !['DEBRID_GONE', 'DEBRID_OTHER_ACCOUNT', 'DEBRID_ACCOUNT_UNKNOWN'].includes(j.error?.code ?? '')) return stuck();
         j.error = null;
         j.phase = 'checking';
         break;
@@ -368,6 +368,9 @@ export class MockDebrid {
         totalSize: j.files.length ? j.files.reduce((n, f) => n + f.size, 0) : null,
         error: j.error,
         retryAtMs: null,
+        addCheckAtMs: null,
+        waitingForAnswer: false,
+        onService: !['checking', 'adding', 'ask', 'cancelled'].includes(j.phase) && j.error == null,
         stillOnService: false,
         addedByMaglev: true,
         canAddFiles: this.canExtend(j),

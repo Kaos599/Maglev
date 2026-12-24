@@ -201,6 +201,23 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSuspendDebridSess
     reply(&mut env, &out)
 }
 
+/// While Kotlin asks a service about a saved key with no recorded account, that service's jobs wait here instead of
+/// asking for a sign-in.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeHoldDebridAccount(
+    mut env: JNIEnv,
+    _class: JClass,
+    service: JString,
+    held: jboolean,
+) -> jstring {
+    let out = guarded(|| {
+        let Some(service) = read_str(&mut env, &service) else { return bad_argument() };
+        let _init = INIT_LOCK.lock();
+        with_engine(|engine| result_envelope(engine.debrid_hold_account(&service, held != 0)))
+    });
+    reply(&mut env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRestoreDebridAccount(
     mut env: JNIEnv,

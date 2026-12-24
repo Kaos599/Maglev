@@ -304,14 +304,14 @@ export default function DebridScreen() {
 
             {job.phase === 'ask' ? (
               <View style={styles.block}>
-                <Banner tone="info" title={debridRowCopy.ask(svc)} body={copy.askBody(svc, allowDirect)} />
+                <Banner tone="info" title={debridRowCopy.ask(svc, job.onService)} body={copy.askBody(svc, allowDirect, job.onService)} />
               </View>
             ) : errorCopy ? (
               <View style={styles.block}>
                 <Banner tone="danger" title={errorCopy.title} body={errorCopy.body} />
               </View>
             ) : null}
-            {job.retryAtMs != null && job.error?.code === 'DEBRID_UNAVAILABLE' && !errorCopy ? (
+            {job.retryAtMs != null && job.addCheckAtMs == null && job.error?.code === 'DEBRID_UNAVAILABLE' && !errorCopy ? (
               <Text style={[styles.hint, styles.block]}>{debridRowCopy.notAnswering(svc, job.retryAtMs, Date.now())}</Text>
             ) : null}
             {archiveLine ? <Text style={[styles.hint, styles.block]}>{archiveLine}</Text> : null}

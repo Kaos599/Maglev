@@ -27,8 +27,8 @@ export function startingChoice(setting: DebridDownloadWith, usable: readonly Deb
 }
 
 /**
- * The service the saved default names when it can't be used right now: its account is connected but signed out, or the
- * accounts could not be read at all. Then nothing may quietly fall back to peers: Add torrent says why and waits for a
+ * The service the saved default names when it can't be used right now: its account is connected but signed out, Maglev is
+ * still checking it, or the accounts could not be read at all. Then nothing may quietly fall back to peers: Add torrent says why and waits for a
  * tap. A service the user disconnected is not one of these: the setting is left over, and Direct is the choice (as
  * on the Quick Share card). `shown` is the services the app offers.
  */

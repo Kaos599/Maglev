@@ -57,7 +57,8 @@ export function DebridAccountSheet({
   const word = copy.codeWord[service];
 
   const limits = service === 'premiumize' ? copy.limits(account?.limitUsed, account?.boosterPoints) : '';
-  const connected = !!account?.connected && account.state === 'ok';
+  // An account Maglev is still checking is not signed out: the sheet shows it, and Disconnect works.
+  const connected = !!account?.connected && account.state !== 'sign_in';
   const [view, setView] = useState<View_>('start');
   const [session, setSession] = useState<(DebridConnectStart & { attempt: SignInAttempt }) | null>(null);
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
@@ -401,6 +402,7 @@ export function DebridAccountSheet({
 
           {view === 'connected' && account ? (
             <>
+              {account.state === 'checking' ? <Text style={s.text}>{copy.checkingBody(name)}</Text> : null}
               <View style={s.lines}>
                 {account.name ? <Text style={s.text}>{copy.linesName(account.name)}</Text> : null}
                 {limits ? <Text style={s.text}>{limits}</Text> : null}

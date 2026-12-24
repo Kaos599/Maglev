@@ -5,7 +5,7 @@ A debrid service (TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize) downlo
 Eight things can go wrong, and the model checks each:
 
 - The service doesn't have the torrent yet. Fetching it takes one of your account's active slots (TorBox free has one).
-- The service can't say whether it has a torrent without adding it (AllDebrid, Real-Debrid). Maglev adds it to look, and must take that copy off again before it asks you anything.
+- The service can't say whether it has a torrent without adding it (AllDebrid, Offcloud, Real-Debrid). Maglev adds it to look, and must take the copy it made off again before it asks you anything. A copy that may be yours stays.
 - An add times out, or Android closes Maglev just after sending it, and the next try adds the same torrent twice.
 - The account stops working: you revoked it on the website, the service rotated the key, or the token can't be refreshed.
 - The direct link expires halfway through the file, or stops working when your phone changes network.
@@ -39,7 +39,7 @@ stateDiagram-v2
   state "Removed, or handed to Maglev" as Cancelled
 
   [*] --> Checking: you pick TorBox or Premiumize on Add torrent
-  [*] --> Adding: you pick AllDebrid (or Real-Debrid) on Add torrent
+  [*] --> Adding: you pick AllDebrid, Offcloud or Real-Debrid on Add torrent
   Checking --> Adding: it has it, or you already agreed to wait
   Checking --> Ask: it doesn't
   Adding --> Ready: added, and it has the files
@@ -85,9 +85,10 @@ Each rule is an invariant in `Debrid.tla`. TLC checks it in every state it can r
 |---|---|
 | `OnlyConnectedService` | Nothing reaches a debrid service unless you connected an account with it: no magnet, no token, no call. |
 | `NoSlotWithoutTap` | The service fetches a torrent it didn't have only after you tap "Fetch it on <service>", or chose "Fetch it there" under "If the service doesn't have it" in Settings. |
-| `AskLeavesNothing` | When Maglev asks whether to fetch it there, nothing it added only to look is still on your account. |
+| `AskLeavesNothing` | When Maglev asks whether to fetch it there, nothing Maglev can prove it added only to look is still on your account. A copy it can't prove stays, and the question says the service has it. |
 | `DirectWithoutCopy` | A Premiumize cache hit sends no create and consumes no transfer. |
 | `ExistingSurvives` | A transfer present before create stays on the account. |
+| `OnlyTheGap` ([AbsentBefore.tla](AbsentBefore.tla)) | On AllDebrid and Offcloud, Maglev can remove another app's copy only if that app added it between Maglev's list and Maglev's create. |
 | `UnansweredPreserved`, `NoBlindDelete` | Cancellation cannot remove a copy from any service on an unanswered request. A lost Premiumize answer also leaves no usable ID. |
 | `OneCopy` | One add per torrent. A lost answer or a restart never puts a second copy on your account. |
 | `RevokedNeverLoops` | A revoked or expired token gets one "bad token" answer, then the job waits for "Sign in again". Maglev doesn't keep calling, even after a restart. |
@@ -104,9 +105,9 @@ Each rule is an invariant in `Debrid.tla`. TLC checks it in every state it can r
 | `DropsUnknown.cfg` | Allowing deletion without a returned ID. | NoBlindDelete breaks in 5 steps. |
 | `CreatesOnHit.cfg` | Creating on a Premiumize cache hit. | DirectWithoutCopy breaks in 4 steps. |
 | `DropsExisting.cfg` | Deleting a pre-existing Premiumize transfer on cancel. | ExistingSurvives breaks in 6 steps. |
-| `Debrid.cfg` | Look before adding where the service can, ask before using a slot, save "add sent" before sending, stop on a bad token, refresh links in place, remove from the service only after the file is done, forget the token on Disconnect. | All rules hold in all 13,216 reachable states. |
+| `Debrid.cfg` | Look before adding where the service can, ask before using a slot, save "add sent" before sending, stop on a bad token, refresh links in place, remove from the service only after the file is done, forget the token on Disconnect. | All rules hold in all 19,600 reachable states. |
 | `AutoSlot.cfg` | A torrent the service doesn't have starts downloading there without asking. | `NoSlotWithoutTap` breaks in 3 steps: you connect, add a torrent the service doesn't have, and it takes your only free slot. |
-| `AsksWithCopy.cfg` | AllDebrid adds the torrent to look, then asks whether to fetch it there, with the copy still on the account. | `AskLeavesNothing` breaks in 3 steps. Tap "Download with Maglev" and AllDebrid keeps fetching a torrent you said no to. |
+| `AsksWithCopy.cfg` | AllDebrid, Offcloud or Real-Debrid adds the torrent to look, then asks whether to fetch it there, with the copy still on the account. | `AskLeavesNothing` breaks in 3 steps. Tap "Download with Maglev" and AllDebrid keeps fetching a torrent you said no to. |
 | `AddsAgain.cfg` | An add whose answer was lost is simply sent again. | `OneCopy` breaks in 4 steps: connect, add, the answer times out, add again. This is the bug that filled rdt-client users' accounts with copies ([rdt-client #905](https://github.com/rogerfar/rdt-client/issues/905)). |
 | `RetriesBadToken.cfg` | A "bad token" answer is treated like a network error and tried again later. | `RevokedNeverLoops` breaks in 5 steps. That is how a client gets its IP blocked. |
 | `StartsOver.cfg` | An expired link removes the download and adds it again with the new link. | `ResumeNotRestart` breaks in 7 steps: half a 20 GB file is thrown away because a link expired. |
@@ -120,19 +121,19 @@ Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debri
 
 | Action | Code |
 |---|---|
-| `YouConnect` | Kotlin `DebridAccounts.connectPoll` or `saveKey` saves the key in `DebridTokenStore` and calls `nativeSetDebridToken`, which calls `DebridJobs::set_token`: a job on `signIn` goes back to `checking` or `adding` in the same locked call. JS never receives the key. |
-| `YouDisconnect` | `DebridAccounts.disconnect` deletes the stored key, then `nativeSetDebridToken(service, "")`; `DebridJobs::set_token` forgets the key and cancels that service's jobs in one locked call, and records `still_on_service` for a job that holds a copy (or an add that was sent). Unfinished files stay as ordinary link downloads; `debrid_accounts` reports how many (`unfinished`) so the app can ask before it disconnects, and such a job is not pruned while a file is unfinished. |
+| `YouConnect` | Kotlin `DebridAccounts.connectPoll` or `saveKey` calls `nativeCommitDebridAccount`, which saves the key through `DebridTokenStore.save` and then installs it with `DebridJobs::commit_account`: a job of the same account on `signIn` goes back to `checking` or `adding` in the same locked call. JS never receives the key. |
+| `YouDisconnect` | `DebridAccounts.disconnect` deletes the stored key, then calls `nativeSetDebridToken` with an empty key; `DebridJobs::forget_account` forgets the key and cancels that service's jobs in one locked call, and records `still_on_service` for a job that holds a copy (or an add that was sent). Unfinished files stay as ordinary link downloads; `debrid_accounts` reports how many (`unfinished`) so the app can ask before it disconnects, and such a job is not pruned while a file is unfinished. |
 | `ServiceRevokes`, `AndroidKillsMaglev` | The service and Android do these. No Maglev code runs. |
 | the "bad token" branch of `Call` | `DebridJobs::on_error`: the key is forgotten, every job of the service (including one waiting on a question) moves to `signIn` (one that is removing its copy just ends), unless the call used a key that has been replaced since, and a job that finds no key at all (lost, or one that could not be opened) takes the same step from the poller (`DebridJobs::advance`) after a short start-up grace. Then `debrid_accounts` tells Kotlin to save the bad mark (`DebridAccounts.syncBadMarks`). |
-| `MaglevStarts` | `EngineHost.startEngine` (app and headless) calls `nativeInit`, which runs `DebridJobs::load` (a `downloading` job becomes `ready`; its child download is in `needs_link` from `SecretsLost`), then `DebridAccounts.handTokensToEngine`. A key marked bad is not handed over. |
+| `MaglevStarts` | `EngineHost.startEngine` (app and headless) calls `nativeInit`, which runs `DebridJobs::load` (a `downloading` job becomes `ready`; its child download is in `needs_link` from `SecretsLost`), then `DebridAccounts.handTokensToEngine`, which calls `nativeRestoreDebridAccount` (`DebridJobs::restore_account`). A key marked bad is not handed over. A key saved with no record of its account is checked first (`SavedKeyCheck`, see [SavedKey](#a-key-saved-without-its-account)). |
 | `YouAddViaDebrid` | `nativeAddDebridTorrent` calls `DebridJobs::add`. |
 | `YouAddWithMaglev` | `maglevEngine.addTorrent`, as today. |
 | `LookupAnswers` | `DebridJobs::on_lookup` after `Client::look` (TorBox `checkcached`, Premiumize `cache/check`). |
-| `Add` | `Client::add` reads the account's list or fetches a token first and waits for its turn. As the create leaves, `DebridJobs::begin_add` checks the job, account and session again and saves `sent` (the add does not go out when the save fails); `DebridJobs::on_added` saves the service's id and whether the add's own answer says the copy is Maglev's (TorBox `DUPLICATE_ITEM` and an AllDebrid id the list already held are not). In the model they are one action: the request goes out between them, outside the lock. |
-| `AddRefused` | `DebridJobs::on_add_error` clears `sent` only for an answer that proves nothing was added, then `DebridJobs::on_error` (`Refused`); an unreadable or lost reply keeps `sent`. `DebridJobs::on_add_not_cached` for TorBox's `DOWNLOAD_NOT_CACHED`. |
+| `Add` | `Client::add` reads the account's list or fetches a token first and waits for its turn. As the create leaves, `DebridJobs::begin_add` checks the job, account and session again and saves `sent` (the add does not go out when the save fails); `DebridJobs::on_added` saves the service's id and whether the add's own answer says the copy is Maglev's (TorBox `DUPLICATE_ITEM`, and an AllDebrid or Offcloud torrent the list already held or whose list had become old, are not; see [AbsentBefore](#whose-copy-is-it)). In the model they are one action: the request goes out between them, outside the lock. |
+| `AddRefused` | `DebridJobs::on_add_error` clears `sent` only for an answer that proves nothing was added, then `DebridJobs::on_error` (`Refused`); an unreadable or lost reply keeps `sent`. `DebridJobs::step_add` applies `AddNotCached` for TorBox's `DOWNLOAD_NOT_CACHED`. |
 | `PremiumizeResume` | `step_add` reuses an ID or hash magnet through `on_found`. An unanswered create stops through `on_error`. |
 | `PremiumizeIncomplete` | `premiumize_ids` rejects an incomplete snapshot before create. An incomplete listing from `premiumize_files` stops the job before any child starts. |
-| `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`). After a create with no answer it waits a minute first. A listed row that can't be read leaves the question open. Except on Premiumize, a first by-hash lookup also runs before the first add. A hash match can resume the transfer. Only a confirmed creation receipt for that same ID permits cleanup. |
+| `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`, Real-Debrid `torrents`, Offcloud `cloud/history`). After a create with no answer it waits a minute first; the end of that minute is saved with `sent`. A listed row that can't be read leaves the question open. Except on Premiumize, a first by-hash lookup also runs before the first add. A hash match can resume the transfer. Only a confirmed creation receipt for that same ID permits cleanup. |
 | `YouApprove`, `YouTryAgain` | `nativeDebridJobAction` with `fetch` or `retry` calls `DebridJobs::approve`, `DebridJobs::retry`. |
 | `CloudFinishes`, `CloudFails` | The poller: `DebridJobs::step_cloud` calls `on_cloud_ready` or `on_error`. |
 | `GetLink` | `DebridJobs::step_links`: starts a child link download marked secret (`Downloads::add` with `secret_link`), or calls `Downloads::refresh_url` on the one it has; `finish_links` moves the job to `downloading`. Wi-Fi only and VPN only hold the file downloads, not these calls. A child that ended in an error is handled here too: a dead link (404, 410, ...) is sent to `needs_link` by `Downloads::expire_link` and takes a fresh link through `refresh_url`, so the bytes already on disk are kept (same file, same size and validator rules); three dead links in a row stop the job; a network error gets one retry. |
@@ -202,7 +203,7 @@ choice, in four steps. Both designs must fail.
 | Choose, Preserve, KeepCopy | `choose_files` and `Event::MoreFiles` add exact keys to the saved selection. `more_files_refuses_invalid_and_unavailable_choices`, `more_files_rolls_back_a_failed_save` and `more_files_rejects_incomplete_lists_and_competing_jobs` cover rejected submissions. |
 | Link, OnlyNew | `step_links` skips running and finished children. `more_files_after_restart_keeps_first_child_and_tree` checks both file paths, the existing child ID and the one new start. |
 | Restart, Resume, Finish, Complete | `Loaded`, `LinkGot` and `ChildrenFinished` reuse the stored file and child lists. `more_files_partial_retained_and_cleaned_jobs_are_distinct` checks availability against the current policy and saved ID. |
-| Change, OnlyNew | `set_settings`, `set_token`, `verified_key`, `note_account_for` and `step_links` gate the picker and link requests on verified ownership. See `more_files_requires_current_verified_identity_after_restart`, `more_files_pasted_key_is_bound_only_when_installed` and `more_files_in_flight_restart_with_other_account_starts_nothing`. |
+| Change, OnlyNew | `set_settings`, `commit_account`, `restore_account`, `same_account`, `note_account_for` and `step_links` gate the picker and link requests on verified ownership. See `more_files_requires_current_verified_identity_after_restart`, `more_files_pasted_key_is_bound_only_when_installed` and `more_files_in_flight_restart_with_other_account_starts_nothing`. |
 | Stop, KeepCopy | `cancel` keeps finished children, removes unfinished children and skips remote removal for continuations. `ChildrenFinished` leaves their copy alone even if the setting changed. See `more_files_cancel_keeps_only_completed_children` and `more_files_never_cleans_after_policy_change`. |
 | Copy | A completed child can reach SAF before or after a restart. A failed copy or missing grant leaves it staged. `debrid_tree_snapshot_survives_record_reload` checks the saved directory and sorting. `DebridDestinationTest` checks staged siblings, older records and the provider's actual root. `EngineHost.copyOneDownload` passes the path to `copyNewFileIntoTree` and `openDownloadFolder` uses the recorded tree. |
 | Pause, Retry, Settles | `on_error`, `TryAgain`, `Connected` and `step_remove` stop on expiry, resume link requests after a limit or sign-in, and skip remote deletion on cancellation. See `more_files_preserves_running_and_stops_on_expiry` and `more_files_retry_and_reconnect_keep_the_saved_id`. |
@@ -287,9 +288,9 @@ directory rule repeats for deeper paths. Provider availability is assumed
 only for progress, and missing grants leave the source staged.
 
 Replace can also disconnect before the next key. Progress then assumes
-reconnection. Reply covers both the Kotlin epoch and the Rust token check
-under the job lock. See `disconnect_discards_in_flight_key_refusals`,
-`AccountEpochTest`, `cold_cleanup_checks_identity_before_first_send` and
+reconnection. Reply covers both the Kotlin session revision and the Rust token
+check under the job lock. See `disconnect_discards_in_flight_key_refusals`,
+`DebridAccountsTest`, `cold_cleanup_checks_identity_before_first_send` and
 `reauth_only_preserves_ownership_of_the_exact_transfer`. The batch checks
 map to `DebridDestinationTest` and the two admission paths checked by
 `scripts/test-transfer-filters.js`. TorBox listing validation and unique
@@ -456,8 +457,8 @@ disconnect, a refusal and one revalidation. Restore maps to AccountSession.hando
 in DebridAccounts. It checks the saved revision and bad mark before publishing
 any read result, including a failed retry. Change maps to replace or forget.
 Refuse maps to DebridJobs.on_error. Submit and Edit map to the key field in
-DebridAccountSheet. Validated maps to connect through nativeSetDebridToken
-and DebridJobs.install_token. The validation flag belongs only to a successful
+DebridAccountSheet. Validated maps to connect through nativeCommitDebridAccount
+and DebridJobs.commit_account. The validation flag belongs only to a successful
 sign-in. Automatic restore cannot clear a refusal.
 
 Aligned keeps the engine on the usable saved account. Stable keeps a pending
@@ -539,6 +540,29 @@ or different owner prevents dispatch and can leave the job failed.
 The counterexamples dispatch immediately, trust an unpaired ID or guess
 the owner. The model fixes the credential during the recovery decision.
 
+#### A key saved without its account
+
+[SavedKey](device/SavedKey.tla) follows one key that a released version saved
+with no record of its account. Unproven maps to DebridTokenStore.unprovenKey:
+a key, no proof and no bad mark. Ask is SavedKeyCheck.run, which asks through
+nativeDebridCheckKey, the call a pasted key uses. Publish runs under the
+account's session lock. An accepted key goes through nativeCommitDebridAccount,
+whose save callback is DebridTokenStore.proveKey: key, account text and proof in
+one write, with the account ID from the service. The same check runs after a
+refresh whose answer names a different account than the saved one. A proof that
+doesn't match its key or text is a torn pair and asks for a sign-in, as in
+RestoreOwner.
+
+Until the answer, `nativeHoldDebridAccount` holds the jobs in Rust, so the
+start-up grace can't end in "signed you out". Being offline or a busy service is
+no answer: the check repeats after 30 seconds, then less often, up to 5 minutes
+apart. trustSavedText hands over the ID in the saved text, which may come from
+an earlier sign-in. askAtOnce is what a missing proof did before this check: it
+signs every existing user out. offlineIsRefusal and graceRunsOut ask for a
+sign-in nobody needs. lateAnswer overwrites a key you just changed. The model
+assumes one key text names one account and that you act at most once during the
+check. Settles assumes the phone comes online and the service answers.
+
 [CreateOwner](device/CreateOwner.tla) follows one outstanding service
 request. The job can be cancelled or transferred to another account.
 A late response records the copy without reopening the job. An existing
@@ -577,6 +601,7 @@ target from the marked services.
 | Confirmation.Exclusive, two presses and one retry | DebridAccountSheet claims disconnectInFlight before calling the engine | test-quick-share.js delays the reply while pressing Disconnect twice and dismissing |
 | Publication.Owned, one candidate and one running transfer | poll_candidate and check_candidate return data. nativeCommitDebridAccount calls the save callback before DebridJobs installs the winning account | rejected_debrid_candidate_device_reply_leaves_the_winner_and_its_job_untouched and debrid_commit_requires_save_and_keeps_the_same_account_jobs |
 | RestoreOwner.Owned and Resumed, one B-owned job and two possible account IDs | restorePair and isCurrentRestore check the credential before handTokensToEngine calls nativeRestoreDebridAccount. Rust resumes matching jobs. | aLegacyKeyAndNonemptyAccountIdNeverAuthorizeRestore, independentRewritesCannotReuseAnEarlierProof, sameOwnerDisplayRefreshPreservesPairingAndIdentityChangeInvalidatesIt, debrid_restore_cold_crash_does_not_dispatch_b_job_with_saved_a_key and debrid_restore_warm_waits_for_handover_before_polling_or_cleaning |
+| SavedKey, one key and one user action | DebridTokenStore.unprovenKey, proveKey and refuseUnproven; SavedKeyCheck.check and CheckPacer; DebridJobs::hold_account; the accounts list reports `checking` | SavedKeyCheckTest, DebridTokenStoreTest.aKeySavedWithoutAProofWaitsForTheServiceToNameItsAccount, onlyAKeyWithNoProofAndNoRefusalIsChecked, aLateAnswerAboutAnOldKeyCannotTouchTheKeyThatReplacedIt and anInterruptedProofLeavesTheOldKeyToCheckAgain; a_saved_key_being_checked_holds_its_jobs, a_hold_ends_with_a_refusal_a_disconnect_or_a_sign_in and a_tap_while_the_account_is_checked_does_not_say_signed_out |
 | ReceiptHistory.Confirmed, Visible and Pending | Job deserialization, snapshots and prune preserve ownership and visibility across restarts. | create_owner_disconnect_waits_for_reply_before_forget, create_owner_restart_only_removes_a_confirmed_copy and create_owner_resend_waits_for_the_first_reply_and_retains_its_owner |
 | CreateOwner.NoForeignDelete and NoLostReply | on_added records late replies. step_remove requires a positive receipt. resend rejects a pending create and preserves earlier receipts. | create_owner_cancelled_existing_is_never_deleted, create_owner_unanswered_add_never_authorizes_delete_after_restart and create_owner_resend_waits_for_the_first_reply_and_retains_its_owner |
 | ResetLive.Suspended and Settled | DebridTokenStore suspends sessions before marking the old keys. DebridAccounts serializes restore and commit. Tokens.suspend_all clears active credentials. | suspensionPrecedesResetAndFailurePreservesTheAlias and reset_suspends_every_session_and_keeps_refusals |
@@ -608,7 +633,7 @@ or disconnect while a request is in flight. CurrentOnly requires a stale
 response to be ignored and a current one to be handled. LateMediaError
 applies an obsolete error after rotation and breaks this rule in two steps.
 On success get_link checks still_takes. On failure on_error and on_add_error
-use with_current under the same job lock as install_token. Sign-in failures
+use with_current under the same job lock as install. Sign-in failures
 already check the captured session under that lock. The two
 premiumize_late_media_error tests cover a substituted item during renewal,
 retry with the new session, and unchanged prompt and backoff state.
@@ -692,11 +717,44 @@ LostCreate covers a create with no answer on a service that lists transfers by
 hash. WaitOver is `LOST_ADD_WAIT_MS` in `DebridJobs::step_add`. Look is
 `Client::find_copy`. rush looks at once, reads "not there" while the service
 still makes the copy, and adds a second one. skipRow treats a row it can't read
-as proof of absence. See
-an_unanswered_create_gets_a_minute_to_appear_before_the_lookup and
+as proof of absence. savedLate saved the end of the wait only when the request
+ended, so a restart during the request lost it. clearedBySignIn dropped it when
+you signed in again. `DebridJobs::begin_add` now saves it in the same write as
+`sent`, and Transfers says when Maglev will look. Restart is `DebridJobs::load`
+and NewSession is `DebridJobs::commit_account`. See
+an_unanswered_create_gets_a_minute_to_appear_before_the_lookup,
+a_restart_or_a_new_session_keeps_the_minute_after_a_create,
+adding_the_torrent_again_waits_for_the_create_the_same_account_lost,
+a_clock_set_back_cannot_stretch_the_minute,
+the_row_says_when_a_lost_create_is_checked_and_what_a_cancel_waits_for and
 realdebrid_an_unreadable_row_cannot_prove_a_lost_add_absent. The model assumes an
 accepted create is listed within that minute. None of these services offers a
 create that can be repeated safely, so no client can prove it.
+
+#### Whose copy is it
+
+[AbsentBefore](AbsentBefore.tla) covers AllDebrid and Offcloud, which return an ID without saying
+whether the add made that copy. ReadList is the list `Client::add` reads before the
+create. Record is the `AddOutcome` it returns: `Added` permits removal and is saved
+as `creation_confirmed`; `Existing` never does. `made_by_this_add` asks for a
+complete list without the torrent, read at most `LISTING_FRESH_MS` (three seconds)
+before the create left, and only the create's own answer counts. Clean is
+`DebridJobs::step_remove`, which also checks that the account and session are the
+same.
+
+Another app can still add the torrent between that list and the create.
+AbsentBefore-gap shows this one accepted case. OnlyTheGap is the rule that holds:
+nothing else leads to removing another app's copy. partialList trusts a list that
+failed or had an unreadable row, lookedUp trusts an ID found after a create with
+no answer, and oldList trusts a list read before a long wait for a turn. Ownership
+flags saved by released versions have no such receipt and permit nothing. See
+a_copy_missing_just_before_the_add_is_removed_afterwards,
+a_copy_without_that_proof_is_never_removed,
+a_list_that_got_old_before_the_create_proves_nothing,
+alldebrid_look_only_copy_is_deleted_before_asking and
+offcloud_look_only_copy_is_deleted_before_asking. The model assumes the service's
+list is complete when every row can be read. CreationReceiptInventory covers
+Premiumize, whose list has no hash; Maglev never removes those by itself.
 
 ReturnAccount covers Premiumize, which has no lookup by hash. A job sent on one
 account is stopped by a sign-in to another. The user returns to the first
@@ -717,7 +775,7 @@ that answer, including an unknown result, without assuming a successful retry.
   response before retiring the receipt. A missing list is an error. A missing
   target confirms deletion. See premiumize_only_targeted_not_found_confirms_removal.
   The list design wrongly retires the receipt after one step.
-- Disconnect maps to install_token and Event::Disconnect. Reply maps to
+- Disconnect maps to forget_account and Event::Disconnect. Reply maps to
   step_remove, Event::Removed and Job.retire_copy. Retired requires a confirmed
   answer to clear the original receipt even when the job is already cancelled.
   See premiumize_disconnect_during_delete_preserves_the_answer_on_restart and
