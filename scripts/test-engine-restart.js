@@ -439,8 +439,10 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   ok('Stop Maglev never starts the engine: with none it saves the stop, and the next start pauses (twice if need be) before the startup hold lifts, which stays until that pause works',
     !/engineReadyForAction\("stop"\)/.test(host) &&
     /synchronized\(feedAddGate\) \{\}[\s\S]*?synchronized\(lifecycleLock\)[\s\S]*?StopPolicy\.onStopTap\(initialized, shut\)[\s\S]*?pauseAll\(\)[\s\S]*?putBoolean\(KEY_STOP_PENDING, true\)[\s\S]*?shutdownEngineLocked\(\)/.test(exit) &&
-    start.indexOf('runPendingStop(c)') > 0 && start.indexOf('runPendingStop(c)') < start.indexOf('REASON_STARTUP)') &&
-    /if \(startupHeldForStop\)[\s\S]{0,120}else call \{ NativeCore\.nativeSetTransfersAllowed\(true, REASON_STARTUP\) \}/.test(start) &&
+    start.indexOf('runPendingStop(c)') > 0 && start.indexOf('runPendingStop(c)') < start.indexOf('evaluateGovernance(force = true)') &&
+    /if \(!runPendingStop\(c\)\) return\s+startupHeldForStop = false\s+evaluateGovernance\(force = false\)/.test(fnBody(host, 'private fun retryHeldStart(')) &&
+    fnBody(host, 'private fun evaluateGovernance(').includes('val releaseStartup = startupPending && !startupHeldForStop') &&
+    !host.includes('nativeSetTransfersAllowed(true, REASON_STARTUP)') &&
     /repeat\(2\)[\s\S]*?Thread\.sleep\(PENDING_STOP_RETRY_MS\)[\s\S]*?res\["failed"\][\s\S]*?remove\(KEY_STOP_PENDING\)/.test(pending));
   ok('a stop whose pause the engine refused with the engine up leaves stop_pending, and Resume all tries the held start again',
     /val paused = pauseAll\(\)[\s\S]{0,400}paused\["failed"\][\s\S]{0,200}putBoolean\(KEY_STOP_PENDING, true\)/.test(exit) &&

@@ -789,6 +789,8 @@ Rust picks the code and writes a plain-English `message`. For Rust's torrent and
 | `COOKIES_FILE_UNREADABLE`, `COOKIES_FILE_TOO_BIG`, `COOKIES_FILE_JSON`, `COOKIES_FILE_NOT_NETSCAPE`, `COOKIES_FILE_EMPTY` | Kotlin | Importing a cookies file. Each has its own line in `signInCopy` (`importErr…`), shown in red under the Import button. |
 | `CANCELLED` | Kotlin | Also a video-site read killed by `videoSitesCancel`, a closed card or a stopped queue. Never shown. |
 
+An unreadable torrent in Quick Share sends a one-shot internal repick request to Add torrent without forwarding the unreadable URI or its grant. The one-shot store confirms removal of an older entry before writing a replacement; a failed removal stops the replacement and leaves the card visible for retry. Taking an entry returns it only after its removal is confirmed. A queued request offers Add to queue as the final confirmation after the replacement is picked and reviewed; the person may also cancel. It does not offer Start download or queue silently. A dismissed or replaced card cannot send this request.
+
 `TRACKER`, `LOCAL_REDIRECT`, `BLOCKED`, `STORAGE_UNAVAILABLE` and `FILE_TOO_LARGE` reach TS but are missing from the `EngineErrorCode` union; the copy code matches them as strings. `TRACKER` is typed on `SnapshotError.code`, and `DownloadError.code` lists `LOCAL_REDIRECT` and `BLOCKED` in an `Extract` over the union, which drops them. `STORAGE_UNAVAILABLE` and `FILE_TOO_LARGE` are typed nowhere. Add them to the union when you next touch it.
 
 ### Torrent detail banner (`components/detail/errorActions.ts`)

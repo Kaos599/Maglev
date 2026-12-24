@@ -88,7 +88,7 @@ const ciText = read('.github/workflows/ci.yml');
 check('CI fails a release APK that has the action receiver or its action name', /HAS_ACTIONS" = "\$WANT_RECEIVER"/.test(ciText) && /HAS_ACTION_NAME" = "\$WANT_RECEIVER"/.test(ciText));
 check('JS handler reads no cookies, tokens or history', !/cookie|history|getToken|signIn/i.test(actionsTs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/SECRET_KEY = [^\n]*/, '')));
 check('Button and MorphButton report to the debug registry', /useDebugButton\(label/.test(read('components/ui/Button.tsx')) && /useDebugButton\(label/.test(read('components/ui/MorphButton.tsx')));
-check('Sheet, Dialog and FloatingSheet mark their buttons as overlay buttons', ['components/ui/Sheet.tsx', 'components/ui/Dialog.tsx', 'components/browser/FloatingSheet.tsx'].every((f) => /OverlayScope\.Provider value>/.test(read(f))));
+check('Sheet, Dialog and FloatingSheet mark their buttons as overlay buttons', ['components/ui/Sheet.tsx', 'components/ui/Dialog.tsx'].every((f) => /OverlayScope\.Provider value>/.test(read(f))) && /<Sheet\b/.test(read('components/browser/FloatingSheet.tsx')));
 check('the root layout mounts the action host', /<DebugActionHost \/>/.test(read('app/_layout.tsx')));
 
 if (failed) {

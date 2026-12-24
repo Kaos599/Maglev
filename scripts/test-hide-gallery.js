@@ -47,7 +47,8 @@ async function main() {
   const host = read(KT + 'EngineHost.kt');
   check('scanPaths skips when hidden', /private fun scanPaths[\s\S]{0,400}GalleryHide\.hidden\(c\)/.test(host));
   check('torrent export scan skips when hidden', /GalleryHide\.hidden\(c\)[\s\S]{0,200}application\/x-bittorrent|if \(!GalleryHide\.hidden\(c\)\)[\s\S]{0,300}x-bittorrent/.test(host));
-  check('checked at engine start', /startEngine[\s\S]{0,2500}GalleryHide\.apply\(/.test(host));
+  const start = host.match(/^    private fun startEngine\([\s\S]*?^    \}/m)?.[0] ?? '';
+  check('checked at engine start', /^\s*ioScope\.launch\s*\{\s*GalleryHide\.apply\(c\)\s*\}/m.test(start));
   check('checked when the folder changes', /GalleryHide\.apply\(/.test(read(KT + 'MaglevEngineModule.kt')) || /GalleryHide\.apply\(/.test(read(KT + 'storage/StorageManager.kt')));
 
   console.log('UI');
