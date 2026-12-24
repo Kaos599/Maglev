@@ -223,10 +223,9 @@ export function applyPref(key: PrefKey, value: unknown): RemovedSecret | void {
     case PREF_KEYS.assistant: {
       const { change, keyRemoved } = restoreAssistantPrefs(assistantPrefs.get(), value);
       assistantPrefs.update(change);
-      if (!keyRemoved) return;
-      // No longer in use from here on; the stored copy goes too.
-      void assistantPrefs.removeKey();
-      return 'assistantKey';
+      // Not in use from here on, so nothing may stay stored: also a key the prefs had already stopped naming.
+      if (change.keyRef === null) void assistantPrefs.removeKey();
+      return keyRemoved ? 'assistantKey' : undefined;
     }
   }
 }

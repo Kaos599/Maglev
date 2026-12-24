@@ -432,6 +432,15 @@ async function main() {
     await start('custom', HOME, null);
     r1 = await restore({ presetId: 'custom', baseUrl: 'https://other.example/v1', model: 'm' });
     check('assistant key: with no key on this phone there is nothing to say', r1.key === null && r1.said === '', show(r1));
+    // The prefs name no key, but one is still stored: an older release only dropped the name, or the app closed before
+    // the removal was done.
+    for (const [what, address] of [['another address', 'https://other.example/v1'], ['the same address', HOME]]) {
+      await start('custom', HOME, 'FAKE');
+      store.update({ keyRef: null });
+      check('assistant key: a stored key the prefs do not name is never read', (await store.readKey('custom')) === null);
+      r1 = await restore({ presetId: 'custom', baseUrl: address, model: 'm' });
+      check('assistant key: a restore with ' + what + ' deletes it, without a word', r1.stored === 0 && r1.said === '', show(r1));
+    }
 
     // Search sources: a key stays with the address it was saved for.
     search = { torznab: [{ id: 'mine', name: 'Mine', url: 'https://indexer.home.example/api' }] };

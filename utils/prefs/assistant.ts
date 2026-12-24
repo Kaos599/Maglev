@@ -350,6 +350,7 @@ export interface AssistantPrefsStore {
     settings?: { baseUrl: string; model: string; modelName?: string | null },
     stillWanted?: () => boolean,
   ): Promise<string | null>;
+  /** The stored key of `presetId`. Null while the prefs name no key: one left over was saved for an address no longer in use. */
   readKey(presetId: PresetId): Promise<string | null>;
   /** Removes every provider's key (`assistant.<preset>`) and clears keyRef. */
   removeKey(): Promise<void>;
@@ -442,6 +443,7 @@ export function createAssistantPrefsStore(kv: KeyValueStore, secrets: SecretStor
       });
     },
     async readKey(presetId) {
+      if (load().keyRef === null) return null;
       try {
         return await secrets.get(keyNameFor(presetId));
       } catch {
