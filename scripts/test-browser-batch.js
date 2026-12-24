@@ -106,6 +106,19 @@ async function main() {
   check('a folder that can\'t be written holds Start and Add to queue', (sheet.match(/disabled=\{[^}]*save\.blocked/g) ?? []).length === 2);
   check('Start stays pinned under the card, reachable with large text', /<FloatingSheet[^\n]*footer=\{/.test(sheet));
   check('each file of the batch goes where the card said', /\{ \.\.\.to, \.\.\.statsOption\(/.test(scr));
+
+  console.log('what stays next to Start');
+  const calm = { blocked: false, doesntFit: false, installers: false, mobile: false };
+  const pinned = (over) => b.pinnedReason?.({ ...calm, ...over });
+  check('nothing to say pins nothing', pinned({}) === null);
+  check('a folder that cannot be written comes first', pinned({ blocked: true, doesntFit: true, installers: true }) === 'folder');
+  check('then no space', pinned({ doesntFit: true, installers: true }) === 'space');
+  check('then the installer warning, then mobile data', pinned({ installers: true, mobile: true }) === 'installer' && pinned({ mobile: true }) === 'mobile');
+  const footer = sheet.slice(sheet.indexOf('const actions = ('), sheet.indexOf('return (\n    <FloatingSheet'));
+  check('it sits in the pinned part, above the buttons', /<NoteRow[^>]*text=\{pinnedText\}/.test(footer) && footer.indexOf('pinnedText}') < footer.indexOf('<Button'));
+  for (const kind of ['mobile', 'installer']) {
+    check(`the list does not repeat the pinned ${kind} line`, new RegExp(`pinned !== '${kind}'`).test(sheet.slice(sheet.indexOf('<FloatingSheet'))));
+  }
 }
 
 main().then(() => {

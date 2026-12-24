@@ -105,7 +105,7 @@ check('FoundDownload cards give no focus back', (read('components/browser/FoundD
   check('the tab menu and the group picker hand focus back to the tab row as it is now, found by tab id', /rowRefs\.current\.set\(item\.id, node\)/.test(sw) && (sw.match(/returnFocusRef=\{tabRowRef\}/g) || []).length === 2 && /returnFocusRef=\{returnFocusRef\}/.test(tm) && /returnFocusRef=\{returnFocusRef\}/.test(read('components/browser/GroupPicker.tsx')));
 }
 check('FloatingSheet has no hex colour and no shadow', !HEX.test(fl) && !/shadow|elevation/.test(fl));
-check('the quiet note row uses a PixelIcon and has no tinted fill', /<PixelIcon name="about"/.test(fl) && !/alpha\(/.test(fl));
+check('the quiet note row uses a PixelIcon and has no tinted fill', /<PixelIcon name=\{warn \? 'warning' : 'about'\}/.test(fl) && !/alpha\(/.test(fl));
 check('FloatingSheet keeps NoteRow and afterSheetCloses exports', /export function NoteRow\b/.test(fl) && /export function afterSheetCloses\b/.test(fl));
 check('Sheet itself is untouched in kind: still exports Sheet', /export function Sheet\b/.test(sh));
 

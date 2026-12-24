@@ -104,3 +104,16 @@ export async function runBatch(items: readonly FoundItem[], startOne: (item: Fou
     failed: list.filter((_, i) => outcomes[i] === 'failed'),
   };
 }
+
+export type PinnedReason = 'folder' | 'space' | 'installer' | 'mobile';
+
+/**
+ * The one thing the batch sheet says next to Start, where it can't scroll away: what blocks it first, then what the
+ * person should know before tapping it. The rest stays in the scrolling list, so the list keeps its room.
+ */
+export function pinnedReason(s: { blocked: boolean; doesntFit: boolean; installers: boolean; mobile: boolean }): PinnedReason | null {
+  if (s.blocked) return 'folder';
+  if (s.doesntFit) return 'space';
+  if (s.installers) return 'installer';
+  return s.mobile ? 'mobile' : null;
+}

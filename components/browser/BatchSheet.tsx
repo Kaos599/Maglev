@@ -6,15 +6,15 @@ import { useEngineState } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
-import { banners, foundTray, mobileDataLine, queueCopy } from '../../constants/copy';
+import { banners, foundTray, mobileDataLine, queueCopy, saveToCard } from '../../constants/copy';
 import { saveOptions } from '../../utils/saveChoice';
-import { SaveToCard } from '../add/SaveToCard';
+import { SaveToCard, blockedFolderName } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { Banner, Button, ButtonPair } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { batchTotals } from './foundBatch';
+import { batchTotals, pinnedReason } from './foundBatch';
 import { isInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
 
@@ -65,8 +65,18 @@ export function BatchSheet({ items, onClose, onStart }: {
   const installers = list.some((i) => isInstaller(i));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
+  const pinned = pinnedReason({ blocked: save.blocked, doesntFit, installers, mobile: !!mobileNote });
+  // The banners with buttons (Pick again, Free up space) stay in the list; here they are named in one line.
+  const pinnedText =
+    pinned === 'folder' ? saveToCard.missingTitle(blockedFolderName(save))
+    : pinned === 'space' ? banners.addDownload.notEnoughSpace.title
+    : pinned === 'installer' ? `${banners.browser.installer.title}. ${banners.browser.installer.body}`
+    : pinned === 'mobile' ? mobileNote
+    : null;
+
   const actions = (
     <View style={styles.actions}>
+      {pinnedText ? <NoteRow warn={pinned !== 'mobile'} text={pinnedText} /> : null}
       {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
       <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || save.blocked} onPress={() => start(true)} />
       <ButtonPair>
@@ -82,8 +92,8 @@ export function BatchSheet({ items, onClose, onStart }: {
         <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
         <SaveToCard save={save} />
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
-        {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
+        {mobileNote && pinned !== 'mobile' ? <NoteRow text={mobileNote} /> : null}
+        {installers && pinned !== 'installer' ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
       </View>
     </FloatingSheet>
