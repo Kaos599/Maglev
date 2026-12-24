@@ -554,6 +554,7 @@ const FOOTER_ORDER_ALLOW = {
   'components/HighlightSheet.tsx': [2, 0, 'Try it, Not now, All notes stacked'],
   // step 3
   'app/(tabs)/assistant.tsx': [1, 0, 'Not now under I understand'],
+  'app/browser-bookmarks.tsx': [1, 0, 'Remove on the Cancel side of Move to'],
   'app/choose-videos.tsx': [2, 1, 'two filled buttons once the list is done'],
   'app/download/[id].tsx': [3, 0, 'Cancel under Delete in the remove sheet'],
   'app/settings/backup.tsx': [2, 0, 'Cancel or Done under the main button of a restore'],
