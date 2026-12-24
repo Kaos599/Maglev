@@ -249,6 +249,8 @@ On a phone with no working WebView, or with little memory (Android's low-RAM fla
 
 The icon beside a bookmark or a start-page tile (`browser/SiteIcons.kt`). It comes only from a page the person opened in Maglev's browser: `MaglevBrowserView` passes `WebChromeClient.onReceivedIcon` to it, never from a private tab, and Maglev asks no icon service and sends no request of its own. Current WebView downloads a page's icon only after `WebIconDatabase.open()` has been called once in the process ([Chromium's adapter](https://chromium.googlesource.com/chromium/src/+/main/android_webview/glue/java/src/com/android/webview/chromium/WebIconDatabaseAdapter.java) sets the flag [`ShouldDownloadFavicon`](https://chromium.googlesource.com/chromium/src/+/main/android_webview/browser/aw_settings.cc) reads), so the view calls it; the WebView then fetches the icon as part of loading the page.
 
+A dark icon on a dark page, or a light one on a light page, gets a tile in the text colour behind it. Kotlin measures each icon when it saves it (`SiteIconTone.kt`; older files the first time they are asked for) and adds `&tone=<lo>-<hi>` to its URI: the luminance, in thousandths, of its darker and lighter visible pixels (empty when it has none). The screen compares both with the theme's page colour (`utils/browser/siteIconTone.ts`) and draws the tile only when neither reaches 2:1.
+
 Icons are PNGs of at most 64 px in `noBackupFilesDir/site-icons`, one per host (`www.` ignored), at most 300. Only a bookmarked or start-page host is written. An icon for any other host stays in memory (the last 32), so a page bookmarked after it loaded still gets one. Both calls are in `modules/maglev-engine/src/MaglevBrowser.tsx` and never throw.
 
 | Function | Side | What it does |
