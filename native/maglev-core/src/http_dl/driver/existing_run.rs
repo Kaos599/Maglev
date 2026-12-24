@@ -509,7 +509,8 @@ impl Downloads {
     }
 
     /// Before a stream track continues from an adopted record: segment `done - 1` is fetched again and must equal the
-    /// last `last_len` bytes of the part. False means this track starts over.
+    /// last `last_len` bytes of the part. A track that is one finished file is checked by its length and its end instead, so
+    /// it isn't fetched twice. False means this track starts over, also when it couldn't be checked.
     pub(super) async fn last_segment_holds(
         &self,
         ctx: &stream::fetch::ReqCtx,
@@ -520,6 +521,27 @@ impl Downloads {
     ) -> bool {
         let Some(item) = saved.done.checked_sub(1).and_then(|i| track.items.get(i)) else { return false };
         let Some(n) = saved.last_len.filter(|n| *n > 0 && *n <= bytes) else { return false };
+        // The saved lengths are held against the file before anything is fetched or a buffer is made for them.
+        if !file.metadata().is_ok_and(|m| m.len() >= bytes) {
+            return false;
+        }
+        let on_disk = |len: u64| {
+            use std::os::unix::fs::FileExt;
+            let mut tail = vec![0u8; len as usize];
+            file.read_exact_at(&mut tail, bytes - len).ok().map(|_| tail)
+        };
+        if item.whole_file {
+            let len = n.min(existing::SAMPLE_LEN);
+            return match stream::fetch::fetch_end(ctx, &item.url, n, len).await {
+                Ok(end) => on_disk(len).is_some_and(|tail| tail == end),
+                // Only whole, or with no length: small enough to compare it all, or not checked.
+                Err(stream::fetch::FetchFail::RangeIgnored) if n <= stream::MAX_SEGMENT_BYTES => {
+                    let Ok(whole) = stream::fetch::fetch_vec(ctx, &item.url, None, n).await else { return false };
+                    whole.len() as u64 == n && on_disk(n).is_some_and(|tail| tail == whole)
+                }
+                Err(_) => false,
+            };
+        }
         let Ok(raw) = stream::fetch::fetch_vec(ctx, &item.url, item.range, stream::MAX_SEGMENT_BYTES).await else { return false };
         let data = match &item.key {
             None => raw,
@@ -533,11 +555,6 @@ impl Downloads {
             }
         };
         let slice = if track.fmp4 { &data[..] } else { super::stream_run::strip_ts_prefix(&data) };
-        let mut tail = vec![0u8; n as usize];
-        let read = {
-            use std::os::unix::fs::FileExt;
-            file.read_exact_at(&mut tail, bytes - n)
-        };
-        read.is_ok() && stream::plan::last_segment_matches(saved, slice, &tail)
+        slice.len() as u64 == n && on_disk(n).is_some_and(|tail| stream::plan::last_segment_matches(saved, slice, &tail))
     }
 }

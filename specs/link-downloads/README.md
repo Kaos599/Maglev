@@ -72,7 +72,7 @@ A download writes to a part file and takes its final name at the end. Two things
 
 - **Resume** is refused only when a part is there and the saved record speaks against it. With the card out it says so and the download stays paused. With the part deleted, no saved record, or a server that can't go on from the middle, the download starts from 0, and an old part stays where it is.
 - **The same file under other numbers** goes on when the saved record describes it: its position, the file's length and the server's ETag or date. Maglev then gives up the right to delete it, because the record can't tell a copy from the original.
-- **The final name** is reserved first, by creating an empty file that fails when the name is taken, and the part then moves over that empty file. Another app that puts its own bytes there is noticed at the last look, which comes right before the move. Between that look and the move nothing can stop it, and `PublishLateWriter.cfg` keeps that gap on record. A stop between the two calls leaves the empty file, and the next try takes the next number.
+- **The final name** is reserved first, by creating an empty file that fails when the name is taken, and the part then moves over that empty file. Another app that puts its own bytes there is noticed at the last look, which comes right before the move. Between that look and the move nothing can stop it, and `PublishLateWriter.cfg` keeps that gap on record. An empty file that another app has just created at the name, and not written to yet, looks the same as Maglev's reservation, so when it takes the reservation's place in that moment it is replaced too. A stop between the two calls leaves the empty file, and the next try takes the next number.
 
 | Rule | In plain words |
 |---|---|

@@ -226,6 +226,26 @@ pub(crate) mod refusing {
         }
     }
 
+    static SIZED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(crate) struct SizedStop(PathBuf);
+
+    /// Android closes Maglev right after a new part in the folder was given its full size.
+    pub(crate) fn stop_after_sizing(folder: &Path) -> SizedStop {
+        SIZED.lock().unwrap().push(folder.to_owned());
+        SizedStop(folder.to_owned())
+    }
+
+    impl Drop for SizedStop {
+        fn drop(&mut self) {
+            SIZED.lock().unwrap().retain(|folder| *folder != self.0);
+        }
+    }
+
+    pub(crate) fn stops_once_sized(folder: &Path) -> bool {
+        SIZED.lock().unwrap().iter().any(|f| f == folder)
+    }
+
     pub(super) fn stops(to: &Path) -> bool {
         STOPS.lock().unwrap().iter().any(|folder| to.starts_with(folder))
     }
