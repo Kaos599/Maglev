@@ -18,7 +18,7 @@ import { FolderRow, folderLine, folderSpoken } from '../../components/files/Fold
 import { UpRow } from '../../components/files/UpRow';
 import { useFileBrowser } from '../../components/files/useFileBrowser';
 import { dirName, tickState, tickTotals, toggleFiles, type FileRow, type TreeFile } from '../../utils/fileTree';
-import { addTorrentSpaceCopy, folderViewCopy } from '../../constants/copy';
+import { addTorrentFilterCopy, addTorrentSpaceCopy, empty, folderViewCopy } from '../../constants/copy';
 import { useArrival } from '../../components/ui/ArrivalSlide';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { afterSheetCloses } from '../../components/browser/FloatingSheet';
@@ -255,7 +255,18 @@ export default function DebridScreen() {
           }
           return <AddFileRow file={row.file} label={row.label} checked={picked.has(row.file.index)} onToggle={toggleFile} arrivalIndex={fresh ? i : undefined} />;
         }}
-        ListEmptyComponent={<Text style={styles.hint}>{copy.noFiles}</Text>}
+        ListEmptyComponent={
+          choosing && browser.filtering ? (
+            <EmptyBlock
+              icon="search"
+              title={empty.addTorrent.noMatchingFiles.title}
+              body={empty.addTorrent.noMatchingFiles.body}
+              secondary={{ label: addTorrentFilterCopy.clearButton, onPress: browser.clearFilter }}
+            />
+          ) : (
+            <Text style={styles.hint}>{copy.noFiles}</Text>
+          )
+        }
         ListFooterComponent={
           choosing && job.files.length > 0 ? (
             <Button
@@ -341,7 +352,6 @@ export default function DebridScreen() {
       />
 
       <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title={job.name || 'Torrent'} returnFocusRef={moreRef}>
-        {choosing ? <ListRow title={copy.chooseTitle} icon="file" onPress={() => setMoreOpen(false)} /> : null}
         {!job.privateDiscovery && <ListRow title={copy.copyMagnet} icon="magnet" onPress={() => void copyMagnet()} />}
         <ListRow
           title={debridActionLabel('remove', svc)}
