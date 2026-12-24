@@ -186,6 +186,11 @@ impl MaglevEngine {
                         }
                     }
                     m.paused_by = None;
+                    // A magnet still waiting for its info gets its ten minutes again, here and not below: a tick in
+                    // between would find the old clock run out.
+                    if m.pending.is_some() {
+                        m.resolving_since_ms = Some(now_ms());
+                    }
                     // Released into the queue; the planner decides whether it starts now.
                     m.queued = true;
                 })
@@ -223,13 +228,10 @@ impl MaglevEngine {
             drop(restart_lock);
             self.run(OP_TIMEOUT, self.tick_soon())?;
         } else {
-            // A magnet whose lookup stopped while the user had it paused (`restart_lookup`) starts it now. One that still
-            // runs goes on with its clock.
-            let waits = self.meta.lock().get(&id).is_some_and(|m| m.pending.as_ref().is_some_and(|p| p.error.is_none()));
-            if waits && !self.pending_tasks.lock().contains_key(&id) {
-                self.restart_lookup(&id);
-                self.save_meta();
-            }
+            // A magnet whose lookup stopped while the user had it paused, or failed, starts it now. One that still runs
+            // goes on.
+            self.restart_lookup(&id);
+            self.save_meta();
         }
         Ok(Admitted::GO)
     }
