@@ -28,6 +28,8 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 // name | areas | what it covers. Areas are comma separated; `build` covers config, versions and release plumbing.
 const DESCRIPTIONS = `
 tsc|all|The whole project type-checks.
+test-plist-compat|build|The Expo Xcode dependency reads and writes XML and binary property lists.
+test-svg-selector-compat|build,ui|SVG inline styles and selector matching work with the installed CSS dependencies.
 test-abi-splits|build|APK splits and the versionCode scheme agree for every ABI.
 test-p3-reality-contracts|engine,build|Reality contracts: no simulator in release, permissions, storage, service and persistence rules.
 test-feeds|feeds|Feed rules give the same answers as the shared vectors the Kotlin side uses.
@@ -104,6 +106,7 @@ test-browser-tabs-ui|browser|Tabs, link menu, pop-up card and settings on the sc
 test-browser-find|browser|Find in page and text size, Kotlin to screens.
 test-tab-swipe|browser|Address bar swipe between tabs and its pref.
 test-browser-history-ui|browser|History screens are wired to the store.
+test-sheet-dismissal|browser|Closing or retrying a sheet retires late results and canceled drags keep it open.
 test-browser-overlay|browser|Browser controls float over the page; download sheets are floating cards.
 test-speed-totals|transfers,settings|The speed totals strip is off by default and the setting persists.
 test-fdroid-repo|build|The F-Droid repo build is secret-gated, split APKs only, no keys published.

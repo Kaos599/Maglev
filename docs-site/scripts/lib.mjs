@@ -25,6 +25,12 @@ export function writeOrCheck(filePath, content, check) {
 export const DOCS_SITE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_ROOT = path.resolve(DOCS_SITE_ROOT, '..');
 export const DOCS_OUT = path.join(DOCS_SITE_ROOT, 'src', 'content', 'docs');
+/** Non-English content folders under docs/. Keep in sync with `locales` in astro.config.mjs. */
+export const LOCALE_CODES = new Set(['fa', 'hi', 'ur', 'bn', 'ar', 'pt', 'es', 'fr', 'zh', 'ja', 'de', 'ko', 'ru']);
+/** True for a path like "fa/start/install.mdx": translated content, not part of the English index. */
+export function isLocalePath(rel) {
+  return LOCALE_CODES.has(String(rel).split('/')[0]);
+}
 
 export function escHtml(s) {
   return String(s)

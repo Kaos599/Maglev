@@ -1,10 +1,13 @@
 ---
+import { getUiStrings, fill } from './uiStrings';
+
 interface Props {
   label: string;
   prompt: string;
 }
 
 const { label, prompt } = Astro.props;
+const t = getUiStrings(Astro.locals.starlightRoute?.lang);
 ---
 
 <figure class="prompt-box" data-prompt-box>
@@ -13,14 +16,16 @@ const { label, prompt } = Astro.props;
     class="prompt-text"
     tabindex="0"
     role="region"
-    aria-label={`${label} prompt`}
+    aria-label={fill(t.promptBoxRegionLabel, { label })}
     data-prompt-text>{prompt}</pre>
   <div class="prompt-actions">
     <button
       type="button"
       class="prompt-copy"
-      aria-label={`Copy the ${label} prompt`}
-      data-prompt-copy>Copy</button>
+      aria-label={fill(t.promptBoxCopyLabel, { label })}
+      data-prompt-copy
+      data-prompt-copied={t.promptBoxCopied}
+      data-prompt-failed={t.promptBoxFailed}>{t.promptBoxCopy}</button>
     <span class="prompt-status" role="status" aria-live="polite" data-prompt-status></span>
   </div>
 </figure>
@@ -59,11 +64,13 @@ const { label, prompt } = Astro.props;
     const status = box.querySelector<HTMLElement>('[data-prompt-status]');
     if (!button || !text || !status) continue;
 
+    const copiedText = button.dataset.promptCopied || 'Copied';
+    const failedText = button.dataset.promptFailed || 'Copy failed. Select the text and copy it.';
     let reset: number | undefined;
     button.addEventListener('click', async () => {
       const copied = await copyText(text.textContent ?? '');
       window.clearTimeout(reset);
-      status.textContent = copied ? 'Copied' : 'Copy failed. Select the text and copy it.';
+      status.textContent = copied ? copiedText : failedText;
       if (copied) {
         reset = window.setTimeout(() => {
           status.textContent = '';

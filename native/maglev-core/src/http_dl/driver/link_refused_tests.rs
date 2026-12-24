@@ -1218,3 +1218,31 @@ async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
     d.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn post_photo_uses_the_served_type_before_claiming_a_filename() {
+    let dir = tmpdir("post-photo");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut request = [0; 4096];
+            if socket.read(&mut request).await.is_err() {
+                continue;
+            }
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 6\r\nConnection: close\r\n\r\n\xff\xd8\xff\xe0\xff\xd9").await;
+        }
+    });
+    let options = json!({
+        "name":"My trip.東京 2.png", "segments":1, "page_url":"https://site.test/post",
+        "from_read":true, "photo_suffix":true, "sort":false
+    });
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    d.add(&format!("http://{addr}/image.png"), &options.to_string()).unwrap();
+    wait_state(&d, "finished").await;
+    server.abort();
+    assert!(dir.join("My trip.東京 2.jpg").is_file(), "the CDN sent JPEG at a PNG address");
+    assert_eq!(std::fs::read(dir.join("My trip.東京 2.jpg")).unwrap(), b"\xff\xd8\xff\xe0\xff\xd9");
+    assert!(!dir.join("My trip.東京 2.png").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

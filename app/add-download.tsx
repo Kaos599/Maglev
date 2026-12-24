@@ -23,12 +23,12 @@ import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
-import { actionRoute, probeErrorView } from '../utils/downloadCopy';
+import { probeErrorView } from '../utils/downloadCopy';
 import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
-import { findFinishedDownload } from '../utils/alreadyDownloaded';
+import { findFinishedDownload, findFinishedSpotlight, spotlightPage } from '../utils/alreadyDownloaded';
 import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
@@ -38,7 +38,7 @@ import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/Subtitl
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
 import { takeVideoPick } from '../utils/browser/earlyRead';
-import { videoSitesCopy } from '../constants/selfUpdateCopy';
+import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser,
   isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
@@ -65,8 +65,27 @@ function splitName(name: string): { base: string; ext: string } {
 /** How long a guess on a page that isn't a known video site may take before it gives up and ends as a page link does. */
 const PAGE_READ_MS = 20_000;
 
-/** The read failures that prove a video is on an unlisted page, so they show their own message instead of "no video here". */
-const PAGE_READ_KEEPS: ReadonlySet<string> = new Set(['SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING', 'SITE_BLOCKS_READER']);
+/** Stop waiting on this screen without interrupting a native install or its rollback. */
+async function readerWait<T>(work: () => Promise<T>, ms: number): Promise<T | null> {
+  if (ms <= 0) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<null>(resolve => {
+      timer = setTimeout(() => resolve(null), ms);
+    });
+    return await Promise.race([work(), deadline]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Keep specific video errors and reader recovery guidance after a quiet page read. */
+const PAGE_READ_KEEPS: ReadonlySet<string> = new Set([
+  'SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING',
+  'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_RESTORE_PENDING',
+]);
 
 /** Matches the compact font-scale threshold in components/transfers/speedHold.ts (Android reports 1.3 as 1.2999999). */
 const STACK_EXT_FONT_SCALE = 1.295;
@@ -280,8 +299,7 @@ export default function AddDownloadScreen() {
       setPhase('error');
       return true;
     }
-    // On a page that isn't a known video site, only an answer that proves a video is there (sign-in, locked, old reader)
-    // gets its own message. Every other failure is "no video here" and ends as a page link always did.
+    // A quiet read keeps a known video or reader failure. Other failures use the original file probe's message.
     if (quiet && !PAGE_READ_KEEPS.has(res.code ?? '') && !isSignInCode(res.code)) return false;
     setSiteCode(res.code ?? null);
     setSiteDetails(res.details ?? null);
@@ -291,7 +309,7 @@ export default function AddDownloadScreen() {
     setReaderOld(offersReaderUpdate(res.code));
     // A site that blocks the reader says so in the title too: "Can't use this link" would blame the link.
     const title = res.code === 'SITE_BLOCKS_READER' ? videoReadErrorTitle(res.code) : undefined;
-    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input)), primary: 'retry', ...(title ? { title } : {}) });
+    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input), isMusicLink(input)), primary: 'retry', ...(title ? { title } : {}) });
     setPhase('error');
     return true;
   }, [router]);
@@ -409,13 +427,14 @@ export default function AddDownloadScreen() {
   const updateReaderAndRetry = useCallback(async () => {
     const mine = ++token.current;
     setPhase('reading');
-    const res = await maglevEngine.videoSitesUpdate();
+    const res = await readerWait(() => maglevEngine.videoSitesUpdate(), 240_000);
     if (mine !== token.current) return;
-    if (res.ok && res.status !== 'failed') {
+    if (res?.ok && res.status !== 'failed') {
       void submit(urlRef.current);
       return;
     }
-    setErrorView({ body: videoSitesCopy.add.updateFailed, primary: 'retry' });
+    const startHelp = res?.ok ? readerStartHelp(res.failure) : null;
+    setErrorView({ body: startHelp ?? videoSitesCopy.add.updateFailed, primary: 'retry' });
     setPhase('error');
   }, [submit]);
 
@@ -547,7 +566,10 @@ export default function AddDownloadScreen() {
   const nameInvalid = nameProblem !== null;
   const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
   // The same link was downloaded before: say so, and still allow another copy.
-  const already = phase === 'ready' || phase === 'adding' ? findFinishedDownload(urlRef.current, downloads) : null;
+  const spotlight = spotlightPage(urlRef.current, site);
+  const already = phase !== 'ready' && phase !== 'adding' ? null
+    : spotlight ? (privateOpen ? null : findFinishedSpotlight(urlRef.current, spotlight, downloads, !!picked?.audioOnly))
+    : findFinishedDownload(urlRef.current, downloads);
   const alreadyNote = already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null;
 
   // `queued` adds the link paused ("Add to queue"): nothing downloads until it is started from Transfers.
@@ -638,7 +660,8 @@ export default function AddDownloadScreen() {
         : {};
       const base = {
         headers: engineHeaders(picked.video),
-        pageUrl: urlRef.current,
+        pageUrl: spotlight ?? urlRef.current,
+        ...(spotlight && picked.audioOnly ? { sound: true } : {}),
         fromRead: true,
         ...statsOption({
           via: 'video',
@@ -759,7 +782,7 @@ export default function AddDownloadScreen() {
           // BLOCKED comes from Wi-Fi only or from the VPN rule; only the first is "waiting for Wi-Fi".
           title={settings.network.wifiOnly ? empty.addDownload.waitingForNetwork.title : 'Blocked by your network settings'}
           body={errorView.body}
-          primary={{ label: 'Open settings', onPress: () => router.push(actionRoute('openNetworkSettings') ?? '/settings/network') }}
+          primary={{ label: 'Open settings', onPress: () => router.push('/settings/network') }}
           secondary={{ label: 'Add anyway', onPress: () => void start(true) }}
         />
       </Screen>

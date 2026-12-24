@@ -2,7 +2,7 @@
 
 You share a video link (YouTube, Facebook, Twitch clips and so on) and a card opens at once over the app you shared from: a big picture, the title, **Download** and **More options**. Download works before the video is read. The card closes, and Maglev reads and adds the video in the background. A playlist link always opens **Choose videos**, and the picked videos are added one by one by a queue that survives Android closing Maglev. **Add multiple links** uses the same queue for a list of links of any kind (video pages, file links, magnets), with Undo for a few seconds after Add.
 
-Every read is a yt-dlp process. The things that can go wrong are about those processes and about work that outlives the card: a read nobody waits for keeps running, a second share starts a second read, a slow site never gets read, a Download tap disappears when Android closes Maglev, a card left open adds from expired file links, a playlist is added without asking, a Stop doesn't stop, a full disk takes 24 paused downloads, a restart adds a video twice, a rate limit on one site stops links on another, or Undo removes a download you already had. The models check each of these.
+A read belongs to its holders. Most reads use a yt-dlp process. Public Spotlight reads use the same holder and result lifecycle with an HTTP lookup. The things that can go wrong are about those reads and about work that outlives the card: a read nobody waits for keeps running, a second share starts a second read, a slow site never gets read, a Download tap disappears when Android closes Maglev, a card left open adds from expired file links, a playlist is added without asking, a Stop doesn't stop, a full disk takes 24 paused downloads, a restart adds a video twice, a rate limit on one site stops links on another, or Undo removes a download you already had. The two models check each of these.
 
 The browser only checks qualities early after you choose **Check qualities early** for that provider. Permission lasts until you turn it off or the browser screen unmounts. After two seconds on an eligible page, the browser can make one plain read without your account. It may use mobile data. Private and sign-in tabs are excluded. Finding files works with this option off (`EarlyRead.tla`).
 
@@ -11,6 +11,10 @@ Check it:
 ```bash
 node scripts/check-models.js specs/video-sites-quick
 ```
+
+For a public Spotlight link, `VideoSites.snapchatPage` returns the matching clip or a read error. It does not create another holder or an account file. The last holder leaving sets `killing` and stops the connection. `SnapchatSpotlight.bounded` stops waiting even during DNS resolution. The model tracks ownership of the logical read, not when a system resolver returns. `SnapchatTest` checks cancellation and timeouts. `VideoSitesTest` checks that the resulting file survives format selection.
+
+`CheckWait.tla` models a manual update caller and its worker: `Start` includes a rejected thread launch, `Reply` maps to `CheckWait.await` returning its result or null, and `Leave` maps to timeout or interruption. `CheckWaitEscape.cfg` rejects an exception escaping instead of settling. A late worker may finish after a caller leaves without changing its reply. The model assumes a rejected launch did not start work and abstracts multiple callers and Android bridge scheduling. `CheckWaitTest` exercises the actual launch seam, retry, interruption and shared late worker.
 
 ## States
 
@@ -274,8 +278,8 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 |---|---|
 | `YouShare` | `KT/share/QuickShareActivity.onCreate` and `onNewIntent` (`launchMode="singleTop"` from `plugins/withShareIntents.js`), with a `CurrentCard` holder that finishes the older card and kills its read. The host and path list comes from `constants/videoHosts.json`. |
 | `YouClose`, `YouTryAgain` | `QuickShareActivity.onDestroy` calls `QuickVideoFlow.kill`; `QuickVideoFlow.tryAgain` kills the old read and starts a fresh one. |
-| `ProcessStarts`, `KillerTries` | `KT/videosites/VideoSites.resolve`: `YoutubeDL.execute(request, processId, null)`; the kill calls `YoutubeDL.destroyProcessById(processId)` and repeats every 200 ms until `execute` returns. |
-| `ReadAnswers` | `execute` returning, or throwing `YoutubeDL.CanceledException` after a kill (no card for that). The built info comes from `KT/videosites/VideoSiteInfo.kt`. |
+| `ProcessStarts`, `KillerTries` | `KT/videosites/VideoSites.resolve`: `YoutubeDL.execute(request, processId, null)`; the kill calls `YoutubeDL.destroyProcessById(processId)` and repeats every 200 ms until `execute` returns. For public Spotlight, `snapchatPage` starts a bounded lookup. On cancellation `PhotoReader.Stop` disconnects its tracked request and `checkStop` ends the wait. |
+| `ReadAnswers` | Public Spotlight returns the trimmed matching `VideoObject` or a read error through the same holder. Other video reads use `execute` returning, or throwing `YoutubeDL.CanceledException` after a kill (no card for that). The built info comes from `KT/videosites/VideoSiteInfo.kt`. |
 | `PageGiveUp` | `QuickVideoFlow.pageGiveUp`, the timer a read of an unlisted page (`via` "page") gets in place of the 60 s and 3-minute ones. The card's wait ends at the deadline even when another caller shares the read (the card drops only its own hold, and a late answer is ignored because `readId` is 0); the Add a link screen races its wait against the same deadline. The error also names the site: a listed one by its own name, any other from the page address the read settled on (`VideoHosts.displayName`). |
 | `SixtySecondsPass`, `HardLimit`, `OptionsHardLimit` | `QuickVideoFlow.sixtySeconds` and `hardLimit`, timers started after `VideoSites.prepare` (yt-dlp's init) returns; Download options' timer comes with that screen. |
 | `ServerAnswers` | `QuickShareAdd.askServer` (`EngineHost.probeUrl`). A page or a 403 comes back as an error with no final URL, so the quiet read reads the shared link; busy shows the busy card. |
@@ -309,6 +313,14 @@ The early read is the browser's (`EarlyRead.tla`, `app/browser.tsx`):
 
 The separate `Transport` check in the same module keeps the visit variables fixed. `Request` and `Stop` map to the native redirect loop and the last holder’s `photoStop.stop()`. The shared stop tracks and disconnects the connection. Early reads never enter short-link resolution. `Report`, `Navigate` and `Deliver` map to isolated frame messages, document nonce rotation and `FrameScan.parse`. `EarlyReadTest` uses fake HTTP connections and actual frame parsing. These checks do not establish Android callback order, cancellation latency or third-party reader behavior.
 
+QuietReader covers Add a link after `NOT_A_FILE` or `LINK_REFUSED`.
+`submit` starts a quiet `readSite` and shows the original probe error for an
+unknown reply, no video, or a deadline. A reader that failed to start shows
+installation help and Try again. A pending restore shows restart guidance
+and Back. The rejected designs lose either recovery message or allow an
+unknown reply to replace the original probe error. The callback checks in
+`scripts/test-video-sites.js` cover both probe outcomes.
+
 ## What the model leaves out
 
 - **The Undo window.** Undo is offered for about 8 s after Add; the model lets you tap it at any time before the batch is dismissed.
@@ -337,3 +349,43 @@ The separate `Transport` check in the same module keeps the visit variables fixe
 `Detach` represents delivery of a trusted pagehide notification. `FrameScan.Channels.detach` unregisters that channel and reconciles its slots to empty. `Detached` excludes late replies while other owners remain. `Replace` represents a fresh registration. The frame tests exercise removal without media mutations, a replacement, and a cached document returning via pageshow. `FoundClassifierTest` covers overlapping ownership while the replacement is already live. The model assumes WebView delivers pagehide and orders messages per channel. It does not cover a renderer killed before sending the event.
 
 `CanRecover` requires a scan, pending rebind or current report for a missing declaration. `Visible` requires the final stable declaration to remain visible under fair scanning, delivery and binding. The model assumes an allowed visible frame within budget and ordered native replies. `scripts/test-browser-found-files.js` runs the scripts with unchanged, removed and returning media, expired resets, multiple batches and exhausted budgets. Device callback ordering remains unverified.
+
+### Optional engine check
+
+ProbeStart models one library initialization, one optional worker and one cancellation.
+Start maps to startOptionalProbe in VideoSites.ensureInit, including failure to launch.
+EarlyDone maps to that worker's JsEngine.works call: a yes is kept, and a no is
+only unsure, because the check can run out of time beside the unpacking. KeptEarlyFailure
+rejects keeping that no for the process. Complete maps to the check a read asks for, whose
+answer is kept either way (EngineAnswer). Cancel releases a read, leaving
+the process-wide probe alone. Finish maps to YoutubeDL.init returning or failing.
+Optional forbids a launch failure from blocking library startup. RequiredProbe
+rejects the old dependency. Progress assumes library initialization eventually
+returns or throws. Neither process timing nor the platform scheduler is modeled.
+ProbeStartTest exercises rejected launches, a late failing worker and which answers are kept.
+
+Two callers wait for readiness. Cancel can withdraw the first. Demand maps to
+the synchronized JsEngine.works call on a supported reader after a rejected
+launch or an unsure early check. Answer releases callers on a cached result or library error. Progress
+assumes a scheduled probe returns and each continuously enabled action runs.
+It checks that the second caller can finish even if the first cancels.
+
+### Public Spotlight redirects
+
+SpotlightRoute starts on a share and models one redirect to a public clip, a
+clip resolving to a local address, or a destination that fails validation.
+Resolve maps to the identity and address checks in VideoSites.fetchSpotlight,
+including the stop check after resolution and before an explicit account
+handoff. Response maps to the HTTP result and redirect. Stop models the last
+holder leaving and PhotoReader.Stop disconnecting an active connection.
+Checked forbids opening or handing off a rejected destination. Settles assumes
+resolution and response return. DNS scheduling and thread interruption are
+outside this model. The production lookup checks up to five destinations.
+
+SpotlightEarlyAccount skips the local check for account requests.
+SpotlightNoStop ignores cancellation during resolution. EarlyReadTest checks
+both paths, live redirects, unrelated destinations and cancellation while
+reading the response or body.
+
+SpotlightAlias checks the redirect host instead of the canonical account host.
+The account fixture resolves the two differently and tests Stop during lookup.

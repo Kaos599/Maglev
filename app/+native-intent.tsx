@@ -5,7 +5,7 @@
  * returns `string | Promise<string | null> | null`; a falsy value means no redirect).
  */
 
-import { takeStartLink } from '../utils/shareHandoff';
+import { isRepickHandoff, takeStartLink } from '../utils/shareHandoff';
 import { settingsStore } from '../modules/maglev-engine/src/MaglevSettingsStore';
 import { parsePackedShare, setShareQueue } from '../utils/shareQueue';
 import { appPath, browserIntentRoute } from '../utils/browserUrl';
@@ -35,7 +35,7 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     // is done the store is left alone; the main screens take it when they mount.
     if (initial && settingsStore.getSettings().onboarded) {
       const shared = takeStartLink();
-      if (shared) return redirectSystemPath({ path: shared, initial: false });
+      if (shared) return isRepickHandoff(shared) ? shared : redirectSystemPath({ path: shared, initial: false });
     }
     const raw = (path ?? '').trim();
     // maglev://browser?url= opens that page in a new tab, through the link-tap refusals.
@@ -79,7 +79,19 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     if (embedded) return addRoute(embedded[1]);
     // A web page can send a maglev:// link, so every `signIn…` parameter goes too, except the ticket Kotlin issued
     // (it opens the sign-in tab; a page can't make one).
-    return stripSignInParams(stripShareMarker(path));
+    // A repick request is accepted only from the native one-shot store above.
+    const safePath = stripSignInParams(stripShareMarker(path));
+    const q = safePath.indexOf('?');
+    if (q < 0) return safePath;
+    const hash = safePath.indexOf('#', q);
+    const route = safePath.slice(0, q);
+    const query = safePath.slice(q + 1, hash < 0 ? undefined : hash);
+    const tail = hash < 0 ? '' : safePath.slice(hash);
+    const kept = query.split('&').filter((part) => {
+      try { return decodeURIComponent(part.split('=')[0].replace(/\+/g, ' ')).trim().toLowerCase() !== 'repick'; }
+      catch { return false; }
+    });
+    return route + (kept.length ? `?${kept.join('&')}` : '') + tail;
   } catch {
     return '/';
   }
