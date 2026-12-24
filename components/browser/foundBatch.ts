@@ -8,6 +8,7 @@ import { fileKind } from '../../utils/fileKind.ts';
 import { KNOWN_EXT } from '../../utils/assistant/releaseName.ts';
 import { foundMediaType, isSameUrl, mediaName, preferredFoundFileName, SCRIPT_EXTS } from './defaultName.ts';
 import { isInstaller } from './foundFilter.ts';
+import { hostOf } from '../../utils/browserUrl.ts';
 
 /** The most files one batch starts. Keeps the admission check and the notifications sane. */
 export const BATCH_CAP = 25;
@@ -181,6 +182,26 @@ export function queuedBatchName(
   const shown = names?.[item.id];
   if (shown && looksLikeEnding(shown)) return sanitize(shown);
   return savedBatchName(item, server, names, page, nameFilesAfterPage, sanitize);
+}
+
+/**
+ * runBatch for files that may sit on a device on the user's network. Only files on `allowedHost`, the one the user
+ * tapped to allow, are started with that permission. `deviceToAllow` is the device to ask about: the first one that
+ * refused, and only while none has been allowed yet.
+ */
+export async function runAllowingDevice(
+  items: readonly FoundItem[],
+  allowedHost: string | null,
+  start: (item: FoundItem, allowLan: boolean) => Promise<StartOutcome>,
+): Promise<BatchResult & { deviceToAllow: string | null }> {
+  const refused = new Set<string>();
+  const result = await runBatch(items, async (item) => {
+    const res = await start(item, !!allowedHost && hostOf(item.url) === allowedHost);
+    if (!res.ok && res.code === 'LAN_ADDRESS') refused.add(item.id);
+    return res;
+  });
+  const first = result.failed.find((i) => refused.has(i.id));
+  return { ...result, deviceToAllow: !allowedHost && first ? hostOf(first.url) || null : null };
 }
 
 /** The longest the whole sheet holds Start for the server's answers, counted from opening. */

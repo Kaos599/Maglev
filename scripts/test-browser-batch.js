@@ -303,6 +303,21 @@ async function main() {
   const sh = read('components/browser/BatchSheet.tsx');
   check('the sheet times the limit and shows both lines', /setTimeout\([^;]*CHECK_LIMIT_MS\)/.test(sh) && /gate\.held \? <NoteRow text=\{foundTray\.checking\}/.test(sh) && /foundTray\.unchecked\(gate\.unchecked\)/.test(sh));
 
+  console.log('a file of unknown type on a slow server');
+  {
+    const blindItem = item('z', { name: 'get', ext: '', kind: 'other', mime: '', url: 'https://slow.test/get?id=1' });
+    let answerNow;
+    const answers = {};
+    const asking = b.askServer([blindItem], async () => ({}), () => new Promise((done) => { answerNow = done; }), () => true, (id, file) => { answers[id] = file; });
+    await new Promise((done) => setImmediate(done));
+    const at4 = (waited) => b.batchGate([blindItem], (i) => i.name, answers, waited);
+    check('Start is held while nothing has answered', at4(0).held && at4(b.CHECK_LIMIT_MS - 1).held && b.CHECK_LIMIT_MS === 4000);
+    check('and released at 4 seconds, saying so', !at4(4000).held && at4(4000).unchecked === 1);
+    answerNow({ ok: true, name: 'setup.apk' });
+    await asking;
+    check('a late answer still warns', at4(4000).unchecked === 0 && ff.warnsInstaller(false, [answers.z.name]));
+  }
+
   console.log('two files with one name');
   // startFound pulls in browser prefs, which Node can't load: its two imports are handed to it.
   const ts = require('typescript');
@@ -346,6 +361,45 @@ async function main() {
   check('announced when the hold ends', /wasHeld\.current && !gate\.held && !doesntFit\) AccessibilityInfo\.announceForAccessibility\(foundTray\.startReady\)/.test(sh5));
   check('with its own words', copy.foundTray.startReady === 'Start is ready.');
 
+  console.log('a check that only timed out');
+  const slow = { ok: false, code: 'INTERNAL', debugMessage: 'That took too long. Try again.' };
+  const tryStart = async (answer, name) => {
+    const calls = [];
+    const res = await startFound({ headersFor: async () => ({}), probeUrl: async () => answer, startDownload: async (u, o) => { calls.push(o); return { ok: true, id: u }; } }, { url: 'https://slow.test/a.jpg', pageUrl: '', userAgent: '' }, {}, undefined, name);
+    return { res, calls };
+  };
+  const timedOut = await tryStart(slow, 'Holiday.jpg');
+  check('a file of known type is added under the name shown', timedOut.res.ok && timedOut.calls.length === 1 && timedOut.calls[0].name === 'Holiday.jpg', timedOut);
+  check('a file of unknown type is not', !(await tryStart(slow, undefined)).res.ok);
+  for (const code of ['NETWORK', 'LINK_REFUSED', 'BLOCKED', 'AUTH_REQUIRED', 'LAN_ADDRESS', 'LOCAL_REDIRECT', 'NOT_A_FILE', 'HTTP_STATUS', 'INTERNAL']) {
+    const got = await tryStart({ ok: false, code, debugMessage: 'no' }, 'Holiday.jpg');
+    check(`${code} still stops the download`, !got.res.ok && got.calls.length === 0);
+  }
+  check('the words are the engine\'s own', read('native/maglev-core/src/engine.rs').includes('"' + slow.debugMessage + '"') && read('components/browser/startFound.ts').includes("'" + slow.debugMessage + "'"));
+  check('the queue passes the name only for a known type', /typeUnknown\(item, item\.name\) \? undefined : savedBatchName\(item, null,/.test(read('app/browser.tsx')));
+
+  console.log('a batch from a device on your network');
+  const nas = [1, 2, 3].map((n) => item(`n${n}`, { url: `http://192.168.1.5:80${n}0/f${n}.pdf` }));
+  const other = item('o', { url: 'http://192.168.1.9/o.pdf' });
+  const web = item('w', { url: 'https://site.test/w.pdf' });
+  const asked = [];
+  const device = (allowed) => async (i, allowLan) => { asked.push([i.id, allowLan]); return i.id === 'w' || allowLan ? { ok: true } : { ok: false, code: 'LAN_ADDRESS' }; };
+  const first = await b.runAllowingDevice([...nas, other, web], null, device());
+  check('nothing is allowed before the tap', asked.every(([, lan]) => lan === false));
+  check('the first refused device is the one offered', first.deviceToAllow === '192.168.1.5', first.deviceToAllow);
+  asked.length = 0;
+  const second = await b.runAllowingDevice(first.failed, first.deviceToAllow, device());
+  check('after the tap only that device is allowed', asked.filter(([, lan]) => lan).map(([id]) => id).sort().join() === 'n1,n2,n3' && second.added === 3 && second.failed.map((i) => i.id).join() === 'o', asked);
+  check('it is offered once, not for a second device', second.deviceToAllow === null);
+  const offline = await b.runAllowingDevice([web], null, async () => ({ ok: false, code: 'NETWORK' }));
+  check('other failures offer nothing', offline.deviceToAllow === null);
+  const probes = [];
+  const sends = [];
+  await startFound({ headersFor: async () => ({}), probeUrl: async (u, o) => { probes.push(o); return { ok: true, name: 'f.pdf' }; }, startDownload: async (u, o) => { sends.push(o); return { ok: true, id: u }; } }, { url: nas[0].url, pageUrl: '', userAgent: '' }, { allowLan: true });
+  check('the permission goes to the check and the download', probes[0].allowLan === true && sends[0].allowLan === true);
+  const scr8 = read('app/browser.tsx');
+  check('the notice gives the reason and the button', /probeErrorView\('LAN_ADDRESS'/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8) && /runBatchFor\(result\.failed, queued, customNames, result\.deviceToAllow\)/.test(scr8));
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
@@ -364,7 +418,7 @@ async function main() {
   check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
-  check('runBatchFor names files with savedBatchName and preserves customNames on Retry', /queuedBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames\)/.test(scr));
+  check('runBatchFor names files with savedBatchName and preserves customNames on Retry', /queuedBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames,\s*allowedHost\)/.test(scr));
 }
 
 main().then(() => {
