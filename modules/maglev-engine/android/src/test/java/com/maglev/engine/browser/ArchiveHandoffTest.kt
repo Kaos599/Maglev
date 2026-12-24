@@ -219,17 +219,44 @@ class ArchiveHandoffTest {
         assertNull(take(token))
     }
 
-    @Test fun onlyPlainHttpArchiveOrBinPathsQualify() {
-        for (name in listOf("archive.zip", "bundle.tar.gz", "data.bin", "ARCHIVE.RAR")) {
+    @Test fun onlyPlainHttpPathsNamingAFileQualify() {
+        for (name in listOf(
+            "archive.zip", "bundle.tar.gz", "data.bin", "ARCHIVE.RAR",
+            "film.mp4", "Show%20-%2001.MKV", "song.flac", "installer.apk", "disc.iso", "paper.pdf", "split.7z.001",
+            // The last extension decides, so this is a program and not an archive. It is still a file.
+            "file.zip.exe",
+        )) {
             assertNotNull(name, ArchiveHandoff.fileName("https://example.com/$name?x=y"))
         }
         for (address in listOf(
             "blob:https://example.com/file.bin", "https://user:pass@example.com/file.zip",
-            "https://example.com/installer.apk", "https://example.com/file.zip.exe",
+            "https://example.com/file.zip.html", "https://example.com/film.mp4.php",
+            "https://example.com/watch.aspx?file=film.mp4", "https://example.com/film.mp4/",
+            "https://example.com/item", "https://example.com/item.", "https://example.com/release-1.2",
             "https://example.com/a%2fb.bin", "https://example.com/%00file.bin",
             "https://example.com/page?name=file.zip", "https:///file.bin",
         )) {
             assertNull(address, ArchiveHandoff.fileName(address))
         }
+    }
+
+    /** WebView leaves these characters in a link as the page wrote them. */
+    @Test fun aNameWithBracketsOrAPercentSignQualifiesAndKeepsItsExactAddress() {
+        assertEquals("[Group] show 01.mkv", ArchiveHandoff.fileName("https://example.com/[Group]%20show%2001.mkv"))
+        assertEquals("100% real|cut.mp4", ArchiveHandoff.fileName("https://example.com/100%%20real|cut.mp4?tag=[a]"))
+        val address = "https://cdn.example.com/[Group]%20show.mkv?token=a|b"
+        handoff.arm(owner, address, source, 3, 100)
+        assertTrue(handoff.allowed(owner, address, source, "request agent"))
+        val link = take(offer())!!
+        assertEquals(address, link.url)
+        assertEquals(source, link.referer)
+        assertEquals("request agent", link.userAgent)
+    }
+
+    @Test fun aPageLinkIsNeverOfferedEvenWhenItGoesBack() {
+        val page = "https://cdn.example.com/article.html"
+        handoff.arm(owner, page, source, 3, 100)
+        assertFalse(handoff.allowed(owner, page, source, null))
+        assertNull(back())
     }
 }

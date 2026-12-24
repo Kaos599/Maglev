@@ -1,9 +1,16 @@
 # Retrying an interrupted download
 
-A trusted tap can start a main-frame HTTP(S) GET whose archive or `.bin`
-path looks like a file. If the menu immediately goes back one history entry
-to the exact same visible URL before a response arrives, the active browser
-view can offer a retry. At this point the content type is unverified.
+A trusted tap can start a main-frame HTTP(S) GET whose last path segment names
+a file: any file type except a page's (`.html`, `.php` and the like). If the
+menu immediately goes back one history entry to the exact same visible URL
+before a response arrives, the active browser view can offer a retry. The
+cancelled request never shows its headers, so the name is the only sign that a
+file was meant and the content type is unverified. That is why Maglev asks
+again instead of starting the download itself.
+
+ArchiveHandoff-archives keeps the earlier rule, which knew archive names only:
+a tapped video, app or PDF went back without a word, and BothOrders fails.
+ArchiveHandoff-pages offers every address, and RecoveryEligible fails on a page.
 
 The browser captures the request only after navigation checks and main-frame
 filter approval. It retains the address and the observed Referer and

@@ -141,18 +141,35 @@ internal class ArchiveHandoff {
         const val TICKET_MS = 30_000L
         private const val DISMISS_MS = 1000L
         private const val CONFIRM_MS = 1500L
-        private val extensions = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "bin")
+        /** Pages, and scripts that usually answer with one. */
+        private val pages = setOf(
+            "html", "htm", "xhtml", "shtml", "php", "phtml", "asp", "aspx", "jsp", "jspx", "do", "action", "cgi", "pl", "cfm",
+        )
+        /** WebView leaves these in a link as the page wrote them, but java.net.URI refuses the whole address. */
+        private val refusedByUri = Regex("[\\[\\]\\{\\}|^`]|%(?![0-9A-Fa-f]{2})")
 
+        /**
+         * The file name [url] ends in, or null when it names no file. A cancelled request never shows its headers, so
+         * the name is all there is to tell a file from a page. Any file type counts except a page's.
+         */
         fun fileName(url: String): String? {
             val address = webAddress(url) ?: return null
             val encoded = address.rawPath.substringAfterLast('/')
             val name = URI.create("/$encoded").path.removePrefix("/")
             if (name.any { it == '/' || it == '\\' || it.isISOControl() }) return null
-            return name.takeIf { it.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions }
+            return name.takeIf { isFileType(it.substringAfterLast('.', "").lowercase(Locale.ROOT)) }
         }
 
+        /** Digits alone are a version ("release-1.2"), except the three that number a split file ("disc.7z.001"). */
+        private fun isFileType(ext: String): Boolean =
+            ext.length in 1..7 && ext.all { it in 'a'..'z' || it in '0'..'9' } && ext !in pages &&
+                (ext.length == 3 || ext.any { it in 'a'..'z' })
+
         private fun webAddress(url: String): URI? {
-            val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { return null }
+            val path = url.indexOf('/', url.indexOf("://") + 3)
+            val readable = if (path < 0) url else url.substring(0, path) +
+                refusedByUri.replace(url.substring(path)) { "%%%02X".format(Locale.ROOT, it.value[0].code) }
+            val uri = try { URI(readable) } catch (_: java.net.URISyntaxException) { return null }
             return uri.takeIf {
                 (it.scheme.equals("http", true) || it.scheme.equals("https", true)) &&
                     it.host != null && it.rawUserInfo == null
