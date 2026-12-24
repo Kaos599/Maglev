@@ -317,6 +317,8 @@ h1#_top {
 
 .sl-markdown-content .sl-heading-wrapper {
   display: inline-flex;
+  /* At a large text size the # and the copy button drop to the next line instead of leaving the page. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
   max-width: 100%;
@@ -337,6 +339,8 @@ h1#_top {
 .sl-markdown-content .sl-heading-wrapper > h4 {
   margin: 0 !important;
   line-height: 1.3 !important;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Heading anchor: a quiet # beside the heading, shown on hover or keyboard
@@ -543,6 +547,7 @@ h1#_top {
 
 .maglev-release > summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 0.6rem;
   min-height: 44px;
@@ -1046,6 +1051,8 @@ footer .meta {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .icon-title {
