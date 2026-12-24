@@ -26,8 +26,10 @@ function runSniffScript(sniffJs, els, readyState = 'complete', opts = {}) {
   const winListeners = {};
   const observers = [];
   const timers = [];
+  // Ready and gone are the frame's own channel messages. The checks below read playback reports.
+  const channel = { postMessage: (m) => { const o = JSON.parse(m); if (o.t) sent.push(o); } };
   const win = {
-    maglevSniff: { postMessage: (m) => sent.push(JSON.parse(m)) },
+    maglevSniff: channel,
     addEventListener(type, fn, capture) {
       assert.strictEqual(capture, true, `window listener for ${type} must use capture phase`);
       (winListeners[type] = winListeners[type] || []).push(fn);
@@ -66,11 +68,13 @@ function runSniffScript(sniffJs, els, readyState = 'complete', opts = {}) {
   new Function('window', 'document', 'URL', 'MutationObserver', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
     win, doc, URL, FakeMutationObserver, undefined, undefined, undefined, undefined, fakeSetTimeout, () => {},
   );
+  // The app binds each frame to its page before the frame may report.
+  channel.onmessage?.({ data: 'A' });
   const fire = (type, target) => {
     for (const fn of listeners[type] || []) fn({ type, target });
   };
   const fireWindow = (type) => {
-    for (const fn of winListeners[type] || []) fn({ type });
+    for (const fn of winListeners[type] || []) fn({ type, isTrusted: true });
   };
   const flushTimers = () => {
     while (timers.length) timers.shift()();

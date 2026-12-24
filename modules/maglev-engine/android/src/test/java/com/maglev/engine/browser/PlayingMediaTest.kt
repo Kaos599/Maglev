@@ -12,7 +12,7 @@ import org.junit.Test
 class PlayingMediaTest {
     @Test fun parsesDirectPlayingUrlsAndNormalizes() {
         val json = JSONObject()
-            .put("t", "p")
+            .put("n", "A").put("t", "p")
             .put(
                 "u",
                 JSONArray(
@@ -26,7 +26,7 @@ class PlayingMediaTest {
             .put("b", false)
             .toString()
 
-        val msg = StreamSniff.parse(json)
+        val msg = StreamSniff.parse(json, "A")
         assertNotNull(msg)
         assertTrue(msg!!.playing)
         assertFalse(msg.blob)
@@ -42,12 +42,12 @@ class PlayingMediaTest {
 
     @Test fun parsesBlobPlayingState() {
         val json = JSONObject()
-            .put("t", "p")
+            .put("n", "A").put("t", "p")
             .put("u", JSONArray())
             .put("b", true)
             .toString()
 
-        val msg = StreamSniff.parse(json)
+        val msg = StreamSniff.parse(json, "A")
         assertNotNull(msg)
         assertTrue(msg!!.playing)
         assertTrue(msg.blobPlaying)
@@ -56,12 +56,12 @@ class PlayingMediaTest {
 
     @Test fun parsesEmptyPauseState() {
         val json = JSONObject()
-            .put("t", "p")
+            .put("n", "A").put("t", "p")
             .put("u", JSONArray())
             .put("b", false)
             .toString()
 
-        val msg = StreamSniff.parse(json)
+        val msg = StreamSniff.parse(json, "A")
         assertNotNull(msg)
         assertTrue(msg!!.playing)
         assertFalse(msg.blobPlaying)
@@ -71,7 +71,7 @@ class PlayingMediaTest {
     @Test fun rejectsInvalidAndNonHttpUrls() {
         val tooLong = "https://cdn.example.com/" + "a".repeat(PageScan.MAX_URL_CHARS)
         val json = JSONObject()
-            .put("t", "p")
+            .put("n", "A").put("t", "p")
             .put(
                 "u",
                 JSONArray(
@@ -89,7 +89,7 @@ class PlayingMediaTest {
             .put("b", false)
             .toString()
 
-        val msg = StreamSniff.parse(json)
+        val msg = StreamSniff.parse(json, "A")
         assertNotNull(msg)
         assertEquals(listOf("https://valid.example.com/ok.mp4"), msg!!.playingUrls)
     }
@@ -97,12 +97,12 @@ class PlayingMediaTest {
     @Test fun capsPlayingUrlsPerFrame() {
         val urls = (1..(StreamSniff.MAX_PLAYING_URLS + 5)).map { "https://cdn.example.com/v$it.mp4" }
         val json = JSONObject()
-            .put("t", "p")
+            .put("n", "A").put("t", "p")
             .put("u", JSONArray(urls))
             .put("b", false)
             .toString()
 
-        val msg = StreamSniff.parse(json)
+        val msg = StreamSniff.parse(json, "A")
         assertNotNull(msg)
         assertEquals(StreamSniff.MAX_PLAYING_URLS, msg!!.playingUrls.size)
         assertEquals("https://cdn.example.com/v1.mp4", msg.playingUrls.first())
@@ -111,40 +111,40 @@ class PlayingMediaTest {
 
     @Test fun rejectsOversizedMessage() {
         val big = JSONObject()
-            .put("t", "p")
+            .put("n", "A").put("t", "p")
             .put("pad", "x".repeat(StreamSniff.MAX_MESSAGE_CHARS))
             .toString()
-        assertNull(StreamSniff.parse(big))
+        assertNull(StreamSniff.parse(big, "A"))
     }
 
     @Test fun parsesFrameIdForPlayingAndStreamMessages() {
         val playing = JSONObject()
-            .put("t", "p")
+            .put("n", "A").put("t", "p")
             .put("f", "abc123def456")
             .put("u", JSONArray(listOf("https://cdn.example.com/clip.mp4")))
             .put("b", false)
             .toString()
-        val pMsg = StreamSniff.parse(playing)
+        val pMsg = StreamSniff.parse(playing, "A")
         assertNotNull(pMsg)
         assertEquals("abc123def456", pMsg!!.frameId)
 
         val stream = JSONObject()
-            .put("t", "m")
+            .put("n", "A").put("t", "m")
             .put("f", "frame99")
             .put("u", "https://cdn.example.com/master.m3u8")
             .put("m", "application/vnd.apple.mpegurl")
             .toString()
-        val mMsg = StreamSniff.parse(stream)
+        val mMsg = StreamSniff.parse(stream, "A")
         assertNotNull(mMsg)
         assertEquals("frame99", mMsg!!.frameId)
         assertEquals("https://cdn.example.com/master.m3u8", mMsg.url)
 
         val tooLongId = JSONObject()
-            .put("t", "p")
+            .put("n", "A").put("t", "p")
             .put("f", "x".repeat(40))
             .put("u", JSONArray())
             .put("b", true)
             .toString()
-        assertNull(StreamSniff.parse(tooLongId)!!.frameId)
+        assertNull(StreamSniff.parse(tooLongId, "A")!!.frameId)
     }
 }

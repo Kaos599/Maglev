@@ -19,6 +19,59 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const ENGINE_KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
 
 async function main() {
+  const localFile = read(ENGINE_KT + 'share/QuickShareAdd.kt');
+  check('file handoff checks the actual path before returning it to the parser',
+    localFile.includes('return readableTorrentPath(Uri.parse(source).path)') &&
+    localFile.includes('readableTorrentPath(Uri.parse(source).path) != null'));
+  const activity = read(ENGINE_KT + 'share/QuickShareActivity.kt');
+  const quickAddBody = localFile.split('    fun add(')[1]?.split('\n    }')[0] ?? '';
+  const finishAdd = activity.split('    private fun finishAdd(')[1]?.split('\n    }')[0] ?? '';
+  check('unreadable local torrents stop before the add and open file recovery from every quick add',
+    /cls\.kind == ShareKind\.TORRENT_FILE[\s\S]*?needsTorrentRepick\([\s\S]*?return Outcome\(false, "FILE_UNREADABLE"/.test(quickAddBody) &&
+    quickAddBody.indexOf('"FILE_UNREADABLE"') < quickAddBody.indexOf('EngineHost.addTorrent(') &&
+    /if \(recoveryInvalidated \|\| isFinishing \|\| isDestroyed\) return/.test(finishAdd) &&
+    /out\.code == "FILE_UNREADABLE"[\s\S]*?tryRepick\(addedQueued\)/.test(finishAdd) &&
+    /CardAction\.ADD_TO_QUEUE -> download\(queued = true\)/.test(activity) &&
+    /private fun download\([\s\S]*?QuickShareAdd\.add\([^\n]*paused = queued\)[\s\S]*?finishAdd\(out\)/.test(activity) &&
+    /if \(paused\) mapOf\("paused" to true, "queued" to true\)/.test(quickAddBody) &&
+    /private fun addWithoutCard\([\s\S]*?QuickShareAdd\.add\([\s\S]*?finishAdd\(out\)/.test(activity));
+  const handoffStore = read(ENGINE_KT + 'share/ShareHandoff.kt');
+  const handoffRouting = read('utils/shareHandoff.ts');
+  const addScreen = read('app/add-torrent.tsx');
+  const nativeIntent = read('app/+native-intent.tsx');
+  const warmHandoff = read('components/ShareHandoff.tsx');
+  check('repick uses a reserved one-shot command without a URI grant and retains an explicit queue choice',
+    /if \(link\.startsWith\(REPICK_PREFIX, ignoreCase = true\)[\s\S]*?"\/add-torrent\?repick=download"\) return false/.test(handoffStore) &&
+    /putTorrentRepick\(context: Context, queued: Boolean\)/.test(handoffStore) &&
+    /maglev-internal-repick:queue/.test(handoffRouting) && /repick=queue/.test(handoffRouting) &&
+    /isRepickHandoff\(shared\) \? shared : redirectSystemPath/.test(nativeIntent) &&
+    nativeIntent.includes("decodeURIComponent(part.split('=')") && /!== 'repick'/.test(nativeIntent) &&
+    /if \(isRepickHandoff\(link\)\) router\.push/.test(warmHandoff) &&
+    /const repickQueue = params\.repick === 'queue'/.test(addScreen) &&
+    /if \(repickQueue\)[\s\S]*?doAdd\(false, true\)/.test(addScreen) &&
+    /unreadable -> \{\s*tryRepick\(false\)/.test(activity));
+  check('queue repick uses direct file resolution and never sends to debrid',
+    /submit\(decodeURI\(asset\.uri\.replace\([\s\S]*?true, repickQueue \? 'maglev' : choice\)/.test(addScreen) &&
+    /if \(repickQueue\) \{\s*if \(!debridOn\) void doAdd\(false, true\);\s*return;\s*\}/.test(addScreen));
+  check('normal queued adds disable the primary action and repeated repick handoffs open a fresh screen',
+    /\(queuedAdd && phase === 'adding' && !repickQueue\)/.test(addScreen) &&
+    /isRepickHandoff\(link\)[\s\S]*?router\.push\(/.test(warmHandoff));
+  check('a failed repick write stays visible and the failed in-memory value cannot be taken',
+    /fun putTorrentRepick\(context: Context, queued: Boolean\): Boolean/.test(handoffStore) &&
+    /writeGuard\.replace\([\s\S]*?clearPending\(prefs\)[\s\S]*?\.commit\(\)/.test(handoffStore) &&
+    /writeGuard\.take\(candidate\)\s*\{\s*clearPending\(prefs\)/.test(handoffStore) &&
+    /nextHandoffClearStamp\(prefs\.getLong\(KEY_AT, 0L\)\)/.test(handoffStore) &&
+    /writeGuard\.take\(candidate\)\s*\{\s*clearPending\(prefs\)\s*\}[\s\S]*?return null[\s\S]*?TrustedShare\.record/.test(handoffStore) &&
+    /if \(!writeGuard\.canTake\(\) && !writeGuard\.hasPendingTake\(\)\) return null/.test(handoffStore) &&
+    /waiting = writeGuard\.hasPendingTake\(\)/.test(handoffStore) &&
+    /if \(ShareHandoff\.putTorrentRepick\(applicationContext, queued\)\) launchApp\(null\)\s*else showHandoffFailure \{ tryRepick\(queued\) \}/.test(activity) &&
+    /if \(link != null && !ShareHandoff\.put\(applicationContext, link, trustedUrl\)\)/.test(activity));
+  check('a failed take remains available for the next warm resume and is forgotten by replacement or drop',
+    /if \(!writeGuard\.canTake\(\) && !writeGuard\.hasPendingTake\(\)\) return null/.test(handoffStore) &&
+    /waiting = writeGuard\.hasPendingTake\(\)/.test(handoffStore) &&
+    (handoffStore.match(/writeGuard\.forgetPendingTake\(\)/g) ?? []).length >= 2 &&
+    /AppState\.addEventListener\('change',[\s\S]*?next === 'active'\) open\(\)/.test(warmHandoff));
+
   // --- classification: fixture shared with ShareClassifyTest.kt ---
   console.log('classification');
   const { classifyShare } = await import('../modules/maglev-engine/src/shareClassify.ts');
@@ -96,6 +149,10 @@ async function main() {
   check('a Free TorBox wait says the plan, not sign in', /isFreeTorBox\(waitingAccount\) \? debridErrorCopy\('DEBRID_PLAN_NO_APPS'/.test(addTorrent));
   const share = read(ENGINE_KT + 'share/ShareDebrid.kt');
   const card = read(ENGINE_KT + 'share/QuickShareActivity.kt');
+  check('restricted magnets open Add before the saved service can receive them',
+    card.includes('it == "x.maglev.private=1" || it == "x.maglev.private=unknown"') &&
+    card.indexOf('it == "x.maglev.private=1"') < card.indexOf('ShareDebrid.routeFor') &&
+    /if \(restricted\) \{\s*openMaglev\(null\)\s*return\s*\}/.test(card));
   check('the card routes a magnet before it reads anything', /ShareDebrid\.routeFor/.test(card) && card.indexOf('ShareDebrid.routeFor') < card.indexOf('if (addable) inspect()'));
   const tokenStore = read(ENGINE_KT + 'debrid/DebridTokenStore.kt');
   // utils/debridAccounts.ts imports React, so its list is read as text.
@@ -331,19 +388,37 @@ async function main() {
   const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
   const jobs = read(ENGINE_KT + 'videosites/VideoJobs.kt');
   const sites = read(ENGINE_KT + 'videosites/VideoSites.kt');
-  check('video card: a read with no picture row switches to audio, one with no audio row to video',
-    /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
+  check('video card: a read without an explicit choice defaults to an available format',
+    /Kind\.VIDEO !in available -> Kind\.AUDIO\s*Kind\.AUDIO !in available -> Kind\.VIDEO/.test(flow));
   check('video card: the Video | Audio switch shows only when both kinds exist', /if \(hasSwitch\(\)\) segment\(\)/.test(flow) && !/if \(hasAudio\(\)\) segment\(\)/.test(flow));
-  // The choices match the post: a video is Video | Audio (never Photo, its cover is not a photo), photos only are Photo
-  // with no switch, photos and videos are All | Video | Audio | Photo opening on All, a sound only is Audio.
-  const kindsFn = /private fun kinds\(\): List<Kind> = listOfNotNull\(([\s\S]*?)\n    \)/.exec(flow);
-  check('video card: the switch lists All, Video, Audio, Photo in that order, each only when the read has it',
-    !!kindsFn && /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(kindsFn[1]));
+  const kindsFn = /private fun kinds\(keepPicked: Boolean = true\): List<Kind> = listOfNotNull\(([\s\S]*?)\n    \)/.exec(flow);
+  check('video card: the switch lists All, Video, Audio, Photo, retaining the tapped Video or Audio if unavailable',
+    !!kindsFn && /Kind\.ALL\.takeIf \{ isMixed\(\) \},\s*Kind\.VIDEO\.takeIf \{ hasVideo\(\) \|\| \(keepPicked && pickedKind == it\) \},\s*Kind\.AUDIO\.takeIf \{ hasAudio\(\) \|\| \(keepPicked && pickedKind == it\) \},\s*Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(kindsFn[1]));
   check('video card: Photo needs photos in the read (a video\'s thumbnail never counts), All needs photos and videos',
-    /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow) && /private fun isMixed\(\): Boolean = video\?\.info\?\.mixed == true && hasVideo\(\)/.test(flow)
+    /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow) && /private fun isMixed\(\): Boolean = video\?\.info\?\.mixed == true$/m.test(flow)
       && /val mixed: Boolean get\(\) = photos\.isNotEmpty\(\) && videoItems\.isNotEmpty\(\)/.test(read(ENGINE_KT + 'videosites/VideoSiteInfo.kt')));
-  check('video card: photos only open on Photo, photos and videos on All, a video or a sound as before',
-    /!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)\s*isMixed\(\) -> setKind\(Kind\.ALL\)/.test(flow));
+  check('video card: mixed posts default to All and keep a Video or Audio tap made during the read',
+    /explicit != null -> explicit\s*Kind\.ALL in available -> Kind\.ALL/.test(flow) &&
+    /setKind\(kindAfterRead\(pickedKind, kind\(\), kinds\(keepPicked = false\)\)\)/.test(flow));
+  check('video card: tapping the selected Video still reaches the flow before Download or Add to queue',
+    /private fun segmentView\([\s\S]*?setOnClickListener \{ onSegment\(i\) \}/.test(read(ENGINE_KT + 'share/QuickShareCard.kt')) &&
+    act.includes('card?.onSegment = flow::pickType') &&
+    /pickedKind = next\.takeIf \{ it == Kind\.VIDEO \|\| it == Kind\.AUDIO \}\s*if \(next == kind\(\)\) return/.test(flow) &&
+    /VideoJobs\.create\(\s*app,[^\n]*queued = queued, videoOnly = videoOnly/.test(flow));
+  check('video card: Video is saved before the job starts and bypasses the mixed-post queue after reload',
+    /val videoOnly = kind\(\) == Kind\.VIDEO && \(phase == Phase\.VIDEO \|\| pickedKind == Kind\.VIDEO\)/.test(flow) &&
+    /if \(videoOnly\) j\.put\("videoOnly", true\)[\s\S]*?VideoWork\.save\(c, j\)/.test(jobs) &&
+    /val videoOnly = j\.optBoolean\("videoOnly"\)[\s\S]*?queuePost\(info, quality, videoOnly, audioOnly\)/.test(jobs) &&
+    /if \(videoOnly\) return null to VideoSiteInfo\.pick\(info, quality\)\?\.takeUnless \{ it\.audioOnly \}/.test(jobs));
+  check('video card: the read disables saving an unavailable explicit choice',
+    /if \(phase == Phase\.VIDEO && kind\(\) !in kinds\(keepPicked = false\)\) return false/.test(flow) &&
+    /if \(!downloadEnabled\(\)\) return/.test(flow) &&
+    /enabled = downloadEnabled\(\)/.test(flow));
+  check('video card: Audio tapped during a read remains a sound-only job after it is saved',
+    /val audioOnly = pickedKind == Kind\.AUDIO/.test(flow) &&
+    /VideoJobs\.create\(\s*app,[^\n]*audioOnly = audioOnly,/.test(flow) &&
+    /if \(audioOnly\) j\.put\("audioOnly", true\)[\s\S]*?VideoWork\.save\(c, j\)/.test(jobs) &&
+    /if \(audioOnly\) return sound to null/.test(jobs));
   check('video card: Photo and All are never "Ask each time"', /private val asks get\(\) = quality == "ask" && !audio && !photo && !all/.test(flow));
   check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
   check('video card: a height the phone can\'t play is not a chip while another plays, and the card says when one was skipped',

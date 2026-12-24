@@ -359,6 +359,8 @@ async function main() {
   check('why connecting: has the Ask trackers button', w.askTrackers === true);
   w = copy.torrentWhy({ ...base, situation: 'connecting', peersTotal: 0, trackers: [], quietMs: 4000 });
   check('why connecting with 0 peers: the other sentence', w.sentence === 'No one sharing this has been found yet. Maglev keeps asking trackers and other peers.', w.sentence);
+  const alone = copy.torrentWhy({ ...base, situation: 'connecting', peersTotal: 0, privateDiscovery: true });
+  check('why connecting with 0 peers, private: only its own tracker is asked', alone.sentence === 'No one sharing this has been found yet. Maglev keeps asking its tracker.', alone.sentence);
   check('why connecting: Trackers replied is hidden with no trackers', !w.stats.some((x) => x.label === 'Trackers replied') && w.stats.at(-1).value === '0:04', JSON.stringify(w.stats));
   w = copy.torrentWhy({ ...base, situation: 'waiting' });
   check('why waiting: title, sentence and the Stop waiting limit', w.title === 'Why it stopped' && w.sentence === 'No data for 1 min. The peers it had stopped sending. Maglev keeps looking. After 10 min with no one sharing, it stops waiting.', w.sentence);

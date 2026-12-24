@@ -723,6 +723,7 @@ export const whyCopy = {
   waitingTitle: 'Why it stopped',
   torrentConnecting: 'Maglev knows who has this and is connecting to them. Popular torrents usually start within a minute.',
   torrentNoPeers: 'No one sharing this has been found yet. Maglev keeps asking trackers and other peers.',
+  torrentNoPeersPrivate: 'No one sharing this has been found yet. Maglev keeps asking its tracker.',
   /** Peers are known but none has answered yet. */
   torrentNoneReached: (found: number) =>
     `Maglev found ${found.toLocaleString('en-US')} ${found === 1 ? 'peer' : 'peers'} but none has answered yet. Many are behind home or mobile networks that can't take a connection. Maglev keeps trying the rest.`,
@@ -805,6 +806,8 @@ export interface TorrentWhyInput {
   lastDataAgoMs: number | null;
   /** "Stop waiting for peers after", minutes. 0 = never. */
   peerTimeoutMins: number;
+  /** Only its own tracker may be asked. */
+  privateDiscovery?: boolean;
 }
 
 /** After a minute with nobody reached, "connecting to them" is no longer the honest sentence. */
@@ -828,7 +831,7 @@ export function torrentWhy(i: TorrentWhyInput): WhyModel {
       title: whyCopy.connectingTitle,
       sentence:
         i.peersTotal === 0
-          ? whyCopy.torrentNoPeers
+          ? i.privateDiscovery ? whyCopy.torrentNoPeersPrivate : whyCopy.torrentNoPeers
           : i.peersConnected > 0
             ? whyCopy.torrentConnectedNoData(i.peersConnected)
             : i.peersTotal != null && quietLong(i.quietMs)

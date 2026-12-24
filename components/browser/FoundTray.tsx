@@ -13,7 +13,7 @@ import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { Button, Chip, EmptyBlock, PressableScale, Sheet } from '../ui';
 import { useMotion } from '../ui/useMotion';
 import { useFoundSize, useKnownFiles } from './useFoundSize';
-import { isMeaninglessFileName, preferredFoundFileName, stripSiteSuffix, usablePageTitle } from './defaultName';
+import { isMeaninglessFileName, preferredFoundFileName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName';
 import { BATCH_CAP, allSelected, canSelect, selectAllIds, toggleSelected } from './foundBatch';
 import { FILTER_LABEL, chosenFilter, countByKind, defaultFilter, effectiveFilter, foundDetail, foundSizeLabel, isInstaller, isItemPlaying, pageKeyOf, sortFound, sourceLabel, splitSmall, streamHostLabel, visibleFilters, type FoundFilter } from './foundFilter';
 import { matchTransfers } from './foundTransfers';
@@ -144,12 +144,12 @@ function Row({
     : '';
   // Until the sheet's probe tells the file's type there may be no extension to add, so the row shows the page title alone.
   const titleOnly =
-    !item.stream && nameFilesAfterPage && (!titled || titled === item.name) && isMeaninglessFileName(item.name)
+    !item.stream && nameFilesAfterPage && (!titled || titled === item.name) && isMeaninglessFileName(item.name, item.kind === 'video')
       ? stripSiteSuffix(usablePageTitle(item.pageTitle, item.pageUrl), item.pageUrl)
       : '';
   // Cleaned the way the download is saved, so the row shows the name the file will get.
   const shownName = item.stream
-    ? stripSiteSuffix(item.name, item.pageUrl)
+    ? stripSiteSuffix(usablePlayerTitle(item.playerTitle) || item.name, item.pageUrl)
     : titled && titled !== item.name
       ? sanitizeFileName(titled)
       : titleOnly
@@ -203,7 +203,7 @@ function Row({
           feedback="sink"
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={connectionTest.action(item.name)}
+          accessibilityLabel={connectionTest.action(shownName)}
           style={styles.remove}
         >
           <PixelIcon name="network" size={20} color={colors.textMuted} />
@@ -216,7 +216,7 @@ function Row({
           feedback="sink"
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={foundTray.remove(item.name)}
+          accessibilityLabel={foundTray.remove(shownName)}
           style={styles.remove}
         >
           <PixelIcon name="close" size={20} color={colors.textMuted} />

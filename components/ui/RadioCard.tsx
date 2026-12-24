@@ -12,6 +12,7 @@ export interface RadioCardProps {
   /** Icon colour. Defaults to the muted text colour. */
   iconColor?: string;
   selected: boolean;
+  disabled?: boolean;
   onPress: () => void;
   /** Dashed, transparent card that fades when not selected (the Skip option). */
   dashed?: boolean;
@@ -33,6 +34,7 @@ export function RadioCard({
   icon,
   iconColor,
   selected,
+  disabled = false,
   onPress,
   dashed,
   titleAccessory,
@@ -44,13 +46,14 @@ export function RadioCard({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <PressableScale
+      disabled={disabled}
       onPress={onPress}
       haptic="select"
       testID={testID}
       scaleTo={0.99}
       accessibilityRole="radio"
       accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityState={{ checked: selected, selected }}
+      accessibilityState={{ checked: selected, selected, disabled }}
       style={[styles.card, dashed && styles.dashed, selected && styles.selected]}
     >
       <View style={styles.top}>

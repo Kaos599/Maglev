@@ -413,13 +413,27 @@ class VideoSitesTest {
         assertFalse(VideoHosts.isSnapchat("https://notsnapchat.com/spotlight/x"))
     }
 
-    @Test fun aBrokenSnapchatReaderSaysSoPlainly() {
-        for (code in listOf(VideoSites.FAILED, VideoSites.NOT_SUPPORTED, VideoSites.NO_VIDEO, VideoSites.OUTDATED)) {
-            assertEquals(code, VideoSites.SNAPCHAT_DOWN, VideoSites.snapchatError(VideoSites.VideoSitesException(code, "x")).code)
-        }
-        for (code in listOf(VideoSites.VIDEO_UNAVAILABLE, VideoSites.CANCELLED, VideoSites.READ_TIMEOUT, VideoSites.SNAPCHAT_STORY)) {
-            assertEquals(code, VideoSites.snapchatError(VideoSites.VideoSitesException(code, "x")).code)
-        }
+    @Test fun quickSharePicksThePublishedSpotlightFileAfterTrimming() {
+        val page = "https://www.snapchat.com/spotlight/W7_clip"
+        val file = "https://cf-st.sc-cdn.net/d/example.27.IRZXSOY?part=one"
+        val html = """<script type="application/ld+json">{"@type":"VideoObject","name":"Clip","url":"$page",
+            "contentUrl":"$file","encodingFormat":"video/mp4","width":540,"height":960}</script>"""
+        val trimmed = VideoSites.trim(SnapchatSpotlight.parse(page, html)!!)
+        assertNull(VideoSites.checkReadable(trimmed))
+        val option = VideoSiteInfo.pick(VideoSiteInfo.build(trimmed), "1080")!!
+        assertEquals(file, option.video.url)
+        assertEquals(540, option.height)
+        assertEquals("mp4", option.ext)
+        assertNull(option.audio)
+        assertFalse(option.audioOnly)
+    }
+
+    @Test fun snapchatErrorsDistinguishRemovedBlockedAndTemporaryFailures() {
+        assertEquals(VideoSites.FAILED, VideoSites.snapchatFailure(0).code)
+        for (status in listOf(404, 410)) assertEquals(VideoSites.VIDEO_UNAVAILABLE, VideoSites.snapchatFailure(status).code)
+        for (status in listOf(401, 403, 429)) assertEquals(VideoSites.BLOCKS_READER, VideoSites.snapchatFailure(status).code)
+        assertEquals(VideoSites.READ_TIMEOUT, VideoSites.snapchatFailure(408).code)
+        assertEquals(VideoSites.FAILED, VideoSites.snapchatFailure(503).code)
     }
 
     private fun thumbs(vararg w: Int) = org.json.JSONArray(w.map { JSONObject().put("url", "https://scontent.cdninstagram.com/v/p$it.jpg").put("width", it).put("height", it) })
@@ -439,7 +453,7 @@ class VideoSitesTest {
         assertEquals(listOf(2, 3), info.photos.map { it.position })
         assertEquals(1080, info.photos[0].width)
         assertTrue(info.photos[0].url.endsWith("p1080.jpg"))
-        assertTrue(info.photos[0].preview.endsWith("p150.jpg"))
+        assertTrue(info.photos[0].preview?.endsWith("p150.jpg") == true)
         assertEquals("Post by someone 2.jpg", VideoSiteInfo.photoFileName(info.copy(title = "Post by someone"), info.photos[0]))
     }
 
@@ -500,11 +514,13 @@ class VideoSitesTest {
         assertEquals(listOf(1, 3), info.photos.map { it.position })
         assertEquals(listOf(2, 4), info.videoItems.map { it.position })
         assertEquals(20.0, info.videoItems[1].durationSec)
+        assertEquals(listOf("v2", "v4"), info.videoItems.map { it.mediaId })
         // The video at a place (`img_index`): what a queue entry of All reads.
         assertEquals("v4", VideoSites.trim(raw, 4).getString("id"))
         // A place that holds a photo falls back to the first video.
         assertEquals("v2", VideoSites.trim(raw, 3).getString("id"))
         // A queue entry whose video has no formats on a later read fails instead of saving the first video.
+        assertTrue(VideoSites.requestedVideoMissing(raw, 5))
         assertTrue(VideoSites.requestedVideoMissing(raw, 3))
         assertFalse(VideoSites.requestedVideoMissing(raw, 4))
         assertFalse(VideoSites.requestedVideoMissing(raw, null))
@@ -727,6 +743,13 @@ class VideoSitesTest {
         assertFalse(BatchRules.needsNetwork("torrent", "magnet:?xt=urn:btih:abc"))
         assertTrue(BatchRules.needsNetwork("torrent", "https://a.test/x.torrent"))
         assertEquals("q1:e3", BatchRules.mark("q1", "e3"))
+        val hash = "89abcdef0123456789abcdef0123456789abcdef"
+        val marked = "https://indexer.example/download?id=7#x.maglev.private=1&xt=urn:btih:$hash"
+        assertEquals(hash, BatchRules.trackerOnlyHash(marked))
+        assertNull(BatchRules.trackerOnlyHash("https://indexer.example/a.torrent"))
+        assertNull(BatchRules.trackerOnlyHash(marked.dropLast(1)))
+        assertNull(BatchRules.trackerOnlyHash("magnet:?xt=urn:btih:$hash&x.maglev.private=1"))
+        assertTrue(BatchRules.fitsKind("torrent", marked))
         // Undo deletes a torrent's files only when the engine found none of them on disk at the add.
         assertTrue(BatchRules.torrentFilesOurs(mapOf("files_were_there" to false)))
         assertFalse(BatchRules.torrentFilesOurs(mapOf("files_were_there" to true)))
@@ -1046,6 +1069,10 @@ class VideoSitesTest {
             ),
         )
         assertEquals("vid-created", PlaylistQueue.findAdd(pq, pe, plSnap))
+        pe.put("id", VideoSiteInfo.postId(2, true, "original"))
+        assertNull(PlaylistQueue.findAdd(pq, pe, plSnap))
+        val ours = mapOf("origin" to BatchRules.mark(pq.getString("id"), pe.getString("id")), "id" to "chosen")
+        assertEquals("chosen", PlaylistQueue.findAdd(pq, pe, mapOf("downloads" to listOf(ours))))
         assertNull(PlaylistQueue.findAdd(pq, pe, mapOf("ok" to true, "downloads" to emptyList<Map<String, Any?>>())))
     }
 

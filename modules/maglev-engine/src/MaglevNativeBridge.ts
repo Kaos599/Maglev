@@ -990,8 +990,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       // The next app start applies it again.
     }
   }
-  public async videoSitesUpdate(): Promise<EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null }>> {
-    type R = EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null }>;
+  public async videoSitesUpdate(): Promise<EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null; failure?: 'error' | 'timeout' | 'blocked' | null }>> {
+    type R = EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null; failure?: 'error' | 'timeout' | 'blocked' | null }>;
     if (!NativeModule || typeof NativeModule.videoSitesUpdate !== 'function') {
       const sim = simulatorIfAllowed();
       if (sim) return sim.videoSitesUpdate();

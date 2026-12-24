@@ -29,8 +29,8 @@ export interface ResultPreviewSheetProps {
   onOpenInBrowser: () => void;
   /** What Share and Copy pass on: a magnet link, a direct file link, or nothing (the buttons hide). */
   linkKind: 'magnet' | 'file' | null;
-  /** Gives the link, fetching it first when the list page had none. Rejects on failure or when `signal` aborts. */
-  getLink: (signal: AbortSignal) => Promise<string>;
+  /** Prepares a link read. Claim it at Share or Copy time to check the current source. */
+  getLink: (signal: AbortSignal) => Promise<() => string | null>;
 }
 
 type Action = 'share' | 'copy';
@@ -40,7 +40,7 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [busy, setBusy] = useState<Action | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<'retry' | 'unavailable' | null>(null);
   const [copiedNow, flashCopied] = useCopied();
   // Dots and the "Getting…" line only after a short wait, so a link that is already known doesn't flash them.
   const [slow, setSlow] = useState(false);
@@ -49,16 +49,17 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
   // state, and `busy` is cleared before the sheet opens, so without this a double tap opened two sheets.
   const inFlight = useRef(false);
   const open = !!result;
-  // Closing the sheet (or showing another result) drops any fetch in flight.
+  // Closing the sheet or replacing its result key drops a fetch in flight.
   useEffect(() => {
     return () => {
       ctl.current?.abort();
       ctl.current = null;
       setBusy(null);
       setSlow(false);
-      setFailed(false);
+      inFlight.current = false;
+      setFailure(null);
     };
-  }, [open, result?.name]);
+  }, [open]);
 
   const run = useCallback(
     async (action: Action) => {
@@ -67,19 +68,29 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
       const wait = new AbortController();
       ctl.current = wait;
       const timer = setTimeout(() => wait.abort(), 15000);
-      const slowTimer = setTimeout(() => setSlow(true), 200);
+      const slowTimer = setTimeout(() => { if (ctl.current === wait) setSlow(true); }, 200);
       setBusy(action);
-      setFailed(false);
+      setFailure(null);
       try {
-        const link = await getLink(wait.signal);
+        const claimLink = await getLink(wait.signal);
         if (ctl.current !== wait) return;
+        if (wait.signal.aborted) {
+          setFailure('retry');
+          return;
+        }
+        const link = claimLink();
+        if (!link) {
+          setFailure('unavailable');
+          return;
+        }
         if (action === 'share') {
           setBusy(null);
-          await Share.share({ message: link }).catch(() => {});
+          await Share.share({ message: link });
         } else {
           await Clipboard.setStringAsync(link);
           // Copied to pass on, not to add: Transfers shouldn't then offer "Download the copied link?" for it.
           dismissClip(link);
+          if (ctl.current !== wait) return;
           haptic('done');
           setBusy(null);
           // The Copy button's own icon says it; the sheet stays open so the check is seen.
@@ -89,13 +100,17 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
         // A closed sheet cleared `ctl`; only a live attempt (including a 15 s timeout) shows the retry line.
         if (ctl.current === wait) {
           setBusy(null);
-          setFailed(true);
+          setFailure('retry');
         }
       } finally {
-        inFlight.current = false;
         clearTimeout(timer);
         clearTimeout(slowTimer);
-        setSlow(false);
+        if (ctl.current === wait) {
+          ctl.current = null;
+          inFlight.current = false;
+          setBusy(null);
+          setSlow(false);
+        }
       }
     },
     [linkKind, getLink, flashCopied],
@@ -141,7 +156,8 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
             ) : null}
           </View>
         ) : null}
-        {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failed ? <Text style={styles.fail}>Couldn't get the {noun}. Try again.</Text> : null}
+        {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failure && (!linkKind || failure === 'unavailable') ? <Text style={styles.fail}>This result has no public link to share.</Text>
+          : failure === 'retry' ? <Text style={styles.fail}>Couldn't get the {noun}. Try again.</Text> : null}
       </View>
     </Sheet>
   );

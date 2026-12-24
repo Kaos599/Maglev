@@ -25,9 +25,12 @@ const sugg = read('components/browser/HistorySuggestions.tsx');
 const copy = read('constants/copy.ts');
 
 console.log('recording');
-check('recordVisit is called from onPage', /onPage: \(id, e\) =>[\s\S]{0,3600}recordVisit\(/.test(browser));
-check('recordVisit is guarded by loading === false', /e\.loading === false[^)]*\)\s*\{[^}]*recordVisit\(/.test(browser));
-check('refused and crashed pages are never recorded', /!skipRecord\) \{[^}]*recordVisit/.test(browser) && /skipRecord = d\.crashed \|\| d\.refused != null/.test(browser) && /d\.refused = e\.reason/.test(browser) && /d\.crashed = true/.test(browser));
+// Stop at the handler's closing brace so a call in a neighbouring callback cannot satisfy the check.
+const onPage = browser.match(/^    onPage: \(id, e\) => \{([\s\S]*?)^    \},/m)?.[1] ?? '';
+check('recordVisit is called from onPage', /\brecordVisit\(/.test(onPage));
+check('recordVisit is guarded by loading === false', /e\.loading === false && !skipRecord\) \{\s*recordVisit\(/.test(onPage));
+check('sign-in tabs skip recording', /if \(signInForTab\(id\)\) skipRecord = true;[\s\S]*recordVisit\(/.test(onPage));
+check('refused and crashed pages are never recorded', /skipRecord = d\.crashed \|\| d\.refused != null[\s\S]*recordVisit\(/.test(onPage) && /d\.refused = e\.reason/.test(browser) && /d\.crashed = true/.test(browser));
 check('recordVisit is called nowhere else', (browser.match(/recordVisit\(/g) || []).length === 1);
 
 console.log('browser menu and suggestions');

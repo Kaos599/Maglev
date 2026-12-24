@@ -222,6 +222,15 @@ impl PeerConnectionHandler for Handler {
         anyhow::bail!("the peer is not supposed to be requesting chunks")
     }
 
+    fn update_my_extended_handshake(
+        &self,
+        handshake: &mut ExtendedHandshake<ByteBuf>,
+    ) -> anyhow::Result<()> {
+        // The metadata reader does not exchange peers and cannot yet know the private flag.
+        handshake.m.ut_pex = Some(0);
+        Ok(())
+    }
+
     fn on_extended_handshake(
         &self,
         extended_handshake: &ExtendedHandshake<ByteBuf>,

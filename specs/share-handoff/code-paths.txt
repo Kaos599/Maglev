@@ -13,3 +13,6 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdateNotic
 modules/maglev-engine/android/src/main/java/com/maglev/engine/watch/WatchNotifier.kt
 plugins/withShareIntents.js
 utils/shareHandoff.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/LocalTorrent.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt

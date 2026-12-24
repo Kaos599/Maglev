@@ -11,6 +11,7 @@ interface Props {
   visible: boolean;
   onClose: () => void;
   state: TorrentState;
+  privateDiscovery?: boolean;
   onCopyMagnet: () => void;
   onShareMagnet: () => void;
   onSaveTorrent: () => void;
@@ -38,6 +39,7 @@ export function TorrentMoreSheet({
   onClose,
   returnFocusRef,
   state,
+  privateDiscovery,
   onCopyMagnet,
   onShareMagnet,
   onSaveTorrent,
@@ -57,8 +59,10 @@ export function TorrentMoreSheet({
     <Sheet visible={visible} onClose={onClose} title="Torrent options" returnFocusRef={returnFocusRef}>
       <IconActionRow
         actions={[
-          { key: 'share', icon: 'share', label: 'Share magnet', onPress: onShareMagnet },
-          { key: 'copy', icon: 'magnet', label: 'Copy magnet', onPress: onCopyMagnet },
+          ...(privateDiscovery ? [] : [
+            { key: 'share', icon: 'share', label: 'Share magnet', onPress: onShareMagnet },
+            { key: 'copy', icon: 'magnet', label: 'Copy magnet', onPress: onCopyMagnet },
+          ] as const),
           { key: 'delete', icon: 'trash', label: 'Delete', destructive: true, onPress: onDelete },
         ]}
       />
@@ -97,9 +101,9 @@ export function TorrentMoreSheet({
       ) : null}
       <ListRow
         title="Save .torrent file"
-        subtitle={state === 'INITIALIZING' ? 'Available once the torrent details load' : undefined}
+        subtitle={privateDiscovery ? 'This file may contain a private tracker.' : state === 'INITIALIZING' ? 'Available once the torrent details load' : undefined}
         icon="file"
-        disabled={state === 'INITIALIZING' || state === 'MOVING'}
+        disabled={privateDiscovery || state === 'INITIALIZING' || state === 'MOVING'}
         onPress={onSaveTorrent}
       />
       <View style={styles.gap} />

@@ -922,6 +922,30 @@ class MaglevEngineModule : Module() {
             }
         }
 
+        // Which hosts may keep a site icon; resolves the files there are. On the icons' own thread, so it runs after the
+        // icons that arrived before it.
+        AsyncFunction("syncSiteIcons") { bookmarks: List<String>, frequent: List<String>?, promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(emptyMap<String, String>())
+            } else {
+                com.maglev.engine.browser.SiteIcons.io.execute {
+                    promise.resolve(runCatching { com.maglev.engine.browser.SiteIcons.sync(c, bookmarks, frequent) }.getOrDefault(emptyMap()))
+                }
+            }
+        }
+        AsyncFunction("clearSiteIcons") { promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(null)
+            } else {
+                com.maglev.engine.browser.SiteIcons.io.execute {
+                    runCatching { com.maglev.engine.browser.SiteIcons.clear(c) }
+                    promise.resolve(null)
+                }
+            }
+        }
+
         // The "Clear history when I close Maglev" flag. JS sends it at start and on every change.
         AsyncFunction("setHistoryWipeOnClose") { enabled: Boolean, promise: Promise ->
             val c = context
@@ -970,6 +994,7 @@ class MaglevEngineModule : Module() {
             Prop("redirectBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setRedirectBlockHosts(hosts) }
             Prop("redirectAllowPairs") { view: MaglevBrowserView, pairs: List<List<String>> -> view.setRedirectAllowPairs(pairs) }
             Prop("textZoom") { view: MaglevBrowserView, value: Int -> view.setTextZoom(value) }
+            Prop("mediaInspection") { view: MaglevBrowserView, value: Boolean -> view.mediaInspection = value }
             Prop("privateMode") { view: MaglevBrowserView, value: Boolean -> view.setPrivateMode(value) }
             Prop("pullToRefresh") { view: MaglevBrowserView, value: Boolean -> view.setPullToRefresh(value) }
             Prop("blockThirdPartyCookies") { view: MaglevBrowserView, value: Boolean -> view.setBlockThirdPartyCookies(value) }
@@ -994,6 +1019,7 @@ class MaglevEngineModule : Module() {
             AsyncFunction("clearData") { view: MaglevBrowserView, options: Map<String, Any?> ->
                 view.clearData(options["cookies"] == true, options["cache"] == true)
             }
+            AsyncFunction("retryInterruptedDownload") { view: MaglevBrowserView, ticket: String -> view.retryInterruptedDownload(ticket) }
             AsyncFunction("followRedirect") { view: MaglevBrowserView, url: String, promise: Promise -> view.followRedirect(url, promise) }
             AsyncFunction("openApp") { view: MaglevBrowserView, url: String, promise: Promise -> view.openApp(url, promise) }
             AsyncFunction("clearHistoryList") { view: MaglevBrowserView -> view.clearHistoryList() }
@@ -1287,7 +1313,7 @@ class MaglevEngineModule : Module() {
             }
         }
 
-        // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version }`. Off the main thread.
+        // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version, failure }`. Off the main thread.
         AsyncFunction("videoSitesUpdate") { promise: Promise ->
             val c = context
             if (c == null) {
@@ -1295,7 +1321,7 @@ class MaglevEngineModule : Module() {
             } else {
                 EngineHost.ioScope.launch {
                     val r = VideoSites.update(c, true)
-                    promise.resolve(linkedMapOf("ok" to true, "status" to r.status, "version" to r.version))
+                    promise.resolve(linkedMapOf("ok" to true, "status" to r.status, "version" to r.version, "failure" to r.failure))
                 }
             }
         }

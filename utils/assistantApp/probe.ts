@@ -7,6 +7,7 @@
  */
 import { chatCompletionsUrl } from '../prefs/assistant.ts';
 import { attributionHeaders } from '../assistant/models.ts';
+import { readCapped } from '../guardedFetch.ts';
 
 export interface ProbeInput {
   baseUrl: string;
@@ -23,6 +24,9 @@ export type ProbeEvent =
 
 /** How long one probe may take before it counts as a timeout. */
 export const PROBE_TIMEOUT_MS = 30_000;
+
+/** A test reply is one short message. The server is one the user typed, so it is not read past this. */
+const MAX_PROBE_BYTES = 1024 * 1024;
 
 export type ProbeFetch = (
   url: string,
@@ -109,7 +113,16 @@ export async function probeModel(
       body: buildProbeBody(input.model),
       signal: ctl.signal,
     });
-    const text = await res.text();
+    let text: string;
+    // A streamed body is capped as it arrives; only a stand-in fetch has none. `ctl` ends the request on return.
+    if ('body' in res && res.body) {
+      const bytes = await readCapped(res as unknown as Response, MAX_PROBE_BYTES, () => ctl.abort());
+      // Too much to be a test reply reads like a reply that is not one.
+      if (!bytes) return { type: 'PROBE_ERR', status: res.ok ? 400 : res.status };
+      text = new TextDecoder().decode(bytes);
+    } else {
+      text = await res.text();
+    }
     if (!res.ok) {
       if ((res.status === 400 || res.status === 404) && NO_TOOLS.test(text)) return { type: 'PROBE_OK', toolCallsWork: false };
       return { type: 'PROBE_ERR', status: res.status };
