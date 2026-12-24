@@ -441,6 +441,13 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [clearSiteOpen, setClearSiteOpen] = useState(false);
   const [target, setTarget] = useState<DownloadTarget | null>(null);
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
+  const screenUp = useRef(true);
+  useEffect(() => {
+    screenUp.current = true;
+    return () => {
+      screenUp.current = false;
+    };
+  }, []);
   const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
   // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass.
   const [hintTab, setHintTab] = useState<string | null>(null);
@@ -1337,7 +1344,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Each file goes through the single-download path. One failure never stops the rest; Retry runs the failed ones.
   const runBatchFor = useCallback(
-    async (items: FoundItem[], queued: boolean, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>) => {
+    async (items: FoundItem[], queued: boolean, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>, accepted?: () => void) => {
       // A file of "Download all" is named after its page like a single one. Files of one page share the title, and the
       // engine numbers a name that is already taken, so they stay apart.
       const batchName = (item: FoundItem, probe: { name: string; contentType?: string | null }) => {
@@ -1360,11 +1367,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           (probe) => batchName(item, probe),
         ),
       );
+      if (result.added > 0 && !result.folderRefused) accepted?.();
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
+      const retry = () => {
+        // A refused folder would refuse again: the sheet opens to choose another.
+        if (result.folderRefused && screenUp.current) setBatchItems(result.failed);
+        else void runBatchFor(result.failed, queued, to, accepted);
+      };
       showNotice(
         {
           message: notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued),
-          ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, to) } : {}),
+          ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: retry } : {}),
         },
         result.failed.length > 0 ? 8000 : 5000,
       );
@@ -1956,7 +1969,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued, to) => void runBatchFor(items, queued, to)} />
+      <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued, to, accepted) => void runBatchFor(items, queued, to, accepted)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet

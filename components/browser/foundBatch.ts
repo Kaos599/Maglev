@@ -76,6 +76,8 @@ export interface BatchResult {
   duplicate: number;
   /** In list order, for Retry. */
   failed: FoundItem[];
+  /** The chosen folder can't be written: trying again into it would fail the same way. */
+  folderRefused: boolean;
 }
 
 /**
@@ -86,12 +88,14 @@ export async function runBatch(items: readonly FoundItem[], startOne: (item: Fou
   const list = items.slice(0, BATCH_CAP);
   const outcomes: ('added' | 'duplicate' | 'failed')[] = new Array(list.length);
   let next = 0;
+  let folderRefused = false;
   const worker = async () => {
     while (next < list.length) {
       const i = next++;
       try {
         const res = await startOne(list[i]);
         outcomes[i] = res.ok ? 'added' : res.code === 'DUPLICATE' ? 'duplicate' : 'failed';
+        if (!res.ok && (res.code === 'PERMISSION' || res.code === 'STORAGE_UNAVAILABLE')) folderRefused = true;
       } catch {
         outcomes[i] = 'failed';
       }
@@ -102,6 +106,7 @@ export async function runBatch(items: readonly FoundItem[], startOne: (item: Fou
     added: outcomes.filter((o) => o === 'added').length,
     duplicate: outcomes.filter((o) => o === 'duplicate').length,
     failed: list.filter((_, i) => outcomes[i] === 'failed'),
+    folderRefused,
   };
 }
 

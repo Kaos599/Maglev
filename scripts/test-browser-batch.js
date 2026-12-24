@@ -107,6 +107,37 @@ async function main() {
   check('Start stays pinned under the card, reachable with large text', /<FloatingSheet[^\n]*footer=\{/.test(sheet));
   check('each file of the batch goes where the card said', /\{ \.\.\.to, \.\.\.statsOption\(/.test(scr));
 
+  console.log('the folder of a batch');
+  const refusedRun = await b.runBatch(many(3), async (i) => (i.id === 'f1' ? { ok: false, code: 'PERMISSION' } : { ok: true }));
+  check('a refused folder is told apart from other failures', refusedRun.folderRefused === true && (await b.runBatch(many(1), async () => ({ ok: false, code: 'NETWORK' }))).folderRefused === false);
+  check('the sheet leaves remembering to whoever adds', !/save\.remember\(\)/.test(sheet));
+  {
+    // The browser's own batch add, run with one answer for every file, then whatever its Retry does.
+    const { transpileModule, ScriptTarget } = require('typescript');
+    const body = scr.slice(scr.indexOf('  const runBatchFor = useCallback('), scr.indexOf('  // Only a deliberate tray selection'));
+    const tryBatch = async (code) => {
+      const seen = { starts: 0, remembered: 0, sheet: null, notice: null };
+      const deps = {
+        useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({}),
+        runBatch: b.runBatch, startFound: async () => { seen.starts++; return code ? { ok: false, code } : { ok: true }; },
+        statsOption: () => ({}), browserTag: () => '', haptic() {}, notices: copy.notices, showNotice: (n) => { seen.notice = n; },
+        screenUp: { current: true }, setBatchItems: (i) => { seen.sheet = i; },
+      };
+      const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));
+      await run(many(2), false, { folder: '/x' }, () => { seen.remembered++; });
+      seen.notice.onAction?.();
+      await new Promise((r) => setImmediate(r));
+      return seen;
+    };
+    const good = await tryBatch(null);
+    check('a folder is remembered once an add was accepted', good.remembered === 1, JSON.stringify(good));
+    const refused = await tryBatch('PERMISSION');
+    check('a refused folder is not remembered', refused.remembered === 0, refused.remembered);
+    check('its Retry opens the sheet again to choose', refused.starts === 2 && refused.sheet?.length === 2, JSON.stringify(refused));
+    const offline = await tryBatch('NETWORK');
+    check('another failure is not remembered and Retry runs again', offline.remembered === 0 && offline.starts === 4 && offline.sheet === null, JSON.stringify(offline));
+  }
+
   console.log('what stays next to Start');
   const calm = { blocked: false, doesntFit: false, installers: false, mobile: false };
   const pinned = (over) => b.pinnedReason?.({ ...calm, ...over });

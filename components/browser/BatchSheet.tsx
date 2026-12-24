@@ -25,7 +25,8 @@ import { knownSizeOf } from './useFoundSize';
 export function BatchSheet({ items, onClose, onStart }: {
   items: FoundItem[] | null;
   onClose: () => void;
-  onStart: (items: FoundItem[], queued: boolean, to: ReturnType<typeof saveOptions>) => void;
+  /** `accepted` remembers the chosen folder: call it once an add worked. */
+  onStart: (items: FoundItem[], queued: boolean, to: ReturnType<typeof saveOptions>, accepted: () => void) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -50,8 +51,7 @@ export function BatchSheet({ items, onClose, onStart }: {
     if (startedRef.current) return;
     startedRef.current = true;
     try {
-      onStart(list, queued, saveOptions(save.target));
-      save.remember();
+      onStart(list, queued, saveOptions(save.target), save.remember);
       onClose();
     } catch (e) {
       // A throw from the caller must not leave the buttons dead.
