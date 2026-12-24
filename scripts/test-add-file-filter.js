@@ -154,6 +154,9 @@ async function main() {
   check('debrid page: a search with no match says so and offers Clear filter', /ListEmptyComponent=\{\s*choosing && browser\.filtering \? \(\s*<EmptyBlock[\s\S]{0,300}noMatchingFiles[\s\S]{0,200}browser\.clearFilter/.test(debrid));
   check('debrid page: the menu has no row that only closes it', !/onPress=\{\(\) => setMoreOpen\(false\)\}/.test(debrid));
 
+  const card = read('components/add/SelectionCard.tsx');
+  check('storage card: a free-space row wraps instead of running off a narrow screen with large text', /stagingRow: \{[^}]*flexWrap: 'wrap'/.test(card) && /stagingLabel: \{[^}]*flexShrink: 1/.test(card) && /stagingValue: \{[^}]*flexShrink: 1/.test(card));
+
   console.log(failed === 0 ? '\nadd-file-filter: all checks passed' : `\nadd-file-filter: ${failed} check(s) failed`);
   process.exit(failed === 0 ? 0 : 1);
 }
