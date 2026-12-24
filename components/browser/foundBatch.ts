@@ -6,7 +6,7 @@
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { fileKind } from '../../utils/fileKind.ts';
 import { KNOWN_EXT } from '../../utils/assistant/releaseName.ts';
-import { foundMediaType, isSameUrl, mediaName, preferredFoundFileName } from './defaultName.ts';
+import { foundMediaType, isSameUrl, mediaName, preferredFoundFileName, SCRIPT_EXTS } from './defaultName.ts';
 import { isInstaller } from './foundFilter.ts';
 
 /** The most files one batch starts. Keeps the admission check and the notifications sane. */
@@ -168,10 +168,21 @@ function fileExtension(name: string): string {
   return trimmed.slice(i);
 }
 
-/** True when a typed name ends in a file type the app knows. "Show.S01E02" and "v1.2" do not. */
+/** True when a typed name ends in a file type the app knows. "Show.S01E02", "v1.2" and "example.com" do not. */
 function hasKnownEnding(name: string): boolean {
+  const last = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase();
+  // ".com" is far more often a web address in a title than a program.
+  if (!last || last === 'com') return false;
+  return COMPOUND_EXT.test(name) || fileKind(name) !== 'other' || isInstaller({ ext: null, name }) || KNOWN_EXT.has(last);
+}
+
+// Endings of a name that say nothing about its type: episodes, versions, picture sizes and codecs.
+const NOT_A_TYPE = /^(?:s\d+(?:e\d+)?|e\d+|ep\d+|v\d+|\d{3,4}[pi]|\d+k|x26[45]|h26[45]|hevc)$/i;
+
+/** True when a name ends in something that can be a file type, known to the app or not. */
+function looksLikeEnding(name: string): boolean {
   const last = /\.([A-Za-z0-9]+)$/.exec(name)?.[1];
-  return !!last && (COMPOUND_EXT.test(name) || fileKind(name) !== 'other' || isInstaller({ ext: null, name }) || KNOWN_EXT.has(last.toLowerCase()));
+  return !!last && /[A-Za-z]/.test(last) && !NOT_A_TYPE.test(last);
 }
 
 // Draw nothing on screen: format and control characters, every kind of space, and the fillers that are blank glyphs.
@@ -188,7 +199,8 @@ function hasRealFileName(raw: string): boolean {
 
 /**
  * Resolves the filename to pass to `startFound` for a batch item. A valid user-entered name overrides the
- * default (sanitized). The original extension is kept unless the user typed a known one. Empty, dot-only, traversal-only,
+ * default (sanitized). The original extension is kept unless the user typed a known one, or typed any likely one over a
+ * server ending that says nothing (`.php`, `.bin`). Empty, dot-only, traversal-only,
  * or reserved/invisible-only inputs fall back to `defaultName` (returning `undefined` when it matches `item.name`).
  */
 export function resolveBatchName(
@@ -203,6 +215,9 @@ export function resolveBatchName(
     if (cleaned && cleaned !== '.' && cleaned !== '..') {
       const fallbackExt = fileExtension(defaultName) || fileExtension(item.name);
       if (!fallbackExt || cleaned.toLowerCase().endsWith(fallbackExt.toLowerCase()) || hasKnownEnding(cleaned)) return cleaned;
+      // A script's ending is never the file's type, so it is never added.
+      const script = SCRIPT_EXTS.has(fallbackExt.slice(1).toLowerCase());
+      if (script || (fallbackExt.toLowerCase() === '.bin' && looksLikeEnding(cleaned))) return cleaned;
       return `${cleaned}${fallbackExt}`;
     }
   }

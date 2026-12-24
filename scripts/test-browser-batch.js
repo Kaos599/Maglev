@@ -138,8 +138,8 @@ async function main() {
     b.resolveBatchName(genericVideo, { vid1: 'my clip.webm' }, 'Cool Video.mp4', clean) === 'my clip.webm',
   );
   check(
-    'resolveBatchName keeps the original ending after one the app does not know',
-    b.resolveBatchName(item('a'), { a: 'model.safetensors' }, 'a.pdf', clean) === 'model.safetensors.pdf',
+    'resolveBatchName keeps long explicit extension without appending default',
+    b.resolveBatchName(item('a'), { a: 'model.safetensors' }, 'a.pdf', clean) === 'model.safetensors',
   );
   check(
     'resolveBatchName preserves long extension when user omits extension',
@@ -237,6 +237,25 @@ async function main() {
   console.log('batch rename copy');
   check('rename labels come from the copy file', !/accessibilityLabel=(?:"|\{`)(?:File name|Done renaming|Rename )/.test(read('components/browser/BatchSheet.tsx')));
   check('each name field says which file it renames', copy.foundTray.nameField('a.pdf') === 'File name for a.pdf');
+
+  console.log('batch naming: typed endings');
+  const named = (typed, original) => b.resolveBatchName(item('a', { name: original }), { a: typed }, original, clean);
+  const is = (typed, original, want) => check(`${typed} over ${original} is ${want}`, named(typed, original) === want, named(typed, original));
+  is('report.csv', 'export.php', 'report.csv');
+  is('deck.pptx', 'deck.ppt', 'deck.pptx');
+  is('data.xlsx', 'data.bin', 'data.xlsx');
+  is('data.xlsx', 'data.pdf', 'data.xlsx');
+  is('page.html', 'a.pdf', 'page.html');
+  is('net.onnx', 'a.pdf', 'net.onnx');
+  for (const weak of ['export.php', 'export.bin', 'export.aspx', 'export']) is('out.newkind', weak, 'out.newkind');
+  is('report', 'export.php', 'report');
+  is('fw', 'fw.bin', 'fw.bin');
+  is('Show.S01E02', 'ep.mp4', 'Show.S01E02.mp4');
+  is('Show.S01E02', 'get.bin', 'Show.S01E02.bin');
+  is('v1.2', 'a.mp4', 'v1.2.mp4');
+  is('Movie.2024.1080p.x264', 'a.mp4', 'Movie.2024.1080p.x264.mp4');
+  is('Movie.h265', 'a.mp4', 'Movie.h265.mp4');
+  is('example.com', 'a.mp4', 'example.com.mp4');
 
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');

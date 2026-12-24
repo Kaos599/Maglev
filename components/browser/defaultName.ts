@@ -12,7 +12,7 @@ const JUNK_TITLE_START = /^(?:just a moment|attention required|checking your bro
 const JUNK_TITLE_WORDS = new Set(['home', 'download', 'downloads', 'untitled', 'loading', 'redirecting']);
 
 // Extensions that name the server script that made the page, not the file's type.
-const SCRIPT_EXTS = new Set(['php', 'aspx', 'asp', 'jsp', 'cgi']);
+export const SCRIPT_EXTS = new Set(['php', 'aspx', 'asp', 'jsp', 'cgi']);
 
 const MIME_EXTS: Record<string, string> = {
   'application/pdf': '.pdf', 'application/zip': '.zip', 'application/x-7z-compressed': '.7z',
