@@ -192,7 +192,7 @@ export default function SearchScreen() {
   );
 
   // Anything that changes what a search asks for restarts it. Sort and recents do not.
-  const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.torznab]);
+  const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.trustedUploadersOnly, prefs.torznab]);
 
   useEffect(() => {
     reqId.current += 1;
