@@ -2050,12 +2050,20 @@ mod tests {
 
     /// Whether a finished one-file track of `held` bytes on disk is taken for what the server has.
     async fn finished_track_holds(tag: &str, held: u64, port: u16) -> bool {
+        finished_track_with(tag, held, 0, port).await
+    }
+
+    /// The same with `middle` in the 64 KiB around the middle of the file on disk, where the server has zeros.
+    async fn finished_track_with(tag: &str, held: u64, middle: u8, port: u16) -> bool {
         let d = dir(tag);
         let path = d.join("track.part");
         let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).unwrap();
         file.set_len(held).unwrap();
         let end = held.saturating_sub(65_536);
         write_all_at(&file, &vec![5u8; (held - end) as usize], end).unwrap();
+        if middle != 0 {
+            write_all_at(&file, &vec![middle; 65_536], (held - 65_536) / 2).unwrap();
+        }
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec!["wifi_only".into()]);
         {
             let mut inner = m.inner.lock();
@@ -2100,6 +2108,14 @@ mod tests {
             let (port, _) = serve_file(total, end, false).await;
             assert_eq!(finished_track_holds("track-whole", 1_000_000, port).await, holds, "{total} {end}");
         }
+    }
+
+    // Two sound tracks of one length can both end in silence.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_finished_track_that_differs_only_in_its_middle_is_never_taken() {
+        let (port, _) = serve_file(FILM, 5, true).await;
+        assert!(finished_track_with("track-middle-same", FILM, 0, port).await);
+        assert!(!finished_track_with("track-middle", FILM, 9, port).await);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

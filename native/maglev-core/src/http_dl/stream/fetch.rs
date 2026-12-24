@@ -236,10 +236,9 @@ async fn fetch_vec_in(
     Ok(out)
 }
 
-/// The last `len` bytes of a file that must be exactly `total` long. `RangeIgnored` when the server can't send a range or
-/// doesn't say how long the file is; `Short` when it is another length.
-pub async fn fetch_end(ctx: &ReqCtx, url: &str, total: u64, len: u64) -> Result<Vec<u8>, FetchFail> {
-    let from = total.saturating_sub(len);
+/// `len` bytes from `from` of a file that must be exactly `total` long. `RangeIgnored` when the server can't send a range
+/// or doesn't say how long the file is; `Short` when it is another length.
+pub async fn fetch_slice(ctx: &ReqCtx, url: &str, total: u64, from: u64, len: u64) -> Result<Vec<u8>, FetchFail> {
     let mut resp = open(ctx, url, Some((from, len))).await?;
     let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
     match cr.and_then(super::super::rules::parse_content_range) {
