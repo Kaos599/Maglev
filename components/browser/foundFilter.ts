@@ -470,7 +470,7 @@ const DROP_RANGE_PARAMS = new Set(['range', 'bytes']);
  * Matches `FoundClassifier.normalize`: lowercase scheme and host, strip #fragment and `range`/`bytes` query params,
  * keep other query params in order. Returns null for non-http(s) URLs.
  */
-function normalizeMediaUrl(url: string): string | null {
+export function normalizeMediaUrl(url: string): string | null {
   const m = MEDIA_URL_RE.exec(url.trim());
   if (!m) return null;
   const scheme = m[1].toLowerCase();

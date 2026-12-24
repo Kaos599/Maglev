@@ -1119,7 +1119,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       lastNoticeAt.current = now;
       showNotice({ message }, 3000);
     },
-    onCrashed: (id) => patch(id, (d) => void (d.crashed = true)),
+    onCrashed: (id) => patch(id, (d) => {
+      d.crashed = true;
+      d.playing = null;
+    }),
     onPageNote: (id, e) => {
       if (e.note === 'interruptedDownload') {
         const remaining = e.expiresAt - Date.now();

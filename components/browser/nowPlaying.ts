@@ -3,7 +3,7 @@
  * playlists behind their master and lists each address once, so the mark goes to the row that stands for it.
  */
 import type { BrowserPlayingMediaEvent, FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
-import { coversPlaylist, foldVariants, foundUrlKey, hlsParts, isItemPlaying } from './foundFilter.ts';
+import { coversPlaylist, foldVariants, foundUrlKey, hlsParts, normalizeMediaUrl } from './foundFilter.ts';
 
 export const NONE_PLAYING: ReadonlySet<string> = new Set();
 
@@ -21,8 +21,15 @@ export function playingIds(found: readonly FoundItem[], listed: readonly FoundIt
     const id = row && (byKey.get(foundUrlKey(row.url)) ?? row).id;
     if (id !== undefined && shown.has(id)) out.add(id);
   };
-  for (const url of playing.urls) mark(found.find((i) => isItemPlaying(i, [url])));
-  for (const url of playing.streams) mark(found.find((i) => isItemPlaying(i, [url])) ?? playlistRow(rows, url));
+  // The first row for an address, as the tray lists it. Read once: a page can list hundreds of files.
+  const at = new Map<string, FoundItem>();
+  for (const item of found) {
+    const key = normalizeMediaUrl(item.url);
+    if (key && !at.has(key)) at.set(key, item);
+  }
+  const itemAt = (url: string) => at.get(normalizeMediaUrl(url) ?? '');
+  for (const url of playing.urls) mark(itemAt(url));
+  for (const url of playing.streams) mark(itemAt(url) ?? playlistRow(rows, url));
   return out;
 }
 

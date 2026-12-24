@@ -573,6 +573,17 @@ async function main() {
     check('a removed row is not marked, and its mark does not move to another', () => {
       assert.deepStrictEqual(ids([master, low, clip], { streams: [low.url] }, new Set(['m'])), []);
     });
+    check('a long list reads each address once', () => {
+      let reads = 0;
+      const many = Array.from({ length: 500 }, (_, i) => {
+        const url = cdn + 'f/' + i + '.mp4?tok=' + 'x'.repeat(200);
+        return Object.defineProperty(row('i' + i, url, null), 'url', { get() { reads++; return url; } });
+      });
+      const listed = [...many];
+      const urls = Array.from({ length: 40 }, (_, i) => cdn + 'f/' + i * 10 + '.mp4?tok=' + 'x'.repeat(200));
+      assert.strictEqual(playingIds(many, listed, { urls, streams: urls }).size, 40);
+      assert.ok(reads <= 500 * 6, reads + ' reads for 500 rows');
+    });
     check('nothing playing marks nothing', () => {
       assert.deepStrictEqual(ids([master, clip], {}), []);
       assert.strictEqual(playingIds([master], [master], null).size, 0);
@@ -629,6 +640,9 @@ async function main() {
     assert.ok(/playing\.change\(\) \?: return\s*playingTold = SystemClock\.uptimeMillis\(\)/.test(body('tellPlaying')));
     assert.strictEqual((view.match(/(?<!fun )tellPlaying\(\)/g) || []).length, 1, 'only the timer may tell the app');
     assert.ok(/if \(!legacySniff && reply in sniffers\) \{\s*playing\.report/.test(body('onSniffMessage')));
+  });
+  check('a crashed page has no playing media left', () => {
+    assert.ok(/onCrashed: \(id\) => patch\(id, \(d\) => \{\s*d\.crashed = true;[\s\S]{0,120}?d\.playing = null;\s*\}\)/.test(browser));
   });
   check('test-browser-playing.js is registered in package.json and scripts/run-checks.js', () => {
     const pkg = JSON.parse(read('package.json'));
