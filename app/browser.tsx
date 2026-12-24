@@ -65,7 +65,8 @@ import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { RelinkDownloadsWatcher, useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
-import { queuedBatchName, runBatch, savedBatchName, typeUnknown } from '../components/browser/foundBatch';
+import { ALLOW_DEVICE_LABEL, probeErrorView } from '../utils/downloadCopy';
+import { queuedBatchName, runAllowingDevice, savedBatchName, typeUnknown } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
@@ -1309,7 +1310,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Each file goes through the single-download path. One failure never stops the rest; Retry runs the failed ones.
   const runBatchFor = useCallback(
-    async (items: FoundItem[], queued: boolean, customNames?: Record<string, string>) => {
+    async (items: FoundItem[], queued: boolean, customNames?: Record<string, string>, allowedHost: string | null = null) => {
       // A file of "Download all" is named after its page like a single one, unless renamed in the sheet. Files of one
       // page share the title, and the engine numbers a name that is already taken, so they stay apart.
       const batchPage = { url: page?.url, title: page?.title };
@@ -1320,22 +1321,31 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       };
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       const userAgent = page?.userAgent ?? '';
-      const result = await runBatch(items, (item) =>
+      const result = await runAllowingDevice(items, allowedHost, (item, allowLan) =>
         startFound(
           deps,
           { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
-          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}) },
+          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
           (probe) => batchName(item, probe),
           typeUnknown(item, item.name) ? undefined : savedBatchName(item, null, customNames, batchPage, getBrowserPrefs().nameFilesAfterPage, sanitizeFileName),
         ),
       );
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
+      const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued);
+      // A device on the network is asked about, as for a single file. The tap allows that one device.
+      const refused = [done, probeErrorView('LAN_ADDRESS', undefined).body].join(' ');
       showNotice(
-        {
-          message: notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued),
-          ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, customNames) } : {}),
-        },
-        result.failed.length > 0 ? 8000 : 5000,
+        result.deviceToAllow
+          ? {
+              message: refused,
+              actionLabel: ALLOW_DEVICE_LABEL,
+              onAction: () => void runBatchFor(result.failed, queued, customNames, result.deviceToAllow),
+            }
+          : {
+              message: done,
+              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, customNames, allowedHost) } : {}),
+            },
+        result.deviceToAllow ? 12000 : result.failed.length > 0 ? 8000 : 5000,
       );
     },
     [page?.url, page?.title, page?.userAgent, probeUrl, startDownload, showNotice],

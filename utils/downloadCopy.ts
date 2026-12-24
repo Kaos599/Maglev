@@ -460,6 +460,8 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
   return null;
 }
 
+export const ALLOW_DEVICE_LABEL = 'Allow this device';
+
 const A = {
   pause: { kind: 'pause', icon: 'pause', label: 'Pause' },
   resume: { kind: 'resume', icon: 'play', label: 'Resume' },
@@ -469,7 +471,7 @@ const A = {
   restart: { kind: 'restart', icon: 'retry', label: 'Start over' },
   downloadAgain: { kind: 'downloadAgain', icon: 'retry', label: 'Download again' },
   removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
-  allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
+  allowDevice: { kind: 'allowDevice', icon: 'link', label: ALLOW_DEVICE_LABEL },
   open: { kind: 'open', icon: 'external', label: 'Open' },
   install: { kind: 'open', icon: 'file-app', label: 'Install' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },

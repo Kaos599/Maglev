@@ -378,6 +378,28 @@ async function main() {
   check('the words are the engine\'s own', read('native/maglev-core/src/engine.rs').includes('"' + slow.debugMessage + '"') && read('components/browser/startFound.ts').includes("'" + slow.debugMessage + "'"));
   check('the queue passes the name only for a known type', /typeUnknown\(item, item\.name\) \? undefined : savedBatchName\(item, null,/.test(read('app/browser.tsx')));
 
+  console.log('a batch from a device on your network');
+  const nas = [1, 2, 3].map((n) => item(`n${n}`, { url: `http://192.168.1.5:80${n}0/f${n}.pdf` }));
+  const other = item('o', { url: 'http://192.168.1.9/o.pdf' });
+  const web = item('w', { url: 'https://site.test/w.pdf' });
+  const asked = [];
+  const device = (allowed) => async (i, allowLan) => { asked.push([i.id, allowLan]); return i.id === 'w' || allowLan ? { ok: true } : { ok: false, code: 'LAN_ADDRESS' }; };
+  const first = await b.runAllowingDevice([...nas, other, web], null, device());
+  check('nothing is allowed before the tap', asked.every(([, lan]) => lan === false));
+  check('the first refused device is the one offered', first.deviceToAllow === '192.168.1.5', first.deviceToAllow);
+  asked.length = 0;
+  const second = await b.runAllowingDevice(first.failed, first.deviceToAllow, device());
+  check('after the tap only that device is allowed', asked.filter(([, lan]) => lan).map(([id]) => id).sort().join() === 'n1,n2,n3' && second.added === 3 && second.failed.map((i) => i.id).join() === 'o', asked);
+  check('it is offered once, not for a second device', second.deviceToAllow === null);
+  const offline = await b.runAllowingDevice([web], null, async () => ({ ok: false, code: 'NETWORK' }));
+  check('other failures offer nothing', offline.deviceToAllow === null);
+  const probes = [];
+  const sends = [];
+  await startFound({ headersFor: async () => ({}), probeUrl: async (u, o) => { probes.push(o); return { ok: true, name: 'f.pdf' }; }, startDownload: async (u, o) => { sends.push(o); return { ok: true, id: u }; } }, { url: nas[0].url, pageUrl: '', userAgent: '' }, { allowLan: true });
+  check('the permission goes to the check and the download', probes[0].allowLan === true && sends[0].allowLan === true);
+  const scr8 = read('app/browser.tsx');
+  check('the notice gives the reason and the button', /probeErrorView\('LAN_ADDRESS'/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8) && /runBatchFor\(result\.failed, queued, customNames, result\.deviceToAllow\)/.test(scr8));
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
@@ -396,7 +418,7 @@ async function main() {
   check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
-  check('runBatchFor names files with savedBatchName and preserves customNames on Retry', /queuedBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames\)/.test(scr));
+  check('runBatchFor names files with savedBatchName and preserves customNames on Retry', /queuedBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames,\s*allowedHost\)/.test(scr));
 }
 
 main().then(() => {
