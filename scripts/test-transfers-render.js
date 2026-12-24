@@ -20,7 +20,7 @@ const MB = 1024 * 1024;
 const GB = 1024 * MB;
 
 async function main() {
-  const { sameFields, shareInPlace, shareRows, steadyResolvingSecs } = await import('../components/transfers/snapshots.ts');
+  const { sameCells, sameFields, shareInPlace, shareRows, steadyResolvingSecs } = await import('../components/transfers/snapshots.ts');
   const { lowSpaceWarning, usableFreeOf } = await import('../components/transfers/lowSpace.ts');
   const { ADMISSION_RESERVE_BYTES } = await import('../utils/admission.ts');
   const { smoothRate } = await import('../utils/rates.ts');
@@ -63,6 +63,12 @@ async function main() {
   const twins = shareInPlace([{ url: 'x' }, { url: 'x' }], [{ url: 'x' }, { url: 'x' }]);
   check('shareInPlace: two equal rows stay two objects (their list keys are made per object)', twins[0] !== twins[1]);
   check('shareInPlace: the first list has nothing to share', shareInPlace(undefined, files) === files);
+
+  // ---- the Pieces grid: 256 numbers arrive as a new array every second
+  const grid = Array.from({ length: 256 }, (_, i) => (i < 100 ? 1 : 0));
+  check('sameCells: equal grids are the same grid', sameCells(grid, [...grid]));
+  check('sameCells: one finished piece is a new grid', !sameCells(grid, grid.map((v, i) => (i === 100 ? 1 : v))));
+  check('sameCells: no grid yet, or another length, is a new grid', !sameCells(null, grid) && !sameCells(grid, grid.slice(1)));
 
   // ---- steadyResolvingSecs
   check('steady: null stays null', steadyResolvingSecs(null) === null && steadyResolvingSecs(undefined) === null);
