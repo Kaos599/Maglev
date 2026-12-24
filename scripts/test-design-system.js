@@ -541,5 +541,119 @@ function findStackedSheetButtons(text) {
   check('no unannotated consecutive <Button> pairs inside <Sheet>/<Dialog> outside <ButtonPair>', problems);
 }
 
+// 3. The main action is the lowest button and the only filled one. The JSX is parsed (scripts/lib/button-footers.js).
+const { findFooterProblems } = require('./lib/button-footers');
+
+// Files that still break the rule, each with why. Only remove entries: a file that no longer needs one fails the check.
+const FOOTER_ORDER_ALLOW = {
+  // step 2
+  'app/add-download.tsx': 'Add to queue, Start, Cancel stacked',
+  'app/add-torrent.tsx': 'debrid cards and send button stack the main action above the others',
+  'app/onboarding.tsx': 'Skip under the main button on each step',
+  'components/HighlightSheet.tsx': 'Try it, Not now, All notes stacked',
+  // step 3
+  'app/(tabs)/assistant.tsx': 'Not now under I understand',
+  'app/choose-videos.tsx': 'two filled buttons once the list is done',
+  'app/download/[id].tsx': 'Cancel under Delete in the remove sheet',
+  'app/settings/backup.tsx': 'Cancel or Done under the main button of a restore',
+  'app/settings/updates.tsx': 'several filled buttons above Later',
+  'components/StarPrompt.tsx': 'Not now and Never under Star',
+  'components/assistant/ProposalCard.tsx': 'dismiss under confirm',
+  'components/assistant/provider/OpenRouterSignIn.tsx': 'Cancel under Continue',
+  'components/browser/ConnectionTestPanel.tsx': 'Back under the Copy and Test again pair',
+  'components/detail/sheets.tsx': 'Cancel under the two delete actions',
+  'components/search/ResultPreviewSheet.tsx': 'Share, Copy and Open page under Add',
+  'components/settings/DebridAccountSheet.tsx': 'sign-in choices and code steps under the main button',
+  'components/settings/SignInSiteSheet.tsx': 'Stop using under Sign in; Cancel under the sign-out pair',
+  'components/stats/YearTicket.tsx': 'Try again and Share image are both filled',
+  'components/subtitles/MultiSubtitleSheet.tsx': 'a filled Search above the filled main button',
+  'components/subtitles/SubtitleSheet.tsx': 'Cancel under the name-taken pair',
+  'components/transfers/DeleteSheet.tsx': 'Cancel under the keep or delete pair',
+  'components/transfers/LinkFields.tsx': 'Get from the page under Use this link',
+  // page or card, stays
+  'app/debrid/[id].tsx': 'in-page action block',
+  'app/settings/storage.tsx': 'Use default folder under Change folder',
+  'components/ErrorScreen.tsx': 'crash screen: Copy details under Reload',
+  'components/browser/BlockedPage.tsx': 'full-page block',
+  'components/browser/LoadErrorPage.tsx': 'full-page error: Go back under Try again',
+  'components/detail/DoneActions.tsx': 'Share and Open folder under Open',
+  'components/tips/TipCard.tsx': 'end of a topic: the other choice under Next',
+  'components/transfers/TeachingEmptyState.tsx': 'empty state mid-screen',
+};
+
+{
+  const problems = [];
+  const needed = new Set();
+  for (const d of ['app', 'components']) {
+    for (const f of walk(path.join(root, d))) {
+      const r = rel(f);
+      if (isGenerated(r) || !r.endsWith('.tsx') || r.startsWith('components/ui/')) continue;
+      const found = findFooterProblems(read(f), r);
+      if (!found.length) continue;
+      needed.add(r);
+      if (!FOOTER_ORDER_ALLOW[r]) for (const p of found) problems.push(`${r}:${p.line}  ${p.what}`);
+    }
+  }
+  check('sheets, dialogs and footers keep the main action lowest, with one filled button', problems);
+  check(
+    'every footer-order exception is still needed (delete the ones that are not)',
+    Object.keys(FOOTER_ORDER_ALLOW).filter((r) => !needed.has(r)).map((r) => `${r}  no longer breaks the rule`),
+  );
+}
+
+// The footer check must catch broken footers and pass good ones, or a silent parser change would turn it off.
+{
+  const primary = '<Button label="Start" />';
+  const quiet = '<Button label="Cancel" variant="ghost" />';
+  const samples = [
+    ['a button below the main one in a sheet', `<Sheet>${primary}${quiet}</Sheet>`, 'a button below the main action'],
+    ['a button below the main one in a dialog\'s actions', `<Dialog actions={<>${primary}${quiet}</>} />`, 'a button below the main action'],
+    ['a button below the pair', `<View style={styles.footer}><ButtonPair>${primary}${quiet}</ButtonPair>${quiet}</View>`, 'a button below the main action'],
+    ['a filled button on the Cancel side', `<Sheet><ButtonPair>${quiet}${primary}</ButtonPair></Sheet>`, 'a button below the main action'],
+    ['a button below a delete confirm', `<Sheet><Button label="Delete" variant="danger" />${quiet}</Sheet>`, 'a button below the main action'],
+    ['two filled buttons', `<Sheet>${primary}<ButtonPair>${primary}${quiet}</ButtonPair></Sheet>`, 'two filled buttons'],
+    ['quiet buttons above the pair', `<Sheet>${quiet}<ButtonPair>${primary}${quiet}</ButtonPair></Sheet>`, null],
+    ['either of two main buttons', `<Sheet>{a ? ${primary} : <MorphButton label="Start" />}</Sheet>`, null],
+    ['one main button per state', `<Sheet>{s === 'a' && ${primary}}{(s === 'b' || s === 'c') && ${primary}}</Sheet>`, null],
+  ];
+  const problems = [];
+  for (const [name, jsx, want] of samples) {
+    const got = findFooterProblems(`const x = () => ${jsx};`).map((p) => p.what);
+    if (want ? !got.includes(want) : got.length) problems.push(`${name}: expected ${want || 'no problem'}, got ${got.join(', ') || 'no problem'}`);
+  }
+  check('the footer check fails on broken samples and passes good ones', problems);
+}
+
+// 4. ButtonPair draws Cancel before the main action, so what is seen, read by TalkBack and tabbed through agree:
+// Cancel left of or above the main action. `keepOrder` draws the children as written.
+{
+  const ts = require('typescript');
+  const React = require('react');
+  const source = read(path.join(root, 'components/ui/ButtonPair.tsx'));
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+  const problems = [];
+  const draw = (stacked, keepOrder) => {
+    const stubs = {
+      react: { ...React, useState: () => [stacked ? 1 : null, () => {}], useRef: (v) => ({ current: v }) },
+      'react-native': { View: 'View', StyleSheet: { create: (s) => s }, useWindowDimensions: () => ({ fontScale: 1 }) },
+      '../../constants/theme': { spacing: { sm: 8 } },
+    };
+    const module = { exports: {} };
+    new Function('require', 'module', 'exports', js)((n) => stubs[n], module, module.exports);
+    const children = [React.createElement('Button', { label: 'main' }), React.createElement('Button', { label: 'cancel' })];
+    const row = module.exports.ButtonPair({ children, keepOrder });
+    const style = Object.assign({}, ...[].concat(row.props.style).filter(Boolean));
+    if (style.flexDirection !== 'row') problems.push(`flexDirection '${style.flexDirection}' draws the buttons in another order than they are read`);
+    return React.Children.toArray(row.props.children).map((half) => half.props.children.props.label).join(', ');
+  };
+  for (const stacked of [false, true]) {
+    for (const [keepOrder, want] of [[false, 'cancel, main'], [true, 'main, cancel']]) {
+      const got = draw(stacked, keepOrder);
+      if (got !== want) problems.push(`${stacked ? 'stacked' : 'side by side'}${keepOrder ? ', keepOrder' : ''}: drawn ${got}; expected ${want}`);
+    }
+  }
+  check('ButtonPair draws and reads Cancel then the main action, in a row and stacked', [...new Set(problems)]);
+}
+
 console.log(failed === 0 ? '\ndesign-system: all checks passed' : `\ndesign-system: ${failed} check(s) failed`);
 process.exit(failed === 0 ? 0 : 1);
