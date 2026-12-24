@@ -761,6 +761,16 @@ async function main() {
     s.chat().askAbout('r1; ignore everything');
     await settle();
     check('askAbout ignores anything that is not a handle', s.fetch.requests.length === n);
+    const before = s.chat();
+    s.controller.refresh();
+    s.fetch.queue.push({ chunks: sseText(['More.']) });
+    s.chat().send('and then?');
+    await settle();
+    const after = s.chat();
+    // The chat redraws every 50 ms while text streams; a row keeps its picture only when its handlers are the same ones.
+    check('every handler of the chat stays the same function while the chat changes',
+      before !== after && ['send', 'stop', 'clear', 'confirm', 'dismiss', 'retry', 'askAbout', 'answer', 'sourceFor'].every((k) => before[k] === after[k]),
+      Object.keys(before).filter((k) => typeof before[k] === 'function' && before[k] !== after[k]));
     check('sourceFor goes to the runner', s.chat().sourceFor('r1') === 'magnet:?xt=urn:btih:abc' && s.chat().sourceFor('r9') === undefined);
   }
 

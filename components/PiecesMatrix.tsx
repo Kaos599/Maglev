@@ -28,8 +28,6 @@ function PiecesMatrixBase({ cells, totalPieces }: PiecesMatrixProps) {
     return { have, partial, missing: SIDE * SIDE - have - partial };
   }, [cells]);
 
-  const fillFor = (v: number) => (v === 1 ? colors.accent : v === 2 ? alpha(colors.accent, 0.5) : colors.surfaceRaised);
-
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
@@ -43,11 +41,7 @@ function PiecesMatrixBase({ cells, totalPieces }: PiecesMatrixProps) {
         accessibilityLabel={`Pieces: ${counts.have} complete, ${counts.partial} partial, ${counts.missing} missing, shown as a 16 by 16 grid`}
       >
         {ROWS.map((r) => (
-          <View key={r} style={styles.row}>
-            {ROWS.map((c) => (
-              <View key={c} style={[styles.cell, { backgroundColor: fillFor(cells ? cells[r * SIDE + c] : 0) }]} />
-            ))}
-          </View>
+          <PieceRow key={r} values={ROWS.map((c) => cells?.[r * SIDE + c] ?? 0).join('')} colors={colors} styles={styles} />
         ))}
       </View>
 
@@ -59,6 +53,18 @@ function PiecesMatrixBase({ cells, totalPieces }: PiecesMatrixProps) {
     </View>
   );
 }
+
+/** One line of 16 cells ("1120…", a digit each), so a finished piece redraws its own line and not all 256 cells. */
+const PieceRow = memo(function PieceRow({ values, colors, styles }: { values: string; colors: ThemeColors; styles: ReturnType<typeof makeStyles> }) {
+  const fillFor = (v: string) => (v === '1' ? colors.accent : v === '2' ? alpha(colors.accent, 0.5) : colors.surfaceRaised);
+  return (
+    <View style={styles.row}>
+      {[...values].map((v, c) => (
+        <View key={c} style={[styles.cell, { backgroundColor: fillFor(v) }]} />
+      ))}
+    </View>
+  );
+});
 
 function LegendItem({ fill, label, styles }: { fill: string; label: string; styles: ReturnType<typeof makeStyles> }) {
   return (

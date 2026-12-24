@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect, useIsFocused } from 'expo-router';
 import { maglevEngine, type FreeSpace } from 'maglev-engine';
-import { useEngineTelemetry } from '../context/EngineContext';
+import { useEngineTelemetryWhile } from '../context/EngineContext';
 import { admissionSpace, admit, biggestPending, cardOwedOf, pendingNeedOf, pendingOnDrive, tooBigForCard, usableEstimate, type AdmissionOutcome, type AdmissionSample, type PendingHolder } from './admission';
 import { CARD_TOO_BIG_TEXT } from './downloadCopy';
 import { noSpaceBody } from './admissionCopy';
@@ -17,7 +17,8 @@ export const SPACE_RECHECK_MS = 5000;
  * `recheck` reads it at once; only the newest read's answer is kept.
  */
 export function useFreeSpace(active: boolean, folder?: string): { free: FreeSpace | null; sample?: AdmissionSample; recheck: () => Promise<void> } {
-  const { telemetry, downloads } = useEngineTelemetry();
+  // Off, the rows last read are enough: turning `active` on is a render, so the read it starts has the newest ones.
+  const { telemetry, downloads } = useEngineTelemetryWhile(active);
   const rows = useRef<AdmissionSample>({ torrents: telemetry.torrents, downloads });
   rows.current = { torrents: telemetry.torrents, downloads };
   const [reading, setReading] = useState<{ free: FreeSpace; sample: AdmissionSample; folder?: string } | null>(null);
@@ -93,7 +94,8 @@ export function useDownloadAdmission(
   active: boolean,
   opts?: { estimate?: boolean; folder?: string; largestFile?: number | null },
 ): DownloadAdmission {
-  const { telemetry, downloads } = useEngineTelemetry();
+  // The browser keeps its sheets mounted while they are closed: a closed one must not redraw on every tick.
+  const { telemetry, downloads } = useEngineTelemetryWhile(active);
   const { free, sample, recheck } = useFreeSpace(active, opts?.folder);
   const pending = useMemo(() => pendingOnDrive(free?.path, telemetry.torrents, downloads, free), [free, telemetry.torrents, downloads]);
   // Staged to an SD card, the card is judged on its own: what is still to be copied there (cardOwedOf).

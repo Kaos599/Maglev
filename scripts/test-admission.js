@@ -201,6 +201,7 @@ async function main() {
     check(`${name}: admission goes through EngineHost.admitNew`, /admitNew\(/.test(src) && !/if \(staged\) 2 else 1/.test(src));
   }
   const hook = fs.readFileSync(path.join(__dirname, '..', 'utils', 'useDownloadAdmission.ts'), 'utf8');
+  check('a closed sheet does not follow the live rows', /useEngineTelemetryWhile\(active\)/.test(hook) && !/useEngineTelemetry\(\)/.test(hook));
   check('the admission hook returns the no-space body', /noSpaceBody\(/.test(hook));
   for (const f of ['app/add-download.tsx', 'app/download-options.tsx', 'components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx', 'components/browser/BatchSheet.tsx']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');

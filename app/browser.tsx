@@ -40,6 +40,7 @@ import { GroupStrip } from '../components/browser/GroupStrip';
 import { GroupSheet } from '../components/browser/GroupSheet';
 import { useGroupActions } from '../components/browser/useGroupActions';
 import { AddressSwipe } from '../components/browser/AddressSwipe';
+import { IdleAddress } from '../components/browser/IdleAddress';
 import { FindBar, type FindResult } from '../components/browser/FindBar';
 import { SiteSettingsSheet } from '../components/browser/SiteSettingsSheet';
 import { BlockedPage } from '../components/browser/BlockedPage';
@@ -125,6 +126,9 @@ function BarPressable({ onPress, disabled, ...rest }: Omit<React.ComponentProps<
     />
   );
 }
+
+/** Hides a layer from screen readers while something drawn over it covers it. Spread on a view that is not collapsable. */
+const hiddenWhen = (covered: boolean) => (covered ? ({ accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const) : null);
 
 /** The top bar's bare pressables report to the debug actions in pull request builds; elsewhere this is the plain BarPressable. */
 const Pressable = withDebugPress(BarPressable);
@@ -1595,7 +1599,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // The tab list is drawn over the browser, not in a modal, so a screen reader would still reach the address bar and
   // the pages behind it. Hiding them while it is open keeps focus inside the list.
-  const behindSwitcher = switcherOpen ? ({ accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const) : null;
+  const behindSwitcher = hiddenWhen(switcherOpen);
+  // These notices cover the whole page. The Files button is drawn over them, so it stays.
+  const pageCovered = !!data.crashed || (hasPage && (!!blockedPage || !!loadError));
 
   return (
     <SafeAreaView style={styles.root} edges={inTab ? ['top', 'left', 'right'] : ['top', 'left', 'right', 'bottom']}>
@@ -1750,26 +1756,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               {hasBlockedRedirect ? <Text style={styles.redirectLabel}>{siteSheetCopy.redirectBlocked}</Text> : null}
             </Pressable>
           ) : null}
-          {/* Idle, the address is a plain label that can never take focus. AddressSwipe's tap calls startEditing; a screen
-              reader's double tap has no touch to hand it, so the activate action calls it too. The label carries the
-              address: TalkBack does not read a value on a button, so a bare "Address" label would hide it. box-none, not none: exploring by touch finds only what a
-              touch can reach. */}
-          <View pointerEvents="box-none" style={styles.addressInput}>
-            <Text
-              style={[styles.idleLabel, !idleText && styles.idlePlaceholder]}
-              numberOfLines={1}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel={idleText ? `Address, ${idleText}` : 'Address, search or type an address'}
-              accessibilityHint="Double tap to type an address"
-              accessibilityActions={[{ name: 'activate' }]}
-              onAccessibilityAction={(e) => {
-                if (e.nativeEvent.actionName === 'activate' && ready) startEditing();
-              }}
-            >
-              {idleText || 'Search or type an address'}
-            </Text>
-          </View>
+          <IdleAddress text={idleText} ready={ready} onEdit={startEditing} />
         </View>
         </AddressSwipe>
       )}
@@ -1793,6 +1780,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         </View>
       ) : null}
       <View style={styles.body} {...behindSwitcher} onLayout={(e: LayoutChangeEvent) => (pageWidth.value = e.nativeEvent.layout.width)}>
+        {/* Everything the address suggestions cover, then the pages alone, which a notice can cover. */}
+        <View style={styles.layer} pointerEvents="box-none" collapsable={false} {...hiddenWhen(editing)}>
+        <View style={styles.layer} pointerEvents="box-none" collapsable={false} {...hiddenWhen(pageCovered)}>
         {tabsState && isOwner
           ? liveTabs(tabsState)
               .filter((t) => !isBlank(t))
@@ -1858,17 +1848,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             />
           ) : null}
         </PageSlot>
-        {data.refused ? (
-          <View style={styles.floating}>
-            <Banner
-              tone="warning"
-              title={data.refused === 'ssl' ? banners.browser.sslRefused.title : banners.browser.localRefused.title}
-              body={data.refused === 'ssl' ? banners.browser.sslRefused.body : banners.browser.localRefused.body}
-              onDismiss={() => patch(activeId, (d) => void (d.refused = null))}
-              floating
-            />
-          </View>
-        ) : null}
+        </View>
         {blockedPage && hasPage ? (
           <BlockedPage
             url={blockedPage.url}
@@ -1919,6 +1899,19 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             />
           </View>
         ) : null}
+        {/* After the Files button, which can sit in the same corner, so Dismiss is always on top. */}
+        {data.refused && !pageCovered ? (
+          <View style={styles.floating}>
+            <Banner
+              tone="warning"
+              title={data.refused === 'ssl' ? banners.browser.sslRefused.title : banners.browser.localRefused.title}
+              body={data.refused === 'ssl' ? banners.browser.sslRefused.body : banners.browser.localRefused.body}
+              onDismiss={() => patch(activeId, (d) => void (d.refused = null))}
+              floating
+            />
+          </View>
+        ) : null}
+        </View>
         {editing ? (
           <HistorySuggestions
             text={draft}
@@ -2266,8 +2259,6 @@ const makeStyles = (c: ThemeColors) =>
     editBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xs, paddingRight: spacing.md, minHeight: 56 },
     clearButton: { width: touch.min, height: touch.min, marginRight: -spacing.md, alignItems: 'center', justifyContent: 'center' },
     input: { fontSize: type.size.md, paddingVertical: 0 },
-    idleLabel: { ...type.mono, flex: 1, minWidth: 0, color: c.text, fontSize: type.size.md, paddingVertical: 0 },
-    idlePlaceholder: { color: c.textFaint },
     tabButton: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     tabBox: {
       paddingHorizontal: 6, // design-exception: count pill inside the 44 px tab glyph
@@ -2283,6 +2274,7 @@ const makeStyles = (c: ThemeColors) =>
     dialogBody: { ...type.body, color: c.textMuted },
     body: { flex: 1 },
     web: { flex: 1 },
+    layer: { ...StyleSheet.absoluteFill },
     floating: { position: 'absolute', left: spacing.md, right: spacing.md, top: spacing.md },
     // "Blocking is off for this visit": above the Files button, which sits at the bottom right.
     visitNote: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.md + touch.min + spacing.sm },
