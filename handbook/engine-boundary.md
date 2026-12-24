@@ -90,6 +90,41 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `version()` | `nativeVersion` | `{engine, version}`. Not an envelope. About shows it. |
 | `sortPreview({name?, contentType?, files?})` | `nativeSortPreview` | `{folder, known}` (`folder` uses configured `sort_by_type.folders` or defaults before init, or `null`). Not an envelope. |
 
+Search passes the selected source to Add and to `resolveMetadata`. An indexer result marked private or semi-private
+without a valid tracker can suppress a same-hash public duplicate. It cannot supply a source for Add or background
+metadata lookup. A later private result with a valid tracker can supply its own magnet for manual Add. Search prefetches
+only when every queried provider uses shipped public mirrors, including its fallback endpoints, and the results have
+no unknown or private tracker policy. A custom source or an applied-list mirror outside the shipped endpoints closes
+the gate before its reply. A successful provider retry stays in the current search when a slower original reply arrives.
+
+Add can reuse a running or finished lookup for the same source string in an eligible search. A restricted search retires
+previous public lookups from reuse, including identical magnets. A native cancellation reply can arrive before the old
+lookup registers or finishes. A replacement for the same hash waits for both the old lookup and its cancel request to
+settle. An already issued request can still settle on its original public source.
+
+For an explicitly private or semi-private result, Search passes a magnet containing only the selected info hash,
+the supplied validated tracker and the local restriction `x.maglev.private=1`. This marker can only restrict discovery.
+It stays on the source through Add, pending work, retries and restart. Neither the peer counter nor the metadata reader
+may use DHT for this source. The reader also excludes local discovery, session trackers and unrelated metadata sources.
+A missing tracker or metadata without the private flag stops this add before it can enter a public swarm. A tracker
+timeout must never turn into public discovery. Public magnets retain the user's normal discovery settings.
+An indexer that omits privacy must also supply a valid tracker. Its source uses `x.maglev.private=unknown`
+and follows the same restricted path until metadata establishes whether the torrent is private. Only verified public
+metadata from this path can enable ordinary discovery. The snapshot field `privateDiscovery` suppresses magnet
+sharing and stale recovery links for restricted pending work and private transfers.
+Restricted tracker rows expose only hostnames and are read-only. Even after a folder choice, held files recover privacy from matching retained metadata on startup. Missing or inconsistent metadata blocks export.
+Cloud job snapshots also expose `privateDiscovery`. Marked jobs cannot copy their magnet or contact the provider. Cancellation finishes locally with `RemoveSkipped` and records a possible remaining service copy.
+The native file exporter refuses restricted torrents before writing tracker URLs.
+Backup export omits restricted transfers, including when a refreshed detail marks a row private.
+Private and unclassified results open in Maglev only. A saved cloud default cannot send a private tracker to a provider.
+Watch notifications may open Search but must not carry the private magnet. Assistant actions must not rebuild
+a private result as a public magnet or expose its tracker. A prior public metadata link cannot replace this source.
+
+Search preview Copy and Share recheck the winner at dispatch. For a verified public source they export a validated
+hash-only magnet or a verified public file URL. A deferred read checks its provider's effective mirrors again. Private
+and unknown results cannot be exported from the preview. Tracker addresses, exact metadata URLs, and web seeds from Add
+are excluded from Copy and Share.
+
 ### Link downloads
 
 | Method | JNI export | Notes |

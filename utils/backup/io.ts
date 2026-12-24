@@ -86,6 +86,7 @@ async function collectBackup(opts: { includeStats?: boolean } = {}): Promise<Bac
       const d = await maglevEngine.getDetail(id);
       if (!d.ok) return null;
       return {
+        privateDiscovery: d.snapshot.privateDiscovery,
         trackers: d.trackers.map((t) => t.url),
         files: d.files.map((f) => ({ index: f.index, included: f.included })),
       };

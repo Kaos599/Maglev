@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::source::MagnetInfo;
+use crate::source::{Discovery, MagnetInfo};
 
 /// The longest a magnet's `xs` links may take together before the DHT lookup is tried.
 const EXACT_SOURCE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -160,7 +160,11 @@ impl MaglevEngine {
                 AddTorrent::from_bytes(bytes)
             }
         };
-        let mut resolved = self.resolve_add(add, limit).await?;
+        let discovery = match src {
+            Source::Magnet(m) => m.discovery,
+            _ => Discovery::Normal,
+        };
+        let mut resolved = self.resolve_add(add, limit, discovery).await?;
         resolved.web_seeds = web_seeds;
         Ok(resolved)
     }
@@ -180,7 +184,7 @@ impl MaglevEngine {
             let left = budget.checked_sub(started.elapsed())?;
             let attempt = async {
                 let bytes = fetch_exact_source(url, proxy.as_deref()).await.ok()?;
-                let r = self.resolve_add(AddTorrent::from_bytes(bytes), Some(Duration::from_secs(10))).await.ok()?;
+                let r = self.resolve_add(AddTorrent::from_bytes(bytes), Some(Duration::from_secs(10)), Discovery::Normal).await.ok()?;
                 r.info_hash.eq_ignore_ascii_case(&m.info_hash).then_some(r)
             };
             if let Ok(Some(r)) = tokio::time::timeout(left, attempt).await {
@@ -191,9 +195,15 @@ impl MaglevEngine {
     }
 
     /// Lists a torrent's files from whatever `add` carries, without adding it to the session.
-    async fn resolve_add(&self, add: AddTorrent<'static>, limit: Option<Duration>) -> Result<Resolved, EngineError> {
+    async fn resolve_add(
+        &self,
+        add: AddTorrent<'static>,
+        limit: Option<Duration>,
+        discovery: Discovery,
+    ) -> Result<Resolved, EngineError> {
         let opts = AddTorrentOptions {
             list_only: true,
+            private_discovery: discovery != Discovery::Normal,
             ..Default::default()
         };
         let fut = self.session.add_torrent(add, Some(opts));
@@ -208,6 +218,14 @@ impl MaglevEngine {
         };
         match res {
             Ok(AddTorrentResponse::ListOnly(r)) => {
+                // After admission the session uses the torrent’s own info dictionary for peer discovery.
+                // A missing private bit would silently enable public discovery on start or resume.
+                if discovery == Discovery::Private && !r.info.info().private {
+                    return Err(EngineError::new(
+                        ErrorCode::InvalidSource,
+                        "This torrent isn't marked private. Check the file with your indexer.",
+                    ));
+                }
                 let name = r
                     .info
                     .name()
@@ -227,6 +245,7 @@ impl MaglevEngine {
                     });
                 }
                 Ok(Resolved {
+                    private: r.info.info().private,
                     info_hash: r.info_hash.as_string(),
                     name,
                     file_count: count,
@@ -242,10 +261,10 @@ impl MaglevEngine {
     }
 
     /// Registers a magnet resolve and starts the side task that counts unique DHT peer addresses.
-    fn begin_resolve(&self, info_hash: &str) -> Result<ResolveGuard, EngineError> {
+    fn begin_resolve(&self, info_hash: &str, private_discovery: bool) -> Result<ResolveGuard, EngineError> {
         let hash = Id20::from_str(info_hash)
             .map_err(|_| EngineError::new(ErrorCode::InvalidSource, "This magnet link has an info hash that isn't valid"))?;
-        let dht_on = self.session.get_dht().is_some();
+        let dht_on = !private_discovery && self.session.get_dht().is_some();
         let started = self.resolves.begin(info_hash, dht_on);
         let task = if dht_on {
             let registry = self.resolves.clone();
@@ -280,7 +299,7 @@ impl MaglevEngine {
         let limit = Duration::from_millis(timeout_ms.clamp(1_000, 600_000) as u64);
         // Only magnets have activity to report and can be cancelled.
         let guard = match &src {
-            Source::Magnet(m) => Some(self.begin_resolve(&m.info_hash)?),
+            Source::Magnet(m) => Some(self.begin_resolve(&m.info_hash, m.discovery != Discovery::Normal)?),
             _ => None,
         };
         let cancel = guard.as_ref().map(|g| g.cancel.clone());
@@ -546,6 +565,7 @@ impl MaglevEngine {
                 meta.insert(&id, TorrentMeta { added_at: now_secs(), timing: Timing::new(), ..Default::default() });
             }
             meta.update(&id, |m| {
+                m.private_discovery |= r.private;
                 m.pending = Some(pending);
                 m.health = Some(HEALTH_FILES_FOREIGN.to_string());
                 m.hold_reason = reason.map(str::to_string);
@@ -614,6 +634,7 @@ impl MaglevEngine {
         let now = now_secs();
 
         let initial_meta = |pending: Option<PendingAdd>| TorrentMeta {
+            private_discovery: matches!(&src, Source::Magnet(m) if m.discovery != Discovery::Normal),
             // A magnet starts its metadata lookup now.
             resolving_since_ms: pending.as_ref().map(|_| now_ms()),
             added_at: now,
@@ -634,6 +655,9 @@ impl MaglevEngine {
             Source::Magnet(m) => {
                 let (id, hash) = Self::parse_id(&m.info_hash)?;
                 if self.is_known(&id, hash) {
+                    if m.discovery != Discovery::Normal {
+                        return Err(EngineError::duplicate(id));
+                    }
                     let merged = self.merge_duplicate_trackers(&id, &m.trackers);
                     return Err(EngineError::duplicate_merged(id, merged));
                 }
@@ -683,11 +707,16 @@ impl MaglevEngine {
                     return Err(EngineError::duplicate_in_debrid(id));
                 }
                 if self.is_known(&id, hash) {
+                    if resolved.private {
+                        return Err(EngineError::duplicate(id));
+                    }
                     let urls = announce_urls_from_torrent(&resolved.torrent_bytes);
                     let merged = self.merge_duplicate_trackers(&id, &urls);
                     return Err(EngineError::duplicate_merged(id, merged));
                 }
-                self.meta.lock().insert(&id, initial_meta(None));
+                let mut meta = initial_meta(None);
+                meta.private_discovery = resolved.private;
+                self.meta.lock().insert(&id, meta);
                 self.save_meta();
                 let added = self
                     .run(Duration::from_secs(60), self.add_resolved(&resolved, &opts))
@@ -756,10 +785,10 @@ impl MaglevEngine {
             // Dropped when the lookup ends or the task is aborted. Keyed by the pending id (the normalised hex
             // hash), which is what the pending row looks the count up by; a base32 magnet's own hash differs.
             let _lookup = match &src {
-                Source::Magnet(_) => Some(self.begin_resolve(&id)?),
+                Source::Magnet(m) => Some(self.begin_resolve(&id, m.discovery != Discovery::Normal)?),
                 _ => None,
             };
-            // No time limit: DHT and trackers keep looking until the user deletes the entry.
+            // Pending work uses the original discovery policy even after a restart.
             let resolved = self.resolve_source(&src, &pending.source, None).await?;
             let opts = AddOptions {
                 only_files: pending.only_files.clone(),
@@ -887,6 +916,21 @@ impl MaglevEngine {
                 .get(&id)
                 .map(|m| m.health.as_deref() == Some(HEALTH_FILES_FOREIGN))
                 .unwrap_or(false);
+            // Choosing a folder clears the hold before the worker replaces the saved file.
+            // Older saves omit the privacy bit. Trust only our own copy with a matching hash.
+            // Match by filename like sweep_held_torrents because Android aliases the data directory.
+            let retained = held_torrent_path(&self.session_dir, &id);
+            if held || Path::new(&p.source).file_name() == retained.file_name() {
+                let public = Self::parse_id(&id).ok().is_some_and(|(key, hash)| {
+                    std::fs::read(held_torrent_path(&self.session_dir, &key)).ok().is_some_and(|bytes| {
+                        librqbit::torrent_from_bytes(&bytes)
+                            .is_ok_and(|t| t.info_hash == hash && !t.info.data.private)
+                    })
+                });
+                if !public {
+                    self.meta.lock().update(&id, |m| m.private_discovery = true);
+                }
+            }
             if held {
                 continue;
             }

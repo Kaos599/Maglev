@@ -203,6 +203,7 @@ fn rules_apply_promptly_to_other_torrents_while_a_move_runs() {
     engine.moves.lock().insert(
         mid.clone(),
         Arc::new(MoveEntry {
+            private_discovery: false,
             progress: Arc::new(MoveProgress::new(16384)),
             name: "b.bin".to_string(),
             total_bytes: 16384,
@@ -257,6 +258,30 @@ fn rules_apply_promptly_to_other_torrents_while_a_move_runs() {
     assert!(engine.find(mhash).is_some(), "the moving torrent was forgotten");
 
     engine.moves.lock().clear();
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn private_discovery_keeps_the_pending_source_and_refuses_a_duplicate_tracker() {
+    let (engine, base) = debrid_test_engine("private-indexer");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let source = format!(
+        "magnet:?xt=urn:btih:1111111111111111111111111111111111111111&tr=http%3A%2F%2F127.0.0.1%3A{port}%2Fannounce&x.maglev.private=1"
+    );
+    let added = engine.add_torrent(&source, r#"{"paused":true}"#).unwrap();
+    let saved = engine.meta.lock().get(&added.id).unwrap().pending.clone().unwrap();
+    let json = serde_json::to_vec(&saved).unwrap();
+    let restored: PendingAdd = serde_json::from_slice(&json).unwrap();
+    assert_eq!(restored.source, source);
+    let Source::Magnet(m) = parse_source(&restored.source).unwrap() else { panic!() };
+    assert_eq!(m.discovery, crate::source::Discovery::Private);
+    assert!(engine.meta.lock().get(&added.id).unwrap().private_discovery);
+    let other = source.replace("announce", "other");
+    let error = engine.add_torrent(&other, "{}").err().expect("duplicate");
+    assert_eq!(error.code, ErrorCode::Duplicate);
+    assert_eq!(error.merged_trackers, None);
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -548,6 +573,61 @@ fn wait_added(engine: &Arc<MaglevEngine>, hash: Id20) -> Option<Handle20> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn private_tracker_details_hide_credentials() {
+    let (engine, base) = debrid_test_engine("private-tracker");
+    let bytes = b"d8:announce44:http://127.0.0.1:1/passkey/announce?key=test4:infod6:lengthi16384e4:name5:h.bin12:piece lengthi16384e6:pieces20:llllllllllllllllllll7:privatei1eee";
+    let path = base.join("private.torrent");
+    std::fs::write(&path, bytes).unwrap();
+    let opts = serde_json::json!({"output_folder": base.join("dl"), "sort": false}).to_string();
+    let added = engine.add_torrent(&path.to_string_lossy(), &opts).unwrap();
+    let detail = engine.detail(&added.id).unwrap();
+    assert!(detail.snapshot.private_discovery);
+    assert_eq!(detail.trackers.len(), 1);
+    assert_eq!(detail.trackers[0].url, "127.0.0.1");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn private_file_waiting_for_a_folder_stays_out_of_backups() {
+    let (engine, base) = debrid_test_engine("private-held");
+    let bytes = b"d4:infod6:lengthi16384e4:name5:h.bin12:piece lengthi16384e6:pieces20:llllllllllllllllllll7:privatei1eee";
+    let tpath = base.join("private.torrent");
+    std::fs::write(&tpath, bytes).unwrap();
+    let dl = base.join("dl");
+    std::fs::write(dl.join("h.bin"), vec![7u8; 20_000]).unwrap();
+    let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+    let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+    assert_eq!(added.hold_reason.as_deref(), Some(HOLD_LONGER));
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&added.id).unwrap();
+        let snap = engine.pending_snapshot(&added.id, m, m.pending.as_ref().unwrap());
+        assert!(snap.private_discovery);
+    }
+    // Older saves have no privacy field. Recover it from the retained metadata on startup.
+    engine.meta.lock().update(&added.id, |m| m.private_discovery = false);
+    engine.resume_pending_adds();
+    assert!(engine.meta.lock().get(&added.id).unwrap().private_discovery);
+    // Folder already chosen, with the same retained file. Keep the worker dormant to inspect startup.
+    engine.meta.lock().update(&added.id, |m| {
+        m.private_discovery = false;
+        m.health = Some(HEALTH_NO_PEERS.into());
+    });
+    engine.resume_pending_adds();
+    assert!(engine.detail(&added.id).unwrap().snapshot.private_discovery);
+    // Android can reopen the same app directory through a different path.
+    engine.meta.lock().update(&added.id, |m| {
+        m.private_discovery = false;
+        m.pending.as_mut().unwrap().source = format!("/data/data/example/held/{}.torrent", added.id);
+    });
+    engine.resume_pending_adds();
+    assert!(engine.detail(&added.id).unwrap().snapshot.private_discovery);
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 // A file of the same name that is bigger than the torrent's file is never cut: librqbit would set it to the
@@ -2156,6 +2236,7 @@ fn torrent_snapshots_expose_boost_mobile_bytes_separately_from_regular_mobile() 
     assert_eq!(json["bytes_mobile"].as_u64(), Some(8_000));
 
     let moving = MoveEntry {
+        private_discovery: true,
         name: "boosted.bin".into(),
         folder: base.to_string_lossy().into_owned(),
         progress_bytes: 22_000,
@@ -2164,6 +2245,7 @@ fn torrent_snapshots_expose_boost_mobile_bytes_separately_from_regular_mobile() 
         progress: Arc::new(MoveProgress::new(22_000)),
     };
     let msnap = engine.moving_snapshot(id, &m, &moving);
+    assert!(msnap.private_discovery);
     assert_eq!(msnap.boost_mobile_bytes, 6_000);
 
     // Non-boosted cellular torrent keeps boost_mobile_bytes at 0.

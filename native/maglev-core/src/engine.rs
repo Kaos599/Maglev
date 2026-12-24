@@ -298,6 +298,7 @@ fn limits_config(l: TorrentLimits) -> LimitsConfig {
 
 /// What the snapshot builder needs to show a torrent while its files are moving.
 struct MoveEntry {
+    private_discovery: bool,
     progress: Arc<MoveProgress>,
     name: String,
     total_bytes: u64,
@@ -383,6 +384,7 @@ fn default_meta(h: &Handle20, now: i64) -> TorrentMeta {
 }
 
 struct Resolved {
+    private: bool,
     info_hash: String,
     name: String,
     file_count: usize,

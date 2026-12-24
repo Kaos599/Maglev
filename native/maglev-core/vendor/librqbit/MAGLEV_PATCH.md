@@ -1,5 +1,18 @@
 # Maglev patch to librqbit 9.1.0
 
+## Restricted metadata discovery
+
+`src/session.rs`: `AddTorrentOptions.private_discovery` defaults to false. A restricted list-only read requires a usable
+supplied tracker, removes initial peers, and suppresses DHT, local discovery and session trackers before metadata is
+known. It cannot be used for a managed add: the caller must
+carry the restriction through every metadata retry and pass verified private torrent bytes to the normal add. Known
+private torrents also no longer inherit session trackers when they have zero or one tracker. Ordinary public discovery
+keeps its existing sources. The embedder must separately suppress its own DHT activity counter for restricted reads.
+
+The metadata reader in `src/peer_info_reader/mod.rs` does not exchange peers. It now advertises peer exchange as
+disabled until metadata is known. In `src/torrent_state/live/mod.rs` a managed private torrent also sets the extension
+ID to zero, matching the existing check that keeps peer exchange off.
+
 Source: the crates.io package `librqbit 9.1.0` (tag v9.1.0 of github.com/ikatson/rqbit).
 Wired in by `[patch.crates-io] librqbit = { path = "vendor/librqbit" }` in `native/maglev-core/Cargo.toml`.
 

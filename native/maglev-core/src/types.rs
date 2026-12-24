@@ -105,6 +105,8 @@ pub struct Snapshot {
     pub main_file: Option<String>,
     /// Seconds a magnet has been looking for its metadata, or null once it has it.
     pub resolving_secs: Option<i64>,
+    /// The tracker may contain credentials. Do not export a magnet or offer another lookup.
+    pub private_discovery: bool,
     /// Seconds a torrent with metadata has waited with no peer and no byte, or null.
     pub stalled_secs: Option<i64>,
     /// "Resume anyway": the rule pauses (Wi-Fi only, battery, charging, schedule,

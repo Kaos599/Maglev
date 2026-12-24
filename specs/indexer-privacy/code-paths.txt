@@ -1,0 +1,8 @@
+utils/search/providers/torznab.ts
+utils/search/aggregate.ts
+utils/search/types.ts
+components/search/prefetch.ts
+components/search/metadataCache.ts
+components/search/ResultPreviewSheet.tsx
+app/(tabs)/search.tsx
+app/add-torrent.tsx

@@ -226,6 +226,7 @@ export const debridDetailCopy = {
   removeStays: (service: DebridService) => `It stays on ${DEBRID_NAMES[service]}, because it was there before you sent it.`,
   removeKeep: 'Remove (keep files)',
   removeDelete: 'Remove and delete files',
+  checkCopies: (service: DebridService) => `Cancelled transfers may still be on ${DEBRID_NAMES[service]}.`,
   stillOnService: (service: DebridService) => `It's still on ${DEBRID_NAMES[service]}.`,
   openService: (service: DebridService) => `Open ${DEBRID_NAMES[service]}`,
   archives: (n: number, ext: string) => `Saved as they came: ${n} ${ext} ${n === 1 ? 'file' : 'files'}.`,

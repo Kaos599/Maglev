@@ -57,6 +57,8 @@ pub struct PendingAdd {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct TorrentMeta {
+    /// Restrict sharing after the pending source is replaced with verified metadata.
+    pub private_discovery: bool,
     pub added_at: i64,
     pub paused_by: Option<String>,
     pub queued: bool,

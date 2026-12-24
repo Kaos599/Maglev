@@ -298,7 +298,14 @@ impl MaglevEngine {
     /// (an absolute path ending in `.torrent`). The info-hash of the file equals the torrent's.
     pub fn export_torrent(&self, id: &str, dest_path: &str) -> Result<TorrentExported, EngineError> {
         let dest = check_export_path(dest_path)?;
-        let (_, h) = self.handle_with_metadata(id)?;
+        let (key, h) = self.handle_with_metadata(id)?;
+        Self::reject_if_private(&h)?;
+        if self.meta.lock().get(&key).is_some_and(|m| m.private_discovery) {
+            return Err(EngineError::new(
+                ErrorCode::Unsupported,
+                "This torrent may include a private tracker. Get the original file from your indexer.",
+            ));
+        }
         let info_bytes = h.with_metadata(|m| m.info_bytes.clone()).map_err(|_| {
             EngineError::new(
                 ErrorCode::NotReady,

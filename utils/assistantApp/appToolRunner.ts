@@ -27,8 +27,8 @@ export function createAppToolRunner(): ToolRunner {
         extraProviders,
         signal: opts.signal,
         onUpdate: opts.onUpdate,
-        // The assistant's progress line reads only which sources answered.
-        streamResults: false,
+        // A custom indexer can retire an older result before the other sources finish.
+        streamResults: extraProviders.some((provider) => prefs.enabled.includes(provider.id)),
       });
     },
     async browse(kind, order, period, opts) {

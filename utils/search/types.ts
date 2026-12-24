@@ -9,6 +9,8 @@ export interface SearchResult {
   name: string;
   infoHash: string;
   magnet: string;
+  /** Private with an empty magnet preserves duplicate provenance and cannot be opened. */
+  trackerPolicy?: 'private' | 'unknown' | 'supplied';
   sizeBytes?: number;
   seeders?: number;
   leechers?: number;
@@ -22,7 +24,7 @@ export interface SearchResult {
    */
   torrentUrl?: string;
   /**
-   * A plain https file instead of a torrent. A result has a magnet or a `directUrl`, never neither. Then `magnet` is ''
+   * A plain https file instead of a torrent. A direct result has no magnet. Its `magnet` is ''
    * and `infoHash` is a `<providerId>:<id>` stand-in.
    */
   directUrl?: string;
@@ -84,12 +86,20 @@ export interface SourceStatus {
 }
 
 export interface MergedResult extends SearchResult {
+  /** The selected source's count. Null means unknown even when another source supplied the displayed peak. */
+  winnerSeeders?: number | null;
   /** Provider ids that returned this hash, in priority order. */
   sources: string[];
 }
 
 export interface SearchUpdate {
   results: MergedResult[];
+  /** Hidden zero-seed private and unclassified winners still constrain any duplicate from a provider retry. */
+  hiddenPrivateResults?: MergedResult[];
+  /** Every queried source is built-in and uses its public endpoint. */
+  publicOnly?: boolean;
+  /** Queried providers whose effective mirrors are all shipped public endpoints. */
+  publicSources?: string[];
   sources: SourceStatus[];
   done: boolean;
 }
