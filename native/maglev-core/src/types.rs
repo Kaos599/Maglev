@@ -105,6 +105,8 @@ pub struct Snapshot {
     pub main_file: Option<String>,
     /// Seconds a magnet has been looking for its metadata, or null once it has it.
     pub resolving_secs: Option<i64>,
+    /// The tracker may contain credentials. Do not export a magnet or offer another lookup.
+    pub private_discovery: bool,
     /// Seconds a torrent with metadata has waited with no peer and no byte, or null.
     pub stalled_secs: Option<i64>,
     /// "Resume anyway": the rule pauses (Wi-Fi only, battery, charging, schedule,
@@ -246,6 +248,9 @@ pub struct AddOptions {
     pub category: Option<String>,
     /// Where the add came from, for the Stats screen. Stored with the torrent as it is.
     pub stats: Option<StatsTag>,
+    /// The source is a private search result's own .torrent file and this is the hash the indexer named. A file with
+    /// another hash is refused, and the torrent uses only its own tracker even without the private flag.
+    pub tracker_only_hash: Option<String>,
     /// Type folder names frozen when the add was made. Set by the engine, never read from JSON.
     #[serde(skip)]
     pub sort_folders: Option<crate::config::SortByTypeFolders>,

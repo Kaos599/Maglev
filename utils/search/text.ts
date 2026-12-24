@@ -49,24 +49,39 @@ export function tagText(block: string, tag: string): string | undefined {
   return v;
 }
 
-/** Attribute value from the first <tag .../> or <tag ...>. */
+/** Remove XML comments and protect literal CDATA before matching tags, including item boundaries.
+ * Escape ampersands first so tagText decodes the original text exactly once. */
+export function xmlForTags(xml: string): string {
+  return xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, literal?: string) =>
+    literal == null ? '' : literal.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+}
+
+/** Keep attributes from each tag together. Quoted text can contain > and other attribute names. */
+export function tagFields(block: string, tag: string): Record<string, string>[] {
+  const tags = new RegExp(`<${escapeRe(tag)}\\s((?:[^"'>]|"[^"]*"|'[^']*')*)>`, 'gi');
+  const rows: Record<string, string>[] = [];
+  for (const match of xmlForTags(block).matchAll(tags)) {
+    const fields: Record<string, string> = Object.create(null);
+    for (const pair of match[1].matchAll(/(?:^|\s)([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+      fields[pair[1].toLowerCase()] = decodeEntities(pair[2] ?? pair[3]);
+    }
+    rows.push(fields);
+  }
+  return rows;
+}
+
+/** Attribute value from the first matching tag. */
 export function tagAttr(block: string, tag: string, attr: string): string | undefined {
-  const t = escapeRe(tag);
-  const m = new RegExp(`<${t}\\s([^>]*?)/?>`, 'i').exec(block);
-  if (!m) return undefined;
-  const a = new RegExp(`${escapeRe(attr)}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(m[1]);
-  return a ? decodeEntities(a[1] ?? a[2] ?? '') : undefined;
+  return tagFields(block, tag)[0]?.[attr.toLowerCase()];
 }
 
 /** All <torznab:attr name=".." value=".."/> pairs, collected into name -> values[]. */
 export function torznabAttrs(block: string): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  const re = /<(?:torznab|newznab):attr\s+([^>]*?)\/?>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(block))) {
-    const n = /name\s*=\s*"([^"]*)"/i.exec(m[1]);
-    const v = /value\s*=\s*"([^"]*)"/i.exec(m[1]);
-    if (n && v) (out[n[1].toLowerCase()] ||= []).push(decodeEntities(v[1]));
+  const out: Record<string, string[]> = Object.create(null);
+  for (const tag of ['torznab:attr', 'newznab:attr']) {
+    for (const { name, value } of tagFields(block, tag)) {
+      if (name && value != null) (out[name.toLowerCase()] ||= []).push(value);
+    }
   }
   return out;
 }

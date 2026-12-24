@@ -201,11 +201,165 @@ class FoundClassifierTest {
 
     private fun it(i: Int) = FoundClassifier.item("https://e.com/v$i.mp4", Classified("video", "mp4", null, false), "network", "https://e.com/", "P")!!
 
+    @Test fun remainingFrameSuppliesOriginAcrossFlushes() {
+        for (flush in listOf(false, true)) {
+            val tracker = FoundTracker()
+            val first = it(1).copy(source = "page", referer = "https://first.test/")
+            val second = first.copy(referer = "https://replacement.test/")
+            tracker.add(first, "a", 1)
+            tracker.add(second, "b", 1)
+            if (flush) assertEquals(first, tracker.drain().single())
+            assertTrue(tracker.reconcile("a", emptySet()))
+            assertEquals(second, tracker.drain().single())
+            assertEquals(second, tracker.snapshot().single())
+            assertTrue(tracker.drainRemoved().isEmpty())
+            assertFalse(tracker.reconcile("a", emptySet()))
+        }
+    }
+
+    @Test fun durableEvidenceDoesNotInheritFrameOrigin() {
+        for (ref in listOf(null, "https://request.test/watch")) {
+            val tracker = FoundTracker()
+            val durable = it(1).copy(referer = ref)
+            val frame = durable.copy(source = "page", referer = "https://left.test/")
+            tracker.add(frame, "a", 1)
+            tracker.drain()
+            tracker.add(durable)
+            tracker.add(frame, "b", 1)
+            tracker.reconcile("a", emptySet())
+            assertEquals(ref, tracker.drain().single().referer)
+            assertEquals(ref, tracker.snapshot().single().referer)
+        }
+    }
+
+    @Test fun frameRetractionKeepsOtherOwners() {
+        val t = FoundTracker()
+        t.add(it(1), "left", 1)
+        t.add(it(1), "right", 1)
+        t.add(it(2), "left", 2)
+        t.add(it(2))
+        t.add(it(3), "left", 3)
+        t.add(it(4))
+        t.add(it(4), "left", 4)
+        assertTrue(t.reconcile("left", emptySet()))
+        assertEquals(listOf(it(3).id), t.drainRemoved())
+        assertEquals(listOf(it(1), it(2), it(4)), t.drain())
+        assertFalse(t.reconcile("right", setOf(1)))
+        assertTrue(t.reconcile("right", emptySet()))
+        assertEquals(listOf(it(1).id), t.drainRemoved())
+        assertEquals(listOf(it(2), it(4)), t.snapshot())
+    }
+
+    @Test fun removingAnIframeRejectsLateRepliesWithoutClearingItsReplacement() {
+        val tracker = FoundTracker()
+        val frames = FrameScan.Channels<String>(tracker)
+        assertTrue(frames.add("old"))
+        tracker.add(it(1), "old", 1)
+        tracker.add(it(2), "old", 2)
+        assertTrue(frames.add("replacement"))
+        tracker.add(it(2), "replacement", 1)
+        tracker.add(it(3), "replacement", 2)
+        assertTrue(frames.detach("old"))
+        assertFalse("old" in frames)
+        assertFalse(frames.detach("old"))
+        assertTrue("replacement" in frames)
+        assertEquals(listOf(it(1).id), tracker.drainRemoved())
+        assertEquals(listOf(it(2), it(3)), tracker.drain())
+        assertTrue(frames.detach("replacement"))
+        assertTrue(tracker.snapshot().isEmpty())
+    }
+
+    @Test fun frameRemovalRequiresCurrentNonce() {
+        val empty = """{"n":"B","items":[],"live":[]}"""
+        assertNull(FrameScan.parse(empty, "A"))
+        assertEquals(emptySet<Int>(), FrameScan.parse(empty, "B")!!.live)
+        assertNull(FrameScan.parse(empty.replace("[]}", "[101]}"), "B"))
+    }
+
+    @Test fun confirmationAloneReemitsTheRowAndSurvivesFrameWithdrawal() {
+        val url = "https://cdn.test/idle.m3u8"
+        val idle = FoundClassifier.item(url, net(url)!!, "page", "https://site.test/", "")!!.copy(provisional = true)
+        for (source in listOf("page", "network", "stream-sniff")) {
+            val tracker = FoundTracker()
+            tracker.add(idle, "child", 1)
+            assertEquals(true, tracker.drain().single().toMap()["provisional"])
+            assertFalse(tracker.add(idle, "child", 1))
+            val confirmed = FoundClassifier.item(url, net(url)!!, source, idle.pageUrl, "")!!
+            assertTrue(source, tracker.add(confirmed))
+            assertEquals(false, tracker.drain().single().toMap()["provisional"])
+            assertFalse(tracker.add(idle, "child", 1))
+            assertFalse(tracker.reconcile("child", emptySet()))
+            assertTrue(tracker.drainRemoved().isEmpty())
+            assertFalse(tracker.snapshot().single().provisional)
+        }
+    }
+
+    @Test fun provisionalFrameCannotReplaceNetworkHeadersOrUndoConfirmation() {
+        val url = "https://cdn.test/stream.mpd"
+        val request = FoundClassifier.item(url, net(url)!!, "network", "https://site.test/", "",
+            referer = "https://player.test/watch", userAgent = "Request UA")!!
+        val idle = FoundClassifier.item(url, net(url)!!, "page", request.pageUrl, "",
+            referer = "https://child.test/", playerTitle = "Episode 3")!!.copy(provisional = true)
+        for (frameFirst in listOf(true, false)) {
+            val tracker = FoundTracker()
+            if (frameFirst) tracker.add(idle, "child", 1)
+            tracker.add(request)
+            tracker.add(idle, "child", 1)
+            val row = tracker.drain().single()
+            assertFalse(row.provisional)
+            assertEquals(request.referer, row.referer)
+            assertEquals(request.userAgents, row.userAgents)
+            assertEquals(request.userAgent, row.userAgent)
+            assertEquals(idle.playerTitle, row.playerTitle)
+            tracker.clear(forRescan = true)
+            assertEquals(row, tracker.drain().single())
+        }
+    }
+
+    @Test fun changingFrameOwnersAndPageHeadersDoesNotConfirmIdleStreams() {
+        val url = "https://cdn.test/idle.m3u8"
+        val idle = FoundClassifier.item(url, net(url)!!, "page", "https://site.test/", "",
+            referer = "https://left.test/")!!.copy(provisional = true)
+        val tracker = FoundTracker()
+        tracker.add(idle, "left", 1)
+        tracker.add(idle.copy(referer = "https://right.test/"), "right", 1)
+        tracker.setPageUserAgents("Page UA", null)
+        assertTrue(tracker.reconcile("left", emptySet()))
+        val remaining = tracker.drain().single()
+        assertTrue(remaining.provisional)
+        assertEquals("https://right.test/", remaining.referer)
+        assertTrue(tracker.reconcile("right", emptySet()))
+        assertEquals(listOf(idle.id), tracker.drainRemoved())
+        assertTrue(tracker.snapshot().isEmpty())
+    }
+
     @Test fun trackerDedupesById() {
         val t = FoundTracker()
         assertTrue(t.add(it(1)))
         assertFalse(t.add(it(1)))
         assertEquals(1, t.size())
+    }
+
+    @Test fun titleAndRequestJoinByExactUrlInEitherOrder() {
+        val url = "https://cdn.test/file/master.m3u8"
+        val page = "https://site.test/watch"
+        val json = """{"n":"A","documentUrl":"$page","items":[{"u":"$url","t":"video","pt":" Orchard  reel "}]}"""
+        val entry = PageScan.parse(json, "A", page)!!.entries.single()
+        val player = PageScan.toItem(entry, page, "Library")!!
+        val network = player.copy(source = "network", playerTitle = null, userAgent = "Agent")
+        for (order in listOf(listOf(player, network), listOf(network, player))) {
+            val tracker = FoundTracker()
+            order.forEach { tracker.add(it) }
+            val item = tracker.drain().single()
+            assertEquals("Orchard reel", item.toMap()["playerTitle"])
+            assertEquals("master.m3u8", item.name)
+            assertEquals("Library", item.pageTitle)
+            assertEquals("Agent", item.userAgent)
+            assertFalse(tracker.add(player.copy(playerTitle = "Replacement")))
+            tracker.clear()
+            tracker.add(network)
+            assertNull(tracker.drain().single().playerTitle)
+        }
     }
 
     @Test fun trackerDrainReturnsOnlyNewItemsOnce() {
@@ -226,6 +380,153 @@ class FoundClassifierTest {
         assertEquals(500, names.size)
         assertEquals("v11.mp4", names.first())
         assertEquals("v510.mp4", names.last())
+    }
+
+    @Test fun incomingPlaylistSurvivesFilteringOnEitherSideOfItsStart() {
+        val url = "https://cdn.test/live.m3u8?channel=1"
+        val headers = mapOf("Referer" to "https://player.test/", "User-Agent" to "player", "Cookie" to "excluded")
+        for (failed in listOf(false, true)) for (early in listOf(false, true)) {
+            val requests = MainRequests()
+            requests.expect(url + "#chapter")
+            val owner = requests.current
+            if (early) assertEquals(!failed, requests.filtered(owner, url, headers, samePage = true, failed = failed))
+            val replay = requests.start(url)
+            if (early) {
+                assertEquals(url, replay!!.url)
+                assertEquals(headers - "Cookie", replay.headers)
+            } else {
+                assertNull(replay)
+                assertTrue(requests.filtered(owner, url, headers, samePage = false, failed = false))
+            }
+            assertNull(requests.start(url))
+            assertFalse(requests.filtered(owner, url, headers, samePage = false, failed = false))
+        }
+    }
+
+    @Test fun rewrittenMainAddressSurvivesEitherCallbackOrder() {
+        for ((scheme, port) in listOf("https" to 443, "http" to 80)) {
+            val typed = "$scheme://CDN.example:$port/a.m3u8?channel=1"
+            val canonical = "$scheme://cdn.example/a.m3u8?channel=1"
+            for (request in listOf(typed, canonical)) for (page in listOf(typed, canonical)) {
+                for (failed in listOf(false, true)) {
+                    val requests = MainRequests()
+                    requests.expect(typed + "#chapter")
+                    val owner = requests.current
+                    assertEquals(!failed, requests.filtered(owner, request, null, samePage = true, failed = failed))
+                    assertEquals(request, requests.start(page)?.url)
+                    requests.expect(typed)
+                    val next = requests.current
+                    assertNull(requests.start(page))
+                    assertFalse(requests.filtered(owner, request, null, samePage = false, failed = false))
+                    assertTrue(requests.filtered(next, request, null, samePage = false, failed = false))
+                }
+            }
+        }
+    }
+
+    @Test fun navigationKeepsRawQueryPathAndNonDefaultPort() {
+        val url = "https://cdn.example/a.m3u8?channel=1"
+        for (other in listOf("$url&range=1", "$url&bytes=1", "$url&", url.replace("=1", "=%31"),
+            url.replace("/a.", "/A."), url.replace("example/", "example:80/"))) {
+            val requests = MainRequests()
+            requests.expect(url)
+            val owner = requests.current
+            assertFalse(requests.filtered(owner, other, null, samePage = true, failed = true))
+            assertNull(requests.start(url))
+            assertFalse(requests.filtered(owner, other, null, samePage = false, failed = false))
+            requests.expect(url)
+            requests.filtered(requests.current, url, null, samePage = true, failed = true)
+            assertNull(requests.start(other))
+        }
+    }
+
+    @Test fun retiredOrUnrelatedRequestsCannotCrossAStart() {
+        val url = "https://cdn.test/a.mpd?channel=1"
+        val other = url.replace("=1", "=2")
+        val requests = MainRequests()
+        requests.expect(url)
+        val old = requests.current
+        assertFalse(requests.filtered(old, url, emptyMap(), samePage = true, failed = true))
+        requests.expect(url)
+        assertFalse(requests.filtered(old, url, emptyMap(), samePage = true, failed = false))
+        assertNull(requests.start(url))
+        assertFalse(requests.filtered(old, url, emptyMap(), samePage = false, failed = false))
+        requests.expect(url)
+        val active = requests.current
+        assertFalse(requests.filtered(active, other, emptyMap(), samePage = true, failed = true))
+        assertNull(requests.start(url))
+        assertFalse(requests.filtered(active, other, emptyMap(), samePage = false, failed = false))
+        requests.expect(url)
+        val leaving = requests.current
+        assertTrue(requests.filtered(leaving, url, emptyMap(), samePage = true, failed = false))
+        assertNull(requests.start(other))
+        assertFalse(requests.filtered(leaving, url, emptyMap(), samePage = false, failed = false))
+        requests.expect(url)
+        val stopped = requests.current
+        requests.expect(null)
+        assertFalse(requests.filtered(stopped, url, emptyMap(), samePage = true, failed = false))
+        assertNull(requests.start(url))
+    }
+
+    @Test fun scanAgainWithoutFrameInjectionKeepsThePlayerRequestWithoutRefetching() {
+        val root = "http://127.0.0.1:8080/"
+        val master = root + "master.m3u8"
+        val direct = PageScan.toItem(ScanEntry(root + "media.pho", "video", 0, 0), root, "Sample players")!!
+        val stream = FoundClassifier.item(master, net(master)!!, "network", root, "Sample players",
+            referer = root + "player.html", userAgent = "player UA")!!
+        val tracker = FoundTracker()
+        tracker.setPageUserAgents("page UA", "setting UA")
+        tracker.add(direct)
+        tracker.add(stream)
+        tracker.add(stream)
+        assertEquals(2, tracker.drain().size)
+        repeat(2) {
+            assertTrue(tracker.clear(forRescan = true))
+            tracker.add(direct)
+            val rows = tracker.drain()
+            assertEquals(setOf(direct.url, master), rows.map { it.url }.toSet())
+            val replay = rows.single { it.stream == "hls" }
+            assertEquals(root + "player.html", replay.referer)
+            assertEquals(listOf("page UA", "player UA", "setting UA"), replay.userAgents)
+            assertEquals(2, rows.size)
+        }
+        tracker.clear(forRescan = true)
+        tracker.clear()
+        assertFalse(tracker.clear(forRescan = true))
+        assertTrue(tracker.drain().isEmpty())
+    }
+
+    @Test fun rescanKeepsOnlyResidentNetworkPlaylistsEvenIfTheFrameReportedFirst() {
+        val tracker = FoundTracker(cap = 2)
+        val url = "https://cdn.example/master.mpd"
+        val frame = PageScan.toItem(ScanEntry(url, "video", 0, 0), "https://site.test/", "", "https://player.test/")!!
+        tracker.add(frame, "player", 1)
+        assertFalse(tracker.clear(forRescan = true))
+        assertTrue(tracker.drain().isEmpty())
+        tracker.add(frame, "player", 1)
+        tracker.add(frame.copy(source = "network", referer = "https://player.test/page"))
+        tracker.add(it(1))
+        assertTrue(tracker.clear(forRescan = true))
+        val replay = tracker.drain().single()
+        assertEquals("dash", replay.stream)
+        assertEquals("https://player.test/page", replay.referer)
+        tracker.add(it(2))
+        tracker.add(it(3))
+        tracker.add(frame, "new", 1)
+        assertFalse(tracker.clear(forRescan = true))
+        assertTrue(tracker.drain().isEmpty())
+    }
+
+    @Test fun navigationForgetsThePreviousPageUserAgents() {
+        val tracker = FoundTracker()
+        tracker.setPageUserAgents("old DOM", "old setting")
+        tracker.add(it(1))
+        tracker.clear(forRescan = true)
+        tracker.add(it(1))
+        assertEquals(listOf("old DOM", "old setting"), tracker.drain().single().userAgents)
+        tracker.clear()
+        tracker.add(it(2))
+        assertEquals(it(2), tracker.drain().single())
     }
 
     @Test fun trackerClearForgetsEverything() {
@@ -324,18 +625,95 @@ class FoundClassifierTest {
         assertNotNull(h.get("https://a.test/3"))
     }
 
+    @Test fun loadedMediaNeedsARangedRequestThatOutlivesOtherRequests() {
+        val h = RecentRequestHeaders(cap = 2, rangedCap = 2)
+        h.put("https://cdn.test/stream/77", "https://music.test/", "UA-1", hasRange = true)
+        h.put("https://cdn.test/poster", "https://music.test/", "UA-1")
+        assertNull("a poster asks for no range", h.getRanged("https://cdn.test/poster"))
+        assertNull("never requested", h.getRanged("https://cdn.test/made-up"))
+        for (i in 1..5) h.put("https://api.test/$i", null, null)
+        assertNull(h.get("https://cdn.test/stream/77"))
+        assertEquals(SeenHeaders("https://music.test/", "UA-1"), h.getRanged("https://cdn.test/stream/77#t=3"))
+        h.put("https://cdn.test/stream/78", null, null, hasRange = true)
+        h.put("https://cdn.test/stream/79", null, null, hasRange = true)
+        assertNull("the oldest goes past the cap", h.getRanged("https://cdn.test/stream/77"))
+        h.clear()
+        assertNull(h.getRanged("https://cdn.test/stream/79"))
+    }
+
+    @Test fun loadedMediaTakesItsKindFromTheElement() {
+        val song = FoundClassifier.classifyLoaded("https://cdn.test/stream/77", "audio", hlsSeen = false)!!
+        assertEquals("audio", song.kind)
+        assertNull(song.stream)
+        assertEquals("video", FoundClassifier.classifyLoaded("https://cdn.test/get.php?id=1", "video", hlsSeen = false)!!.kind)
+        assertNull("its request already listed it", FoundClassifier.classifyLoaded("https://cdn.test/a.mp3", "audio", hlsSeen = false))
+        assertNull(FoundClassifier.classifyLoaded("https://cdn.test/cover.jpg", "video", hlsSeen = false))
+        assertNull("a piece of a playlist", FoundClassifier.classifyLoaded("https://cdn.test/seg/1", "video", hlsSeen = true))
+        assertNull(FoundClassifier.classifyLoaded("blob:https://cdn.test/1", "video", hlsSeen = false))
+    }
+
+    @Test fun loadedMediaMessagesAreValidated() {
+        val m = StreamSniff.parse("""{"n":"A","t":"a","u":"https://cdn.test/stream/77"}""", "A")!!
+        assertEquals("audio", m.media)
+        assertNull(m.mime)
+        assertFalse(m.blob)
+        assertEquals("video", StreamSniff.parse("""{"n":"A","t":"v","u":"https://cdn.test/9"}""", "A")!!.media)
+        assertNull(StreamSniff.parse("""{"n":"A","t":"v","u":"https://cdn.test/9"}""", "B"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"v"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"v","u":"blob:https://cdn.test/9"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"v","u":"https://cdn.test/${"x".repeat(2050)}"}""", "A"))
+    }
+
+    @Test fun aPlaylistTypeInPageSettingsMakesAStream() {
+        val page = "https://site.test/w"
+        fun rows(item: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[$item]}""", "A", page)!!
+            .entries.mapNotNull { PageScan.toItem(it, page, "W") }
+        val hls = rows("""{"u":"https://cdn.test/9921","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
+        assertEquals("hls", hls.stream)
+        assertEquals("m3u8", hls.ext)
+        assertEquals("dash", rows("""{"u":"https://cdn.test/9921","t":"video","m":"application/dash+xml"}""").single().stream)
+        val other = rows("""{"u":"https://cdn.test/9921","t":"video","m":"text/html"}""").single()
+        assertNull("only a playlist type counts", other.stream)
+        assertNull(other.mime)
+        val text = rows("""{"u":"https://cdn.test/s/list.txt","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
+        assertEquals("a playlist is often served as text", "hls", text.stream)
+        val file = rows("""{"u":"https://cdn.test/720.mp4","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
+        assertNull("a named file stays that file", file.stream)
+        assertEquals("mp4", file.ext)
+        assertTrue("a link takes no type from the page", rows("""{"u":"https://cdn.test/9921","t":"link","m":"application/dash+xml"}""").isEmpty())
+    }
+
+    @Test fun sniffRequiresTheCurrentVisitEvenWhenTheUrlReturns() {
+        val playlist = """{"n":"A","t":"m","u":"https://cdn.test/x","m":"application/dash+xml"}"""
+        assertNull(StreamSniff.parse("""{"t":"b"}""", "B"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"b"}""", "B"))
+        assertNull(StreamSniff.parse(playlist, "B"))
+        assertNull(StreamSniff.parse(playlist, "A2"))
+        assertNotNull(StreamSniff.parse(playlist, "A"))
+    }
+
+    @Test fun outgoingDocumentsCannotAcquireTheNewPageTitle() {
+        val root = "http://127.0.0.1:8765/"
+        val links = (1..25).joinToString(",") { """{"u":"${root}old$it.txt","t":"link"}""" }
+        val batch = """{"n":"next","documentUrl":"$root","ua":"old","items":[$links]}"""
+        assertNull(PageScan.parse("""{"n":"next","ua":"previous","items":[]}""", "next", root))
+        assertNull(PageScan.parse(batch, "next", root + "history/"))
+        assertNull(PageScan.parse(batch, "reload", root))
+        assertEquals(25, PageScan.parse(batch, "next", root + "#here")!!.entries.size)
+    }
+
     @Test fun sniffMessagesAreValidated() {
-        val m = StreamSniff.parse("""{"t":"m","u":"https://s-91.test/s/deeznuts.txt","m":"application/vnd.apple.mpegurl"}""")!!
+        val m = StreamSniff.parse("""{"n":"A","t":"m","u":"https://s-91.test/s/deeznuts.txt","m":"application/vnd.apple.mpegurl"}""", "A")!!
         assertEquals("https://s-91.test/s/deeznuts.txt", m.url)
         assertEquals("application/vnd.apple.mpegurl", m.mime)
         assertFalse(m.blob)
-        assertTrue(StreamSniff.parse("""{"t":"b"}""")!!.blob)
-        assertNull(StreamSniff.parse("""{"t":"m","u":"https://a.test/x.js","m":"text/javascript"}"""))
-        assertNull(StreamSniff.parse("""{"t":"m","u":"javascript:1","m":"application/vnd.apple.mpegurl"}"""))
-        assertNull(StreamSniff.parse("""{"t":"m","m":"application/vnd.apple.mpegurl"}"""))
-        assertNull(StreamSniff.parse("""{"t":"x"}"""))
-        assertNull(StreamSniff.parse("not json"))
-        assertNull(StreamSniff.parse("x".repeat(StreamSniff.MAX_MESSAGE_CHARS + 1)))
+        assertTrue(StreamSniff.parse("""{"n":"A","t":"b"}""", "A")!!.blob)
+        assertNull(StreamSniff.parse("""{"n":"A","t":"m","u":"https://a.test/x.js","m":"text/javascript"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"m","u":"javascript:1","m":"application/vnd.apple.mpegurl"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"m","m":"application/vnd.apple.mpegurl"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"x"}""", "A"))
+        assertNull(StreamSniff.parse("not json", "A"))
+        assertNull(StreamSniff.parse("x".repeat(StreamSniff.MAX_MESSAGE_CHARS + 1), "A"))
     }
 
     @Test fun sniffRefererIsWhatTheRequestSentOrTheFrameOrigin() {

@@ -13,6 +13,8 @@ const section = pathname.split('/')[3];
 const ogImageUrl = section && SECTION_OG.has(section) ? `${DOCS_URL}/og/${section}.png` : `${DOCS_URL}/og.png`;
 const isHome = pathname === '/maglev/docs';
 const isNotFound = pathname.endsWith('/404');
+// A page with no translation yet is English content served under a locale URL: keep it out of the index.
+const isFallback = Astro.locals.starlightRoute?.isFallback === true;
 // Every page also exists as plain Markdown, for assistants and other readers.
 const markdownUrl = isHome ? `${DOCS_URL}/index.md` : `${pathname}.md`;
 const pageTitle = Astro.locals.starlightRoute?.entry?.data?.title;
@@ -109,11 +111,31 @@ if (entryPath) {
   }
 }
 
+// Every @id a node points at is defined in this same graph, so no page depends on another page's graph.
+const mainSite = {
+  '@type': 'WebSite',
+  '@id': `${SITE_URL}#website`,
+  name: 'Maglev',
+  url: SITE_URL,
+};
+
+const person = {
+  '@type': 'Person',
+  '@id': PERSON_ID,
+  name: 'Harsh Dayal',
+  url: 'https://harshdayal.dev',
+};
+
+const lang = Astro.locals.starlightRoute?.lang || 'en';
+
 const graph: Record<string, unknown>[] = isNotFound
   ? []
   : [
-      { '@type': 'BreadcrumbList', '@id': `${canonicalUrl}#breadcrumb`, itemListElement: breadcrumbItems },
+      mainSite,
+      webSite,
+      person,
       app,
+      { '@type': 'BreadcrumbList', '@id': `${canonicalUrl}#breadcrumb`, itemListElement: breadcrumbItems },
       ...(faqPairs.length
         ? [
             {
@@ -137,23 +159,25 @@ const graph: Record<string, unknown>[] = isNotFound
             },
           ]
         : []),
-      isHome
-        ? webSite
-        : {
-            '@type': 'TechArticle',
-            '@id': `${canonicalUrl}#article`,
-            headline: title,
-            description,
-            url: canonicalUrl,
-            mainEntityOfPage: canonicalUrl,
-            image: ogImageUrl,
-            inLanguage: 'en',
-            isPartOf: { '@id': `${DOCS_URL}#website` },
-            about: { '@id': APP_ID },
-            author: { '@id': PERSON_ID },
-            publisher: { '@id': PERSON_ID },
-            ...(dateModified ? { dateModified } : {}),
-          },
+      ...(isHome
+        ? []
+        : [
+            {
+              '@type': 'TechArticle',
+              '@id': `${canonicalUrl}#article`,
+              headline: title,
+              description,
+              url: canonicalUrl,
+              mainEntityOfPage: canonicalUrl,
+              image: ogImageUrl,
+              inLanguage: lang,
+              isPartOf: { '@id': `${DOCS_URL}#website` },
+              about: { '@id': APP_ID },
+              author: { '@id': PERSON_ID },
+              publisher: { '@id': PERSON_ID },
+              ...(dateModified ? { dateModified } : {}),
+            },
+          ]),
     ];
 
 const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(
@@ -163,7 +187,7 @@ const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': grap
 ---
 
 <DefaultHead {...Astro.props} />
-<meta name="robots" content={isNotFound ? 'noindex' : 'index, follow, max-image-preview:large'} />
+<meta name="robots" content={isNotFound || isFallback ? 'noindex' : 'index, follow, max-image-preview:large'} />
 <meta name="author" content="Harsh Dayal" />
 <meta name="theme-color" content="#05070a" />
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
@@ -176,4 +200,7 @@ const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': grap
 <meta property="og:image:height" content="630" />
 <meta property="og:image:alt" content="Maglev pixel train logo with Download almost any link. One small app." />
 <meta name="twitter:image" content={ogImageUrl} />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image:alt" content="Maglev pixel train logo with Download almost any link. One small app." />
 {graph.length > 0 && <script type="application/ld+json" set:html={jsonLd} />}

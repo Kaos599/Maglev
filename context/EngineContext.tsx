@@ -52,6 +52,7 @@ import { noteRemoved, recordSnapshot } from '../utils/stats';
 import { getCatchCopiedLinks } from '../utils/prefs/clipboard';
 import { smoothDownloadsSpeed } from '../utils/downloadCopy';
 import { UNDO_BASE_MS, undoWindowMs } from '../utils/undoWindow';
+import { VIEW_NOTICE_MS, viewNoticeMs } from '../utils/viewNotice';
 
 /** Bundle-load time, the zero point for the cold-start log (UI spec S10.3). */
 const JS_LOADED_AT = Date.now();
@@ -84,6 +85,11 @@ export interface EngineNotice {
    * before it can be tapped.
    */
   keep?: boolean;
+  /**
+   * Only says something worked and offers a look ("Added to Transfers." View). Drawn small, and on screen for
+   * `viewNoticeMs` whatever time the caller passed.
+   */
+  brief?: boolean;
   /** Something failed: while notices wait in line, an error shows before any other, and none is ever dropped. */
   error?: boolean;
   /**
@@ -498,6 +504,29 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const sub = AppState.addEventListener('change', (next) => { if (next === 'active') read(); });
     return () => sub.remove();
   }, []);
+  // How long a brief notice stays: the same accessibility timeout, and longer while a screen reader is on.
+  const briefTimeout = useRef(VIEW_NOTICE_MS);
+  const screenReader = useRef(false);
+  useEffect(() => {
+    let alive = true;
+    const read = () => {
+      AccessibilityInfo.isScreenReaderEnabled()
+        .then((on) => { if (alive) screenReader.current = on; })
+        .catch(() => {});
+      if (Platform.OS !== 'android') return;
+      void AccessibilityInfo.getRecommendedTimeoutMillis(VIEW_NOTICE_MS)
+        .then((ms) => { briefTimeout.current = ms; })
+        .catch(() => {});
+    };
+    read();
+    const reader = AccessibilityInfo.addEventListener('screenReaderChanged', (on) => { screenReader.current = on; });
+    const app = AppState.addEventListener('change', (next) => { if (next === 'active') read(); });
+    return () => {
+      alive = false;
+      reader.remove();
+      app.remove();
+    };
+  }, []);
   const lastSave = useRef(0);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -536,6 +565,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [notice, putNotice]);
 
   const showNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null = ERROR_NOTICE_MS) => {
+    if (next.brief) autoDismissMs = viewNoticeMs(briefTimeout.current, screenReader.current);
     const now = Date.now();
     const cur = noticeShown.current;
     const left = cur ? cur.ms - (now - cur.at) : 0;

@@ -95,6 +95,7 @@ impl MaglevEngine {
 
         let progress = Arc::new(MoveProgress::new(total));
         let entry = Arc::new(MoveEntry {
+            private_discovery: state.private_discovery,
             progress: progress.clone(),
             name: if name.is_empty() {
                 "Unnamed torrent".to_string()
