@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { getCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { streamBitrate } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { banners, copiedCopy, mobileDataLine, notices, queueCopy, streamSheet } from '../../constants/copy';
 import { useCopied } from '../motion';
@@ -21,7 +22,7 @@ import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
-import { audioLabel, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
+import { audioLabel, audioTracksFor, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
@@ -44,6 +45,9 @@ interface Props {
   pageUrl?: string;
   /** The user approved this local-network address in Add a link. The probe and the download both need it. */
   allowLan?: boolean;
+  mediaDiagnostics?: boolean;
+  /** Another page replaced the one the stream came from. The sheet stays, but nothing more is tried on its own. */
+  pageLeft?: boolean;
   onClose: () => void;
   /** Called instead of onClose after a download started (or was a duplicate). Defaults to onClose. */
   onStarted?: () => void;
@@ -52,7 +56,7 @@ interface Props {
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
-export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, onClose, onStarted, onCopyLink }: Props) {
+export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onCopyLink }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { onMeteredNetwork } = useEngineState();
@@ -82,9 +86,15 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   // The link and User-Agent the probe was answered with. The download must use the same pair.
   const accepted = useRef<{ url: string; userAgent: string } | null>(null);
 
+  // Read when each request goes out. A change to either must not start another read or clear the quality that was picked.
+  const diagnosticsNow = useRef(diagnosticsAllowed);
+  diagnosticsNow.current = diagnosticsAllowed;
+  const pageLeftNow = useRef(pageLeft);
+  pageLeftNow.current = pageLeft;
+
   const url = item?.url ?? null;
   const referer = item?.referer ?? null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!url || !item) {
       // Closed: nothing is ready any more, so the space check stops reading until a stream is tapped again. A probe
       // still answering is dropped too.
@@ -103,6 +113,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     resetSave.current();
     const initial = preferredStreamName({
       pageTitle,
+      playerTitle: item.playerTitle,
       itemPageTitle: item.pageTitle,
       itemName: item.name,
       pageUrl,
@@ -110,22 +121,35 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     });
     setName(initial ? sanitizeFileName(initial) : '');
     accepted.current = null;
+    // Try again after the page has gone is a request of its own, so it gets a full round.
+    const alreadyLeft = pageLeftNow.current;
     void (async () => {
       const outcome = await probeStreamWithAgents(
-        { headersFor: streamHeaders, probeStream, resolveFreshStreamLink, cookieFor: getCookies },
+        {
+          headersFor: streamHeaders,
+          probeStream: (link, options) => {
+            const mediaDiagnostics = diagnosticsNow.current;
+            return probeStream(link, { ...options, mediaDiagnostics, listStreamQualities: true });
+          },
+          resolveFreshStreamLink,
+          cookieFor: getCookies,
+        },
         { url, pageUrl: item.pageUrl || pageUrl, referer, noReferer: item.noReferer, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent, allowLan },
         () => mine !== token.current,
+        () => pageLeftNow.current && !alreadyLeft,
       );
+      if (!outcome || mine !== token.current) return;
       const res = outcome.res;
-      if (mine !== token.current) return;
       if (res.ok) {
         accepted.current = { url: outcome.url, userAgent: outcome.userAgent };
         setProbe(res);
-        setVariantId(pickStreamVariant(res.variants, getBrowserPrefs().streamQuality)?.id ?? null);
-        setAudioId(defaultAudio(res.audioTracks));
+        const initial = pickStreamVariant(res.variants, getBrowserPrefs().streamQuality);
+        setVariantId(initial?.id ?? null);
+        setAudioId(defaultAudio(audioTracksFor(initial, res.audioTracks)));
         if (!editedRef.current) {
           const next = preferredStreamName({
             pageTitle,
+            playerTitle: item.playerTitle,
             itemPageTitle: item.pageTitle,
             probeTitle: res.title,
             itemName: item.name,
@@ -149,6 +173,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       }
       setPhase('error');
     })();
+    // Leaving the screen can unmount the sheet without first clearing its item.
+    return () => {
+      token.current++;
+    };
     // The item object changes with every render of the parent; the link, a later-arriving referer, and a retry decide a new probe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, referer, tries, probeStream, resolveFreshStreamLink]);
@@ -157,6 +185,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     if (!item || editedRef.current) return;
     const next = preferredStreamName({
       pageTitle,
+      playerTitle: item.playerTitle,
       itemPageTitle: item.pageTitle,
       probeTitle: probe?.title,
       itemName: item.name,
@@ -179,14 +208,21 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   // Declared before the early return: the sheet mounts with no item and gets one later, so a hook below it would change the hook count.
   const settleMorph = useMorphSettle();
+  const closeSheet = () => {
+    token.current++;
+    onClose();
+  };
   if (!it) return null;
   const adding = phase === 'adding';
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
+  const tracks = probe ? audioTracksFor(variant, probe.audioTracks) : [];
+  const selection = probe && variant ? buildSelection(probe.kind, probe, variant, audioId) : null;
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
   // `queued` adds the stream paused ("Add to queue"): it waits on Transfers under Not started.
   const start = async (queued = false) => {
     if (phase !== 'ready' || !probe || !variant) return;
+    if (!selection) return;
     if (startedRef.current) return;
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
@@ -199,8 +235,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       // The pair the probe was answered with, so the download is fetched the way the probe was.
       const ok = accepted.current;
       const startUrl = ok?.url ?? it.url;
-      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
-      if (mine !== token.current) return;
+      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) }, () => mine !== token.current);
+      if (!headers || mine !== token.current) return;
       const res = await startDownload(startUrl, {
         headers,
         ...pageUrlOption(it.pageUrl || pageUrl),
@@ -208,7 +244,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
         ...(clean ? { name: clean } : {}),
         ...saveOptions(save.target),
-        stream: buildSelection(probe.kind, probe, variant, audioId),
+        stream: selection,
         ...(queued ? { paused: true, queued: true } : {}),
       });
       if (mine !== token.current) return;
@@ -244,7 +280,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   };
 
   return (
-    <FloatingSheet visible={item != null} onClose={onClose} title={streamSheet.title} subtitle={hostOf(it.url)}>
+    <FloatingSheet visible={item != null} onClose={closeSheet} title={streamSheet.title} subtitle={hostOf(it.url)}>
       <View style={styles.body}>
         {phase === 'probing' ? (
           <View style={styles.reading} accessibilityLiveRegion="polite">
@@ -259,14 +295,16 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             <View style={styles.cards} accessibilityRole="radiogroup">
               {probe.variants.map((v) => (
                 <RadioCard
+                  disabled={adding}
                   key={v.id}
                   title={qualityLabel(v, probe.variants)}
-                  description={v.audio === 'none' ? 'No sound' : `${(v.bandwidth / 1_000_000).toFixed(1)} Mbps`}
+                  description={v.audio === 'none' ? 'No sound' : streamBitrate(v.bandwidth)}
                   icon="file"
                   selected={v.id === variantId}
                   onPress={() => {
                     haptic('select');
                     setVariantId(v.id);
+                    setAudioId((current) => defaultAudio(audioTracksFor(v, probe.audioTracks), current));
                   }}
                 />
               ))}
@@ -275,10 +313,11 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               <>
                 <Text style={styles.label}>{streamSheet.audio}</Text>
                 <View style={styles.cards} accessibilityRole="radiogroup">
-                  {probe.audioTracks.map((t, i) => (
+                  {tracks.map((t) => (
                     <RadioCard
+                      disabled={adding}
                       key={t.id}
-                      title={audioLabel(t, i)}
+                      title={audioLabel(t, probe.audioTracks.indexOf(t))}
                       description=""
                       icon="play"
                       selected={t.id === audioId}
@@ -290,6 +329,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                   ))}
                 </View>
               </>
+            ) : variant?.audio === 'separate' && variant.audioTrackIds && tracks.length === 1 && probe.audioTracks.length > 1 ? (
+              <NoteRow text={`${streamSheet.audio} · ${audioLabel(tracks[0], probe.audioTracks.indexOf(tracks[0]))}`} />
             ) : null}
             <TextField
               onSurface
@@ -311,7 +352,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         ) : null}
 
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
+        <NoSpaceBanner admission={space} leave={(go) => { closeSheet(); afterSheetCloses(go); }} />
         {message ? <Banner tone="danger" title={message} /> : null}
 
         <View style={styles.footer}>
@@ -323,7 +364,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               size="lg"
               fullWidth
               loading={adding && queuedAdd}
-              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || !variant || save.blocked}
+              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || !variant || !selection || save.blocked}
               onPress={() => void start(true)}
             />
           )}
@@ -338,10 +379,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               disabled={adding}
             />
             {phase === 'error' ? (
-              canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={onClose} />
+              canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={closeSheet} />
             ) : (
               <View style={styles.startCell}>
-                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || doesntFit || save.blocked} onPress={() => void start()} />
+                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked} onPress={() => void start()} />
               </View>
             )}
           </View>

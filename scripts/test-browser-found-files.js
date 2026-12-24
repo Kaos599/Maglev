@@ -15,6 +15,12 @@ function check(name, cond, extra) {
   }
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+// Expand the shared title function before extracting either Kotlin script template.
+function pageScanSource() {
+  const source = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+  const title = /const val PLAYER_TITLE_JS = """([\s\S]*?)"""/.exec(source)[1].split("${'$'}").join('$');
+  return source.replaceAll('$PLAYER_TITLE_JS', () => title);
+}
 const mk = (id, over = {}) => ({
   id, url: `https://cdn.test/${id}.mp4`, kind: 'video', mime: 'video/mp4', ext: 'mp4', name: `${id}.mp4`,
   size: null, width: null, height: null, source: 'network', stream: null, pageUrl: 'https://site.test/a', pageTitle: 'A', ...over,
@@ -59,6 +65,35 @@ async function main() {
       url, name: url.split('?')[0].split('/').pop(), kind: 'video', mime: 'application/vnd.apple.mpegurl', ext: 'm3u8', stream: 'hls',
       source: 'stream-sniff', pageUrl: 'https://animex.test/watch/dandadan-1', pageTitle: 'Dandadan Episode 1 - AnimeX', ...over,
     });
+    const network = sniff('a', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Video Player' });
+    const player = { ...network, source: 'page', playerTitle: 'Orchard reel' };
+    for (const hits of [[network, player], [player, network]]) {
+      const rows = f.mergeFound([], hits);
+      check('one stream keeps its player title regardless of discovery order',
+        rows.length === 1 && rows[0].playerTitle === 'Orchard reel' && rows[0].name === 'master.m3u8');
+    }
+    check('the player identifies the video even on a generic page',
+      d.preferredStreamName({ playerTitle: player.playerTitle, itemPageTitle: 'Video Player' }) === 'Orchard reel');
+    check('a URL or generic player label cannot replace the actual page title',
+      ['Video Player', 'https://cdn.test/secret', 'Play video'].every(playerTitle =>
+        d.preferredStreamName({ playerTitle, itemPageTitle: 'Orchard' }) === 'Orchard'));
+    check('a removed item leaves no stale player title',
+      !f.mergeFound([player], [network], ['a'])[0].playerTitle);
+    const selected = { ...network, selectedTab: 'a', selectedDocument: 'doc1', referer: 'kept' };
+    const refresh = (tab, doc, item = selected) => f.withPlayerTitle?.(item, tab, doc, [player]);
+    check('only the selected document and tab supply a late title',
+      refresh('a', 'doc1')?.playerTitle === 'Orchard reel' && refresh('a', 'doc1')?.referer === 'kept'
+        && refresh('b', 'doc1') === selected && refresh('a', 'doc2') === selected
+        && refresh('a', undefined) === selected && !refresh('a', 'doc1', { ...selected, id: 'other' }).playerTitle);
+    for (const batch of [[], [player]]) {
+      const retired = f.withPlayerTitle(selected, 'a', 'doc1', batch, [selected.id]);
+      check('a replacement frame cannot rename an earlier selection, even within one batch',
+        !retired.playerTitle && !refresh('a', 'doc1', retired).playerTitle && retired.referer === 'kept');
+    }
+    check('a competing name cannot overwrite an accepted title',
+      refresh('a', 'doc1', { ...selected, playerTitle: 'Original' })?.playerTitle === 'Original');
+    check('a placeholder gives way to a later title',
+      f.mergeFound([{ ...network, playerTitle: 'Video Player' }], [player])[0].playerTitle === 'Orchard reel');
     const megaMaster = sniff('mm', 'https://s-91.megavid.test/i/a/b/s/deeznuts.txt');
     const megaVariant = sniff('mv', 'https://s-91.megavid.test/i/a/b/s/1080p/nut-1.txt');
     const opaque = sniff('cx', 'https://cdnx.test/uwu/v1.FuVKDycOKxSMSkIRF6xJFDEISycpGjupGjVOKSgsQxuSKkV');
@@ -90,21 +125,158 @@ async function main() {
     check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
   }
   {
-    const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+    const scanKt = pageScanSource();
     const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
     const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
     check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
-      /new PerformanceObserver\(/.test(sniffJs) && /buffered: true/.test(sniffJs) && /contentType/.test(sniffJs)
+      /new PerformanceObserver\(/.test(sniffJs) && /buffered: first/.test(sniffJs) && /contentType/.test(sniffJs)
         && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
     check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
     {
+      const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(scanKt)[1];
+      const assembleSniff = (objName) => sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
+        .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
+        .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+      {
+        const grant = '12345678-0000-4000-8000-000000000001';
+        const declare = 'declare:A:' + grant;
+        const player = (tagName, attrs, sources = []) => ({
+          tagName, getAttribute: k => attrs[k] ?? null, hidden: !!attrs.hidden, offsetWidth: 320, offsetHeight: 180,
+          currentSrc: 'https://ignored.test/current.m3u8',
+          querySelectorAll: selector => selector === 'source' ? sources.map(src => ({ getAttribute: k => k === 'src' ? src : null })) : [],
+        });
+        const frame = (name = pageObject, top = false) => {
+          const sent = [], players = [], events = {}, timers = new Map();
+          let observer, reads = 0, fetches = 0, bindings = 0, id = 0;
+          const channel = { postMessage: raw => sent.push(JSON.parse(raw)) };
+          const win = { [name]: channel, innerWidth: 640, innerHeight: 360,
+            addEventListener(k, fn) { events[k] = fn; }, removeEventListener(k, fn) { if (events[k] === fn) delete events[k]; } };
+          win.top = top ? win : {};
+          const doc = { baseURI: 'https://player.test/path/', addEventListener() {},
+            querySelectorAll(selector) { reads++; return selector === 'video,audio' ? players : []; } };
+          class Mutations {
+            constructor(fn) { this.fn = fn; }
+            observe() { observer = this; }
+            disconnect() { if (observer === this) observer = null; }
+          }
+          class Timing { observe() { bindings++; } disconnect() {} }
+          new Function('window', 'document', 'PerformanceObserver', 'MutationObserver', 'setTimeout', 'clearTimeout', 'fetch', assembleSniff(name))(
+            win, doc, Timing, Mutations, (fn, ms) => { timers.set(++id, { fn, ms }); return id; }, key => timers.delete(key), () => { fetches++; });
+          const bind = data => channel.onmessage({ data });
+          const flush = () => { const batch = [...timers.values()]; timers.clear(); batch.forEach(t => t.fn()); };
+          bind('A');
+          return { win, players, timers, events, bind, flush, mutate: () => observer?.fn([]),
+            reports: () => sent.filter(m => m.declarations), reads: () => reads, bindings: () => bindings,
+            watching: () => !!observer, fetches: () => fetches };
+        };
+        for (const blocked of [frame('maglevSniff'), frame(pageObject, true)]) {
+          blocked.bind(declare);
+          check('legacy DOM ignores top and isolated grants without rebinding', !blocked.watching() && !blocked.reads() && blocked.bindings() === 1);
+        }
+        {
+          const late = frame();
+          const attrs = { src: '/reel.m3u8', title: 'Video Player' };
+          late.players.push(player('VIDEO', attrs));
+          late.bind(declare);
+          const original = late.reports().at(-1).items[0];
+          check('legacy iframe leaves room for a real title after a generic control', original.title === '');
+          for (const label of ['Loading…', 'play audio', 'player.test', 'index.m3u8', 'https://host.test/title']) {
+            attrs.title = label;
+            late.mutate(); late.flush();
+          }
+          check('placeholder changes do not send new playlist declarations', late.reports().length === 1);
+          attrs.title = '  Orchard   at Sunrise  ';
+          late.mutate(); late.flush();
+          const update = late.reports().at(-1).items[0];
+          check('a late iframe title keeps its URL and requires no network read',
+            update.url === original.url && update.title === 'Orchard at Sunrise' && !late.fetches());
+        }
+        {
+          const dup = frame();
+          dup.players.push(player('VIDEO', { src: '/same.m3u8', title: 'Video Player' }),
+            player('VIDEO', { hidden: true, class: 'ad', src: '/same.m3u8', title: 'Advertisement' }),
+            player('VIDEO', { src: '/same.m3u8', title: 'Episode 3' }),
+            player('VIDEO', { src: '/same.m3u8', title: 'Episode 4' }));
+          dup.bind(declare);
+          const rows = dup.reports().at(-1).items;
+          check('duplicate iframe sources keep the first usable non-ad title in one row',
+            rows.length === 1 && rows[0].title === 'Episode 3' && !dup.fetches());
+        }
+        {
+          const full = frame();
+          for (let i = 0; i < 9; i++) full.players.push(player('VIDEO', { src: '/' + i + '.mpd' }));
+          full.players.push(player('VIDEO', { src: '/7.mpd', title: 'Final chapter' }));
+          full.bind(declare);
+          const rows = full.reports().at(-1).items;
+          check('a full iframe snapshot accepts a title for the eighth URL without adding a ninth',
+            rows.length === 8 && rows[7].url.endsWith('/7.mpd') && rows[7].title === 'Final chapter');
+        }
+        const f = frame();
+        f.bind('declare:old:' + grant);
+        f.bind('declare:A:invalid');
+        f.bind('withdraw:old');
+        check('legacy DOM waits for the current owner and a UUID', !f.watching() && !f.reads() && f.bindings() === 1);
+        f.bind(declare);
+        f.players.push(player('VIDEO', { src: 'main.M3U8?x=1', title: 'Film' }, ['main.M3U8?x=1', '/alt.mpd']),
+          player('AUDIO', { src: '/sound.mpd', title: 'Radio' }, ['//cdn.test/s.m3u8']),
+          player('VIDEO', { src: 'blob:https://player.test/a.mpd' }, ['movie.mp4?x=.mpd', 'data:,a.mpd', 'opaque', 'https://user@cdn.test/private.mpd']),
+          player('VIDEO', { hidden: true, class: 'ad', src: 'ad.m3u8' }),
+          player('AUDIO', { 'data-maglev-hid': '1' }, ['hidden.mpd']));
+        for (let i = 0; i < 100; i++) f.mutate();
+        check('legacy DOM coalesces delayed mutations', f.timers.size === 1 && [...f.timers.values()][0].ms > 0 && f.reads() === 1);
+        f.flush();
+        const expected = ['https://player.test/path/main.M3U8?x=1', 'https://player.test/alt.mpd', 'https://player.test/sound.mpd', 'https://cdn.test/s.m3u8'];
+        check('legacy DOM reports unique explicit child playlists and player titles only', JSON.stringify(f.reports().at(-1)) ===
+          JSON.stringify({ declarations: grant, items: expected.map((url, i) => ({ url, title: i < 2 ? 'Film' : 'Radio' })) }));
+        const count = f.reports().length;
+        f.bind(declare);
+        check('legacy DOM repeats the full snapshot on Scan again', f.reports().length === count + 1 && f.reports().at(-1)?.items.length === 4);
+        f.bind('withdraw:old');
+        f.players.length = 0;
+        f.mutate(); f.flush();
+        check('legacy DOM removal sends an empty snapshot', f.reports().length === count + 2 && f.reports().at(-1)?.items.length === 0);
+        f.players.push(player('VIDEO', { src: '/' + 'x'.repeat(2040) + '.mpd', title: 'x'.repeat(150) },
+          Array.from({ length: 12 }, (_, i) => i + '.mpd')));
+        f.mutate(); f.flush();
+        const rows = f.reports().at(-1)?.items;
+        check('legacy DOM bounds absolute URLs, titles and rows without fetching', rows?.length === 8 &&
+          rows.every((row, i) => row.url === 'https://player.test/path/' + i + '.mpd' && row.title.length === 120) && !f.fetches());
+        f.win.innerWidth = 1;
+        f.events.resize?.(); f.flush();
+        check('legacy DOM withdraws rows in a tiny frame', f.reports().at(-1)?.items.length === 0);
+        const rotated = frame();
+        rotated.bind(declare);
+        rotated.mutate();
+        const stale = [...rotated.timers.values()][0];
+        const nextGrant = grant.slice(0, -1) + '2';
+        rotated.bind('declare:A:' + nextGrant);
+        stale?.fn();
+        check('legacy DOM a fresh grant invalidates pending scans', rotated.reads() === 2 &&
+          rotated.reports().length === 2 && rotated.reports().at(-1).declarations === nextGrant);
+        rotated.mutate(); rotated.flush();
+        check('legacy DOM unchanged mutations do not repeat the snapshot', rotated.reads() === 3 && rotated.reports().length === 2);
+        for (const stop of ['withdraw:A', 'B', 'pagehide']) {
+          const session = frame();
+          session.bind(declare);
+          session.mutate();
+          const pending = [...session.timers.values()][0];
+          if (stop === 'pagehide') session.events.pagehide({ isTrusted: true });
+          else session.bind(stop);
+          const before = session.reads();
+          pending?.fn();
+          session.mutate(); session.flush();
+          check('legacy DOM cancels pending work on ' + stop, !!pending && !session.watching() && !session.events.resize &&
+            session.reads() === before && session.bindings() === (stop === 'B' ? 2 : 1));
+        }
+      }
       // Runs the real script against a fake page whose WebView leaves contentType off resource timing, so every
       // fetched address is probed with a header-only fetch.
       const run = async (typeFor, hang, objName = 'maglevSniff') => {
         const sent = [];
         let observer = null, started = 0, live = 0, peak = 0;
         const timers = [];
-        class Observer { constructor(cb) { observer = cb; } observe() {} }
+        const buffering = [];
+        class Observer { constructor(cb) { observer = cb; } observe(opts) { buffering.push(opts.buffered); } disconnect() {} }
         function Timing() {}
         const fetchFake = (u, init) => new Promise((resolve, reject) => {
           started++; live++; peak = Math.max(peak, live);
@@ -114,15 +286,280 @@ async function main() {
           resolve({ headers: { get: () => typeFor(u) } });
         });
         class Abort { constructor() { const l = []; this.signal = { addEventListener: (_, f) => l.push(f) }; this.abort = () => l.splice(0).forEach((f) => f()); } }
-        const win = { [objName]: { postMessage: (m) => sent.push(JSON.parse(m)) } };
-        const doc = { addEventListener() {} };
+        const channel = { postMessage: (m) => sent.push(JSON.parse(m)) };
+        const events = {};
+        const win = { [objName]: channel, addEventListener(k, fn) { events[k] = fn; } };
+        const doc = { addEventListener(k, fn) { events[k] = fn; } };
         const fakeTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
-        const body = sniffJs.replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
-          .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        const body = assembleSniff(objName);
         new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
           win, doc, Observer, Timing, fetchFake, Abort, fakeTimeout, () => {});
-        return { win, sent, timers, started: () => started, peak: () => peak, feed: (names) => observer(({ getEntries: () => names.map((name) => ({ name, initiatorType: 'fetch' })) })) };
+        const bind = data => channel.onmessage?.({ data });
+        const ready = sent[0]?.ready;
+        if (ready) { sent.shift(); bind('A'); }
+        const feed = (names) => observer(({ getEntries: () => names.map(name => ({ name, initiatorType: 'fetch' })) }));
+        return { win, sent, timers, bind, ready, buffering,
+          blob: () => events.play({ target: { tagName: 'VIDEO', src: 'blob:local' } }), fire: key => events[key]?.({ isTrusted: true, persisted: true }),
+          capture: () => observer, started: () => started, peak: () => peak, feed };
       };
+      // Modern resource timing can be present and still describe a playlist as CSS or plain text.
+      const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false) => {
+        const sent = [], calls = [], events = {};
+        let observe;
+        class Observer { constructor(cb) { observe = cb; } observe() {} disconnect() {} }
+        class Timing { get contentType() { return ''; } }
+        const channel = { postMessage: raw => {
+          if (raw.startsWith('confirm:')) {
+            if (raw.startsWith('confirm:two:')) channel.onmessage({ data: raw });
+            return;
+          }
+          sent.push(JSON.parse(raw));
+        } };
+        const win = { navigation: { addEventListener(k, fn) { events[k] = fn; } }, [objName]: channel, addEventListener(k, fn) { events[k] = fn; } };
+        win.top = ['child', 'lateChild'].includes(changePage) ? {} : win;
+        win.location = { href: 'https://site.test/a' };
+        const buffered = [];
+        win.performance = { getEntriesByType: () => buffered };
+        const doc = { addEventListener(k, fn) { events[k] = fn; } };
+        const get = async (url, init) => {
+          calls.push({ url, init });
+          const data = response(url, init);
+          if (data instanceof Response) return data;
+          return new Response(data, { headers: { 'content-type': 'text/plain' } });
+        };
+        const body = assembleSniff(objName);
+        new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', body)(
+          win, doc, Observer, legacy ? class {} : Timing, get);
+        const play = () => events.play({ target: { tagName: 'VIDEO', currentSrc: 'blob:player' } });
+        if (changePage === 'early') play();
+        if (['lateChild', 'lateTop'].includes(changePage)) {
+          play();
+          channel.onmessage({ data: changePage === 'lateTop' ? 'history:bind:two:/a' : 'history:two' });
+          observe({ getEntries: () => [{name:'https://cdn.test/old.mpd', contentType:'application/dash+xml', startTime:0}] });
+          observe({ getEntries: () => [{name:'https://cdn.test/new.mpd', contentType:'application/dash+xml', startTime:performance.now()}] });
+          return { sent, hits: sent.filter(m => m.t === 'm') };
+        }
+        if (changePage === 'initial') {
+          channel.onmessage({ data: 'bind:old:/a' });
+          const old = { name: 'https://cdn.test/old.mpd', contentType: 'application/dash+xml', startTime: 0 };
+          win.location.href = 'https://site.test/b';
+          events.currententrychange({ from: { url: 'https://site.test/a' } });
+          win.location.href = 'https://site.test/a';
+          events.currententrychange({ from: { url: 'https://site.test/b' } });
+          buffered.push(old, { ...old, name: 'https://cdn.test/new.mpd', startTime: performance.now() });
+          channel.onmessage({ data: 'confirm:old:0' });
+          observe?.({ getEntries: () => buffered });
+          channel.onmessage({ data: 'bind:two:/a' });
+          observe({ getEntries: () => buffered });
+          return { hits: sent.filter(m => m.t === 'm') };
+        }
+        channel.onmessage({ data: 'one' });
+        const feed = list => observe({ getEntries: () => list.map(([name, contentType, initiatorType = 'xmlhttprequest', startTime]) =>
+          ({ name, contentType, initiatorType, startTime, responseStatus: 200 })) });
+        if (changePage === 'before') channel.onmessage({ data: 'two' });
+        feed(beforePlay);
+        check('only the existing header check can run before a blob appears', calls.length === (legacy ? Math.min(3, beforePlay.length) : 0) && calls.every(c => !c.init.headers.Range && c.init.headers.Accept.startsWith('application/vnd.apple.mpegurl')));
+        if (['route', 'gap', 'rapid', 'child'].includes(changePage)) {
+          const from = { url: win.location.href };
+          win.location.href = 'https://site.test/b';
+          events.currententrychange?.({from});
+          if (changePage === 'rapid') {
+            win.location.href = 'https://site.test/c?q=a%2Fb';
+            events.currententrychange({ from: { url: 'https://site.test/b' } });
+            channel.onmessage({ data: 'bind:old:/c?q=a%2Fb' });
+            win.location.href = 'https://site.test/b';
+            events.currententrychange({ from: { url: 'https://site.test/c?q=a%2Fb' } });
+            win.location.href = 'https://site.test/c?q=a%2Fb';
+            events.currententrychange({ from: { url: 'https://site.test/b' } });
+          }
+          const started = performance.now();
+          if (changePage === 'gap' || changePage === 'rapid') {
+            buffered.push(...afterPlay.map(([name, contentType]) => ({name, contentType, startTime: started, initiatorType: 'fetch'})));
+            observe({ getEntries: () => buffered });
+            afterPlay = [];
+          }
+          await new Promise(r => setTimeout(r, 4));
+          if (changePage === 'rapid') {
+            channel.onmessage({ data: 'confirm:old:2' });
+            channel.onmessage({ data: 'bind:old:/c?q=a%2Fb' });
+            channel.onmessage({ data: 'bind:stale:/b' });
+            channel.onmessage({ data: 'bind:decoded:/c?q=a/b' });
+            channel.onmessage({ data: 'bind:two:/c?q=a%2Fb' });
+          } else channel.onmessage({ data: 'two' });
+          afterPlay = afterPlay.map(([name, type]) => [name, type, 'fetch', started]);
+        }
+        if (changePage !== 'early') play();
+        channel.onmessage({ data: ['before', 'route', 'gap', 'rapid', 'child'].includes(changePage) ? 'inspect:two' : 'inspect:one' });
+        if (changePage === 'hide') channel.onmessage({ data: 'suspend:one' });
+        feed(afterPlay);
+        if (changePage === 'hide') {
+          const hidden = calls.length;
+          channel.onmessage({ data: 'inspect:one' });
+          feed([['https://cdn.test/overflow.txt', 'text/plain']]);
+          await new Promise(r => setTimeout(r, 30));
+          return { hidden, calls, hits: sent.filter(m => m.t === 'm') };
+        }
+        if (changePage === true) channel.onmessage({ data: 'two' });
+        await new Promise(r => setTimeout(r, 25));
+        return { calls, hits: sent.filter(m => m.t === 'm') };
+      };
+      for (const world of ['maglevSniff', '_mgq7Zk3x9']) {
+        const css = ['https://static.test/master.css', 'text/css'];
+        const txt = ['https://static.test/variant.txt', 'text/plain', 'fetch'];
+        const html = ['https://static.test/other', 'text/html'];
+        const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nvariant.txt\n';
+        const checkBody = url => url === css[0] ? master : url === txt[0]
+          ? '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsegment.jpg\n' : '<html>#EXTM3U</html>';
+        const r = await masked(world, [css], [txt, html, css, ['https://static.test/style.css', 'text/css', 'link']], checkBody);
+        check(world + ' discovers masked master before play and variant after play without accepting HTML',
+          r.hits.length === 2 && [css, txt].every(([url]) => r.hits.some(m => m.u === url && m.m === 'application/vnd.apple.mpegurl')));
+        check(world + ' bounded probes omit credentials, redirects, ordinary stylesheets and duplicate requests',
+          r.calls.length === 3 && r.calls.every(({ init }) => init.credentials === 'omit' && init.redirect === 'error' && init.referrerPolicy === 'no-referrer' && init.headers.Range === 'bytes=0-4095' && init.headers.Accept.startsWith('application/vnd.apple.mpegurl') && init.signal));
+        const scripts = Array.from({length: 8}, (_, i) => ['https://cdn.test/s' + i + '.js', 'application/javascript']);
+        const priority = await masked(world, scripts, [css], checkBody);
+        check(world + ' ordinary script requests leave room for later playlists', priority.hits[0]?.u === css[0]);
+        const old = Array.from({length: 8}, (_, i) => ['https://cdn.test/p' + i, 'text/plain']);
+        const next = await masked(world, old, [css, ['https://cdn.test/direct.mpd', 'application/dash+xml']], checkBody, 'route');
+        check(world + ' a new route receives its budget and keeps requests started before native binding',
+          next.calls.length === 1 && next.hits.length === 2 && next.hits.every(m => m.n === 'two'));
+        const direct = await masked(world, [], [['https://cdn.test/direct.m3u8','text/plain']], checkBody);
+        check(world + ' a known manifest suffix needs no extra requests', !direct.calls.length);
+        const pair = [css, ['https://cdn.test/direct.mpd', 'application/dash+xml']];
+        const gap = await masked(world, [], pair, checkBody, 'gap');
+        check(world + ' requests completed during native rebinding belong only to the new page',
+          gap.hits.length === 2 && gap.hits.every(m => m.n === 'two') && gap.calls.length === 1);
+        for (const timing of ['lateChild', 'lateTop']) {
+          const late = await masked(world, [], [], checkBody, timing);
+          check(world + ' discards pre-route blobs and buffered media on ' + timing,
+            !late.sent.some(m => m.t === 'b') && late.hits.length === 1 && late.hits[0].u.endsWith('/new.mpd') && late.hits[0].n === 'two');
+        }
+        const suspended = await masked(world, old.slice(0, 7), [txt], () => master, 'hide');
+        check(world + ' hiding cancels queued and in-flight probes without refunding reservations',
+          suspended.hidden === 3 && suspended.calls.length === 4 && suspended.calls.slice(0, 3).every(c => c.init.signal.aborted) &&
+          suspended.hits.length === 1 && suspended.hits[0].u === txt[0]);
+        const initial = await masked(world, [], [], checkBody, 'initial');
+        check(world + ' a route change during first confirmation retires the initial timing buffer',
+          initial.hits.length === 1 && initial.hits[0].n === 'two' && initial.hits[0].u.endsWith('/new.mpd'));
+        const rapid = await masked(world, [], pair, checkBody, 'rapid');
+        check(world + ' intermediate bindings cannot consume the latest route buffer',
+          rapid.hits.length === 2 && rapid.hits.every(m => m.n === 'two') && rapid.calls.length === 1);
+        for (const suffix of ['css', 'html']) {
+          const emptyTypes = Array.from({length: 8}, (_, i) => ['https://cdn.test/s' + i + '.' + suffix, '']);
+          const later = await masked(world, emptyTypes, [txt], checkBody);
+          check(world + ' leaves room after untyped ' + suffix + ' requests', later.hits.some(m => m.u === txt[0]));
+        }
+        const child = await masked(world, [], pair, checkBody, 'child');
+        check(world + ' a child history change is never a cutoff for an outer document', !child.hits.length && !child.calls.length);
+        for (const type of ['text/html', 'text/css']) {
+          const assets = Array.from({ length: 8 }, (_, i) => ['https://cdn.test/a' + i, type]);
+          const later = await masked(world, assets, [txt], checkBody);
+          check(world + ' leaves room after ' + type + ' bursts', later.hits.some(m => m.u === txt[0]));
+        }
+        const legacyHeaders = await masked(world, [txt], [], checkBody, false, true);
+        check(world + ' legacy checks preserve missing referrers', legacyHeaders.calls[0]?.init.referrerPolicy === 'no-referrer');
+        const early = await masked(world, [css], [], checkBody, 'early');
+        check(world + ' the first document keeps a blob signaled before binding', early.hits.length === 1);
+        for (const badBody of ['#EXTM3U\n#EXT-X-TARGETDURATION:4\n', '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\n',
+          '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"/>', '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>',
+          '#EXTM3U\n#EXT-X-TARGETDURATION:invalid\n', '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" bogus>']) {
+          const malformed = await masked(world, [txt], [], () => badBody);
+          check(world + ' malformed tags cannot prove a playlist', !malformed.hits.length);
+        }
+        const full = await masked(world, Array.from({ length: 50 }, (_, i) => ['https://cdn.test/' + i, 'application/dash+xml']), [css], checkBody);
+        check(world + ' no body reads when the report budget is spent', full.calls.length === 0);
+        const headers = await run(u => u.endsWith('/39') ? 'application/dash+xml' : 'text/plain', false, world);
+        headers.feed(Array.from({ length: 40 }, (_, i) => 'https://cdn.test/' + i));
+        await new Promise(r => setTimeout(r, 20));
+        check(world + ' fallback reservations preserve all forty legacy header checks', headers.started() === 40 && headers.sent.some(m => m.u.endsWith('/39')));
+        const explicit = await masked(world, [css, [css[0], 'application/vnd.apple.mpegurl']], [], checkBody);
+        check(world + ' explicit MIME wins over a pending check', explicit.hits.length === 1 && explicit.calls.length === 0);
+        const oldRequest = await masked(world, [[...css, 'fetch', 0]], [], checkBody, 'before');
+        check(world + ' a request started on the old route is never adopted by the new observer', !oldRequest.calls.length && !oldRequest.hits.length);
+        const reuse = await masked(world, [[...css, 'fetch', 0]], [[...css, 'fetch', performance.now() + 1000]], checkBody, 'before');
+        check(world + ' the same URL fetched on the new route can be discovered', reuse.calls.length === 1 && reuse.hits[0]?.n === 'two');
+        for (const invalid of ['<MPD data-xmlns="urn:mpeg:dash:schema:mpd:2011">', `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011'>`, `<MPD attr=' xmlns="urn:mpeg:dash:schema:mpd:2011"'>`]) {
+          const bad = await masked(world, [txt], [], () => invalid);
+          check(world + ' only a real DASH namespace counts', !bad.hits.length);
+        }
+        const mpd = '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011">';
+        for (const [prefix, expected] of [
+          [mpd + '<x><Period/></x></MPD>', false],
+          [mpd + '<Period xmlns="urn:other"/></MPD>', false],
+          [mpd + '<Period bogus></Period></MPD>', false],
+          [mpd + '<BaseURL>media/</BaseURL><Period id="1"><AdaptationSet/>', true],
+          ['#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9,BANDWIDTH=4\na.m3u8\n', false],
+          [mpd + '<![CDATA[<Period/>]]></MPD>', false],
+          [mpd + '<!-- </MPD> --><Period/></MPD>', true],
+          ['#EXTM3U\n#EXT-X-I-FRAME-STREAM-INF:URI="low.m3u8",BANDWIDTH=50000\n', true],
+          ['#EXTM3U\n#EXT-X-STREAM-INF:CODECS="avc1,BANDWIDTH=5,mp4a"\na.m3u8\n', false],
+        ]) {
+          const result = await masked(world, [txt], [], () => prefix);
+          check(world + ' counts only real tags and attributes regardless of order', Boolean(result.hits.length) === expected, prefix);
+        }
+        const complete = await masked(world, [txt], [], () => new Response(master.trim(), {
+          status: 206, headers: { 'Content-Range': 'bytes 0-' + (master.trim().length - 1) + '/' + master.trim().length },
+        }));
+        check(world + ' a complete range can end without a newline', complete.hits.length === 1);
+        const partial = await masked(world, [txt], [], () => new Response(master.trim(), {
+          status: 206, headers: { 'Content-Range': 'bytes 0-' + (master.trim().length - 1) + '/100' },
+        }));
+        check(world + ' partial HTTP response cannot finish an incomplete URI', !partial.hits.length);
+        const typed = await masked(world, [txt], [], () => new Response(master, {
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        }), false, true);
+        check(world + ' a positive legacy header finishes before a second request starts',
+          typed.hits.length === 1 && typed.calls.length === 1);
+        const burst = Array.from({length: 48}, (_, i) => ['https://cdn.test/data' + i, '']);
+        const proven = await masked(world, burst, [], url => new Response(master, {
+          headers: { 'content-type': /data[012]$/.test(url) ? 'application/vnd.apple.mpegurl' : 'text/plain' },
+        }), false, true);
+        check(world + ' successful headers do not consume unused body requests',
+          proven.calls.length === 40 && proven.calls.filter(c => c.init.headers.Range).length === 5);
+        const busy = await masked(world, [txt, ...burst], [], checkBody, false, true);
+        check(world + ' pending legacy headers leave room for authorized playlist evidence',
+          busy.hits.some(m => m.u === txt[0]) && busy.calls.length === 40 && busy.calls.filter(c => c.init.headers.Range).length === 8);
+        const legacy = await masked(world, [txt], [], checkBody, false, true);
+        check(world + ' a WebView missing timing types recognizes a mislabeled text playlist', legacy.hits.length === 1);
+        const stale = await masked(world, [css], [], checkBody, true);
+        check(world + ' old body evidence is discarded on a history change', stale.calls.length === 1 && !stale.hits.length);
+        const many = Array.from({ length: 60 }, (_, i) => ['https://static.test/f' + i, 'text/plain']);
+        const flood = await masked(world, [], many, () => ' '.repeat(5000) + master);
+        check(world + ' caps reads and ignores markers outside the prefix', flood.calls.length > 0 && flood.calls.length <= 8 && !flood.hits.length);
+        const dash = await masked(world, [txt], [], () => '<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period/></MPD>');
+        check(world + ' accepts a DASH root and namespace', dash.hits[0]?.m === 'application/dash+xml');
+        // Newer WebViews name every XML answer application/xml, a DASH list included.
+        const xml = (path, type = 'application/xml') => ['https://cdn.test/' + path, type, 'fetch'];
+        const list = '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period/></MPD>';
+        const feed = '<?xml version="1.0"?><rss version="2.0"><channel><item><enclosure url="/a.mp3"/></item></channel></rss>';
+        for (const type of ['application/xml', 'text/xml']) {
+          const found = await masked(world, [xml('manifest', type)], [], () => list);
+          check(world + ' finds a DASH list reported as ' + type, found.hits.length === 1 && found.hits[0].m === 'application/dash+xml');
+        }
+        const feeds = await masked(world, Array.from({ length: 20 }, (_, i) => xml('feed' + i)), [txt], url => url === txt[0] ? master : feed);
+        check(world + ' ordinary XML adds no row, costs two reads at most and leaves room for a playlist',
+          feeds.calls.filter(c => c.url.includes('/feed')).length === 2 && feeds.hits.length === 1 && feeds.hits[0].u === txt[0]);
+        {
+          const page = await run(() => 'text/plain', false, world);
+          const load = entries => page.capture()({ getEntries: () => entries.map(([name, initiatorType, contentType = '']) => ({ name, initiatorType, contentType })) });
+          const sent = () => page.sent.filter(m => m.t === 'a' || m.t === 'v').map(m => m.t + ' ' + m.u);
+          const song = ['https://cdn.test/stream/77', 'audio'], clip = ['https://cdn.test/media/9', 'video'];
+          load([song, clip, song]);
+          check(world + ' reports media an element loaded off the page, once each',
+            sent().join() === 'a https://cdn.test/stream/77,v https://cdn.test/media/9' && page.sent.every(m => m.n === 'A'));
+          load([['https://cdn.test/a.mp3', 'audio'], ['https://cdn.test/poster.jpg', 'video'], ['https://cdn.test/cover', 'video', 'image/webp'],
+            ['https://cdn.test/subs', 'track'], ['https://cdn.test/data', 'fetch'], ['blob:https://cdn.test/1', 'video']]);
+          check(world + ' leaves out posters, captions, script fetches and files the request already named', sent().length === 2);
+          const before = page.started();
+          load(Array.from({ length: 80 }, (_, i) => ['https://cdn.test/s/' + i, 'audio']));
+          check(world + ' reported media has its own cap and reads nothing', sent().length === 50 && page.started() === before);
+          load([['https://cdn.test/late', 'fetch', 'application/dash+xml']]);
+          check(world + ' a page full of media still reports a playlist', page.sent.at(-1).m === 'application/dash+xml');
+          page.bind('B');
+          check(world + ' media reports stay with the page that loaded them', !page.sent.some(m => m.n === 'B'));
+          page.capture()({ getEntries: () => [{ name: 'https://cdn.test/next', initiatorType: 'audio', contentType: '' }] });
+          check(world + ' a new page in the same tab gets its own allowance of media', page.sent.at(-1).n === 'B' && page.sent.at(-1).u === 'https://cdn.test/next');
+        }
+      }
       const one = await run((u) => (u.endsWith('.txt') ? 'application/vnd.apple.mpegurl; charset=utf-8' : 'text/plain'), false);
       one.feed(['https://cdnx.test/s/deeznuts.txt', 'https://cdnx.test/s/other.bin']);
       await new Promise((r) => setTimeout(r, 0));
@@ -137,6 +574,38 @@ async function main() {
         await new Promise((r) => setTimeout(r, 0));
         check('the page-world script still reports after the global is removed', page.sent.length === 1 && page.sent[0].u === 'https://cdnx.test/s/deeznuts.txt');
       }
+      for (const world of ['maglevSniff', '_mgq7Zk3x9']) {
+        const player = await run(() => 'application/dash+xml', false, world);
+        const oldObserver = player.capture();
+        const same = 'https://cdn.test/shared';
+        player.feed([same, 'https://cdn.test/old']);
+        player.bind('B');
+        check(world + ' only the initial observer consumes buffered resource timing',
+          player.buffering.join() === 'true,false');
+        oldObserver({ getEntries: () => [{ name: 'https://cdn.test/stale', initiatorType: 'fetch' }] });
+        await sleep(0);
+        check(world + ' late probe and observer cannot publish across history', player.ready && player.sent.length === 0);
+        player.feed([same]);
+        await sleep(0);
+        check(world + ' renewed request for same playlist reports once under B',
+          player.sent.length === 1 && player.sent[0].n === 'B' && player.sent[0].u === same);
+        player.blob();
+        check(world + ' blob notes carry the binding', player.sent.at(-1)?.t === 'b' && player.sent.at(-1).n === 'B');
+        player.feed(['https://cdn.test/hide']);
+        player.fire('pagehide');
+        await sleep(0);
+        check(world + ' departing page drops outstanding probes', player.sent.at(-1)?.gone === true && !player.sent.some(m => m.u?.endsWith('/hide')));
+        player.fire('pageshow');
+        player.bind('A2');
+        player.feed([same]);
+        await sleep(0);
+        check(world + ' cached document can bind again', player.sent.at(-1)?.n === 'A2');
+      }
+      const queued = await run(() => '', true);
+      queued.feed(Array.from({ length: 8 }, (_, i) => 'https://cdn.test/pending/' + i));
+      queued.bind('B');
+      queued.feed(['https://cdn.test/current']);
+      check('a new binding frees slots without launching queued old probes', queued.started() === 4 && queued.peak() === 3);
       const slow = await run(() => '', true);
       slow.feed(Array.from({ length: 10 }, (_, i) => 'https://cdnx.test/s/' + i));
       check('at most 3 probes are in flight at once', slow.started() === 3 && slow.peak() === 3);
@@ -149,7 +618,627 @@ async function main() {
         && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt)
         && /WEB_MESSAGE_LISTENER/.test(viewKt) && /addWebMessageListener\(w, StreamSniff\.PAGE_OBJECT, rules\)/.test(viewKt)
         && /addDocumentStartJavaScript\(w, StreamSniff\.PAGE_SCRIPT, rules\)/.test(viewKt));
-    check('sniffed items are tagged and logged without their query', /"stream-sniff"/.test(viewKt) && /FoundClassifier\.forLog\(url\)/.test(viewKt));
+    check('leaving private mode cannot grant an old child a scan until a fresh public navigation',
+      viewKt.includes('if (value) privateDocument = true') &&
+      /pageCommitted = false\s+privateDocument = privateMode/.test(viewKt) &&
+      /legacySniff && sniffers\[reply\] == false && active && mediaInspection && !privateMode && !privateDocument/.test(viewKt));
+    const mediaLogs = viewKt.split('\n').filter(line => line.includes('Log.i("MaglevMedia"'));
+    check('PR reports identify the source and stream type without logging even a partial playback URL',
+      /"stream-sniff"/.test(viewKt) && mediaLogs.some(line => line.includes('stream found by type')) &&
+      mediaLogs.every(line => /prBuild/.test(line) && !/url|origin|referer|header|\.message/i.test(line)) &&
+      /mediaInspection && !privateMode && !privateDocument && inspections\.size < 2 && inspections\.add\(reply\)\) \{\s*if \(active\) syncInspections/.test(viewKt) &&
+      /active && mediaInspection && !privateMode && !privateDocument\) \{\s*runCatching \{ reply.postMessage\("inspect:\$documentId"\)/.test(viewKt));
+    check('visibility changes suspend pending inspections before delayed WebView pause',
+      /active = value\s*archiveHandoff.clear\(\)\s*if \(destroyed\) return\s*syncInspections\(\)\s*applyActive/.test(viewKt) &&
+      viewKt.includes('reply.postMessage("suspend:$documentId")') && viewKt.includes('if (historyChanged) "history:$message"'));
+    check('inspection requests do not overwrite the player request or add a missing referrer',
+      /accept == StreamSniff.INSPECTION_ACCEPT/.test(viewKt) && /noReferer = seen != null && referer == null/.test(viewKt));
+    check('media an element loaded with no Referer gets none made up later',
+      /referer = seen\.referer, userAgent = ua, noReferer = seen\.referer == null/.test(viewKt.slice(viewKt.indexOf('fun onMediaLoaded'))));
+    check('only a stream selected from an ordinary tab opts into probe diagnostics',
+      /mediaDiagnostics=\{streamItem\?\.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite\}/.test(read('app/browser.tsx')));
+    const engine = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
+    const probeLog = engine.split('\n').find(line => line.includes('Log.i("MaglevMedia", "probe '));
+    check('PR probe reports contain outcome and numeric status only',
+      /ctx\?\.packageName == "com\.maglev\.pr" && options\["mediaDiagnostics"\] == true/.test(engine) &&
+      !!probeLog && /probe ok=\$ok status=\$status/.test(probeLog) && !/url|message|headers|options/i.test(probeLog));
+  }
+
+  {
+    // The every-frame scan: the real script text, assembled the way Kotlin assembles it, run against a fake page.
+    const scanKt = pageScanSource();
+    const frameKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FrameScan.kt');
+    const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
+    const sourcesTpl = /internal fun sources\(max: Int[\s\S]*?return """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+    const wrapper = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(frameKt)?.[1] ?? '';
+    // Kotlin writes a JS `$` as ${'$'} inside its raw strings.
+    const unescape = (s) => s.split("${'$'}").join('$');
+    const assemble = (objName) => {
+      const sources = unescape(sourcesTpl)
+        .replace(/\$max/g, '100')
+        .replace('$post', /post = "(function post.*)"/.exec(wrapper)[1])
+        .replace('$scanExtra', '')
+        .replace('$after', '')
+        .replace(/\$frame/g, 'true');
+      // A function as the replacement: the sources hold JS `$` regex ends, which a replacement string would read.
+      return unescape(wrapper).replace(/^\$\{PageScan\.sources\(.*\)\}$/m, () => sources).replace(/\$obj/g, objName);
+    };
+    const el = (tag, attrs = {}, text = '') => ({
+      tagName: tag.toUpperCase(), textContent: text, currentSrc: attrs.currentSrc ?? '',
+      naturalWidth: attrs.naturalWidth ?? 0, naturalHeight: attrs.naturalHeight ?? 0, srcset: attrs.srcset ?? '', src: attrs.src ?? '',
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      querySelectorAll: () => [],
+    });
+    const run = (objName = 'maglevFrameScan', { mainFrame = false, width = 800, height = 600, page = 'https://blog.test/post', selectors = {}, images = [] } = {}) => {
+      const sent = [];
+      const events = {}, pending = [];
+      const win = { innerWidth: width, innerHeight: height, addEventListener(k, cb) { events[k] = cb; } };
+      win[objName] = { postMessage: (m) => sent.push(JSON.parse(m)) };
+      win.top = mainFrame ? win : {};
+      const doc = { baseURI: page, documentElement: null, images, addEventListener() {}, querySelectorAll: (s) => selectors[s] ?? [] };
+      new Function('window', 'document', 'MutationObserver', 'setTimeout', assemble(objName))(
+        win, doc, class { observe() {} }, fn => pending.push(fn));
+      const bind = nonce => win[objName].onmessage?.({ data: nonce });
+      if (sent[0]?.ready) { sent.shift(); bind('docA'); }
+      return { win, sent, bind, fire: (event, detail) => events[event]?.(detail), rescan: () => { events.resize(); pending.splice(0).forEach(fn => fn()); } };
+    };
+    const items = (r) => r.sent.flatMap((m) => m.items);
+    const video = (attrs) => el('video', attrs);
+    {
+      for (const title of ['Ep.12', 'S01.E02', 'Part.2', '第十二集']) {
+        const row = run(undefined, { selectors: { 'video,audio': [video({ src: '/a/master.m3u8', title })] } });
+        check('episode titles remain usable: ' + title, items(row)[0].pt === title);
+      }
+      for (const title of ['…', 'Blog', 'www.blog', 'Video Player\u200B', '192.0.2.1/watch', '.Video Player.', 'blog.test', 'blog.test/path', 'Loading...', 'Video Player', 'blob:https://blog.test/id']) {
+        const attrs = { src: '/a/master.m3u8', title };
+        const row = run(undefined, { selectors: { 'video,audio': [video(attrs)] } });
+        attrs.title = 'Episode 12';
+        row.rescan();
+        check('ignored hint does not consume a title slot: ' + title,
+          !items(row)[0].pt && items(row)[1]?.pt === 'Episode 12');
+      }
+      const attrs = { src: '/a/master.m3u8', title: 'Video Player' };
+      const player = video(attrs);
+      const row = run(undefined, { selectors: { 'video,audio': [player] } });
+      attrs.title = 'Orchard reel';
+      row.rescan();
+      attrs.title = 'Competitor';
+      row.rescan();
+      check('a late player title reuses the slot and is sent once',
+        items(row).length === 2 && !items(row)[0].pt && items(row)[1].pt === 'Orchard reel' && items(row)[0].slot === items(row)[1].slot);
+      const source = el('source', { src: '/b/master.m3u8' });
+      source.parentElement = player;
+      player.querySelectorAll = () => [source];
+      row.rescan();
+      check('a source inherits the owning player title', items(row).at(-1).pt === attrs.title);
+      const ld = el('script', { type: 'application/ld+json' }, JSON.stringify({ '@type': 'VideoObject', name: 'Night walk', contentUrl: '/c/index.m3u8' }));
+      const structured = run(undefined, { selectors: { script: [ld] } });
+      check('structured video names stay on their content URL', items(structured)[0]?.pt === 'Night walk');
+    }
+
+
+    {
+      // A load can start while evaluateJavascript still sees the outgoing DOM.
+      const mainScan = (page, selectors, nonce) => {
+        const template = /private fun mainScript\(nonce: String\): String = """([\s\S]*?)"""/.exec(scanKt)[1];
+        const [, extra, after] = /scanExtra = "(.*)", after = "(.*)"\)}/.exec(template);
+        const sources = unescape(sourcesTpl).replace(/\$max/g, '500').replace(/\$frame/g, 'false')
+          .replace('$post', /post: String = "(function post.*)"/.exec(scanKt)[1])
+          .replace('$scanExtra', extra).replace('$after', after.replaceAll('\\n', '\n'));
+        const script = template.replace('$nonce', nonce).replace(/^\$\{sources\(.*\)\}$/m, () => sources);
+        const reports = [];
+        const win = { MaglevScan: { report: m => reports.push(JSON.parse(m)) }, addEventListener() {} };
+        const doc = { URL: page, baseURI: page, images: [], addEventListener() {}, querySelectorAll: s => selectors[s] ?? [] };
+        new Function('window', 'document', 'setTimeout', script)(win, doc, () => {});
+        return reports.flatMap(r => r.items.map(item => ({ ...item, documentUrl: r.documentUrl })));
+      };
+      const root = 'http://127.0.0.1:8765/', history = root + 'history/';
+      const outgoing = { 'video,audio': [video({ src: 'media.pho' })] };
+      const links = { 'a[href]': Array.from({ length: 100 }, (_, i) => el('a', { href: 'history-' + i + '.txt' })) };
+      const oldLinks = { 'a[href]': links['a[href]'].slice(0, 25) };
+      const stale = mainScan(root, oldLinks, 'next');
+      check('all 25 outgoing documents identify their actual DOM even under a new token',
+        stale.length === 25 && stale.every(e => e.documentUrl === root));
+      const start = viewKt.split('override fun onPageStarted(')[1].split('override fun onPageCommitVisible(')[0];
+      const atStart = start.includes('injectScripts(view)') ? mainScan(root, outgoing, 'next') : [];
+      const atCommit = mainScan(history, links, 'next');
+      check('previous document really reports the disguised video', mainScan(root, outgoing, 'old')[0]?.u === root + 'media.pho');
+      check('history gets exactly its 100 documents without the outgoing video',
+        atStart.length === 0 && atCommit.length === 100 && atCommit.every(e => e.u.startsWith(history)));
+      const lateItem = mk('pho', { pageUrl: root, url: root + 'media.pho', source: 'page' });
+      check('late previous-page rows cannot refill the history tray', f.mergeFound([], [lateItem], [], history).length === 0);
+      check('a current fragment and a direct playlist arriving before navigation survive',
+        f.mergeFound([], [mk('doc', { pageUrl: history + '#part' }), mk('pl', { pageUrl: root + 'a.m3u8', url: root + 'a.m3u8', stream: 'hls' })], [], history).length === 2);
+      const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
+      const old = mk('shared', { referer: 'https://left.test/', source: 'page' });
+      const replacement = { ...old, referer: 'https://replacement.test/' };
+      for (const flushed of [false, true]) {
+        const rows = f.mergeFound(flushed ? [old] : [], flushed ? [replacement] : [old, replacement]);
+        const headers = await buildDownloadHeaders(rows[0], async () => null, { stream: true });
+        check('surviving Referer and Origin ' + (flushed ? 'after flush' : 'before flush'),
+          rows.length === 1 && headers.Referer === replacement.referer && headers.Origin === 'https://replacement.test');
+      }
+      check('explicit null clears the frame origin, omitted fields preserve it',
+        f.mergeFound([old], [{ ...old, referer: null }])[0].referer === null &&
+        f.mergeFound([old], [mk('shared')])[0].referer === old.referer);
+    }
+    const main = run('maglevFrameScan', { mainFrame: true, selectors: { 'video,audio': [video({ src: 'https://cdn.test/a.mp4' })] } });
+    check('the frame scan stays out of the main frame', main.sent.length === 0);
+    const swapping = [video({ src: '/a.mp4' })];
+    const late = run('maglevFrameScan', { selectors: { 'video,audio': swapping } });
+    const visible = nonce => {
+      const rows = new Map();
+      for (const msg of late.sent.filter(m => m.n === nonce)) {
+        msg.items.forEach(i => rows.set(i.slot ?? i.u, new URL(i.u).pathname));
+        if (msg.live) for (const key of rows.keys()) if (!msg.live.includes(key)) rows.delete(key);
+      }
+      return [...rows.values()].join();
+    };
+    for (const [route, path] of [['B', '/b.mp4'], ['A2', '/a.mp4']]) {
+      late.bind(route);
+      swapping[0] = video({ src: path });
+      late.rescan();
+      check('rebind before DOM replacement keeps only the live video on ' + route, visible(route) === path);
+    }
+    swapping.length = 0;
+    late.rescan();
+    check('an empty frame withdraws the last declaration', visible('A2') === '');
+    // Use the actual observers and their filters. Replay one animation tick per timer window.
+    const checkPlayers = (label, script, frame) => {
+      const sent = [], timers = [];
+      const report = m => sent.push(JSON.parse(m));
+      const win = { innerWidth: 640, innerHeight: 360, addEventListener() {}, top: {},
+        MaglevScan: { report }, maglevFrameScan: { postMessage: report } };
+      const poster = Object.assign(video({ src: '/feature.mp4' }), { hidden: true, offsetWidth: 0, offsetHeight: 0 });
+      poster.querySelectorAll = () => [
+        { ...el('source', { src: '/alternate.mp4' }), parentElement: poster },
+        { ...el('source', { src: '/ads/explicit.mp4' }), parentElement: poster },
+      ];
+      const small = Object.assign(video({ src: '/film.mp4' }), { offsetWidth: 1, offsetHeight: 1 });
+      const advert = Object.assign(video({ id: 'ad-player' }), { hidden: true });
+      const child = (parentElement, url) => ({ ...el('source', { 'data-src': url }), parentElement });
+      const players = [poster, small, advert, { ...video({ src: '/pixel-phone.mp4?ad=false' }), hidden: true }];
+      const lazy = [child(poster, '/later.mp4'), child(advert, '/promo.mp4'), child(poster, '/beacon.mp4')];
+      players.push({ ...video({ src: 'spot.mp4' }), hidden: true });
+      lazy.push(child(poster, './lazy.mp4?slot=1'), child(poster, '../shows/main.mp4?part=/ads/'));
+      let scans = 0, mutate;
+      const doc = { URL: 'https://blog.test/', baseURI: 'https://blog.test/ads/', documentElement: {}, images: [],
+        addEventListener() {}, querySelectorAll(selector) {
+          if (selector === 'video,audio') { scans++; return players; }
+          return selector.startsWith('video[data-src]') ? lazy : [];
+        } };
+      class Observer {
+        constructor(cb) { this.cb = cb; }
+        observe(root, opts) {
+          mutate = name => {
+            if (opts.attributes && opts.attributeFilter.includes(name)) this.cb([{ type: 'attributes', attributeName: name }]);
+          };
+        }
+      }
+      new Function('window', 'document', 'MutationObserver', 'setTimeout', script)(
+        win, doc, Observer, fn => timers.push(fn));
+      if (frame) win.maglevFrameScan.onmessage({ data: 'docA' });
+      const urls = () => sent.flatMap(m => m.items ?? []).map(m => new URL(m.u).pathname);
+      check(label + ' finds poster-hidden, source, lazy and tiny video before Play',
+        ['/feature.mp4', '/alternate.mp4', '/later.mp4', '/film.mp4'].every(path => urls().includes(path)));
+      check(label + ' skips a hidden ad player’s lazy source', !urls().includes('/promo.mp4'));
+      check(label + ' a hidden source can be an ad without hiding its siblings',
+        !urls().includes('/ads/explicit.mp4') && !urls().includes('/beacon.mp4') && urls().includes('/alternate.mp4'));
+      check(label + ' skips hidden relative video and lazy ads under the document base',
+        !urls().includes('/ads/spot.mp4') && !urls().includes('/ads/lazy.mp4'));
+      check(label + ' a relative source outside the ad directory survives', urls().includes('/shows/main.mp4'));
+      check(label + ' a title or query mentioning ads is not an ad marker', urls().includes('/pixel-phone.mp4'));
+      timers.length = 0; // Ignore the main frame's initial user agent callback.
+      const before = scans;
+      for (let i = 0; i < 20; i++) {
+        mutate('style'); mutate('class');
+        timers.splice(0).forEach(fn => fn());
+      }
+      check(label + ' decoration churn schedules no scan', scans === before);
+      lazy.push(child(poster, '/attached.mp4'));
+      mutate('data-src'); mutate('src');
+      check(label + ' source changes share one timer', timers.length === 1);
+      timers.splice(0).forEach(fn => fn());
+      check(label + ' a new lazy declaration still arrives', urls().includes('/attached.mp4'));
+    };
+    checkPlayers('subframe', assemble('maglevFrameScan'), true);
+    const pixel = Object.assign(video({ src: '/pixel.mp4' }), { offsetWidth: 1, offsetHeight: 1 });
+    const masked = video({ src: '/masked.mp4', 'data-maglev-hid': '1' });
+    const lazySource = Object.assign(el('source', { 'data-src': '/masked.mp4' }), { parentElement: masked });
+    const hidden = run('maglevFrameScan', { selectors: {
+      'video,audio': [masked, pixel],
+      'video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]': [lazySource],
+    } });
+    check('tiny and hidden video players including lazy children stay out', items(hidden).length === 0);
+    pixel.offsetWidth = pixel.offsetHeight = 200;
+    hidden.rescan();
+    check('a revealed player becomes discoverable', items(hidden).length === 1 && items(hidden)[0].u.endsWith('/pixel.mp4'));
+    check('the tray processes withdrawal even without additions',
+      f.mergeFound([mk('a'), mk('b')], [], ['a']).map(i => i.id).join() === 'b');
+    check('the view forwards frame ownership and removal ids to the tray',
+      viewKt.includes('tracker.add(item, frame, e.slot)') && viewKt.includes('tracker.reconcile(frame, it)') &&
+      viewKt.includes('"removedIds" to removed') && read('app/browser.tsx').includes('mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId)'));
+    const changes = [video({ src: '/a.mp4' })];
+    const returning = run('maglevFrameScan', { selectors: { 'video,audio': changes } });
+    changes.length = 0;
+    returning.bind('B');
+    changes.push(video({ src: '/b.mp4' }));
+    returning.rescan();
+    changes.length = 0;
+    returning.bind('A2');
+    changes.push(video({ src: '/a.mp4' }));
+    returning.rescan();
+    returning.rescan();
+    check('A -> B -> A restores a returning player exactly once per route',
+      items(returning).map(x => new URL(x.u).pathname).join() === '/a.mp4,/b.mp4,/a.mp4');
+    returning.bind('A3');
+    returning.bind('A3');
+    check('a player still in the DOM repopulates a cleared tracker once',
+      returning.sent.filter(x => x.n === 'A3').length === 1);
+    const media = [video({ src: '/first.mp4' })];
+    const live = run('maglevFrameScan', { selectors: { 'video,audio': media } });
+    const delayed = live.sent[0];
+    media.length = 0;
+    live.bind('spaB');
+    media.push(video({ src: '/second.mp4' }));
+    live.rescan();
+    check('a pending frame report retains its old document identity after a history change',
+      delayed?.n === 'docA' && live.sent.length === 2 && live.sent[1].n === 'spaB' &&
+      live.sent[1].items.length === 1 && live.sent[1].items[0].u.endsWith('/second.mp4'));
+    const withdrawn = [video({ src: '/withdrawn.mp4' })];
+    const resetRace = run('maglevFrameScan', { selectors: { 'video,audio': withdrawn } });
+    const held = resetRace.sent.shift();
+    withdrawn.length = 0;
+    resetRace.bind('rescan:docA');
+    resetRace.rescan();
+    check('a manual reset corrects a held report even with no live media',
+      held.n === 'docA' && held.items[0].u.endsWith('/withdrawn.mp4') && resetRace.sent.length === 1 &&
+      resetRace.sent[0].n === held.n && resetRace.sent[0].items.length === 0 && resetRace.sent[0].live?.length === 0);
+    resetRace.win.innerWidth = 1;
+    resetRace.bind('rescan:docA');
+    check('a manual reset of a tiny frame also reconciles once',
+      resetRace.sent.length === 2 && resetRace.sent[1].live?.length === 0);
+    const frameWith = src => run('maglevFrameScan', { selectors: { 'video,audio': [video({ src })] } });
+    const departing = frameWith('/departing.mp4');
+    departing.fire('pagehide', { isTrusted: false });
+    check('synthetic lifecycle events cannot disconnect a live player', departing.sent.length === 1);
+    departing.fire('pagehide', { isTrusted: true });
+    departing.bind('rescan:docA');
+    departing.bind('B');
+    departing.rescan();
+    check('removing the whole iframe releases its channel once and silences pending scans',
+      departing.sent.length === 2 && departing.sent[1].gone === true);
+    const replacement = frameWith('/replacement.mp4');
+    check('a replacement document has its own declaration even under the same page nonce',
+      departing.sent[1]?.gone && replacement.sent[0].n === departing.sent[0].n &&
+      items(replacement).length === 1 && items(replacement)[0].u.endsWith('/replacement.mp4'));
+    const cachedFrame = frameWith('/cached.mp4');
+    cachedFrame.fire('pagehide', { isTrusted: true, persisted: true });
+    cachedFrame.fire('pageshow', { isTrusted: true, persisted: true });
+    cachedFrame.bind('docA');
+    check('a restored document requests a new binding and can report the same video',
+      cachedFrame.sent.length === 4 && cachedFrame.sent[1].gone && cachedFrame.sent[2].ready &&
+      cachedFrame.sent[3].items[0].u.endsWith('/cached.mp4'));
+    check('the native listener rejects unregistered replies and flushes withdrawals',
+      viewKt.includes('frameScanners.detach(reply)') && viewKt.includes('reply in frameScanners') &&
+      viewKt.includes('if (frameScanners.detach(reply)) scheduleFlush()'));
+    const lone = [video({ src: '/only.mp4' })];
+    const only = run('maglevFrameScan', { selectors: { 'video,audio': lone } });
+    only.bind('rescan:docA');
+    only.rescan();
+    check('Scan again restores one frame-only video without a resize duplicate',
+      only.sent.length === 2 && only.sent[1].n === 'docA' && only.sent[1].items[0].u.endsWith('/only.mp4'));
+    check('resetFound asks committed subframes to scan again',
+      viewKt.split('fun resetFound(')[1].split('promise.resolve')[0].includes('bindFrameScanners(rescan = true)'));
+    lone.length = 0;
+    only.bind('spaB');
+    check('a pending manual replay cannot carry removed media across history', only.sent.length === 2);
+    const moving = [video({ src: '/old.mp4' })];
+    const race = run('maglevFrameScan', { selectors: { 'video,audio': moving } });
+    moving.push(video({ src: '/new.mp4' }), video({ src: '/gone.mp4' }));
+    race.rescan();
+    moving.pop();
+    moving.shift();
+    race.bind('spaB');
+    race.bind('spaB');
+    race.rescan();
+    check('history change retries only still-present media once',
+      race.sent.length === 3 && race.sent[1].n === 'docA' && race.sent[2].n === 'spaB' &&
+      race.sent[2].items.length === 1 && race.sent[2].items[0].u.endsWith('/new.mp4'));
+    race.bind('rescan:docA');
+    race.bind('spaC');
+    check('an expired reset cannot consume a later retry',
+      race.sent.length === 4 && race.sent[3].n === 'spaC' && race.sent[3].items[0].u.endsWith('/new.mp4'));
+    const inline = el('script', {}, 'var src = "https://cdn.test/first.mp4"');
+    const player = run('maglevFrameScan', { selectors: { script: [inline] } });
+    inline.textContent = inline.textContent.replace('first', 'later');
+    player.rescan();
+    player.bind('spaB');
+    player.bind('rescan:docA');
+    check('script-only updates survive rebind and ignore an expired reset',
+      player.sent.length === 3 && player.sent[2].n === 'spaB' && player.sent[2].items[0].u.endsWith('/later.mp4'));
+    check('native delivery compares the captured frame nonce before adding to the current page',
+      viewKt.includes('FrameScan.parse(data, nonce)') && !frameKt.includes('pending[') &&
+      /o\.optString\("n"\) != nonce\) return null[\s\S]*PageScan.entriesOf/.test(frameKt));
+    const tiny = run('maglevFrameScan', { width: 1, selectors: { 'video,audio': [video({ src: 'https://cdn.test/a.mp4' })] } });
+    check('the frame scan skips a frame too small to show a player', tiny.sent.length === 0);
+
+    tiny.win.innerWidth = 640;
+    tiny.rescan(); tiny.rescan();
+    check('a resized frame can declare its video exactly once', items(tiny).length === 1);
+    tiny.win.innerWidth = 1;
+    tiny.rescan();
+    check('shrinking a frame withdraws its former declarations', tiny.sent.at(-1).live?.length === 0);
+    const cached = [el('script', {}, 'var src = "https://cdn.test/keep.mp4"')];
+    const cachedPlayer = run('maglevFrameScan', { selectors: { script: cached } });
+    cachedPlayer.rescan();
+    check('unchanged scripts keep their live slot without duplicates', cachedPlayer.sent.length === 1);
+    cached.length = 0;
+    cachedPlayer.rescan();
+    check('removing an inline script withdraws its last slot', cachedPlayer.sent.at(-1).live?.length === 0);
+    const changed = el('script', {}, 'var src = "https://cdn.test/one.mp4"');
+    const updated = run('maglevFrameScan', { selectors: { script: [changed] } });
+    changed.textContent = changed.textContent.replace('one', 'two');
+    updated.rescan();
+    check('same-length script edits are visible', items(updated).length === 2);
+    const budget = run('maglevFrameScan', { selectors: { script: [
+      ...Array.from({ length: 10 }, () => el('script', {}, 'x'.repeat(20000))),
+      el('script', {}, 'var src = "https://cdn.test/late.mp4"'),
+    ] } });
+    budget.rescan();
+    check('a mutation does not refill the document script budget', items(budget).length === 0);
+    budget.bind('rescan:docA');
+    check('manual frame scan cannot refill the document script budget', items(budget).length === 0);
+    const lazy = video({ 'data-src': 'https://cdn.test/lazy.mp4' });
+    const rich = run('maglevFrameScan', {
+      selectors: {
+        'video,audio': [lazy],
+        'video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]': [lazy],
+        'meta[name="twitter:player:stream"]': [el('meta', { content: 'https://cdn.test/twitter.mp4' })],
+        'script': [
+          el('script', { type: 'application/ld+json' }, JSON.stringify({ '@context': 'https://schema.org', '@graph': [{ '@type': ['VideoObject'], contentUrl: 'https://cdn.test/ld.mp4', embedUrl: 'https://www.youtube.com/embed/aaaaaaaaaaa', name: 'LD video' }] })),
+          el('script', {}, String.raw`["/a.mp4","https:\/\/cdn.test\/v.mpd","sample.mp4"]`),
+          el('script', {}, 'var player = { src: "https://cdn.test/from-script.m3u8?token=1" };'),
+          el('script', { src: 'https://cdn.test/app.js' }, 'var x = "https://cdn.test/not-read.mp4";'),
+        ],
+        'iframe[src],embed[src]': [
+          el('iframe', { src: 'https://www.youtube.com/embed/bbbbbbbbbbb', title: 'A video' }),
+          el('iframe', { src: 'https://player.vimeo.com/video/123456' }),
+          el('iframe', { src: 'https://www.youtube.com/embed/videoseries?list=PL123456' }),
+          { ...el('iframe', { src: 'https://player.vimeo.com/video/991' }), offsetWidth: 1 },
+          el('iframe', { src: 'https://player.vimeo.com/video/992', 'data-maglev-hid': '1' }),
+          el('iframe', { src: 'https://ads.test/banner.html' }),
+        ],
+      },
+    });
+    const got = items(rich);
+    const has = (u, over = {}) => got.some((i) => i.u === u && Object.entries(over).every(([k, v]) => i[k] === v));
+    check('a frame lists lazy media, player meta and script addresses',
+      has('https://cdn.test/lazy.mp4') && has('https://cdn.test/twitter.mp4') && has('https://cdn.test/from-script.m3u8?token=1'));
+    check('short and slash-escaped paths work without accepting bare filenames',
+      has('https://blog.test/a.mp4') && has('https://cdn.test/v.mpd') && !has('https://blog.test/sample.mp4'));
+    check('hidden and tiny players contribute no watch links', !has('https://vimeo.com/991') && !has('https://vimeo.com/992'));
+    check('JSON-LD VideoObject gives its file and its player page',
+      has('https://cdn.test/ld.mp4') && has('https://www.youtube.com/watch?v=aaaaaaaaaaa', { nm: 'LD video' }));
+    check('a YouTube or Vimeo embed becomes the video\'s own page, named by its title',
+      has('https://www.youtube.com/watch?v=bbbbbbbbbbb', { nm: 'A video' }) && has('https://vimeo.com/123456'));
+    check('a script with a src is not read as the page\'s own words', !got.some((i) => i.u.includes('not-read')));
+    check('an ad frame\'s iframe adds nothing', !got.some((i) => i.u.includes('ads.test')));
+    check('a playlist embed is not one video', !got.some((i) => i.u.includes('videoseries')));
+
+    {
+      const HLS = 'application/vnd.apple.mpegurl', DASH = 'application/dash+xml';
+      const page = selectors => items(run('maglevFrameScan', { selectors }));
+      const inScript = text => page({ script: [el('script', {}, text)] });
+      const urls = rows => rows.map(i => i.u).join();
+      check('unicode, hex and repeated escapes in page data are read',
+        urls(inScript(String.raw`{"u":"https:\u002F\u002Fcdn.test\u002Fa.m3u8?x=1\u0026y=2"}`)) === 'https://cdn.test/a.m3u8?x=1&y=2'
+        && urls(inScript(String.raw`u='https:\x2F\x2Fcdn.test\x2Fb.mp4'`)) === 'https://cdn.test/b.mp4'
+        && urls(inScript(String.raw`push([1,"{\"hls\":\"https:\\/\\/cdn.test\\/c.m3u8\"}"])`)) === 'https://cdn.test/c.m3u8');
+      check('a WebM address in a script is a video', urls(inScript('u="https://cdn.test/a.webm"')) === 'https://cdn.test/a.webm');
+      check('a template is not an address', inScript('u="{base}/x.mp4",v="/a/{id}.mp4",w="/a/b.mp4?t={token}"').length === 0);
+      for (const [text, mime] of [['{file:"https://cdn.test/9921",type:"hls"}', HLS], ['{"type":"application/x-mpegURL","src":"/9921"}', HLS], ["{src:'/9921',type:'application/dash+xml'}", DASH]]) {
+        const rows = inScript('setup({sources:[' + text + ']})');
+        check('a source with no ending is a playlist when its type says so: ' + mime, rows.length === 1 && rows[0].m === mime && rows[0].u.endsWith('/9921'));
+      }
+      check('a type on another entry says nothing', inScript('[{file:"/a"},{type:"hls"},{src:"/b",type:"image/png"}]').length === 0);
+      const typed = text => inScript(text).map(i => i.u.replace(/^https:\/\/[a-z.]+/, '') + (i.m ? ' ' + (i.m === DASH ? 'dash' : 'hls') : '')).join();
+      check('a playlist type does not reach a file in a nested object',
+        typed('{"type":"hls","qualities":[{"url":"https://cdn.test/720.mp4"}]}') === '/720.mp4'
+        && typed('{"qualities":[{"url":"https://cdn.test/720.mp4"}],"type":"hls"}') === '/720.mp4');
+      check('a nested poster does not hide the playlist beside it',
+        typed('{"poster":{"url":"https://cdn.test/t.jpg"},"type":"hls","src":"https://cdn.test/play/9921"}') === '/play/9921 hls'
+        && typed('{"type":"dash","poster":{"url":"https://cdn.test/t.jpg"},"file":"https://cdn.test/play/9921"}') === '/play/9921 dash');
+      check('the page address of a typed entry is not its playlist',
+        typed('{"title":"Ep","url":"/watch/12","type":"hls","src":"https://cdn.test/x.m3u8"}') === '/x.m3u8'
+        && typed('{"url":"/watch/12","type":"hls","file":"/play/9"}') === '/play/9 hls');
+      check('a playlist type never covers an address with another known ending',
+        typed('[{"type":"hls","src":"/a.mp4"},{"type":"hls","src":"/b.jpg"},{"type":"hls","url":"/watch/3.html"},{"type":"hls","src":"/c.vtt?v=1"}]') === '/a.mp4');
+      check('braces and quotes inside text do not end an entry',
+        typed('{"title":"a } b {","type":"hls","src":"/play/1"}') === '/play/1 hls'
+        && typed("{title:\"it's } here\",type:'hls',src:'/play/2'}") === '/play/2 hls'
+        && typed(String.raw`{"config":"{\"type\":\"hls\",\"poster\":{\"url\":\"\/t.jpg\"},\"src\":\"\/play\/3\"}"}`) === '/play/3 hls');
+      check('keys are read whatever their case', typed('{"Type":"HLS","Url":"/play/4"}') === '/play/4 hls');
+      check('a type on the player covers its sources, unless a source says otherwise',
+        typed('{"type":"hls","source":{"src":"/play/5"}}') === '/play/5 hls'
+        && typed('{"sources":[{"file":"/play/6"},{"file":"/play/7","label":"SD"}],"type":"dash"}') === '/play/6 dash,/play/7 dash'
+        && typed('{"type":"hls","url":"/watch/1","sources":[{"src":"/play/8"}]}') === '/play/8 hls'
+        && typed('{"type":"hls","sources":[{"src":"/a.mp4"},{"src":"/play/9","type":"video/mp4"},{"src":"/t.jpg"}],"tracks":[{"src":"/subs/1"}]}') === '/a.mp4');
+      check('a source that only names who published it leaves the address of the player alone',
+        typed('{"type":"hls","url":"/play/1","source":{"name":"cdn1"}}') === '/play/1 hls'
+        && typed('{"type":"hls","url":"/play/1","source":{"url":"https://news.test/about"}}') === '/play/1 hls'
+        && typed('{"type":"hls","src":"/play/1","source":{"url":"https://news.test/"}}') === '/play/1 hls'
+        && typed('{"type":"hls","url":"/play/1","source":{"src":"cdn1"}}') === '/play/1 hls');
+      check('a brace in a comment does not end an entry',
+        typed('{type:"hls", // the player } here\n src:"/play/1"}') === '/play/1 hls'
+        && typed('{type:"hls", /* } */ src:"/play/2"}') === '/play/2 hls'
+        && typed('x=["a // b"];y={img:"//cdn.test/i",type:"hls",src:"//cdn.test/play/3"}') === '/play/3 hls');
+      check('a playlist served as text keeps its type', typed('{"type":"hls","src":"/play/9.txt"}') === '/play/9.txt hls');
+      const slashes = Array.from({ length: 10 }, () => el('script', {}, '\\'.repeat(20000))), began = Date.now();
+      page({ script: slashes });
+      check('a long run of backslashes costs no more than other text', Date.now() - began < 300);
+      check('an ordinary address carries no type', inScript('u="/a.m3u8"')[0].m === undefined);
+
+      const state = 'x '.repeat(200000);
+      check('an address deep in a long page state is found', urls(inScript(state + '{"u":"https://cdn.test/deep.m3u8"}' + state)) === 'https://cdn.test/deep.m3u8');
+      const signed = 'https://cdn.test/' + 'p'.repeat(700) + '/s.mp4?k=' + 'q'.repeat(1200);
+      check('a long signed address survives in a long script', urls(inScript(state + '"' + signed + '"' + state)) === signed);
+      check('looking through long scripts stops at two million characters',
+        page({ script: [el('script', {}, 'x '.repeat(1000000)), el('script', {}, state + '"/late.mp4"')] }).length === 0);
+      const long = Array.from({ length: 11 }, (_, i) => el('script', {}, state.slice(0, 30000) + '"/v' + i + '.mp4"'));
+      check('a long script spends the text budget only on what surrounds an address', page({ script: long }).length === 11);
+      check('a type with an escaped slash is found deep in a long script',
+        typed(state + String.raw`{"type":"application\u002Fvnd.apple.mpegurl","src":"\u002Fplay\u002F8"}`) === '/play/8 hls');
+      const wide = Array.from({ length: 40 }, () => '{"type":"application/json","v":"' + 'y'.repeat(1500) + '"}').join();
+      check('other types do not use up the text kept from a long script', urls(inScript(wide + state + '{"type":"hls","src":"https://cdn.test/play/7"}')) === 'https://cdn.test/play/7');
+      const editing = el('script', {}, state + '"/one.mp4"');
+      const edited = run('maglevFrameScan', { selectors: { script: [editing] } });
+      editing.textContent = state + '"/two.mp4"';
+      edited.rescan();
+      check('an edited long script withdraws its old address', urls(items(edited)).endsWith('/two.mp4') && edited.sent.at(-1).live.length === 1);
+
+      const settings = '[data-setup],[data-config],[data-player],[data-stream],[data-sources],[data-video],[data-video-url],[data-video-src],[data-file],[data-hls],[data-mp4]';
+      const holder = (tag, attrs, over = {}) => ({ ...el(tag, attrs), offsetWidth: 300, offsetHeight: 200, closest: () => null, ...over });
+      const set = list => page({ [settings]: list });
+      check('player settings in data attributes are read',
+        urls(set([holder('video', { 'data-setup': '{"sources":[{"src":"https://cdn.test/vjs.m3u8","type":"application/x-mpegURL"}]}' })])) === 'https://cdn.test/vjs.m3u8'
+        && urls(set([holder('div', { 'data-video-url': ' https://cdn.test/plain.mp4 ' })])) === 'https://cdn.test/plain.mp4');
+      check('a setting that is an id or a bare filename adds nothing', set([holder('div', { 'data-video': 'dQw4w9WgXcQ', 'data-file': 'clip.mp4' })]).length === 0);
+      check('a preview on a link, a blocked element and a hidden ad add nothing', set([
+        holder('div', { 'data-mp4': '/thumb.mp4' }, { closest: s => (s.includes('a[href]') ? {} : null) }),
+        holder('div', { 'data-mp4': '/blocked.mp4', 'data-maglev-hid': '1' }),
+        holder('div', { 'data-mp4': '/promo.mp4', class: 'ad' }, { offsetWidth: 0 }),
+      ]).length === 0);
+      check('at most sixty elements are read for settings', set(Array.from({ length: 90 }, (_, i) => holder('div', { 'data-hls': '/h' + i + '.m3u8' }))).length === 60);
+      const links = (...hrefs) => ({ querySelector: s => (s.startsWith('a[href]') && hrefs.find(href => !/^(?:#|javascript:)/.test(href)) ? {} : null), querySelectorAll: s => (s.startsWith('a[href]') ? hrefs.map(href => el('a', { href })) : []) });
+      const card = href => links(...(href ? ['/watch/1'] : []));
+      const vjs = setup => holder('video', { id: 'my-video', class: 'video-js', controls: '', preload: 'auto', width: '640', height: '264', poster: 'MY_VIDEO_POSTER.jpg', 'data-setup': setup },
+        links('https://videojs.com/html5-video-support/'));
+      check('the standard Video.js embed keeps its settings whatever its fallback text links to',
+        urls(set([vjs('{"sources":[{"src":"https://cdn.test/play/5","type":"application/x-mpegURL"}]}')])) === 'https://cdn.test/play/5'
+        && urls(set([holder('video', { 'data-hls': '/own.m3u8' }, links('/watch/1'))])) === 'https://blog.test/own.m3u8');
+      check('a player with a link to another site, to its own page or to a part of it is still a player',
+        urls(set([holder('div', { 'data-config': '{"file":"/a.m3u8"}' }, links('https://help.example/player', '#help', 'javascript:void(0)', '/post', '/post#more', 'mailto:a@blog.test'))])) === 'https://blog.test/a.m3u8');
+      check('a card that links to the same site by its full address is a preview',
+        set([holder('div', { 'data-video': '/p.mp4' }, links('https://www.blog.test/watch/2'))]).length === 0);
+      check('preview clips on cards that hold a link add nothing',
+        set(Array.from({ length: 80 }, (_, i) => holder('div', { 'data-video': '/preview' + i + '.mp4' }, card(true)))).length === 0
+        && set([holder('div', { 'data-video': '/main.mp4' }, card(false))]).length === 1);
+      const spent = page({ script: Array.from({ length: 10 }, () => el('script', {}, 'x'.repeat(20000))), [settings]: [holder('div', { 'data-hls': '/h.m3u8' })] });
+      check('settings share the text budget of the page', spent.length === 0);
+
+      const frames = list => page({ 'iframe[src],embed[src]': list.map(src => ({ ...el('iframe', { src, title: 'Clip' }), offsetWidth: 300, offsetHeight: 200 })) });
+      const dm = 'https://www.dailymotion.com/video/x8abcde';
+      for (const src of ['https://www.dailymotion.com/embed/video/x8abcde?autoplay=1', 'https://geo.dailymotion.com/player/xk1.html?mute=1&video=x8abcde', '//geo.dailymotion.com/player.html?video=x8abcde']) {
+        const rows = frames([src]);
+        check('a Dailymotion player becomes its video page: ' + src, urls(rows) === dm && rows[0].nm === 'Clip' && rows[0].embed.includes('dailymotion.com/'));
+      }
+      check('a Dailymotion playlist or another site is not one video',
+        frames(['https://geo.dailymotion.com/player.html?playlist=x5abc', 'https://www.dailymotion.com/embed/playlist/x5', 'https://x.test/embed/video/x8']).length === 0);
+      const lazyFrames = 'iframe[data-src],iframe[data-lazy-src],div[data-src]';
+      const waiting = page({ [lazyFrames]: [
+        holder('div', { 'data-src': 'https://www.youtube.com/embed/ccccccccccc', title: 'Later' }, { offsetHeight: 0 }),
+        holder('iframe', { src: 'about:blank', 'data-lazy-src': 'https://www.youtube-nocookie.com/embed/ddddddddddd' }),
+        holder('iframe', { 'data-src': 'https://www.youtube.com/embed/eeeeeeeeeee', 'data-maglev-hid': '1' }),
+        holder('div', { 'data-src': '/photo.jpg' }),
+      ] });
+      check('an embed that waits for a tap or a scroll is listed with its own address for the blocker',
+        urls(waiting) === 'https://www.youtube.com/watch?v=ccccccccccc,https://www.youtube.com/watch?v=ddddddddddd'
+        && waiting[0].nm === 'Later' && waiting[0].embed === 'https://www.youtube.com/embed/ccccccccccc');
+    }
+
+    const many = run('maglevFrameScan', { selectors: { 'video,audio': Array.from({ length: 150 }, (_, i) => video({ src: `https://cdn.test/v${i}.mp4` })) } });
+    check('one frame reports at most its cap', items(many).length === 100);
+    check('only the final batch reconciles all slots',
+      many.sent.length === 2 && many.sent[0].live === undefined && many.sent[1].live?.length === 100);
+    many.bind('spaB');
+    const retry = many.sent.filter(m => m.n === 'spaB').flatMap(m => m.items);
+    check('a new tracker gets both live batches at the frame limit',
+      retry.length === 100 && retry[0].u.endsWith('/v0.mp4') && retry[50].u.endsWith('/v50.mp4') && retry[99].u.endsWith('/v99.mp4'));
+    many.bind('rescan:spaB');
+    check('a frame reset restores known media without extending the lifetime allowance',
+      items(many).length === 300 && new Set(items(many).map(i => i.u)).size === 100);
+    const twice = run('maglevFrameScan', { selectors: { 'video,audio': [video({ src: 'https://cdn.test/same.mp4' }), video({ src: 'https://cdn.test/same.mp4' })] } });
+    check('the same address from one frame is sent once', items(twice).length === 1);
+    const quiet = run('maglevFrameScan', {
+      images: [el('img', { src: 'https://cdn.test/big.png', naturalWidth: 300, naturalHeight: 300 })],
+      selectors: { 'a[href]': [el('a', { href: 'https://cdn.test/file.mp4' })] },
+    });
+    check('a frame declares media only, never its images or file links', items(quiet).length === 0);
+
+    const plain = run('maglevFrameScan', { selectors: { 'video,audio': [video({ src: '/movie.mp4', preload: 'none' })] } });
+    check('basic discovery needs no playback or quality lookup', items(plain)[0]?.u === 'https://blog.test/movie.mp4');
+    const duplicate = run('maglevFrameScan', { selectors: {
+      'video,audio': [video({ src: '/movie.mp4' })],
+      'meta[name="twitter:player:stream"]': [el('meta', { content: '/movie.mp4' })],
+    } });
+    check('meta and media reports share the same frame allowance', items(duplicate).length === 1);
+    const large = run('maglevFrameScan', { selectors: { script: [el('script', { type: 'application/ld+json' },
+      JSON.stringify({ '@type': 'VideoObject', description: 'x'.repeat(21000), contentUrl: '/ld.mp4' }))] } });
+    check('JSON-LD within the document budget stays parseable', items(large)[0]?.u === 'https://blog.test/ld.mp4');
+    const invalid = run('maglevFrameScan', { selectors: { 'video,audio': [video({ src: '/'+ 'x'.repeat(2050) }), video({ src: '/ok.mp4' })] } });
+    check('oversize URLs never consume the frame cap', items(invalid).length === 1 && items(invalid)[0].u.endsWith('/ok.mp4'));
+    {
+      // The main-frame wrapper around the same sources: it still reports through the nonce bridge.
+      const mainTpl = /private fun mainScript\(nonce: String\): String = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+      const mainSources = unescape(sourcesTpl)
+        .replace(/\$max/g, '500')
+        .replace('$post', 'function post(o){ try { o.n = N; B.report(JSON.stringify(o)); } catch (e) {} }')
+        .replace('$scanExtra', '      if (m.mediaKeys) eme();')
+        .replace('$after', '    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });')
+        .replace(/\$frame/g, 'false');
+      const mainJs = unescape(mainTpl).replace(/\$nonce/g, 'n1').replace(/^\$\{sources\(max = 500.*\)\}$/m, () => mainSources);
+      checkPlayers('main', mainJs, false);
+      const reports = [];
+      const win = { MaglevScan: { report: (m) => reports.push(JSON.parse(m)) }, addEventListener() {} };
+      const doc = {
+        baseURI: 'https://site.test/a', documentElement: null, images: [], addEventListener() {},
+        querySelectorAll: (s) => (s === 'video,audio' ? [video({ src: 'https://cdn.test/main.mp4' })] : []),
+      };
+      new Function('window', 'document', 'MutationObserver', 'setTimeout', mainJs)(win, doc, class { observe() {} }, () => 0);
+      check('the main-frame scan reports through its nonce bridge', reports.length === 1 && reports[0].n === 'n1' && reports[0].items[0].u === 'https://cdn.test/main.mp4');
+      // Without isolated injection the parent can rediscover only its own media.
+      const root = 'http://127.0.0.1:8080/';
+      doc.baseURI = root;
+      const parent = {
+        'iframe[src],embed[src]': [el('iframe', { src: 'player.html' })],
+        'a[href]': [el('a', { href: 'media.pho' })],
+        'video,audio': [video({ src: 'media.pho' })],
+      };
+      doc.querySelectorAll = s => parent[s] ?? [];
+      reports.length = 0;
+      win.__maglevScanNow(true);
+      check('the parent alone rescans the direct video without loading the iframe playlist',
+        items({ sent: reports }).map(i => i.u).join() === root + 'media.pho');
+      const child = frameWith(root + 'master.m3u8');
+      child.sent.length = 0;
+      child.bind('rescan:docA');
+      check('an isolated player can independently redeclare the same playlist',
+        items(child).map(i => i.u).join() === root + 'master.m3u8');
+      doc.baseURI = 'https://site.test/a';
+      const only = el('script', { type: 'application/ld+json' }, '{"@type":"VideoObject","contentUrl":"/declared.mp4"}');
+      doc.querySelectorAll = s => s === 'script' ? [only] : [];
+      win.__maglevScanNow(false);
+      check('a JSON-LD only page lists the video without a media element', reports.at(-1).items[0].u === 'https://site.test/declared.mp4');
+      reports.length = 0;
+      doc.images = Array.from({ length: 500 }, (_, i) => el('img', { src: '/pic'+i+'.jpg', naturalWidth: 500, naturalHeight: 500 }));
+      win.__maglevScanNow(true);
+      check('a large gallery cannot crowd out a declared video on rescan', items({ sent: reports }).some(i => i.u.endsWith('/declared.mp4')));
+      check('reports stay within the native limits', reports.every(r => r.items.length <= 300 && JSON.stringify(r).length <= 256 * 1024));
+
+    }
+
+    check('the frame scan is registered in every frame: isolated world only',
+      /installFrameScan\(w\)/.test(viewKt)
+        && /addJavaScriptOnEvent\(w, FrameScan\.SCRIPT, WebViewCompat\.INJECTION_EVENT_DOCUMENT_START, rules, world\)/.test(viewKt)
+        && /addWebMessageListener\(w, FrameScan\.WORLD_OBJECT, rules, world\)/.test(viewKt)
+        && !/FrameScan\.PAGE_OBJECT/.test(viewKt)
+        && !/FrameScan\.PAGE_SCRIPT/.test(viewKt));
+    check('frame reports reject private and blocked origins and blocked embeds',
+      /privateMode/.test(viewKt.split('private fun onFrameScanMessage')[1]?.split('private fun onSniffMessage')[0] ?? '') &&
+      /FilterStore.check\(referer, curUrl, "subdocument"/.test(viewKt) && /e.embedUrl/.test(viewKt));
+    check('a frame\'s items carry that frame\'s origin as Referer',
+      /val referer = origin\?\.toString\(\)/.test(viewKt) && /PageScan\.toItem\(e, curUrl, curTitle, referer\)/.test(viewKt));
   }
 
   {
@@ -164,6 +1253,14 @@ async function main() {
   console.log('navigation resets the list');
   const onA = [mk('a'), mk('b')];
   const onB = [mk('c', { pageUrl: 'https://site.test/b' })];
+  const reloaded = mk('same', { referer: 'https://old.test/', userAgents: ['old'] });
+  check('a genuine same-address reload clears old rows and headers',
+    f.pruneToPage([reloaded], reloaded.pageUrl, 'A', 'B').length === 0);
+  check('progress at the same address retains current rows', f.pruneToPage([reloaded], reloaded.pageUrl, 'B', 'B')[0] === reloaded);
+  const current = mk('same', { referer: 'https://new.test/' });
+  check('delayed additions and withdrawals cannot touch the replacement document',
+    f.mergeFound([current], [reloaded], ['same'], current.pageUrl, 'B', 'A')[0] === current);
+  check('the new document can discover the same id', f.mergeFound([], [current], [], current.pageUrl, 'B', 'B')[0] === current);
   check('a new document drops the old page’s files', f.pruneToPage([...onA, ...onB], 'https://site.test/b').map((i) => i.id).join() === 'c');
   check('same document keeps everything', f.pruneToPage(onA, 'https://site.test/a').length === 2);
   check('a hash change is the same document', f.pruneToPage(onA, 'https://site.test/a#part2').length === 2);
@@ -171,7 +1268,11 @@ async function main() {
   check('about:blank clears nothing mid-load', f.pruneToPage(onA, 'about:blank').length === 2 && f.pruneToPage(onA, '').length === 2);
   {
     const br = read('app/browser.tsx');
-    check('the screen prunes on page change', /pruneToPage\(/.test(br));
+    check('the tray cannot keep a selection or header test panel across visits',
+      br.includes('<FoundTray key={page?.documentId ?? activeId}'));
+    check('the screen prunes on page change and same-address replacement',
+      br.includes('const previousId = d.page?.documentId') && br.includes('if (replaced || e.url !== d.lastUrl)') &&
+      br.includes('pruneToPage(d.found, e.url, previousId, e.documentId)'));
     check('Clear survives a #fragment change', f.isNewDocument('https://site.test/a', 'https://site.test/a#t=5') === false);
     check('Clear survives the blank gap during a load', f.isNewDocument('https://site.test/a', 'about:blank') === false && f.isNewDocument('https://site.test/a', '') === false);
     check('another path or query is a new document', f.isNewDocument('https://site.test/a', 'https://site.test/b') && f.isNewDocument('https://site.test/a', 'https://site.test/a?ep=2'));
@@ -308,6 +1409,52 @@ async function main() {
   const U = 'https://site.test/v/1';
   const title = (t, url = U) => d.usablePageTitle(t, url);
   const found = (a) => d.preferredFoundFileName({ pageUrl: U, ...a });
+  const coded = 'QwErTyUioPzXcVbNma3Dc.27.PQAZXCV';
+  const player = { itemName: coded, pageTitle: 'Orchard episode 3', video: true, titleFirst: true };
+  check('a segmented video identifier can show the page title before the type is known',
+    d.isMeaninglessFileName(coded, true) && found(player) === coded
+    && f.foundDetail(mk('token', { name: coded, ext: 'pqazxcv', mime: null })) === null);
+  check('a confirmed media type supplies the label and extension instead of the last token',
+    found({ ...player, mime: 'video/mp4; charset=binary' }) === 'Orchard episode 3.mp4'
+    && found({ ...player, mime: 'video/webm' }) === 'Orchard episode 3.webm'
+    && f.foundDetail(mk('token', { name: coded, ext: 'pqazxcv' })) === 'MP4');
+  check('a native probe may append the confirmed container to the identifier',
+    found({ ...player, probeName: coded + '.mp4', mime: 'video/mp4' }) === 'Orchard episode 3.mp4'
+    && found({ ...player, probeName: coded + '.WEBM', mime: 'video/webm' }) === 'Orchard episode 3.webm'
+    && found({ ...player, probeName: coded + '.mp4', mime: 'video/mp4', titleFirst: false }) === coded + '.mp4'
+    && found({ ...player, probeName: coded + '.pdf', mime: 'video/mp4' }) === coded + '.pdf');
+  check('keep meaningful names, non-video identifiers, opt-out and unrelated file types',
+    !d.isMeaninglessFileName(coded)
+    && found({ ...player, mime: 'video/mp4', titleFirst: false }) === coded
+    && found({ ...player, mime: 'application/octet-stream' }) === coded
+    && found({ ...player, mime: 'video/mp4', probeName: 'Orchard.S02.1080p.webm' }) === 'Orchard.S02.1080p.webm'
+    && found({ ...player, mime: 'video/mp4', itemName: 'ConferenceProceedings2026.27.mp4' }) === 'ConferenceProceedings2026.27.mp4'
+    && found({ ...player, mime: 'video/mp4', itemName: 'Concert.27.PQAZXCV' }) === 'Concert.27.PQAZXCV');
+  check('the tray names the source once when a page title has filename punctuation',
+    f.sourceLabel(mk('title', { pageTitle: 'Orchard: episode 3' }), 'Orchard_ episode 3.mp4') === 'site.test');
+  check('mixed case inside a token is not a chapter label',
+    found({ ...player, probeName: 'QwErTyzxPzxcVbNma3Dce.27.PQAZXCV', mime: 'video/mp4' }) === 'Orchard episode 3.mp4');
+  check('keep descriptive chapter names even with a long uppercase edition label',
+    ['Season2FinaleBehindScenes.27.FINALCUT.mp4', 'episode4DirectorCommentary.15.EXTENDED'].every(probeName =>
+      found({ ...player, probeName, mime: 'video/mp4' }) === probeName));
+  check('a descriptive versioned master keeps its real file name',
+    found({ ...player, mime: 'video/mp4', probeName: 'Season2FinaleBehindScenes.27.MASTER' }) === 'Season2FinaleBehindScenes.27.MASTER'
+    && found({ ...player, mime: 'video/mp4', probeName: 'ConferenceProceedings2026.27.MASTER' }) === 'ConferenceProceedings2026.27.MASTER'
+    && found({ ...player, mime: 'video/mp4', probeName: 'Conference2026Proceedings.27.MASTER' }) === 'Conference2026Proceedings.27.MASTER');
+  check('a generic late probe cannot erase an observed video container',
+    found({ ...player, mime: d.foundMediaType('Application/Octet-Stream; charset=binary', 'video/webm') }) === 'Orchard episode 3.webm'
+    && d.foundMediaType('video/mp4', 'video/webm') === 'video/mp4'
+    && found({ ...player, mime: d.foundMediaType('application/octet-stream', null) }) === coded
+    && d.foundMediaType('application/pdf', 'video/webm') === 'application/pdf'
+    && d.foundMediaType('application/octet-stream', 'text/html') === 'application/octet-stream');
+  const media = { itemName: 'media.pho', pageTitle: 'Sample players', mime: 'Video/MP4; charset=binary', titleFirst: true };
+  check('a disguised video uses its media type with the page title', found(media) === 'Sample players.mp4');
+  check('a disguised video keeps a meaningful stem', found({ ...media, probeName: 'Concert.PHO' }) === 'Concert.mp4');
+  check('no title is needed for a recognized video type', found({ ...media, pageTitle: '', mime: 'video/webm' }) === 'media.webm');
+  check('leave unknown types, non-video files and existing video names alone',
+    found({ ...media, itemName: 'Concert.pho', mime: 'application/octet-stream', video: true }) === 'Concert.pho'
+      && found({ ...media, itemName: 'Report.pho', mime: 'application/pdf' }) === 'Report.pho'
+      && found({ ...media, itemName: 'Concert.m4v' }) === 'Concert.m4v');
   check(
     'usablePageTitle drops empty and raw WebView URL titles',
     title('') === '' && title(U) === '' && title('http://site.test/v/1') === '' && title('site.test/v/1') === '' && title('about:blank', 'about:blank') === '',

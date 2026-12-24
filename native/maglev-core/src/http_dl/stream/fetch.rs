@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
-use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, COOKIE, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT};
 use crate::http_dl::client::Client;
 
 use super::{StreamError, MAX_PLAYLIST_BYTES};
@@ -45,6 +45,8 @@ pub enum FetchFail {
     Status(u16, Option<Duration>),
     /// The request could not be sent (DNS, connect, TLS, redirect policy). The caller reads the cause.
     Send(SendError),
+    /// The server labeled the response as a web page.
+    Page,
     /// The body broke off.
     Body(reqwest::Error),
     /// The body ended before the promised length.
@@ -167,6 +169,15 @@ fn range_206_matches(resp: &reqwest::Response, offset: u64, length: u64) -> bool
     )
 }
 
+/// True when the reply is labelled a web page. A label alone is weak: PHP puts it on keys and segments too, so
+/// [`fetch_vec_in`] also looks at the bytes. Binary data can start with markup, so the bytes alone are not enough either.
+pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
+    resp.headers().get_all(CONTENT_TYPE).iter().any(|value| {
+        let mime = value.as_bytes().split(|b| *b == b';').next().unwrap_or_default().trim_ascii();
+        mime.eq_ignore_ascii_case(b"text/html") || mime.eq_ignore_ascii_case(b"application/xhtml+xml")
+    })
+}
+
 /// Sends the request and checks the status. `Ok` means 200 for a request without `Range`, or a 206 that is the whole
 /// file (issue #168), or a 206 for exactly the range asked. Anything else that is a 200 or 206 is `RangeIgnored`.
 async fn open(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>) -> Result<reqwest::Response, FetchFail> {
@@ -208,9 +219,11 @@ async fn fetch_vec_in(
     budget: Option<(&super::ByteBudget, usize)>,
 ) -> Result<Vec<u8>, FetchFail> {
     let mut resp = open(ctx, url, range).await?;
+    let labelled_page = is_page_response(&resp);
+    let too_big = || if labelled_page { FetchFail::Page } else { FetchFail::TooBig };
     let promised = range.map(|(_, l)| l).or_else(|| resp.content_length());
     if promised.map(|p| p > cap).unwrap_or(false) {
-        return Err(FetchFail::TooBig);
+        return Err(too_big());
     }
     // With no stated size the whole `cap` is taken and allocated at once: the bytes counted are then the most the
     // body can grow to, and the buffer is never reallocated (a doubling `Vec` could hold more than it counts). Pages
@@ -224,9 +237,12 @@ async fn fetch_vec_in(
     let mut out: Vec<u8> = Vec::with_capacity(reserve as usize);
     while let Some(chunk) = resp.chunk().await.map_err(FetchFail::Body)? {
         if (out.len() + chunk.len()) as u64 > cap {
-            return Err(FetchFail::TooBig);
+            return Err(too_big());
         }
         out.extend_from_slice(&chunk);
+    }
+    if labelled_page && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
+        return Err(FetchFail::Page);
     }
     if let Some(p) = promised {
         if (out.len() as u64) != p {
@@ -250,7 +266,39 @@ pub async fn fetch_text(ctx: &ReqCtx, url: &str) -> Result<(String, String), Fet
         }
         out.extend_from_slice(&chunk);
     }
-    Ok((String::from_utf8_lossy(&out).into_owned(), final_url))
+    Ok((playlist_text(&out)?, final_url))
+}
+
+/// How much of a labelled segment or key is read for a document marker: room for a few leading comments.
+const PAGE_START_BYTES: usize = 4096;
+
+/// True when `text` opens a web page. Only a document marker at the start counts.
+fn is_document(text: &str) -> bool {
+    let mut start = text.trim_start_matches('\u{feff}').trim_start();
+    if let Some((_, rest)) = start.strip_prefix("<?xml ").and_then(|s| s.split_once("?>")) {
+        start = rest.trim_start();
+    }
+    while let Some((_, rest)) = start.strip_prefix("<!--").and_then(|s| s.split_once("-->")) {
+        start = rest.trim_start();
+    }
+    if let Some((tag, _)) = start.split_once('>') {
+        let mut words = tag.split_ascii_whitespace();
+        let first = words.next().unwrap_or_default();
+        return first.eq_ignore_ascii_case("<html")
+            || (first.eq_ignore_ascii_case("<!doctype") && words.next().is_some_and(|s| s.eq_ignore_ascii_case("html")));
+    }
+    false
+}
+
+/// Decode playlist responses separately from binary segments and keys.
+fn playlist_text(bytes: &[u8]) -> Result<String, FetchFail> {
+    let text = String::from_utf8_lossy(bytes);
+    // A server can label a real playlist as HTML or return a login page with a media label, so the label is not used.
+    // A title inside a playlist may contain markup.
+    if is_document(&text) {
+        return Err(FetchFail::Page);
+    }
+    Ok(text.into_owned())
 }
 
 /// AES-128-CBC with PKCS#7 padding (HLS `METHOD=AES-128`, whole segment). A length that is not a multiple of 16, or
@@ -265,6 +313,26 @@ pub fn decrypt_aes128_cbc(key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Result<
 mod tests {
     use super::*;
     use aes::cipher::{block_padding::NoPadding, BlockEncryptMut};
+
+    #[test]
+    fn playlist_text_rejects_web_documents_without_guessing_from_the_mime() {
+        for page in [
+            "<!doctype html><title>Sign in</title>",
+            "\u{feff} \r\n<HTML lang='en'>",
+            "<!DOCTYPE\tHTML PUBLIC 'x'>",
+            "<!-- heading -->\n<!-- hint --><html>",
+            "<?xml version='1.0'?><html xmlns='http://www.w3.org/1999/xhtml'>",
+        ] {
+            assert!(matches!(playlist_text(page.as_bytes()), Err(FetchFail::Page)), "{page}");
+        }
+        for other in [
+            "#EXTM3U\n#EXTINF:4,<html>\na.ts",
+            "<?xml version='1.0'?><!-- <html> --><MPD/>",
+            "<htmlish>", "<!DOCTYPE html5>", "", "<html", "<!DOCTYPE>html", "<!-- <html>", "><html>",
+        ] {
+            assert_eq!(playlist_text(other.as_bytes()).unwrap(), other);
+        }
+    }
 
     type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
 

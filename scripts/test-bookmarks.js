@@ -189,6 +189,39 @@ function check(name, cond, extra) {
   check('importing only duplicates stays quiet', B.importBookmarkLinks([lk('https://s2.com')]).added === 0 && ping === 1);
   off();
 
+  console.log('[folders]');
+  const st = (folders, list) => ({ folders, list });
+  const a1 = B.addFolderTo(st([], []), '  Maps  ');
+  check('a folder name is trimmed, capped and not empty', a1.reason === 'ok' && a1.name === 'Maps' && B.addFolderTo(st([], []), '  ').reason === 'empty' && B.cleanFolderName('x'.repeat(200)).length === B.FOLDER_NAME_MAX);
+  check('folder names are unique ignoring case', B.addFolderTo(st(['Maps'], []), 'MAPS').reason === 'exists');
+  const inMaps = { ...bm('a', 'https://a.com/'), folder: 'Maps' };
+  const lost = { ...bm('b', 'https://b.com/'), folder: 'Gone' };
+  check('an unknown folder shows at the top level', B.folderOf(lost, ['Maps']) === '' && B.folderOf(inMaps, ['maps']) === 'maps' && B.bookmarksIn([inMaps, lost], ['Maps'], '').map((x) => x.id).join() === 'b');
+  check('a new folder does not pull in stale references', B.addFolderTo(st([], [lost]), 'gone').list[0].folder === undefined);
+  const rn = B.renameFolderIn(st(['Maps', 'Read'], [inMaps]), 'maps', 'Trails');
+  check('rename keeps the bookmarks inside', rn.reason === 'ok' && rn.folders.join() === 'Trails,Read' && rn.list[0].folder === 'Trails');
+  check('rename refuses another folder name but allows a case change', B.renameFolderIn(st(['Maps', 'Read'], []), 'Maps', 'read').reason === 'exists' && B.renameFolderIn(st(['Maps'], []), 'Maps', 'maps').reason === 'ok');
+  const del = B.deleteFolderIn(st(['Read', 'Maps'], [inMaps]), 'Maps');
+  check('deleting a folder moves its bookmarks up and keeps them', del.folders.join() === 'Read' && del.list.length === 1 && del.list[0].folder === undefined);
+  const undone = B.restoreFolderIn(del, del.removed);
+  check('undo puts the folder and its bookmarks back', undone.folders.join() === 'Read,Maps' && undone.list[0].folder === 'Maps');
+  check('move to a folder, to the top level, and not to an unknown one', B.moveToFolderIn([bm('a', 'https://a.com/')], ['Maps'], ['a'], 'maps')[0].folder === 'Maps' && B.moveToFolderIn([inMaps], ['Maps'], ['a'], '')[0].folder === undefined && B.moveToFolderIn([inMaps], ['Maps'], ['a'], 'No')[0].folder === 'Maps');
+  check('corrupt folder list never loses bookmarks', B.parseFolders('{nope').length === 0 && B.parseFolders('["A","a",5,""]').join() === 'A' && B.parseBookmarks(JSON.stringify([{ ...inMaps, folder: 7 }])).length === 1);
+  check('bookmarks saved before folders load unchanged', JSON.stringify(B.parseBookmarks(JSON.stringify([bm('a', 'https://a.com/')]))[0].folder) === undefined);
+  const nested = links('<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p><DT><H3>Outer</H3><DL><p><DT><H3>In &amp; out</H3><DL><p><DT><A HREF="https://in.com/">i</A></DL><p><DT><A HREF="https://o.com/">o</A></DL><p><DT><A HREF="https://t.com/">t</A></DL>');
+  check('import keeps the innermost folder name', nested.links.map((l) => l.folder ?? '-').join() === 'In & out,Outer,-');
+  const mf = B.mergeImported([], nested.links, 1, (() => { let n = 0; return () => `f${n++}`; })(), ['outer']);
+  check('import reuses a folder of the same name', mf.folders.join() === 'outer,In & out' && mf.list[1].folder === 'outer');
+  const withFolders = BF.bookmarksToHtml([inMaps, bm('t', 'https://t.com/')], ['Maps', 'Empty <1>']);
+  check('export writes folders', /<H3>Maps<\/H3>/.test(withFolders) && /<H3>Empty &lt;1&gt;<\/H3>/.test(withFolders) && links(withFolders).links.map((l) => l.folder ?? '-').join() === 'Maps,-');
+  kv.kvSet(B.BOOKMARKS_KEY, '[]');
+  kv.kvSet(B.FOLDERS_KEY, '[]');
+  B.resetBookmarksCache();
+  const imp = B.importBookmarkLinks(nested.links, 5);
+  check('folders from an import persist', B.listFolders().join() === 'In & out,Outer' && JSON.parse(kv.kvGet(B.FOLDERS_KEY)).length === 2);
+  imp.undo();
+  check('undoing an import removes the folders it made', B.listFolders().length === 0 && B.listBookmarks().length === 0);
+
   console.log('[file export]');
   const out = [
     { id: '1', url: 'https://a.com/p?x=1&y=<2>"q"', title: 'Tom & "Jerry" <3 \'x\'', host: 'a.com', addedAt: 1600000100000 },

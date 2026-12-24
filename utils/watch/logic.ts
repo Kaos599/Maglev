@@ -1,3 +1,4 @@
+import { privateMagnet } from '../search/magnet.ts';
 // Watch for a title: pure logic. A watch is a saved search that Maglev re-runs in the background. The first check only
 // records what exists; after that, a check that finds unseen results posts one notification for the best of them.
 // No React, no storage, no native calls, so scripts/test-watch.js can run it in Node.
@@ -289,7 +290,9 @@ export function openUrl(w: Pick<Watch, 'query' | 'category'>): string {
  * [riskyIds] are the sources of a copy only risky sources list. They ride in the route itself, so the Add screen's
  * warning survives Android closing Maglev between the tap and the screen (the route waits on disk until then).
  */
-export function downloadUrl(r: Pick<MergedResult, 'magnet'>, riskyIds?: readonly string[] | null): string | undefined {
+export function downloadUrl(r: Pick<MergedResult, 'magnet' | 'trackerPolicy'>, riskyIds?: readonly string[] | null): string | undefined {
+  if (r.trackerPolicy === 'private' || r.trackerPolicy === 'unknown' ||
+      privateMagnet(r.magnet)) return undefined;
   if (!/^magnet:\?/i.test(r.magnet ?? '')) return undefined;
   const risky = riskyIds && riskyIds.length > 0 ? `&risky=${encodeURIComponent(riskyIds.join(','))}` : '';
   return `maglev://add-torrent?source=${encodeURIComponent(r.magnet)}${risky}`;
@@ -306,7 +309,7 @@ export interface WatchSafety {
 /** Judges nothing risky. Only for callers that have no search prefs; the background job always passes real ones. */
 export const NO_RISK: WatchSafety = { riskyOf: () => null, allowRisky: false };
 
-/** The notification for a fresh copy: text, Open (Search for the title) and, unless the copy is held, Download. */
+/** The notification for a fresh copy. Restricted copies open Search. */
 export function notificationFor(w: Watch, r: MergedResult, safety: WatchSafety): { title: string; text: string; openUrl: string; downloadUrl?: string } {
   const riskyIds = safety.riskyOf(r);
   const risk: RiskHandling = !riskyIds ? 'none' : safety.allowRisky ? 'marked' : 'held';

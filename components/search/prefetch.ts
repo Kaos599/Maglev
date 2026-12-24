@@ -3,7 +3,7 @@
 // The read is the same call the Add screen makes (resolveMetadata: librqbit list_only, which never
 // adds the torrent or writes a file). Rules:
 // - one read at a time; starting another cancels the previous one unless the Add screen took it;
-// - results are kept by info hash for the session (a torrent's file list never changes);
+// - results are indexed by hash and can be reused only for the same source;
 // - a failed read is not cached and is not tried again for a while;
 // - the Add screen takes a finished or running read with take(); a taken read is never cancelled here.
 import type { EngineResult, Metadata } from 'maglev-engine';
@@ -20,7 +20,7 @@ export interface PrefetchOptions {
   timeoutMs?: number;
   /** Finished reads kept for the session; the oldest go first. */
   maxEntries?: number;
-  /** A hash whose read failed is not read again for this long. */
+  /** A failed source is not read again for this long. */
   retryAfterMs?: number;
   now?: () => number;
 }
@@ -28,9 +28,12 @@ export interface PrefetchOptions {
 export const PREFETCH_TIMEOUT_MS = 30_000;
 
 interface Entry {
+  source: string;
+  started: boolean;
   promise: Promise<MetadataResult>;
   result: MetadataResult | null;
   claimed: boolean;
+  retired: boolean;
 }
 
 export class MetadataPrefetcher {
@@ -40,7 +43,8 @@ export class MetadataPrefetcher {
   private readonly retryAfterMs: number;
   private readonly now: () => number;
   private readonly entries = new Map<string, Entry>();
-  private readonly failedAt = new Map<string, number>();
+  private readonly failedAt = new Map<string, { source: string; at: number }>();
+  private readonly cancellations = new Map<string, Promise<void>>();
   private running: string | null = null;
 
   constructor(engine: PrefetchEngine, opts: PrefetchOptions = {}) {
@@ -73,13 +77,26 @@ export class MetadataPrefetcher {
   start(infoHash: string, magnet: string): boolean {
     const key = (infoHash || '').toLowerCase();
     if (!key || !/^magnet:/i.test(magnet || '')) return false;
-    if (this.entries.has(key)) return false;
+    const previous = this.entries.get(key);
+    if (previous?.source === magnet || (previous?.claimed && !previous.result)) return false;
     const failed = this.failedAt.get(key);
-    if (failed !== undefined && this.now() - failed < this.retryAfterMs) return false;
+    if (failed?.source === magnet && this.now() - failed.at < this.retryAfterMs) return false;
     this.cancel();
 
-    const entry: Entry = { promise: Promise.resolve(null as unknown as MetadataResult), result: null, claimed: false };
-    entry.promise = this.engine.resolveMetadata(magnet, this.timeoutMs).then(
+    const entry: Entry = {
+      source: magnet, started: false, promise: Promise.resolve(null as unknown as MetadataResult), result: null, claimed: false, retired: false,
+    };
+    const read = (): Promise<MetadataResult> => {
+      if (this.entries.get(key) !== entry) {
+        return Promise.reject(new Error('Prefetch was replaced'));
+      }
+      entry.started = true;
+      return this.engine.resolveMetadata(magnet, this.timeoutMs);
+    };
+    this.entries.set(key, entry);
+    this.running = key;
+    const cancellation = this.cancellations.get(key);
+    entry.promise = (cancellation ? cancellation.then(read) : read()).then(
       (res) => {
         this.settle(key, entry, res);
         return res;
@@ -91,8 +108,6 @@ export class MetadataPrefetcher {
     );
     // A read nobody takes must not surface as an unhandled rejection.
     entry.promise.catch(() => {});
-    this.entries.set(key, entry);
-    this.running = key;
     return true;
   }
 
@@ -104,22 +119,58 @@ export class MetadataPrefetcher {
     this.running = null;
     if (!e || e.claimed || e.result) return;
     this.entries.delete(key);
-    this.engine.cancelResolve(key).catch(() => {});
+    if (!e.started) return;
+    // A hash-only cancel can reply before the old call unwinds, or before it even registers.
+    // Keep replacements behind both promises, including an early NOT_FOUND reply.
+    const request = Promise.allSettled([this.engine.cancelResolve(key), e.promise]).then(() => {
+      this.cancellations.delete(key);
+    });
+    this.cancellations.set(key, request);
   }
 
-  /** Cancels only when `infoHash` is the running read (for example before adding that torrent directly). */
-  cancelIf(infoHash: string): void {
-    if (this.running && this.running === infoHash.toLowerCase()) this.cancel();
+  /** A restricted search cannot claim old public metadata, even for the same magnet. */
+  retireSearchReads(): void {
+    this.cancel();
+    for (const [key, entry] of this.entries) {
+      if (entry.claimed && !entry.result) entry.retired = true;
+      else this.entries.delete(key);
+    }
+  }
+
+  cancellationFor(infoHash: string, source?: string): Promise<void> | undefined {
+    const key = infoHash.toLowerCase();
+    const pendingCancel = this.cancellations.get(key);
+    if (pendingCancel) return pendingCancel;
+    const entry = this.entries.get(key);
+    if (entry?.claimed && !entry.result && (entry.retired || (source !== undefined && entry.source !== source))) {
+      return entry.promise.then(() => {}, () => {});
+    }
+  }
+
+  /** A winner arriving before React redraws can invalidate the old source immediately. */
+  cancelIfSourceChanged(infoHash: string, source: string | undefined): void {
+    const key = infoHash.toLowerCase();
+    if (this.running === key && this.entries.get(key)?.source !== source) this.cancel();
+  }
+
+  /** A cleanup from a previous Search render only owns that exact lookup. */
+  cancelIf(infoHash: string, source?: string): void {
+    const key = infoHash.toLowerCase();
+    if (this.running === key && (source === undefined || this.entries.get(key)?.source === source)) this.cancel();
   }
 
   /**
-   * For the Add screen: the read for this hash, finished or still running, or null when there is
-   * none. A taken read is never cancelled by the search screen.
+   * For the Add screen: the pending or finished read for this exact source.
+   * A taken read is never cancelled by the search screen.
    */
-  take(infoHash: string): Promise<MetadataResult> | null {
+  take(infoHash: string, source: string): Promise<MetadataResult> | null {
     const key = (infoHash || '').toLowerCase();
     const e = this.entries.get(key);
-    if (!e) return null;
+    if (!e || e.retired) return null;
+    if (e.source !== source) {
+      this.cancelIf(key, e.source);
+      return null;
+    }
     e.claimed = true;
     if (this.running === key) this.running = null;
     if (e.result) return Promise.resolve(e.result);
@@ -129,6 +180,10 @@ export class MetadataPrefetcher {
   private settle(key: string, entry: Entry, res: MetadataResult | null): void {
     if (this.running === key && this.entries.get(key) === entry) this.running = null;
     if (this.entries.get(key) !== entry) return; // cancelled and dropped already
+    if (entry.retired) {
+      this.entries.delete(key);
+      return;
+    }
     if (res && res.ok) {
       entry.result = res;
       this.failedAt.delete(key);
@@ -137,7 +192,7 @@ export class MetadataPrefetcher {
     }
     // Failures (including a cancel) are not kept: the Add screen reads again itself.
     this.entries.delete(key);
-    if (!res || res.code !== 'CANCELLED') this.failedAt.set(key, this.now());
+    if (!res || res.code !== 'CANCELLED') this.failedAt.set(key, { source: entry.source, at: this.now() });
   }
 
   private trim(): void {

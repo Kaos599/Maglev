@@ -22,7 +22,8 @@ import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
-import { playlistKind, preferredFoundFileName } from './defaultName';
+import { foundMediaType, playlistKind, preferredFoundFileName } from './defaultName';
+import { isInstaller } from './foundFilter';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
 import { partsSegments } from '../../utils/prefs/linkDownloads';
@@ -58,9 +59,14 @@ export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'use
   return buildDownloadHeaders(t, getCookies);
 }
 
-/** The same for a stream (HLS or DASH), whose requests also carry the page's `Origin`. */
-export function streamHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>): Promise<NonNullable<DownloadOptions['headers']>> {
-  return buildDownloadHeaders(t, getCookies, { stream: true });
+type StreamHeaderTarget = Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>;
+type StreamHeaders = NonNullable<DownloadOptions['headers']>;
+
+/** Streams carry Origin. A cancelled probe discards its headers before reading another host’s cookies. */
+export function streamHeaders(t: StreamHeaderTarget): Promise<StreamHeaders>;
+export function streamHeaders(t: StreamHeaderTarget, isStale: () => boolean): Promise<StreamHeaders | null>;
+export function streamHeaders(t: StreamHeaderTarget, isStale?: () => boolean): Promise<StreamHeaders | null> {
+  return buildDownloadHeaders(t, getCookies, { stream: true, isStale });
 }
 
 /** A download waiting for a new link from this page ("Get a new link from the page"), and whether to run it after. */
@@ -83,8 +89,8 @@ export function FoundDownloadSheet({
 }: {
   target: DownloadTarget | null;
   onClose: () => void;
-  /** The link turned out to be a video playlist: the caller opens the stream sheet for it. */
-  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash') => void;
+  /** The link turned out to be a video playlist: the caller opens the stream sheet for it. `allowLan`: the user allowed its device here. */
+  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash', allowLan: boolean) => void;
   /** Opens the new download in Transfers (the View action on the notice). */
   onView?: (id: string) => void;
   relink?: RelinkTarget | null;
@@ -108,6 +114,8 @@ export function FoundDownloadSheet({
   const [name, setName] = useState('');
   const [probe, setProbe] = useState<UrlProbe | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /** The address is a device on the user's network: the error's button allows it instead of trying again. */
+  const [needsAllow, setNeedsAllow] = useState(false);
   const [tries, setTries] = useState(0);
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   // The engine refused the link for the paused download: Keep the old link or Start over.
@@ -115,6 +123,9 @@ export function FoundDownloadSheet({
   const [relinking, setRelinking] = useState(false);
   const token = useRef(0);
   const editedRef = useRef(false);
+  /** The address the user allowed with "Allow this device". Another file, or closing the sheet, asks again. */
+  const allowedUrl = useRef<string | null>(null);
+  const lanOption = (u: string) => (allowedUrl.current === u ? { allowLan: true } : {});
 
   const url = target?.url ?? null;
   useEffect(() => {
@@ -122,20 +133,23 @@ export function FoundDownloadSheet({
     const mine = ++token.current;
     if (!url || !target) {
       // Closed: nothing is ready any more, so the space check stops reading until a file is tapped again.
+      allowedUrl.current = null;
       setPhase('probing');
       return;
     }
+    if (allowedUrl.current !== url) allowedUrl.current = null;
     editedRef.current = false;
     startedRef.current = false;
     setPhase('probing');
     setProbe(null);
     setMessage(null);
+    setNeedsAllow(false);
     setName(preferredFoundFileName({ pageTitle: target.pageTitle, itemName: target.name, pageUrl: target.pageUrl, mime: target.mime, video: target.video, titleFirst: getBrowserPrefs().nameFilesAfterPage }));
     resetSave.current();
     setChoice(null);
     void (async () => {
       const headers = await downloadHeaders(target);
-      const res = await probeUrl(url, { headers });
+      const res = await probeUrl(url, { headers, ...lanOption(url) });
       if (mine !== token.current) return;
       if (res.ok) {
         setProbe(res);
@@ -145,7 +159,7 @@ export function FoundDownloadSheet({
             probeName: res.name,
             itemName: target.name,
             pageUrl: target.pageUrl,
-            mime: res.contentType || target.mime,
+            mime: foundMediaType(res.contentType, target.mime),
             video: target.video,
             titleFirst: getBrowserPrefs().nameFilesAfterPage,
           });
@@ -155,10 +169,12 @@ export function FoundDownloadSheet({
         return;
       }
       if ((res.code ?? '').toUpperCase() === 'IS_STREAM' && onStream) {
-        onStream(target, playlistKind(target.mime, url) ?? 'hls');
+        onStream(target, playlistKind(target.mime, url) ?? 'hls', allowedUrl.current === url);
         return;
       }
-      setMessage(probeErrorView(res.code, res.debugMessage, res.httpStatus, 'file').body);
+      const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'file');
+      setMessage(view.body);
+      setNeedsAllow(view.primary === 'allowDevice');
       setPhase('error');
     })();
     // The target object changes with every render of the parent; the link and a retry decide a new probe.
@@ -167,6 +183,8 @@ export function FoundDownloadSheet({
 
   const size = probe?.size ?? t?.size ?? null;
   const effectiveName = (name.trim() || probe?.name || t?.name || '').trim();
+  // The check can learn the real name later than the browser did.
+  const installer = t?.installer === true || [probe?.name, effectiveName].some((n) => !!n && isInstaller({ ext: null, name: n }));
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
 
@@ -208,7 +226,7 @@ export function FoundDownloadSheet({
     setRelinking(true);
     setMessage(null);
     const headers = await downloadHeaders(t);
-    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...pageUrlOption(t.pageUrl), ...(restart ? { restart: true } : {}) });
+    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...lanOption(t.url), ...pageUrlOption(t.pageUrl), ...(restart ? { restart: true } : {}) });
     setRelinking(false);
     const out = relinkOutcome(res, d.state);
     if (out.kind === 'updated') {
@@ -256,6 +274,7 @@ export function FoundDownloadSheet({
       if (mine !== token.current) return;
       const res = await startDownload(t.url, {
         headers,
+        ...lanOption(t.url),
         ...partsSegments(),
         ...pageUrlOption(t.pageUrl),
         ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
@@ -334,7 +353,7 @@ export function FoundDownloadSheet({
         <Text style={styles.meta}>{phase === 'probing' ? 'Checking the file' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
         <SaveToCard save={save} disabled={adding} />
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        {t.installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
+        {installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { dismiss(); afterSheetCloses(go); }} stay={relink != null} />
         {message ? <Banner tone="danger" title={message} /> : null}
         <View style={styles.actions}>
@@ -350,7 +369,9 @@ export function FoundDownloadSheet({
             />
           )}
           <ButtonPair>
-            {phase === 'error' ? (
+            {phase === 'error' && needsAllow ? (
+              <Button label="Allow this device" fullWidth onPress={() => { allowedUrl.current = t.url; setTries((n) => n + 1); }} />
+            ) : phase === 'error' ? (
               <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
             ) : (
               <Button

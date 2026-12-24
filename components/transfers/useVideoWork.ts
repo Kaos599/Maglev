@@ -39,7 +39,7 @@ export function queueAllAdded(q: VideoQueue): boolean {
     const c = q.counts;
     return q.state === 'undone' || (q.state === 'done' && (c?.failed ?? 0) + (c?.timeout ?? 0) === 0 && Object.keys(q.stoppedSites ?? {}).length === 0);
   }
-  return q.state === 'done' && q.total > 0 && addedCount(q.entries) + alreadyCount(q.entries) === q.total && retryableEntries(q.entries, q.state).length === 0;
+  return !q.omittedVideos && q.state === 'done' && q.total > 0 && addedCount(q.entries) + alreadyCount(q.entries) === q.total && retryableEntries(q.entries, q.state).length === 0;
 }
 
 /** Held by Stop Maglev: it does not run until Resume all or Resume. It is not ended, and not a problem to fix. */
@@ -59,7 +59,8 @@ export function endedWithProblems(q: VideoQueue): boolean {
  * does one whose Needs you notice is still in the shade: its Show details opens that queue, which must still be there.
  */
 export function staleQueueIds(queues: readonly VideoQueue[], carried: ReadonlySet<string>, now: number): string[] {
-  const ended = queues.filter(endedWithProblems);
+  // An omission has no failed entry to revisit. Keep its explanation until explicitly dismissed.
+  const ended = queues.filter(q => !q.omittedVideos && endedWithProblems(q));
   const newest = (batch: boolean) => Math.max(-1, ...ended.filter((q) => !!q.batch === batch).map((q) => q.createdAt ?? 0));
   return ended
     .filter((q) => !batchCanUndo(q, now) && q.noticeShowing !== true && (carried.has(q.id) || (q.createdAt ?? 0) < newest(!!q.batch)))
