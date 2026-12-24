@@ -656,6 +656,8 @@ function judgeFooterList(allow, found) {
     ['a filled button drawn by .map', `<Sheet>{['A', 'B'].map((l) => <Button label={l} />)}</Sheet>`, 'two filled buttons'],
     ['a filled button drawn by Array.from', `<Sheet>{Array.from(list, (l) => <Button label={l} />)}</Sheet>`, 'two filled buttons'],
     ['a quiet button drawn by .map', `<Sheet>{['A', 'B'].map((l) => <Button label={l} variant="secondary" />)}${primary}</Sheet>`, null],
+    ['the main action picked out of a list', `<Sheet>{list.filter((b) => b.variant === 'primary').map((b) => <Button label={b.label} />)}</Sheet>`, null],
+    ['a filtered list of filled buttons', `<Sheet>{list.filter((b) => b.on).map((b) => <Button label={b.label} />)}</Sheet>`, 'two filled buttons'],
     ['only the first mapped button filled', `<Sheet>{list.map((l, i) => <Button label={l} variant={i === 0 ? 'primary' : 'secondary'} />)}</Sheet>`, null],
   ];
   const problems = [];

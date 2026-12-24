@@ -169,7 +169,10 @@ function findFooterProblems(source, fileName = 'x.tsx') {
       const callback = node.arguments.find((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a));
       if (callback) {
         const paths = returns(callback).flatMap((r) => walk(r, seen));
-        return /(\.(map|flatMap)|^Array\.from)$/.test(node.expression.getText()) ? repeated(paths, callback) : paths;
+        const call = node.expression.getText();
+        // `.filter((b) => b.variant === 'primary').map(…)` picks the main action out of a list, and that list holds one.
+        const picksMain = /\.filter\([^()]*(\([^()]*\)[^()]*)*=== 'primary'\)\.(map|flatMap)$/.test(call);
+        return /(\.(map|flatMap)|^Array\.from)$/.test(call) && !picksMain ? repeated(paths, callback) : paths;
       }
       if (ts.isIdentifier(node.expression)) return walk(node.expression, seen);
       return EMPTY;
