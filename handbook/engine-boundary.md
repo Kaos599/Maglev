@@ -112,7 +112,9 @@ sources. A tracker timeout must never turn into public discovery.
 A private result with no tracker passes its .torrent link instead, with the same restriction and the expected hash after
 the `#`: `<link>#x.maglev.private=1&xt=urn:btih:<hash>`. That part never reaches the server. The link is used only when it
 is on the indexer's own address or is https. The Add screen sends the hash to `addTorrent` as `trackerOnlyHash`: Rust
-refuses a file with another hash (`INVALID_SOURCE`) and keeps the torrent tracker-only.
+refuses a file with another hash (`INVALID_SOURCE`) and keeps the torrent tracker-only. In a list of links the entry keeps
+the whole link and the batch queue sends the hash the same way. A private torrent uses one tracker: the first usable one of
+its file, `announce` before `announce-list`, the same after every recheck and restart.
 
 Many sites that ask for an account never set the private flag in their torrents. Metadata without the flag therefore does
 not stop a private or semi-private add. The torrent is added and stays tracker-only for good: no DHT, peer exchange, local

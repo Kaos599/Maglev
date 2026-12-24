@@ -558,6 +558,122 @@ fn the_session_keeps_an_unflagged_torrent_on_its_own_tracker_after_a_restart() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// A private torrent uses one tracker. With several in its file that is the first usable one, `announce` before
+// `announce-list`, and the same one every time: an account's traffic must not move to another tracker by chance.
+#[test]
+fn a_private_file_with_several_trackers_always_uses_its_first_usable_one() {
+    let base = std::env::temp_dir().join(format!("maglev-several-trackers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
+    let text = |url: &str| format!("{}:{url}", url.len());
+    let read = |c: &std::sync::atomic::AtomicUsize| c.load(std::sync::atomic::Ordering::SeqCst);
+    for flagged in [true, false] {
+        let dir = base.join(flagged.to_string());
+        let (own, own_asked) = fake_tracker(vec![]);
+        let others: Vec<_> = (0..3).map(|_| fake_tracker(vec![])).collect();
+        // The flagged file names its tracker in `announce` only. The other one starts with addresses no announce can use.
+        let (announce, first_tier) = if flagged {
+            (own.clone(), text(&others[0].0))
+        } else {
+            ("ftp://127.0.0.1/announce".to_string(), format!("{}{}", text("udp://127.0.0.1/announce"), text(&own)))
+        };
+        let bytes = format!(
+            "d8:announce{}13:announce-listll{first_tier}el{}{}ee4:infod6:lengthi16384e4:name5:s.bin12:piece lengthi16384e6:pieces20:ssssssssssssssssssss{}ee",
+            text(&announce),
+            text(&others[1].0),
+            text(&others[2].0),
+            if flagged { "7:privatei1e" } else { "" },
+        );
+        let add = |s: &Arc<librqbit::Session>, bytes: Vec<u8>| {
+            let (s, dir) = (s.clone(), dir.clone());
+            async move {
+                let opts = AddTorrentOptions {
+                    private_discovery: !flagged,
+                    overwrite: true,
+                    output_folder: Some(dir.to_string_lossy().into_owned()),
+                    ..Default::default()
+                };
+                s.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await.unwrap().into_handle().unwrap()
+            }
+        };
+        let only_own = |before: usize, when: String| {
+            let (own_asked, others) = (&own_asked, &others);
+            async move {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while std::time::Instant::now() < deadline && read(own_asked) == before {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let asked: Vec<usize> = others.iter().map(|(_, c)| read(c)).collect();
+                assert_eq!(asked, [0, 0, 0], "flagged {flagged}, {when}: another tracker of the file was asked");
+                assert!(read(own_asked) > before, "flagged {flagged}, {when}: its first usable tracker was not asked");
+            }
+        };
+        rt.block_on(async {
+            for run in 0..4 {
+                let before = read(&own_asked);
+                let s = librqbit::Session::new_with_opts(dir.clone(), quiet_session(&dir, &[], true)).await.unwrap();
+                if run == 0 {
+                    add(&s, bytes.clone().into_bytes()).await;
+                }
+                only_own(before, format!("run {run}")).await;
+                // A recheck forgets the torrent and adds the file it kept.
+                let h = s.with_torrents(|t| t.map(|(_, h)| h.clone()).next()).unwrap();
+                let kept = h.with_metadata(|m| m.torrent_bytes.clone()).unwrap();
+                s.delete(TorrentIdOrHash::Hash(h.info_hash()), false).await.unwrap();
+                let before = read(&own_asked);
+                add(&s, kept.to_vec()).await;
+                only_own(before, format!("the recheck in run {run}")).await;
+                s.stop().await;
+            }
+        });
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The add a record waits for can find its torrent already in the session. The session then says whether it is restricted.
+#[test]
+fn a_waiting_add_that_is_already_there_takes_the_restriction_of_the_session() {
+    let (engine, base) = debrid_test_engine("already-there");
+    for flagged in [false, true] {
+        let name = if flagged { "p" } else { "o" };
+        let bytes = format!(
+            "d4:infod6:lengthi16384e4:name5:{name}.bin12:piece lengthi16384e6:pieces20:{}{}ee",
+            name.repeat(20),
+            if flagged { "7:privatei1e" } else { "" },
+        );
+        let path = base.join(format!("{name}.torrent"));
+        std::fs::write(&path, bytes).unwrap();
+        let opts = serde_json::json!({ "output_folder": base.join("dl"), "sort": false, "paused": true }).to_string();
+        let added = engine.add_torrent(&path.to_string_lossy(), &opts).unwrap();
+        let pending = PendingAdd {
+            source: path.to_string_lossy().into_owned(),
+            name: None,
+            only_files: None,
+            output_folder: Some(base.join("dl").to_string_lossy().into_owned()),
+            sequential: false,
+            file_priorities: None,
+            error: None,
+            sort: Some(false),
+            category: None,
+            sort_folders: None,
+            folder_exact: false,
+            foreign_left: Vec::new(),
+            total_bytes: 0,
+        };
+        engine.meta.lock().update(&added.id, |m| {
+            m.private_discovery = !flagged;
+            m.pending = Some(pending.clone());
+        });
+        engine.spawn_pending(added.id.clone(), pending);
+        wait_settled(&engine, &added.id);
+        assert_eq!(engine.meta.lock().get(&added.id).unwrap().private_discovery, flagged, "private flag in the file: {flagged}");
+    }
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn magnet_pending_captures_sort_setting_at_add_time() {
     let base = std::env::temp_dir().join(format!("maglev-magnet-sort-{}", std::process::id()));

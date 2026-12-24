@@ -341,6 +341,27 @@ struct DiscoveryPolicy {
     initial_peers: Vec<SocketAddr>,
 }
 
+/// MAGLEV PATCH: true when an announce can go to this address, with no login written in it.
+fn usable_tracker(url: &url::Url) -> bool {
+    url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port() != Some(0)
+        && match url.scheme() {
+            "http" | "https" => true,
+            "udp" => url.port().is_some_and(|port| port != 0),
+            _ => false,
+        }
+}
+
+/// MAGLEV PATCH: a private torrent uses one tracker, the first usable one in the order given. When none is usable it keeps
+/// the first.
+fn keep_private_tracker(trackers: &mut Vec<url::Url>) {
+    let first = trackers.iter().position(usable_tracker).unwrap_or(0);
+    trackers.drain(..first);
+    trackers.truncate(1);
+}
+
 fn discovery_policy<'a>(
     restricted: bool,
     known_private: bool,
@@ -354,24 +375,14 @@ fn discovery_policy<'a>(
         trackers.clear();
     }
     if restricted {
-        trackers.retain(|url| {
-            url.host_str().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.port() != Some(0)
-                && match url.scheme() {
-                    "http" | "https" => true,
-                    "udp" => url.port().is_some_and(|port| port != 0),
-                    _ => false,
-                }
-        });
+        trackers.retain(usable_tracker);
         if trackers.is_empty() {
             bail!("private discovery requires a usable supplied tracker");
         }
         initial_peers.clear();
     }
     if private {
-        trackers.truncate(1);
+        keep_private_tracker(&mut trackers);
     } else if !disable_trackers {
         trackers.extend(session_trackers.into_iter().cloned());
     }
@@ -1306,9 +1317,14 @@ impl Session {
                         }
                     };
 
+                    // MAGLEV PATCH: a private torrent's one tracker is looked for in `announce` before `announce-list`.
+                    let private = opts.private_discovery || torrent.meta.info.data.private;
                     let mut trackers = torrent
                         .meta
-                        .iter_announce()
+                        .announce
+                        .iter()
+                        .filter(|_| private)
+                        .chain(torrent.meta.iter_announce())
                         .unique()
                         .filter_map(|tracker| match std::str::from_utf8(tracker.as_ref()) {
                             Ok(url) => Some(url.to_owned()),
@@ -1496,6 +1512,12 @@ impl Session {
             .take()
             .or_else(|| self.default_storage_factory.as_ref().map(|f| f.clone_box()))
             .unwrap_or_else(|| FilesystemStorageFactory::default().boxed());
+
+        // MAGLEV PATCH: `ManagedTorrentShared.trackers` has no order, so a private torrent's one tracker is picked before it
+        // goes in. The file gives the same answer after every restart and recheck.
+        if opts.private_discovery || metadata.info.info().private {
+            keep_private_tracker(&mut trackers);
+        }
 
         let id = if let Some(id) = opts.preferred_id {
             id
@@ -2038,6 +2060,21 @@ mod tests {
         let ordinary = super::discovery_policy(false, false, vec![tracker.clone()], &[public.clone()], vec![], false).unwrap();
         assert_eq!(ordinary.trackers, vec![tracker, public]);
         assert!(!ordinary.private);
+    }
+
+    #[test]
+    fn a_private_torrent_keeps_its_first_usable_tracker() {
+        let url = |s: &str| s.parse::<url::Url>().unwrap();
+        let (first, second) = (url("https://one.example/announce"), url("https://two.example/announce"));
+        let unusable = url("ftp://tracker.example/announce");
+        for restricted in [true, false] {
+            let given = vec![unusable.clone(), first.clone(), second.clone()];
+            let policy = super::discovery_policy(restricted, true, given, &[], vec![], false).unwrap();
+            assert_eq!(policy.trackers, vec![first.clone()]);
+        }
+        // Nothing better in the file: it keeps the tracker it has.
+        let policy = super::discovery_policy(false, true, vec![unusable.clone()], &[], vec![], false).unwrap();
+        assert_eq!(policy.trackers, vec![unusable]);
     }
 
     #[test]

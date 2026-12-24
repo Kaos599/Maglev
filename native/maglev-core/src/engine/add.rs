@@ -839,6 +839,11 @@ impl MaglevEngine {
         }
         .await;
         let mut held_copy: Option<PathBuf> = None;
+        // The torrent is in the session already: the session says whether it is restricted. Asked before the record is locked.
+        if matches!(&outcome, Err(e) if e.code == ErrorCode::Duplicate) {
+            let there = Self::parse_id(&id).ok().and_then(|(_, h)| self.find(h));
+            private = there.map(|h| h.maglev_private().unwrap_or(true));
+        }
         {
             let mut meta = self.meta.lock();
             match outcome {
@@ -871,6 +876,7 @@ impl MaglevEngine {
                 }
                 Err(e) if e.code == ErrorCode::Duplicate => {
                     meta.update(&id, |m| {
+                        m.private_discovery = private.unwrap_or(m.private_discovery);
                         m.pending = None;
                         m.resolving_since_ms = None;
                     });

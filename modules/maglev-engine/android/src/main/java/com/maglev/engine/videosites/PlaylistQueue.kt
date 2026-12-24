@@ -1171,6 +1171,7 @@ object PlaylistQueue {
         val qid = q.getString("id")
         val eid = e.getString("id")
         val url = e.getString("url")
+        val wanted = BatchRules.trackerOnlyHash(url)
         var recovering = e.optString("result") == "adding"
         val saved = e.optString("hash").ifEmpty { null }
         var hash = saved ?: BatchRules.magnetHash(url)
@@ -1196,8 +1197,10 @@ object PlaylistQueue {
                 source = local
                 val meta = fetchFailure ?: EngineHost.resolveMetadata(local, METADATA_MS)
                 val fetched = (meta["info_hash"] as? String)?.lowercase()
-                if (fetched == null) {
-                    update(c, qid, eid, settled = true) { _, y -> y.put("result", BatchRules.resultFor(meta["code"] as? String)).put("code", BatchRules.failureCode(meta["code"] as? String)) }
+                // A private search result's link names the torrent it stands for: another file is not that result.
+                if (fetched == null || (wanted != null && fetched != wanted)) {
+                    val code = if (fetched == null) meta["code"] as? String else "INVALID_SOURCE"
+                    update(c, qid, eid, settled = true) { _, y -> y.put("result", BatchRules.resultFor(code)).put("code", BatchRules.failureCode(code)) }
                     return
                 }
                 // Another file than the one the cut-off add saved: it is a new add, checked for ownership like any other. The new hash
@@ -1214,7 +1217,7 @@ object PlaylistQueue {
             // A .torrent was fetched and read for its hash, which can take a minute: the look-up in Transfers before
             // `adding` is then made fresh, so a copy added meanwhile is caught as there first and never taken as ours.
             val fetched = BatchRules.magnetHash(url) == null
-            addTorrentEntry(c, q, qid, eid, source, hash ?: return, recovering, iterSnap, pendingHash, claimSnap = if (fetched) null else iterSnap)
+            addTorrentEntry(c, q, qid, eid, source, hash ?: return, recovering, iterSnap, pendingHash, claimSnap = if (fetched) null else iterSnap, trackerOnlyHash = wanted)
         } finally {
             temp?.delete()
         }
@@ -1231,6 +1234,7 @@ object PlaylistQueue {
         iterSnap: Map<String, Any?>,
         pendingHash: String? = null,
         claimSnap: Map<String, Any?>? = iterSnap,
+        trackerOnlyHash: String? = null,
     ) {
         val wanted = hash
         val inTorrents = { snap: Map<String, Any?> -> Json.list(snap["torrents"]).any { (it["id"] as? String)?.lowercase() == wanted } }
@@ -1243,6 +1247,8 @@ object PlaylistQueue {
         val opts = LinkedHashMap<String, Any?>()
         opts["paused"] = false
         folderOf(q)?.let { opts["outputFolder"] = it }
+        // The fetched copy is a plain file, so the link's restriction goes with the add.
+        trackerOnlyHash?.let { opts["trackerOnlyHash"] = it }
         val full = commit(c, qid, eid, recovering = recovering, knownId = hash, isTorrent = true) { fresh -> EngineHost.addTorrent(source, opts + holdOf(fresh)) }
         if (full == true) storageFull(c, qid)
     }
@@ -1821,6 +1827,11 @@ internal object BatchRules {
     /** The info hash of a magnet, lower case (a base-32 hash is converted), or null for anything else. */
     fun magnetHash(source: String): String? =
         ShareClassify.classify(source, null).takeIf { it.kind == ShareKind.MAGNET }?.infoHash
+
+    private val TRACKER_ONLY = Regex("^https?://[^\\s#]+#x\\.maglev\\.private=1&xt=urn:btih:([0-9a-f]{40})$", RegexOption.IGNORE_CASE)
+
+    /** The hash a private search result's .torrent link carries after its "#", lower case, or null for any other link. */
+    fun trackerOnlyHash(url: String): String? = TRACKER_ONLY.find(url)?.groupValues?.get(1)?.lowercase()
 
     /**
      * True when a batch's Undo may delete torrent [row]'s files with it: the engine found none of them on disk when it was
