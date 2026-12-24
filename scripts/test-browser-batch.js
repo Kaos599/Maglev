@@ -303,6 +303,21 @@ async function main() {
   const sh = read('components/browser/BatchSheet.tsx');
   check('the sheet times the limit and shows both lines', /setTimeout\([^;]*CHECK_LIMIT_MS\)/.test(sh) && /gate\.held \? <NoteRow text=\{foundTray\.checking\}/.test(sh) && /foundTray\.unchecked\(gate\.unchecked\)/.test(sh));
 
+  console.log('a file of unknown type on a slow server');
+  {
+    const blindItem = item('z', { name: 'get', ext: '', kind: 'other', mime: '', url: 'https://slow.test/get?id=1' });
+    let answerNow;
+    const answers = {};
+    const asking = b.askServer([blindItem], async () => ({}), () => new Promise((done) => { answerNow = done; }), () => true, (id, file) => { answers[id] = file; });
+    await new Promise((done) => setImmediate(done));
+    const at4 = (waited) => b.batchGate([blindItem], (i) => i.name, answers, waited);
+    check('Start is held while nothing has answered', at4(0).held && at4(b.CHECK_LIMIT_MS - 1).held && b.CHECK_LIMIT_MS === 4000);
+    check('and released at 4 seconds, saying so', !at4(4000).held && at4(4000).unchecked === 1);
+    answerNow({ ok: true, name: 'setup.apk' });
+    await asking;
+    check('a late answer still warns', at4(4000).unchecked === 0 && ff.warnsInstaller(false, [answers.z.name]));
+  }
+
   console.log('two files with one name');
   // startFound pulls in browser prefs, which Node can't load: its two imports are handed to it.
   const ts = require('typescript');
