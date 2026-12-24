@@ -521,6 +521,12 @@ object StreamSniff {
     const val MAX_PER_FRAME = 50
     /** Currently playing direct media URLs one frame reports at most. */
     const val MAX_PLAYING_URLS = 10
+
+    /** Room for the addresses of one playback report, below [MAX_MESSAGE_CHARS]. */
+    const val MAX_PLAYING_CHARS = 7 * 1024
+
+    /** A frame reports playback, and the tray hears of it, at most once in this time. */
+    const val PLAYING_WAIT_MS = 1000L
     /** Addresses one frame asks about when the WebView can't tell the response type itself. */
     const val MAX_PROBES = 40
     /** Probes in flight at once. The rest wait, so a page that fires many fetches can't open dozens of connections. */
@@ -543,7 +549,7 @@ object StreamSniff {
      */
     private const val PLAYING_JS = """
     playing = (function(){
-    var players = new Set(), started = new WeakMap(), told = '', waiting = false;
+    var players = new Set(), started = new WeakMap(), told = '[[],[]]', waiting = false, timer = 0, lookedAt = -$PLAYING_WAIT_MS;
     var lists = [], crowded = false;
     // One entry per media-source address: when it was first seen, the playlist it was named after, and the evidence.
     var opened = new Map(), opens = 0;
@@ -578,7 +584,7 @@ object StreamSniff {
         opens++;
       }
       if (ev.type === 'playing') started.set(el, u);
-      if (ev.type !== 'loadstart' && ev.type !== 'loadedmetadata') tellPlaying();
+      if (ev.type !== 'loadstart' && ev.type !== 'loadedmetadata') later();
     }
     function blobPlayers(){
       var count = 0;
@@ -603,7 +609,7 @@ object StreamSniff {
         if (lists.length >= 50) { crowded = true; return; }
         lists.push({ u: full, at: at, dash: dash, dir: p.pathname.lastIndexOf('/') > 0 ? at.slice(0, at.lastIndexOf('/') + 1) : '' });
       } else if (!owned || start === undefined || !note(owned, start)) return;
-      if (waiting) tellPlaying();
+      if (waiting) later();
     }
     /** A request made after a player opened, under one playlist, says that player holds it. Two players make it a guess. */
     function note(l, start){
@@ -630,12 +636,19 @@ object StreamSniff {
       if (!o.list && alone && !crowded && !o.mixed) o.list = o.proof || (opens === 1 && lists.length === 1 ? lists[0] : null);
       return o.list;
     }
+    /** A page can start and stop players as fast as it likes. Everything within one wait is one look at the players. */
+    function later(){
+      if (timer || !owner || detached) return;
+      timer = setTimeout(tellPlaying, Math.max(150, lookedAt + $PLAYING_WAIT_MS - performance.now()));
+    }
     function tellPlaying(){
+      timer = 0;
       if (!owner || detached) return;
+      lookedAt = performance.now();
       waiting = false;
       // Requests that ended just before the player's event may not have been handed over yet.
       if (observer && observer.takeRecords) check(observer.takeRecords(), owner);
-      var urls = [], streams = [], alone = blobPlayers() === 1;
+      var urls = [], streams = [], size = 0, alone = blobPlayers() === 1;
       players.forEach(function(el){
         var u = addressOf(el), into = urls;
         if (!plays(el, u)) return;
@@ -646,7 +659,11 @@ object StreamSniff {
           if (!l.dash) into = streams;
         }
         if (!/^https?:/i.test(u) || u.length > 2048 || into.indexOf(u) >= 0) return;
-        if (urls.length + streams.length < $MAX_PLAYING_URLS) into.push(u);
+        // The app refuses a message over MAX_MESSAGE_CHARS, so an address that does not fit is left out.
+        var room = stringify.call(J, u).length + 1;
+        if (urls.length + streams.length >= $MAX_PLAYING_URLS || size + room > $MAX_PLAYING_CHARS) return;
+        size += room;
+        into.push(u);
       });
       var now = stringify.call(J, [urls, streams]);
       if (now === told) return;
@@ -660,7 +677,7 @@ object StreamSniff {
       requested: requested,
       again: function(){
         told = '[[],[]]';
-        tellPlaying();
+        if (players.size) later();
       }
     };
     })();
@@ -1143,7 +1160,12 @@ object StreamSniff {
                 if (url.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(url) == null) return null
                 SniffMessage(url, null, false, if (o.optString("t") == "a") "audio" else "video")
             }
-            "p" -> SniffMessage(null, null, false, playing = Playing(addresses(o.optJSONArray("u")), addresses(o.optJSONArray("s"))))
+            "p" -> {
+                val urls = o.optJSONArray("u") ?: return null
+                val streams = o.optJSONArray("s") ?: return null
+                if (urls.length() + streams.length() > MAX_PLAYING_URLS) return null
+                SniffMessage(null, null, false, playing = Playing(addresses(urls) ?: return null, addresses(streams) ?: return null))
+            }
             "m" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")
@@ -1155,10 +1177,11 @@ object StreamSniff {
         }
     }
 
-    private fun addresses(list: JSONArray?): Set<String> {
+    /** Null when something in [list] is not text. An address no row can have is left out. */
+    private fun addresses(list: JSONArray): Set<String>? {
         val out = LinkedHashSet<String>()
-        for (i in 0 until minOf(list?.length() ?: 0, MAX_PLAYING_URLS)) {
-            val raw = list!!.optString(i, "")
+        for (i in 0 until list.length()) {
+            val raw = list.opt(i) as? String ?: return null
             if (raw.length <= PageScan.MAX_URL_CHARS) FoundClassifier.normalize(raw)?.let { out.add(it) }
         }
         return out

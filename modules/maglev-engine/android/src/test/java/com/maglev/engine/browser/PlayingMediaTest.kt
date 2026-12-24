@@ -56,7 +56,18 @@ class PlayingMediaTest {
     @Test fun capsPlayingUrlsPerFrame() {
         val urls = (1..StreamSniff.MAX_PLAYING_URLS).map { "https://cdn.example.com/v$it.mp4" }
         assertEquals(urls.toSet(), read(message(urls))!!.urls)
-        assertEquals(urls.toSet(), read(message(urls + "https://cdn.example.com/more.mp4"))!!.urls)
+        // Maglev's own script never sends more, so a longer list is not its message.
+        assertNull(read(message(urls + "https://cdn.example.com/more.mp4")))
+        assertNull(read(message(urls, listOf("https://cdn.example.com/master.m3u8"))))
+    }
+
+    @Test fun rejectsAReportOfAnotherShape() {
+        assertNotNull(read(message()))
+        assertNull(read(message().apply { remove("u") }))
+        assertNull(read(message().apply { remove("s") }))
+        assertNull(read(message().put("u", "https://cdn.example.com/clip.mp4")))
+        assertNull(read(message().put("s", JSONArray(listOf(1, 2)))))
+        assertNull(read(message().put("t", "playing")))
     }
 
     @Test fun rejectsOversizedMessage() {

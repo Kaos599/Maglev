@@ -126,6 +126,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Per page load: the items StreamSniff added. A frame reports a playlist once, so Scan again puts these back.
     private val sniffed = ArrayList<FoundItem>()
     private val playing = PlayingFrames<JavaScriptReplyProxy>()
+    private val playingRunnable = Runnable { tellPlaying() }
+    private var playingTold = 0L
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
     // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
@@ -1998,8 +2000,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
+    /** Main thread. However many frames report, the tray redraws at most once per wait. */
+    private fun schedulePlaying() {
+        mainHandler.removeCallbacks(playingRunnable)
+        mainHandler.postAtTime(playingRunnable, playingTold + StreamSniff.PLAYING_WAIT_MS)
+    }
+
     private fun tellPlaying() {
+        if (destroyed) return
         val now = playing.change() ?: return
+        playingTold = SystemClock.uptimeMillis()
         onPlayingMedia(mapOf("urls" to now.urls.toList(), "streams" to now.streams.toList(), "documentId" to documentId))
     }
 
@@ -2142,7 +2152,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             withdrawDeclarations(reply)
             sniffers.remove(reply)
             playing.gone(reply)
-            tellPlaying()
+            schedulePlaying()
             return
         }
         if (data == """{"ready":true}""") {
@@ -2168,8 +2178,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         val m = StreamSniff.parse(data, documentId) ?: return
         if (m.playing != null) {
-            playing.report(reply, m.playing)
-            tellPlaying()
+            // The page's own world gets no playback part, so there such a message is the page's own.
+            if (!legacySniff && reply in sniffers) {
+                playing.report(reply, m.playing)
+                schedulePlaying()
+            }
             return
         }
         if (m.blob) {

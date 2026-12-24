@@ -154,7 +154,7 @@ async function main() {
     .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, obj)
     .replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40').replace(/\$PROBE_CONCURRENCY/g, '3')
     .replace(/\$PROBE_TIMEOUT_MS/g, '4000')
-    .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$PLAYING_WAIT_MS/g, '1000');
+    .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$MAX_PLAYING_CHARS/g, '7168').replace(/\$PLAYING_WAIT_MS/g, '1000');
   const HLS = 'application/vnd.apple.mpegurl';
   const cdn = 'https://cdn.test/';
 
@@ -382,6 +382,38 @@ async function main() {
     assert.deepStrictEqual(f.last(), [[cdn + 'clip.mp4'], []]);
   });
 
+  console.log('a page that starts and stops players all the time');
+  check('a burst is one message with the state it ended in', () => {
+    const f = openFrame(assemble), video = media('VIDEO', cdn + 'clip.mp4', { readyState: 4 });
+    for (let i = 0; i < 41; i++) { video.paused = i % 2 === 1; f.fire(video, video.paused ? 'pause' : 'play'); }
+    f.tick(5000);
+    assert.deepStrictEqual(f.said.map((m) => [m.u, m.s]), [[[cdn + 'clip.mp4'], []]]);
+  });
+  check('endless toggling sends at most one message a second', () => {
+    const f = openFrame(assemble), video = media('VIDEO', cdn + 'clip.mp4', { readyState: 4 });
+    for (let i = 0; i < 1000; i++) { video.paused = i % 2 === 1; f.fire(video, video.paused ? 'pause' : 'play'); f.tick(7); }
+    assert.ok(f.said.length >= 1 && f.said.length <= 8, f.said.length + ' messages in 7 seconds');
+  });
+  check('a pause that is taken back at once says nothing, and nothing runs while a video plays on', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    hls(f, 'a', video);
+    f.play(video);
+    video.paused = true; f.fire(video, 'pause');
+    video.paused = false; f.fire(video, 'play');
+    f.tick(5000);
+    assert.strictEqual(f.said.length, 1);
+    for (let i = 0; i < 50; i++) f.load([cdn + 'a/720p/seg' + i + '.ts']);
+    assert.strictEqual(f.timers.length, 0, 'a timer is left running');
+    assert.strictEqual(f.said.length, 1);
+  });
+  check('a report always fits: an address with no room is left out, the others stay', () => {
+    const f = openFrame(assemble);
+    for (let i = 0; i < 9; i++) f.play(media('VIDEO', cdn + i + '.mp4?k=' + 'x'.repeat(i < 6 ? 1900 : 10)));
+    assert.ok(f.said.every((m) => JSON.stringify(m).length <= 8 * 1024), 'a message is too big for the app');
+    const names = f.last()[0].map((u) => u[cdn.length]);
+    assert.deepStrictEqual(names, ['0', '1', '2', '6', '7', '8']);
+  });
+
   console.log('the row the tray marks');
   {
     const { playingIds } = await import('../components/browser/nowPlaying.ts');
@@ -452,6 +484,12 @@ async function main() {
     assert.ok(/"documentId" to documentId/.test(body('tellPlaying')));
     assert.ok(/data\.playing\?\.documentId === page\?\.documentId/.test(browser));
   });
+  check('the tray hears of playback at most once per wait, and never from the page itself', () => {
+    assert.ok(/removeCallbacks\(playingRunnable\)\s*mainHandler\.postAtTime\(playingRunnable, playingTold \+ StreamSniff\.PLAYING_WAIT_MS\)/.test(body('schedulePlaying')));
+    assert.ok(/playing\.change\(\) \?: return\s*playingTold = SystemClock\.uptimeMillis\(\)/.test(body('tellPlaying')));
+    assert.strictEqual((view.match(/(?<!fun )tellPlaying\(\)/g) || []).length, 1, 'only the timer may tell the app');
+    assert.ok(/if \(!legacySniff && reply in sniffers\) \{\s*playing\.report/.test(body('onSniffMessage')));
+  });
   check('test-browser-playing.js is registered in package.json and scripts/run-checks.js', () => {
     const pkg = JSON.parse(read('package.json'));
     assert.ok(pkg.scripts.test.includes('node scripts/test-browser-playing.js'), 'missing from package.json test script');
@@ -484,7 +522,7 @@ async function main() {
   check('every frame channel is asked again, and a frame that goes takes its mark along', () => {
     assert.ok(/for \(\(reply, main\) in sniffers\) bindSniffer\(reply, main\)/.test(body('bindSniffers')));
     assert.ok(/resetPageState\(\)\s*emitPage\(\)[\s\S]*?bindSniffers\(\)/.test(view));
-    assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*tellPlaying\(\)\s*return/.test(body('onSniffMessage')));
+    assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*schedulePlaying\(\)\s*return/.test(body('onSniffMessage')));
   });
 
   if (failed) {
