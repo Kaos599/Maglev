@@ -148,7 +148,12 @@ export function isSecretField(name: string, value: unknown): boolean {
 }
 
 const URL_PARTS = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
-const isSecretPair = (pair: string): boolean => SECRET_PARAM.test(decodeSafe(pair.split('=')[0]));
+/** Everyday words that only happen to end in "key". */
+const NOT_A_KEY = /(^|[-_])(monkey|donkey|turkey|hockey|jockey|whiske?y)$/i;
+const isSecretPair = (pair: string): boolean => {
+  const name = decodeSafe(pair.split('=')[0]);
+  return SECRET_PARAM.test(name) && !NOT_A_KEY.test(name);
+};
 
 /** True for a URL that carries something scrubUrl removes. */
 export function hasUrlSecret(url: unknown): boolean {

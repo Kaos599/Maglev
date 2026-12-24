@@ -517,6 +517,22 @@ async function main() {
     const bare = (feeds) => JSON.stringify({ format: 'maglev-backup', v: 2, prefs: { [FEEDS]: feeds } });
     check('feed key: a file from an older release says it when this phone had the full link', (await said(bare([{ ...keyed, url: 'https://t.example/rss?cat=1' }]), [keyed])) === 'feedKey');
     check('feed key: a file that still holds one says it too', (await said(bare([keyed]), [])) === 'feedKey' && !JSON.stringify(phone).includes('FAKE'));
+    // The same phone still has the full link, so nothing is lost and nothing is said.
+    const same = await said(file, [open, keyed]);
+    check('feed key: the same phone keeps its full link, and nothing is said', same === '' && phone[1].url === keyed.url && phone[1].id === 'k', same + ' ' + JSON.stringify(phone));
+    const login = { ...open, url: 'https://me:FAKE@t.example:8443/rss' };
+    check('feed key: a login is kept the same way', (await said(await saved([login]), [login])) === '' && phone[0].url === login.url);
+    check('feed key: an older file keeps the full link too', (await said(bare([{ ...keyed, url: 'https://t.example/rss?cat=1' }]), [keyed])) === '' && phone[0].url === keyed.url);
+    // A changed address never gets this phone's key.
+    for (const url of ['https://evil.example/rss?cat=1', 'http://t.example/rss?cat=1', 'https://t.example:444/rss?cat=1', 'https://t.example/other?cat=1', 'https://t.example/rss?cat=2', 'https://t.example@evil.example/rss?cat=1']) {
+      const got = await said(bare([{ ...keyed, url, needsLink: true }]), [keyed]);
+      check('feed key: not sent to ' + url, got === 'feedKey' && !JSON.stringify(phone).includes('FAKE'), got + ' ' + JSON.stringify(phone));
+    }
+    check('feed key: another id does not get it', (await said(bare([{ ...keyed, id: 'x', url: 'https://t.example/rss?cat=1', needsLink: true }]), [keyed])) === 'feedKey' && !JSON.stringify(phone).includes('FAKE'));
+    const monkey = { id: 'm', name: 'Zoo', url: 'https://t.example/rss?monkey=1' };
+    const zoo = await saved([monkey]);
+    check('feed key: ?monkey=1 is not a key', zoo.includes('monkey=1') && (await said(zoo, [])) === '' && phone[0].url === monkey.url);
+    check('feed key: names that are keys still are', ['key', 'apikey', 'api_key', 'passkey', 'rsskey', 'authkey', 'userkey'].every((n) => F.hasUrlSecret('https://t.example/rss?' + n + '=1')));
     const { backupCopy } = await import('../constants/copy.ts');
     check('feed key: the result screen has words for it', /private key/.test(backupCopy.secretRemoved.feedKey ?? ''));
   }
