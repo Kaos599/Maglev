@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, AppState, Dimensions, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { useEngineFact, useTorrentIds } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -75,7 +75,6 @@ export default function SearchScreen() {
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { telemetry, downloads } = useMaglevEngine();
   const { settings } = useSettings();
   const [prefs, updatePrefs] = useSearchPrefs();
 
@@ -305,9 +304,7 @@ export default function SearchScreen() {
     if (q.trim().length >= MIN_QUERY) setRecents(addRecentSearch(q));
   }, []);
 
-  // Keyed by the ids, not the array: telemetry ticks every second, and a new Set would re-render every row.
-  const inListKey = useMemo(() => telemetry.torrents.map((t) => t.id.toLowerCase()).join(','), [telemetry.torrents]);
-  const inList = useMemo(() => new Set(inListKey ? inListKey.split(',') : []), [inListKey]);
+  const inList = useTorrentIds();
   // Magnets fetched for Add from a detail page, by info hash.
   const resolvedMagnets = useRef(new Map<string, string>());
   // A row shows as added only once the torrent is in Transfers, never while its Add torrent screen is still open.
@@ -511,10 +508,11 @@ export default function SearchScreen() {
     unusableDefault(debridDefault, debridAccounts, debridFailed, DEBRID_SERVICES),
     debridEnabled ? debridLoaded : true,
   );
-  const netOk = useMemo(
-    () => peersFirst && prefetchAllowed({ wifiOnly: settings.network.wifiOnly, torrents: telemetry.torrents, downloads }),
-    [peersFirst, settings.network.wifiOnly, telemetry.torrents, downloads],
+  const wifiOnly = settings.network.wifiOnly;
+  const networkOk = useEngineFact(
+    useCallback((rows) => prefetchAllowed({ wifiOnly, torrents: rows.telemetry.torrents, downloads: rows.downloads }), [wifiOnly]),
   );
+  const netOk = peersFirst && networkOk;
   const top = shown[0];
   const topHash = top?.infoHash;
   const topMagnet = top && !isAdded(top.infoHash) ? searchPrefetchSource(update, top) : null;

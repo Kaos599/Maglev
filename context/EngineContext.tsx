@@ -373,6 +373,48 @@ const EMPTY_AGGREGATE: TransferAggregate = {
   torrents: [],
 };
 
+/**
+ * The newest rows outside React state, for screens that need one fact about them ("which torrents are listed?") and not
+ * a render every second.
+ */
+const telemetryStore = (() => {
+  let value: EngineTelemetryValue = { telemetry: EMPTY_AGGREGATE, downloads: [], debridJobs: NO_JOBS, listsLive: false };
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      // A hidden tab is not subscribed (React Activity), and React does not compare again when it comes back: without
+      // this it would show what was true when it was left until the next change.
+      fn();
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    get: () => value,
+    publish(next: EngineTelemetryValue) {
+      value = next;
+      listeners.forEach((fn) => fn());
+    },
+  };
+})();
+
+/**
+ * One answer worked out from the rows. The caller re-renders when the answer changes, never on a plain tick. `pick`
+ * keeps its identity between renders and returns a string, number or boolean: a new array would differ every time.
+ */
+export function useEngineFact<T extends string | number | boolean>(pick: (rows: EngineTelemetryValue) => T): T {
+  const get = useCallback(() => pick(telemetryStore.get()), [pick]);
+  return useSyncExternalStore(telemetryStore.subscribe, get, get);
+}
+
+const torrentIdsKey = (rows: EngineTelemetryValue) => rows.telemetry.torrents.map((t) => t.id.toLowerCase()).join(',');
+
+/** Lowercase ids of the torrents in Transfers. The same set until one is added or removed. */
+export function useTorrentIds(): ReadonlySet<string> {
+  const key = useEngineFact(torrentIdsKey);
+  return useMemo(() => new Set(key ? key.split(',') : []), [key]);
+}
+
 /** The saved list as an aggregate with unknown speeds, or null when none was ever saved. Read once, before the engine answers. */
 function cachedAggregate(): TransferAggregate | null {
   const cached = readTransferCache();
@@ -1526,6 +1568,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const status = useMemo<EngineStatusValue>(() => ({ engineStatus, hasCachedList }), [engineStatus, hasCachedList]);
   const telemetryValue = useMemo<EngineTelemetryValue>(() => ({ telemetry, downloads, debridJobs, listsLive }), [telemetry, downloads, debridJobs, listsLive]);
+  useEffect(() => telemetryStore.publish(telemetryValue), [telemetryValue]);
   const noticeValue = useMemo<EngineNoticeValue>(() => ({ notice }), [notice]);
   const completedValue = useMemo<EngineCompletedValue>(() => ({ lastCompleted }), [lastCompleted]);
   const stateValue = useMemo<EngineStateValue>(
