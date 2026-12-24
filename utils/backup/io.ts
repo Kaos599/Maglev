@@ -12,7 +12,7 @@ import { Directory, File } from 'expo-file-system';
 import { maglevEngine, settingsStore } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import { deleteTorznabApiKey, getSearchPrefs, normalizeSearchPrefs, updateSearchPrefs } from '../prefs/search';
-import { importBookmarks } from '../browser/bookmarks';
+import { importBookmarks, importFolders } from '../browser/bookmarks';
 import { getBrowserPrefs, normalizeBrowserPrefs, updateBrowserPrefs } from '../prefs/browser';
 import { updateSchedule, syncScheduleToNative } from '../prefs/schedule';
 import { updateFeedAutomation, syncFeedAutomationToNative } from '../prefs/feedAutomation';
@@ -170,6 +170,9 @@ export function applyPref(key: PrefKey, value: unknown): void {
     case PREF_KEYS.bookmarks:
       // Merged, not replaced: what is on this phone stays, and the same page is never saved twice.
       importBookmarks(value);
+      return;
+    case PREF_KEYS.bookmarkFolders:
+      importFolders(value);
       return;
     case PREF_KEYS.update:
       if (isPlainObject(value)) {

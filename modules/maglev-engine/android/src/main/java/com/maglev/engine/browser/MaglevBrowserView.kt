@@ -325,6 +325,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var curTitle: String = ""
     // From the start of a navigation until the new page's title arrives, the WebView may still report the old page's title.
     @Volatile private var titleStale = false
+    /** Width of the best icon the page being shown has offered so far. */
+    private var iconWidth = 0
     @Volatile private var nonce: String = ""
     // Sniffers can run in the page world. Never give them the scanner bridge nonce.
     private var documentId = java.util.UUID.randomUUID().toString()
@@ -1630,6 +1632,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // After applyPrivate: a private tab's service workers live in its own profile and need the check there too.
         watchServiceWorkers(w)
         w.webChromeClient = chromeClient()
+        // Page icons for bookmarks and the start page: WebView fetches none until this is called.
+        SiteIcons.turnOn(context)
         w.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             if (currentView(w)) onDownload(url, userAgent, contentDisposition, mimeType, contentLength)
         }
@@ -3051,6 +3055,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             archiveHandoff.clear()
             queuedTraversal = null
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
+            iconWidth = 0
             if (url != null) mainRequestUrl = url
             // The address WebView itself reports for the typed load (after its own rewriting and any redirects) is the typed
             // file's too; older WebViews report this page start even for a load that turns into a download.
@@ -3243,6 +3248,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (destroyed) return
             titleStale = false
             emitPage()
+        }
+
+        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+            // Nothing from a private tab is kept, not even in memory.
+            if (destroyed || privateMode || icon == null) return
+            // A page can offer several icons, in any order: the largest one wins.
+            if (icon.width < iconWidth) return
+            iconWidth = icon.width
+            SiteIcons.offer(context, view.copyBackForwardList().currentItem?.url, icon)
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
