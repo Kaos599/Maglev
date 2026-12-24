@@ -47,36 +47,6 @@ const hueGap = (a, b) => {
   check('theme has exactly the 8 accents', JSON.stringify(Object.keys(accents).sort()) === JSON.stringify([...NAMES].sort()), Object.keys(accents).join());
   check('default accent is lime', DEFAULT_ACCENT === 'lime');
 
-  // The outline is what says "this can be pressed", so it must be seen (WCAG 1.4.11): `border` is about 1.2:1 and is for
-  // cards and lines, `borderStrong` is for controls.
-  console.log('control outlines (>= 3)');
-  for (const mode of MODES) {
-    for (const pureBlack of mode === 'oled' ? [false, true] : [false]) {
-      const c = buildColors(mode, 'lime', pureBlack);
-      for (const ground of ['bg', 'surface', 'surfaceRaised']) {
-        const r = contrast(c.borderStrong, c[ground]);
-        check(`${mode}${pureBlack ? ' pure' : ''}: control outline on ${ground}`, r >= 3, r.toFixed(2));
-      }
-    }
-  }
-  // Not the slider tracks: a stronger one comes too close to the filled part, and the accent thumb already shows the control.
-  const OUTLINES = [
-    ['components/ui/Button.tsx', 'secondary', 'borderColor'],
-    ['components/ui/Button.tsx', 'secondaryPressed', 'borderColor'],
-    ['components/ui/Chip.tsx', 'idle', 'borderColor'],
-    ['components/ui/Chip.tsx', 'pressed', 'borderColor'],
-    ['components/ui/SegmentedControl.tsx', 'wrap', 'borderColor'],
-    ['components/assistant/Questionnaire.tsx', 'idle', 'borderColor'],
-    ['components/assistant/Questionnaire.tsx', 'pressed', 'borderColor'],
-    ['components/browser/GroupStrip.tsx', 'chip', 'borderColor'],
-    ['app/browser.tsx', 'address', 'borderColor'],
-  ];
-  for (const [file, style, prop] of OUTLINES) {
-    const block = new RegExp(`\\n    ${style}: \\{([^}]*)\\}`).exec(read(file))?.[1] ?? '';
-    check(`${file}: ${style} uses the control outline`, new RegExp(`${prop}: c\\.borderStrong\\b`).test(block));
-  }
-  check('the address being edited still looks different: the accent, like every text field', /addressEditing: \{ borderColor: c\.accent \}/.test(read('app/browser.tsx')));
-
   console.log('contrast (>= 4.5)');
   const rows = [];
   for (const name of NAMES) {

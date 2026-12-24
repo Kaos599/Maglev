@@ -121,7 +121,7 @@ const makeStyles = (c: ThemeColors) =>
       borderRadius: radius.md,
       backgroundColor: c.surface,
       borderWidth: 1,
-      borderColor: c.borderStrong,
+      borderColor: c.border,
     },
     seg: { flex: 1, flexDirection: 'row', alignItems: 'center', borderRadius: radius.sm + 1, overflow: 'hidden', backgroundColor: 'transparent' },
     wrapStack: { flexDirection: 'column' },

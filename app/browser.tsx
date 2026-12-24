@@ -2226,7 +2226,7 @@ const makeStyles = (c: ThemeColors) =>
       paddingHorizontal: spacing.md,
       backgroundColor: c.surface,
       borderWidth: 1,
-      borderColor: c.borderStrong,
+      borderColor: c.border,
       borderRadius: radius.md,
     },
     // A fixed 16×16 box centred in the bar, so the tappable icon lines up with the shield and lock beside it.
@@ -2234,7 +2234,7 @@ const makeStyles = (c: ThemeColors) =>
     redirectControl: { width: 'auto', flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.xs },
     redirectLabel: { ...type.body, fontSize: type.size.xs, color: c.warning },
     savedIcon: { width: 16, height: 16, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
-    addressEditing: { borderColor: c.accent },
+    addressEditing: { borderColor: c.borderStrong },
     // While editing the bar is Back arrow, field, Clear: no tab count, no menu.
     editBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xs, paddingRight: spacing.md, minHeight: 56 },
     clearButton: { width: touch.min, height: touch.min, marginRight: -spacing.md, alignItems: 'center', justifyContent: 'center' },
