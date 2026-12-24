@@ -25,6 +25,17 @@ check('the overlay lets touches through to the page', /styles\.overlay\} pointer
 check('the overlay sits inside the body, above the web view', scr.indexOf('<TabWebView') < scr.indexOf('styles.overlay}') && scr.indexOf('styles.overlay}') < scr.indexOf('<FoundTray'));
 check('Files label and accessibility label give the one found count', /label=\{`Files · \$\{foundCount\}`\}/.test(scr) && /accessibilityLabel=\{`Files, \$\{foundCount\} found`\}/.test(scr));
 
+console.log('address and layers');
+{
+  const idle = read('components/browser/IdleAddress.tsx');
+  check('the resting address is one keyboard stop with a focus ring, and Enter starts typing', /<IdleAddress text=\{idleText\} ready=\{ready\} onEdit=\{startEditing\} \/>/.test(scr) && /focusable=\{ready\}\s+onClick=\{edit\}/.test(idle) && /useFocusRing\(\{ disabled: !ready, borderRadius: radius\.sm, offset: -2 \}\)/.test(idle) && /onFocus=\{ring\.onFocus\}/.test(idle) && /onBlur=\{ring\.onBlur\}/.test(idle));
+  check('a screen reader still hears the address and can activate it', /accessibilityLabel=\{text \? `Address, \$\{text\}`/.test(idle) && /actionName === 'activate'/.test(idle));
+  const at = (s) => scr.indexOf(s);
+  check('a page under a blocked, failed or crashed notice is hidden from screen readers', /const pageCovered = !!data\.crashed \|\| \(hasPage && \(!!blockedPage \|\| !!loadError\)\)/.test(scr) && at('{...hiddenWhen(pageCovered)}') > 0 && at('{...hiddenWhen(pageCovered)}') < at('<TabWebView') && at('<StartPage') < at('<BlockedPage'));
+  check('everything under the address suggestions is hidden while typing', at('{...hiddenWhen(editing)}') > 0 && at('{...hiddenWhen(editing)}') < at('{...hiddenWhen(pageCovered)}') && at('<FilesButton') < at('<HistorySuggestions'));
+  check('the layers that hide are never collapsed, so no web view moves to another parent', (scr.match(/style=\{styles\.layer\} pointerEvents="box-none" collapsable=\{false\} \{\.\.\.hiddenWhen\(/g) || []).length === 2 && /    layer: \{ \.\.\.StyleSheet\.absoluteFill \}/.test(scr));
+}
+
 console.log('files button');
 const fb = read('components/browser/FilesButton.tsx');
 check('the overlay draws the Files button with the remembered spot and the setting', /<FilesButton\b/.test(scr) && /showButton=\{prefs\.showFilesButton\}/.test(scr) && /spot=\{prefs\.filesButtonSpot\}/.test(scr) && /updateBrowserPrefs\(\{ filesButtonSpot \}\)/.test(scr));
