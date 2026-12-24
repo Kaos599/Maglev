@@ -14,7 +14,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, hashlib, json, os, re, shlex, socket, subprocess, sys, threading, time, traceback
+import argparse, hashlib, json, os, re, shlex, socket, subprocess, sys, threading, time, traceback, urllib.parse
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -28,6 +28,10 @@ BLOCK = 16 * KB
 
 class Failed(Exception):
     """A pass rule that did not hold, or a wait that ran out."""
+
+
+class Skipped(Exception):
+    """This Android version can't do what the scenario needs."""
 
 
 # ---- the file server
@@ -53,8 +57,10 @@ def file_sha256(seed, size):
 class Served:
     """One file and how the server misbehaves for it. A scenario changes the fields while it runs."""
 
-    def __init__(self, name, size, seed=None, ranges=True, rate=0, delay=0, drop=0, status=0):
-        self.name, self.size, self.seed = name, size, seed or name
+    def __init__(self, name, size, seed=None, ranges=True, rate=0, delay=0, drop=0, status=0, folder='', data=None, kind='application/octet-stream'):
+        self.name, self.path = name, folder + name
+        self.size, self.seed = size, seed or folder + name
+        self.data, self.kind = data, kind   # data: these bytes instead of made-up ones
         self.ranges = ranges          # False: no Accept-Ranges, no ETag, always 200 from the start
         self.rate = rate              # bytes a second over all connections together, 0 for no limit
         self.delay = delay            # seconds before a request for more than one byte is answered
@@ -91,13 +97,16 @@ class Served:
     def sent_since(self, t0):
         return sum(r['sent'] for r in list(self.requests) if r['t'] >= t0)
 
+    def content(self, seed, offset, length):
+        return self.data[offset:offset + length] if self.data is not None else file_bytes(seed, offset, length)
+
     def sha256(self):
-        return file_sha256(self.seed, self.size)
+        return hashlib.sha256(self.data).hexdigest() if self.data is not None else file_sha256(self.seed, self.size)
 
 
 class Server:
     def __init__(self, port, host, log_path, bind='127.0.0.1'):
-        self.files, self.pages = {}, {}
+        self.files, self.pages, self.hits = {}, {}, []
         self.log = open(log_path, 'a', buffering=1)
         self.log_lock = threading.Lock()
         outer = self
@@ -120,19 +129,21 @@ class Server:
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def add(self, name, size, **how):
-        self.files[name] = Served(name, size, **how)
-        return self.files[name]
+        f = Served(name, size, **how)
+        self.files[f.path] = f
+        return f
 
     def url(self, served):
-        return '%s/f/%s' % (self.base, served.name)
+        return '%s/f/%s' % (self.base, served.path)
 
     def note(self, record):
         with self.log_lock:
             self.log.write(json.dumps(record) + '\n')
 
     def answer(self, h, head):
-        path = h.path.split('?')[0]
+        path, _, query = h.path.partition('?')
         if path in self.pages:
+            self.hits.append((path, query))
             kind, body = self.pages[path]
             body = body() if callable(body) else body
             h.send_response(200)
@@ -174,7 +185,7 @@ class Server:
             if f.delay and not head and not probe:
                 time.sleep(f.delay)
             h.send_response(status)
-            h.send_header('Content-Type', 'application/octet-stream')
+            h.send_header('Content-Type', f.kind)
             if no_length:
                 h.send_header('Connection', 'close')
                 h.close_connection = True
@@ -200,7 +211,7 @@ class Server:
                     return
                 n = min(BLOCK - pos % BLOCK, end - pos + 1)
                 f.pace(n)
-                h.wfile.write(file_bytes(seed, pos, n))
+                h.wfile.write(f.content(seed, pos, n))
                 pos += n
                 record['sent'] += n
         except OSError:
@@ -325,9 +336,9 @@ class Phone:
             return None
 
     def find(self, want, nodes=None, package=PKG, field=False):
-        """The enabled control with this label: a clickable one first, the topmost (last drawn) of several."""
+        """The enabled control with this label: a clickable one first, the topmost (last drawn) of several. package None: any."""
         nodes = self.nodes() if nodes is None else nodes
-        hits = [n for n in nodes or [] if n.enabled and n.package == package and n.matches(want) and (not field or 'EditText' in n.kind)]
+        hits = [n for n in nodes or [] if n.enabled and package in (None, n.package) and n.matches(want) and (not field or 'EditText' in n.kind)]
         return (([n for n in hits if n.clickable] or hits) or [None])[-1]
 
     def wait(self, check, seconds, what, every=1.0):
@@ -344,10 +355,17 @@ class Phone:
     def see(self, want, seconds=30):
         return self.wait(lambda: self.find(want), seconds, 'control or text %r on screen' % label_of(want))
 
-    def tap(self, want, seconds=25, field=False):
+    def offered(self, want, seconds):
+        """The control if it shows up in time, else None."""
+        try:
+            return self.see(want, seconds)
+        except Failed:
+            return None
+
+    def tap(self, want, seconds=25, field=False, package=PKG):
         end = time.monotonic() + seconds
         while True:
-            node = self.find(want, field=field)
+            node = self.find(want, field=field, package=package)
             if node:
                 shot = self.shot('tap ' + label_of(want))
                 self.sh('input tap %d %d' % node.middle)
@@ -356,7 +374,7 @@ class Phone:
             if time.monotonic() >= end:
                 break
             time.sleep(0.5)
-        if isinstance(want, str) and not field:
+        if isinstance(want, str) and not field and package == PKG:
             shot = self.shot('press ' + want)
             said = self.action('press', {'button': want}, must=False)
             if said.get('ok'):
@@ -374,20 +392,22 @@ class Phone:
         self.sh('input tap %d %d' % node.middle)
         self.step('allow in the system dialog', screen=shot)
 
-    def type_into(self, label, text):
-        """Types text into a field and reads it back; a slow emulator can drop keys."""
+    def type_into(self, label, text, clear=0):
+        """Types text into a field and reads it back; a slow emulator can drop keys. clear: characters to delete first."""
         for _ in range(3):
             self.tap(label, field=True)
+            if clear:
+                self.sh('input keyevent KEYCODE_MOVE_END')
+                self.sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * clear))
             self.sh('input text ' + shlex.quote(text))
             try:
                 self.wait(lambda: any('EditText' in n.kind and n.text == text for n in self.nodes() or []), 12, 'typed text')
-                self.step('typed the link')
+                self.step('typed ' + text)
                 return
             except Failed:
                 self.step('the field does not hold the whole text, typing it again')
-                self.sh('input keyevent KEYCODE_MOVE_END')
-                self.sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * (len(text) + 5)))
-        raise Failed('could not type into %r' % label)
+                clear = len(text) + clear + 5
+        raise Failed('could not type into %r' % label_of(label))
 
     # -- the app
     def pid(self):
@@ -399,12 +419,32 @@ class Phone:
         self.step('open Maglev' + (' (%s ms)' % m[1] if m else ''))
         return int(m[1]) if m else None
 
-    def kill(self):
-        """What Android does when it needs memory: the process ends at once, with nothing saved on the way out."""
-        pid = self.pid()
+    def front(self):
+        """The package of the screen in front."""
+        said = self.sh('dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity|ResumedActivity:"')
+        return (re.findall(r'([A-Za-z0-9_.]+)/', said) or [''])[0]
+
+    def reboot(self):
+        self.shot('before reboot')
+        self.adb('reboot', timeout=60)
+        self.step('reboot')
+        self.wait(lambda: self.sh('getprop sys.boot_completed', timeout=15).strip() != '1', 60, 'shutdown')
+        self.adb('wait-for-device', timeout=240)
+        self.wait(lambda: self.sh('getprop sys.boot_completed', timeout=15).strip() == '1', 300, 'finished start of Android', every=3)
+        self.start_logcat()
+        self.wait(lambda: 'package:' in self.sh('pm path ' + PKG), 60, 'answer from the package manager')
+        self.sh('input keyevent KEYCODE_WAKEUP')
+        self.sh('wm dismiss-keyguard')
+        self.step('Android is up again')
+
+    def kill(self, pid=None):
+        """What Android does when it needs memory: the process ends at once, with nothing saved on the way out.
+        With a pid nothing is done first, for a kill that has to land at one moment."""
         if not pid:
-            raise Failed('Maglev was not running, so it could not be killed')
-        self.shot('before kill')
+            pid = self.pid()
+            if not pid:
+                raise Failed('Maglev was not running, so it could not be killed')
+            self.shot('before kill')
         self.sh('su 0 kill -9 ' + pid)
         self.wait(lambda: self.pid() != pid, 10, 'end of process ' + pid, every=0.3)
         self.step('killed process ' + pid)
@@ -440,11 +480,12 @@ class Phone:
             time.sleep(0.3)
         return None
 
-    def downloads(self):
-        return ((self.state() or {}).get('transfers') or {}).get('downloads') or []
+    def rows(self):
+        t = (self.state() or {}).get('transfers') or {}
+        return (t.get('downloads') or []) + (t.get('torrents') or [])
 
     def row(self, name=None, id=None):
-        return next((d for d in self.downloads() if (d.get('id') == id if id else d.get('name') == name)), None)
+        return next((d for d in self.rows() if (d.get('id') == id if id else d.get('name') == name)), None)
 
     def wait_row(self, check, seconds, what, **which):
         last = {}
@@ -477,7 +518,18 @@ class Phone:
         self.sh('am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT %s -n %s' % (shlex.quote(url), MAIN))
         self.tap('Start', 60)
 
+    def open_page(self, url, files):
+        """Opens a page in Maglev's browser and waits until its Files list has found this many."""
+        self.ids += 1
+        self.action('open', {'route': '/browse', 'params': {'url': url, 'open': 'lane%d' % self.ids}}, must=False)
+
+        def found():
+            node = self.find(re.compile(r'^Files, \d+ found'))
+            return node and int(re.search(r'\d+', node.desc or node.text)[0]) >= files and node
+        self.wait(found, 60, 'Files button with %d files' % files)
+
     def saved(self, name):
+        # find reads [ ] * ? in a name as a pattern; the names here have none, except the * a caller puts there.
         return [p for p in self.sh('find %s -type f -name %s 2>/dev/null' % (SAVE_DIR, shlex.quote(name))).splitlines() if p.startswith('/')]
 
     def pull_sha(self, name, seconds=30):
@@ -534,6 +586,8 @@ class Run:
         """One part of a scenario. When it breaks, the failure is kept and the next part starts from a fresh app."""
         try:
             work(self, *args)
+        except Skipped:
+            raise
         except Exception as e:
             self.broke(name, e)
 
@@ -709,7 +763,381 @@ def start_over_on_same_link(run):
     p.sh('input keyevent KEYCODE_BACK')
 
 
-SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges}
+def keep_both(run):
+    """Same name twice with Keep both, killed during the finish"""
+    p = run.phone
+    first = run.server.add('lane-d.bin', 3 * MB, folder='first/')
+    p.ready()
+    p.add_link(run.server.url(first))
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished first file', name=first.name)
+    run.check_file(first)
+    for turn, seconds in enumerate((0, 0.15, 0.4), 1):
+        run.part('kill %s s after the last byte' % seconds, kill_in_the_finish, turn, seconds, first)
+
+
+def kill_in_the_finish(run, turn, seconds, first):
+    p = run.phone
+    f = run.server.add('lane-d.bin', 10 * MB, folder='copy%d/' % turn, rate=2 * MB)
+    p.ready()
+    before = {d['id'] for d in p.rows()}
+    p.sh('am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT %s -n %s' % (shlex.quote(run.server.url(f)), MAIN))
+    p.tap('Keep both', 60)
+    row = p.wait(lambda: next((d for d in p.rows() if d['id'] not in before), None), 30, 'second download')
+    pid = p.pid()
+    p.wait(lambda: f.sent_since(0) >= f.size, 60, 'last byte sent', every=0.02)
+    time.sleep(seconds)
+    p.kill(pid)
+    p.launch()
+    p.see('Transfers', 90)
+    d = p.wait_row(lambda d: True, 60, 'second download after the restart', id=row['id'])
+    run.note('turn %d: %s right after the kill' % (turn, d['state']))
+    if d['state'] in ('paused', 'error'):
+        p.action('transfer', {'id': row['id'], 'op': 'resume' if d['state'] == 'paused' else 'retry'}, must=False)
+    d = p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished second file', id=row['id'])
+    run.check(d['name'] != first.name, 'the second file got a name of its own', d['name'])
+    run.check_file(f, d['name'])
+    run.check_file(first)
+    there = p.saved('*lane-d*')
+    names = {r['name'] for r in p.rows() if r['name'].startswith('lane-d')}
+    run.check(len(there) == len(names), 'nothing left over beside the saved files', [t.rsplit('/', 1)[1] for t in there])
+
+
+def reboot_in_the_middle(run):
+    """Reboot in the middle of a download"""
+    p = run.phone
+    f = run.server.add('lane-e.bin', 60 * MB, rate=800 * KB)
+    p.ready()
+    p.add_link(run.server.url(f))
+    d = p.wait_row(lambda d: (d['progressBytes'] or 0) >= 8 * MB, 60, '8 MB of ' + f.name, name=f.name)
+    held = d['progressBytes']
+    p.reboot()
+    up = time.time()
+    f.rate = 6 * MB
+    try:
+        p.wait(p.pid, 60, 'Maglev process')
+        run.note('Android started Maglev by itself after the reboot')
+    except Failed:
+        run.note('Maglev did not run until it was opened')
+    p.launch()
+    p.see('Transfers', 120)
+    d = p.wait_row(lambda d: True, 60, f.name + ' after the reboot', name=f.name)
+    run.note('state after the reboot: %s' % d['state'])
+    if d['state'] == 'paused':
+        p.tap('Resume ' + f.name)
+    p.wait_row(lambda d: d['state'] == 'finished', 150, 'finished ' + f.name, name=f.name)
+    run.check_file(f)
+    again = f.sent_since(up) - (f.size - held)
+    run.check(again <= 8 * MB, 'went on from the saved position', '%d bytes sent twice' % max(again, 0))
+
+
+def open_folder(run):
+    """Open folder shows the file in another app"""
+    p = run.phone
+    f = run.server.add('lane-f.bin', MB)
+    p.ready()
+    p.add_link(run.server.url(f))
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + f.name, name=f.name)
+    p.tap(re.compile('^%s, ' % re.escape(f.name)))
+    p.tap('Open folder')
+    other = p.wait(lambda: p.front() not in ('', PKG) and p.front(), 20, 'other app in front')
+    run.check(True, 'another app opened', other)
+    if p.api >= 29:
+        seen = p.wait(lambda: p.find(re.compile(re.escape(f.name)), package=other), 30, f.name + ' in ' + other)
+        run.check(seen, 'it lists the file')
+    else:
+        # Before Android 10 Maglev opens the Downloads list, which only shows what Android itself downloaded.
+        run.note('this Android opens Downloads, not the folder')
+    p.shot('open folder')
+    p.sh('input keyevent KEYCODE_BACK')
+    p.launch()
+    run.check(p.offered('Open folder', 30) or p.offered('Transfers', 10), 'Maglev is still there after it')
+
+
+def card_folder(p):
+    """Picks the folder Lane on the card in Android's own picker."""
+    p.action('open', {'route': '/settings/storage'})
+    p.tap('Change folder')
+    picker = p.wait(lambda: p.front() not in ('', PKG) and p.front(), 20, 'folder picker')
+    lane = re.compile('^Lane$')
+    if not p.find(lane, package=picker):
+        p.tap(re.compile('^Show roots$'), package=picker)
+        p.tap(re.compile(r'(?i)virtual|sd ?card'), package=picker)
+    p.tap(lane, package=picker)
+    p.tap(re.compile(r'(?i)^(use this folder|select|allow access.*)$'), package=picker)
+    if p.api >= 29:
+        p.tap(re.compile('(?i)^allow$'), package=None)
+    p.wait(lambda: p.front() == PKG, 20, 'return to Maglev')
+
+
+def sd_card(run):
+    """Save to an SD card, pull it out, put it back"""
+    p = run.phone
+    if 'set-virtual-disk' not in p.sh('sm 2>&1'):
+        raise Skipped('this Android has no virtual SD card')
+    p.sh('sm set-virtual-disk true')
+    try:
+        disk = p.wait(lambda: p.sh('sm list-disks').split(), 30, 'virtual disk')[0]
+        p.sh('sm partition %s public' % disk, timeout=120)
+        volume = p.wait(lambda: re.search(r'(public:\S+) mounted (\S+)', p.sh('sm list-volumes public')), 60, 'mounted card')
+        name, uuid = volume[1], volume[2]
+        p.sh('su 0 mkdir -p /mnt/media_rw/%s/Lane' % uuid)
+        p.step('card %s at %s' % (name, uuid))
+        run.part('card', on_the_card, name, uuid)
+    finally:
+        p.launch()
+        p.action('press', {'button': 'Use default folder'}, must=False)
+        p.sh('sm set-virtual-disk false')
+
+
+def on_the_card(run, volume, uuid):
+    p = run.phone
+
+    def card_sha(f):
+        said = p.sh('su 0 sh -c %s' % shlex.quote('sha256sum "$(find /mnt/media_rw/%s/Lane -type f -name %s | head -n 1)"' % (uuid, f.name)))
+        return said.split()[0] if said.split() else ''
+
+    def on_card(f):
+        run.check(p.wait(lambda: card_sha(f) == f.sha256(), 120, f.name + ' whole on the card', every=3), '%s on the card has the server\'s SHA-256' % f.name)
+    p.ready()
+    card_folder(p)
+    f = run.server.add('lane-g-in.bin', 12 * MB, rate=6 * MB)
+    p.add_link(run.server.url(f))
+    p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished ' + f.name, name=f.name)
+    on_card(f)
+    f = run.server.add('lane-g-pulled.bin', 24 * MB, rate=1200 * KB)
+    p.ready()
+    p.add_link(run.server.url(f))
+    p.wait_row(lambda d: (d['progressBytes'] or 0) >= 4 * MB, 60, '4 MB of ' + f.name, name=f.name)
+    p.sh('sm unmount ' + volume, timeout=90)
+    p.step('card pulled')
+    f.rate = 6 * MB
+    time.sleep(20)  # long enough for the download to end, or stop, with no card
+    p.shot('card gone')
+    d = p.row(name=f.name)
+    run.note('with the card out: %s' % brief(d))
+    run.check(d and card_sha(f) != f.sha256(), 'the download stays in the list with the card out')
+    p.sh('sm mount ' + volume, timeout=90)
+    p.step('card back')
+    d = p.row(name=f.name)
+    if d and d['state'] in ('paused', 'error'):
+        p.action('transfer', {'id': d['id'], 'op': 'resume' if d['state'] == 'paused' else 'retry'}, must=False)
+    on_card(f)
+
+
+def large_text(run):
+    """Dialogs at 320 dp and 200 percent text"""
+    p = run.phone
+    width = int(re.search(r'(\d+)x\d+', p.sh('wm size'))[1])
+    p.sh('wm density %d' % (width // 2))
+    p.sh('settings put system font_scale 2.0')
+    try:
+        p.sh('am force-stop ' + PKG)
+        for name, work in (('Stop Maglev', stop_dialog), ('torrent folder', torrent_folder_dialog), ('batch', batch_sheet), ('notice', small_notice)):
+            run.part(name, work)
+    finally:
+        p.sh('wm density reset')
+        p.sh('settings put system font_scale 1.0')
+        p.sh('am force-stop ' + PKG)
+
+
+def fits(run, what, labels):
+    """A screenshot, and every label on it whole inside the screen. Cut-off words still need an eye on the picture."""
+    p = run.phone
+    for want in labels:
+        p.see(want)
+    p.shot('320dp ' + what)
+    nodes = p.nodes() or []
+    right, low = max(n.box[2] for n in nodes), max(n.box[3] for n in nodes)
+    for want in labels:
+        n = p.find(want, nodes)
+        ok = n and n.box[0] >= 0 and n.box[1] >= 0 and n.box[2] <= right and n.box[3] <= low
+        run.check(ok, '%s: %s is on the screen' % (what, label_of(want)), n.box if n else 'not found')
+
+
+def stop_dialog(run):
+    p = run.phone
+    p.ready()
+    p.action('open', {'route': '/settings'})
+    p.action('press', {'button': 'Stop Maglev'})
+    fits(run, 'Stop Maglev', ['Stop Maglev?', 'Stop', 'Cancel'])
+    p.tap('Cancel')
+
+
+def torrent_folder_dialog(run):
+    """The question a torrent asks when its folder already has its files."""
+    p = run.phone
+    body = file_bytes('lane-h', 0, MB)
+    here = os.path.join(p.out, 'lane-h.bin')
+    with open(here, 'wb') as f:
+        f.write(body)
+    p.adb('push', here, SAVE_DIR + '/lane-h.bin')
+    os.remove(here)
+    run.server.pages['/t/lane-h.torrent'] = ('application/x-bittorrent', torrent('lane-h.bin', body, [run.server.base + '/announce-h']))
+    p.ready()
+    p.action('add_torrent', {'source': run.server.base + '/t/lane-h.torrent'}, must=False)
+    fits(run, 'torrent folder', ['New folder', 'Not now'])
+    p.tap('Not now')
+
+
+def batch_sheet(run):
+    p, s = run.phone, run.server
+    names = ['lane-h-%d.zip' % n for n in range(1, 6)] + ['lane-h-app.apk']
+    links = ''.join('<p><a href="%s">%s</a></p>' % (s.url(s.add(n, 2 * MB)), n) for n in names)
+    s.pages['/batch.html'] = ('text/html', ('<!doctype html><title>Lane</title>' + links).encode())
+    p.ready()
+    p.open_page(s.base + '/batch.html', 6)
+    p.tap(re.compile(r'^Files, \d+ found'))
+    p.tap('Select several files')
+    p.tap('Select all')
+    p.tap(re.compile(r'^Download \(\d+\)$'))
+    fits(run, 'batch', [re.compile(r'^Download \d+ files$'), 'Start', 'Cancel'])
+    p.tap('Cancel')
+
+
+def small_notice(run):
+    p = run.phone
+    f = run.server.add('lane-h-notice.bin', MB)
+    p.ready()
+    p.add_link(run.server.url(f))
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + f.name, name=f.name)
+    p.tap(re.compile('^%s, ' % re.escape(f.name)))
+    p.sh('input swipe 500 1600 500 500 300')
+    p.tap(re.compile(r'^Link, .*Copies the link\.$'))
+    fits(run, 'notice', ['Link copied'])
+
+
+def ffprobe(path):
+    said = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', path], stdout=subprocess.PIPE).stdout
+    got = read_json(said.decode('utf-8', 'replace')) or {}
+    return sorted(s['codec_type'] for s in got.get('streams', [])), float((got.get('format') or {}).get('duration') or 0)
+
+
+def make_media(out):
+    """A 12 second clip and the same as HLS, made here so nothing is fetched from a site."""
+    folder = os.path.join(out, 'media')
+    os.makedirs(folder, exist_ok=True)
+    source = ['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=15:duration=12', '-f', 'lavfi', '-i', 'sine=duration=12',
+              '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '45', '-c:a', 'aac']
+    subprocess.run(source + ['-movflags', '+faststart', os.path.join(folder, 'clip.mp4')], check=True)
+    subprocess.run(source + ['-f', 'hls', '-hls_time', '3', '-hls_playlist_type', 'vod', '-hls_segment_filename', os.path.join(folder, 'part%d.ts'), os.path.join(folder, 'film.m3u8')], check=True)
+    return folder
+
+
+def live_list(parts):
+    """A live playlist: three segments that move on every three seconds."""
+    now = int(time.time() / 3)
+    lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:4', '#EXT-X-MEDIA-SEQUENCE:%d' % now, '#EXT-X-DISCONTINUITY-SEQUENCE:%d' % (now // parts)]
+    for n in range(now, now + 3):
+        if n % parts == 0 and n > now:
+            lines.append('#EXT-X-DISCONTINUITY')
+        lines += ['#EXTINF:3.0,', '/m/part%d.ts' % (n % parts)]
+    return ('\n'.join(lines) + '\n').encode()
+
+
+def browser_media(run):
+    """Browser Files list with a playing MP4 and HLS, rename in a batch"""
+    p, s = run.phone, run.server
+    folder = make_media(p.out)
+    read = lambda name: open(os.path.join(folder, name), 'rb').read()
+    clip = s.add('clip.mp4', os.path.getsize(os.path.join(folder, 'clip.mp4')), data=read('clip.mp4'), kind='video/mp4')
+    parts = [n for n in os.listdir(folder) if n.endswith('.ts')]
+    for name in parts:
+        s.pages['/m/' + name] = ('video/mp2t', read(name))
+    s.pages['/m/film.m3u8'] = ('application/vnd.apple.mpegurl', read('film.m3u8'))
+    s.pages['/m/live.m3u8'] = ('application/vnd.apple.mpegurl', lambda: live_list(len(parts)))
+    video = '<video src="%s" autoplay muted loop playsinline controls width="300"></video>'
+    s.pages['/film.html'] = ('text/html', ('<!doctype html><title>Lane</title>' + video % s.url(clip) + video % '/m/film.m3u8').encode())
+    s.pages['/live.html'] = ('text/html', ('<!doctype html><title>Lane live</title>' + video % '/m/live.m3u8').encode())
+    p.ready()
+    p.open_page(s.base + '/film.html', 2)
+    p.shot('page with both videos')
+    known = {d['id'] for d in p.rows()}
+    p.tap(re.compile(r'^Files, \d+ found'))
+    p.tap('Select several files')
+    p.tap('Select all')
+    p.tap(re.compile(r'^Download \(\d+\)$'))
+    p.tap('Rename clip.mp4')
+    p.type_into('File name for clip.mp4', 'lane-renamed.mp4', clear=len('clip.mp4') + 2)
+    p.sh('input keyevent KEYCODE_ENTER')
+    p.shot('renamed in the batch')
+    p.tap('Start')
+    if p.offered('Allow this device', 8):
+        p.tap('Allow this device')
+    p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished lane-renamed.mp4', name='lane-renamed.mp4')
+    run.check_file(clip, 'lane-renamed.mp4')
+    stream = p.wait(lambda: next((d for d in p.rows() if d['id'] not in known and d['name'] != 'lane-renamed.mp4' and d['state'] == 'finished'), None), 120, 'finished HLS video')
+    where = p.wait(lambda: p.saved(stream['name']), 30, 'saved HLS video')
+    here = os.path.join(p.out, 'hls-result')
+    p.adb('pull', where[0], here, timeout=120)
+    kinds, length = ffprobe(here)
+    run.check(kinds == ['audio', 'video'] and abs(length - 12) < 1, 'the HLS video has picture, sound and its 12 seconds', '%s, %.1f s' % (kinds, length))
+    p.open_page(s.base + '/live.html', 1)
+    p.tap(re.compile(r'^Files, \d+ found'))
+    p.shot('live stream in Files')
+    p.sh('input keyevent KEYCODE_BACK')
+
+
+def bencode(v):
+    if isinstance(v, int):
+        return b'i%de' % v
+    if isinstance(v, str):
+        v = v.encode()
+    if isinstance(v, bytes):
+        return b'%d:%s' % (len(v), v)
+    if isinstance(v, list):
+        return b'l' + b''.join(map(bencode, v)) + b'e'
+    return b'd' + b''.join(bencode(k) + bencode(v[k]) for k in sorted(v)) + b'e'
+
+
+def torrent_info(name, body, private):
+    piece = 64 * KB
+    info = {'name': name, 'length': len(body), 'piece length': piece,
+            'pieces': b''.join(hashlib.sha1(body[i:i + piece]).digest() for i in range(0, len(body), piece))}
+    if private:
+        info['private'] = 1
+    return info
+
+
+def torrent(name, body, trackers, private=False):
+    return bencode({'announce': trackers[0], 'announce-list': [[t] for t in trackers], 'info': torrent_info(name, body, private)})
+
+
+def private_trackers(run):
+    """A private torrent keeps its trackers"""
+    p, s = run.phone, run.server
+    body = file_bytes('lane-j', 0, 2 * MB)
+    trackers = [s.base + '/announce-one', s.base + '/announce-two']
+    for t in trackers:
+        s.pages[t[len(s.base):]] = ('text/plain', bencode({'interval': 60, 'peers': b''}))
+    s.pages['/t/lane-j.torrent'] = ('application/x-bittorrent', torrent('lane-j.bin', body, trackers, private=True))
+    want = hashlib.sha1(bencode(torrent_info('lane-j.bin', body, True))).digest()
+
+    def asked(since):
+        return {path for path, query in s.hits[since:] if path.startswith('/announce-') and urllib.parse.parse_qs(query, encoding='latin-1').get('info_hash', [''])[0].encode('latin-1') == want}
+
+    def listed(when):
+        p.action('open', {'route': '/torrent/' + row['id']})
+        p.tap('Trackers')
+        p.see('2 trackers')
+        p.shot('trackers ' + when)
+        for t in trackers:
+            run.check(p.find(t), '%s: %s is listed' % (when, t))
+    p.ready()
+    p.action('add_torrent', {'source': s.base + '/t/lane-j.torrent', 'anyway': True})
+    row = p.wait_row(lambda d: True, 40, 'torrent in the list', name='lane-j.bin')
+    run.check(p.wait(lambda: asked(0), 60, 'announce with this torrent\'s hash'), 'its own tracker was asked', sorted(asked(0)))
+    listed('after adding')
+    p.kill()
+    since = len(s.hits)
+    p.launch()
+    p.see(re.compile('^(Transfers|Trackers)$'), 90)
+    p.wait_row(lambda d: True, 60, 'torrent after the restart', name='lane-j.bin')
+    run.check(p.wait(lambda: asked(since), 90, 'announce after the restart'), 'its own tracker was asked after a restart', sorted(asked(since)))
+    listed('after a restart')
+
+
+SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
+             'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers}
 
 
 # ---- running them
@@ -741,17 +1169,22 @@ def run_all(phone, server, ids, out, end_by, apk):
         print('==', key, work.__doc__, flush=True)
         run, phone.steps, t0 = Run(phone, server), [], time.monotonic()
         log_from = os.path.getsize(phone.logcat_path)
+        skipped = False
         try:
             work(run)
+        except Skipped as e:
+            skipped = True
+            run.note(str(e))
         except Exception as e:  # one broken scenario must not lose the others
             run.broke('scenario ' + key, e)
         crashes = phone.crashes_since(log_from)
         run.check(not crashes, 'no crash and no hang', ' | '.join(crashes[:3]))
-        entry.update(status='pass' if all(c['ok'] for c in run.checks) else 'fail', seconds=round(time.monotonic() - t0),
+        entry.update(status='fail' if not all(c['ok'] for c in run.checks) else 'skipped' if skipped else 'pass', seconds=round(time.monotonic() - t0),
                      checks=run.checks, notes=run.notes, steps=phone.steps)
         print('==', key, entry['status'], '%d s' % entry['seconds'], flush=True)
         save()
-    return all(e['status'] == 'pass' for e in results['scenarios'])
+    # A scenario that ran out of time is no pass; one this Android can't do is.
+    return all(e['status'] == 'pass' or (e['status'] == 'skipped' and e['checks']) for e in results['scenarios'])
 
 
 def summary(path):
@@ -764,7 +1197,7 @@ def summary(path):
     lines = ['### Android API %s' % r.get('api'), '']
     if r.get('setup'):
         return '\n'.join(lines + ['Set-up failed: ' + cell(r['setup']), ''])
-    lines += ['| Scenario | Result | Time | What failed |', '| --- | --- | --- | --- |']
+    lines += ['| Scenario | Result | Time | What failed, and notes |', '| --- | --- | --- | --- |']
     for e in r['scenarios']:
         bad = ['%s (%s)' % (c['rule'], c['detail']) for c in e['checks'] if not c['ok']] + e['notes']
         lines.append('| %s. %s | %s | %d s | %s |' % (e['id'], cell(e['title']), e['status'], e['seconds'], cell('; '.join(bad))))

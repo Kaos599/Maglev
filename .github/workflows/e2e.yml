@@ -10,7 +10,7 @@ on:
         description: 'CI run id to take the apks artifact from'
         required: true
       scenarios:
-        description: 'Scenarios to run, in this order'
+        description: 'Scenarios to run, in this order (a to j, see scripts/device/lane/lane.py)'
         required: false
         default: 'a,b,c'
 
@@ -59,6 +59,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Install ffmpeg for the media scenario
+        if: contains(inputs.scenarios, 'i')
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
 
       - name: Run the scenarios on the emulator
         uses: reactivecircus/android-emulator-runner@v2
