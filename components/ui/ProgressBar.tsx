@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import Reanimated, { SharedValue, cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
@@ -47,7 +47,8 @@ export interface ProgressBarProps {
   flow?: BarFlow | null;
 }
 
-export function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, decorative = false, testID, resetKey, flow = null }: ProgressBarProps) {
+/** A card draws every second for its speed and time; its bar draws only when the amount, tone or flow changes. */
+export const ProgressBar = memo(function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, decorative = false, testID, resetKey, flow = null }: ProgressBarProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [w, setW] = useState(0);
@@ -136,7 +137,7 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
       {w > 0 ? <FlowBolt edge={edge} width={w} /> : null}
     </View>
   );
-}
+});
 
 /** A 12 px bolt right after the fill's leading edge. It follows the fill's own shared value, so it glides with it. */
 function FlowBolt({ edge, width }: { edge: SharedValue<number>; width: number }) {

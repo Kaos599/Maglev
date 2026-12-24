@@ -91,6 +91,12 @@ export interface SwipeRowProps {
 function SwipeRowImpl({ id, right, left, enabled, onRight, onLeft, children }: SwipeRowProps) {
   const { colors } = useTheme();
   const ref = useRef<SwipeableMethods>(null);
+  // The card draws on every tick with a new `right` and new handlers. The library rebuilds its drag gesture when what it is
+  // given changes, so it gets the plain values and handlers that read the newest ones.
+  const rightKind = right?.kind;
+  const rightLabel = right?.label;
+  const latest = useRef({ onRight, onLeft });
+  latest.current = { onRight, onLeft };
 
   useEffect(() => {
     ref.current?.reset();
@@ -104,18 +110,18 @@ function SwipeRowImpl({ id, right, left, enabled, onRight, onLeft, children }: S
 
   const renderRight = useCallback(
     (_p: SharedValue<number>, translation: SharedValue<number>) =>
-      right ? (
+      rightKind && rightLabel ? (
         <Panel
           translation={translation}
           sign={1}
-          fill={right.kind === 'pause' ? colors.download : colors.accent}
-          ink={right.kind === 'pause' ? colors.bg : colors.onAccent}
-          icon={right.kind === 'pause' ? 'pause' : 'play'}
-          label={right.label}
+          fill={rightKind === 'pause' ? colors.download : colors.accent}
+          ink={rightKind === 'pause' ? colors.bg : colors.onAccent}
+          icon={rightKind === 'pause' ? 'pause' : 'play'}
+          label={rightLabel}
           align="flex-start"
         />
       ) : null,
-    [right, colors],
+    [rightKind, rightLabel, colors],
   );
   const renderLeft = useCallback(
     (_p: SharedValue<number>, translation: SharedValue<number>) => (
@@ -128,11 +134,11 @@ function SwipeRowImpl({ id, right, left, enabled, onRight, onLeft, children }: S
     (direction: SwipeDirection.LEFT | SwipeDirection.RIGHT) => {
       // RIGHT = the row slid right (left panel showing) = Pause or Resume.
       if (direction === SwipeDirection.RIGHT) {
-        if (right) onRight(right.kind);
-      } else if (left) onLeft();
+        if (rightKind) latest.current.onRight(rightKind);
+      } else if (left) latest.current.onLeft();
       ref.current?.close();
     },
-    [right, left, onRight, onLeft],
+    [rightKind, left],
   );
   const onStartDrag = useCallback(() => {
     if (openRow && openRow !== ref.current) closeOpenSwipe();
