@@ -4,6 +4,8 @@
  * can still tick an installer by hand; the batch sheet then shows the installer warning. A stream cannot be ticked.
  */
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
+import { fileKind } from '../../utils/fileKind.ts';
+import { KNOWN_EXT } from '../../utils/assistant/releaseName.ts';
 import { isSameUrl, preferredFoundFileName } from './defaultName.ts';
 import { isInstaller } from './foundFilter.ts';
 
@@ -143,6 +145,12 @@ function fileExtension(name: string): string {
   return trimmed.slice(i);
 }
 
+/** True when a typed name ends in a file type the app knows. "Show.S01E02" and "v1.2" do not. */
+function hasKnownEnding(name: string): boolean {
+  const last = /\.([A-Za-z0-9]+)$/.exec(name)?.[1];
+  return !!last && (COMPOUND_EXT.test(name) || fileKind(name) !== 'other' || isInstaller({ ext: null, name }) || KNOWN_EXT.has(last.toLowerCase()));
+}
+
 /** True when a custom name still has real characters after stripping path prefixes, reserved/invisible chars, and edge dots/spaces. */
 function hasRealFileName(raw: string): boolean {
   const last = raw.split(/[/\\]/).pop() ?? '';
@@ -152,7 +160,7 @@ function hasRealFileName(raw: string): boolean {
 
 /**
  * Resolves the filename to pass to `startFound` for a batch item. A valid user-entered name overrides the
- * default (sanitized), preserving the original extension when the user omits one. Empty, dot-only, traversal-only,
+ * default (sanitized). The original extension is kept unless the user typed a known one. Empty, dot-only, traversal-only,
  * or reserved/invisible-only inputs fall back to `defaultName` (returning `undefined` when it matches `item.name`).
  */
 export function resolveBatchName(
@@ -166,8 +174,8 @@ export function resolveBatchName(
     const cleaned = sanitize(raw).replace(/^[ .]+|[ .]+$/g, '');
     if (cleaned && cleaned !== '.' && cleaned !== '..') {
       const fallbackExt = fileExtension(defaultName) || fileExtension(item.name);
-      if (fallbackExt && !fileExtension(cleaned)) return `${cleaned}${fallbackExt}`;
-      return cleaned;
+      if (!fallbackExt || cleaned.toLowerCase().endsWith(fallbackExt.toLowerCase()) || hasKnownEnding(cleaned)) return cleaned;
+      return `${cleaned}${fallbackExt}`;
     }
   }
   return defaultName && defaultName !== item.name ? defaultName : undefined;

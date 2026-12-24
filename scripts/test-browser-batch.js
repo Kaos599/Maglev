@@ -138,8 +138,8 @@ async function main() {
     b.resolveBatchName(genericVideo, { vid1: 'my clip.webm' }, 'Cool Video.mp4', clean) === 'my clip.webm',
   );
   check(
-    'resolveBatchName keeps long explicit extension without appending default',
-    b.resolveBatchName(item('a'), { a: 'model.safetensors' }, 'a.pdf', clean) === 'model.safetensors',
+    'resolveBatchName keeps the original ending after one the app does not know',
+    b.resolveBatchName(item('a'), { a: 'model.safetensors' }, 'a.pdf', clean) === 'model.safetensors.pdf',
   );
   check(
     'resolveBatchName preserves long extension when user omits extension',
@@ -193,6 +193,14 @@ async function main() {
     'resolveBatchName returns default when it differs from item name and no custom name is set',
     b.resolveBatchName(item('a'), {}, 'renamed.pdf', clean) === 'renamed.pdf',
   );
+
+  console.log('batch naming: only a known file ending replaces the original');
+  const mp4 = item('ep', { name: 'ep.mp4', ext: 'mp4', kind: 'video' });
+  check('an episode number is not a file ending', b.resolveBatchName(mp4, { ep: 'Show.S01E02' }, 'ep.mp4', clean) === 'Show.S01E02.mp4');
+  check('a version number is not a file ending', b.resolveBatchName(item('a'), { a: 'v1.2' }, 'a.pdf', clean) === 'v1.2.pdf');
+  check('a known ending the person typed wins', b.resolveBatchName(item('a'), { a: 'photo.APK' }, 'photo.jpg', clean) === 'photo.APK');
+  check('a subtitle ending is known', b.resolveBatchName(item('a'), { a: 'ep.vtt' }, 'a.srt', clean) === 'ep.vtt');
+  check('typing the original ending again adds nothing', b.resolveBatchName(item('a'), { a: 'w.SafeTensors' }, 'model.safetensors', clean) === 'w.SafeTensors');
 
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
