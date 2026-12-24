@@ -461,6 +461,8 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
 }
 
 export const ALLOW_DEVICE_LABEL = 'Allow this device';
+/** The question for one device named by its host (and port), when several files were added at once. */
+export const allowDeviceText = (device: string): string => `${device} is a device on your network. ${LAN_ADDRESS_BODY}`;
 
 const A = {
   pause: { kind: 'pause', icon: 'pause', label: 'Pause' },

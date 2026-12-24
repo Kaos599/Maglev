@@ -652,6 +652,8 @@ export const foundTray = {
   countWithSmall: (n: string | number, small: string | number) => `${n} found on this page · ${small} small shown`,
   hideNow: (n: string | number) => `Hide ${n} small`,
   inTransfers: 'In Transfers',
+  /** A file of a batch that sits on a device the person has not allowed. A tap on the row offers to allow it. */
+  needsOk: (device: string) => `Needs your OK. It's on ${device}, a device on your network.`,
   view: 'View',
   downloading: (n: string | number) => `${n} downloading`,
   downloadingLabel: (text: string) => `${text}. Open Transfers`,

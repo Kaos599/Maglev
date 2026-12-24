@@ -410,27 +410,70 @@ async function main() {
   check('the words are the engine\'s own', read('native/maglev-core/src/engine.rs').includes('"' + slow.debugMessage + '"') && read('components/browser/startFound.ts').includes("'" + slow.debugMessage + "'"));
   check('the queue names files with the sheet\'s names', /queueNaming\(item, names, /.test(read('app/browser.tsx')) && /naming\.suggest,\s*naming\.ifSlow,/.test(read('app/browser.tsx')));
 
-  console.log('a batch from a device on your network');
-  const nas = [1, 2, 3].map((n) => item(`n${n}`, { url: `http://192.168.1.5:80${n}0/f${n}.pdf` }));
-  const other = item('o', { url: 'http://192.168.1.9/o.pdf' });
+  console.log('a batch from devices on your network');
+  const nas = [1, 2, 3].map((n) => item(`n${n}`, { url: `http://nas.test:8080/f${n}.pdf` }));
+  const other = item('o', { url: 'http://box.test/o.pdf' });
   const web = item('w', { url: 'https://site.test/w.pdf' });
-  const asked = [];
-  const device = (allowed) => async (i, allowLan) => { asked.push([i.id, allowLan]); return i.id === 'w' || allowLan ? { ok: true } : { ok: false, code: 'LAN_ADDRESS' }; };
-  const first = await b.runAllowingDevice([...nas, other, web], null, device());
-  check('nothing is allowed before the tap', asked.every(([, lan]) => lan === false));
-  check('the first refused device is the one offered', first.deviceToAllow === '192.168.1.5', first.deviceToAllow);
-  asked.length = 0;
-  const second = await b.runAllowingDevice(first.failed, first.deviceToAllow, device());
-  check('after the tap only that device is allowed', asked.filter(([, lan]) => lan).map(([id]) => id).sort().join() === 'n1,n2,n3' && second.added === 3 && second.failed.map((i) => i.id).join() === 'o', asked);
-  check('it is offered once, not for a second device', second.deviceToAllow === null);
-  const offline = await b.runAllowingDevice([web], null, async () => ({ ok: false, code: 'NETWORK' }));
-  check('other failures offer nothing', offline.deviceToAllow === null);
+  const down = item('x', { url: 'https://down.test/x.pdf' });
+  let asked = [];
+  const device = async (i, allowLan) => {
+    asked.push([i.id, allowLan]);
+    if (i.id === 'x') return { ok: false, code: 'NETWORK' };
+    return i.id === 'w' || allowLan ? { ok: true } : { ok: false, code: 'LAN_ADDRESS' };
+  };
+  const allowedNow = () => asked.filter(([, lan]) => lan).map(([id]) => id).sort().join();
+  const first = await b.runAllowingDevice([...nas, other, web, down], [], device);
+  check('nothing is allowed before a tap', asked.length === 6 && allowedNow() === '');
+  check('the first refused device is the one offered, with its port', first.deviceToAllow?.name === 'nas.test:8080', JSON.stringify(first.deviceToAllow));
+  asked = [];
+  const tap1 = [first.deviceToAllow.address];
+  const second = await b.runAllowingDevice(first.failed, tap1, device);
+  check('the tap retries every failed file and allows that device only', asked.length === 5 && allowedNow() === 'n1,n2,n3' && second.added === 3, asked);
+  check('then the next refused device is offered', second.deviceToAllow?.name === 'box.test', JSON.stringify(second.deviceToAllow));
+  asked = [];
+  const third = await b.runAllowingDevice(second.failed, [...tap1, second.deviceToAllow.address], device);
+  check('its own tap adds its files', allowedNow() === 'o' && third.added === 1 && third.deviceToAllow === null);
+  check('a file that failed for another reason is still there to retry', third.failed.map((i) => i.id).join() === 'x');
+  check('the first device stays allowed for the batch', await (async () => { asked = []; await b.runAllowingDevice([...nas, other], [...tap1, second.deviceToAllow.address], device); return allowedNow() === 'n1,n2,n3,o'; })());
+
+  // The link to a device, the devices allowed so far, and whether the engine is told it may use it.
+  const nameOf = async (url, allowed = []) => (await b.runAllowingDevice([item('q', { url })], allowed, async () => ({ ok: false, code: 'LAN_ADDRESS' }))).deviceToAllow?.name;
+  const mayUse = async (url, tapped) => {
+    const allowed = [(await b.runAllowingDevice([item('q', { url: tapped })], [], async () => ({ ok: false, code: 'LAN_ADDRESS' }))).deviceToAllow.address];
+    let got = null;
+    await b.runAllowingDevice([item('r', { url })], allowed, async (_, lan) => { got = lan; return { ok: true }; });
+    return got;
+  };
+  check('another port of an allowed device is not allowed', (await mayUse('http://nas.test:9000/a', 'http://nas.test:8080/a')) === false && (await mayUse('http://nas.test/a', 'http://nas.test:8080/a')) === false);
+  check('nor is its other usual port', (await mayUse('https://nas.test/a', 'http://nas.test/a')) === false);
+  check('the same port written out is the same device', (await mayUse('http://NAS.test:80/b', 'http://nas.test/a')) === true);
+  check('the usual port is not named', (await nameOf('http://nas.test:80/a')) === 'nas.test' && (await nameOf('https://nas.test:443/a')) === 'nas.test');
+  check('a port that is usual for the other kind of link is', (await nameOf('http://nas.test:443/a')) === 'nas.test:443' && (await nameOf('https://nas.test:80/a')) === 'nas.test:80');
+  check('a second port of an allowed device is always named', (await nameOf('https://nas.test/a', ['nas.test:80'])) === 'nas.test:443');
+  check('an IPv6 device keeps its brackets', (await nameOf('http://[fd00::5]:8080/a')) === '[fd00::5]:8080' && (await nameOf('http://[fd00::5]/a')) === '[fd00::5]');
+  check('a sign-in name in the link is not the device', (await nameOf('http://bank.test@nas.test/a')) === 'nas.test' && (await nameOf('http://u:p@x@nas.test:81/a')) === 'nas.test:81');
+  check('a backslash ends the host, as it does for the engine', (await nameOf('http://nas.test\\@bank.test/a')) === 'nas.test');
+  check('a device refused again is asked about again, never left unexplained', (await nameOf('http://nas.test/a', ['nas.test:80'])) === 'nas.test');
+  const offline = await b.runAllowingDevice([web], [], async () => ({ ok: false, code: 'NETWORK' }));
+  check('other failures offer nothing', offline.deviceToAllow === null && Object.keys(offline.refused).length === 0);
   const probes = [];
   const sends = [];
   await startFound({ headersFor: async () => ({}), probeUrl: async (u, o) => { probes.push(o); return { ok: true, name: 'f.pdf' }; }, startDownload: async (u, o) => { sends.push(o); return { ok: true, id: u }; } }, { url: nas[0].url, pageUrl: '', userAgent: '' }, { allowLan: true });
   check('the permission goes to the check and the download', probes[0].allowLan === true && sends[0].allowLan === true);
+  const dc = await import('../utils/downloadCopy.ts');
+  check('the question names the device', dc.allowDeviceText('nas.test:8080') === "nas.test:8080 is a device on your network. If it's your own server, allow this device. Only do this for devices you trust.");
   const scr8 = read('app/browser.tsx');
-  check('the notice gives the reason and the button', /probeErrorView\('LAN_ADDRESS'/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8) && /runBatchFor\(result\.failed, queued, names, result\.deviceToAllow\)/.test(scr8));
+  check('one notice: the summary, the reason and the button', /\[done, allowDeviceText\(ask\.name\)\]/.test(scr8) && /message: question,/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8));
+  check('the tap adds that device to the ones allowed for the batch', /runBatchFor\(result\.failed, queued, names, \[\.\.\.allowed, ask\.address\]\)/.test(scr8));
+  check('a new batch starts with nothing allowed', /onStart=\{\(items, queued, names\) => void runBatchFor\(items, queued, names\)\}/.test(scr8) && /allowed: readonly string\[\] = \[\]/.test(scr8));
+
+  console.log('the reason once the question is gone');
+  check('each refused file comes back with its device', first.refused[nas[0].url] === 'nas.test:8080' && first.refused[other.url] === 'box.test' && !(web.url in first.refused) && !(down.url in first.refused), JSON.stringify(first.refused));
+  check('a file added after the tap has none', !(nas[0].url in second.refused) && second.refused[other.url] === 'box.test');
+  const kept = b.noteRefused({ 'https://old.test/a': 'old.test', [nas[0].url]: 'nas.test:8080' }, nas, {});
+  check('a new try replaces what was noted for its files only', JSON.stringify(kept) === JSON.stringify({ 'https://old.test/a': 'old.test' }), JSON.stringify(kept));
+  check('the Files list says why', copy.foundTray.needsOk('nas.test:8080') === "Needs your OK. It's on nas.test:8080, a device on your network.");
+  check('on the row, and to a screen reader', (read('components/browser/FoundTray.tsx').match(/foundTray\.needsOk\(device\)/g) ?? []).length === 2 && /refused=\{data\.refusedDevices\}/.test(scr8));
 
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
@@ -450,7 +493,7 @@ async function main() {
   check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
-  check('Retry keeps the names of the sheet', /runBatchFor\(result\.failed,\s*queued,\s*names,/.test(scr));
+  check('Retry keeps the names of the sheet', /runBatchFor\(result\.failed,\s*queued,\s*names,\s*allowed\)/.test(scr));
 }
 
 main().then(() => {

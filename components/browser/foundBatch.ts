@@ -8,7 +8,6 @@ import { fileKind } from '../../utils/fileKind.ts';
 import { KNOWN_EXT } from '../../utils/assistant/releaseName.ts';
 import { foundMediaType, isSameUrl, mediaName, preferredFoundFileName, SCRIPT_EXTS } from './defaultName.ts';
 import { isInstaller } from './foundFilter.ts';
-import { hostOf } from '../../utils/browserUrl.ts';
 
 /** The most files one batch starts. Keeps the admission check and the notifications sane. */
 export const BATCH_CAP = 25;
@@ -209,24 +208,67 @@ export function queueNaming(
   };
 }
 
+/** One address on the network: `address` is its host and port, `name` what the person is shown for it. */
+export interface LocalDevice {
+  address: string;
+  name: string;
+}
+
+/** The host and port a link leads to. The port is part of the name unless it is the usual one for the link. */
+function deviceOf(url: string): LocalDevice | null {
+  // Read the way the engine's URL parser does: tabs and line breaks are dropped, a backslash ends the host, and
+  // everything up to the last @ is a sign-in name, so the host shown is the one that would be contacted.
+  const link = /^(https?):\/\/([^/?#\\]+)/i.exec(url.replace(/[\t\n\r]/g, '').trim());
+  const host = /^(\[[^\]]+\]|[^:]+)(?::(\d*))?$/.exec(link ? link[2].slice(link[2].lastIndexOf('@') + 1).toLowerCase() : '');
+  if (!link || !host) return null;
+  const usual = link[1].toLowerCase() === 'https' ? 443 : 80;
+  const port = Number(host[2] || usual);
+  const address = `${host[1]}:${port}`;
+  return { address, name: port === usual ? host[1] : address };
+}
+
 /**
- * runBatch for files that may sit on a device on the user's network. Only files on `allowedHost`, the one the user
- * tapped to allow, are started with that permission. `deviceToAllow` is the device to ask about: the first one that
- * refused, and only while none has been allowed yet.
+ * runBatch for files that may sit on devices on the user's network. Only files on an address in `allowed`, the ones the
+ * user tapped to allow for this batch, are started with that permission. `deviceToAllow` is the one to ask about next.
+ * `refused` is each refused file's link with its device, for the Files list.
  */
 export async function runAllowingDevice(
   items: readonly FoundItem[],
-  allowedHost: string | null,
+  allowed: readonly string[],
   start: (item: FoundItem, allowLan: boolean) => Promise<StartOutcome>,
-): Promise<BatchResult & { deviceToAllow: string | null }> {
-  const refused = new Set<string>();
+): Promise<BatchResult & { deviceToAllow: LocalDevice | null; refused: Record<string, string> }> {
+  const lan = new Set<string>();
   const result = await runBatch(items, async (item) => {
-    const res = await start(item, !!allowedHost && hostOf(item.url) === allowedHost);
-    if (!res.ok && res.code === 'LAN_ADDRESS') refused.add(item.id);
+    const device = deviceOf(item.url);
+    const res = await start(item, !!device && allowed.includes(device.address));
+    if (!res.ok && res.code === 'LAN_ADDRESS') lan.add(item.id);
     return res;
   });
-  const first = result.failed.find((i) => refused.has(i.id));
-  return { ...result, deviceToAllow: !allowedHost && first ? hostOf(first.url) || null : null };
+  const refused: Record<string, string> = {};
+  const devices: LocalDevice[] = [];
+  for (const item of result.failed) {
+    const device = lan.has(item.id) ? deviceOf(item.url) : null;
+    if (!device) continue;
+    refused[item.url] = device.name;
+    devices.push(device);
+  }
+  // An allowed device can be refused again when its name now leads to another address. It is asked about last.
+  const next = devices.find((d) => !allowed.includes(d.address)) ?? devices[0] ?? null;
+  // A second port of a device already allowed is shown with its port, or the same question would seem to come twice.
+  const hostPart = (address: string) => address.slice(0, address.lastIndexOf(':'));
+  const again = !!next && allowed.some((a) => a !== next.address && hostPart(a) === hostPart(next.address));
+  return { ...result, refused, deviceToAllow: next && again ? { ...next, name: next.address } : next };
+}
+
+/** The refused files the Files list explains, after a batch tried `items`: what was noted for those is replaced. */
+export function noteRefused(
+  before: Readonly<Record<string, string>> | undefined,
+  items: readonly Pick<FoundItem, 'url'>[],
+  refused: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const next = { ...before };
+  for (const item of items) delete next[item.url];
+  return { ...next, ...refused };
 }
 
 /** The longest the whole sheet holds Start for the server's answers, counted from opening. */
