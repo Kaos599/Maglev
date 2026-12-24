@@ -341,6 +341,11 @@ async function main() {
   is('Game.Apk', 'a.mp4', 'Game.Apk');
   is('Track.Md', 'a.pdf', 'Track.Md');
 
+  console.log('TalkBack hears Start come free');
+  const sh5 = read('components/browser/BatchSheet.tsx');
+  check('announced when the hold ends', /wasHeld\.current && !gate\.held && !doesntFit\) AccessibilityInfo\.announceForAccessibility\(foundTray\.startReady\)/.test(sh5));
+  check('with its own words', copy.foundTray.startReady === 'Start is ready.');
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
