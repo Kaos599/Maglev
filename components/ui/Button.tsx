@@ -25,7 +25,7 @@ export interface ButtonProps {
   compact?: boolean;
   onLabelWrap?: () => void;
   accessibilityLabel?: string;
-  /** False for a button that is only the picture of a control around it, so a keyboard does not stop at it. */
+  /** False for a button that is only the picture of a control around it, so neither a keyboard nor a screen reader stops at it. */
   focusable?: boolean;
   testID?: string;
   /** Ref to the button, e.g. to return screen reader focus to it. */
@@ -102,6 +102,7 @@ export function Button({
       onPress={inactive ? undefined : onPress}
       disabled={inactive}
       focusable={focusable}
+      accessible={focusable}
       testID={testID}
       pressableRef={buttonRef}
       accessibilityRole="button"

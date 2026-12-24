@@ -53,6 +53,9 @@ check('the found-files note shows with the button turned off too', /\{hint && re
 check('screen readers can open and move it', /name: 'activate'/.test(fb) && /name: 'moveSide'/.test(fb) && /accessibilityRole="button"/.test(fb));
 check('the screen reader hint only says how to open the list; moves are actions (side, up, down) that announce the result', !/drag|long-press/i.test(read('constants/copy.ts').match(/buttonHint: '[^']*'/)[0]) && /name: 'moveUp'/.test(fb) && /name: 'moveDown'/.test(fb) && /buttonMovedVertical\(/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\(/.test(fb));
 check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: radius\.md \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb) && /focusable=\{focusable\}/.test(read('components/ui/Button.tsx')));
+// On Android an accessible view takes keyboard focus whatever `focusable` says, so both must be off on the inner picture.
+check('the Button drawn inside is no keyboard stop of its own', /accessible=\{focusable\}/.test(read('components/ui/Button.tsx')));
+check('a screen reader gets one element: the holder has the name, the Button inside is hidden', /<View\s+collapsable=\{false\}\s+pointerEvents="box-only"\s+accessible\s/.test(fb) && /<View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>\s*<Button label=\{label\}/.test(fb));
 check('the button keeps the 44 dp Button and no hex or shadow', /<Button label=\{label\} icon="file" variant="secondary" focusable=\{false\} \/>/.test(fb) && !HEX.test(fb) && !/shadow|elevation/.test(fb));
 check('the setting row exists in Found files', /prefs\.showFilesButton/.test(read('app/settings/browser-more.tsx')));
 const menuStart = scr.indexOf('<IconActionRow');
