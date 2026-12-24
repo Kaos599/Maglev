@@ -180,8 +180,12 @@ function findFooterProblems(source, fileName = 'x.tsx') {
       if (main < 0) continue;
       const row = items[main];
       if (items[main + 1]) report(items[main + 1].line, 'a button below the main action');
-      // A pair puts its first child lowest when it stacks, so a filled button anywhere else in it is not the main one.
-      if (row.kind === 'pair' && row.buttons.findIndex((b) => b.filled) > 0) report(row.line, 'a button below the main action');
+      // A pair puts its first child lowest when it stacks, so a filled or destructive button anywhere else in it is
+      // not where the main action goes.
+      if (row.kind === 'pair') {
+        const [first, ...rest] = row.buttons;
+        if (rest.some((b) => b.filled || (b.danger && !first.danger))) report(row.line, 'a button below the main action');
+      }
     }
   }
 

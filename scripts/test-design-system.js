@@ -615,6 +615,7 @@ const FOOTER_ORDER_ALLOW = {
     ['quiet buttons above the pair', `<Sheet>${quiet}<ButtonPair>${primary}${quiet}</ButtonPair></Sheet>`, null],
     ['either of two main buttons', `<Sheet>{a ? ${primary} : <MorphButton label="Start" />}</Sheet>`, null],
     ['one main button per state', `<Sheet>{s === 'a' && ${primary}}{(s === 'b' || s === 'c') && ${primary}}</Sheet>`, null],
+    ['a red button on the Cancel side', `<Sheet><ButtonPair>${quiet}<Button label="Remove" variant="danger" /></ButtonPair></Sheet>`, 'a button below the main action'],
   ];
   const problems = [];
   for (const [name, jsx, want] of samples) {
