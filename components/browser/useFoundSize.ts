@@ -34,11 +34,11 @@ function sizeKey(item: Pick<FoundItem, 'stream' | 'url' | 'referer' | 'noReferer
 export function useFoundSize(item: FoundItem, userAgent: string, probeStream: ProbeStream): FoundSize {
   const own = item.size != null && item.size > 0 ? item.size : null;
   const key = sizeKey(item);
-  const [found, setFound] = useState<FoundSize>(() => prober.peek<FoundSize>(key) ?? UNKNOWN);
+  const [found, setFound] = useState<FoundSize>(() => item.provisional ? UNKNOWN : prober.peek<FoundSize>(key) ?? UNKNOWN);
 
   useEffect(() => {
     // A video site's page (the tray's own "this page's video" entry) is HTML, never the file: its size would be wrong.
-    if (own != null || !isProbeable(item.url) || isVideoSiteUrl(item.url)) return;
+    if (item.provisional || own != null || !isProbeable(item.url) || isVideoSiteUrl(item.url)) return;
     let live = true;
     void prober
       .run<FoundSize>(key, async () => {
@@ -57,9 +57,10 @@ export function useFoundSize(item: FoundItem, userAgent: string, probeStream: Pr
     return () => {
       live = false;
     };
-  }, [key, own, item.url, item.pageUrl, item.referer, item.noReferer, item.userAgent, item.stream, userAgent, probeStream]);
+  }, [key, own, item.provisional, item.url, item.pageUrl, item.referer, item.noReferer, item.userAgent, item.stream, userAgent, probeStream]);
 
-  return own != null ? { size: own, estimate: false, height: null } : found;
+  if (own != null) return { size: own, estimate: false, height: null };
+  return item.provisional ? UNKNOWN : found;
 }
 
 /**
@@ -96,13 +97,14 @@ export function useKnownFiles(): KnownFiles {
 
 /** True once a row's lookup found that the link answers with a web page, not a file. */
 export function knownPageOf(item: FoundItem): boolean {
-  if (item.stream) return false;
+  if (item.provisional || item.stream) return false;
   return prober.peek<FoundSize>(sizeKey(item))?.page === true;
 }
 
 /** The size to count for a row right now: the engine's own, else an answer a row already probed. Null when unknown. */
 export function knownSizeOf(item: FoundItem): number | null {
   if (item.size != null && item.size > 0) return item.size;
+  if (item.provisional) return null;
   const cached = prober.peek<FoundSize>(sizeKey(item));
   return cached?.size != null && cached.size > 0 ? cached.size : null;
 }

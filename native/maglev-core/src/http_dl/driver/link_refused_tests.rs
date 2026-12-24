@@ -949,11 +949,28 @@ async fn extract_audio_waits_in_verifying_survives_retry_and_cleans_part_on_fini
 
 /// One HLS media playlist of two MPEG-TS segments (`/ts.m3u8`), or of two fMP4 segments (`/fmp4.m3u8`).
 async fn serve_hls() -> u16 {
+    serve_media("video/mp4", false).await
+}
+
+const ENC_KEY: &[u8; 16] = b"0123456789abcdef";
+
+/// One AES-128 segment as `/enc.m3u8` describes it.
+fn encrypted(plain: &[u8]) -> Vec<u8> {
+    use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+    let mut iv = [0u8; 16];
+    iv[15] = 1;
+    cbc::Encryptor::<aes::Aes128>::new(ENC_KEY.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(plain)
+}
+
+/// Serve identical bytes with different labels so body guessing cannot satisfy these cases.
+async fn serve_media(mime: &'static str, partial: bool) -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    let later_sent = std::sync::Arc::new(tokio::sync::Notify::new());
     tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = listener.accept().await else { return };
+            let later_sent = later_sent.clone();
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 4096];
                 let n = sock.read(&mut buf).await.unwrap_or(0);
@@ -964,21 +981,169 @@ async fn serve_hls() -> u16 {
                     p[0] = 0x47;
                     p.repeat(4)
                 };
+                let mut status = "200 OK";
                 let (ctype, body): (&str, Vec<u8>) = match path.as_str() {
                     "/ts.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ns0.ts\n#EXTINF:4,\ns1.ts\n#EXT-X-ENDLIST\n".to_vec()),
                     "/fmp4.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\ns0.m4s\n#EXTINF:4,\ns1.m4s\n#EXT-X-ENDLIST\n".to_vec()),
+                    "/media.m3u8" | "/range.m3u8" => {
+                        let last = if path == "/range.m3u8" { "#EXT-X-BYTERANGE:8@8\nrange.ts" } else { "last.ts" };
+                        let list = format!("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nfirst.ts\n#EXTINF:4,\n{last}\n#EXT-X-ENDLIST\n");
+                        ("application/vnd.apple.mpegurl", list.into_bytes())
+                    }
+                    "/master.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=50000\nchild.m3u8\n".to_vec()),
+                    "/blocked.m3u8" => ("text/plain", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=50000\nblocked.css\n".to_vec()),
+                    "/two-qualities.m3u8" => ("text/plain", concat!(
+                        "#EXTM3U\n",
+                        "#EXT-X-STREAM-INF:BANDWIDTH=512000,RESOLUTION=640x360\nblocked.css\n",
+                        "#EXT-X-STREAM-INF:BANDWIDTH=256000,RESOLUTION=320x180\nchild.m3u8\n",
+                    ).as_bytes().to_vec()),
+                    "/blocked.css" => ("text/css", b"<!doctype html><title>Sign in</title>".to_vec()),
+                    "/child.m3u8" => ("text/html", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nfirst.ts\n#EXTINF:4,\nlast.ts\n#EXT-X-ENDLIST\n".to_vec()),
+                    "/ordered.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nfirst.ts\n#EXTINF:4,\nordered-page.ts\n#EXTINF:4,\nlater.ts\n#EXT-X-ENDLIST\n".to_vec()),
+                    "/ordered-page.ts" => {
+                        // The later response must be sent before this failure can reach the downloader.
+                        later_sent.notified().await;
+                        (mime, b"<html>\0B".to_vec())
+                    }
+                    "/later.ts" => ("video/mp2t", ts_packet(3)),
+                    "/index.mpd" | "/mislabeled.mpd" => (if path == "/mislabeled.mpd" { "text/html" } else { "application/dash+xml" }, br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT30S">
+                        <Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="50000" height="480">
+                        <BaseURL>movie.mp4</BaseURL><SegmentBase indexRange="100-500"/>
+                        </Representation></AdaptationSet></Period></MPD>"#.to_vec()),
+                    "/first.ts" => ("application/octet-stream", b"<html>\0A".to_vec()),
+                    "/last.ts" | "/range.ts" | "/movie.mp4" => {
+                        if path == "/range.ts" {
+                            assert!(req.to_ascii_lowercase().contains("range: bytes=8-15"));
+                            status = "206 Partial Content\r\nContent-Range: bytes 8-15/16";
+                        } else if partial {
+                            status = "206 Partial Content\r\nContent-Range: bytes 0-7/8";
+                        }
+                        (mime, b"<html>\0B".to_vec())
+                    }
+                    "/enc.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.php\",IV=0x00000000000000000000000000000001\n#EXTINF:4,\nenc-a.ts\n#EXTINF:4,\nenc-b.ts\n#EXT-X-ENDLIST\n".to_vec()),
+                    "/key.php" => (mime, ENC_KEY.to_vec()),
+                    "/enc-a.ts" => (mime, encrypted(b"<html>\0A")),
+                    "/enc-b.ts" => (mime, encrypted(b"<html>\0B")),
                     "/s0.ts" => ("video/mp2t", ts_packet(1)),
                     "/s1.ts" => ("video/mp2t", ts_packet(2)),
                     _ => ("video/mp4", vec![9u8; 500]),
                 };
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {ctype}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = sock.write_all(head.as_bytes()).await;
-                let _ = sock.write_all(&body).await;
-                let _ = sock.shutdown().await;
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: {ctype}\r\nConnection: close\r\n\r\n", body.len());
+                if sock.write_all(head.as_bytes()).await.is_ok()
+                    && sock.write_all(&body).await.is_ok()
+                    && sock.shutdown().await.is_ok()
+                    && path == "/later.ts"
+                {
+                    later_sent.notify_one();
+                }
             });
         }
     });
     port
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_web_page_instead_of_a_playlist_returns_not_a_file() {
+    let dir = tmpdir("playlist-page");
+    let port = serve_media("video/mp2t", false).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    for path in ["blocked.m3u8", "blocked.css"] {
+        let url = format!("http://127.0.0.1:{port}/{path}");
+        assert_eq!(d.probe_stream(&url, "{}").await.unwrap_err().code, ErrorCode::NotAFile);
+    }
+    // A valid lower quality must not hide a page returned for the first rendition.
+    let child = format!("http://127.0.0.1:{port}/child.m3u8");
+    assert!(d.probe_stream(&child, "{}").await.is_ok());
+    let master = format!("http://127.0.0.1:{port}/two-qualities.m3u8");
+    for options in ["{}", r#"{"list_stream_qualities":true}"#] {
+        assert_eq!(d.probe_stream(&master, options).await.unwrap_err().code, ErrorCode::NotAFile);
+    }
+    d.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Check the retained bytes as well as the state, including a valid segment before a page.
+async fn media_case(path: &str, mime: &'static str, partial: bool, reject: bool) {
+    let dir = tmpdir(&format!("{path}-reject-{reject}-partial-{partial}"));
+    let port = serve_media(mime, partial).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let dash = path.ends_with(".mpd");
+    let opts = if dash {
+        r#"{"stream":{"kind":"dash","variantId":"v0.0"}}"#
+    } else {
+        r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":3}"#
+    };
+    d.add(&format!("http://127.0.0.1:{port}/{path}"), opts).unwrap();
+    let start = Instant::now();
+    loop {
+        let cur = d.snapshots().first().cloned().unwrap_or(Value::Null);
+        // A whole DASH track passes through verifying on its way to finished. TS waits there for rewrap.
+        if cur["state"] == "error" || cur["state"] == "finished" || (!dash && cur["state"] == "verifying") {
+            let name = cur["name"].as_str().unwrap();
+            let mut expected = if dash { Vec::new() } else { b"<html>\0A".to_vec() };
+            if reject {
+                assert_eq!(cur["error"]["code"], "NOT_A_FILE", "{path} {mime} {}", cur["state"]);
+                assert!(!dir.join(name).exists());
+            } else {
+                assert_eq!(cur["state"], if dash { "finished" } else { "verifying" });
+                expected.extend_from_slice(b"<html>\0B");
+            }
+            let file = if dash && !reject { dir.join(name) } else { part_path(&dir, name) };
+            assert_eq!(std::fs::read(file).unwrap(), expected);
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{cur}");
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    d.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_segment() {
+    media_case("media.m3u8", "Text/HTML; charset=utf-8", false, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_range() {
+    media_case("range.m3u8", "Application/XHTML+XML; charset=utf-8", false, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_whole_200() {
+    media_case("index.mpd", "application/xhtml+xml", false, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_whole_206() {
+    media_case("index.mpd", "text/html", true, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_keeps_mislabeled_hls_child() {
+    media_case("master.m3u8", "video/mp2t", false, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_keeps_mislabeled_dash_manifest() {
+    media_case("mislabeled.mpd", "video/mp4", false, false).await;
+}
+
+/// PHP labels everything `text/html` unless told otherwise, so a real key and real segments often carry that label.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_keeps_a_key_and_segments_labelled_as_a_page() {
+    media_case("enc.m3u8", "text/html; charset=UTF-8", false, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_ordered_failure_keeps_only_prefix() {
+    media_case("ordered.m3u8", "text/html", false, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn media_mime_keeps_binary_starting_with_tags() {
+    media_case("range.m3u8", "application/octet-stream", false, false).await;
+    media_case("index.mpd", "video/mp4", true, false).await;
 }
 
 /// A stream you paused before the restart that lost its link (`resume_paused`) takes its new link through

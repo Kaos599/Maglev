@@ -21,6 +21,9 @@ pub struct VariantOut {
     pub est_bytes: Option<u64>,
     /// `muxed` (audio inside), `separate` (its own track, joined at the end) or `none`.
     pub audio: &'static str,
+    /// Original track IDs from this rendition's HLS audio group, for interactive selection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_track_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -102,12 +105,13 @@ fn group_audio<'a>(m: &'a Master, v: &Variant) -> Vec<&'a AudioEntry> {
     }
 }
 
-pub fn probe_hls_master(m: &Master, duration_sec: f64) -> StreamProbe {
+pub fn probe_hls_master(m: &Master, duration_sec: f64, interactive: bool) -> StreamProbe {
     let mut variants: Vec<VariantOut> = m
         .variants
         .iter()
         .map(|v| {
-            let audio = if !group_audio(m, v).is_empty() {
+            let tracks = group_audio(m, v);
+            let audio = if !tracks.is_empty() {
                 "separate"
             } else if v.codecs.as_deref().map(|c| !has_audio_codec(c)).unwrap_or(false) {
                 "none"
@@ -122,6 +126,7 @@ pub fn probe_hls_master(m: &Master, duration_sec: f64) -> StreamProbe {
                 codecs: v.codecs.clone(),
                 est_bytes: est_bytes(v.avg_bandwidth.unwrap_or(v.bandwidth), duration_sec),
                 audio,
+                audio_track_ids: interactive.then(|| tracks.iter().map(|a| format!("a{}", a.index)).collect()),
             }
         })
         .collect();
@@ -130,7 +135,7 @@ pub fn probe_hls_master(m: &Master, duration_sec: f64) -> StreamProbe {
     let mut seen: Vec<(Option<String>, Option<String>)> = Vec::new();
     for a in m.audio.iter().filter(|a| a.uri.is_some()) {
         let key = (a.lang.clone(), a.name.clone());
-        if seen.contains(&key) {
+        if !interactive && seen.contains(&key) {
             continue;
         }
         seen.push(key);
@@ -152,6 +157,7 @@ pub fn probe_hls_media(p: &MediaPlan) -> StreamProbe {
             bandwidth: 0,
             codecs: None,
             est_bytes: None,
+            audio_track_ids: None,
             audio: "muxed",
         }],
         audio_tracks: vec![],
@@ -203,6 +209,7 @@ pub fn probe_dash(d: &Dash) -> StreamProbe {
             bandwidth: r.bandwidth,
             codecs: r.codecs.clone(),
             est_bytes: est_bytes(r.bandwidth, d.duration_sec),
+            audio_track_ids: None,
             audio: if has_sets {
                 "separate"
             } else if r.codecs.as_deref().map(has_audio_codec).unwrap_or(false) {
@@ -223,6 +230,7 @@ pub fn probe_dash(d: &Dash) -> StreamProbe {
                     bandwidth: best.bandwidth,
                     codecs: best.codecs.clone(),
                     est_bytes: est_bytes(best.bandwidth, d.duration_sec),
+                    audio_track_ids: None,
                     audio: "muxed",
                 });
             }
@@ -378,6 +386,7 @@ mod tests {
             bandwidth: b,
             codecs: None,
             est_bytes: None,
+            audio_track_ids: None,
             audio: "muxed",
         };
         let mut list = vec![v("a", Some(360), 500), v("b", None, 9999), v("c", Some(1080), 100), v("d", Some(360), 900)];
@@ -395,7 +404,7 @@ mod tests {
     #[test]
     fn master_probe_lists_sorted_variants_audio_kinds_and_tracks() {
         let m = master(MASTER);
-        let p = probe_hls_master(&m, 600.0);
+        let p = probe_hls_master(&m, 600.0, false);
         assert_eq!(p.variants.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), vec!["v1", "v2", "v0"]);
         assert_eq!(p.variants[0].audio, "separate");
         assert_eq!(p.variants[0].est_bytes, Some(225_000_000));
@@ -405,6 +414,18 @@ mod tests {
         assert_eq!(p.audio_tracks[0].id, "a0");
         assert_eq!(p.audio_tracks[1].lang.as_deref(), Some("fr"));
         assert_eq!(best_hls_variant(&m).unwrap().index, 1);
+    }
+
+    #[test]
+    fn quality_ladder_lists_audio_only_for_the_matching_group() {
+        let m = master("#EXTM3U\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"en\",NAME=\"English\",LANGUAGE=\"en\",URI=\"en.m3u8\"\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"fr\",NAME=\"French\",LANGUAGE=\"fr\",URI=\"fr.m3u8\"\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO=\"en\"\n720.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=500000,AUDIO=\"fr\"\n480.m3u8\n");
+        let data = serde_json::to_value(probe_hls_master(&m, 4.0, true)).unwrap();
+        assert_eq!(data["variants"][0]["audio_track_ids"], serde_json::json!(["a0"]));
+        assert_eq!(data["variants"][1]["audio_track_ids"], serde_json::json!(["a1"]));
     }
 
     #[test]

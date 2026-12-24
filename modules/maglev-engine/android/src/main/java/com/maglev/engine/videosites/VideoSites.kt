@@ -710,6 +710,7 @@ object VideoSites {
             val began = ReadTiming.now()
             ensureReadReady(context) { read.killing } // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
             ReadTiming.mark(id, host, "init", began)
+            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
             if (VideoHosts.isSnapchat(read.url)) {
                 val page = snapchatPage(read)
                 if (page != null) {
@@ -751,7 +752,12 @@ object VideoSites {
 
         read.photoStop.begin()
         return try {
-            SnapchatSpotlight.bounded(::checkStop) { fetchSpotlight(read, ::checkStop) }
+            val account: ((String) -> Unit)? = if (read.mode == SIGN_IN_ON) {
+                { page -> read.target = page }
+            } else null
+            SnapchatSpotlight.bounded(::checkStop) {
+                fetchSpotlight(read.url, read.photoStop, account, ::checkStop)
+            }
         } catch (e: java.io.IOException) {
             checkStop()
             if (e is java.net.SocketTimeoutException) throw snapchatFailure(408)
@@ -761,8 +767,15 @@ object VideoSites {
     }
 
     /** Follow short shares manually so every destination passes the same checks before opening. */
-    private fun fetchSpotlight(read: Read, checkStop: () -> Unit): JSONObject? {
-        var at = VideoHosts.snapchatSpotlight(read.url) ?: read.url
+    internal fun fetchSpotlight(
+        link: String,
+        stop: PhotoReader.Stop,
+        account: ((String) -> Unit)?,
+        checkStop: () -> Unit,
+        local: (java.net.URL) -> Boolean = { OwnNetwork.isOwn(OwnNetwork.hostOf(it), resolve = true) },
+        open: (java.net.URL) -> java.net.HttpURLConnection = { it.openConnection() as java.net.HttpURLConnection },
+    ): JSONObject? {
+        var at = VideoHosts.snapchatSpotlight(link) ?: link
         var expected: String? = null
         repeat(5) { hop ->
             checkStop()
@@ -776,23 +789,24 @@ object VideoSites {
             }
             if (!SnapchatSpotlight.allowed(at, expected)) throw snapchatFailure(0)
             expected = VideoHosts.snapchatSpotlight(at)
-            if (expected != null && read.mode == SIGN_IN_ON) {
-                read.target = expected
+            // The account reader receives the canonical page, which may use a different host.
+            val target = expected?.takeIf { account != null }
+            val url = java.net.URL(target ?: at)
+            if (local(url)) throw VideoSitesException(LAN_ADDRESS, "This link goes to a local address.")
+            checkStop()
+            if (target != null && account != null) {
+                account(target)
                 return null
             }
-            val url = java.net.URL(at)
-            if (OwnNetwork.isOwn(OwnNetwork.hostOf(url), resolve = true)) {
-                throw VideoSitesException(LAN_ADDRESS, "This link goes to a local address.")
-            }
-            checkStop()
-            val conn = url.openConnection() as java.net.HttpURLConnection
+            val conn = open(url)
             try {
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = 8000
                 conn.readTimeout = 8000
-                read.photoStop.track(conn)
+                stop.track(conn)
                 checkStop()
                 val status = conn.responseCode
+                checkStop()
                 if (status in setOf(301, 302, 303, 307, 308)) {
                     val location = conn.getHeaderField("Location")?.trim()?.takeIf { it.isNotEmpty() } ?: throw snapchatFailure(0)
                     at = java.net.URL(url, location).toString()
@@ -805,7 +819,7 @@ object VideoSites {
                         ?: throw VideoSitesException(NO_VIDEO, "Couldn't find this video on the page.")
                 }
             } finally {
-                read.photoStop.untrack(conn)
+                stop.untrack(conn)
                 conn.disconnect()
             }
         }
@@ -989,6 +1003,8 @@ object VideoSites {
                 onRunning?.invoke()
                 val ranAt = ReadTiming.now()
                 try {
+                    // Leaving the page can race the swap lock, engine probe or start callback.
+                    if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
                     YoutubeDL.execute(request, read.processId, null)
                 } finally {
                     ReadTiming.mark(id, host, "process", ranAt)

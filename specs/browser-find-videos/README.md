@@ -1,0 +1,260 @@
+# Finding videos before you press play
+
+## Goal
+
+A page that says where its video is lists it in Files before play: in the main page, in a frame from another site, and in the page's own data (structured data, player meta tags, scripts).
+
+## Rules
+
+[PlayerScan](PlayerScan.tla) checks one initial scan and one possible source attachment in either scan context. A supplied source on an ordinary player must appear even before Play. The model treats ad evidence as an input. PosterLost rejects size-only filtering, AdPlayer admits a blocked player and Decoration schedules work for class or style churn. The observer still coalesces source mutations. The executable scan fixtures check the actual attributes and ad hints.
+
+- The full FrameScan script requires document-start injection in Maglev's isolated world. Private mode skips registration and discards frame messages. Basic discovery needs no quality lookup or permission to contact a provider.
+- An isolated frame asks for its document nonce through the WebView reply channel. The first reply starts discovery after commit. A full navigation drops the previous proxies. A history change rotates the nonce. Surviving frames scan their current DOM again. The cleared tracker needs each live declaration once, even when its URL appeared on an earlier route. They never resend a saved report. Scan again always delivers the final live slots, even for an empty frame. On pagehide the frame releases its channel and its rows. A cached page requests another binding when it returns. The browser retains at most 128 frame proxies per document and rejects a report whose captured nonce has expired. The [transport model](../video-sites-quick/EarlyRead.tla) covers delayed delivery.
+- An item a frame declared carries that frame's origin as its Referer, never the frame's full address.
+- A frame declares media only (video, audio, player meta): its images and file links stay the main page's scan's.
+- A frame too small to show a player withdraws any previous declarations and a resize scans again. The final batch of a changed scan lists live slots. A missing slot removes its row only when no other frame, main document or network hit owns it. A poster-hidden or tiny video can declare media before Play. Skip videos marked by the blocker and hidden players with ad or tracking hints. With blocking on, the browser checks the reporting origin and original embed address against subdocument rules. One frame reports at most 100 distinct items in batches of up to 50. The page's tracker caps the whole page as before (500).
+- The page's own statements are read: JSON-LD `VideoObject` (`contentUrl`, `embedUrl`), `twitter:player:stream`, `data-src`/`data-video-src` on media elements, and quoted `.m3u8`/`.mpd`/`.mp4` addresses in inline scripts. Structured data and scripts share one 200,000-character text budget per document. Ordinary scripts contribute up to 20,000 characters each. Scan again resets the main document budget.
+- A known YouTube or Vimeo embed (iframe, or a JSON-LD `embedUrl`) becomes a row for the video's own page, named by the iframe's title when it has one.
+- The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
+
+## Legacy child declarations
+
+On WebViews without isolated injection, the existing StreamSniff page-world
+channel can carry a limited declaration from a child frame. Keep FrameScan
+and its nonce isolated. Only accept an explicit HTTP(S) HLS or DASH manifest
+path (.m3u8 or .mpd) on a media element or its nested source. A blob,
+an opaque address, a filename in script text or a claimed response type
+cannot supply this evidence. Treat the message as untrusted.
+
+[LegacyDeclaration](LegacyDeclaration.tla) follows one normalized media
+address and one delayed message. Grant requires a registered legacy child
+of the current committed document, an active foreground tab, inspection
+enabled and private mode off. Disabled includes sign-in tabs. Hide, loss
+of permission, detach, withdrawal, rescan and navigation retire pending
+evidence. A new grant must read live declarations. A delayed message cannot
+become current by showing the tab again or revisiting the same address.
+The model represents a fresh binding or slot revision as a current message.
+
+Deliver lists a provisional row before play. Neither discovery nor rendering
+that row may start a request, including the size lookup in useFoundSize.
+An explicit tap is separate from automatic probing. Observe represents
+independent network evidence for the same item. Withdrawal of the last
+declaring owner removes a provisional row but preserves an observed one.
+History replacement and full navigation clear both kinds of ownership.
+FoundOwnership covers multiple frame owners. PlayerTitle covers naming.
+In PlayerTitle, Reset is another document replacing the page. It empties Files
+but leaves an open quality sheet alone: someone picked that stream on purpose,
+and an advert or a timed refresh may be what replaced the page. selectStream
+copies the page's title, address and user agent when the sheet opens, and
+followStreamPage accepts a late title from that document only. TitleDeparted
+reads the page now showing instead, so the sheet takes the new page's title.
+
+[LegacyDeclarationBudget](LegacyDeclarationBudget.tla) scales the limits
+down to one distinct address per frame and two frame/address pairs per
+document. Three successive proxies and two addresses exercise both limits.
+Scan again clears live declarations. The same frame can report a previously
+charged URL even at capacity. Neither rescanning nor replacing a frame
+refunds the document's reservations.
+
+| Negative controls (after the module name) | Rule broken |
+| --- | --- |
+| Early, Background, Private, Disabled, Main, Isolated, Detached | Consent at grant |
+| Hidden, Replay | Revocation on hide and rejection of stale delivery |
+| Guess, Probe | Explicit manifests and no automatic request for a provisional row |
+| Miss, Ghost, Erase | Pre-play listing, final withdrawal and retention of network evidence |
+| Frame, Document, Refund, Recycle, Forget | Per-frame and document limits, persistent charges and reuse |
+
+The models abstract URL parsing, DOM timing and actual network traffic.
+Check a cross-origin child with a titled video and nested source before
+play. Open Files and verify zero extra requests. Remove the source before
+and after a real request, hide and show the tab, change history with a
+message in flight, and repeat Scan again at capacity. Check that private
+and sign-in tabs never receive a declaration grant.
+
+## Opening qualities
+
+An explicit Files tap can open qualities on a supported public single-video page even with early reads off. The first read keeps the account off. A login challenge offers an explicit account retry, which starts a fresh read for that link. Neither action grants background permission. Private, sign-in, hidden and ambiguous visits stay manual.
+
+| Model step and rule | Code and check |
+| --- | --- |
+| Tap, Open, Opens | `app/browser.tsx` calls `videoPick` only on a tap. It uses [Expo Crypto randomUUID](https://docs.expo.dev/versions/latest/sdk/crypto/#cryptorandomuuid) for the one pending ticket. Add consumes it and requests a plain read with the cache enabled. ManualPick misses that read. |
+| Trusted, Once | `app/+native-intent.tsx` strips external markers. `takeVideoPick` requires a matching ticket and exact URL within 30 seconds. A replacement or restart invalidates it. ForgedPick, ChangedPick and RepeatPick accept an external marker, changed URL or replay. |
+| Stop, Acquire, NoLateLaunch, Settles | Last-holder cancellation marks the read. `VideoSites.runRequest` checks it after acquiring the reader lock and immediately before execution. LateLaunch checks only before waiting. The existing kill loop covers cancellation during process registration. |
+
+`BrowserPick.tla` bounds one tap and two deliveries, abstracting the ticket and expiry as matches or misses. It assumes the lock eventually becomes available. It cannot prove Android scheduling, process termination or elapsed time. `scripts/test-browser-ui.js` runs Files, the native intent rewrite and Add callbacks with a fixture resolver. `scripts/test-video-sites.js` checks guard placement.
+
+## Out of scope
+
+- A player that hides its address until play: unchanged, as the issue says.
+- Playlists a player fetches: `StreamSniff` already finds those by response type.
+- Full child-frame scanning without isolated injection. The legacy exception covers explicit media manifests only.
+
+## Files
+
+- `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt` (shared sources, main scan, entry parsing)
+- `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FrameScan.kt` (every-frame script and its parse)
+- `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt` (registration, message handling, Referer)
+- `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FoundClassifier.kt` (a row's own name)
+- `scripts/test-browser-found-files.js` (runs the real scripts against a fake page)
+
+## How it will be checked
+
+```bash
+node scripts/check-models.js specs/browser-find-videos --jobs 1
+node scripts/test-browser-ui.js
+node scripts/test-browser-found-files.js
+node scripts/test-browser-contract.js
+npm run check -- --area browser
+```
+
+Pending phone checks with synthetic pages and early reads off — a blog post with an embedded YouTube video lists it before play and opens the quality list; a page with only JSON-LD `contentUrl` lists that file; a `<video preload="none">` inside a cross-site frame lists before play; a page with blocking on shows no rows from ad frames. On an eligible test site, opt in and leave before and after the timer fires. Verify the first visit starts nothing and the second drops only its own holder.
+
+### FoundOwnership
+
+The main report includes the address captured from document.URL at injection. PageScan checks it against the document address, ignoring fragments. Both StreamSniff worlds register reply channels (up to 128) and use a document ID separate from the scanner nonce. They observe buffered entries on first binding only. A new binding ends previous probes and forgets queued work while retaining per-frame budgets. A cached page requests another binding on pageshow. The same ID keys the tray, including its selection and connection test, so a same-address reload cannot reuse a previous row. Scan again retains this ID.
+
+On a device, open a page with 25 text links and navigate to a different path with no links. Check Files immediately and after the delayed flush. Reload a fixed address whose next response omits the player. Verify zero old rows after reload and one new row when the player returns. Change history during a delayed playlist probe and verify that only a fresh request is listed.
+
+
+One shared URL has two frame origins. Overlap and Release map to FoundTracker.add and reconcile. Durable gives the main page or a request priority. Owner requires the surviving origin. Flush maps to drain and mergeFound before buildDownloadHeaders. Current requires convergence after the last change, with fair flushing, commit and delivery. FoundClassifierTest and test-browser-found-files exercise replacement on either side of a flush.
+
+Navigate clears one page for another. Zero means no remaining row or page header candidates. OldAgents retains those candidates across reset. Manual rescans stay on the same document. Commit permits the new scan. Deliver represents one delayed report crossing the reset, including a request delayed by filtering. test-browser-found-lifecycle checks both guards. Isolated rejects both injecting into the outgoing DOM and accepting a result after its page changed. EarlyScan and LateScan exercise those alternatives. StickyOrigin and StaleTray separate native and tray retention. The model abstracts WebView timing and assumes ordered UI events.
+
+VisitSpec follows two documents with the same or different URL, one pending discovery from the first and one fresh hit on the second. ReplacePage maps to resetPageState and the tray reset in onPage. Bind maps to the StreamSniff reply channel. CompleteOld checks the captured probe or blob generation, the DOM report address and nonce, or the onFound batch ID. OwnVisit excludes every old effect. CurrentHit and Rediscovered require fresh results after binding, assuming eventual callback delivery. A row stands for a result or a note. The model assumes ordered page events and a live channel, abstracting 25 old documents as one batch. UrlOnly, UnboundSniff, WrongDom and LateBatch reject dropping each check. See FoundClassifierTest and the browser found-files and lifecycle scripts.
+
+VisitTimer checks one reload at the same URL with consent and quota available.
+Loading, Replace and Commit update the live tab before or between renders.
+Render maps to earlyVisit and effect cleanup in app/browser.tsx. FreshTimer
+requires a fresh delay after a committed replacement given a fair render,
+even if both events arrive together. Expire abstracts one timer callback
+in scheduleEarlyRead. It records a valid start or a
+violation (uncommitted or stale). TimerBeforeCommit,
+TimerByAddress and ReuseTimer each drop one guard. EarlyRead in video-sites-quick
+checks delay, quota and cancellation. The browser UI fixture runs the screen's
+memo and effect with delayed callbacks.
+
+StreamRescan follows one playlist still in the bounded tracker. Init covers
+a network request, a frame declaration, both or neither. The player can
+disappear before Scan again. ScanAgain maps to the screen clearing Files
+and resetFound requeuing observed playlists. ScanDom maps to scan and
+bindFrameScanners. Legacy child declarations use their own grant and budget models.
+Flush maps to drain and onFound. Leave covers failure or a new document,
+including same-address replacement. Exact rejects ForgetRequest and
+ReplayFrame, which respectively lose a request or replay a withdrawn
+declaration. Isolated rejects LeakRequest. Settles assumes scans and flushes
+run unless the page changes. Repeated scans require no new request.
+FoundClassifierTest covers duplicate observations, eviction and headers.
+
+RequestReset checks one delayed request crossing a main-frame failure.
+Deliver maps to shouldInterceptRequest after filtering. Both request paths
+check ownership, currentView and loadFailed under the tracker lock
+before noteNetwork can store a playlist or its headers. Invalidate maps to
+onReceivedError rotating the nonce, clearing the tracker and recentHeaders
+and setting loadFailed under that same lock. The sniffed list is cleared
+on the main thread before reporting the error. Ordinary navigation and
+history replacement use resetPageState. tearDown retires the request view
+before a replacement can start. A forgotten page rejects further reports.
+
+Isolated forbids retained rows and headers after failure. Settled assumes
+the callback and failure handler eventually run. SplitReset uses Finish to
+reopen the old gap between clearing and invalidation. KeepHeaders omits
+header cleanup and LateRequest accepts a delayed callback. The lifecycle
+script checks the lock boundaries and callback ownership. StreamRescan
+covers the later tray flush. The model does not simulate WebView scheduling.
+
+MainRequest covers one approved main navigation and one filtered callback.
+Init starts on a healthy or failed page. expectMain gives the navigation a new
+owner even on reload. Filter maps to MainRequests.filtered under the tracker
+lock. Only a matching main request can carry its URL and discovery headers
+across Start. A failed page cannot show them. Start maps to onPageStarted
+and resetPageState, which consumes the saved observation once after clearing
+the old tracker. A healthy page can show a direct download that never starts
+a page. Child requests always need their original nonce.
+
+Retire covers a later navigation, failure, Stop or history replacement.
+Current requires the matching main result on either side of Start. Isolated
+rejects late callbacks even when another navigation reuses the URL. DropEarlyMain,
+StrictNonce and AddressOnly each break a rule in two steps. Settles assumes
+filtering ends and the navigation starts or is retired. FoundClassifierTest
+checks both orders, header selection, another query and repeated loads.
+
+MainRequest varies the filtered request and page start independently against
+the approved URL. Each can match literally, differ in host case or default
+port, or carry another query. Matches maps to the navigation address used
+by expect, filtered and start. LiteralAddress loses a matching request in
+two steps. The JVM fixtures check the concrete HTTP and HTTPS spellings,
+including raw query differences that file deduplication would discard.
+
+### Late main-frame callbacks
+
+FilterRefusal covers one queued decision, an intervening visit change,
+a competing request or Back followed by Forward, and a progress callback
+that can still report the outgoing URL. Queue corresponds to
+captureFilter under the same tracker lock as expectMain. Advance permits
+a later request to replace the ticket or history to return to the source.
+Deliver checks the ticket and visit on the main queue. An early form
+refusal waits in deferForm for its matching start. archiveHistory remembers
+Back independently of the retry ticket. CurrentOnly excludes stale events.
+RefusalVisible and Settled require delivery for a current request under
+weak fairness, assuming an implicit form start arrives.
+
+SplitVisit, DropFormRefusal, IgnoreArchiveBack, ReviveBlock, ReuseBlock and
+UnboundPost each remove one guard. UnrelatedForm loses a pending
+form when a second URL fails. LateProgress clears an overlay on an
+outgoing page event. canReportPage suppresses that event in emitPage. PageCallbacksTest exercises the matching
+Kotlin transitions. test-browser-found-lifecycle checks the view wiring.
+The model treats interception order as request order and assumes WebView
+reports the source history position. It cannot identify requests WebView
+reports out of order with the same address and no navigation identifier.
+
+PageCallbacks bounds a WebView to two distinct main addresses, A then B,
+one same-document history change H, a possible stop and one delayed event.
+Late represents an old failure, commit, finish or visited-history callback.
+A delayed filter refusal also carries the generation captured before the
+filter wait. ReloadBlock models a second visit to B at the same address.
+An address-only check lets the first visit cover the second. The generation
+check belongs on the main queue in postBlockedPage, after filtering.
+Deliver covers the current refusal, error, commit and finish. PageCallbacks.begin
+sets the target in expectMain and onPageStarted. Stop retires it. History
+accepts the WebView's current route without losing the original document.
+Isolated forbids a stale change. Accepted and Settled require delivery
+for the current load under weak fairness. LateMainCallback demonstrates
+why checking the view alone is insufficient. RouteOnlyCallback loses a
+valid finish after history changes. The model assumes the history address
+is the one WebView reports. Android supplies no navigation ID on these
+callbacks, so two loads with identical addresses are indistinguishable.
+The generation check applies to app-posted work, which can carry a token.
+
+CallbackHistory separates a pending B with A still visible from a committed
+B and models one different history address. Commit is the successful commit
+or finish, Stop retires load callbacks only, and Visit calls history with
+WebView's current address. VisibleOnlyHistory lets A reclaim a pending B.
+DropStoppedHistory prevents a surviving B from updating its route after Stop.
+WaitCommitHistory rejects a new visible route after the current page starts.
+LoseTraversalHistory rejects the next route after a matching history-only
+Back or Forward. The Kotlin fixtures cover these plus a late outgoing start
+that must leave the generation of a posted replacement untouched.
+
+PostedLoad covers one replacement A to B. Dispatch repeats begin(B) when
+the main queue runs. Start rejects the outgoing A. Commit accepts A only
+when the current visible page is A with original request B, as checked by
+confirmRedirect. ReplaceOutgoing loses A on dispatch. DropRedirect strands
+a confirmed redirect. ForgetRedirect forgets that destination after a history
+change and loses the finish. The Kotlin tests additionally cover history
+arriving before commit and a failed redirect with only the initial address
+visible. That failure requires a started request, an explicit redirect flag,
+a matching original address and a destination outside the outgoing page.
+It cannot promote a failed address to a document. This checks distinct normalized addresses, not the
+ordering guarantees of a particular Android WebView.
+
+RefusalReload checks one blocked document, one explicit retry and one later request.
+Retry maps to openAnyway and reloadMainFrame. Request consumes approval under the
+tracker lock before filtering. Again has no permission. RetypeFragment represents
+the observed same-fragment navigation with no network request. ReusedGrant and
+FutureGrant show why permission belongs to one MainRequests navigation. The model
+assumes a GET was blocked and a reload reaches interception. PageCallbacksTest
+covers matching, replacement and cancellation. The browser lifecycle check binds
+the model to WebView.reload and the main-frame filter.
+EarlyReopen keeps the overlay until the native view acknowledges a matching
+reload. SpendOther includes a different request before the approved GET.
+Neither a subresource nor another address can consume the permission.

@@ -62,6 +62,8 @@ pub struct DownloadOptions {
     pub down_limit_bps: Option<u64>,
     /// Allow the typed host to resolve onto the local network (after `LAN_ADDRESS`).
     pub allow_lan: bool,
+    /// Only the interactive quality sheet can offer another advertised rendition.
+    pub list_stream_qualities: bool,
     /// The page the link was found on (in-app browser). Kept as `page_url` on the record.
     pub page_url: Option<String>,
     /// A mark the caller wants kept with the download and handed back in the list, so it can find its own add again after

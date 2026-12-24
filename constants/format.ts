@@ -53,6 +53,14 @@ export function formatCompactAmount(done: number, total: number, approx = ''): s
   return dUnit === tUnit ? `${num}/${approx}${t}` : `${num} ${dUnit}/${approx}${t}`;
 }
 
+/** A playlist reports bits per second. A direct media playlist can omit the rate entirely. */
+export function streamBitrate(bitsPerSecond: number): string {
+  if (!Number.isFinite(bitsPerSecond) || bitsPerSecond <= 0) return 'Bitrate unknown';
+  if (bitsPerSecond < 1000) return '<1 kbps';
+  if (bitsPerSecond < 100000) return `${Math.round(bitsPerSecond / 1000)} kbps`;
+  return `${(bitsPerSecond / 1_000_000).toFixed(1)} Mbps`;
+}
+
 /**
  * A speed in 7-9 characters: 3 significant digits ("2.00 MB/s", "62.5 MB/s", "125 MB/s"), and the unit moves up at
  * 1000 rather than 1024 ("0.98 MB/s", never "1000 KB/s"). The status line keeps a 9-character slot for it, so the
