@@ -47,7 +47,7 @@ export default function FeedsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { startTorrent, restartEngine, showNotice } = useEngineActions();
+  const { startTorrent, restartEngine, showNotice, dismissNotice } = useEngineActions();
   const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
   // A one-tap add reaches peers at once. With a debrid default it goes through Add torrent, where the choice is made.
@@ -265,11 +265,18 @@ export default function FeedsScreen() {
         await startTorrent(item.source);
         setSessionAdded((p) => new Set(p).add(key));
         markSeen([item]);
-        showNotice({ message: [notices.browser.addedToTransfers, note].filter(Boolean).join(' '), actionLabel: 'View', onAction: () => router.push('/' as never) });
+        showNotice({ message: [notices.browser.addedToTransfers, note].filter(Boolean).join(' '), added: true, actionLabel: 'View', onAction: () => router.push('/' as never) });
       } catch (e) {
+        let tapped = false;
         const { duplicate, notice: n } = addErrorNotice(e, () => {
+          // One tap, one restart: the notice goes at once, and comes back only if the downloader still won't start.
+          if (tapped) return;
+          tapped = true;
+          dismissNotice();
           void restartEngine().then((ok) => {
-            if (ok) void handleAdd(item, true);
+            if (ok) return void handleAdd(item, true);
+            tapped = false;
+            showNotice(...addErrorSnackbar(n));
           });
         });
         if (duplicate) setSessionAdded((p) => new Set(p).add(key));
@@ -278,7 +285,7 @@ export default function FeedsScreen() {
         setBusyId(null);
       }
     },
-    [showNotice, startTorrent, restartEngine, onMeteredNetwork, settings.network.wifiOnly, markSeen, router, peersFirst],
+    [showNotice, dismissNotice, startTorrent, restartEngine, onMeteredNetwork, settings.network.wifiOnly, markSeen, router, peersFirst],
   );
 
   const renderItem = useCallback(

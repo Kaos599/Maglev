@@ -65,11 +65,12 @@ export function noticeLine(title: string, body?: string): string {
 }
 
 /** The arguments for `showNotice` that say an add failed: the same words, button and time on screen. */
-export function addErrorSnackbar(n: AddNotice): [{ message: string; actionLabel?: string; onAction?: () => void; error?: boolean }, number | undefined] {
+export function addErrorSnackbar(n: AddNotice): [{ message: string; actionLabel?: string; onAction?: () => void; error?: boolean; stopped?: boolean }, number | undefined] {
   return [
     {
       message: noticeLine(n.title, n.body),
       ...(n.actionLabel ? { actionLabel: n.actionLabel, onAction: n.onAction } : {}),
+      ...(n.actionLabel === START_ENGINE_LABEL ? { stopped: true } : {}),
       ...(n.tone === 'danger' ? { error: true } : {}),
     },
     n.durationMs,
