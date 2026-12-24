@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
 import { withDebugPress } from '../components/ui/DebugPressable';
+import { useFocusRing } from '../components/ui/useFocusRing';
+import { useMotion } from '../components/ui/useMotion';
+import { PRESS_SINK } from '../components/motion';
+import { notePressed } from '../utils/lastPressed';
 import * as Clipboard from 'expo-clipboard';
 import {
   clearCookies,
@@ -20,6 +24,7 @@ import {
   maglevEngine,
   type MaglevBrowserRef,
   useWebViewAvailable,
+  type DownloadOptions,
 } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
@@ -113,15 +118,34 @@ import { browserSettingsCopy } from '../constants/browserSettingsCopy';
  * A gesture-handler press that a screen reader can make too: its double tap sends no touch, and inside the bar's own
  * gestures the press then never fires. The activate action runs the same onPress.
  */
-function BarPressable({ onPress, disabled, ...rest }: Omit<React.ComponentProps<typeof GesturePressable>, 'onPress'> & { onPress: () => void }) {
+function BarPressable({
+  onPress,
+  disabled,
+  style,
+  onFocus,
+  onBlur,
+  ...rest
+}: Omit<React.ComponentProps<typeof GesturePressable>, 'onPress' | 'style'> & { onPress: () => void; style?: StyleProp<ViewStyle> }) {
+  const reduce = useMotion().disabled;
+  const ownRef = useRef<any>(null);
+  const ring = useFocusRing({ disabled, onFocus: onFocus ?? undefined, onBlur: onBlur ?? undefined });
+  // The sheet this press opens hands screen reader focus back here when it closes.
+  const press = () => {
+    notePressed(ownRef);
+    onPress();
+  };
   return (
     <GesturePressable
       {...rest}
+      ref={ownRef}
       disabled={disabled}
-      onPress={onPress}
+      onFocus={ring.onFocus}
+      onBlur={ring.onBlur}
+      style={({ pressed }) => [style, ring.focusStyle, pressed && !reduce && { transform: [{ translateY: PRESS_SINK }] }]}
+      onPress={press}
       accessibilityActions={[{ name: 'activate' }]}
       onAccessibilityAction={(e) => {
-        if (e.nativeEvent.actionName === 'activate' && !disabled) onPress();
+        if (e.nativeEvent.actionName === 'activate' && !disabled) press();
       }}
     />
   );
@@ -1327,7 +1351,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Each file goes through the single-download path. One failure never stops the rest; Retry runs the failed ones.
   const runBatchFor = useCallback(
-    async (items: FoundItem[], queued: boolean, names: Record<string, string>, allowed: readonly string[] = []) => {
+    async (items: FoundItem[], queued: boolean, names: Record<string, string>, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>, allowed: readonly string[] = []) => {
       // `names` is what the sheet showed. A file it had no full name for is named after its page like a single one.
       // Files of one page share the title, and the engine numbers a name that is already taken, so they stay apart.
       const batchPage = { url: page?.url, title: page?.title };
@@ -1338,7 +1362,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         return startFound(
           deps,
           { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
-          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
+          { ...to, ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
           naming.suggest,
           naming.ifSlow,
         );
@@ -1356,11 +1380,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           ? {
               message: question,
               actionLabel: ALLOW_DEVICE_LABEL,
-              onAction: () => void runBatchFor(result.failed, queued, names, [...allowed, ask.address]),
+              onAction: () => void runBatchFor(result.failed, queued, names, to, [...allowed, ask.address]),
             }
           : {
               message: done,
-              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, names, allowed) } : {}),
+              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, names, to, allowed) } : {}),
             },
         ask ? 12000 : result.failed.length > 0 ? 8000 : 5000,
       );
@@ -1952,7 +1976,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} onStart={(items, queued, names) => void runBatchFor(items, queued, names)} />
+      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} onStart={(items, queued, names, to) => void runBatchFor(items, queued, names, to)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet

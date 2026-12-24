@@ -272,7 +272,6 @@ export const debridDetailCopy = {
   askBody: (service: DebridService, direct = true, onService = false) => onService
     ? `This torrent is already on your ${DEBRID_NAMES[service]} account, and Maglev will leave it there. Wait for ${DEBRID_NAMES[service]} to fetch it${direct ? ', or download it directly from people sharing it' : ''}.`
     : `${DEBRID_NAMES[service]} can fetch it for you, which uses one of your active downloads there.${direct ? ' Or download it directly from people sharing it.' : ''}`,
-  chooseTitle: 'Choose files',
   moreFiles: 'Download more files',
   moreHint: 'Only the files you haven’t picked are listed. Your earlier downloads stay in place.',
   manageCopy: (service: DebridService) => `Manage files on ${DEBRID_NAMES[service]}`,

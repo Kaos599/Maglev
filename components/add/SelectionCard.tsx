@@ -210,8 +210,8 @@ const makeStyles = (c: ThemeColors) =>
     tools: { gap: spacing.sm },
     verdictActions: { flexDirection: 'row', flexWrap: 'wrap' },
     staging: { gap: spacing.xs },
-    stagingRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
-    stagingLabel: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    stagingValue: { ...type.mono, fontSize: type.size.sm, color: c.text },
+    stagingRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.md },
+    stagingLabel: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, flexShrink: 1 },
+    stagingValue: { ...type.mono, fontSize: type.size.sm, color: c.text, flexShrink: 1 },
     note: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
   });

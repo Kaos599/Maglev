@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { PixelIcon } from '../PixelIcon';
 import { Sheet } from '../ui/Sheet';
+import { overlayComing } from '../../utils/lastPressed';
 
 export interface FloatingSheetProps {
   visible: boolean;
@@ -12,6 +13,8 @@ export interface FloatingSheetProps {
   subtitle?: string;
   children?: React.ReactNode;
   testID?: string;
+  /** Pinned under the scrolling body, so a tall card never pushes its actions out of reach. */
+  footer?: React.ReactNode;
   /**
    * The control that opened the card. TalkBack focus goes back to it once the card is gone. Optional: without it focus
    * returns to the shared control that was pressed just before the card opened. Pass null for a card that opens by itself
@@ -32,6 +35,7 @@ export function FloatingSheet({
   subtitle,
   children,
   testID,
+  footer,
   returnFocusRef,
 }: FloatingSheetProps) {
   return (
@@ -42,6 +46,7 @@ export function FloatingSheet({
       title={title}
       subtitle={subtitle}
       testID={testID}
+      footer={footer}
       returnFocusRef={returnFocusRef}
     >
       {children}
@@ -75,5 +80,7 @@ const AFTER_CLOSE_MS = 360;
  * Android, so a notice raised while it is still up sits under it and can expire unseen.
  */
 export function afterSheetCloses(fn: () => void): void {
+  // `fn` may open another sheet. The closing one hands TalkBack focus back before that, so ask it to wait.
+  overlayComing(AFTER_CLOSE_MS + 150);
   setTimeout(fn, AFTER_CLOSE_MS);
 }
