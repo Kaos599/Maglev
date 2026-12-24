@@ -3,8 +3,10 @@ package com.maglev.engine.browser
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayingMediaTest {
@@ -30,6 +32,14 @@ class PlayingMediaTest {
     @Test fun parsesPlaylistsBehindMediaSourcePlayers() {
         val playing = read(message(streams = listOf("https://cdn.example.com/v/master.m3u8#x")))
         assertEquals(Playing(streams = setOf("https://cdn.example.com/v/master.m3u8")), playing)
+    }
+
+    @Test fun aPlaylistAtTheRootOfItsHostIsNamed() {
+        val root = "https://cdn.example.com/live.m3u8"
+        assertEquals(Playing(streams = setOf(root)), read(message(streams = listOf(root))))
+        // The rule that finds it runs in Maglev's own world only.
+        assertTrue(StreamSniff.SCRIPT.contains("function ownsSegment("))
+        assertFalse(StreamSniff.PAGE_SCRIPT.contains("function ownsSegment("))
     }
 
     @Test fun parsesEmptyPauseState() {

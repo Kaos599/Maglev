@@ -58,7 +58,7 @@ stateDiagram-v2
 | Action | Code |
 |---|---|
 | `PlayerOpens` | `PLAYING_JS` `follow`, on `loadstart` |
-| `PlaylistFetched` | `PLAYING_JS` `requested` and `heard` keep the frame's playlists, and `note` which one had requests below it. No player gets a name here. |
+| `PlaylistFetched` | `PLAYING_JS` `requested` and `heard` keep the frame's playlists, and `note` which one had requests of its own (`ownsSegment`: anything below its folder, or at the root of a host only numbered media files with its name). No player gets a name here. |
 | `PlayOrPause` | `PLAYING_JS` `follow`, and `listOf` for the name (`Named`). A request handed over late can still settle it in a later report, by the same rule. Once given, a name stays. |
 | `PlayerRequests` | `PLAYING_JS` `requested`. `MaglevBrowserView.kt` `noteNetwork` has no playback code. |
 | `FrameReports` | `PLAYING_JS` `tellPlaying`, on its timer |
