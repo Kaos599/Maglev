@@ -12,7 +12,7 @@ export interface ObstacleEdges {
   bottom: number;
 }
 
-type Read = (report: (edges: ObstacleEdges) => void) => void;
+type Read = (report: (edges: ObstacleEdges | null) => void) => void;
 
 const obstacles = new Set<Read>();
 const listeners = new Set<() => void>();
@@ -27,8 +27,8 @@ export function onNoticeObstaclesChanged(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-export function readNoticeObstacles(report: (edges: ObstacleEdges) => void): void {
-  obstacles.forEach((read) => read(report));
+export function noticeObstacleReads(): Read[] {
+  return [...obstacles];
 }
 
 /**
@@ -46,10 +46,8 @@ export function useNoticeObstacle(
   useEffect(() => {
     if (!focused) return;
     const read: Read = (report) => {
-      ref.current?.measureInWindow((_x, y, _w, h) => {
-        const e = latest.current(y, h);
-        if (e) report(e);
-      });
+      if (!ref.current) return report(null);
+      ref.current.measureInWindow((_x, y, _w, h) => report(latest.current(y, h)));
     };
     obstacles.add(read);
     noticeObstaclesChanged();

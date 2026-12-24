@@ -1,11 +1,11 @@
-import React, { useCallback, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useEngineActions, useEngineNotice } from '../../context/EngineContext';
 import { spacing, touch } from '../../constants/theme';
-import { noticeBottom, type NoticeSpan } from '../../utils/viewNotice';
-import { onNoticeObstaclesChanged, readNoticeObstacles } from './noticeObstacles';
+import { NOTICE_LOOK_MS, keepSpans, noticeBottom, noticeLooks, type NoticeSpan } from '../../utils/viewNotice';
+import { onNoticeObstaclesChanged, noticeObstacleReads } from './noticeObstacles';
 import { Banner } from './Banner';
 import { ViewNotice } from './ViewNotice';
 
@@ -33,28 +33,44 @@ export function NoticeHost() {
   const [spans, setSpans] = useState<NoticeSpan[]>([]);
   const id = notice?.id;
 
+  // The id of the notice whose place is known. Until then it is not seen, for NOTICE_LOOK_MS at most.
+  const [placed, setPlaced] = useState<number | string>();
+  const current = useRef(id);
+  current.current = id;
+  const [looks] = useState(() =>
+    noticeLooks(
+      (next) => {
+        setSpans((prev) => keepSpans(prev, next));
+        setPlaced(current.current);
+      },
+      (fn, ms) => setTimeout(fn, ms),
+    ),
+  );
+
   const look = useCallback(() => {
+    const ask = looks();
     host.current?.measureInWindow((_x, y, _w, h) => {
-      const found: NoticeSpan[] = [];
-      setSpans([]);
-      readNoticeObstacles((e) => {
-        found.push({ low: y + h - e.bottom, high: y + h - e.top });
-        setSpans([...found]);
-      });
+      const floor = y + h;
+      ask(noticeObstacleReads().map((read) => (report) => read((e) => report(e && { low: floor - e.bottom, high: floor - e.top }))));
     });
-  }, []);
+  }, [looks]);
   useLayoutEffect(() => {
     if (id === undefined) return;
     look();
     return onNoticeObstaclesChanged(look);
   }, [id, window.width, window.height, look]);
+  useEffect(() => {
+    if (id === undefined) return;
+    const limit = setTimeout(() => setPlaced(id), NOTICE_LOOK_MS);
+    return () => clearTimeout(limit);
+  }, [id]);
 
   if (!notice) return null;
   const clearance = NO_TAB_BAR_SCREENS.has(screen) ? 0 : TAB_BAR_CLEARANCE;
   const bottom = noticeBottom(insets.bottom + spacing.lg + clearance, height, spans, spacing.sm);
   return (
     <View ref={host} style={StyleSheet.absoluteFill} pointerEvents="box-none" collapsable={false} onLayout={look}>
-      <View style={[styles.wrap, { bottom }]} pointerEvents="box-none" onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
+      <View style={[styles.wrap, { bottom }, placed !== id && styles.unplaced]} pointerEvents="box-none" onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
         {notice.brief && notice.onAction && notice.actionLabel ? (
           <ViewNotice key={notice.id} message={notice.message} actionLabel={notice.actionLabel} onAction={notice.onAction} onDismiss={dismissNotice} />
         ) : (
@@ -74,4 +90,6 @@ export function NoticeHost() {
 
 const styles = StyleSheet.create({
   wrap: { position: 'absolute', left: spacing.lg, right: spacing.lg },
+  // Not 0: Android hides a fully clear view from TalkBack, and the notice has to be announced.
+  unplaced: { opacity: 0.01 },
 });
