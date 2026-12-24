@@ -675,6 +675,8 @@ class FoundClassifierTest {
         val other = rows("""{"u":"https://cdn.test/9921","t":"video","m":"text/html"}""").single()
         assertNull("only a playlist type counts", other.stream)
         assertNull(other.mime)
+        val text = rows("""{"u":"https://cdn.test/s/list.txt","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
+        assertEquals("a playlist is often served as text", "hls", text.stream)
         val file = rows("""{"u":"https://cdn.test/720.mp4","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
         assertNull("a named file stays that file", file.stream)
         assertEquals("mp4", file.ext)

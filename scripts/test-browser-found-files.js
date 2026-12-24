@@ -1058,6 +1058,17 @@ async function main() {
         typed('{"title":"a } b {","type":"hls","src":"/play/1"}') === '/play/1 hls'
         && typed("{title:\"it's } here\",type:'hls',src:'/play/2'}") === '/play/2 hls'
         && typed(String.raw`{"config":"{\"type\":\"hls\",\"poster\":{\"url\":\"\/t.jpg\"},\"src\":\"\/play\/3\"}"}`) === '/play/3 hls');
+      check('keys are read whatever their case', typed('{"Type":"HLS","Url":"/play/4"}') === '/play/4 hls');
+      check('a type on the player covers its sources, unless a source says otherwise',
+        typed('{"type":"hls","source":{"src":"/play/5"}}') === '/play/5 hls'
+        && typed('{"sources":[{"file":"/play/6"},{"file":"/play/7","label":"SD"}],"type":"dash"}') === '/play/6 dash,/play/7 dash'
+        && typed('{"type":"hls","url":"/watch/1","sources":[{"src":"/play/8"}]}') === '/play/8 hls'
+        && typed('{"type":"hls","sources":[{"src":"/a.mp4"},{"src":"/play/9","type":"video/mp4"},{"src":"/t.jpg"}],"tracks":[{"src":"/subs/1"}]}') === '/a.mp4');
+      check('a brace in a comment does not end an entry',
+        typed('{type:"hls", // the player } here\n src:"/play/1"}') === '/play/1 hls'
+        && typed('{type:"hls", /* } */ src:"/play/2"}') === '/play/2 hls'
+        && typed('x=["a // b"];y={img:"//cdn.test/i",type:"hls",src:"//cdn.test/play/3"}') === '/play/3 hls');
+      check('a playlist served as text keeps its type', typed('{"type":"hls","src":"/play/9.txt"}') === '/play/9.txt hls');
       const slashes = Array.from({ length: 10 }, () => el('script', {}, '\\'.repeat(20000))), began = Date.now();
       page({ script: slashes });
       check('a long run of backslashes costs no more than other text', Date.now() - began < 300);
@@ -1071,6 +1082,8 @@ async function main() {
         page({ script: [el('script', {}, 'x '.repeat(1000000)), el('script', {}, state + '"/late.mp4"')] }).length === 0);
       const long = Array.from({ length: 11 }, (_, i) => el('script', {}, state.slice(0, 30000) + '"/v' + i + '.mp4"'));
       check('a long script spends the text budget only on what surrounds an address', page({ script: long }).length === 11);
+      check('a type with an escaped slash is found deep in a long script',
+        typed(state + String.raw`{"type":"application\u002Fvnd.apple.mpegurl","src":"\u002Fplay\u002F8"}`) === '/play/8 hls');
       const wide = Array.from({ length: 40 }, () => '{"type":"application/json","v":"' + 'y'.repeat(1500) + '"}').join();
       check('other types do not use up the text kept from a long script', urls(inScript(wide + state + '{"type":"hls","src":"https://cdn.test/play/7"}')) === 'https://cdn.test/play/7');
       const editing = el('script', {}, state + '"/one.mp4"');
@@ -1092,7 +1105,17 @@ async function main() {
         holder('div', { 'data-mp4': '/promo.mp4', class: 'ad' }, { offsetWidth: 0 }),
       ]).length === 0);
       check('at most sixty elements are read for settings', set(Array.from({ length: 90 }, (_, i) => holder('div', { 'data-hls': '/h' + i + '.m3u8' }))).length === 60);
-      const card = href => ({ querySelector: s => (s.startsWith('a[href]') && href ? {} : null) });
+      const links = (...hrefs) => ({ querySelector: s => (s.startsWith('a[href]') && hrefs.find(href => !/^(?:#|javascript:)/.test(href)) ? {} : null), querySelectorAll: s => (s.startsWith('a[href]') ? hrefs.map(href => el('a', { href })) : []) });
+      const card = href => links(...(href ? ['/watch/1'] : []));
+      const vjs = setup => holder('video', { id: 'my-video', class: 'video-js', controls: '', preload: 'auto', width: '640', height: '264', poster: 'MY_VIDEO_POSTER.jpg', 'data-setup': setup },
+        links('https://videojs.com/html5-video-support/'));
+      check('the standard Video.js embed keeps its settings whatever its fallback text links to',
+        urls(set([vjs('{"sources":[{"src":"https://cdn.test/play/5","type":"application/x-mpegURL"}]}')])) === 'https://cdn.test/play/5'
+        && urls(set([holder('video', { 'data-hls': '/own.m3u8' }, links('/watch/1'))])) === 'https://blog.test/own.m3u8');
+      check('a player with a link to another site, to its own page or to a part of it is still a player',
+        urls(set([holder('div', { 'data-config': '{"file":"/a.m3u8"}' }, links('https://help.example/player', '#help', 'javascript:void(0)', '/post', '/post#more', 'mailto:a@blog.test'))])) === 'https://blog.test/a.m3u8');
+      check('a card that links to the same site by its full address is a preview',
+        set([holder('div', { 'data-video': '/p.mp4' }, links('https://www.blog.test/watch/2'))]).length === 0);
       check('preview clips on cards that hold a link add nothing',
         set(Array.from({ length: 80 }, (_, i) => holder('div', { 'data-video': '/preview' + i + '.mp4' }, card(true)))).length === 0
         && set([holder('div', { 'data-video': '/main.mp4' }, card(false))]).length === 1);
