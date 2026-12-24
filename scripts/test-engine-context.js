@@ -57,6 +57,12 @@ check('Search asks the network rule as one yes or no', /useEngineFact\(\s*useCal
 check('a returning subscriber is told to look at once', /listeners\.add\(fn\);\s*(?:\/\/[^\n]*\s*)*fn\(\);/.test(ctx));
 check('the fact store follows the same value the context gives', /telemetryStore\.publish\(telemetryValue\), \[telemetryValue\]/.test(ctx));
 
+// ---- a caller that is not showing the rows is not redrawn by them
+const whileHook = /export function useEngineTelemetryWhile\(active: boolean\)[\s\S]*?\n\}/.exec(ctx)?.[0] ?? '';
+check('rows are read from the context only while asked for', /if \(active \|\| !held\.current\) held\.current = use\(EngineTelemetryContext\)/.test(whileHook) && !/useContext|useRequired/.test(whileHook));
+const transfers = read('app/(tabs)/index.tsx');
+check('Transfers behind another tab or screen does not redraw on a tick', /useEngineTelemetryWhile\(focused\)/.test(transfers) && !/useEngineTelemetry\(\)|useMaglevEngine/.test(transfers));
+
 // ---- actions context holds only stable functions: no state in its useMemo deps
 const am = /const actions\s*=\s*useMemo(?:<[^>]*>)?\(\s*\(\)\s*=>\s*\(\{[\s\S]*?\}\),\s*\[([\s\S]*?)\]\s*\)/.exec(ctx);
 check('actions value is a useMemo', !!am);

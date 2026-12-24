@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
+import React, { createContext, use, useContext, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import {
@@ -1613,6 +1613,18 @@ export function useEngineStatus(): EngineStatusValue {
 /** Rows, link downloads and listsLive. Re-renders on every telemetry change. */
 export function useEngineTelemetry(): EngineTelemetryValue {
   return useRequired(EngineTelemetryContext, 'useEngineTelemetry');
+}
+
+/**
+ * As useEngineTelemetry while `active`. While it is off, the rows last read: new ones do not re-render the caller, because
+ * a context that a render did not read (`use`, unlike `useContext`, may be skipped) does not wake it. Turning `active`
+ * on is a render of its own, so the caller has the newest rows on that same frame.
+ */
+export function useEngineTelemetryWhile(active: boolean): EngineTelemetryValue {
+  const held = useRef<EngineTelemetryValue | null>(null);
+  if (active || !held.current) held.current = use(EngineTelemetryContext);
+  if (!held.current) throw new Error('useEngineTelemetryWhile must be used within an EngineProvider');
+  return held.current;
 }
 
 /** Network, storage, permissions, clipboard and the like. */

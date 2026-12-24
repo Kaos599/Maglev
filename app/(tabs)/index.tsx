@@ -52,7 +52,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { maglevEngine, openQuickShare, type DownloadSnapshot, type VideoQueue } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
-import { useEngineActions, useEngineState, useEngineTelemetry, type TransferTelemetry } from '../../context/EngineContext';
+import { useEngineActions, useEngineState, useEngineTelemetryWhile, type TransferTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -126,16 +126,6 @@ function useTransfersOnScreen(shows: boolean) {
  */
 let needsYouNoteAsked = false;
 
-/**
- * The value as it was when the screen lost focus. Tabs stay mounted, so without this every
- * telemetry tick re-ran the list's filtering and sorting behind other tabs.
- */
-function useHeldWhileBlurred<T>(value: T, focused: boolean): T {
-  const held = useRef(value);
-  if (focused) held.current = value;
-  return held.current;
-}
-
 /** The row as the card shows it: the looking-for-peers time moves in steps, not every second. */
 function steadyRow<T extends { resolvingSecs?: number | null }>(t: T): T {
   if (t.resolvingSecs == null) return t;
@@ -162,7 +152,9 @@ export default function TransfersScreen() {
   const router = useRouter();
   const { settings } = useSettings();
   const [searchPrefs] = useSearchPrefs();
-  const { telemetry: liveTelemetry, downloads: liveDownloads, debridJobs: liveJobs } = useEngineTelemetry();
+  const focused = useIsFocused();
+  // Tabs stay mounted: behind another tab or screen the list keeps the rows it had, and is current again on return.
+  const { telemetry, downloads, debridJobs: jobs } = useEngineTelemetryWhile(focused);
   const { clipboardMagnet } = useEngineState();
   const {
     pauseTorrent,
@@ -184,7 +176,6 @@ export default function TransfersScreen() {
   } = useEngineActions();
   // Starts the re-read at once; the train ends with it and never holds the list.
   const pullRefresh = useCallback(() => refreshTransfers(), [refreshTransfers]);
-  const focused = useIsFocused();
   const downloadActions = useDownloadActions();
   const subtitleAvail = useSubtitleAvailability();
   const subtitleVersion = useSubtitleStateVersion();
@@ -202,9 +193,6 @@ export default function TransfersScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [subtitleAvail, subtitleVersion],
   );
-  const telemetry = useHeldWhileBlurred(liveTelemetry, focused);
-  const downloads = useHeldWhileBlurred(liveDownloads, focused);
-  const jobs = useHeldWhileBlurred(liveJobs, focused);
   const debrid = useDebridActions();
   // A debrid job is one row: the link downloads it started are folded into it, and only the rest stay rows of their own.
   const { rows: debridRows, plain: plainDownloads } = useMemo(() => splitDebridChildren(jobs, downloads), [jobs, downloads]);
