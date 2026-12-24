@@ -208,9 +208,10 @@ assert(/WANT_RECEIVER/.test(ci) && /DebugDumpReceiver/.test(ci) && /PR_DEBUG_LEV
   assert.deepStrictEqual(JSON.parse(JSON.stringify(redactParams({ section: ['a'], tab: 'x y' }))), { section: 'a', tab: '[redacted]' });
 
   // Source contracts: the shared overlay components report once, the host is mounted, and the bridge is gated.
-  for (const f of ['components/ui/Sheet.tsx', 'components/ui/Dialog.tsx', 'components/browser/FloatingSheet.tsx']) {
+  for (const f of ['components/ui/Sheet.tsx', 'components/ui/Dialog.tsx']) {
     assert(/useOverlayTracking\(visible, '(sheet|dialog|card)', testID\)/.test(read(f)), f + ' must report its overlay to the trace');
   }
+  assert(/<Sheet\b/.test(read('components/browser/FloatingSheet.tsx')), 'FloatingSheet must delegate to Sheet for overlay tracking');
   assert(/<UiTraceHost \/>/.test(read('app/_layout.tsx')), 'the root layout mounts the trace host');
   assert(/uiTraceOn\(\) \? <RouteTrace \/> : null/.test(read('components/debug/UiTraceHost.tsx')), 'the route trace is off below level 2');
   assert(/uiTraceOn\(\) \? uiTrace\(\)\.openSheet/.test(read('utils/overlayTracker.ts')), 'the sheet stack is touched only at level 2');
