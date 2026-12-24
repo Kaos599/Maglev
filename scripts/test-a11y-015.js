@@ -78,6 +78,16 @@ console.log('Menu to sheet');
   check('when only a notice follows, focus still returns within 0.7 s', t.focused.length > 0);
 }
 
+console.log('Browser bar');
+{
+  const b = strip(read('app/browser.tsx'));
+  const bar = b.slice(b.indexOf('function BarPressable('), b.indexOf('const hiddenWhen'));
+  check('a bar press sinks unless reduce motion is on', /pressed && !reduce/.test(bar) && /PRESS_SINK/.test(bar));
+  check('a bar control draws the keyboard focus ring', /useFocusRing\(/.test(bar) && /onFocus=\{/.test(bar) && /onBlur=\{/.test(bar) && /focusStyle/.test(bar));
+  check('a bar control counts as the opener of the sheet it opens', /notePressed\(ownRef\)/.test(bar) && /ref=\{ownRef\}/.test(bar));
+  check('a bar press stays a gesture-handler press, so a swipe from it still changes tabs', /<GesturePressable/.test(bar));
+}
+
 console.log('Sheet');
 check('Sheet calls setAccessibilityFocus', /setAccessibilityFocus/.test(sheet));
 check('Sheet takes returnFocusRef', /returnFocusRef/.test(sheet));

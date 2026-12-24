@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
 import { withDebugPress } from '../components/ui/DebugPressable';
+import { useFocusRing } from '../components/ui/useFocusRing';
+import { useMotion } from '../components/ui/useMotion';
+import { PRESS_SINK } from '../components/motion';
+import { notePressed } from '../utils/lastPressed';
 import * as Clipboard from 'expo-clipboard';
 import {
   clearCookies,
@@ -113,15 +117,34 @@ import { browserSettingsCopy } from '../constants/browserSettingsCopy';
  * A gesture-handler press that a screen reader can make too: its double tap sends no touch, and inside the bar's own
  * gestures the press then never fires. The activate action runs the same onPress.
  */
-function BarPressable({ onPress, disabled, ...rest }: Omit<React.ComponentProps<typeof GesturePressable>, 'onPress'> & { onPress: () => void }) {
+function BarPressable({
+  onPress,
+  disabled,
+  style,
+  onFocus,
+  onBlur,
+  ...rest
+}: Omit<React.ComponentProps<typeof GesturePressable>, 'onPress' | 'style'> & { onPress: () => void; style?: StyleProp<ViewStyle> }) {
+  const reduce = useMotion().disabled;
+  const ownRef = useRef<any>(null);
+  const ring = useFocusRing({ disabled, onFocus: onFocus ?? undefined, onBlur: onBlur ?? undefined });
+  // The sheet this press opens hands screen reader focus back here when it closes.
+  const press = () => {
+    notePressed(ownRef);
+    onPress();
+  };
   return (
     <GesturePressable
       {...rest}
+      ref={ownRef}
       disabled={disabled}
-      onPress={onPress}
+      onFocus={ring.onFocus}
+      onBlur={ring.onBlur}
+      style={({ pressed }) => [style, ring.focusStyle, pressed && !reduce && { transform: [{ translateY: PRESS_SINK }] }]}
+      onPress={press}
       accessibilityActions={[{ name: 'activate' }]}
       onAccessibilityAction={(e) => {
-        if (e.nativeEvent.actionName === 'activate' && !disabled) onPress();
+        if (e.nativeEvent.actionName === 'activate' && !disabled) press();
       }}
     />
   );
