@@ -42,6 +42,22 @@ internal class DefaultNetworkTracker<N : Any> {
     }
 }
 
+/** Serialize one registration's initial query with the callbacks that can overtake it. */
+internal class NetworkUpdates {
+    private var notified = false
+
+    @Synchronized
+    fun initial(publish: () -> Unit) {
+        if (!notified) publish()
+    }
+
+    @Synchronized
+    fun changed(publish: () -> Unit) {
+        notified = true
+        publish()
+    }
+}
+
 /**
  * Watches the default network and reports whether it is Wi-Fi or Ethernet, whether Android validated its internet
  * access (captive portal check), and whether it is a VPN.
@@ -57,95 +73,78 @@ class NetworkGovernanceManager(
 ) {
     private val appContext = context.applicationContext
     private val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private var callback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var callback: Listener? = null
     private val tracker = DefaultNetworkTracker<Network>()
 
-    @Volatile
-    var unmeteredLink: Boolean = false
-        private set
-
-    @Volatile
-    var connected: Boolean = false
-        private set
-
-    /** NET_CAPABILITY_VALIDATED: Android confirmed the network reaches the internet. False on a captive portal. */
-    @Volatile
-    var validated: Boolean = true
-        private set
-
-    /**
-     * NET_CAPABILITY_CAPTIVE_PORTAL: the network is behind a sign-in page. Only this pauses transfers; an
-     * unvalidated network without a portal (LAN-only Wi-Fi, a blocked connectivity check) keeps downloading.
-     */
-    @Volatile
-    var captivePortal: Boolean = false
-        private set
-
-    /** The default network is Wi-Fi or Ethernet (metered or not). Boost only adds mobile data on top of these. */
-    @Volatile
-    var wifiOrEthernet: Boolean = false
-        private set
-
-    /** The default network has TRANSPORT_VPN. */
-    @Volatile
-    var vpn: Boolean = false
-        private set
+    // Publish capabilities together so a governance pass cannot combine two different defaults.
+    private val unmonitored = NetworkLink()
+    @Volatile private var current = NetworkLink(monitoring = true)
+    internal val snapshot: NetworkLink get() = if (callback == null) unmonitored else current
 
     /** The network last reported as validated, so a repeat capability update is not a new gain. */
     @Volatile
     private var gainedFor: Network? = null
 
-    /** False when the callback could not be registered. Governance then treats the link as unknown. */
-    val monitoring: Boolean get() = callback != null
+    private inner class Listener(private val manager: ConnectivityManager) : ConnectivityManager.NetworkCallback() {
+        val updates = NetworkUpdates()
 
+        private fun publish(action: () -> Unit) = updates.changed {
+            if (callback === this) action()
+        }
+
+        override fun onAvailable(network: Network) = publish {
+            refresh(network, manager.getNetworkCapabilities(network), announce = true)
+        }
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = publish {
+            update(network, caps, announce = true)
+        }
+        override fun onLost(network: Network) = publish {
+            if (!tracker.lost(network)) return@publish
+            publishSnapshot(NetworkLink(monitoring = true))
+            gainedFor = null
+            onChanged()
+        }
+    }
+
+    @Synchronized
     fun start() {
         val manager = cm ?: return
         if (callback != null) return
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = refresh(network, announce = true)
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) =
-                update(network, caps, announce = true)
-            override fun onLost(network: Network) {
-                if (!tracker.lost(network)) return
-                connected = false
-                unmeteredLink = false
-                validated = true
-                captivePortal = false
-                vpn = false
-                wifiOrEthernet = false
-                gainedFor = null
-                onChanged()
-            }
-        }
+        val cb = Listener(manager)
+        callback = cb
         try {
             manager.registerDefaultNetworkCallback(cb)
-            callback = cb
         } catch (_: Exception) {
             // Missing ACCESS_NETWORK_STATE or too many callbacks. Governance then treats the link as unknown.
+            callback = null
+            onChanged()
+            return
         }
-        refresh(manager.activeNetwork, announce = false)
+        val network = manager.activeNetwork
+        val caps = network?.let { manager.getNetworkCapabilities(it) }
+        cb.updates.initial { refresh(network, caps, announce = false) }
     }
 
+    @Synchronized
     fun stop() {
         val cb = callback ?: return
+        // A callback already publishing must finish before the next registration starts.
+        synchronized(cb.updates) {
+            callback = null
+        }
         try {
             cm?.unregisterNetworkCallback(cb)
         } catch (_: Exception) {
         }
-        callback = null
         tracker.reset()
+        gainedFor = null
+        current = NetworkLink(monitoring = true)
     }
 
-    private fun refresh(network: Network?, announce: Boolean) {
-        val caps = network?.let { cm?.getNetworkCapabilities(it) }
+    private fun refresh(network: Network?, caps: NetworkCapabilities?, announce: Boolean) {
         if (network == null || caps == null) {
             if (network == null) tracker.reset()
-            connected = false
-            unmeteredLink = false
-            validated = true
-            captivePortal = false
-            vpn = false
-            wifiOrEthernet = false
+            publishSnapshot(NetworkLink(monitoring = true))
             onChanged()
         } else {
             update(network, caps, announce)
@@ -160,20 +159,28 @@ class NetworkGovernanceManager(
             tracker.available(network)
             false
         }
-        connected = true
-        validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        captivePortal = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-        vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        wifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+        val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val wifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        val link = NetworkLink(
+            monitoring = true,
+            connected = true,
+            unmeteredLink = wifiOrEthernet && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+            vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+            captivePortal = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+            wifiOrEthernet = wifiOrEthernet,
+        )
         val gained = validated && gainedFor != network
         gainedFor = if (validated) network else null
-        unmeteredLink = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+        publishSnapshot(link, switched || gained)
         onChanged()
         if (gained && announce) onGained()
         if (switched) onSwitched()
+    }
+
+    /** A new default or regained validation can matter even when the rule flags match. */
+    private fun publishSnapshot(link: NetworkLink, newObservation: Boolean = false) {
+        if (newObservation || current != link) current = link
     }
 
 }

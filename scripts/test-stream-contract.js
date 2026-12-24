@@ -136,6 +136,13 @@ check('the muxer remuxes without re-encoding and writes through a temp file', ()
   assert(hint < muxer.indexOf('muxer.addTrack(vFormat)'), 'orientation must be added before the first track');
 });
 
+check('only AVC video pictures enter the muxer and count toward completion', () => {
+  const join = muxer.slice(muxer.indexOf('private fun writeJoin('), muxer.indexOf('private fun writeExtractAudio('));
+  assert(/sampleMimeType == MIME_H264.*AvcSamples/.test(join));
+  assert(/source == Source.VIDEO && avc != null/.test(join));
+  assert(/avc\.take\(buf\)[\s\S]*?ex\.advance\(\)\s+continue[\s\S]*?writeSampleData\(track, sample,[\s\S]*?sample\.remaining\(\), flags[\s\S]*?videoSamples\+\+/.test(join));
+});
+
 check('the part and temp names agree between Rust and Kotlin', () => {
   const rs = read('native/maglev-core/src/http_dl/stream/plan.rs');
   const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');

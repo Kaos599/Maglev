@@ -39,7 +39,7 @@
     {
       "id": "stream-sheet",
       "source": "stream-sheet-v2.html",
-      "title": "Pick quality, then save",
+      "title": "Pick video size and language",
       "caption": "Choose video size and language first.",
       "description": "The Video stream sheet: quality choices 1080p (about 580.8 MB), 720p and 480p, audio in English or Español, a file name, and Copy link and Start buttons."
     },
@@ -377,7 +377,7 @@
     ],
     [
       "What permissions does Maglev need, and why?",
-      "Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. Storage permission is asked only on Android 9 and older. Maglev can also ask to skip battery optimization and resume downloads after a restart."
+      "Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. Storage permission is asked only on Android 10 and older. Maglev can also ask to skip battery optimization and resume downloads after a restart."
     ],
     [
       "Do I need root or a VPN to use Maglev?",

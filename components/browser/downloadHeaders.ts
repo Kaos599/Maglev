@@ -34,6 +34,9 @@ function isSameLink(a: string, b: string): boolean {
   return a.trim().split('#')[0] === b.trim().split('#')[0];
 }
 
+type CookieReader = (url: string) => Promise<string | null | undefined>;
+type HeaderOptions = { stream?: boolean; isStale?: () => boolean };
+
 /**
  * Headers that make the download look like the request the WebView actually sent: the cookies, the referer and the
  * user agent. `Cookie` is the target link's own cookie; `Cookies` holds the WebView jar's cookies per host (link,
@@ -45,13 +48,17 @@ function isSameLink(a: string, b: string): boolean {
  * hands the same value over as `RetryOrigin` instead: the engine keeps it off the first request and sends it once
  * when the server refuses with 400, 401 or 403, so a host that insists on Origin still serves the file.
  */
+export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts?: { stream?: boolean; isStale?: never }): Promise<HeaderMap>;
+export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts: HeaderOptions): Promise<HeaderMap | null>;
 export async function buildDownloadHeaders(
   t: HeaderTarget,
-  cookieFor: (url: string) => Promise<string | null | undefined>,
-  opts: { stream?: boolean } = {},
-): Promise<HeaderMap> {
+  cookieFor: CookieReader,
+  opts: HeaderOptions = {},
+): Promise<HeaderMap | null> {
+  if (opts.isStale?.()) return null;
   const headers: HeaderMap = {};
   const cookie = await cookieFor(t.url);
+  if (opts.isStale?.()) return null;
   if (cookie) headers.Cookie = cookie;
   const cookies: { host: string; cookie: string }[] = [];
   const seen = new Set<string>();
@@ -62,6 +69,7 @@ export async function buildDownloadHeaders(
     if (!host || seen.has(host)) continue;
     seen.add(host);
     const c = u === t.url ? cookie : await cookieFor(u);
+    if (opts.isStale?.()) return null;
     if (c) cookies.push({ host, cookie: c });
   }
   if (cookies.length) headers.Cookies = cookies;

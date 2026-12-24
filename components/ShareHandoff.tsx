@@ -4,7 +4,7 @@ import { useRouter, type Href } from 'expo-router';
 import { redirectSystemPath } from '../app/+native-intent';
 import { appPath } from '../utils/browserUrl';
 import { onShareWaiting } from '../modules/maglev-engine/src/MaglevQuickShare';
-import { dropPendingShare, takeSharedLink } from '../utils/shareHandoff';
+import { dropPendingShare, isRepickHandoff, takeSharedLink } from '../utils/shareHandoff';
 
 /**
  * Opens a link the share card left while the app was already running. At start the same link is read by the start-up
@@ -19,7 +19,8 @@ export function ShareHandoff() {
       const link = takeSharedLink();
       if (!link) return;
       // The same routing a shared link always had, so every kind of link lands on the same screen as before.
-      router.navigate(appPath(redirectSystemPath({ path: link, initial: false })) as Href);
+      if (isRepickHandoff(link)) router.push(appPath(link) as Href);
+      else router.navigate(appPath(redirectSystemPath({ path: link, initial: false })) as Href);
     };
     open();
     const sub = AppState.addEventListener('change', (next) => {

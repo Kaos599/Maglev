@@ -73,8 +73,25 @@ check('formatSize: 3.5 MB keeps a decimal', dl.formatSize(3.5e6) === '3.5 MB');
 check('formatSize: 500 KB', dl.formatSize(500000) === '500 KB');
 check('formatSize: junk -> empty', dl.formatSize(undefined) === '' && dl.formatSize(-1) === '' && dl.formatSize(NaN) === '');
 check('versionOf strips the v', dl.versionOf('v0.25') === '0.25' && dl.versionOf('v0.19-beta') === '0.19-beta');
-check('buttonLabel is always "Download latest"', dl.buttonLabel(latest, r1.asset) === 'Download latest');
+const labelButton = (textContent) => ({
+  querySelector: (selector) => selector === '[data-dl-label]' ? { textContent } : null,
+});
+check('buttonLabel keeps the localized words without surrounding space', dl.buttonLabel(labelButton('  نزّل الأحدث  ')) === 'نزّل الأحدث');
+check('buttonLabel falls back for a blank label', dl.buttonLabel(labelButton('  ')) === 'Download latest');
+check('buttonLabel falls back for a missing span', dl.buttonLabel({ querySelector: () => null }) === 'Download latest');
+check('buttonLabel retains the English fallback for release data', dl.buttonLabel(latest, r1.asset) === 'Download latest');
+const oldLink = 'https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk';
+check('a comparison link keeps its words and announces the current release',
+  dl.releaseLabel('Maglev 1.7 herunterladen', oldLink, 'v1.8.2') === 'Maglev 1.8.2 herunterladen');
+check('a link without a version keeps its accessible name',
+  dl.releaseLabel('Maglev', oldLink, 'v1.8.2') === 'Maglev' && dl.releaseLabel(null, oldLink, 'v1.8.2') === null);
 check('buttonTitle: Download Maglev 0.25, 24 MB', dl.buttonTitle(latest, r1.asset) === 'Download Maglev 0.25, 24 MB');
+check('buttonTitle keeps the localized word order and current APK size',
+  dl.buttonTitle(latest, r1.asset, 'Maglev 1.7 herunterladen', oldLink) === 'Maglev 0.25 herunterladen, 24 MB');
+check('buttonTitle keeps an RTL title without adding a separator for an unknown size',
+  dl.buttonTitle(latest, {}, 'نزّل Maglev 1.7', oldLink) === 'نزّل Maglev 0.25');
+check('refreshing a tooltip replaces the previous size',
+  dl.buttonTitle(latest, r1.asset, 'Maglev 1.7 herunterladen, 3.5 MB', oldLink) === 'Maglev 0.25 herunterladen, 24 MB');
 check('recentReleases: at most 5, newest first, only usable', (() => { const l = dl.recentReleases(releases, 5); return l.length === 5 && l[0].tag_name === 'v0.25'; })());
 check('fileLabel: plain English', /most phones/i.test(dl.fileLabel('arm64')) && /any device/i.test(dl.fileLabel('universal')));
 

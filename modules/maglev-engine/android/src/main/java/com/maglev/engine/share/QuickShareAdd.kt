@@ -40,7 +40,7 @@ object QuickShareAdd {
      * URI is copied into the cache while the activity still holds the read grant. Null when it cannot be read.
      */
     fun localize(c: Context, source: String): String? {
-        if (source.startsWith("file://", ignoreCase = true)) return Uri.parse(source).path
+        if (source.startsWith("file://", ignoreCase = true)) return readableTorrentPath(Uri.parse(source).path)
         if (!source.startsWith("content://", ignoreCase = true)) return null
         return try {
             val dir = File(c.cacheDir, "torrents").also { it.mkdirs() }
@@ -67,7 +67,7 @@ object QuickShareAdd {
 
     /** True when the file or content address opens for reading. A torrent that opens but is not one is a different failure. */
     fun canOpen(c: Context, source: String): Boolean = try {
-        if (source.startsWith("file://", ignoreCase = true)) Uri.parse(source).path?.let { File(it).canRead() } ?: false
+        if (source.startsWith("file://", ignoreCase = true)) readableTorrentPath(Uri.parse(source).path) != null
         else c.contentResolver.openInputStream(Uri.parse(source))?.use { true } ?: false
     } catch (e: Exception) {
         false
@@ -241,6 +241,9 @@ object QuickShareAdd {
      * A refused service start is reported, not hidden: the add still happens.
      */
     fun add(c: Context, cls: ShareClass, localTorrent: String?, signedIn: Boolean = false, paused: Boolean = false): Outcome {
+        if (cls.kind == ShareKind.TORRENT_FILE && needsTorrentRepick(cls.source, localTorrent) {
+                canOpen(c, cls.source.orEmpty())
+            }) return Outcome(false, "FILE_UNREADABLE", false, false)
         if (!startEngine(c)) return Outcome(false, "ENGINE_UNAVAILABLE", false, false)
         // A paused add (Add to queue) has nothing to run, so it does not start the foreground service: the service
         // would only be turned off again at once.
