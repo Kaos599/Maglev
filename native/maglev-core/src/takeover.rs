@@ -452,13 +452,13 @@ fn may_be_original(stamp: &Stamp, real: &Path) -> bool {
 }
 
 /// Deletes a copy whose original is still there. False, with the copy kept, when the file at the real name is shorter
-/// than what was copied: the copy then holds bytes that are nowhere else.
+/// than what was copied: the copy then holds bytes that are nowhere else. False too when storage refuses the delete, so
+/// the record keeps a copy no file manager shows.
 pub fn drop_copy(e: &Entry, real: &Path, temp: &Path) -> bool {
     if !real.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() >= e.stamp.size) {
         return false;
     }
-    let _ = std::fs::remove_file(temp);
-    true
+    std::fs::remove_file(temp).is_ok() || missing(temp)
 }
 
 /// Puts one journal straight after Android closed Maglev, and before every run. A copy cut short is deleted (the
@@ -481,10 +481,17 @@ pub fn recover_journal(j: &mut Journal, tag: &str) -> Vec<String> {
             continue;
         }
         if e.step != Step::Copying && missing(&temp) {
+            // The card can go between the look at the folder and the look for the copy.
+            if !real.parent().is_some_and(|p| p.is_dir()) {
+                keep.insert(i, e);
+                continue;
+            }
             // Closed after the copy was renamed (into place, or beside a file that came back) or dropped, and before that
             // was saved. A file of another size at the name is one that came back; the next run looks at it as at any other.
             if real.symlink_metadata().is_ok_and(|m| m.len() != e.stamp.size) {
                 warn!("a file at a name being taken over isn't the one that was copied; its record goes");
+            } else if missing(&real) {
+                warn!("neither the copy nor the original of a file being taken over is left; its record goes");
             }
             continue;
         }
@@ -632,6 +639,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Keeps the text of every log line of this thread.
+    struct Lines(std::sync::Arc<std::sync::Mutex<String>>);
+    impl tracing::Subscriber for Lines {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            struct Text<'a>(&'a mut String);
+            impl tracing::field::Visit for Text<'_> {
+                fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                    self.0.push_str(&format!("{value:?}\n"));
+                }
+            }
+            event.record(&mut Text(&mut self.0.lock().unwrap()));
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    // Neither file is left: the user lost one, and the log is the only place that can say when.
+    #[test]
+    fn a_record_with_neither_file_left_is_said_in_the_log() {
+        let d = tmp("both-gone");
+        for step in [Step::Copied, Step::Deleting, Step::Gone] {
+            let mut j = Journal::default();
+            let stamp = Stamp { size: 3, mtime_s: 1, mtime_ns: 0 };
+            j.files.insert(0, Entry { path: d.join("a").to_string_lossy().into_owned(), step, stamp });
+            let said = std::sync::Arc::default();
+            tracing::subscriber::with_default(Lines(std::sync::Arc::clone(&said)), || recover_journal(&mut j, "t"));
+            assert!(j.files.is_empty());
+            let said = said.lock().unwrap().clone();
+            assert!(said.contains("neither the copy nor the original"), "{step:?}: {said:?}");
+            assert!(!said.contains(&*d.to_string_lossy()), "no path in the log: {said:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Two files of 6 bytes with 4-byte pieces: piece 1 is bytes 4..8, the end of a and the start of b.

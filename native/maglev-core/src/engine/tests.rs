@@ -1837,6 +1837,36 @@ fn a_file_made_again_at_its_name_never_costs_the_only_copy() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// The storage turned read-only: the provider deletes nothing, and Maglev can't delete its copy either. The copy stays in
+// the record, or nobody would ever remove a file no file manager shows.
+#[test]
+fn a_copy_that_cannot_be_deleted_stays_in_the_record() {
+    use std::os::unix::fs::PermissionsExt;
+    struct ReadOnly;
+    impl ProviderIo for ReadOnly {
+        fn open(&mut self, path: &str) -> Option<std::fs::File> {
+            std::fs::File::open(path).ok()
+        }
+        fn delete(&mut self, path: &str) -> bool {
+            let dir = std::path::Path::new(path).parent().unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            false
+        }
+    }
+    let (engine, base, id, dir) = add_over_foreign("take-over-read-only", &[("a.bin", vec![1u8; 16_384])]);
+    let end = engine.take_over(&id, &mut ReadOnly).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(end, TakeoverEnd::Failed(crate::takeover::TakeoverFailed::new("access", 0)));
+    let temp = crate::takeover::temp_path(&dir.join("a.bin"), &crate::takeover::run_tag(&id));
+    let listed = crate::takeover::Journal::load(&crate::takeover::journal_path(&engine.session_dir, &id));
+    assert!(temp.exists());
+    assert_eq!(listed.files.get(&0).map(|e| e.step), Some(crate::takeover::Step::Copied));
+    assert_eq!(engine.take_over(&id, &mut PathIo).unwrap(), TakeoverEnd::Done { taken: 1, different: 0 });
+    assert!(!temp.exists());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // The provider fails to open a matching file again just before its delete: the file isn't called different, the run
 // stops as "No access", and no copy is left behind.
 #[test]
