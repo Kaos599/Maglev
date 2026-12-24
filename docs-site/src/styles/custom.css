@@ -114,6 +114,15 @@ html {
   font-variant-numeric: tabular-nums;
 }
 
+/* A long word, usually in a translation, breaks instead of widening the page. Tables keep whole words and scroll. */
+.content-panel {
+  overflow-wrap: anywhere;
+}
+
+.content-panel table {
+  overflow-wrap: normal;
+}
+
 /* Opaque frosted header & mobile TOC bar so scrolled text never bleeds through */
 header.header {
   background: var(--sl-color-bg-nav);
@@ -174,6 +183,19 @@ button.sl-menu-button::after {
   letter-spacing: 0.03em;
   text-transform: uppercase;
   line-height: 1;
+}
+
+/* In em, so it follows the text size: at a large size the mark alone fits, and the words stay the link's name. */
+@media (max-width: 18em) {
+  .maglev-site-title .maglev-wordmark,
+  .maglev-site-title .maglev-docs-badge {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .maglev-docs-badge {
@@ -491,6 +513,7 @@ h1#_top {
 }
 
 .hero h1 {
+  overflow-wrap: anywhere;
   font-size: clamp(2.1rem, 3.8vw, 3rem);
   letter-spacing: -0.035em;
   line-height: 1.08;
@@ -1031,6 +1054,7 @@ footer .meta {
 /* Icon cards on the docs home: a pixel icon tile, a title and a line of copy. */
 .icon-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 0.8rem;
   padding: 1rem;
@@ -1061,8 +1085,10 @@ footer .meta {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  /* Beside the icon while there is room for words, below it at a large text size. */
+  flex: 1 1 8rem;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .icon-title {
