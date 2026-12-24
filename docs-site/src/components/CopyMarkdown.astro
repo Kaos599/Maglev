@@ -234,8 +234,17 @@ const clientStrings = {
               const section = extractSection(markdown, level, index, text);
               copyButton(button, section, say('sectionCopied', 'Section copied as Markdown'));
             });
+            // A heading written as HTML (the generated error and tips pages) has no wrapper of its own: give it
+            // the same one, or its button lands beside the first heading on the page.
+            let wrapper = heading.parentElement;
+            if (!wrapper.classList.contains('sl-heading-wrapper')) {
+              wrapper = document.createElement('div');
+              wrapper.className = `sl-heading-wrapper level-h${level}`;
+              heading.before(wrapper);
+              wrapper.append(heading);
+            }
             // After the anchor, so the heading reads text, #, copy.
-            const anchor = heading.parentElement && heading.parentElement.querySelector('.sl-anchor-link');
+            const anchor = wrapper.querySelector(':scope > .sl-anchor-link');
             (anchor || heading).insertAdjacentElement('afterend', button);
           }
         }

@@ -633,9 +633,12 @@ h1#_top {
 }
 
 .maglev-md-copy {
+  /* Never squeezed by a long heading, and above the anchor's widened tap area. */
+  position: relative;
+  flex: none;
   width: 24px;
   height: 24px;
-  min-height: 0;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
