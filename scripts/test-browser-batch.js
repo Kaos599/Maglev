@@ -257,6 +257,38 @@ async function main() {
   is('Movie.h265', 'a.mp4', 'Movie.h265.mp4');
   is('example.com', 'a.mp4', 'example.com.mp4');
 
+  console.log('batch naming: what Start sends is what gets saved');
+  const late = { name: 'x.pdf', contentType: 'application/pdf' };
+  const q = (typed, server) => b.queuedBatchName(dl, server, { d: typed }, at, false, clean);
+  check('a typed ending is final when the server answers later', q('out.newkind', late) === 'out.newkind', q('out.newkind', late));
+  check('a name typed with no ending still gets the server one', q('report', late) === 'report.pdf');
+  check('an episode number still gets the server ending', q('Show.S01E02', late) === 'Show.S01E02.pdf');
+  check('an untouched row takes the server name', b.queuedBatchName(dl, late, {}, at, false, clean) === 'x.pdf');
+
+  console.log('batch checks before Start');
+  const sent = [];
+  let open = true;
+  const two = [item('one'), item('two')];
+  await b.askServer(two, async () => { open = false; return {}; }, async (url) => { sent.push(url); return { ok: false }; }, () => open, () => {});
+  check('closing during the cookie read sends no request', sent.length === 0, sent.length);
+  const answered = [];
+  await b.askServer(two, async () => ({}), async () => { throw new Error('offline'); }, () => true, (id, file) => answered.push([id, file]));
+  check('a check that fails still counts as answered', answered.length === 2 && answered.every(([, f]) => f === null));
+  check('Start and Add to queue wait for every check', (read('components/browser/BatchSheet.tsx').match(/disabled=\{[^}]*checking/g) ?? []).length === 2);
+
+  console.log('two files with one name');
+  // startFound pulls in browser prefs, which Node can't load: its two imports are handed to it.
+  const ts = require('typescript');
+  const mod = { exports: {} };
+  const code = ts.transpileModule(read('components/browser/startFound.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const imports = { './defaultName': await import('../components/browser/defaultName.ts'), './pageUrlOption': { pageUrlOption: () => ({}) } };
+  new Function('module', 'exports', 'require', code)(mod, mod.exports, (n) => imports[n]);
+  const { startFound } = mod.exports;
+  const added = [];
+  const deps = { headersFor: async () => ({}), probeUrl: async () => ({ ok: true, name: 'x.pdf' }), startDownload: async (url, o) => { added.push([url, o.name]); return { ok: true, id: url }; } };
+  const both = await b.runBatch(two, (i) => startFound(deps, { url: i.url, pageUrl: '', userAgent: '' }, {}, (probe) => b.queuedBatchName(i, probe, { one: 'same', two: 'same' }, null, false, clean)));
+  check('both are added under the typed name, for the engine to number', both.added === 2 && added.length === 2 && added[0][0] !== added[1][0] && added.every(([, n]) => n === 'same.pdf'), added);
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
@@ -273,9 +305,9 @@ async function main() {
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
   check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
-  check('the batch sheet asks the server for names and shows what the queue will save', /probeUrl\(/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*customNames\)/.test(sheet));
+  check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
-  check('runBatchFor names files with savedBatchName and preserves customNames on Retry', /savedBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames\)/.test(scr));
+  check('runBatchFor names files with savedBatchName and preserves customNames on Retry', /queuedBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames\)/.test(scr));
 }
 
 main().then(() => {

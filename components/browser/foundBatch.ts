@@ -155,6 +155,50 @@ export function savedBatchName(
   return resolveBatchName(item, customNames, fallback, sanitize) ?? fallback;
 }
 
+/**
+ * The name the queue saves a file under. `names` holds what the sheet showed for the renamed rows: one that already
+ * ends in a type is final, whatever the server says now. One with no ending still takes the server's.
+ */
+export function queuedBatchName(
+  item: Parameters<typeof savedBatchName>[0],
+  server: ServerFile,
+  names: Record<string, string> | undefined,
+  page: Parameters<typeof defaultBatchName>[1],
+  nameFilesAfterPage: boolean,
+  sanitize: (raw: string) => string,
+): string {
+  const shown = names?.[item.id];
+  if (shown && looksLikeEnding(shown)) return sanitize(shown);
+  return savedBatchName(item, server, names, page, nameFilesAfterPage, sanitize);
+}
+
+/**
+ * Asks the server about each file of the batch sheet, a few at a time. Each file is answered once, with null when the
+ * check failed. Nothing more is requested or answered once `live` turns false (the sheet closed or the batch started).
+ */
+export async function askServer<H>(
+  items: readonly FoundItem[],
+  headersFor: (item: FoundItem) => Promise<H>,
+  probe: (url: string, options: { headers: H }) => Promise<{ ok: boolean; name?: string; contentType?: string | null }>,
+  live: () => boolean,
+  answer: (id: string, file: ServerFile | null) => void,
+): Promise<void> {
+  await runBatch(items, async (item) => {
+    let file: ServerFile | null = null;
+    try {
+      if (!live()) return { ok: true };
+      const headers = await headersFor(item);
+      if (!live()) return { ok: true };
+      const res = await probe(item.url, { headers });
+      if (res.ok) file = { name: res.name, contentType: res.contentType };
+    } catch {
+      // Answered with nothing: the queue checks again and reports what is wrong.
+    }
+    if (live()) answer(item.id, file);
+    return { ok: true };
+  });
+}
+
 const RESERVED_OR_INVISIBLE = /[\u0000-\u001f\u007f:*?"<>|\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const COMPOUND_EXT = /^(.+?)(\.tar\.(?:gz|bz2|xz|zst|lz|lz4)|\.part\d+\.rar|\.user\.js)$/i;
 

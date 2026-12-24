@@ -14,7 +14,7 @@ import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { batchTotals, runBatch, savedBatchName, type ServerFile } from './foundBatch';
+import { askServer, batchTotals, savedBatchName, type ServerFile } from './foundBatch';
 import { downloadHeaders } from './FoundDownload';
 import { isInstaller, warnsInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
@@ -47,7 +47,8 @@ export function BatchSheet({
   const startedRef = useRef(false);
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [server, setServer] = useState<Record<string, ServerFile>>({});
+  const [server, setServer] = useState<Record<string, ServerFile | null>>({});
+  const open = useRef(false);
   const { probeUrl } = useEngineActions();
   useEffect(() => {
     setEditingId(null);
@@ -57,13 +58,14 @@ export function BatchSheet({
     setServer({});
     // The queue names each file from what the server says, so the rows ask the same question, a few at a time.
     let live = true;
-    void runBatch(items, async (item) => {
-      if (!live) return { ok: true };
-      const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl || page?.url || '', referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || page?.userAgent || '' });
-      const res = await probeUrl(item.url, { headers });
-      if (live && res.ok) setServer((prev) => ({ ...prev, [item.id]: { name: res.name, contentType: res.contentType } }));
-      return { ok: true };
-    });
+    open.current = true;
+    void askServer(
+      items,
+      (item) => downloadHeaders({ url: item.url, pageUrl: item.pageUrl || page?.url || '', referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || page?.userAgent || '' }),
+      probeUrl,
+      () => live && open.current,
+      (id, file) => setServer((prev) => ({ ...prev, [id]: file })),
+    );
     return () => {
       live = false;
     };
@@ -76,9 +78,12 @@ export function BatchSheet({
   const start = (queued: boolean) => {
     if (startedRef.current) return;
     startedRef.current = true;
+    open.current = false;
+    // A renamed row is sent as it reads on screen.
+    const finalNames: Record<string, string> = {};
+    for (const item of list) if (customNames[item.id] !== undefined) finalNames[item.id] = shown(item);
     try {
-      // What was typed, not what is shown: the queue adds the ending from the server's answer it gets itself.
-      onStart(list, queued, customNames);
+      onStart(list, queued, finalNames);
       onClose();
     } catch (e) {
       // A throw from the caller must not leave the buttons dead.
@@ -89,6 +94,8 @@ export function BatchSheet({
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
   const space = useDownloadAdmission(totals.knownBytes, items != null);
   const { doesntFit } = space;
+  // Only the server may know that a file is an installer, so nothing is added before every check has answered.
+  const checking = list.some((i) => server[i.id] === undefined);
   const installers = list.some((i) => warnsInstaller(isInstaller(i), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
@@ -160,13 +167,14 @@ export function BatchSheet({
         {settings.storage.sortByType.enabled ? <NoteRow text={sortByTypeCopy.preview.batchSaveTo(rootLeaf)} /> : null}
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
+        {checking ? <NoteRow text={foundTray.checking} /> : null}
         {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
         <View style={styles.actions}>
           {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
-          <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0} onPress={() => start(true)} />
+          <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || checking} onPress={() => start(true)} />
           <ButtonPair>
-            <Button label="Start" fullWidth disabled={doesntFit || list.length === 0} onPress={() => start(false)} />
+            <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || checking} onPress={() => start(false)} />
             <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
           </ButtonPair>
         </View>

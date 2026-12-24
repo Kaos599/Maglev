@@ -65,7 +65,7 @@ import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { RelinkDownloadsWatcher, useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
-import { runBatch, savedBatchName } from '../components/browser/foundBatch';
+import { queuedBatchName, runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
@@ -1314,7 +1314,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // page share the title, and the engine numbers a name that is already taken, so they stay apart.
       const batchPage = { url: page?.url, title: page?.title };
       const batchName = (item: FoundItem, probe: { name: string; contentType?: string | null }) => {
-        const name = savedBatchName(item, probe, customNames, batchPage, getBrowserPrefs().nameFilesAfterPage, sanitizeFileName);
+        const name = queuedBatchName(item, probe, customNames, batchPage, getBrowserPrefs().nameFilesAfterPage, sanitizeFileName);
         // The server's own name needs no name of ours.
         return name === probe.name ? undefined : name;
       };
