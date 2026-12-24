@@ -653,6 +653,10 @@ function judgeFooterList(allow, found) {
     ['a FloatingSheet', `<FloatingSheet><Button variant="danger" />${quiet}</FloatingSheet>`, 'a button below the main action'],
     ['a state and its opposite', `<Sheet>{s === 'a' && ${primary}}{s !== 'a' && ${primary}}</Sheet>`, null],
     ['one main button per step number', `<Sheet>{step === 1 && ${primary}}{step === 2 && ${primary}}</Sheet>`, null],
+    ['a filled button drawn by .map', `<Sheet>{['A', 'B'].map((l) => <Button label={l} />)}</Sheet>`, 'two filled buttons'],
+    ['a filled button drawn by Array.from', `<Sheet>{Array.from(list, (l) => <Button label={l} />)}</Sheet>`, 'two filled buttons'],
+    ['a quiet button drawn by .map', `<Sheet>{['A', 'B'].map((l) => <Button label={l} variant="secondary" />)}${primary}</Sheet>`, null],
+    ['only the first mapped button filled', `<Sheet>{list.map((l, i) => <Button label={l} variant={i === 0 ? 'primary' : 'secondary'} />)}</Sheet>`, null],
   ];
   const problems = [];
   for (const [name, jsx, want] of samples) {
