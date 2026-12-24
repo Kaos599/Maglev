@@ -13,6 +13,7 @@ import {
 import {
   PART_PREFS,
   mergeDeviceBound,
+  proxyLoginMoves,
   scrubUrl,
   type Backup,
   type BackupDownload,
@@ -50,8 +51,8 @@ export interface ImportDeps {
   connectedDebrid?: () => Promise<readonly string[]>;
   currentSettings: MaglevSettings;
   applySettings: (settings: MaglevSettings) => void;
-  /** Hands a pref to the store that owns it (it normalises and notifies). */
-  applyPref: (key: PrefKey, value: unknown) => void;
+  /** Hands a pref to the store that owns it (it normalises and notifies). Returns a saved secret it had to remove. */
+  applyPref: (key: PrefKey, value: unknown) => RemovedSecret | void;
   /** Pushes schedule and feed rules to the engine. */
   syncNative?: () => Promise<void>;
   /** Adds the stats rows this phone does not have (part `stats`). */
@@ -214,6 +215,9 @@ function videoGroups(items: readonly DownloadPlanItem[], defaultQuality: VideoQu
   return out;
 }
 
+/** A secret saved on this phone that a restore removed, because the backup points its owner at another address. */
+export type RemovedSecret = 'assistantKey' | 'proxyLogin';
+
 export interface RestoreResult {
   settingsApplied: boolean;
   prefsApplied: PrefKey[];
@@ -229,6 +233,8 @@ export interface RestoreResult {
   downloadsExpired: number;
   /** Debrid services that were connected on the old phone and are not here: the screen says "Sign in again to <service>". */
   debridSignIn: string[];
+  /** Secrets removed because the backup uses another address for them: the screen says which and why. */
+  secretsRemoved: RemovedSecret[];
   /** Items that went to the default folder because the saved one is not on this phone. */
   defaultFolderCount: number;
   /** Engine ids added by this restore: what "Start all" resumes. */
@@ -254,6 +260,7 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
     downloadsQueued: 0,
     downloadsExpired: 0,
     debridSignIn: [],
+    secretsRemoved: [],
     defaultFolderCount: 0,
     addedTorrentIds: [],
     addedDownloadIds: [],
@@ -265,6 +272,7 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
     try {
       deps.applySettings(mergeDeviceBound(backup.settings, deps.currentSettings));
       result.settingsApplied = true;
+      if (proxyLoginMoves(backup.settings, deps.currentSettings)) result.secretsRemoved.push('proxyLogin');
       result.resetSortFolders = backup.resetSortFolders ? [...backup.resetSortFolders] : [];
     } catch {
       // settings stay as they were
@@ -276,8 +284,9 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
       const value = backup.prefs[key];
       if (value === undefined) continue;
       try {
-        deps.applyPref(key, value);
+        const removed = deps.applyPref(key, value);
         result.prefsApplied.push(key);
+        if (removed) result.secretsRemoved.push(removed);
       } catch {
         // that pref stays as it was
       }
