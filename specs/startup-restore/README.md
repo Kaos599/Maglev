@@ -110,3 +110,36 @@ cleanup after resolve_files and the automatic ClearMissing path in engine/health
 Neither may clear a storage hold after file_health.rs preserves it. The clear design
 also represents this caller error. The startup_restore Recheck tests exercise
 the explicit action and cleanup with another owner present.
+
+### Repair after picking a new queue file
+
+QueueRepair follows Add to queue after an unreadable share. If the new file
+matches a deferred row, the repair offer explains that Restore can resume
+a previously active download and that it will not queue a new one. Only the
+explicit Restore action submits the preview hash. Back and a changed source
+cannot start the transfer. The silent design offers the repair without
+disclosing its effect on the original queue request.
+
+Back invalidates the repair offer immediately. A retained Restore callback or a
+late successful restart response cannot submit after Back. QueueRepair tests both
+of these cancelled paths and a restart that completes while the offer is open.
+
+### Leaving during Start now
+
+StartNowExit distinguishes the live Expo stack from the source and focus the
+screen has processed. Start now checks the live focused route and its source
+before cancelling the metadata read, after cancelling it, and after the add.
+A source replacement invalidates the old callback and keeps its reply out of
+the new screen. A committed blur or Activity cleanup invalidates the attempt,
+even if the same screen regains focus. A fresh tap on the focused screen may
+retry.
+
+Header Back and successful add claim the screen's exit once. System Back can
+remove the route before its effects run, so the checks also consult the live
+stack during that interval. An engine restart retries only the action the
+button captured, while its source and focus still own the attempt.
+
+The add-flow regression runs the production handlers against the installed
+Expo stack reducer and controls delivery of React effects and native replies.
+The negative configurations reject stale source or focus, repeated exit, and
+a restart that submits after refocus.

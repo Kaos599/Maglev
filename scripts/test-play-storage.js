@@ -169,7 +169,8 @@ async function main() {
     check('only the phone reserve can set the global storage hold',
       /spaceOf\(c\.filesDir\.absolutePath\)/.test(guard) &&
       /StorageGuard\.next\(reserveBlocked, free, total\)/.test(guard) &&
-      /EngineHost\.setStorageReserveBlocked\(next\)/.test(guard) &&
+      /if \(next == true && !reserveBlocked\)[\s\S]*?EngineHost\.setStorageReserveBlocked\(true\)/.test(guard) &&
+      /if \(next == false && reserveBlocked && fs\["ok"\] == true\)[\s\S]*?EngineHost\.setStorageReserveBlocked\(false\)/.test(guard) &&
       !/stagingTargetFree|targetFreeBytes|\["freeBytes"\]/.test(guard));
     const poll = driver.split('private fun pollFreeSpace(')[1].split('\n    }')[0];
     check('storage recovery publishes the sample before clearing holds and stops on publication failure',
@@ -181,8 +182,17 @@ async function main() {
     const copyOne = host.slice(host.indexOf('private fun copyOne('), host.indexOf('private fun copyStagedDownloads'));
     check('torrent copy goes through copyTorrentFileIntoTree, not the replacing copyFileIntoTree', /copyTorrentFileIntoTree\(/.test(copyOne) && !/copyFileIntoTree\(/.test(copyOne));
     const place = saf.slice(saf.indexOf('private fun placeCopy('), saf.indexOf('private fun removeTemp('));
-    check('a copy with no earlier record of its own picks a free name', /replaceExisting\s*->\s*name/.test(place) && /ownName != null\s*->\s*ownName/.test(place) && /FreeName\.pick\(name\)/.test(place));
-    check('only Maglev\'s own earlier file may be deleted by a torrent copy', /if \(!replaceExisting && ownName == null\) return null/.test(place));
+    check('torrent copies pick a free name even when an earlier path has different bytes',
+      copyOne.includes('earlierProof = previous?.proof') &&
+      saf.includes('context, dir, targetLeaf, source, replaceExisting = false') &&
+      place.includes('cache != null -> FreeName.pick(name) { cache.hasChild(context, dir, dirKey, it) }') &&
+      place.includes('else -> FreeName.pick(name) { dir.findFile(it) != null }') && !place.includes('-> ownName'));
+    check('a torrent path hint never authorizes replacement or deletion',
+      place.includes('if (!replaceExisting) return null') &&
+      saf.includes('ownEntry?.node?.uri?.toString() == proof.uri && torrentDocumentProof(context, Uri.parse(proof.uri)) == proof') &&
+      saf.includes('FileCopy(null, relOf(ownEntry.name), proof = provenOld)') &&
+      saf.includes('FileCopy(null, relOf(sameEntry.name))') &&
+      saf.includes('if (!proof.canDelete(torrentDocumentProof(context, uri))) return false'));
     check('the written path is recorded before the rename', place.indexOf('onTarget?.invoke(target)') > 0 && place.indexOf('onTarget?.invoke(target)') < place.indexOf('renameDocument'));
     const tcopy = saf.slice(saf.indexOf('fun copyTorrentFileIntoTree('), saf.indexOf('data class CopyOutcome'));
     check('a file is skipped only when its bytes match, never on an equal size alone', /ownEntry != null && sameBytes\(context, ownEntry\.node, source\)/.test(tcopy) && /sameBytes\(context, sameEntry\.node, source\)/.test(tcopy) && !/\.length\(\) == source\.length\(\)/.test(tcopy) && /MessageDigest\.getInstance\("SHA-256"\)/.test(saf) && /fun copyMatches[\s\S]*?sameBytes\(/.test(saf));
@@ -236,10 +246,22 @@ async function main() {
     const cand = host.slice(host.indexOf('private fun safRelCandidates('), host.indexOf('private fun viewUri('));
     check('readers use the recorded path and no guess when one exists', /copiedFiles\(c, key\)\?\.let \{ return listOfNotNull\(it\[rel\]\) \}/.test(cand) && /copiedUri\(c, key\) != null\) return emptyList/.test(cand));
     const rm = host.slice(host.indexOf('fun removeFiles('), host.indexOf('fun reannounce('));
-    check('Remove file never falls back to the bare name once a record exists', /if \(recorded != null\) continue else rel/.test(rm) && /wasCopiedIn\(c, id, treeStr\)/.test(rm) && !/wasCopied\(c, id\)/.test(rm));
+    check('Remove file only deletes selected documents with proof and never guesses a path',
+      rm.includes('indices.contains((f["index"] as? Number)?.toInt())') &&
+      rm.includes('if (isOk(res) && c != null && folder != null && StorageManager.isStagingPath(c, folder))') &&
+      rm.includes('.filterKeys { it.relativePath in rels }') &&
+      rm.includes('for (proof in selected.values) SafStorageManager.deleteProvenTorrentDocument(c, treeUri, proof)') &&
+      !/deleteFromTree\(|deleteDocument\(|\?: rel\b/.test(rm));
     check('Open and Share pass the recorded path and skip the bare-name lookup', /recorded\[loc\.second\]/.test(host) && /if \(treeExact\) return null/.test(fa));
     const del = host.slice(host.indexOf('fun deleteTorrent('), host.indexOf('private fun stagedFilesOf('));
-    check('Delete with files removes only the recorded copies', /copiesToDelete\(it, id\)/.test(del) && /deleteFromTree\(c, tree, rel(?:, cache)?\)/.test(del));
+    check('Delete with files only uses proven documents captured before retiring the row',
+      del.includes('if (deleteFiles && recordedTree != null)') && del.includes('val recordedTree = StorageManager.copiedFilesTree(c, id)') &&
+      del.includes('copies = SafStorageManager.torrentProofsInTree(receipts, recordedTree, recordedTree).values.distinct()') &&
+      saf.includes('if (!hasPersistedPermission(context, tree)) return false') &&
+      del.includes('val toDelete = copies') && del.includes('launchCleanup(lease)') &&
+      del.includes('for (proof in toDelete) SafStorageManager.deleteProvenTorrentDocument(c, recordedTree, proof)') &&
+      !/deleteFromTree\(|deleteDocument\(/.test(del) &&
+      del.indexOf('if (deleteFiles && recordedTree != null)') < del.indexOf('rowRetired = true'));
     // A record keeps the folder it was written in; a copy, a delete or a removal never reads it against another one.
     check('the record keeps its folder and clears with the others', /KEY_COPIED_FILES_TREE = "copied_files_tree:"/.test(sm) && /fun copiedFilesTree\(/.test(sm) && /KEY_COPIED_FILES_TREE \+ id\)\) \{ ed\.remove/.test(sm) && /putString\(KEY_COPIED_FILES_TREE \+ id, tree\)/.test(sm));
     const recFn = sm.slice(sm.indexOf('fun recordCopiedFile('), sm.indexOf('/** True once a copy of [id] into the user'));
@@ -247,9 +269,11 @@ async function main() {
     const inFn = sm.slice(sm.indexOf('fun copiedFilesIn('), sm.indexOf('fun copiesToDelete('));
     check('a record counts for a folder only when it names it, or has no folder and a finished copy into it is on file', /recordedTree == tree/.test(inFn) && /wasCopiedIn\(context, id, tree\)/.test(inFn) && /else emptyMap\(\)/.test(inFn));
     check('wasCopiedIn matches the folder exactly', /fun wasCopiedIn\(/.test(sm) && /endsWith\("\|\$tree"\)/.test(sm));
-    check('a redone copy ignores a record made for another folder', /val treeStr = tree\.toString\(\)/.test(copyOne) && /copiedFilesIn\(c, id, treeStr\)/.test(copyOne) && !/StorageManager\.copiedFiles\(c, id\)/.test(copyOne) && /recordCopiedFile\(c, id, rel, it, treeStr\)/.test(copyOne) && /recordCopiedFile\(c, id, rel, written, treeStr\)/.test(copyOne));
+    check('a redone copy ignores a record made for another folder', /val treeStr = tree\.toString\(\)/.test(copyOne) && /copiedFilesIn\(c, id, treeStr\)/.test(copyOne) && !/StorageManager\.copiedFiles\(c, id\)/.test(copyOne) && copyOne.includes('StorageManager.recordCopiedFile(c, id, rel, target, treeStr)') && copyOne.includes('val slot = TorrentPublicationKey(treeStr, rel)') && copyOne.includes('val previous = receipts[slot]') && /recordCopiedFile\(c, id, rel, written, treeStr\)/.test(copyOne));
     check('freeing staged files only trusts the recorded copy', /written\[rel\]/.test(sm));
-    check('Remove file reads only a record of the current folder', /copiedFilesIn\(c, id, treeStr\)/.test(rm) && !/StorageManager\.copiedFiles\(c, id\)/.test(rm));
+    check('Remove file reads only a record of the current folder', rm.includes('val tree = StorageManager.deliveryTree(c, id, folder)') &&
+      rm.includes('if (tree != null && StorageManager.copiedFilesTree(c, id) == tree)') &&
+      rm.includes('SafStorageManager.torrentProofsInTree(receipts, tree, tree)') && !/StorageManager\.copiedFiles\(c, id\)/.test(rm));
     const cd = sm.slice(sm.indexOf('fun copiesToDelete('), sm.indexOf('internal fun updateCopiedFilesJson('));
     check('Delete with files uses the record\'s own folder, only while access is held, and nothing otherwise', /copiedFilesTree\(context, id\)/.test(cd) && /wasCopiedIn\(context, id, it\)/.test(cd) && /hasPersistedPermission\(context, tree\)\) return null/.test(cd) && /\?: return null/.test(cd));
     check('Delete with files no longer resolves the record in the current folder', !/customUri\(it\)/.test(del) && !/customUri\(c\)/.test(del));

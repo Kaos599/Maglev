@@ -14,6 +14,7 @@ function check(name, cond) {
 
 const module_ = read(kt + 'MaglevEngineModule.kt');
 const host = read(kt + 'EngineHost.kt');
+const owners = read(kt + 'service/NewsCompletions.kt').split('internal class CopyOwners')[1];
 const files = read(kt + 'storage/FileActions.kt');
 check('Open folder walks recorded names exactly, without a case-insensitive fallback',
   files.includes('exactDirectory(root, parent)') && files.includes('dir.findFile(name)') &&
@@ -63,7 +64,9 @@ check('a streamed folder is checked by counting its bytes, and a copy that can\'
   && /e\.errno == android\.system\.OsConstants\.ESPIPE -> null/.test(saf)
   && /return byHandle \?: countedLength\(context, uri, expected\)/.test(landed)
   && /pfd\.checkError\(\)/.test(saf) && /total < expected -> Landed\.SHORT/.test(saf)
-  && /val removed = found == Landed\.SHORT && deleteDocument\(context, placedUri\)/.test(saf)
+  && saf.includes('val removed = found == Landed.SHORT && onTarget == null && deleteDocument(context, placedUri)')
+  && saf.includes('torrentProof = if (found == Landed.UNREADABLE) placed.torrentProof else null')
+  && saf.includes('if (!proof.canDelete(torrentDocumentProof(context, uri))) return false')
   && /if \(!written\.unreadable\) \{/.test(saf)
   && /Landed\.UNREADABLE -> return CopyOutcome\(unreadable\(pending\.name\), null, null\)/.test(saf));
 // An earlier run's copy is found by the exact document Maglev made and the folder it made it in, never by name, so a
@@ -80,7 +83,7 @@ check('an earlier run\'s copy is checked only at the document Maglev made, in th
 check('a cut-off copy over 4 GB waits for a new pick unless freeing space can fix it',
   ['id', 'key'].every((key) => host.includes(`if (copyFailures.waiting(${key}, SystemClock.elapsedRealtime())) continue`))
   && host.includes('val waitForPick = outcome.notWhole && source.length() > FAT32_MAX_FILE && error != SafCopyTemp.NO_SPACE')
-  && host.includes('val waitForPick = cutOffBig && error != SafCopyTemp.NO_SPACE')
+  && /val waitForPick = error == SafStorageManager\.UNPROVEN_TORRENT_COPY \|\|\s+cutOffBig && error != SafCopyTemp\.NO_SPACE/.test(host)
   && host.includes('key, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (waitForPick) tree.toString() else null,')
   && host.includes('id, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (waitForPick) treeStr else null,')
   && host.split('oneOff = StorageManager.pickedKey(c, folder) != null').length === 3
@@ -119,7 +122,7 @@ check('a lost destination cannot trigger a Saved notice for a link or torrent',
   /val lost = reportLostDestination\(c, DL_PREFIX \+ id, folder, key, id, name\) \{\s+stagedDownloadTree\(c, d, id, it\)\s+\}\s+if \(lost\) continue\s+batchDoneLock.register\(key\) \{\s+noticeBatch.recordSaved/.test(host));
 const poll = host.slice(host.indexOf('private fun pollLocked'), host.indexOf('private fun copyCannotStart'));
 check('claim both copy kinds before service reconciliation and start only afterward',
-  /copyStagedTorrents\(torrents\)[\s\S]*copyStagedDownloads\(downloads\)[\s\S]*driveService\([\s\S]*copies\.forEach \{ it\.start\(\) \}/.test(poll) &&
+  /val copyPoll = copying\.snapshot\(\)[\s\S]*copyStagedTorrents\(torrents, copyPoll\)[\s\S]*copyStagedDownloads\(downloads, copyPoll\)[\s\S]*driveService\([\s\S]*copies\.forEach \{ it\.start\(\) \}/.test(poll) &&
   (host.match(/ioScope\.launch\(start = CoroutineStart\.LAZY\)/g) || []).length >= 2);
 check('copy work holds the service and defers auto exit',
   /val realWork = .*copying\.isNotEmpty\(\)/.test(host) && /fun checkAutoExit[\s\S]{0,180}copying\.isNotEmpty\(\)/.test(host));
@@ -159,9 +162,31 @@ const restartWhole = transfer.split('fn restart_whole(')[1].split('\n    }')[0];
 check('a server-sent whole file resets the durable checkpoint and leaves removable cards unallocated',
   /Effect::TruncatePart\) \{\s*match tokio::task::block_in_place\(\|\| self\.restart_whole/.test(transfer) &&
   /staged\.commit\(\)[\s\S]*?if !self\.save\(\)[\s\S]*?file\.set_len\(0\)[\s\S]*?next\.size\.filter\(\|_\| !on_removable_card\(folder\)\)[\s\S]*?file\.set_len\(size\)/.test(restartWhole));
+check('a stale receipt defers both kinds of copy until a fresh snapshot',
+  /fun currentCopy\([^\n]+Boolean\? \{[\s\S]*?StorageManager\.clearCopied\(c, marker\)\s*copyObserved = true\s*(?:\/\/[^\n]*\s*)?redrawNow\(\)\s*return null/.test(host) &&
+  /copying\.changeRows \{\s*if \(copyPoll !== copying\.snapshot\(\) \|\| id in copying\) return@changeRows null\s*synchronized\(selectionLock\) \{\s*currentCopy\(c, id, id, folder, treeStr\)\.also \{ copied ->\s*if \(copied == true\) \{\s*recordTorrentPublication\(generations, id, replay = true\)/.test(host) &&
+  /copying\.changeRows \{\s*if \(copyPoll !== copying\.snapshot\(\) \|\| key in copying\) return@changeRows null\s*synchronized\(downloadReceiptLock\) \{\s*currentCopy\(c, key, id, folder, treeStr\)\.also \{ copied ->\s*if \(copied == true\) recoverLinkPublication\([^\n]+\)\s*}\s*}\s*} \?: continue/.test(host));
+check('copy ownership rejects stale polls and keeps one worker until its own finish',
+  /@Synchronized fun start\(\s*poll: Any, key: String, snapshot: NewsCompletions\.Snapshot\?, targets: Set<String> = emptySet\(\),\s*\): Work\? \{\s*if \(epoch !== poll \|\| key in this \|\| cleanups\.any \{ overlaps\(it\.targets, targets\) }\) return null\s*return Work\(key, snapshot, targets\)\.also \{ active\[key\] = it }/.test(owners) &&
+  /@Synchronized fun retire\(key: String, delete: Boolean, clear: \(\) -> Unit\) \{\s*epoch = Any\(\)/.test(owners) &&
+  /@Synchronized fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)/.test(owners));
+check('cleanup reservation excludes stale, overlapping and in-flight work until the owner finishes',
+  /fun reserveCleanup\(poll: Any\?, targets: Set<String>, awaitWork: String\? = null\): Cleanup\? \{\s*if \(\(poll != null && epoch !== poll\) \|\| cleanups\.any \{ overlaps\(it\.targets, targets\) } \|\|\s*starting\.values\.any \{ overlaps\(it, targets\) } \|\|\s*active\.values\.any \{ it\.key != awaitWork && overlaps\(it\.targets, targets\) }\) return null\s*return Cleanup\(targets, awaitWork\?\.let\(active::get\)\)\.also \{ cleanups\.add\(it\) }/.test(owners) &&
+  /fun finishCleanup\(cleanup: Cleanup\) \{\s*cleanup\.complete = true\s*if \(cleanup\.work == null \|\| active\[cleanup\.work\.key\] !== cleanup\.work\) cleanups\.remove\(cleanup\)/.test(owners) &&
+  /fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)\s*cleanups\.removeAll \{ it\.complete && it\.work === work }/.test(owners));
+check('cleanup targets block overlapping writers and cover nested files and opaque providers',
+  /fun <T> startRows\(targets: Set<String>, start: \(\) -> T\): T\? \{\s*val writer = synchronized\(this\) \{\s*if \(cleanups\.any \{ overlaps\(it\.targets, targets\) }\) return null\s*epoch = Any\(\)\s*Any\(\)\.also \{ starting\[it\] = targets }[\s\S]*?finally \{\s*synchronized\(this\) \{\s*starting\.remove\(writer\)\s*(?:\/\/[^\n]*\s*)?epoch = Any\(\)/.test(owners) &&
+  /"\*" in first \|\| "\*" in second[\s\S]*?a == b[\s\S]*?a\.startsWith\(b\.trimEnd\('\/'\) \+ "\/"\) \|\| b\.startsWith\(a\.trimEnd\('\/'\) \+ "\/"\)/.test(owners) &&
+  /val path = file\.canonicalPath\s*val private = privateRoots\.any \{ root ->\s*val prefix = root\.canonicalPath[\s\S]*?if \(private\) "private:\$path" else "file:\$path"\s*}\.getOrDefault\("\*"\)/.test(owners) &&
+  /a\.startsWith\("opaque:"\) && \(b\.startsWith\("opaque:"\) \|\| b\.startsWith\("file:"\)\)/.test(owners) &&
+  /b\.startsWith\("opaque:"\) && a\.startsWith\("file:"\)/.test(owners) &&
+  /uri\.authority\?\.let \{ add\("opaque:\$it"\) } \?: add\("\*"\)/.test(host));
+check('staged link cleanup reserves its targets before freeing and releases them on every exit',
+  /reservation = copying\.reserveCleanup\(copyPoll, copyTargets\(folder, tree\.toString\(\)\) \+ "row:\$key", awaitWork = key\)\s*\?: return[\s\S]*?StorageManager\.copiedUri\(c, key\) != doc[\s\S]*?StorageManager\.freeStagedDownload\([\s\S]*?finally \{\s*reservation\?\.let\(copying::finishCleanup\)\s*changingFile\.remove\(id\)/.test(host));
 check('a late claim rechecks the durable receipt before starting another copy',
   ['key', 'id'].every(key => {
-    const start = host.indexOf('if (!copying.add(' + key + '))');
+    const start = host.indexOf('val work = copying.start(copyPoll, ' + key + ', generations, copyTargets(folder, treeStr) + "row:$' + key + '") ?: continue');
+    if (start < 0) return false;
     const end = host.indexOf('} finally {', start);
     const claim = host.slice(start, end);
     const checkAt = claim.indexOf('if (StorageManager.publishedTree(c, ' + key + ', folder) != null) return@launch');
@@ -172,12 +197,16 @@ const linkCopy = host.split('private fun copyOneDownload(')[1].split('\n    priv
 check('torrent and link publication persist their resolved prefix with the receipt',
   torrentCopy.includes('markCopied(c, id, folder, treeStr, prefix = prefix)') &&
   /val prefix = if \(outcome.fellBackToRoot\) "" else outcome.resolvedSubfolder.orEmpty\(\)/.test(linkCopy) &&
-  /markCopied\(c, key, folder, tree.toString\(\), created.toString\(\), prefix\)[\s\S]*clearPendingFinal[\s\S]*freeStagedDownload/.test(linkCopy) &&
+  /markCopied\(c, key, folder, tree\.toString\(\), created\.toString\(\), prefix\)[\s\S]*recorded = recordPublication\(key, id, work\.snapshot, replay = false\)[\s\S]*freeStagedLink\(/.test(linkCopy) &&
   ![torrentCopy, linkCopy].some(body => body.includes('markCopiedPrefix(')));
+const freeLink = host.split('private fun freeStagedLink(')[1].split('\n    }')[0];
 check('a failed receipt commit retains the staged copy for retry',
-  /if \(error == null && !StorageManager.markCopied[^\n]+\) \{\s*error = /.test(torrentCopy) &&
-  /if \(!StorageManager.markCopied[^\n]+\) \{\s*error = [^\n]+\n\s*} else \{\s*StorageManager.clearPendingFinal/.test(linkCopy) &&
-  /if \(error == null && created != null\) \{[\s\S]*?freeStagedDownload/.test(linkCopy));
+  /if \(current && error == null\) \{\s*if \(verifyPublication\(id, id, work\.snapshot\) &&\s*StorageManager\.markCopied[^\n]+\)\) \{\s*recordTorrentPublication\(work\.snapshot, id, replay = false\)[\s\S]*?} else \{\s*error = /.test(torrentCopy) &&
+  /if \(!verifyPublication\(key, id, work\.snapshot\) \|\|\s*!StorageManager\.markCopied[^\n]+\)\) \{\s*error = [^\n]+\n\s*} else \{\s*recorded = recordPublication/.test(linkCopy) &&
+  /if \(error == null && created != null\) \{[\s\S]*?if \(recorded && !work\.retired && StorageManager\.copiedUri\(c, key\) == created\.toString\(\)\) \{\s*freeStagedLink\(/.test(linkCopy));
+check('only the recorded document can retire the staged link and clear its pending receipt',
+  /if \(StorageManager\.copiedUri\(c, key\) != doc \|\| !StorageManager\.isCopied\(c, key, folder, tree\.toString\(\)\)\) return\s*StorageManager\.freeStagedDownload\([^\n]+\)\s*if \(File\(folder, name\)\.exists\(\)\) return/.test(freeLink) &&
+  /synchronized\(downloadReceiptLock\) \{\s*if \(StorageManager\.pendingFinal\(c, key\)\?\.doc == doc\) StorageManager\.clearPendingFinal\(c, key\)/.test(freeLink));
 check('storage commits the prefix and exact link URI before publishing a receipt',
   /fun markCopied\([\s\S]*?prefix: String\? = null[\s\S]*?copiedUriKey\(id\)[\s\S]*?copiedPrefixKey\(id\)[\s\S]*?\.commit\(\)/.test(storageMgr));
 check('folder lookup and handoff run on I/O after the engine captures the folder',
@@ -185,17 +214,18 @@ check('folder lookup and handoff run on I/O after the engine captures the folder
   ['openFolder', 'openOldFolder', 'openDefaultFolder', 'openDownloadFolder'].every(name =>
     module_.split(`AsyncFunction("${name}")`)[1]?.split('AsyncFunction(')[0].includes(`engine(promise) { EngineHost.${name}(`)));
 check('link publication cannot change the receipt while the folder action captures it',
-  /val cancelled = synchronized\(downloadReceiptLock\) \{([\s\S]*?)\n {8}\}/.exec(linkCopy)?.[1].includes('markCopied(c, key, folder') &&
+  /val ownedByWorker = copying\.commit\(work\) \{\s*synchronized\(downloadReceiptLock\) \{[\s\S]*?markCopied\(c, key, folder/.test(linkCopy) &&
   /openDownloadFolder\(id: String\)[\s\S]{0,1100}synchronized\(downloadReceiptLock\) \{[\s\S]{0,1100}FileActions.captureFolder[\s\S]{0,150}return revealFolder/.test(host));
 const removeLink = host.split('private fun removeDownload(')[1].split('\n    fun ')[0];
 check('link removal captures the exact document and cancels publication before clearing the receipt',
-  /synchronized\(downloadReceiptLock\) \{\n[\s\S]*?StorageManager\.copiedUri\([\s\S]*?deleteCopyTargets\.add\(key\)[\s\S]*?StorageManager\.clearCopied\([\s\S]*?\n {12}\}/.test(removeLink) &&
-  /synchronized\(pollLock\) \{[\s\S]*nativeRemoveDownload[\s\S]*synchronized\(downloadReceiptLock\)/.test(removeLink));
+  /synchronized\(pollLock\) \{\s*copying\.changeRows \{[\s\S]*?rememberCancelledCopyDelete\(c, key, uri\)[\s\S]*?nativeRemoveDownload[\s\S]*?if \(isOk\(result\)\) copying\.retire\(key, deleteFiles\) \{\s*retired = true\s*synchronized\(downloadReceiptLock\) \{[\s\S]*?copyUri = StorageManager\.copiedUri\(c, key\)[\s\S]*?rememberCancelledCopyDelete\(c, key, copyUri\)[\s\S]*?if \(cleanupRecorded\) StorageManager\.clearCopied\(/.test(removeLink));
 check('link publication checks cancellation and commits under the same lock',
-  /val cancelled = synchronized\(downloadReceiptLock\) \{\s*val cancelled = cancelledCopies\.remove\(key\)[\s\S]*?!cancelled[\s\S]*?StorageManager\.markCopied\([\s\S]*?\n {8}\}\n {8}if \(cancelled\)/.test(linkCopy));
+  /@Synchronized fun commit\(work: Work, install: \(\) -> Unit\): Boolean \{\s*if \(work\.retired \|\| active\[work\.key\] !== work\) return false\s*install\(\)/.test(owners) &&
+  /@Synchronized fun retire\(key: String, delete: Boolean, clear: \(\) -> Unit\) \{[\s\S]*?it\.retired = true[\s\S]*?clear\(\)/.test(owners) &&
+  /val ownedByWorker = copying\.commit\(work\) \{\s*synchronized\(downloadReceiptLock\) \{[\s\S]*?StorageManager\.markCopied\([\s\S]*?\n {8}\}\n {8}if \(!ownedByWorker\)/.test(linkCopy));
 check('both link document deletion paths run outside the receipt lock',
-  /\n {8}\}\n {8}if \(cancelled\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(linkCopy) &&
-  /\n {8}\}\n {8}if \(isOk\(res\)\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(removeLink));
+  /\n {8}\}\n {8}if \(!ownedByWorker\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(linkCopy) &&
+  /\n {12}\}\n {12}if \(isOk\(res\)\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(removeLink));
 check('cancelled unreadable copies retain their exact URI and delete only a current-attempt document',
   /createdThisAttempt: Uri\? = null/.test(saf) &&
   /createdThisAttempt = currentAttemptDocument\(target\.uri, removed = !retained, deletionAttempted = !written\.unreadable\)/.test(saf) &&
@@ -251,7 +281,9 @@ check('Open folder preserves the published tree and the moved link location with
 check('a copy-only service shows Finishing and keeps the last worker visible',
   host.includes('copying.isNotEmpty() && summary.active == 0') && host.includes('DownloadNoticeText.CHILD_FINISHING'));
 check('torrent removal and seed cleanup keep the published folder',
-  host.includes('val treeStr = StorageManager.deliveryTree(c, id, folder)\n') &&
+  host.includes('val tree = StorageManager.deliveryTree(c, id, folder)') &&
+  host.includes('if (tree != null && StorageManager.copiedFilesTree(c, id) == tree)') &&
+  host.includes('if (pending?.unresolved == true) null else recorded.name(rel)') &&
   storageMgr.includes('val tree = deliveryTree(context, id, outputFolder)') &&
   storageMgr.includes('copy.tree') && storageMgr.includes('copy.name(rel)'));
 const restart = host.slice(host.indexOf('private fun headlessStartLocked'), host.indexOf('// region', host.indexOf('private fun headlessStartLocked')));
@@ -278,7 +310,7 @@ for (const name of ['SubtitleStaging', 'LyricsStaging']) {
     /StorageManager.isStagingPath\(context, folder\)[\s\S]{0,300}if \(staged && copied == null\) return/.test(source));
 }
 check('seed cleanup reserves only a still-published selection under the selection lock',
-  /synchronized\(selectionLock\)[\s\S]{0,180}isCopied\(c, id, folder, treeStr\)[\s\S]{0,170}freeingAtStop.add\(id\)/.test(host));
+  /val targets = copyTargets\(folder, treeStr\) \+ "row:\$id"\s*val reserved = copying\.changeRows \{\s*if \(copyPoll !== copying\.snapshot\(\) \|\| id in copying \|\| id in awaitingPublication \|\|\s*stagedNews\?\.settled\?\.contains\(id\) != true\) return@changeRows null\s*synchronized\(selectionLock\) \{\s*if \(!StorageManager\.isCopied\(c, id, folder, treeStr\) \|\| id in seedLimitFreed\) return@changeRows null\s*if \(torrentCopyProofs\(c, id\)\.any \{ \(slot, receipt\) -> slot\.tree == treeStr && receipt\.unresolved \}\) \{\s*return@changeRows null\s*\}\s*val lease = copying\.reserveCleanup\(copyPoll, targets\) \?: return@changeRows null\s*seedLimitFreed\.add\(id\)\s*freeingAtStop\.add\(id\)\s*lease\s*}\s*} \?: continue[\s\S]*?launchCleanup\(reserved, onComplete = \{[\s\S]*?freeingAtStop\.remove\(id\)/.test(host));
 check('restart bookkeeping still counts delivery while the Saved action is prepared',
   /RestartPrefs.recordTick.*pendingSaved/.test(host) && /fun pendingSaved[\s\S]{0,350}deliveryPending/.test(host));
 check('a published phone recovery also gives sidecars a final path',
@@ -292,7 +324,7 @@ check('link copy persists its notice before publishing and the batch acknowledge
   host.includes('DL_PREFIX + item.key.removePrefix(DownloadNoticeModel.keyOfDownload(""))') &&
   host.includes('forgetDelivery(c, deliveryKey(item))'));
 check('a known size limit never arms an ordinary retry on either path',
-  (host.match(/val waitForPick = .*\|\| error == SafCopyTemp\.TOO_BIG/g) || []).length === 2);
+  (host.match(/val waitForPick = (?:error == SafStorageManager\.UNPROVEN_TORRENT_COPY \|\|\s+)?.*\|\| error == SafCopyTemp\.TOO_BIG/g) || []).length === 2);
 check('retry timers hold the service, background restart and auto exit',
   /val realWork = [\s\S]{0,220}hasTimedRetry/.test(host) &&
   /RestartPrefs.recordTick[\s\S]{0,200}hasTimedRetry/.test(host) &&
@@ -301,27 +333,30 @@ const healthDriver = read(kt + 'service/StorageHealthDriver.kt');
 check('the space snapshot carries both drive identities and free figures across JNI',
   storageMgr.includes('mapOf("free" to free, "drives" to drives, "staging" to root,') &&
   storageMgr.includes('"published" to published.toList(), "reopened" to reopened') &&
-  host.includes('nativeSetTargetFree(bytes ?: -3L, Json.toJson(picked))'));
+  /val pickedJson = Json\.toJson\(StorageManager\.pickedSpaces\(c\)\)[\s\S]*?nativeSetTargetFree\(bytes \?: -3L, pickedJson\)/.test(host));
 check('picked space reaches the engine before governance and on later guard polls',
   healthDriver.includes('val fs = EngineHost.refreshTargetSpace()') &&
-  /fun pushTargetFree\(\)[\s\S]{0,300}EngineHost.refreshTargetSpace\(\)/.test(healthDriver) &&
+  /nativeInit\(configJson, session, target.path\)[\s\S]*?refreshTargetSpace \{ initialized \}[\s\S]*?evaluateGovernance\(force = true\)/.test(host) &&
   host.includes('StorageManager.pickedSpaces(') && host.includes('nativeSetTargetFree(bytes ?: -3L,'));
 check('default and picked cards are measured before manual and automatic resumes and retries',
   ['resumeDownload', 'resumeTorrent', 'resumeAll', 'resumeExempt', 'retryDownload', 'retryOnControl'].every(name => {
     const body = host.split('fun ' + name + '(')[1].split('\n    }')[0];
-    return body.includes('refreshTargetSpace()') && !/native(?:Resume|RetryDownload)[\s\S]*refreshTargetSpace/.test(body);
+    const refreshes = name === 'retryOnControl' ? body.includes('refreshTargetSpace { releaseInputsCurrent(inputs) && shutdownEpoch.get() == epoch }') :
+      body.includes('refreshTargetSpace()');
+    return refreshes && !/native(?:Resume|RetryDownload)[\s\S]*refreshTargetSpace/.test(body);
   }));
-const refresh = host.split('fun refreshTargetSpace()')[1].split('\n    }')[0];
+const refresh = host.split('private fun refreshTargetSpace(canPublish:')[1].split('\n    }')[0];
 const publish = host.split('fun setTargetFree(')[1].split('\n    }')[0];
 check('manual resumes and retries pass through the restart code even if the engine stops during publication',
   ['resumeDownload', 'resumeTorrent', 'resumeAll', 'resumeExempt', 'retryDownload'].every(name => {
     const body = host.split('fun ' + name + '(')[1].split('\n    }')[0];
     return body.includes('refreshTargetSpace().let { if (!isOk(it)) return it }');
   }) &&
-  refresh.includes('val sent = setTargetFree(StorageGuard.targetFreeUpdate(fs))') &&
+  refresh.includes('val sent = setTargetFree(StorageGuard.targetFreeUpdate(fs), canPublish)') &&
   refresh.includes('if (isOk(sent) && isOk(fs)) fs else sent') &&
   publish.includes('if (!initialized) return Json.failure("NOT_INITIALIZED"') &&
-  publish.includes('return call { NativeCore.nativeSetTargetFree(bytes ?: -3L, Json.toJson(picked)) }'));
+  publish.includes('return canPublish.admitIfReady { NativeCore.nativeSetTargetFree(bytes ?: -3L, pickedJson) }') &&
+  publish.includes('?: if (!initialized) Json.failure("NOT_INITIALIZED", "The engine is not running") else rulesChanged()'));
 const dispatchSource = read('native/maglev-core/src/http_dl/driver/dispatch.rs');
 const startupLift = read('native/maglev-core/src/engine/tick.rs').split('fn apply_lift_admitted(')[1]?.split('\n    }')[0] ?? '';
 const stagedFolder = dispatchSource.split('fn staged_folder(')[1]?.split('\n    }')[0] ?? '';
@@ -338,7 +373,7 @@ check('enqueue alone never retires Saved or removes the last service work',
   /fun pendingSaved[\s\S]{0,230}pendingBatchPosts/.test(host) &&
   /Notifications.post\(c, e.id, notice\)[\s\S]{0,260}req.delivery/.test(posterSource));
 check('both copy paths wait for a pick on a confirmed missing grant',
-  (host.match(/val waitForPick = .*grantRevoked\(c, tree\)/g) || []).length === 2 &&
+  (host.match(/val waitForPick = (?:error == SafStorageManager\.UNPROVEN_TORRENT_COPY \|\|\s+)?.*grantRevoked\(c, tree\)/g) || []).length === 2 &&
   /fun grantRevoked[\s\S]{0,200}hasPersistedPermission/.test(host));
 const torrentControl = read('native/maglev-core/src/engine/control.rs');
 check('completed staged selections are reserved even outside the download slots',
@@ -385,7 +420,7 @@ check('live expansions check proposed bytes under admission before peer writes',
 check('changing Settings never clears tree-scoped size refusals',
   !storageMgr.includes('clearAllCopyTooBig') && host.includes('copyTooBigTree(c, key) != treeStr'));
 check('a removed row cannot register a completion from a captured poll',
-  /batchDoneLock.beginPoll\(\)[\s\S]{0,150}transferList\(\)/.test(host) &&
+  /batchDoneLock\.beginPoll\(\)\s*val raw = call \{ NativeCore\.nativeListTorrents\(\) \}\s*val newsLoad = NewsLoad\.read\(raw\)\s*val res = flagNotStarted\(raw\)/.test(host) &&
   host.includes('batchDoneLock.invalidate(key)') &&
   (host.match(/batchDoneLock.register\(key\) [\s\S]{0,250}noticeBatch.recordSaved/g) || []).length === 2);
 check('a removed row cannot recreate a missing-destination alert from the old poll',
@@ -402,7 +437,7 @@ check('both selection routes share the receipt and check current default and pic
   module_.includes('EngineHost.setIncludedFiles(id, indices)') &&
   (host.match(/changeSelection\(id,/g) || []).length === 2 &&
   /reopenPublication[\s\S]{0,450}refreshTargetSpace\(\)/.test(host) &&
-  /fun refreshTargetSpace\(\)[\s\S]{0,100}synchronized\(targetSpaceLock\)[\s\S]{0,120}freeSpace\(\)[\s\S]{0,150}targetFreeUpdate\(fs\)/.test(host));
+  /fun refreshTargetSpace\(\): Map<String, Any\?> = refreshTargetSpace\(capacityAdmission\(\)\)[\s\S]*?private fun refreshTargetSpace\(canPublish:[^\n]*synchronized\(targetSpaceLock\)[\s\S]{0,120}freeSpace\(\)[\s\S]{0,150}targetFreeUpdate\(fs\)/.test(host));
 check('removal reads the affected selection inside the lock and stale workers cannot restore its refusal',
   /synchronized\(selectionLock\)[\s\S]*nativeGetDetail[\s\S]*nativeRemoveFiles/.test(removal) &&
   /grantRevoked\(c, tree\)[\s\S]{0,170}synchronized\(selectionLock\)[\s\S]{0,180}selectionVersion\[id\] !== version[\s\S]{0,380}noteCopyFailure\(id/.test(host));

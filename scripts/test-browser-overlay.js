@@ -59,13 +59,22 @@ check('no shadows on the pills', !/shadow|elevation/.test(pills));
 
 console.log('floating sheets');
 const fl = read('components/browser/FloatingSheet.tsx');
-check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
-check('FloatingSheet is inset 16 px and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(fl) && /marginBottom: kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)/.test(fl));check('FloatingSheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(fl) && /accessibilityLabel="Close"/.test(fl) && /onRequestClose=\{onClose\}/.test(fl));
-check('FloatingSheet follows its content height and moves TalkBack focus', !/\n\s+height: /.test(fl) && /setAccessibilityFocus/.test(fl) && /accessibilityViewIsModal/.test(fl));
-check('FloatingSheet honours reduce motion', /m\.disabled/.test(fl));
-check('FloatingSheet hands TalkBack focus back to its opener once it is gone', /recentlyPressed\(\)/.test(fl) && /overlayOpened\(\)/.test(fl) && /returnFocusTo\(focusTarget\(returnRef\.current, openerRef\.current\), overlayRef\.current\)/.test(fl) && /scheduleOnRN\(gone\)/.test(fl));
+const sh = read('components/ui/Sheet.tsx');
+check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID', 'returnFocusRef'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
+check('FloatingSheet wraps Sheet with variant="floating" and no raw Modal', /<Sheet\b[\s\S]*?variant="floating"/.test(fl) && !/<Modal\b/.test(fl));
+check('Sheet floating variant is inset 16 px with radius.xl corners and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(sh) && /borderRadius: radius\.xl/.test(sh) && /const bottomMargin = isFloating \? \(kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)\) : 0/.test(sh) && /marginBottom: bottomMargin/.test(sh));
+check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{onClose\}/.test(sh));
+check('Sheet follows its content height and moves TalkBack focus', /setAccessibilityFocus/.test(sh) && /accessibilityViewIsModal/.test(sh));
+check('Sheet honours reduce motion', /m\.disabled/.test(sh));
+{
+  const strip = (sh.match(/<GestureDetector gesture=\{pan\}>([\s\S]*?)<\/GestureDetector>/) || [])[1] || '';
+  check('Sheet drag to close has one detector, on the handle and title strip only', (sh.match(/<GestureDetector\b/g) || []).length === 1 && /grabber/.test(strip) && /styles\.title/.test(strip));
+  check('Sheet body (scroll view, children, footer) has no close gesture', strip !== '' && !/children|ScrollView|footer/.test(strip) && (sh.match(/usePanGesture\(/g) || []).length === 1);
+}
+check('a canceled gesture never dismisses', /if \(!e\.canceled && shouldDismissSheet\(/.test(sh));
+check('Sheet hands TalkBack focus back to its opener once it is gone', /recentlyPressed\(\)/.test(sh) && /overlayOpened\(\)/.test(sh) && /returnFocusTo\(focusTarget\(returnRef\.current, openerRef\.current\), overlayRef\.current\)/.test(sh) && /scheduleOnRN\(unmount\)/.test(sh));
 // A card that opens by itself must not send focus to whatever was pressed last.
-for (const [f, re] of [['components/browser/PopupCard.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/StarPrompt.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/HighlightSheet.tsx', /returnFocusRef=\{null\}/]]) {
+for (const [f, re] of [['components/browser/PopupCard.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/HighlightSheet.tsx', /returnFocusRef=\{null\}/]]) {
   check(`${f} opens by itself and gives no focus back`, re.test(read(f)));
 }
 check('FoundDownload cards give no focus back', (read('components/browser/FoundDownload.tsx').match(/<FloatingSheet[^>]*returnFocusRef=\{null\}/g) || []).length === 2);
@@ -81,7 +90,8 @@ check('FoundDownload cards give no focus back', (read('components/browser/FoundD
 }
 check('FloatingSheet has no hex colour and no shadow', !HEX.test(fl) && !/shadow|elevation/.test(fl));
 check('the quiet note row uses a PixelIcon and has no tinted fill', /<PixelIcon name="about"/.test(fl) && !/alpha\(/.test(fl));
-check('Sheet itself is untouched in kind: still exports Sheet', /export function Sheet\b/.test(read('components/ui/Sheet.tsx')));
+check('FloatingSheet keeps NoteRow and afterSheetCloses exports', /export function NoteRow\b/.test(fl) && /export function afterSheetCloses\b/.test(fl));
+check('Sheet itself is untouched in kind: still exports Sheet', /export function Sheet\b/.test(sh));
 
 for (const f of ['FoundDownload', 'StreamSheet', 'BatchSheet']) {
   const src = read(`components/browser/${f}.tsx`);

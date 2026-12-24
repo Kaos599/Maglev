@@ -685,14 +685,79 @@ object SafStorageManager {
     }
 
     /** What [copyTorrentFileIntoTree] did. [writtenRel] is the path in the tree the file now has. */
-    data class FileCopy(val error: String?, val writtenRel: String?, val notWhole: Boolean = false)
+    data class FileCopy(
+        val error: String?, val writtenRel: String?, val notWhole: Boolean = false,
+        val proof: TorrentDocumentProof? = null, val cancelled: Boolean = false,
+        val unproven: Boolean = false,
+    )
+
+    internal const val UNPROVEN_TORRENT_COPY =
+        "Couldn't verify the saved file in this folder. The phone copy is kept. Move the torrent to another folder to finish saving."
+
+    /** Tree and source path are stored with each receipt, independently of the UI path hints. */
+    internal data class TorrentPublicationKey(val tree: String, val relativePath: String)
+
+    internal data class TorrentPublicationReceipt(val path: String, val proof: TorrentDocumentProof? = null) {
+        val unresolved: Boolean get() = proof == null
+    }
+
+    internal fun torrentProofsInTree(
+        receipts: Map<TorrentPublicationKey, TorrentPublicationReceipt>, recordedTree: String, deliveryTree: String,
+    ): Map<TorrentPublicationKey, TorrentDocumentProof> {
+        if (recordedTree != deliveryTree) return emptyMap()
+        return buildMap {
+            for ((key, receipt) in receipts) {
+                if (key.tree == recordedTree) receipt.proof?.let { put(key, it) }
+            }
+        }
+    }
+
+    internal fun torrentPublicationResult(outcome: CopyOutcome, path: String?): FileCopy {
+        val unproven = !outcome.cancelled && (
+            (outcome.error == null && outcome.torrentProof == null) ||
+                (outcome.error != null && (outcome.createdThisAttempt != null ||
+                    outcome.unresolvedThisAttempt != null || outcome.unresolvedFallback != null))
+            )
+        return FileCopy(
+            outcome.error ?: UNPROVEN_TORRENT_COPY.takeIf { unproven },
+            path, outcome.notWhole, outcome.torrentProof, outcome.cancelled, unproven,
+        )
+    }
+
+    /** A URI alone does not prove ownership when a provider reuses document IDs. */
+    data class TorrentDocumentProof(
+        val uri: String, val device: Long, val inode: Long, val size: Long, val modified: Long, val changed: Long,
+        val changedNanos: Long = -1L,
+    ) {
+        internal fun sameFile(other: TorrentDocumentProof?): Boolean =
+            other != null && device == other.device && inode == other.inode
+
+        internal fun canDelete(current: TorrentDocumentProof?): Boolean = this == current
+    }
+
+    private fun torrentDocumentProof(context: Context, uri: Uri): TorrentDocumentProof? = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
+            val stat = Os.fstat(fd.fileDescriptor)
+            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_ino == 0L) null
+            else TorrentDocumentProof(uri.toString(), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime, stat.st_ctime,
+                if (android.os.Build.VERSION.SDK_INT >= 27) stat.st_ctim.tv_nsec else -1L)
+        }
+    }.getOrNull()
+
+    /** Explicit removal only. SAF has no atomic compare-and-delete for a reused document URI. */
+    fun deleteProvenTorrentDocument(context: Context, tree: Uri, proof: TorrentDocumentProof): Boolean {
+        if (!hasPersistedPermission(context, tree)) return false
+        val uri = Uri.parse(proof.uri)
+        if (uri.authority != tree.authority) return false
+        if (!proof.canDelete(torrentDocumentProof(context, uri))) return false
+        return deleteDocument(context, uri)
+    }
 
     /**
      * Copies one torrent file into the tree at [relativePath] and never replaces a file Maglev didn't write. [earlier]
-     * is the tree path an earlier run of this same copy recorded for this file: only that file may be skipped (same
-     * size) or replaced (a copy that was cut short). Anything else at the target, a file of the user's or a folder,
-     * stays untouched and the copy gets a free name (`Movie (1).mkv`). [record] is told the path about to be written,
-     * before the rename, so a copy killed right after it is still recognised as Maglev's own. Blocking, call from IO.
+     * is a path hint from an earlier run. An exact byte match can be reused. A mismatched document stays in place
+     * and the copy gets a free name. [record] can refuse publication before the provider writes the final document.
+     * The path hint supports restart recovery. Only an identity receipt can authorize deletion. Call from IO.
      */
     fun copyTorrentFileIntoTree(
         context: Context,
@@ -700,15 +765,16 @@ object SafStorageManager {
         relativePath: String,
         source: File,
         earlier: String?,
-        record: (String) -> Unit,
+        record: (String) -> Boolean,
         cache: SafDocumentCache? = null,
+        earlierProof: TorrentDocumentProof? = null,
     ): FileCopy {
-        val (first, createFailed) = copyTorrentFileOnce(context, treeUri, relativePath, source, earlier, record, cache)
+        val (first, createFailed) = copyTorrentFileOnce(context, treeUri, relativePath, source, earlier, record, cache, earlierProof)
         if (!createFailed || cache == null) return first
         // A folder renamed or deleted in a file manager during the copy leaves the cached handle pointing at nothing,
         // so every later file in it would fail to be created. Forget what the cache knows and walk the path once more.
         cache.invalidateDir("")
-        return copyTorrentFileOnce(context, treeUri, relativePath, source, earlier, record, cache).first
+        return copyTorrentFileOnce(context, treeUri, relativePath, source, earlier, record, cache, earlierProof).first
     }
 
     /** One walk and copy for [copyTorrentFileIntoTree]; the flag is true when the file couldn't be created in its folder. */
@@ -718,8 +784,9 @@ object SafStorageManager {
         relativePath: String,
         source: File,
         earlier: String?,
-        record: (String) -> Unit,
+        record: (String) -> Boolean,
         cache: SafDocumentCache?,
+        earlierProof: TorrentDocumentProof?,
     ): Pair<FileCopy, Boolean> {
         fun done(c: FileCopy) = c to false
         if (!source.exists()) return done(FileCopy("Missing file: $relativePath", null))
@@ -746,8 +813,14 @@ object SafStorageManager {
             if (cache != null) cache.findChildIgnoreCase(context, dir, dirKey, it)
             else findChildIgnoreCase(context, dir, it)?.let { doc -> SafTreeCache.Entry(doc, doc.name ?: it) }
         }?.takeIf { it.node.isFile }
+        val provenOld = earlierProof?.takeIf { proof ->
+            ownEntry?.node?.uri?.toString() == proof.uri && torrentDocumentProof(context, Uri.parse(proof.uri)) == proof
+        }
+        if (ownEntry != null && earlierProof != null && ownEntry.node.uri.toString() == earlierProof.uri && provenOld == null) {
+            return done(FileCopy(UNPROVEN_TORRENT_COPY, relOf(ownEntry.name), unproven = true))
+        }
         if (ownEntry != null && sameBytes(context, ownEntry.node, source)) {
-            return done(FileCopy(null, relOf(ownEntry.name)))
+            return done(FileCopy(null, relOf(ownEntry.name), proof = provenOld))
         }
         // A file already there with the very same bytes (read in before the download, or put there by the user) needs
         // no second copy. Equal size alone proves nothing, so a different file keeps its name and this one gets a free name.
@@ -762,12 +835,12 @@ object SafStorageManager {
         }
         val out = placeCopy(
             context, dir, targetLeaf, source, replaceExisting = false, pendingKey = null,
-            ownName = ownEntry?.name,
             onTarget = { record(relOf(it)) },
             cache = cache,
             dirKey = dirKey,
         )
-        return if (out.error != null) (FileCopy(out.error, null, out.notWhole) to out.createFailed) else done(FileCopy(null, relOf(out.name ?: targetLeaf)))
+        val rel = if (out.error == null && !out.cancelled) relOf(out.name ?: targetLeaf) else null
+        return torrentPublicationResult(out, rel) to out.createFailed
     }
 
     /** What [copyNewFileIntoTree] did. [error] is null on success; [uri] and [name] name the document it created. */
@@ -786,6 +859,8 @@ object SafStorageManager {
         /** A second retained document when rename and its direct-write fallback both failed. */
         val unresolvedThisAttempt: Uri? = null,
         val unresolvedFallback: Uri? = null,
+        val torrentProof: TorrentDocumentProof? = null,
+        val cancelled: Boolean = false,
     )
 
     /** A deletion attempt, even a failed one, ends this attempt's proof of ownership. */
@@ -1045,8 +1120,13 @@ object SafStorageManager {
         dirKey: String = "",
         pendingKey: String? = null,
         onProgress: ((Long) -> Unit)? = null,
+        proveTorrent: Boolean = false,
     ): CopyOutcome {
         val target = dir.createFile(mimeFor(name), name) ?: return CopyOutcome("Couldn't create $name in your folder.", null, null, createFailed = true)
+        val origin = if (proveTorrent) torrentDocumentProof(context, target.uri) else null
+        fun proof() = origin?.let { initial ->
+            torrentDocumentProof(context, target.uri)?.takeIf(initial::sameFile)
+        }
         val actualName = target.name ?: name
         cache?.putChild(dirKey, actualName, target)
         // Marked as Maglev's own before any byte goes in, so a run after process death checks this exact document.
@@ -1061,7 +1141,7 @@ object SafStorageManager {
             // one, so the next run checks this same document and makes no second copy. Any other failure goes.
             var retained = true
             if (!written.unreadable) {
-                val deleted = try { target.delete() } catch (_: Exception) { false }
+                val deleted = !proveTorrent && try { target.delete() } catch (_: Exception) { false }
                 if (deleted) {
                     retained = false
                     cache?.removeChild(dirKey, actualName)
@@ -1070,9 +1150,10 @@ object SafStorageManager {
             }
             return CopyOutcome(written.error, null, null, notWhole = written.short,
                 createdThisAttempt = currentAttemptDocument(target.uri, removed = !retained, deletionAttempted = !written.unreadable),
-                unresolvedThisAttempt = target.uri.takeIf { retained && !written.unreadable })
+                unresolvedThisAttempt = target.uri.takeIf { retained && !written.unreadable },
+                torrentProof = if (written.unreadable) proof() else null)
         }
-        return CopyOutcome(null, target.uri, actualName, createdThisAttempt = target.uri)
+        return CopyOutcome(null, target.uri, actualName, createdThisAttempt = target.uri, torrentProof = proof())
     }
 
     /** A temp may need a second full write. Keep its reservation until the final copy is published. */
@@ -1095,22 +1176,19 @@ object SafStorageManager {
         source: File,
         replaceExisting: Boolean,
         pendingKey: String?,
-        ownName: String? = null,
-        onTarget: ((String) -> Unit)? = null,
+        onTarget: ((String) -> Boolean)? = null,
         cache: SafDocumentCache? = null,
         dirKey: String = "",
         onProgress: ((written: Long, admissionCredit: Long) -> Unit)? = null,
     ): CopyOutcome {
-        // [ownName] is Maglev's own earlier copy of this file: the one existing file that may be replaced.
         fun targetName(): String = when {
             replaceExisting -> name
-            ownName != null -> ownName
             cache != null -> FreeName.pick(name) { cache.hasChild(context, dir, dirKey, it) }
             else -> FreeName.pick(name) { dir.findFile(it) != null }
         }
         // Removes the old file of the same name, never a folder.
         fun clearTarget(target: String): String? {
-            if (!replaceExisting && ownName == null) return null
+            if (!replaceExisting) return null
             val oldEntry = if (cache != null) {
                 cache.findChildExact(context, dir, dirKey, target)
             } else {
@@ -1139,6 +1217,8 @@ object SafStorageManager {
         val actualTmpName = tmp.name ?: tmpName
         cache?.putChild(dirKey, actualTmpName, tmp)
         val tmpKey = tmp.uri.toString()
+        val origin = if (onTarget != null) torrentDocumentProof(context, tmp.uri) else null
+        fun proof(uri: Uri) = origin?.let { initial -> torrentDocumentProof(context, uri)?.takeIf(initial::sameFile) }
         StorageManager.recordTemp(context, tmpKey, pendingKey)
 
         val canRename = renameSupported(context, tmp.uri)
@@ -1152,9 +1232,9 @@ object SafStorageManager {
                 // Refresh this directory's listing under the lock so concurrent jobs can't leave stale entries.
                 cache?.invalidateChildren(dirKey)
                 val target = targetName()
-                onTarget?.invoke(target)
+                if (onTarget?.invoke(target) == false) return@synchronized CopyOutcome(null, null, null, cancelled = true)
                 clearTarget(target)?.let { return CopyOutcome(it, null, null) }
-                writeDirect(context, dir, target, source, cache, dirKey, pendingKey, reportProgress)
+                writeDirect(context, dir, target, source, cache, dirKey, pendingKey, reportProgress, proveTorrent = onTarget != null)
             }
         }
 
@@ -1181,7 +1261,10 @@ object SafStorageManager {
                 return@synchronized CopyOutcome("Couldn't record the file in your folder.", null, null,
                     unresolvedThisAttempt = tmp.uri.takeUnless { removed })
             }
-            onTarget?.invoke(target)
+            if (onTarget?.invoke(target) == false) {
+                // Leave a marked temporary file for the normal sweep. A SAF check cannot bind a later delete to its identity.
+                return@synchronized CopyOutcome(null, null, null, cancelled = true)
+            }
             clearTarget(target)?.let {
                 // The old file is still there, so nothing was lost; the source also stays until a copy succeeds.
                 if (removeTemp(context, tmpKey)) cache?.removeChild(dirKey, actualTmpName)
@@ -1190,26 +1273,30 @@ object SafStorageManager {
             val renamed = try { DocumentsContract.renameDocument(context.contentResolver, tmp.uri, target) } catch (_: Exception) { null }
             if (renamed != null) {
                 if (!StorageManager.forgetTemp(context, tmpKey)) return@synchronized CopyOutcome(
-                    "Couldn't record the saved file. Check your folder.", null, null, unresolvedThisAttempt = renamed,
+                    "Couldn't record the saved file. Check your folder.", null, null, unresolvedThisAttempt = renamed, torrentProof = proof(renamed),
                 )
                 val finalDoc = DocumentFile.fromSingleUri(context, renamed)
                 val finalName = finalDoc?.name ?: target
                 cache?.removeChild(dirKey, actualTmpName)
                 if (finalDoc != null) cache?.putChild(dirKey, finalName, finalDoc) else cache?.invalidateChildren(dirKey)
-                return@synchronized CopyOutcome(null, renamed, finalName, createdThisAttempt = renamed)
+                return@synchronized CopyOutcome(null, renamed, finalName, createdThisAttempt = renamed, torrentProof = proof(renamed))
             }
             // A provider can fail the call after doing the rename: the temp then already has its final name.
             val now = DocumentFile.fromSingleUri(context, tmp.uri)
             val nowName = now?.name
             if (now != null && nowName != null && !SafCopyTemp.isTempName(nowName)) {
                 if (!StorageManager.forgetTemp(context, tmpKey)) return@synchronized CopyOutcome(
-                    "Couldn't record the saved file. Check your folder.", null, null, unresolvedThisAttempt = now.uri,
+                    "Couldn't record the saved file. Check your folder.", null, null, unresolvedThisAttempt = now.uri, torrentProof = proof(now.uri),
                 )
                 cache?.removeChild(dirKey, actualTmpName)
                 cache?.putChild(dirKey, nowName, now)
-                return@synchronized CopyOutcome(null, now.uri, nowName, createdThisAttempt = now.uri)
+                return@synchronized CopyOutcome(null, now.uri, nowName, createdThisAttempt = now.uri, torrentProof = proof(now.uri))
             }
-            val direct = writeDirect(context, dir, target, source, cache, dirKey, pendingKey, reportProgress)
+            if (onTarget?.invoke(target) == false) {
+                // Leave a marked temporary file for the normal sweep. A SAF check cannot bind a later delete to its identity.
+                return@synchronized CopyOutcome(null, null, null, cancelled = true)
+            }
+            val direct = writeDirect(context, dir, target, source, cache, dirKey, pendingKey, reportProgress, proveTorrent = onTarget != null)
             if (direct.error == null) {
                 val removedTemp = removeTemp(context, tmpKey)
                 if (removedTemp) cache?.removeChild(dirKey, actualTmpName)
@@ -1220,7 +1307,7 @@ object SafStorageManager {
             StorageManager.forgetTemp(context, tmpKey)
             return@synchronized CopyOutcome("Couldn't finish saving $target in your folder. The copy is kept as $actualTmpName.", null, null,
                 createdThisAttempt = direct.createdThisAttempt, unresolvedThisAttempt = tmp.uri,
-                unresolvedFallback = direct.unresolvedThisAttempt)
+                unresolvedFallback = direct.unresolvedThisAttempt, torrentProof = direct.torrentProof)
         }
         // Checked again under its final name before the caller frees the phone copy or marks it copied, outside the
         // folder lock, since reading a card can be slow.
@@ -1236,7 +1323,7 @@ object SafStorageManager {
         val label = placed.name ?: first
         // Proven cut off, and Maglev just made it, so it goes; when it can't be deleted, the mark stays and the next run
         // checks it again. One that can't be read back may well be whole, so it stays with its mark for the next run.
-        val removed = found == Landed.SHORT && deleteDocument(context, placedUri)
+        val removed = found == Landed.SHORT && onTarget == null && deleteDocument(context, placedUri)
         if (removed) {
             pendingKey?.let { StorageManager.clearPendingFinal(context, it) }
             cache?.invalidateChildren(dirKey)
@@ -1244,6 +1331,7 @@ object SafStorageManager {
         return CopyOutcome(if (found == Landed.SHORT) notWhole(label) else unreadable(label), null, null,
             notWhole = found == Landed.SHORT,
             createdThisAttempt = currentAttemptDocument(placed.createdThisAttempt, removed, deletionAttempted = found == Landed.SHORT),
+            torrentProof = if (found == Landed.UNREADABLE) placed.torrentProof else null,
             unresolvedThisAttempt = placed.unresolvedThisAttempt
                 ?: placed.createdThisAttempt.takeIf { found == Landed.SHORT && !removed })
     }

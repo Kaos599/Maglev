@@ -430,7 +430,7 @@ fn torrent_removal_discards_a_gate_verdict_from_a_replaced_handle() {
 fn finish_admission_tick(engine: &MaglevEngine, snapshot: Vec<Handle20>) {
     engine.run(OP_TIMEOUT, async {
         let _tick = engine.tick_lock.lock().await;
-        engine.plan_from_handles(snapshot, HashSet::new(), Duration::ZERO).await;
+        engine.plan_from_handles(snapshot, HashSet::new(), Duration::ZERO, true).await;
     }).unwrap();
 }
 
@@ -710,6 +710,109 @@ fn initial_admission_outlives_a_cancelled_waiter() {
         assert!(engine.meta.lock().contains(&id));
         assert!(engine.admitting.lock().is_empty());
     });
+}
+
+#[test]
+fn restrictive_rule_does_not_fill_a_torrent_slot() {
+    let base = std::env::temp_dir().join(format!("maglev-restrict-torrent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let sess = base.join("session");
+    let dl = base.join("dl");
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    // Only the rule changes below can run the scheduler.
+    let engine = MaglevEngine::new_with_periodic_tick(
+        cfg,
+        sess.to_str().unwrap(),
+        dl.to_str().unwrap(),
+        crate::news::Staging::Direct,
+        false,
+    )
+    .unwrap();
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+
+    let path = base.join("queued.torrent");
+    std::fs::write(
+        &path,
+        b"d4:infod6:lengthi16384e4:name5:a.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee",
+    )
+    .unwrap();
+    let operation = async {
+        let r = engine.resolve_source(&Source::File(path.to_string_lossy().into_owned()), "", None).await?;
+        let id = r.info_hash.clone();
+        engine.meta.lock().insert(
+            &id,
+            TorrentMeta { added_at: now_secs(), timing: Timing::new(), queued: true, ..Default::default() },
+        );
+        engine.add_resolved(&r, &AddOptions::default()).await?;
+        Ok::<_, EngineError>(id)
+    };
+    let id = engine.run(OP_TIMEOUT, operation).unwrap().unwrap();
+    let h = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
+    engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+    assert!(!is_running(rq_state(&h.stats())));
+
+    // Offline is a real restrictive rule for links. It must not spend a free torrent slot.
+    engine.set_transfers_allowed(false, "offline").unwrap();
+    assert!(engine.meta.lock().get(&id).unwrap().queued, "restrictive send dequeued a torrent");
+    assert!(!is_running(rq_state(&h.stats())), "restrictive send started a torrent");
+
+    engine.set_transfers_allowed(true, "offline").unwrap();
+    assert!(!engine.meta.lock().get(&id).unwrap().queued);
+    assert!(is_running(rq_state(&h.stats())), "ordinary allow still fills the slot");
+    engine.set_transfers_allowed(false, "wifi_only").unwrap();
+    assert!(!is_running(rq_state(&h.stats())), "restrictive send pauses an affected torrent before returning");
+    assert_eq!(engine.meta.lock().get(&id).unwrap().paused_by.as_deref(), Some("wifi_only"));
+
+    // The current set can already exclude a reason while its old pause still owns the row.
+    // An unrelated restrictive tick must leave the lift to a normal, storage-admitted pass.
+    engine.blocked.lock().retain(|tag| tag != "wifi_only");
+    engine.set_transfers_allowed(false, "offline").unwrap();
+    assert!(h.is_paused());
+    assert_eq!(engine.meta.lock().get(&id).unwrap().paused_by.as_deref(), Some("wifi_only"));
+
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn setting_a_health_hold_does_not_fill_the_freed_torrent_slot() {
+    let base = std::env::temp_dir().join(format!("maglev-health-hold-{}-{}", std::process::id(), now_ms()));
+    let session = base.join("session");
+    let output = base.join("downloads");
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"max_active_downloads":1}"#;
+    let engine = MaglevEngine::new_with_periodic_tick(
+        cfg, session.to_str().unwrap(), output.to_str().unwrap(), crate::news::Staging::Direct, false,
+    ).unwrap();
+
+    let add = |name: &str| {
+        let path = base.join(format!("{name}.torrent"));
+        let torrent = format!("d4:infod6:lengthi16384e4:name5:{name}12:piece lengthi16384e6:pieces20:01234567890123456789ee");
+        std::fs::write(&path, torrent).unwrap();
+        let id = engine.add_torrent(path.to_str().unwrap(), r#"{"sort":false}"#).unwrap().id;
+        let handle = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
+        engine.run(OP_TIMEOUT, handle.wait_until_initialized()).unwrap().unwrap();
+        (id, handle)
+    };
+    let a = add("a.bin");
+    let b = add("b.bin");
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let ((active_id, active), (queued_id, queued)) = if is_running(rq_state(&a.1.stats())) { (a, b) } else { (b, a) };
+    assert!(is_running(rq_state(&active.stats())));
+    assert!(queued.is_paused());
+    assert!(engine.meta.lock().get(&queued_id).unwrap().queued);
+
+    engine.set_health(&active_id, HEALTH_STORAGE_FULL).unwrap();
+    assert!(active.is_paused(), "the health hold must pause the affected torrent");
+    assert_eq!(engine.meta.lock().get(&active_id).unwrap().paused_by.as_deref(), Some(HEALTH_STORAGE_FULL));
+    assert!(queued.is_paused(), "setting a health hold started an unrelated queued torrent");
+    assert!(engine.meta.lock().get(&queued_id).unwrap().queued);
+
+    engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+    assert!(is_running(rq_state(&queued.stats())), "an ordinary tick still fills the slot");
+    assert!(active.is_paused(), "the ordinary tick must preserve the health hold");
+    engine.shutdown().unwrap();
+    drop((active, queued, engine));
+    std::fs::remove_dir_all(&base).unwrap();
 }
 
 #[test]
@@ -3103,7 +3206,7 @@ fn startup_restore_tick_before_retry_keeps_settings() {
     engine.retry_saved(&id, hash, Some(bytes.into())).unwrap();
     assert!(engine.find(hash).is_some());
     assert!(!engine.session.is_restore_deferred(&id));
-    engine.run(OP_TIMEOUT, engine.tick_from_snapshot(before, Duration::ZERO)).unwrap();
+    engine.run(OP_TIMEOUT, engine.tick_from_snapshot(before, Duration::ZERO, true)).unwrap();
     assert_eq!(engine.meta.lock().get(&id).map(|m| m.added_at), Some(1));
     drop(guard);
     engine.shutdown().unwrap();
@@ -3160,7 +3263,7 @@ fn startup_restore_same_hash_move_rejects_old_handle() {
     engine.run(OP_TIMEOUT, async {
         let _tick = engine.tick_lock.lock().await;
         engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
-        engine.readd_at(&id, bytes, Some(vec![]), folder.clone()).await.unwrap();
+        engine.readd_at(&id, bytes, Some(vec![]), folder.clone(), None).await.unwrap();
     }).unwrap();
     let new = engine.find(hash).unwrap();
     assert_eq!(old.id(), new.id());
@@ -3441,3 +3544,77 @@ fn startup_restore_confirm_recheck_cleanup_respects_storage() {
 }
 
 mod recheck_publication;
+
+#[test]
+fn news_legacy_restore_verifies_existing_selection_without_credit() {
+    let (engine, base, id, h) = finished_torrent("news-legacy-check");
+    engine.shutdown().unwrap();
+    drop(h);
+    drop(engine);
+
+    let session = base.join("session");
+    // Simulate an installation predating both receipts and finish timestamps.
+    let mut meta = crate::meta::MetaStore::load(&session);
+    meta.get_mut(&id).unwrap().timing.finished_at = 0;
+    meta.save().unwrap();
+    drop(meta);
+    for file in [crate::file_health::SIDECAR_FILE, "maglev-news-torrents.json", "maglev-news-recovery.json"] {
+        let path = session.join(file);
+        if path.exists() {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new(cfg, session.to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let restored = wait_added(&engine, hash).unwrap();
+    engine.run(Duration::from_secs(20), restored.wait_until_initialized()).unwrap().unwrap();
+    assert!(real_finished(&restored, &restored.stats()));
+    let snapshot = engine.news_pending();
+    assert_eq!(snapshot["settled"], serde_json::json!([id]));
+    assert_eq!(snapshot["receipts"], serde_json::json!([]));
+    assert_eq!(snapshot["staged"], serde_json::json!([]));
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn news_staged_recheck_settles_import_without_credit() {
+    let base = std::env::temp_dir().join(format!("maglev-news-import-{}-{}", std::process::id(), now_ms()));
+    let session = base.join("session");
+    let stage = base.join("Staging");
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new_with_staging(
+        cfg, session.to_str().unwrap(), stage.to_str().unwrap(), crate::news::Staging::Root(stage.clone()),
+    ).unwrap();
+    let pieces = std::array::from_fn(|i| vec![i as u8 + 1; 16_384]);
+    let torrent = base.join("import.torrent");
+    std::fs::write(&torrent, three_file_torrent(&pieces)).unwrap();
+    let opts = r#"{"paused":true,"sort":false,"keep_missing_files":true}"#;
+    let id = engine.add_torrent(torrent.to_str().unwrap(), opts).unwrap().id;
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let handle = engine.find(hash).unwrap();
+    engine.run(OP_TIMEOUT, handle.wait_until_initialized()).unwrap().unwrap();
+    assert!(!real_finished(&handle, &handle.stats()));
+    let dir = handle.output_folder().to_path_buf();
+    drop(handle);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // The Android tree import fills staging before calling nativeRecheck.
+    std::fs::write(dir.join("a.bin"), &pieces[0]).unwrap();
+    engine.recheck(&id, false).unwrap();
+    assert_eq!(engine.news_pending()["settled"], serde_json::json!([]));
+    std::fs::write(dir.join("b.bin"), &pieces[1]).unwrap();
+    std::fs::write(dir.join("c.bin"), &pieces[2]).unwrap();
+    engine.recheck(&id, false).unwrap();
+    let checked = engine.find(hash).unwrap();
+    assert!(real_finished(&checked, &checked.stats()));
+    let snapshot = engine.news_pending();
+    assert_eq!(snapshot["receipts"], serde_json::json!([]));
+    assert_eq!(snapshot["staged"], serde_json::json!([]));
+    assert_eq!(snapshot["settled"], serde_json::json!([id]), "verified import cannot release staging");
+    engine.shutdown().unwrap();
+    drop(checked);
+    drop(engine);
+    std::fs::remove_dir_all(base).unwrap();
+}

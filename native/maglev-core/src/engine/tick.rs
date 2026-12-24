@@ -332,6 +332,15 @@ impl MaglevEngine {
 
     /// One governance pass: refresh counters, plan, apply, persist.
     pub async fn tick(&self) {
+        self.tick_with_starts(true).await;
+    }
+
+    /// A restrictive JNI call can overlap reminder delivery. Apply pauses using the existing tick lock.
+    pub(super) async fn enforce_transfer_holds(&self) {
+        self.tick_with_starts(false).await;
+    }
+
+    async fn tick_with_starts(&self, allow_starts: bool) {
         let _guard = self.tick_lock.lock().await;
         // Wall-clock time since the previous pass, however it was triggered.
         let elapsed = {
@@ -340,11 +349,13 @@ impl MaglevEngine {
             *last = Instant::now();
             d
         };
-        self.tick_from_snapshot(self.handles(), elapsed).await;
+        self.tick_from_snapshot(self.handles(), elapsed, allow_starts).await;
     }
 
     /// The caller holds tick_lock. Session membership can change after the snapshot.
-    pub(super) async fn tick_from_snapshot(&self, mut handles: Vec<Handle20>, elapsed: Duration) {
+    pub(super) async fn tick_from_snapshot(
+        &self, mut handles: Vec<Handle20>, elapsed: Duration, allow_starts: bool,
+    ) {
         // A manual restore installs a paused handle before its storage check finishes.
         // Keep it out of both the file gates and the scheduler until the handoff.
         if self.session.has_deferred_restores() {
@@ -353,8 +364,10 @@ impl MaglevEngine {
         // Torrents whose check hasn't ended yet and that hold files of Maglev's own: judged first, and left out of
         // the plan until they are.
         let gated = self.run_gates(&handles).await;
-        self.release_seed_stops(&handles, &gated);
-        self.plan_from_handles(handles, gated, elapsed).await;
+        if allow_starts {
+            self.release_seed_stops(&handles, &gated);
+        }
+        self.plan_from_handles(handles, gated, elapsed, allow_starts).await;
     }
 
     /// Called under tick_lock. Neither the handle snapshot nor its file gates cover later adds.
@@ -363,12 +376,17 @@ impl MaglevEngine {
         handles: Vec<Handle20>,
         gated: HashSet<String>,
         elapsed: Duration,
+        allow_starts: bool,
     ) {
         let now = now_secs();
         let cfg = self.config.lock().clone();
         let blocked = self.blocked.lock().clone();
         // URL downloads follow the same governance reasons as torrents.
-        self.downloads.set_blocked(&blocked);
+        if allow_starts {
+            self.downloads.set_blocked(&blocked);
+        } else {
+            self.downloads.enforce_blocks(&blocked);
+        }
         let metered = self.network_metered.load(Ordering::Relaxed);
         self.downloads.account(elapsed, metered);
         let mut facts: Vec<TorrentFacts> = Vec::with_capacity(handles.len());
@@ -638,7 +656,11 @@ impl MaglevEngine {
         }
 
         // `offline` pauses URL downloads only; torrents wait for peers on their own.
-        let actions = plan(&facts, &cfg.scheduler(), &torrent_blocked(&blocked));
+        let mut actions = plan(&facts, &cfg.scheduler(), &torrent_blocked(&blocked));
+        if !allow_starts {
+            // Queue and park can clear an existing pause tag. Leave all slot decisions to an ordinary pass.
+            actions.retain(|action| matches!(action, Action::Pause { .. }));
+        }
         let structural = !actions.is_empty() || !gave_up.is_empty();
         for a in actions {
             self.apply_action(a, &by_id, &snap_gen).await;

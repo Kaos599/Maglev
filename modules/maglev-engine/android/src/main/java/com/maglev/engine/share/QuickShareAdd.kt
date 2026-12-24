@@ -60,7 +60,7 @@ object QuickShareAdd {
      * URI is copied into the cache while the activity still holds the read grant. Null when it cannot be read.
      */
     fun localize(c: Context, source: String): String? {
-        if (source.startsWith("file://", ignoreCase = true)) return Uri.parse(source).path
+        if (source.startsWith("file://", ignoreCase = true)) return readableTorrentPath(Uri.parse(source).path)
         if (!source.startsWith("content://", ignoreCase = true)) return null
         return try {
             val dir = File(c.cacheDir, "torrents").also { it.mkdirs() }
@@ -87,7 +87,7 @@ object QuickShareAdd {
 
     /** True when the file or content address opens for reading. A torrent that opens but is not one is a different failure. */
     fun canOpen(c: Context, source: String): Boolean = try {
-        if (source.startsWith("file://", ignoreCase = true)) Uri.parse(source).path?.let { File(it).canRead() } ?: false
+        if (source.startsWith("file://", ignoreCase = true)) readableTorrentPath(Uri.parse(source).path) != null
         else c.contentResolver.openInputStream(Uri.parse(source))?.use { true } ?: false
     } catch (e: Exception) {
         false
@@ -285,6 +285,9 @@ object QuickShareAdd {
         c: Context, cls: ShareClass, localTorrent: String?, signedIn: Boolean = false, paused: Boolean = false,
         knownInfo: Info? = null, repairHash: String? = null, restorePauseEpoch: Long? = null,
     ): Outcome {
+        if (cls.kind == ShareKind.TORRENT_FILE && needsTorrentRepick(cls.source, localTorrent) {
+                canOpen(c, cls.source.orEmpty())
+            }) return Outcome(false, "FILE_UNREADABLE", false, false)
         if (!startEngine(c)) return Outcome(false, "ENGINE_UNAVAILABLE", false, false)
         // Automatic adds also need a filename before claiming a destination. No cookies before a tap.
         val url = cls.source.orEmpty()

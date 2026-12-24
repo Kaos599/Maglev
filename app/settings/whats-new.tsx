@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import { maglevEngine } from 'maglev-engine';
+import React, { useEffect, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import Constants from 'expo-constants';
@@ -16,6 +17,9 @@ export default function WhatsNewSettings() {
   const s = useMemo(() => makeStyles(colors), [colors]);
   const version = Constants.expoConfig?.version ?? '';
   const sections = useMemo(() => parseReleaseNotes(RELEASE_NOTES[version] ?? ''), [version]);
+  useEffect(() => {
+    if (sections.length) void maglevEngine.noteNewsUse('notes');
+  }, [sections]);
   return (
     <SettingsPage title={aboutExtrasCopy.releaseNotesFor(version || '—')}>
       <Stack.Screen options={{ headerShown: false }} />

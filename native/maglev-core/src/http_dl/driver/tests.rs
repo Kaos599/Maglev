@@ -873,6 +873,41 @@ fn tag_of(d: &Arc<Downloads>, id: &str) -> Option<String> {
 }
 
 #[test]
+fn restrictive_rule_holds_links_without_lifting_or_filling_slots() {
+    let (rt, dir) = (rt(), tmp("restrict-links"));
+    let d = manager(&rt, &dir, &[]);
+    d.set_target_free(TARGET_NOT_STAGING);
+    put(&d, "dl_blocked", State::Resolving, |_| {});
+    put(&d, "dl_queued", State::Queued, |r| r.allowed_anyway = true);
+    put(&d, "dl_held", State::Paused(PauseReason::Network), |r| {
+        r.allowed_anyway = true;
+        r.paused_tag = Some("wifi_only".into());
+    });
+
+    // Do not let deliberately queued fake network tasks run after a start.
+    let (started, waiting) = std::sync::mpsc::channel();
+    let (release, worker) = std::sync::mpsc::channel::<()>();
+    rt.spawn(async move {
+        started.send(()).unwrap();
+        let _ = worker.recv();
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    d.enforce_blocks(&tags(&["battery"]));
+    assert_eq!(d.state_of("dl_blocked"), Some(State::Paused(PauseReason::Battery)));
+    assert_eq!(d.state_of("dl_queued"), Some(State::Queued), "restrictive send filled a free slot");
+    assert_eq!(d.state_of("dl_held"), Some(State::Paused(PauseReason::Network)));
+    assert_eq!(tag_of(&d, "dl_held").as_deref(), Some("wifi_only"));
+    assert!(d.inner.lock().live.values().all(|l| l.task.is_none()));
+
+    d.set_blocked(&tags(&["battery"]));
+    assert_eq!(d.state_of("dl_queued"), Some(State::Downloading), "ordinary pump fills the slot");
+    d.shutdown();
+    drop(release);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_cleared_reason_with_another_still_blocking_ends_paused_not_queued() {
     let (rt, dir) = (rt(), tmp("stack"));
     let d = manager(&rt, &dir, &["offline", "wifi_only"]);
@@ -2559,4 +2594,212 @@ fn permanent_refusal_releases_only_its_own_binding() {
     assert_eq!(d.pending_copy_drive("u", picked, None), None);
     assert_eq!(d.pending_copy_drive("u", folder, None).as_deref(), Some("b"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn unsaved_completion_receipt(d: &Arc<Downloads>) -> Vec<String> {
+    put(d, "dl_finished", State::Finished, |_| {});
+    let mut inner = d.inner.lock();
+    inner.news.register("dl_finished", false, "h");
+    assert!(inner.news.complete("dl_finished", false));
+    inner.news_dirty = true;
+    let pending = inner.news.outbox().pending;
+    assert_eq!(pending.len(), 1);
+    pending
+}
+
+#[test]
+fn kept_name_publication_preserves_an_unsaved_completion_receipt() {
+    let (rt, dir) = (rt(), tmp("kept-name-news"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    put(&d, "dl_keep", State::Downloading, |r| {
+        r.name = "kept.bin".into();
+        r.keep_pending = true;
+    });
+    std::fs::write(dir.join("kept.bin"), b"original").unwrap();
+    assert!(d.save());
+    let expected = unsaved_completion_receipt(&d);
+
+    assert!(d.start_kept_copy("dl_keep"));
+    // Reopen without a normal save so only the kept-name publication can supply the receipt.
+    let restored = manager(&rt, &dir, &["wifi_only"]);
+    assert_eq!(restored.news_book().unwrap().pending, expected);
+    assert_ne!(restored.inner.lock().records["dl_keep"].name, "kept.bin");
+    assert_eq!(std::fs::read(dir.join("kept.bin")).unwrap(), b"original");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn duplicate_install_preserves_an_unsaved_completion_receipt() {
+    use super::relink_tests::INTERRUPT_REPLACE;
+
+    let (rt, dir) = (rt(), tmp("duplicate-install-news"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    put(&d, "dl_old", State::Paused(PauseReason::User), |r| r.name = "replacement.bin".into());
+    assert!(d.save());
+    let expected = unsaved_completion_receipt(&d);
+    let url = "https://example.test/replacement";
+    let mut opts = json!({"name":"replacement.bin", "sort":false, "duplicate_action":"replace"});
+    let hit = d.download_conflict(url, &opts.to_string()).unwrap()["conflict"].clone();
+    assert_eq!(hit["replaceable"], true);
+    opts["duplicate_ticket"] = hit["ticket"].clone();
+
+    INTERRUPT_REPLACE.set(true);
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.add(url, &opts.to_string())));
+    assert!(stopped.is_err() && !INTERRUPT_REPLACE.get());
+    drop(d);
+
+    let restored = manager(&rt, &dir, &["wifi_only"]);
+    assert_eq!(restored.news_book().unwrap().pending, expected);
+    let inner = restored.inner.lock();
+    assert!(!inner.records.contains_key("dl_old"));
+    assert!(inner.records.values().any(|r| r.url == url && r.requested_name.as_deref() == Some("replacement.bin")));
+    drop(inner);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn news_requires_final_rename_and_survives_removal_and_replay() {
+    let rt = rt();
+    let dir = finish_dir("news");
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    for (name, ok) in [("missing.bin", false), ("delivered.bin", true)] {
+        let id = d.add(&format!("https://example.org/{name}"), "{}").unwrap().id;
+        d.update(&id, |r, _| {
+            r.state = State::Verifying;
+            r.name = name.to_owned();
+            r.size = Some(5);
+            r.held = 5;
+            r.debrid_job_id = Some("parent".into());
+        });
+        if ok {
+            std::fs::write(part_path(&dir, name), b"12345").unwrap();
+        }
+        d.dispatch(&id, Event::HashOk);
+        d.remove(&id, false).unwrap();
+        assert_eq!(d.news_book().unwrap().pending.len(), usize::from(ok));
+    }
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let book = d.news_book().unwrap();
+    assert_eq!(book.pending.len(), 1);
+    assert!(book.live.is_empty());
+    d.news_update(None, &book.pending).unwrap();
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    assert!(d.news_book().unwrap().pending.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn news_rollout_baselines_existing_files_and_holds_staged_delivery_across_restart() {
+    let (rt, dir) = (rt(), tmp("news-rollout"));
+    let root = dir.join("files/Download/Staging");
+    let folder = root.join("Music");
+    let direct = dir.join("Documents/files/Staging");
+    std::fs::create_dir_all(&direct).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = json!({"version":1, "downloads":[
+        {"id":"dl_old", "state":"Finished", "name":"old", "folder":folder},
+        {"id":"dl_wait", "state":"Queued", "name":"new.bin", "folder":folder, "size":5},
+        {"id":"dl_direct", "state":"Queued", "name":"direct.bin", "folder":direct, "size":5}
+    ]});
+    std::fs::write(dir.join(STORE_FILE), file.to_string()).unwrap();
+    let d = Downloads::build_with_staging(
+        rt.handle().clone(), None, &dir, &direct, None, tags(&["wifi_only"]),
+        crate::news::Staging::Root(root.clone()),
+    );
+    assert!(d.news_book().unwrap().pending.is_empty());
+    let legacy = d.news_book().unwrap();
+    assert_eq!(legacy.settled, vec!["dl_old"]);
+    assert!(Arc::ptr_eq(&legacy, &d.news_book().unwrap()));
+    d.update("dl_wait", |r, _| r.state = State::Verifying);
+    std::fs::write(part_path(&folder, "new.bin"), b"12345").unwrap();
+    d.dispatch("dl_wait", Event::HashOk);
+    let b = d.news_book().unwrap();
+    assert!(!Arc::ptr_eq(&legacy, &b));
+    let key = b.key("dl_wait").unwrap();
+    assert!(b.pending.is_empty());
+    d.update("dl_direct", |r, _| r.state = State::Verifying);
+    std::fs::write(part_path(&direct, "direct.bin"), b"12345").unwrap();
+    d.dispatch("dl_direct", Event::HashOk);
+    let ready = d.news_book().unwrap();
+    assert_eq!(ready.pending.len(), 1);
+    assert_ne!(ready.pending[0], key);
+    d.news_update(None, &ready.pending).unwrap();
+    drop(d);
+    let d = Downloads::build_with_staging(
+        rt.handle().clone(), None, &dir, &direct, None, tags(&["wifi_only"]),
+        crate::news::Staging::Root(root.clone()),
+    );
+    let store = dir.join(STORE_FILE);
+    let prior = dir.join("prior");
+    std::fs::rename(&store, &prior).unwrap();
+    std::fs::create_dir(&store).unwrap();
+    assert!(d.news_update(Some(key), &[]).is_err());
+    assert!(d.news_book().is_err());
+    std::fs::remove_dir(&store).unwrap();
+    std::fs::rename(&prior, &store).unwrap();
+    let retried = d.news_book().unwrap();
+    assert_eq!(retried.settled, vec!["dl_direct", "dl_old", "dl_wait"]);
+    assert_eq!(retried.pending, vec![key.to_owned()]);
+    d.news_update(Some(key), &[]).unwrap();
+    d.news_update(Some(key), &[]).unwrap();
+    let result = d.news_book().unwrap();
+    assert_eq!(result.pending, vec![key.to_owned()]);
+    assert!(result.live.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn news_unknown_root_is_reclassified_on_http_restore() {
+    let (rt, dir) = (rt(), tmp("news-unknown"));
+    let folder = dir.join("files/Staging");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = json!({"version":1, "downloads":[
+        {"id":"dl_unknown", "state":"Queued", "name":"new.bin", "folder":folder, "size":5}
+    ]});
+    std::fs::write(dir.join(STORE_FILE), file.to_string()).unwrap();
+    let open = |staging| Downloads::build_with_staging(
+        rt.handle().clone(), None, &dir, &folder, None, tags(&["wifi_only"]), staging,
+    );
+    let d = open(crate::news::Staging::Unknown);
+    d.update("dl_unknown", |r, _| r.state = State::Verifying);
+    std::fs::write(part_path(&folder, "new.bin"), b"12345").unwrap();
+    d.dispatch("dl_unknown", Event::HashOk);
+    let b = d.news_book().unwrap();
+    let key = b.key("dl_unknown").unwrap().to_owned();
+    assert!(b.pending.is_empty());
+    drop(d);
+    let d = open(crate::news::Staging::Root(dir.join("actual")));
+    let ready = d.news_book().unwrap();
+    assert_eq!(ready.pending, vec![key]);
+    assert!(ready.live.is_empty());
+    assert!(ready.key("dl_unknown").is_none());
+    drop(d);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn news_downgrade_keeps_transfer_records_readable() {
+    let (rt, dir) = (rt(), tmp("news-downgrade"));
+    let path = dir.join(STORE_FILE);
+    let initial = json!({"version":1, "downloads":[
+        {"id":"dl_old", "state":"Finished", "name":"old.bin", "folder":dir},
+        {"id":"dl_work", "state":"Queued", "name":"new.bin", "folder":dir, "size":5}
+    ]});
+    std::fs::write(&path, initial.to_string()).unwrap();
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    assert!(d.save());
+    drop(d);
+    let current = std::fs::read(&path).unwrap();
+    assert!(serde_json::from_slice::<Value>(&current).unwrap().get("news").is_some());
+    // The older writer knows only the version and the transfer list.
+    let old: StoreFile = serde_json::from_slice(&current).unwrap();
+    let rewritten = serde_json::to_vec(&old).unwrap();
+    assert!(serde_json::from_slice::<Value>(&rewritten).unwrap().get("news").is_none());
+    let parsed = parse_store(&rewritten);
+    assert!(!parsed.unreadable);
+    assert_eq!(parsed.skipped, 0);
+    assert_eq!(parsed.records.len(), 2);
+    assert!(parsed.records.iter().any(|r| r.id == "dl_old" && r.state == State::Finished));
+    assert!(parsed.records.iter().any(|r| r.id == "dl_work" && r.name == "new.bin" && r.size == Some(5)));
+    std::fs::remove_dir_all(dir).unwrap();
 }

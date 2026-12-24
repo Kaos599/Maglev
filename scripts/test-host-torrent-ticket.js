@@ -21,10 +21,18 @@ test('an unreadable add reply recovers by ticket before queue or staging work', 
   assert.match(add, /pub fn recover_torrent_add[\s\S]*host_add_result/);
 });
 
+function checkGuardedInstall(source) {
+  const install = source.split('fun install(): Map<String, Any?> = copying.changeRows {')[1]?.split('\n        }')[0];
+  assert.ok(install, 'install must return the result of copying.changeRows');
+  assert.match(install, /if \(!finished\) return@changeRows handoffError/);
+  assert.equal((source.match(/\binstall\(\)/g) || []).length, 2, 'install must have exactly one caller');
+  assert.match(source, /val result = try \{\s*admitting \{\s*val targets = if \(repair && expected != null\) transferTargets\(expected\)\s*else copyTargets\(opts\["output_folder"\] as\? String, tree\)\s*copying\.startRows\(targets\) \{ install\(\) \} \?: cleanupBusy\(\)\s*\}\s*\} catch/);
+}
+
 test('a failed finish fails the add, cancels the import start and abandons the owned ticket', () => {
   assert.match(core, /private external fun nativeFinishTorrentAddV3\([^\n]+\): Int/);
   assert.match(core, /fun nativeFinishTorrentAdd\([^\n]+\): Int[\s\S]*nativeFinishTorrentAddV3\(ticket, pauseForAll, abandon\)/);
-  assert.match(localAdd, /if \(!finished\) return handoffError/);
+  checkGuardedInstall(localAdd);
   assert.match(localAdd, /finally \{\s*if \(!finished\) \{[\s\S]*hostPauseAll\.abortImport[\s\S]*val abandoned = finishTorrentTicket\(ticket, pauseForAll = false, abandon = true\)/);
 });
 
@@ -41,6 +49,11 @@ test('a staged ticket is released only after a checked durable import and pause 
   assert.match(host, /putStringSet\(KEY_PAUSED_BY_ALL,[\s\S]*?putString\(KEY_STAGED_IMPORTS,[\s\S]*?\.commit\(\)/);
 });
 
+function checkManualRecheck(source) {
+  assert.match(source, /^    fun recheckTorrent\(id: String\): Map<String, Any\?> = admitting \{\s*withTorrentStart\(id\) \{\s*stagedImportBusy\(id, userRecheck = true\) \?: call \{ NativeCore\.nativeRecheck\(id, true\) \}\s*\}\s*\}\.also \{ pollNow\(\) \}$/m);
+  assert.match(source, /^    private fun withTorrentStart\(id: String, block: \(\) -> Map<String, Any\?>\): Map<String, Any\?> =\s*copying\.startRows\(transferTargets\(id\), block\) \?: cleanupBusy\(\)$/m);
+}
+
 test('an unfinished import gates starts and manual Recheck, and its checks are fallible', () => {
   const module = read(kotlin + '/MaglevEngineModule.kt');
   assert.match(module, /AsyncFunction\("recheck"\)[\s\S]*EngineHost\.recheckTorrent\(id\)/);
@@ -48,7 +61,8 @@ test('an unfinished import gates starts and manual Recheck, and its checks are f
     const body = host.split('fun ' + method + '(')[1]?.split('\n    }')[0] || '';
     assert.match(body, /stagedImportBusy\(id/);
   }
-  assert.match(host, /val checked = call \{ NativeCore\.nativeRecheck\(id, userRecheck\) \}[\s\S]*if \(!isOk\(checked\)\)/);
+  assert.match(host, /if \(!stillCurrent\(\)\) return stopped\s+val checked = admit \{ NativeCore\.nativeRecheck\(id, userRecheck\) \}\s+if \(!isOk\(checked\)\) return checked\s+if \(!stillCurrent\(\)\) return stopped/);
+  checkManualRecheck(host);
   assert.match(host, /if \(!isOk\(result\)\)[\s\S]*reportImportFailure/);
 });
 
@@ -77,10 +91,20 @@ test('resume and storage write disagreement are reconciled with a native pause',
   assert.match(host, /fun finishImport[\s\S]*?write\([\s\S]*step = Step\.DONE/);
 });
 
+function checkGuardedFolderChoice(source) {
+  const entry = source.split('fun resolveFiles(')[1]?.split('\n    }')[0] || '';
+  const choice = source.split('private fun resolveFilesOwned(')[1]?.split('\n    }')[0] || '';
+  assert.equal((source.match(/\bresolveFilesOwned\(/g) || []).length, 2, 'folder choice must have exactly one caller');
+  assert.match(entry, /val extra = when \{\s*dir\.startsWith\("content:\/\/"\) -> SafStorageManager\.treeToPosixPath\(Uri\.parse\(dir\)\)\s*\?\.let \{ copyTargets\(it\) \} \?: setOf\("\*"\)\s*dir\.isNotBlank\(\) -> copyTargets\(dir\)\s*else -> emptySet\(\)\s*\}/);
+  assert.match(entry, /return admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ extra\) \{ resolveFilesOwned\(id, action, indices, dir\) \} \?: cleanupBusy\(\)\s*\}/);
+  assert.match(choice, /val foreignChoice = if \(isImporting && action == "folder"\) \{[\s\S]*?snapshot\?\.get\("health"\) == "files_foreign"\s*\} else false\s*if \(isImporting && !foreignChoice\) stagedImportBusy\(id, recoverUntracked = false\)\?\.let \{ return it \}/);
+  assert.match(choice, /if \(foreignChoice\) \{\s*NotStarted\.held \{\s*if \(hostPauseAll\.importIsActive\(key\)\) return@held false\s*hostPauseAll\.releaseImportForChoice\(key\)\s*\}\.let \{ allowed -> if \(!allowed\) return importSaveFailure\(\) \}\s*\}[\s\S]*?NativeCore\.nativeResolveFiles\(id, action, Json\.toJson\(indices\), target\)/);
+  assert.equal((choice.match(/\bNativeCore\.nativeResolveFiles\(/g) || []).length, 1);
+}
+
 test('Recheck on READY actually checks and a foreign-file hold can choose a folder', () => {
   assert.match(host, /step == HostPauseAllState\.Step\.CHECK \|\| userRecheck[\s\S]*NativeCore\.nativeRecheck\(id, userRecheck\)/);
-  const choice = host.split('fun resolveFiles(')[1].split('\n    }')[0];
-  assert.match(choice, /action == "folder"[\s\S]*"files_foreign"[\s\S]*releaseImportForChoice[\s\S]*NativeCore\.nativeResolveFiles/);
+  checkGuardedFolderChoice(host);
 });
 
 test('a failed initial journal write keeps a paused recovery gate and permits abandon', () => {
@@ -97,14 +121,62 @@ test('a tap forwards its epoch without a host lock and an epoch mismatch retries
   assert.match(localAdd, /outcome == NativeCore\.TICKET_FINISH_PAUSE_REQUIRED[\s\S]*!hostPauseAll\.remember\(setOf\(key\)\)[\s\S]*finishTorrentTicket\(ticket, pauseForAll = true\)/);
 });
 
-test('paused abandon runs by ticket without a receipt or a persisted rollback', () => {
-  const cleanup = localAdd.split('} finally {')[1];
-  assert.match(cleanup, /if \(importSaved && !hostPauseAll\.abortImport\(key, bulkWasMarked\)\) \{\s*cleanupError = importSaveFailure\(\)\s*\}/);
-  assert.match(cleanup, /^ {20}val abandoned = finishTorrentTicket\(ticket, pauseForAll = false, abandon = true\)$/m);
+function checkPausedAbandon(source) {
+  const cleanup = source.split('} finally {')[1];
+  const guarded = cleanup.match(new RegExp([
+    String.raw`^\s*if \(!finished\) \{`,
+    String.raw`(?<copyIndent> +)copying\.changeRows \{`,
+    String.raw`\k<copyIndent>    NotStarted\.held \{`,
+    String.raw`(?<heldIndent>\k<copyIndent>        )val id = installedId`,
+    String.raw`\k<heldIndent>try \{`,
+    String.raw`(?<rollback>[\s\S]*?)^\k<heldIndent>\} catch \(e: Exception\) \{`,
+    String.raw`(?<rollbackFailure>[\s\S]*?)^\k<heldIndent>\}`,
+    String.raw`(?:\k<heldIndent>//[^\n]*\n)*\k<heldIndent>val abandoned = finishTorrentTicket\(ticket, pauseForAll = false, abandon = true\)$`,
+  ].join('\n'), 'm'));
+  assert.ok(guarded, 'abandon must follow rollback inside the same guards, outside the receipt and rollback checks');
+  const { rollback, rollbackFailure } = guarded.groups;
+  assert.match(rollback, /if \(id != null\) \{\s*val key = DownloadNoticeModel\.keyOfTorrent\(id\)/);
+  assert.match(rollback, /if \(importSaved && !hostPauseAll\.abortImport\(key, bulkWasMarked\)\) \{\s*cleanupError = importSaveFailure\(\)\s*\}/);
+  assert.match(rollbackFailure, /cleanupError = importSaveFailure\(\) \+ \("id" to id\)/);
+  assert.doesNotMatch(rollback + rollbackFailure, /\b(?:return|throw)\b/, 'rollback must fall through to abandon');
   assert.match(cleanup, /abandoned != NativeCore\.TICKET_FINISH_PUBLISHED && \(id != null \|\| addUnresolved\)[\s\S]*cleanupError = if \(id == null\) restart else/);
   assert.match(cleanup, /abandoned == NativeCore\.TICKET_FINISH_PUBLISHED && id == null\) \{\s*cleanupError = failure/);
   assert.match(cleanup, /return cleanupError \?: result/);
+}
+
+test('paused abandon runs by ticket without a receipt or a persisted rollback', () => {
+  checkPausedAbandon(localAdd);
 });
+
+for (const [name, check, source, original, replacement] of [
+  ['install bypasses cleanup', checkGuardedInstall, localAdd,
+    'copying.startRows(targets) { install() } ?: cleanupBusy()', 'install()'],
+  ['Restore reserves the new-add folder', checkGuardedInstall, localAdd,
+    'transferTargets(expected)', 'copyTargets(opts["output_folder"] as? String, tree)'],
+  ['failed finish returns success', checkGuardedInstall, localAdd,
+    'return@changeRows handoffError', 'return@changeRows res'],
+  ['Recheck ignores the import gate', checkManualRecheck, host,
+    'stagedImportBusy(id, userRecheck = true) ?: call', 'call'],
+  ['the torrent start helper bypasses cleanup', checkManualRecheck, host,
+    'copying.startRows(transferTargets(id), block) ?: cleanupBusy()', 'block()'],
+  ['folder choice omits the destination from cleanup admission', checkGuardedFolderChoice, host,
+    'copying.startRows(transferTargets(id) + extra)', 'copying.startRows(transferTargets(id))'],
+  ['folder choice skips cleanup checks for an opaque destination', checkGuardedFolderChoice, host,
+    '?.let { copyTargets(it) } ?: setOf("*")', '?.let { copyTargets(it) } ?: emptySet()'],
+  ['folder choice ignores failure to save the import gate', checkGuardedFolderChoice, host,
+    '}.let { allowed -> if (!allowed) return importSaveFailure() }', '}'],
+  ['abandon requires a receipt', checkPausedAbandon, localAdd,
+    'val abandoned = finishTorrentTicket(ticket, pauseForAll = false, abandon = true)',
+    'val abandoned = if (id != null) finishTorrentTicket(ticket, pauseForAll = false, abandon = true) else NativeCore.TICKET_FINISH_FAILED'],
+  ['rollback failure skips abandon', checkPausedAbandon, localAdd,
+    'cleanupError = importSaveFailure() + ("id" to id)', 'return@held'],
+]) {
+  test(`rejects a change where ${name}`, () => {
+    const broken = source.replace(original, replacement);
+    assert.notEqual(broken, source, 'mutation must change the source');
+    assert.throws(() => check(broken), { code: 'ERR_ASSERTION' });
+  });
+}
 
 test('a tap racing native Resume compensates and saves Resume all membership', () => {
   const worker = host.split('private fun startStagedImport(')[1].split('private fun prepareStagedImport(')[0];

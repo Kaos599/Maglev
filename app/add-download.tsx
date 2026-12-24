@@ -24,7 +24,7 @@ import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
-import { actionRoute, probeErrorView } from '../utils/downloadCopy';
+import { probeErrorView } from '../utils/downloadCopy';
 import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
@@ -202,6 +202,7 @@ export default function AddDownloadScreen() {
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
   // `fresh` skips the 10-minute read cache: Try again must really read again.
   const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, signIn?: SignInMode): Promise<boolean> => {
+    if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
     setPageRead(quiet);
     setPhase('reading');
     const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -249,6 +250,7 @@ export default function AddDownloadScreen() {
       // video's qualities, so it would end such a post on "no video". The read is cached, so that screen doesn't read again.
       // The person may have left while the read ran (a background job reading the same link still answers this call),
       // so a finished read must not open a screen over where they are now.
+      if (quiet && !privateOpen && info && (info.photos.length || info.options.length)) void maglevEngine.noteNewsUse('video');
       if (info && info.photos.length > 0) {
         if (leftRef.current) return true;
         // `from=add-link` vouches for the link (the user already tapped Get info), `account` keeps a sign-in choice this
@@ -296,7 +298,7 @@ export default function AddDownloadScreen() {
     setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input)), primary: 'retry', ...(title ? { title } : {}) });
     setPhase('error');
     return true;
-  }, [router]);
+  }, [router, privateOpen]);
 
   const submit = useCallback(
     async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode) => {
@@ -321,7 +323,7 @@ export default function AddDownloadScreen() {
       const cloudShare = isCloudShareLink(input);
       // A playlist link opens the picker instead of being read as one video.
       if (!cloudShare && isPlaylistUrl(input)) {
-        router.replace({ pathname: '/choose-videos', params: { url: input } });
+        router.replace({ pathname: '/choose-videos', params: { url: input, ...(privateOpen ? { private: '1' } : {}) } });
         return;
       }
       // A song on a music site (YouTube Music, SoundCloud, Bandcamp, Audiomack, JioSaavn) is chosen on Download options, which opens on Audio like
@@ -778,10 +780,13 @@ export default function AddDownloadScreen() {
           // BLOCKED comes from Wi-Fi only or from the VPN rule; only the first is "waiting for Wi-Fi".
           title={settings.network.wifiOnly ? empty.addDownload.waitingForNetwork.title : 'Blocked by your network settings'}
           body={errorView.body}
-          primary={{ label: 'Open settings', onPress: () => router.push(actionRoute('openNetworkSettings') ?? '/settings/network') }}
+          primary={{ label: 'Open settings', onPress: () => router.push('/settings/network') }}
           secondary={{ label: 'Add anyway', onPress: () => void start(true) }}
         />
         )}
+        {(duplicate.checking || duplicate.recovery || duplicate.hit) ? (
+          <Button label="Open settings" variant="secondary" onPress={() => router.push('/settings/network')} />
+        ) : null}
       </Screen>
     );
   }
@@ -909,7 +914,7 @@ export default function AddDownloadScreen() {
               label="Open full playlist"
               variant="secondary"
               disabled={adding}
-              onPress={() => router.replace({ pathname: '/choose-videos', params: { url: fullPlaylistUrl } })}
+              onPress={() => router.replace({ pathname: '/choose-videos', params: { url: fullPlaylistUrl, ...(privateOpen ? { private: '1' } : {}) } })}
             />
           </View>
         ) : null}

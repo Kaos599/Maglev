@@ -10,6 +10,26 @@ impl Downloads {
         self.govern();
     }
 
+    /// Applies holds without releasing paused downloads or pumping the queue.
+    pub(crate) fn enforce_blocks(self: &Arc<Self>, blocked: &[String]) {
+        let tags = download_tags(blocked);
+        let has_holds = !tags.is_empty();
+        *self.blocked.lock() = tags;
+        if has_holds {
+            let ids: Vec<_> = self.inner.lock().records.keys().cloned().collect();
+            for id in ids {
+                self.apply_governance_hold(&id);
+            }
+        }
+    }
+
+    fn apply_governance_hold(self: &Arc<Self>, id: &str) {
+        let Some(state) = self.state_of(id) else { return };
+        if let Some((ev, tag)) = gov_event(state, &self.blocked_for(id)) {
+            self.dispatch_blocked(id, ev, Event::UserPause, Some(tag.as_str()));
+        }
+    }
+
     /// Starts queued downloads when a slot is free.
     pub fn pump(self: &Arc<Self>) {
         self.govern();
@@ -163,12 +183,8 @@ impl Downloads {
         // still blocks is paused for the top tag. This catches a download that a cleared reason just put back in
         // the queue while another reason still applies, and one that `resume` just woke up.
         if !blocked.is_empty() {
-            let ids: Vec<String> = facts.iter().map(|f| f.id.clone()).collect();
-            for id in ids {
-                let Some(state) = self.state_of(&id) else { continue };
-                if let Some((ev, tag)) = gov_event(state, &self.blocked_for(&id)) {
-                    self.dispatch_blocked(&id, ev, Event::UserPause, Some(tag.as_str()));
-                }
+            for f in &facts {
+                self.apply_governance_hold(&f.id);
             }
         }
 

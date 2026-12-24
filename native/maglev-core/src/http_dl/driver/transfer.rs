@@ -223,9 +223,9 @@ impl Downloads {
             }
             saved
         }).collect();
-        if !self.write_snapshot(next) { return false; }
+        if !self.write_snapshot(next, &inner.news) { return false; }
         if self.keep_name(&inner, dir, &name, Some(id)).as_deref() != Some(name.as_str()) {
-            self.write_snapshot(inner.records.values().map(persisted).collect());
+            self.write_snapshot(inner.records.values().map(persisted).collect(), &inner.news);
             return false;
         }
         let r = inner.records.get_mut(id).unwrap();

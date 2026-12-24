@@ -73,6 +73,10 @@ export async function recordVisit(input: { url: string; title: string }, now?: n
   }
 }
 
+export async function hasBrowserHistory(): Promise<boolean> {
+  return (await ensure()).hasVisits();
+}
+
 export async function listHistory(opts: { query?: string; limit?: number; before?: number | HistoryEntry } = {}): Promise<HistoryEntry[]> {
   return (await ensure()).list(opts);
 }

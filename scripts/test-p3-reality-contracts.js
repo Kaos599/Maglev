@@ -541,8 +541,8 @@ contract('C-PORT-1', 'P1', 'A busy listening port falls back to a free port with
   assert(/startWarning\s*=\s*\(res\["config_warning"\]/.test(host), 'startEngine keeps Rust config_warning');
   assert(/out\["alreadyRunning"\]\s*=\s*true[\s\S]{0,120}startWarning\?\.let\s*\{\s*out\["config_warning"\]/.test(host), 'already-running init returns the kept warning');
   const shutdown = /fun shutdownEngineLocked\(\)[^{]*\{([\s\S]*?)\n    \}/.exec(host)?.[1] ?? '';
-  const clear = shutdown.search(/^        startWarning\s*=\s*null\s*$/m);
-  assert(clear >= 0 && clear < shutdown.indexOf('NativeCore.nativeShutdown()'), 'shutdown clears the kept warning before native shutdown');
+  const clearWarning = shutdown.search(/^[ \t]*startWarning\s*=\s*null\s*$/m);
+  assert(clearWarning >= 0 && clearWarning < shutdown.indexOf('NativeCore.nativeShutdown()'), 'shutdown clears the kept warning before native shutdown');
 });
 
 contract('C-ASSIST-8', 'P1', 'Assistant modules import neither react-native nor the engine (toolRunner.ts excepted)', () => {

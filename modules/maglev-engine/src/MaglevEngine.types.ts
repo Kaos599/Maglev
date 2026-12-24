@@ -1466,6 +1466,13 @@ export type EngineStatus =
 
 export type Unsubscribe = () => void;
 
+export type NewsUse = 'browser' | 'video' | 'watches' | 'community' | 'support' | 'notes';
+export interface NewsState {
+  enabled: boolean;
+  locked: boolean;
+  channelBlocked: boolean;
+}
+
 /** The native engine API. Every method resolves a Result envelope. */
 export interface MaglevEngineApi {
   // Engine
@@ -1559,8 +1566,12 @@ export interface MaglevEngineApi {
   /** Free space where downloads go, or on the volume of `folder` (a folder picked for one download) when given. */
   getFreeSpace(folder?: string | null): Promise<EngineResult<FreeSpace>>;
   openLiveUpdateSettings(): Promise<void>;
-  /** Opens the Android notification settings for the "Completed" or "Problems" channel (or the app page below API 26). */
-  openNotificationSettings(channel?: 'completed' | 'problems'): Promise<void>;
+  newsState(): Promise<NewsState>;
+  setNewsEnabled(enabled: boolean): Promise<NewsState>;
+  noteNewsUse(kind: NewsUse): Promise<void>;
+  newsReady(version: string, hasNotes: boolean, knownHistory: boolean, used: NewsUse[]): Promise<void>;
+  /** Opens the Android notification settings for the selected channel (or the app page below API 26). */
+  openNotificationSettings(channel?: 'completed' | 'problems' | 'news'): Promise<void>;
   setGlobalLimits(down: number, up: number): Promise<EngineResult>;
   applyConfig(config: NativeConfig): Promise<EngineResult<{ restartRequired: boolean }>>;
   getEffectiveConfig(): Promise<EngineResult<EffectiveConfig>>;

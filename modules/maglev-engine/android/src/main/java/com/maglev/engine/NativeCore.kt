@@ -83,6 +83,10 @@ object NativeCore {
     /** Ids whose take-over Android cut short: `{value: [id]}`. */
     @JvmStatic external fun nativeTakeOversWaiting(): String
     @JvmStatic external fun nativeListTorrents(): String
+    /** Internal durable completion queue. These keys never cross the JS bridge. */
+    @JvmStatic external fun nativeNewsPending(): String
+    @JvmStatic external fun nativeNewsDelivered(key: String): String
+    @JvmStatic external fun nativeNewsAck(keysJson: String): String
     @JvmStatic external fun nativeGetDetail(id: String): String
     @JvmStatic external fun nativePause(id: String): String
     @JvmStatic external fun nativeResume(id: String): String

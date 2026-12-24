@@ -369,12 +369,12 @@ impl Downloads {
         // A restart must see either the untouched original or a recoverable replacement.
         // Use the same redacted record format as normal saves, including for signed URLs.
         let next = inner.records.values().filter(|r| r.id != id).chain(std::iter::once(new)).map(persisted).collect();
-        if !self.write_snapshot(next) {
+        if !self.write_snapshot(next, &inner.news) {
             return Err(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new download"));
         }
         // Another app could have changed the file while the list was being flushed.
         if resolve().as_ref() != Some(&hit) {
-            if !self.write_snapshot(inner.records.values().map(persisted).collect()) {
+            if !self.write_snapshot(inner.records.values().map(persisted).collect(), &inner.news) {
                 return Err(EngineError::new(ErrorCode::InvalidState, "Couldn't restore the list. Check Transfers"));
             }
             return Err(EngineError::duplicate(id.to_owned()));

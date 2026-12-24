@@ -19,6 +19,62 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const ENGINE_KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
 
 async function main() {
+  const localFile = read(ENGINE_KT + 'share/QuickShareAdd.kt');
+  check('file handoff checks the actual path before returning it to the parser',
+    localFile.includes('return readableTorrentPath(Uri.parse(source).path)') &&
+    localFile.includes('readableTorrentPath(Uri.parse(source).path) != null'));
+  const activity = read(ENGINE_KT + 'share/QuickShareActivity.kt');
+  const quickAddBody = localFile.split('    fun add(')[1]?.split('\n    }')[0] ?? '';
+  const finishAdd = activity.split('    private fun finishAdd(')[1]?.split('\n    }')[0] ?? '';
+  const manualAdd = activity.split('    private fun download(')[1]?.split('\n    }')[0] ?? '';
+  const automaticAdd = activity.split('    private fun addWithoutCard() {')[1]?.split('\n    }')[0] ?? '';
+  check('unreadable local torrents stop before the add and open file recovery from every quick add',
+    /cls\.kind == ShareKind\.TORRENT_FILE[\s\S]*?needsTorrentRepick\([\s\S]*?return Outcome\(false, "FILE_UNREADABLE"/.test(quickAddBody) &&
+    quickAddBody.indexOf('"FILE_UNREADABLE"') < quickAddBody.indexOf('if (!startEngine(c))') &&
+    quickAddBody.indexOf('"FILE_UNREADABLE"') < quickAddBody.indexOf('EngineHost.addTorrent(') &&
+    /if \(recoveryInvalidated \|\| isFinishing \|\| isDestroyed\) return/.test(finishAdd) &&
+    /out\.code == "FILE_UNREADABLE" -> \{\s*tryRepick\(addedQueued\)\s*\}\s*out\.repaired[\s\S]*?out\.ok/.test(finishAdd) &&
+    /CardAction\.ADD_TO_QUEUE -> download\(queued = true\)/.test(activity) &&
+    /val out = QuickShareAdd\.add\(\s*app, cls, localTorrent, signedIn = true, paused = queued, knownInfo = info,\s*repairHash = repairHash, restorePauseEpoch = restorePauseEpoch,\s*\)\s*ui\.post \{ finishAdd\(out\) \}/.test(manualAdd) &&
+    /if \(paused\) mapOf\("paused" to true, "queued" to true\)/.test(quickAddBody) &&
+    /val out = QuickShareAdd\.add\(app, cls, localTorrent, knownInfo = info\)[\s\S]*?if \(blocked == null\) \{\s*finishAdd\(out\)/.test(automaticAdd));
+  const handoffStore = read(ENGINE_KT + 'share/ShareHandoff.kt');
+  const handoffRouting = read('utils/shareHandoff.ts');
+  const addScreen = read('app/add-torrent.tsx');
+  const nativeIntent = read('app/+native-intent.tsx');
+  const warmHandoff = read('components/ShareHandoff.tsx');
+  check('repick uses a reserved one-shot command without a URI grant and retains an explicit queue choice',
+    /if \(link\.startsWith\(REPICK_PREFIX, ignoreCase = true\)[\s\S]*?"\/add-torrent\?repick=download"\) return false/.test(handoffStore) &&
+    /putTorrentRepick\(context: Context, queued: Boolean\)/.test(handoffStore) &&
+    /maglev-internal-repick:queue/.test(handoffRouting) && /repick=queue/.test(handoffRouting) &&
+    /isRepickHandoff\(shared\) \? shared : redirectSystemPath/.test(nativeIntent) &&
+    nativeIntent.includes("decodeURIComponent(part.split('=')") && /!== 'repick'/.test(nativeIntent) &&
+    /if \(isRepickHandoff\(link\)\) router\.push/.test(warmHandoff) &&
+    /const repickQueue = params\.repick === 'queue'/.test(addScreen) &&
+    /if \(repickQueue\)[\s\S]*?doAdd\(false, true\)/.test(addScreen) &&
+    /unreadable -> \{\s*tryRepick\(false\)/.test(activity));
+  check('queue repick uses direct file resolution and never sends to debrid',
+    /submit\(decodeURI\(asset\.uri\.replace\([\s\S]*?true, repickQueue \? 'maglev' : choice\)/.test(addScreen) &&
+    /if \(repickQueue\) \{\s*if \(!debridOn\) void doAdd\(false, true\);\s*return;\s*\}/.test(addScreen));
+  check('normal queued adds disable the primary action and repeated repick handoffs open a fresh screen',
+    /\(queuedAdd && phase === 'adding' && !repickQueue\)/.test(addScreen) &&
+    /isRepickHandoff\(link\)[\s\S]*?router\.push\(/.test(warmHandoff));
+  check('a failed repick write stays visible and the failed in-memory value cannot be taken',
+    /fun putTorrentRepick\(context: Context, queued: Boolean\): Boolean/.test(handoffStore) &&
+    /writeGuard\.replace\([\s\S]*?clearPending\(prefs\)[\s\S]*?\.commit\(\)/.test(handoffStore) &&
+    /writeGuard\.take\(candidate\)\s*\{\s*clearPending\(prefs\)/.test(handoffStore) &&
+    /nextHandoffClearStamp\(prefs\.getLong\(KEY_AT, 0L\)\)/.test(handoffStore) &&
+    /writeGuard\.take\(candidate\)\s*\{\s*clearPending\(prefs\)\s*\}[\s\S]*?return null[\s\S]*?TrustedShare\.record/.test(handoffStore) &&
+    /if \(!writeGuard\.canTake\(\) && !writeGuard\.hasPendingTake\(\)\) return null/.test(handoffStore) &&
+    /waiting = writeGuard\.hasPendingTake\(\)/.test(handoffStore) &&
+    /if \(ShareHandoff\.putTorrentRepick\(applicationContext, queued\)\) launchApp\(null\)\s*else showHandoffFailure \{ tryRepick\(queued\) \}/.test(activity) &&
+    /if \(link != null && !ShareHandoff\.put\(applicationContext, link, trustedUrl\)\)/.test(activity));
+  check('a failed take remains available for the next warm resume and is forgotten by replacement or drop',
+    /if \(!writeGuard\.canTake\(\) && !writeGuard\.hasPendingTake\(\)\) return null/.test(handoffStore) &&
+    /waiting = writeGuard\.hasPendingTake\(\)/.test(handoffStore) &&
+    (handoffStore.match(/writeGuard\.forgetPendingTake\(\)/g) ?? []).length >= 2 &&
+    /AppState\.addEventListener\('change',[\s\S]*?next === 'active'\) open\(\)/.test(warmHandoff));
+
   // --- classification: fixture shared with ShareClassifyTest.kt ---
   console.log('classification');
   const { classifyShare } = await import('../modules/maglev-engine/src/shareClassify.ts');

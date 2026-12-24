@@ -741,20 +741,33 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [ingest, ingestDownloads, ingestDebrid]);
 
+  const engineStart = useRef<Promise<boolean> | null>(null);
+  const requestEngineStart = useCallback((initial = false) => {
+    if (engineStart.current) return engineStart.current;
+    const settings = settingsStore.getSettings();
+    // The bridge's start joins a pending init. Its restart is only for a settled failure or a stopped engine.
+    const attempt = initial || maglevEngine.engineStatus.kind === 'starting'
+      ? maglevEngine.start(settings).then((status) => status.kind === 'ready')
+      : maglevEngine.restart(settings).then((result) => result.ok);
+    const pending = attempt.finally(() => { engineStart.current = null; });
+    engineStart.current = pending;
+    return pending;
+  }, []);
+
   const retryEngine = useCallback(async () => {
-    await maglevEngine.restart(settingsStore.getSettings());
+    await requestEngineStart();
     setEngineStatus(maglevEngine.engineStatus);
     setConfigWarning(maglevEngine.configWarning);
     await afterStart(maglevEngine.engineStatus);
-  }, [afterStart]);
+  }, [afterStart, requestEngineStart]);
 
   const restartEngine = useCallback(async () => {
-    const res = await maglevEngine.restart(settingsStore.getSettings());
+    const ready = await requestEngineStart();
     setEngineStatus(maglevEngine.engineStatus);
     setConfigWarning(maglevEngine.configWarning);
-    if (res.ok) await afterStart(maglevEngine.engineStatus);
-    return res.ok;
-  }, [afterStart]);
+    if (ready) await afterStart(maglevEngine.engineStatus);
+    return ready;
+  }, [afterStart, requestEngineStart]);
 
   // Engine start, status mirroring and event subscriptions. Events only: no polling.
   useEffect(() => {
@@ -816,10 +829,10 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     const start = async () => {
-      const status = await maglevEngine.start(settingsStore.getSettings());
+      await requestEngineStart(true);
       if (cancelled) return;
       syncState();
-      await afterStart(status);
+      await afterStart(maglevEngine.engineStatus);
     };
     // With a saved list the shell (tabs + last-known rows) paints first and the engine starts
     // right after that frame, so its init and first list do not compete with the first paint.
@@ -836,7 +849,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       offAction();
       offStorage();
     };
-  }, [refreshDetail, afterStart, ingest, ingestDownloads, showNotice, hasCachedList]);
+  }, [refreshDetail, afterStart, ingest, ingestDownloads, showNotice, hasCachedList, requestEngineStart]);
 
   // Clipboard and permissions are re-read whenever the app returns to the foreground.
   useEffect(() => {

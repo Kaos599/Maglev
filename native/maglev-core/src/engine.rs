@@ -76,6 +76,7 @@ use crate::types::{
 };
 
 mod snapshot;
+mod news;
 mod add;
 mod control;
 mod trackers;
@@ -974,6 +975,25 @@ impl MaglevEngine {
         session_dir: &str,
         default_download_dir: &str,
     ) -> Result<Arc<Self>, EngineError> {
+        Self::new_with_staging(config_json, session_dir, default_download_dir, crate::news::Staging::Direct)
+    }
+
+    pub(crate) fn new_with_staging(
+        config_json: &str,
+        session_dir: &str,
+        default_download_dir: &str,
+        staging: crate::news::Staging,
+    ) -> Result<Arc<Self>, EngineError> {
+        Self::new_with_periodic_tick(config_json, session_dir, default_download_dir, staging, true)
+    }
+
+    fn new_with_periodic_tick(
+        config_json: &str,
+        session_dir: &str,
+        default_download_dir: &str,
+        staging: crate::news::Staging,
+        periodic_tick: bool,
+    ) -> Result<Arc<Self>, EngineError> {
         let session_dir = PathBuf::from(session_dir);
         let default_dir = PathBuf::from(default_download_dir);
         std::fs::create_dir_all(&session_dir).map_err(|_| {
@@ -997,6 +1017,7 @@ impl MaglevEngine {
         let limits = LimitsStore::load(&session_dir);
         let trackers = TrackerStore::load(&session_dir);
         let filehealth = HealthStore::load(&session_dir);
+        meta.news.baseline(&meta.data, &filehealth, &staging);
         let trimmed = config_json.trim();
         let mut config_warning: Option<String> = None;
         let cfg = if trimmed.is_empty() || trimmed == "null" {
@@ -1070,10 +1091,21 @@ impl MaglevEngine {
         let _ = librqbit::try_increase_nofile_limit();
 
         let start = |c: &NativeConfig, ipv6: bool| {
-            runtime.block_on(Session::new_with_opts(
-                default_dir.clone(),
-                build_options(c, &session_dir, network_off, ipv6, &hold),
-            ))
+            let mut opts = build_options(c, &session_dir, network_off, ipv6, &hold);
+            let news = meta.news.clone();
+            let staging = staging.clone();
+            opts.maglev_verified = Some(Arc::new(move |hash, folder, restoring, recheck_key| {
+                let id = hash.as_string();
+                // Recheck reuses the saved numeric ID, so it can also carry the restore flag.
+                let checked = match recheck_key {
+                    Some(key) => news.bind_recheck(&id, key, &staging, folder),
+                    None if restoring => news.bind_restore(&id),
+                    None => None,
+                };
+                let downloaded = news.bind(&id, &staging, folder)?;
+                Some(librqbit::VerifiedCallbacks { downloaded, checked })
+            }));
+            runtime.block_on(Session::new_with_opts(default_dir.clone(), opts))
         };
         let mut ipv6 = true;
         let mut first = start(&cfg, true);
@@ -1145,13 +1177,14 @@ impl MaglevEngine {
             ));
         }
 
-        let downloads = Downloads::new(
+        let downloads = Downloads::build_with_staging(
             handle.clone(),
-            session.clone(),
+            Some(session.clone()),
             &session_dir,
             &default_dir,
             cfg.proxy_url.clone(),
             blocked.clone(),
+            staging,
         );
         downloads.set_max_active(cfg.max_active_downloads);
         downloads.set_sort_config(cfg.sort_by_type.clone());
@@ -1227,7 +1260,9 @@ impl MaglevEngine {
         engine.restore_limits();
         engine.restore_trackers();
         engine.resume_pending_adds();
-        engine.start_tick_loop();
+        if periodic_tick {
+            engine.start_tick_loop();
+        }
         // Apply queue and governance rules once before the first list call.
         let _ = engine.run(OP_TIMEOUT, engine.tick());
         Ok(engine)

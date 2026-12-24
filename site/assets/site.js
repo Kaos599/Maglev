@@ -5,6 +5,18 @@
     a.addEventListener('click', function () { a.closest('details').open = false; });
   });
 
+  // The menu and language <details> close on Escape and on a click outside, like a real menu.
+  document.querySelectorAll('details.menu, details.lang-menu').forEach(function (d) {
+    d.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && d.open) { d.open = false; d.querySelector('summary').focus(); }
+    });
+  });
+  document.addEventListener('pointerdown', function (e) {
+    document.querySelectorAll('details.menu[open], details.lang-menu[open]').forEach(function (d) {
+      if (!d.contains(e.target)) d.open = false;
+    });
+  });
+
   // Copy buttons (the signing fingerprint).
   document.querySelectorAll('[data-copy]').forEach(function (btn) {
     var src = document.getElementById(btn.dataset.copy);

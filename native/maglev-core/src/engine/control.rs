@@ -463,8 +463,9 @@ impl MaglevEngine {
         bytes: Bytes,
         only_files: Option<Vec<usize>>,
         folder: String,
+        recheck_key: Option<String>,
     ) -> Result<(), EngineError> {
-        let opts = Self::readd_options(&bytes, only_files, folder);
+        let opts = Self::readd_options(&bytes, only_files, folder, recheck_key);
         match self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await {
             Ok(AddTorrentResponse::Added(_, new_handle)) => {
                 self.apply_readd_settings(id, &new_handle);
@@ -475,8 +476,11 @@ impl MaglevEngine {
         }
     }
 
-    fn readd_options(bytes: &[u8], only_files: Option<Vec<usize>>, folder: String) -> AddTorrentOptions {
+    fn readd_options(
+        bytes: &[u8], only_files: Option<Vec<usize>>, folder: String, recheck_key: Option<String>,
+    ) -> AddTorrentOptions {
         AddTorrentOptions {
+            maglev_recheck_key: recheck_key,
             paused: true,
             overwrite: true,
             only_files,
@@ -589,7 +593,7 @@ impl MaglevEngine {
             // Keep governance away until the saved replacement is admitted.
             let _tick = self.tick_lock.lock().await;
             self.reject_if_moving(id)?;
-            let _recheck = {
+            let (_recheck, recheck_key) = {
                 // Remove takes the metadata lock before reserving the hash.
                 // Keep the row ours even when the session briefly has no handle.
                 let mut meta = self.meta.lock();
@@ -602,7 +606,9 @@ impl MaglevEngine {
                 if !meta.contains(id) {
                     meta.insert(id, default_meta(h, now_secs()));
                 }
-                super::add::AdmissionGuard::new(self, id)
+                // The verified callback keeps this generation after the old handle is gone.
+                let recheck_key = meta.news.recheck_key(id);
+                (super::add::AdmissionGuard::new(self, id), recheck_key)
             };
             let all_skipped = only_files.as_ref().is_some_and(Vec::is_empty);
             self.session
@@ -617,7 +623,7 @@ impl MaglevEngine {
             let opts = AddTorrentOptions {
                 preferred_id: Some(h.id()),
                 restore_hash: Some(hash),
-                ..Self::readd_options(&bytes, only_files, folder)
+                ..Self::readd_options(&bytes, only_files, folder, recheck_key)
             };
             let added = self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await
                 .map_err(|e| {
@@ -1201,7 +1207,7 @@ mod resume_tests {
             assert!(first.is_pending());
             let wrote_early = engine.filehealth.lock().has(&id);
             engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
-            engine.readd_at(&id, bytes.into(), None, folder.to_string_lossy().into_owned()).await.unwrap();
+            engine.readd_at(&id, bytes.into(), None, folder.to_string_lossy().into_owned(), None).await.unwrap();
             drop(tick);
             let current = engine.find(hash).unwrap();
             assert!(!Arc::ptr_eq(&old, &current));

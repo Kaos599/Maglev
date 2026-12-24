@@ -156,7 +156,8 @@ async function checkDuplicates() {
   assert.match(panel, /duplicateTicket: hit.ticket, duplicatePlan: plan/);
   const copies = host.slice(host.indexOf('private fun copyStagedDownloads('), host.indexOf('private fun announceCopyFailed('));
   assert.ok(copies.includes('stagedDownloadTree(c, d, id, folder)'));
-  assert.ok(copies.includes('freeStagedDownload(c, folder, name, copiedRel, tree)'));
+  assert.ok(copies.includes('freeStagedLink(c, key, folder, name, copiedRel, tree, created.toString())'));
+  assert.match(copies, /if \(StorageManager\.copiedUri\(c, key\) != doc \|\| !StorageManager\.isCopied\(c, key, folder, tree\.toString\(\)\)\) return\s*StorageManager\.freeStagedDownload\(c, folder, name, rel, tree\)/);
   assert.ok(!copies.includes('StorageManager.customUri(c)'));
   const staged = host.slice(host.indexOf('private fun stagedConflict('), host.indexOf('fun addDownload('));
   assert.match(staged, /if \(relative != null && tree != null\) \{\s*stagedConflict\(c, tree, relative, open\)/);

@@ -89,28 +89,32 @@ object StorageHealthDriver {
 
     @Volatile private var reserveBlocked = false
     private var lastGuardAt = 0L
+    private var guardInFlight = false
 
-    /** Publish per-destination capacity, then apply the global reserve only to the phone's private volume. */
+    /** Install a new reserve hold before publishing capacity. Clear it after publishing the fresh reading. */
     private fun guardReserve(c: Context) {
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(lock) {
-            if (lastGuardAt != 0L && now - lastGuardAt < StorageGuard.POLL_MS) return
+            if (guardInFlight || (lastGuardAt != 0L && now - lastGuardAt < StorageGuard.POLL_MS)) return
             lastGuardAt = now
+            guardInFlight = true
         }
         EngineHost.ioScope.launch {
-            EngineHost.refreshTargetSpace()
-            val (free, total) = spaceOf(c.filesDir.absolutePath) ?: return@launch
-            val next = StorageGuard.next(reserveBlocked, free, total)
-            if (next != reserveBlocked) {
-                reserveBlocked = next
-                EngineHost.setStorageReserveBlocked(next)
+            try {
+                val next = spaceOf(c.filesDir.absolutePath)?.let { (free, total) -> StorageGuard.next(reserveBlocked, free, total) }
+                if (next == true && !reserveBlocked) {
+                    reserveBlocked = true
+                    EngineHost.setStorageReserveBlocked(true)
+                }
+                val fs = EngineHost.refreshTargetSpace()
+                if (next == false && reserveBlocked && fs["ok"] == true) {
+                    reserveBlocked = false
+                    EngineHost.setStorageReserveBlocked(false)
+                }
+            } finally {
+                synchronized(lock) { guardInFlight = false }
             }
         }
-    }
-
-    /** Publish destination space before lifting the startup hold. */
-    fun pushTargetFree() {
-        EngineHost.refreshTargetSpace()
     }
 
     /** One notification on the edge into ERROR while the app is not in front. */

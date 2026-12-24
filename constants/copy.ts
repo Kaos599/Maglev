@@ -340,6 +340,10 @@ export const empty = {
   engineError: {
     title: "The downloader didn't start",
   },
+  engineStarting: {
+    title: 'The downloader is still starting',
+    body: 'This is taking longer than usual.',
+  },
   /** utils/addErrorNotice.ts, app/add-torrent.tsx, app/engine-error.tsx */
   engineStopped: {
     title: 'The downloader stopped',
@@ -1719,15 +1723,17 @@ export const longNameCopy = {
 } as const;
 // endregion long names
 
-// region star prompt
-export const starCopy = {
-  title: 'Enjoying Maglev?',
-  body: 'A star on GitHub helps other people find it.',
-  star: 'Star on GitHub',
-  notNow: 'Not now',
-  never: "Don't ask again",
+export const remindersCopy = {
+  title: 'Want occasional reminders?',
+  enable: 'Turn on reminders',
+  skip: 'Keep off',
+  body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
+  stop: 'Choose “Not now” twice in a row to stop reminders for good.',
+  locked: 'Off · Locked. You chose “Not now” twice. Reminders have stopped for good.',
+  blocked: 'Android has blocked these reminders.',
+  unavailable: 'Couldn’t check reminders. Try again.',
+  failed: 'Couldn’t save your choice. Try again.',
 } as const;
-// endregion star prompt
 
 // region subtitle settings. Strings shared with the sheet live in utils/subtitles/copy.ts.
 export const subtitleSettingsCopy = {

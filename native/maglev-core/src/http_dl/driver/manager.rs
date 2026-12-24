@@ -73,7 +73,22 @@ impl Downloads {
         proxy: Option<String>,
         blocked: Vec<String>,
     ) -> Arc<Self> {
+        Self::build_with_staging(
+            handle, session, session_dir, default_dir, proxy, blocked, crate::news::Staging::Direct,
+        )
+    }
+
+    pub(crate) fn build_with_staging(
+        handle: Handle,
+        session: Option<Arc<Session>>,
+        session_dir: &Path,
+        default_dir: &Path,
+        proxy: Option<String>,
+        blocked: Vec<String>,
+        staging: crate::news::Staging,
+    ) -> Arc<Self> {
         let me = Arc::new(Downloads {
+            staging,
             handle,
             session,
             session_dir: session_dir.to_path_buf(),
@@ -126,6 +141,44 @@ impl Downloads {
         }
     }
 
+    pub(crate) fn news_busy(&self) -> bool {
+        self.inner.lock().records.values().any(|r| matches!(r.state,
+            State::None | State::Resolving | State::Queued | State::Downloading | State::Verifying))
+    }
+
+    pub(crate) fn news_book(&self) -> Result<Arc<crate::news::Outbox>, EngineError> {
+        let dirty = self.inner.lock().news_dirty;
+        if dirty && !self.save() {
+            return Err(crate::news::unavailable());
+        }
+        let mut inner = self.inner.lock();
+        if inner.news_dirty || inner.news.unavailable {
+            return Err(crate::news::unavailable());
+        }
+        let Inner { news, news_cache, .. } = &mut *inner;
+        Ok(news_cache.get_or_insert_with(|| Arc::new(news.outbox())).clone())
+    }
+
+    pub(crate) fn news_update(&self, delivered: Option<&str>, keys: &[String]) -> Result<(), EngineError> {
+        let dirty = {
+            let mut inner = self.inner.lock();
+            if inner.news.unavailable {
+                return Err(crate::news::unavailable());
+            }
+            let changed = if let Some(key) = delivered {
+                inner.news.deliver(key)
+            } else {
+                inner.news.ack_many(keys)
+            };
+            inner.news_dirty |= changed;
+            inner.news_dirty
+        };
+        if dirty && !self.save() {
+            return Err(crate::news::unavailable());
+        }
+        Ok(())
+    }
+
     fn store_path(&self) -> PathBuf {
         self.session_dir.join(STORE_FILE)
     }
@@ -154,7 +207,17 @@ impl Downloads {
         let mut kept = take_kept_links(&self.session_dir);
         let bytes = match std::fs::read(self.store_path()) {
             Ok(b) => b,
-            Err(_) => return,
+            Err(e) => {
+                // A corrupt list is moved aside. Its absence on the following
+                // start does not make that installation a fresh baseline.
+                let backed_up = std::fs::read_dir(&self.session_dir).is_ok_and(|mut files| {
+                    files.any(|f| f.is_ok_and(|f| f.file_name().to_string_lossy().starts_with("maglev-downloads.corrupt-")))
+                });
+                if e.kind() != std::io::ErrorKind::NotFound || backed_up {
+                    self.inner.lock().news.unavailable = true;
+                }
+                return;
+            }
         };
         let parsed = parse_store(&bytes);
         if parsed.unreadable || parsed.skipped > 0 {
@@ -178,10 +241,15 @@ impl Downloads {
             self.prune_backups();
         }
         if parsed.unreadable {
+            self.inner.lock().news.unavailable = true;
             return;
         }
         let mut inner = self.inner.lock();
+        inner.news = parsed.news;
+        inner.news.resolve(&self.staging);
+        inner.news_dirty = true;
         for mut rec in parsed.records {
+            inner.news.register(&rec.id, rec.state == State::Finished, "h");
             let (next, _) = step(rec.state, Event::Restore);
             rec.state = next;
             // Seen unfinished now: a later finish is a real edge. A finished record from before 0.26 stays at 0.
@@ -291,20 +359,35 @@ impl Downloads {
         // one, and a removed download would come back after a restart.
         let _one_at_a_time = SAVE_LOCK.lock();
         *self.last_save.lock() = Instant::now();
-        let (downloads, print) = {
+        let (downloads, print, news) = {
             let inner = self.inner.lock();
-            (inner.records.values().map(persisted).collect(), kept_print(&inner.records))
+            (inner.records.values().map(persisted).collect(), kept_print(&inner.records), inner.news.clone())
         };
         // Kotlin reads the whole links again only when this moves (`kept_links_since`).
         if std::mem::replace(&mut *self.kept_print.lock(), print) != print {
             self.kept_gen.fetch_add(1, Ordering::SeqCst);
         }
-        self.write_snapshot(downloads)
+        if !self.write_snapshot(downloads, &news) {
+            return false;
+        }
+        let mut inner = self.inner.lock();
+        if inner.news_dirty && inner.news == news {
+            inner.news_cache = None;
+            inner.news_dirty = false;
+        }
+        true
     }
 
-    /// The caller holds SAVE_LOCK from snapshot through atomic publication.
-    pub(super) fn write_snapshot(&self, downloads: Vec<DlRecord>) -> bool {
-        let file = StoreFile { version: 1, downloads };
+    /// The caller holds SAVE_LOCK and supplies receipts from the same snapshot as the records.
+    /// Replacement and name claims already hold inner, so this writer never locks it.
+    pub(super) fn write_snapshot(&self, downloads: Vec<DlRecord>, news: &crate::news::Book) -> bool {
+        #[derive(Serialize)]
+        struct Saved<'a> {
+            #[serde(flatten)]
+            file: StoreFile,
+            news: &'a crate::news::Book,
+        }
+        let file = Saved { file: StoreFile { version: 1, downloads }, news };
         match serde_json::to_vec(&file) {
             Ok(bytes) => match write_atomic(&self.store_path(), &bytes) {
                 Ok(()) => true,

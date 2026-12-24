@@ -466,9 +466,14 @@ impl MaglevEngine {
             }
         }
         self.save_meta();
-        // tick_soon takes the tick lock itself.
+        // Both passes take the tick lock themselves.
         drop(clear_lock);
-        let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        if tag.is_empty() {
+            let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        } else {
+            // Applying a hold must not fill any slot it frees.
+            self.run(OP_TIMEOUT, self.enforce_transfer_holds())?;
+        }
         Ok(Admitted::GO)
     }
 

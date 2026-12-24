@@ -152,33 +152,71 @@ const row = (o = {}) => ({
     /val only = if \(onlyPausedByAll && pausedByYou\.any \{ it in held \}\) held else null/.test(ra) &&
     /if \(only != null && key !in only\) continue/.test(torrentResumes) &&
     /if \(only != null && key !in only\) continue/.test(downloadResumes));
+  const bulkTorrentResume = (body) =>
+    /val res = withTorrentStart\(id\) \{ freedAtStopRefusal\(id\) \?: \(canResume\.admitIfReady \{ NativeCore\.nativeReleaseToHealth\(id\) \} \?: rulesChanged\(\)\) \}\s*if \(!hostPauseAll\.completeResume\(key, res, releaseToHealth = true\)\)/.test(body) &&
+    /val res = withTorrentStart\(id\) \{ freedAtStopRefusal\(id\) \?: \(canResume\.admitIfReady \{ NativeCore\.nativeResume\(id\) \} \?: rulesChanged\(\)\) \}\s*if \(hostPauseAll\.completeResume\(key, res\)\)/.test(body);
+  const bulkDownloadResume = (body) =>
+    /val res = copying\.startRows\(transferTargets\(id, download = true\)\) \{\s*canResume\.admitIfReady \{ NativeCore\.nativeResumeDownload\(id\) \} \?: rulesChanged\(\)\s*\} \?: cleanupBusy\(\)\s*if \(hostPauseAll\.completeResume\(key, res\) && !waiting\)/.test(body);
   check('Resume all records outcomes per row and keeps failed or unvisited pause marks',
-    /NativeCore\.nativeReleaseToHealth\(id\) \}\s*if \(!hostPauseAll\.completeResume\(key, res, releaseToHealth = true\)\)/.test(torrentResumes) &&
-    /NativeCore\.nativeResume\(id\) \}\s*if \(hostPauseAll\.completeResume\(key, res\)\)/.test(torrentResumes) &&
-    /NativeCore\.nativeResumeDownload\(id\) \}\s*if \(hostPauseAll\.completeResume\(key, res\) && !waiting\)/.test(downloadResumes) &&
+    bulkTorrentResume(torrentResumes) && bulkDownloadResume(downloadResumes) &&
+    /if \(result\["ok"\] != true \|\| \(releaseToHealth && result\["value"\] != true\)\) return false\s*return forget\(setOf\(key\)\)/.test(method('completeResume')) &&
     /return firstFailure \?:/.test(ra) && !/hostPauseAll\.forget\(|savePausedByAll\(/.test(ra));
   check('a successful manual resume removes only that row from Pause all membership',
     /fun dropPausedByAll\(key: String\) = hostPauseAll\.forget\(setOf\(key\)\)/.test(kt));
-  const manualResume = (body, nativeCall) =>
-    body.includes(`return clearedFirst(key) { call { NativeCore.${nativeCall}(id) } }.also {`) &&
+  const manualResume = (body, admission) =>
+    admission.test(body) &&
     /^\s*if \(isOk\(it\)\) dropPausedByAll\(key\)\s*$/m.test(body) &&
     (body.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1;
+  const torrentAdmission = /return admitting \{\s*withTorrentStart\(id\) \{\s*freedAtStopRefusal\(id\) \?: clearedFirst\(key\) \{ call \{ NativeCore\.nativeResume\(id\) \} \}\s*\}\s*\}\.also \{/;
+  const downloadAdmission = /return admitting \{\s*withDownloadStart\(id\) \{ clearedFirst\(key\) \{ call \{ NativeCore\.nativeResumeDownload\(id\) \} \} \}\s*\}\.also \{/;
+  const exemptResume = (body) =>
+    /val res = admitting \{\s*when \{\s*torrentId != null -> withTorrentStart\(torrentId\) \{ freedAtStopRefusal\(torrentId\) \?: call\(block\) \}\s*downloadId != null -> withDownloadStart\(downloadId\) \{ call\(block\) \}\s*else -> call\(block\)\s*\}\s*\}\s*if \(isOk\(res\)\) \{\s*forgetPausedByAll\(key\)\s*ctx\?\.let \{ setWanted\(it, true\) \}\s*\}\s*pollNow\(\)\s*return res/.test(body) &&
+    (body.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1;
+  const torrentExemptEntry = (body) =>
+    /stagedImportBusy\(id\)\?\.let \{ return it \}\s*return resumeExempt\(DownloadNoticeModel\.keyOfTorrent\(id\), id\) \{ NativeCore\.nativeResumeAnyway\(id\) \}/.test(body);
+  const downloadExemptEntry = (body) =>
+    /return resumeExempt\(DownloadNoticeModel\.keyOfDownload\(id\), downloadId = id\) \{ NativeCore\.nativeResumeDownloadAnyway\(id\) \}/.test(body);
   const resumeTorrent = method('resumeTorrent');
   const resumeDownload = method('resumeDownload');
   const exempt = method('resumeExempt');
+  const resumeAnyway = method('resumeAnyway');
+  const resumeDownloadAnyway = method('resumeDownloadAnyway');
+  check('the download start guard refuses its own row and destination during cleanup',
+    /^    private fun withDownloadStart\(id: String, block: \(\) -> Map<String, Any\?>\): Map<String, Any\?> =\s*copying\.startRows\(transferTargets\(id, download = true\), block\) \?: cleanupBusy\(\)$/m.test(kt));
   check('manual and exempt resumes remove membership only after success',
-    manualResume(resumeTorrent, 'nativeResume') &&
-    manualResume(resumeDownload, 'nativeResumeDownload') &&
-    /val res = call\(block\)\s*if \(isOk\(res\)\) \{\s*forgetPausedByAll\(key\)/.test(exempt) &&
-    (exempt.match(/(?:drop|forget)PausedByAll\(/g) || []).length === 1);
+    manualResume(resumeTorrent, torrentAdmission) && manualResume(resumeDownload, downloadAdmission) &&
+    exemptResume(exempt) && torrentExemptEntry(resumeAnyway) && downloadExemptEntry(resumeDownloadAnyway));
+  for (const [name, accepts, body, original, replacement] of [
+    ['bulk download Resume counts a waiting link as started', bulkDownloadResume, downloadResumes,
+      'hostPauseAll.completeResume(key, res) && !waiting', 'hostPauseAll.completeResume(key, res)'],
+    ['bulk storage release drops membership without a confirmed handoff', bulkTorrentResume, torrentResumes,
+      'hostPauseAll.completeResume(key, res, releaseToHealth = true)', 'hostPauseAll.completeResume(key, res)'],
+    ['torrent Resume bypasses cleanup', (source) => manualResume(source, torrentAdmission), resumeTorrent,
+      'withTorrentStart(id) {', 'run {'],
+    ['torrent Resume ignores files freed at stop', (source) => manualResume(source, torrentAdmission), resumeTorrent,
+      'freedAtStopRefusal(id) ?: ', ''],
+    ['failed download Resume drops membership', (source) => manualResume(source, downloadAdmission), resumeDownload,
+      'if (isOk(it)) dropPausedByAll(key)', 'dropPausedByAll(key)'],
+    ['torrent exemption omits its cleanup target', torrentExemptEntry, resumeAnyway,
+      'keyOfTorrent(id), id', 'keyOfTorrent(id)'],
+    ['download exemption omits its cleanup target', downloadExemptEntry, resumeDownloadAnyway,
+      ', downloadId = id', ''],
+    ['failed exempt Resume drops membership', exemptResume, exempt,
+      'if (isOk(res)) {', 'run {'],
+    ['torrent exempt Resume bypasses cleanup', exemptResume, exempt,
+      'withTorrentStart(torrentId) {', 'run {'],
+  ]) {
+    const broken = body.replace(original, replacement);
+    check(`rejects a change where ${name}`, broken !== body && !accepts(broken));
+  }
   const refreshBefore = (body, action) => {
     const at = body.indexOf(action);
     return at >= 0 && /refreshTargetSpace\(\)\.let \{ if \(!isOk\(it\)\) return it \}/.test(body.slice(0, at));
   };
   check('Resume uses fresh target space before admitting work',
-    refreshBefore(resumeTorrent, 'NativeCore.nativeResume(id)') &&
-    refreshBefore(resumeDownload, 'NativeCore.nativeResumeDownload(id)') &&
-    refreshBefore(exempt, 'call(block)') &&
+    refreshBefore(resumeTorrent, 'return admitting {') &&
+    refreshBefore(resumeDownload, 'return admitting {') &&
+    refreshBefore(exempt, 'val res = admitting {') &&
     refreshBefore(ra, 'listWithMarks()'));
   check('Resume all samples Pause all before refreshing target space',
     /val pausesAtResume = pauseAlls\.get\(\)[\s\S]*refreshTargetSpace\(\)/.test(ra));

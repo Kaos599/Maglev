@@ -54,7 +54,16 @@ pub fn parse(bytes: &[u8]) -> Loaded {
 }
 
 pub fn load(dir: &Path, now_secs: i64) -> (Vec<Job>, Vec<Value>) {
-    let Ok(bytes) = std::fs::read(path_in(dir)) else { return (Vec::new(), Vec::new()) };
+    let (jobs, kept, _) = load_with_status(dir, now_secs);
+    (jobs, kept)
+}
+
+/// Preserve the difference between no jobs and an unknown activity state for optional notices.
+pub(super) fn load_with_status(dir: &Path, now_secs: i64) -> (Vec<Job>, Vec<Value>, bool) {
+    let bytes = match std::fs::read(path_in(dir)) {
+        Ok(bytes) => bytes,
+        Err(e) => return (Vec::new(), Vec::new(), e.kind() != std::io::ErrorKind::NotFound),
+    };
     let loaded = parse(&bytes);
     if loaded.unreadable || loaded.skipped > 0 {
         tracing::warn!("the debrid jobs file has unreadable entries; keeping a copy");
@@ -69,7 +78,7 @@ pub fn load(dir: &Path, now_secs: i64) -> (Vec<Job>, Vec<Value>) {
         }
         prune_backups(dir);
     }
-    (loaded.jobs, loaded.kept)
+    (loaded.jobs, loaded.kept, loaded.unreadable || loaded.skipped > 0)
 }
 
 pub fn save(dir: &Path, jobs: &[&Job], kept: &[Value]) -> std::io::Result<()> {

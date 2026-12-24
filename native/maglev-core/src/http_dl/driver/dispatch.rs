@@ -601,7 +601,19 @@ impl Downloads {
 
         account_settle(rec, live, now_secs());
         let final_state = rec.state;
+        // HashOk alone is insufficient: the final rename or mux can still fail.
+        // A debrid child is a delivered file. Its parent and temporary parts never count.
+        if final_state == State::Finished && before != State::Finished {
+            inner.news_dirty |= inner.news.finish(id, &self.staging, &self.session_dir, Path::new(&rec.folder));
+        } else if before == State::Finished && final_state != State::Finished && final_state != State::Gone {
+            // Explicit redownload of a missing file reuses the row id, unlike retry.
+            inner.news.remove(id);
+            inner.news.register(id, false, "h");
+            inner.news_dirty = true;
+        }
         if final_state == State::Gone {
+            inner.news.remove(id);
+            inner.news_dirty = true;
             inner.records.remove(id);
             inner.live.remove(id);
         }

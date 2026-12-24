@@ -1,0 +1,68 @@
+---
+title: "Maglev auf Android installieren"
+description: "Installiere Maglev auf Android 7.0 oder neuer in unter einer Minute, wähle die APK für deine Geräte-Architektur, prüfe den Signaturschlüssel und bleib aktuell."
+sidebar:
+  order: 1
+---
+
+import { Steps } from '@astrojs/starlight/components';
+import install from '../../../../data/install-facts.json';
+
+<div class="maglev-tldr">
+  <strong>Kurze Antwort:</strong> Lade <code>Maglev-v{install.version}-universal.apk</code> herunter (läuft auf jedem Handy mit Android 7.0 oder neuer), öffne die Datei und tippe auf <strong>Installieren</strong>. Kostenlos, Open Source und ohne Konto.
+</div>
+
+## Installation in 4 Schritten
+
+<Steps>
+1. Öffne die [Download-Seite von Maglev](https://harshdayal.dev/maglev#install) oder das [neueste Release auf GitHub](https://github.com/Kaos599/Maglev/releases/latest).
+2. Lade die empfohlene APK für dein Handy herunter (die meisten Handys nutzen `arm64-v8a`; wenn du unsicher bist, wähle `universal`).
+3. Öffne die heruntergeladene Datei und tippe auf **Installieren**. Wenn Android fragt, erlaube deinem Browser oder Dateimanager, Apps aus dieser Quelle zu installieren.
+4. Öffne **Maglev** und folge den Bildschirmen beim ersten Start, um Benachrichtigungen zu erlauben und deinen Download-Ordner zu wählen.
+</Steps>
+
+## Vertraue nur offiziellen Quellen
+
+Installiere Maglev nur von [github.com/Kaos599/Maglev](https://github.com/Kaos599/Maglev) oder [harshdayal.dev/maglev](https://harshdayal.dev/maglev).
+
+Maglev ist eine Android-App für Handys, Tablets, Chromebooks und Emulatoren, ab Android 7.0. Die Android-App ist das einzige offizielle Maglev.
+
+## Updates
+
+Öffne in Maglev **Einstellungen → Updates → Nach Updates suchen**, um neue Versionen zu installieren. Die Video-Unterstützung (yt-dlp) aktualisiert sich getrennt über Wi-Fi unter **Einstellungen → Videoseiten**.
+
+## Erweiterte Optionen
+
+<details>
+  <summary>Welche APK-Datei soll ich wählen? (kleinere Downloads)</summary>
+  <p>Jedes Release auf GitHub enthält vier Dateien. Aktuelle Version: <strong>{install.version}</strong>.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Datei</th>
+        <th>Dafür wählen</th>
+      </tr>
+    </thead>
+    <tbody>
+      {install.apkFiles.map((a) => (
+        <tr>
+          <td><code>{`Maglev-v${install.version}-${a.kind}.apk`}</code></td>
+          <td>{a.label}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</details>
+
+<details>
+  <summary>Automatische Updates mit Obtainium</summary>
+  <p>Wenn du <a href="https://github.com/ImranR98/Obtainium">Obtainium</a> nutzt, füge diese Repository-URL hinzu, um Releases automatisch zu verfolgen:</p>
+  <pre><code>https://github.com/Kaos599/Maglev</code></pre>
+</details>
+
+<details>
+  <summary>Prüfe, ob die Datei echt ist (SHA-256-Fingerabdruck)</summary>
+  <p>Jede offizielle Maglev-APK ist mit demselben Zertifikat signiert. Ihr SHA-256-Fingerabdruck lautet:</p>
+  <pre><code>{install.fingerprint}</code></pre>
+  <p>Du kannst den Datei-Hash auch mit <code>SHA256SUMS</code> auf der GitHub-Release-Seite vergleichen oder <code>apksigner verify --print-certs &lt;file.apk&gt;</code> ausführen.</p>
+</details>
