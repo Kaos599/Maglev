@@ -385,7 +385,7 @@ export function FoundDownloadSheet({
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
             blocked={doesntFit || save.blocked} onRecheck={duplicate.recheck}
-            headers={async () => ({ headers: await downloadHeaders(t), ...pageUrlOption(t.pageUrl) })}
+            headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...pageUrlOption(t.pageUrl) })}
             onStart={decision => void start(false, decision)} onCancel={dismiss}
             onView={id => { dismiss(); afterSheetCloses(() => onView?.(id)); }} />
         ) : (

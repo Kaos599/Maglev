@@ -65,7 +65,7 @@ async function main() {
     };
     const any = () => new Proxy(() => '', { get: (_t, k) => (typeof k === 'symbol' || k === 'then' ? undefined : any()) });
     const probes = [], starts = [], streams = [];
-    let answer;
+    let answer, conflict = {}, choices;
     const actions = { showNotice() {},
       probeUrl: async (url, options) => { probes.push({ url, ...options }); return answer(options); },
       startDownload: async (url, options) => { starts.push({ url, ...options }); return { ok: true, id: '1' }; } };
@@ -86,6 +86,7 @@ async function main() {
       '../../utils/prefs/linkDownloads': { partsSegments: () => ({}) },
       '../../utils/saveChoice': { saveOptions: () => ({}) },
       '../../utils/stats/tag': { statsOption: () => ({}), browserTag: () => '' },
+      '../add/DuplicateChoices': { useDownloadConflict: () => conflict, DuplicateChoices: 'DuplicateChoices' },
       '../add/useSaveTo': { useSaveTo: () => ({ target: {}, select() {}, remember() {}, blocked: false }) },
       '../transfers/relink': { RELINK: {}, looksLikeSameFile: () => false },
       './downloadHeaders': { buildDownloadHeaders: async () => ({}) },
@@ -109,7 +110,8 @@ async function main() {
       }
       const buttons = {};
       warned = false;
-      const walk = (n) => { if (Array.isArray(n)) n.forEach(walk); else if (n?.props) { if (n.tag === 'Banner' && n.props.tone === 'warning') warned = true; if (n.tag === 'Button') buttons[n.props.label] = n.props.onPress; walk(n.children); } };
+      choices = null;
+      const walk = (n) => { if (Array.isArray(n)) n.forEach(walk); else if (n?.props) { if (n.tag === 'DuplicateChoices') choices = n.props; if (n.tag === 'Banner' && n.props.tone === 'warning') warned = true; if (n.tag === 'Button') buttons[n.props.label] = n.props.onPress; walk(n.children); } };
       walk(tree);
       return buttons;
     };
@@ -125,6 +127,10 @@ async function main() {
     sheet.Start?.();
     await show(target);
     check('Start carries the permission', starts.length === 1 && starts[0].allowLan === true);
+    conflict = { hit: { ticket: 't' }, request: {}, plan: 'p' };
+    await show(target);
+    check('Update link and resume carries the permission', (await choices?.headers())?.allowLan === true);
+    conflict = {};
     probes.length = 0;
     await show({ ...target, url: 'http://other.test/a.mp4' });
     await show(target);
@@ -138,6 +144,11 @@ async function main() {
     answer = () => ({ ok: true, name: 'film.mp4', size: 1 });
     await show({ ...target, url: 'http://other.test/b.mp4' });
     check('any other file does not warn', !warned);
+    conflict = { hit: { ticket: 't' }, request: {}, plan: 'p' };
+    await show({ ...target, url: 'http://other.test/b.mp4' });
+    const plain = await choices?.headers();
+    check('Update link and resume has no permission nobody gave', !!plain && !('allowLan' in plain));
+    conflict = {};
     await show(null);
     answer = () => ({ ok: false, code: 'NETWORK' });
     sheet = await show(target);
