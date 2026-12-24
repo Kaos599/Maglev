@@ -1,11 +1,13 @@
 package com.maglev.engine.ui.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,6 +92,15 @@ class NetworkStatusTest {
         assertEquals(UNKNOWN_NETWORK_STATUS, store.status.value)
         store.restart()
         assertEquals(NetworkNotice.Failed, store.notice.value)
+        assertFalse(store.busy.value)
+    }
+
+    @Test
+    fun `leaving the screen cancels the restart instead of showing a failure`() = runBlocking {
+        val store = NetworkStatusStore(readStatus = { null }, restartEngine = { throw CancellationException("left the screen") })
+        val thrown = try { store.restart(); null } catch (e: CancellationException) { e }
+        assertNotNull(thrown)
+        assertNull(store.notice.value)
         assertFalse(store.busy.value)
     }
 }

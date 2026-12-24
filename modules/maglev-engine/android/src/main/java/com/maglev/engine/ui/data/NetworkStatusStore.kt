@@ -1,5 +1,6 @@
 package com.maglev.engine.ui.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,7 +29,7 @@ internal class NetworkStatusStore(
 
     /** Reads the downloader's answer again. A failed read is an unknown answer, not an error. */
     suspend fun refresh() {
-        _status.value = readNetworkStatus(try { readStatus() } catch (_: Throwable) { null })
+        _status.value = readNetworkStatus(attempt { readStatus() })
     }
 
     /**
@@ -39,8 +40,7 @@ internal class NetworkStatusStore(
         if (_busy.value) return
         _busy.value = true
         try {
-            val result = try { restartEngine() } catch (_: Throwable) { null }
-            _notice.value = restartOutcome(result)
+            _notice.value = restartOutcome(attempt { restartEngine() })
         } finally {
             _busy.value = false
             refresh()
@@ -51,4 +51,17 @@ internal class NetworkStatusStore(
     fun clearNotice() {
         _notice.value = null
     }
+
+    /**
+     * [block]'s answer, or null when it failed. Leaving the screen cancels the caller, and that
+     * must stay a cancellation: it is not a restart failure to show.
+     */
+    private suspend fun <T> attempt(block: suspend () -> T): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
 }
