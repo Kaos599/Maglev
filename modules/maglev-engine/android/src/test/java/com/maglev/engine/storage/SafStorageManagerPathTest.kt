@@ -145,6 +145,18 @@ class SafStorageManagerPathTest {
         assertEquals(listOf("downloads"), revealFolder(location))
     }
 
+    @Test fun onlyADownloadsOwnDeletedFolderIsSaidToBeGone() {
+        val own = FileActions.FolderLocation.Tree("A", "Show", "doc", own = true)
+        fun gone(location: FileActions.FolderLocation?, grants: Set<String> = setOf("A"), directory: (String, String) -> Any? = { _, _ -> null }) =
+            FileActions.folderGone(location, { it in grants }, directory)
+        assertEquals(true, gone(own))
+        assertEquals("still there", false, gone(own) { tree, parent -> "$tree/$parent" })
+        assertEquals("access lost: nobody can tell", false, gone(own, grants = setOf("B")))
+        assertEquals("the folder couldn't be read", false, gone(own) { _, _ -> throw SecurityException() })
+        assertEquals("a shared folder still falls back", false, gone(own.copy(own = false)))
+        assertEquals(false, gone(null))
+    }
+
     private fun revealFolder(location: FileActions.FolderLocation?, grants: Set<String> = emptySet()): List<String> {
         val attempts = mutableListOf<String>()
         val opened = FileActions.revealFolder(

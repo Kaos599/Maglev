@@ -6857,7 +6857,7 @@ object EngineHost {
         if (!SafStorageManager.hasPersistedPermission(c, tree)) return null
         val saved = debridBatchId(d)?.let { StorageManager.batchBinding(c, it) }
         if (saved != null && (saved.tree != tree.toString() || saved.document.isBlank())) return null
-        return FileActions.FolderLocation.Tree(tree.toString(), actual, saved?.document)
+        return FileActions.FolderLocation.Tree(tree.toString(), actual, saved?.document, own = true)
     }
 
     /** Opens the folder of a link download in any state. Same result shape as [openFolder]. */

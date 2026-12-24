@@ -126,24 +126,29 @@ object FileActions {
     sealed interface FolderLocation {
         data class Local(val path: String) : FolderLocation
 
-        /** [document] is the directory the files were saved in. Another one with its name is not opened instead. */
-        data class Tree(val uri: String, val parent: String, val document: String? = null) : FolderLocation
+        /**
+         * [document] is the directory the files were saved in. Another one with its name is not opened instead.
+         * [own]: the folder was made for this download, so once it is deleted that is said and Downloads isn't opened.
+         */
+        data class Tree(val uri: String, val parent: String, val document: String? = null, val own: Boolean = false) : FolderLocation
     }
 
     /** A picker launched here only reveals a location. Its result never changes the saved grant or default. */
     fun openFolder(context: Context, location: FolderLocation?): String? {
         fun launch(intent: Intent) = start(context, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "") == null
+        fun granted(tree: String) =
+            context.contentResolver.persistedUriPermissions.any { it.isReadPermission && it.uri.toString() == tree }
+        fun directory(tree: String, parent: String): Uri? {
+            val saved = (location as? FolderLocation.Tree)?.document
+            return folderDocumentUri(context, tree, parent)?.takeIf { saved == null || it.toString() == saved }
+        }
+        if (folderGone(location, ::granted, ::directory)) return "Folder not found"
         val opened = revealFolder(
             Build.VERSION.SDK_INT,
             location,
             localUri = { SafStorageManager.documentUriForPath(it) },
-            granted = { tree ->
-                context.contentResolver.persistedUriPermissions.any { it.isReadPermission && it.uri.toString() == tree }
-            },
-            directory = { tree, parent ->
-                val saved = (location as? FolderLocation.Tree)?.document
-                folderDocumentUri(context, tree, parent)?.takeIf { saved == null || it.toString() == saved }
-            },
+            granted = ::granted,
+            directory = ::directory,
             view = { uri ->
                 launch(Intent(Intent.ACTION_VIEW).setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -152,6 +157,16 @@ object FileActions {
             downloads = { launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) },
         )
         return if (opened) null else "No file manager could open this folder"
+    }
+
+    /** A download's own folder was deleted: Maglev still has access to the place it was in, and it isn't there. */
+    internal fun folderGone(location: FolderLocation?, granted: (String) -> Boolean, directory: (String, String) -> Any?): Boolean {
+        if (location !is FolderLocation.Tree || !location.own) return false
+        return try {
+            granted(location.uri) && directory(location.uri, location.parent) == null
+        } catch (_: Exception) {
+            false
+        }
     }
 
     internal fun <T : Any> revealFolder(

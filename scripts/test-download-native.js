@@ -154,6 +154,10 @@ check('Open folder on a staged debrid file opens the folder it was saved in or n
   /copiedRoot\([^\n]+\) \?: return null\s+val uri = StorageManager\.copiedUri\(c, key\)\?\.let \{ Uri\.parse\(it\) \} \?: return null/.test(debridFolder) &&
   debridFolder.includes('if (!SafStorageManager.hasPersistedPermission(c, tree)) return null') &&
   debridFolder.includes('if (saved != null && (saved.tree != tree.toString() || saved.document.isBlank())) return null'));
+const fileActions = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/FileActions.kt');
+check('a deleted debrid folder is said to be gone before Downloads is tried',
+  /FolderLocation\.Tree\(tree\.toString\(\), actual, saved\?\.document, own = true\)/.test(debridFolder) &&
+  /if \(folderGone\(location, ::granted, ::directory\)\) return "Folder not found"\s+val opened = revealFolder\(/.test(fileActions));
 const downloadAdd = host.split('fun addDownload(')[1].split('\n    }')[0];
 const downloadDestination = host.split('private fun downloadDestination(')[1].split('\n    }')[0];
 check('a noninteractive link add binds its staged target before native admission',
