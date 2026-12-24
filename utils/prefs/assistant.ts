@@ -331,6 +331,12 @@ export interface SecretStore {
   remove(name: string): Promise<void>;
 }
 
+/** The provider, its address and its key, as they were saved together. */
+export interface AssistantPair {
+  prefs: AssistantPrefs;
+  key: string | null;
+}
+
 export interface AssistantPrefsStore {
   get(): AssistantPrefs;
   update(change: Partial<AssistantPrefs> | ((p: AssistantPrefs) => Partial<AssistantPrefs>)): AssistantPrefs;
@@ -352,6 +358,8 @@ export interface AssistantPrefsStore {
   ): Promise<string | null>;
   /** The stored key of `presetId`. Null while the prefs name no key: one left over was saved for an address no longer in use. */
   readKey(presetId: PresetId): Promise<string | null>;
+  /** The prefs and the key saved with them, for a request. Waits for a save or a removal, which change the two one after the other. */
+  readPair(): Promise<AssistantPair>;
   /** Removes every provider's key (`assistant.<preset>`) and clears keyRef. */
   removeKey(): Promise<void>;
 }
@@ -407,6 +415,15 @@ export function createAssistantPrefsStore(kv: KeyValueStore, secrets: SecretStor
     }
   }
 
+  async function readKey(presetId: PresetId): Promise<string | null> {
+    if (load().keyRef === null) return null;
+    try {
+      return await secrets.get(keyNameFor(presetId));
+    } catch {
+      return null;
+    }
+  }
+
   return {
     get: load,
     update(change) {
@@ -442,13 +459,16 @@ export function createAssistantPrefsStore(kv: KeyValueStore, secrets: SecretStor
         return name;
       });
     },
-    async readKey(presetId) {
-      if (load().keyRef === null) return null;
-      try {
-        return await secrets.get(keyNameFor(presetId));
-      } catch {
-        return null;
-      }
+    readKey,
+    readPair() {
+      return exclusive(async () => {
+        const before = load();
+        const key = await readKey(before.presetId);
+        // A restore changes the prefs without waiting its turn: the key just read is not for the new address.
+        const prefs = load();
+        const same = prefs.keyRef === before.keyRef && prefs.presetId === before.presetId && prefs.baseUrl === before.baseUrl;
+        return { prefs, key: same ? key : null };
+      });
     },
     removeKey() {
       return exclusive(async () => {

@@ -9,7 +9,7 @@ import { addTokensUsed, keyFor, type TaggedKey } from '../prefs/assistant.ts';
 import { assistantPrefs, useAssistantPrefs } from '../prefs/assistantApp';
 import { kvGet, kvSet } from '../prefs/kv';
 import { createChatStore } from './chatStore.ts';
-import { createStreamFn, type FetchLike } from './client.ts';
+import { createStreamFn, withSavedPair, type FetchLike } from './client.ts';
 import { setUnseenReply } from './unseenReply.ts';
 import { createChatController, goneTargets, type ChatController } from './chatController.ts';
 import { useEngineFact, type EngineTelemetryValue } from '../../context/EngineContext';
@@ -18,7 +18,8 @@ import { useEngineFact, type EngineTelemetryValue } from '../../context/EngineCo
 const transferIds = ({ telemetry, downloads }: EngineTelemetryValue) =>
   [...telemetry.torrents.map((t) => t.id), ...downloads.map((d) => `dl:${d.id}`)].join('\n');
 
-// The loaded key is tagged with the preset it belongs to; keyFor() returns it only for that preset.
+// Tells the chat whether a key is there. It is tagged with the preset it belongs to; keyFor() returns it only for that preset.
+// A request never uses it: it reads its own key, together with the address (withSavedPair).
 let loadedKey: TaggedKey | null = null;
 const controllers = new WeakMap<ToolRunner, ChatController>();
 const chatStore = createChatStore({ getItem: kvGet, setItem: kvSet });
@@ -28,7 +29,7 @@ function controllerFor(runner: ToolRunner): ChatController {
   if (!c) {
     c = createChatController({
       runner,
-      stream: createStreamFn(expoFetch as unknown as FetchLike),
+      stream: withSavedPair(createStreamFn(expoFetch as unknown as FetchLike), () => assistantPrefs.readPair()),
       getPrefs: () => assistantPrefs.get(),
       getKey: () => keyFor(loadedKey, assistantPrefs.get()),
       onUnseenChange: setUnseenReply,

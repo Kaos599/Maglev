@@ -1089,6 +1089,88 @@ async function main() {
     check('goneTargets: result handles are never transfers', goneTargets(['r1'], () => 'x', new Set(), new Set(['x'])).length === 0);
   }
 
+  // ---- a key only ever goes to the address it was saved with ---------------------------------------------
+  {
+    // The real hooks with the real prefs store. Each is rendered once, before the address and the key change in Settings,
+    // and never again: the worst case for anything it keeps.
+    const ts = require('typescript');
+    const A = await import('../utils/prefs/assistant.ts');
+    const client = await import('../utils/assistantApp/client.ts');
+    const OLD = 'https://old.example/v1';
+    const NEW = 'https://new.example/v1';
+    const kv = new Map();
+    const secrets = new Map();
+    let slowWrite = null;
+    let onRead = () => {};
+    const store = A.createAssistantPrefsStore(
+      { getItem: (k) => kv.get(k) ?? null, setItem: (k, v) => kv.set(k, v) },
+      { get: async (n) => { onRead(); return secrets.get(n) ?? null; }, set: async (n, v) => { secrets.set(n, v); await slowWrite; }, remove: async (n) => void secrets.delete(n) },
+    );
+    const react = {
+      useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useRef: (v) => ({ current: v }), useCallback: (f) => f,
+      useEffect: (f) => void f(), useSyncExternalStore: (_s, get) => get(),
+    };
+    const hook = (file, mods) => {
+      const js = ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+      const out = {};
+      new Function('require', 'exports', 'fetch', js)((id) => mods[id] ?? {}, out, async () => {});
+      return out;
+    };
+    const app = { assistantPrefs: store, useAssistantPrefs: () => store.get() };
+    const f = makeFetch();
+    let deps;
+    const chatHook = hook('utils/assistantApp/useAssistantChat.ts', {
+      react, 'expo-router': { useIsFocused: () => true }, 'expo/fetch': { fetch: f.fn }, '../prefs/assistant.ts': A, '../prefs/assistantApp': app,
+      './client.ts': client, './chatStore.ts': { createChatStore: () => ({}) }, '../../context/EngineContext': { useEngineFact: () => '' },
+      './chatController.ts': {
+        goneTargets: () => [],
+        createChatController: (d) => { deps = d; return { refresh() {}, setFocused() {}, subscribe() {}, getSnapshot: () => ({ items: [] }) }; },
+      },
+    });
+    /** One request the way the controller sends it; gives where it went and with which key. */
+    const ask = async () => {
+      const p = deps.getPrefs();
+      await deps.stream({ request: { messages: [], tools: [] }, presetId: p.presetId, baseUrl: p.baseUrl, model: p.model, apiKey: deps.getKey() }, () => {}, new AbortController().signal);
+      const r = f.requests.at(-1);
+      return `${r.headers.Authorization} ${r.url}`;
+    };
+    await store.saveKey('custom', 'OLD', { baseUrl: OLD, model: 'm' });
+    chatHook.useAssistantChat({});
+    await settle();
+    check('chat: the saved key goes to its own address', (await ask()) === `Bearer OLD ${OLD}/chat/completions`);
+    await store.saveKey('custom', 'NEW', { baseUrl: NEW, model: 'm' });
+    let sent = await ask();
+    check('chat: after both changed, the new address gets the new key', sent === `Bearer NEW ${NEW}/chat/completions`, sent);
+    let release;
+    slowWrite = new Promise((r) => { release = r; });
+    const saving = store.saveKey('custom', 'OLD', { baseUrl: OLD, model: 'm' });
+    await settle();
+    const during = ask();
+    await settle();
+    release();
+    await saving;
+    sent = await during;
+    slowWrite = null;
+    check('chat: a request during a save waits for it and takes the whole pair', sent === `Bearer OLD ${OLD}/chat/completions`, sent);
+
+    onRead = () => store.update({ baseUrl: NEW, keyRef: null });
+    sent = await ask();
+    onRead = () => {};
+    check('chat: a restore that changes the address while the key is read sends no key', sent === `undefined ${NEW}/chat/completions`, sent);
+
+    let probed = null;
+    const setup = hook('components/assistant/provider/useProviderSetup.tsx', {
+      react, '../../../utils/prefs/assistant': A, '../../../utils/prefs/assistantApp': app,
+      '../../../utils/assistant/providerMachine': await import('../utils/assistant/providerMachine.ts'),
+      '../../../utils/assistantApp/openrouterAuth': { createOpenRouterAuth: () => ({}) },
+      '../../../utils/assistantApp/probe': { probeModel: async (input) => { probed = input; return null; } },
+    }).useProviderSetup();
+    await store.saveKey('custom', 'NEW', { baseUrl: NEW, model: 'm' });
+    await setup.startEdit();
+    setup.save();
+    check('Test model: Change fills in the key with the address it was saved with', probed?.key === 'NEW' && probed.baseUrl === NEW, probed);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed === 0 ? 0 : 1);
 }
