@@ -48,5 +48,6 @@ export function ButtonPair({ children, keepOrder = false }: ButtonPairProps) {
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  half: { flexGrow: 1 },
+  // Never wider than the row: at large text the least width can be more than a narrow dialog has.
+  half: { flexGrow: 1, maxWidth: '100%' },
 });
