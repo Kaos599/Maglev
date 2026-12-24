@@ -16,9 +16,9 @@ import {
 } from 'maglev-engine';
 import { getBrowserPrefs, subscribeBrowserPrefs, updateBrowserPrefs } from '../prefs/browser.ts';
 import { filterConfigOf } from './catalog.ts';
-import { guardedFetch } from '../guardedFetch.ts';
+import { cappedTextFetch } from '../guardedFetch.ts';
 import { getUboLists, refreshUboCatalog, subscribeUboLists } from './catalogStore.ts';
-import { autoSwitchOn, limitedFeed, markApplied, parseLocale, withToggle, type FeedFetch, type PhoneLocale } from './uboCatalog.ts';
+import { FEED_MAX_BYTES, autoSwitchOn, limitedFeed, markApplied, parseLocale, withToggle, type FeedFetch, type PhoneLocale } from './uboCatalog.ts';
 
 export * from './catalog.ts';
 export * from './uboCatalog.ts';
@@ -163,7 +163,7 @@ export function startFilters(): () => void {
  * 15 s abort and a 512 KB cap. No cookies: GitHub and jsDelivr need none.
  */
 export const catalogFeed: FeedFetch = limitedFeed(((url, init) =>
-  guardedFetch(url, { headers: init?.headers, signal: init?.signal as AbortSignal | undefined, credentials: 'omit' })) as FeedFetch);
+  cappedTextFetch(url, { headers: init?.headers, signal: init?.signal as AbortSignal | undefined, credentials: 'omit' }, FEED_MAX_BYTES)) as FeedFetch);
 
 /**
  * Update now. The catalog of lists refreshes after the lists, and only when the update was allowed to start (a failure
