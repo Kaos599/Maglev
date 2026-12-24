@@ -3043,6 +3043,34 @@ async fn a_finish_that_cannot_be_taken_up_yet_never_starts_over() {
     }
 }
 
+// Storage gives a deleted file's number to the next new file, so the number alone doesn't say whose file has the part's
+// name. With the saved record gone too, whatever is there stays and the download goes on under a free name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_part_whose_record_is_gone_is_never_deleted_or_written_over() {
+    for start_over in [false, true] {
+        let (dir, port) = (tmp("no-record-known"), serve().await);
+        let d = build(&dir, &[]);
+        let state = if start_over { State::Error(DlError::FileChanged) } else { State::Paused(PauseReason::User) };
+        put(&d, &dir, port, state);
+        let part = part_path(&dir, "a.bin");
+        let identity = publication::identity(&File::open(&part).unwrap()).unwrap();
+        d.update("dl_a", |r, _| {
+            r.url = format!("http://127.0.0.1:{port}/same.bin");
+            r.part_identity = Some(identity);
+            r.part_created = true;
+        });
+        assert!(!sidecar_path(&dir, "a.bin").exists());
+        if start_over { d.retry("dl_a").unwrap(); } else { d.resume("dl_a").unwrap(); }
+        let r = ended(&d).await;
+        assert_eq!(r.state, State::Finished, "start_over={start_over} {:?}", r.error);
+        assert_ne!(r.name, "a.bin");
+        assert!(std::fs::read(dir.join(&r.name)).unwrap() == vec![7; LEN]);
+        assert_eq!(std::fs::read(&part).unwrap(), vec![7; 1000], "start_over={start_over}: left as it was");
+        assert_eq!(publication::identity(&File::open(&part).unwrap()).unwrap(), identity);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 // "Keep both" went on for a while, then its part or its record was deleted. Resume starts from 0 and writes over nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_kept_copy_without_its_part_or_record_starts_from_zero_under_a_free_name() {
@@ -3082,8 +3110,8 @@ async fn a_kept_copy_without_its_part_or_record_starts_from_zero_under_a_free_na
                 assert_eq!(r.state, State::Finished, "{what} {:?}", r.error);
                 assert!(std::fs::read(dir.join(&r.name)).unwrap() == vec![7; LEN], "{what}");
                 if lost == "part" { assert_eq!(std::fs::read(&side).unwrap(), saved, "{what}"); }
-                if lost == "record" && !ours { assert_eq!(std::fs::read(&part).unwrap(), vec![7; 1000], "{what}"); }
-                assert_eq!(r.name == "a.bin", lost == "both" || (lost == "record" && ours), "{what}: {}", r.name);
+                if lost == "record" { assert_eq!(std::fs::read(&part).unwrap(), vec![7; 1000], "{what}"); }
+                assert_eq!(r.name == "a.bin", lost == "both", "{what}: {}", r.name);
                 let _ = std::fs::remove_dir_all(dir);
             }
         }

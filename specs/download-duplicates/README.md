@@ -201,7 +201,13 @@ again. It publishes with a hard link or an exclusive rename on filesystems
 that refuse links. If another writer wins the name, it tries a free name.
 The model assumes that the temporary directory is private during publication.
 
-Start over retires a verified part through a new recovery directory. A substituted
+Start over retires a verified part through a new recovery directory. A part is verified by its device
+and inode and by the row's own record beside it: storage gives a deleted file's number to the next new
+file, so the number alone proves nothing (publicationNumberOnly). With the record gone, the part is
+neither deleted nor written over (`has_record`, `lost_its_record`) and the download takes a free name.
+A server that can't go on from the middle never gets a record. A resume from such a server still empties
+its own part by number alone, since every pause would otherwise leave a part behind, and Start over
+leaves that part where it is. A substituted
 part is left in place, and the next writer reserves another name. Unidentified
 legacy entries and matching old checkpoints are retained in recovery directories.
 If a substitution occurs during retirement, the displaced entry is restored

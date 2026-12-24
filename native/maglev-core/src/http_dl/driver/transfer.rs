@@ -357,6 +357,14 @@ impl Downloads {
                 self.dispatch(&id, Event::ValidatorChanged);
                 return;
             }
+            // Before several connections or one is decided: both would empty the part at this name.
+            let lost = self.update(&id, |r, _| publication::lost_its_record(r).then(|| r.name.clone())).flatten();
+            if let Some(name) = lost {
+                if let Err(ev) = tokio::task::block_in_place(|| self.reserve_unidentified_restart(&id, &name)) {
+                    self.dispatch(&id, ev);
+                    return;
+                }
+            }
             // Several connections when the file allows it (and the download has not fallen back). A fallback comes
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
             // from it.
@@ -906,7 +914,7 @@ impl Downloads {
         if !usable && part_len > 0
             && self.update(id, |r, _| {
                 let known = publication::is_recorded(r);
-                (!resumes && !(r.part_created && known)) || (side.is_none() && r.part_identity.is_some() && !known)
+                (!resumes && !(r.part_created && known)) || publication::lost_its_record(r)
             }).unwrap_or(false)
         {
             self.reserve_unidentified_restart(id, &name)?;

@@ -424,10 +424,11 @@ impl Downloads {
             let folder = Path::new(&rec.folder);
             let part = part_path(folder, &rec.name);
             // A legacy checkpoint can describe a substituted file. Only an
-            // identity recorded before this reset authorizes deletion.
+            // identity recorded before this reset, beside this row's own
+            // record, authorizes deletion.
             let side = sidecar_path(folder, &rec.name);
             let retired = match rec.part_identity {
-                Some(expected) if rec.part_created => publication::retire_path(&part, Some(expected)),
+                Some(expected) if rec.part_created && publication::has_record(rec) => publication::retire_path(&part, Some(expected)),
                 Some(_) => false,
                 None if side.symlink_metadata().is_err() && rec.held > 0 => {
                     // Retain unidentified legacy bytes in recovery.
