@@ -101,7 +101,7 @@ const makeStyles = (c: ThemeColors) =>
     scroll: { flex: 1 },
     chips: { alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs },
     chipTarget: { minWidth: touch.min, minHeight: touch.min, alignItems: 'center', justifyContent: 'center' },
-    chip: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
+    chip: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: c.borderStrong },
     chipActive: { borderColor: c.accent },
     chipText: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
   });
