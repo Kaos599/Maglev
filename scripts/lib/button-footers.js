@@ -167,7 +167,13 @@ function findFooterProblems(source, fileName = 'x.tsx') {
     }
     if (ts.isCallExpression(node)) {
       const callback = node.arguments.find((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a));
-      if (callback) return returns(callback).flatMap((r) => walk(r, seen));
+      if (callback) {
+        const paths = returns(callback).flatMap((r) => walk(r, seen));
+        const call = node.expression.getText();
+        // `.filter((b) => b.variant === 'primary').map(…)` picks the main action out of a list, and that list holds one.
+        const picksMain = /\.filter\([^()]*(\([^()]*\)[^()]*)*=== 'primary'\)\.(map|flatMap)$/.test(call);
+        return /(\.(map|flatMap)|^Array\.from)$/.test(call) && !picksMain ? repeated(paths, callback) : paths;
+      }
       if (ts.isIdentifier(node.expression)) return walk(node.expression, seen);
       return EMPTY;
     }
@@ -181,6 +187,19 @@ function findFooterProblems(source, fileName = 'x.tsx') {
     return EMPTY;
   }
 
+  /**
+   * A callback that draws once per item can draw its filled button more than once, unless whether it is drawn or
+   * filled depends on the item itself (`i === 0`).
+   */
+  function repeated(paths, callback) {
+    const own = callback.parameters.flatMap((p) => p.name.getText().match(/[A-Za-z_$][\w$]*/g) || []);
+    const mark = (i) => (i.kind === 'pair' ? { ...i, buttons: i.buttons.map(mark) } : i.filled ? { ...i, repeated: true } : i);
+    return paths.map((p) => {
+      const perItem = Object.keys(p.when).some((k) => own.some((n) => new RegExp('(^|[^.\\w$])' + n.replace('$', '\\$') + '($|[^\\w$])').test(k.replace(/^=/, ''))));
+      return perItem ? p : { when: p.when, items: p.items.map(mark) };
+    });
+  }
+
   const children = (node, seen) => node.children.reduce((acc, c) => (ts.isJsxText(c) ? acc : then(acc, walk(c, seen))), EMPTY);
 
   const problems = new Map();
@@ -191,6 +210,7 @@ function findFooterProblems(source, fileName = 'x.tsx') {
       const flat = items.flatMap((i) => (i.kind === 'pair' ? i.buttons : [i]));
       const filled = flat.filter((b) => b.filled);
       for (const extra of filled.slice(1)) report(extra.line, 'two filled buttons');
+      for (const many of filled.filter((b) => b.repeated)) report(many.line, 'two filled buttons');
       // The main action is the filled button; with none, the first button of a pair (a delete confirm in danger).
       let main = items.findIndex((i) => (i.kind === 'pair' ? i.buttons.some((b) => b.filled) : i.filled));
       if (main < 0) main = items.findIndex((i) => i.kind === 'pair' && !i.keepOrder);
