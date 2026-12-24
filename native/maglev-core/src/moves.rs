@@ -39,7 +39,26 @@ pub(crate) fn rename_no_replace_at(from_dir: Option<&File>, from: &Path, to_dir:
         // Every other answer means no links here. Android's own is EACCES, whatever the storage could do.
         Err(_) => {}
     }
+    #[cfg(test)]
+    if refusing::stops(to) {
+        b.reserve()?;
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
     reserve_and_rename(&a, &b, || {})
+}
+
+/// Puts `from` at `to`, where a move that was stopped left the empty file it had reserved the name with. Anything with bytes
+/// in it stays. The look comes right before the rename.
+pub(crate) fn rename_over_reserved(from: &Path, to: &Path) -> io::Result<()> {
+    if !is_reserved(to) {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    std::fs::rename(from, to)
+}
+
+/// Whether an empty file has the name, which is what a reservation looks like.
+pub(crate) fn is_reserved(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0)
 }
 
 pub(crate) fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
@@ -191,6 +210,26 @@ pub(crate) mod refusing {
         }
     }
 
+    static STOPS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(crate) struct Stop(PathBuf);
+
+    /// Android closes Maglev between the reserved name and the rename, for every move into the folder.
+    pub(crate) fn stop_after_reserving(folder: &Path) -> Stop {
+        STOPS.lock().unwrap().push(folder.to_owned());
+        Stop(folder.to_owned())
+    }
+
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            STOPS.lock().unwrap().retain(|folder| *folder != self.0);
+        }
+    }
+
+    pub(super) fn stops(to: &Path) -> bool {
+        STOPS.lock().unwrap().iter().any(|folder| to.starts_with(folder))
+    }
+
     pub(super) fn answers(from: &Path, to: &Path) -> Option<(i32, i32)> {
         FOLDERS.lock().unwrap().iter().find(|(f, _, _)| from.starts_with(f) || to.starts_with(f)).map(|(_, a, b)| (*a, *b))
     }
@@ -232,6 +271,20 @@ mod tests {
                 std::fs::remove_file(d.join("free")).unwrap();
             }
         }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_move_ends_over_its_own_empty_file_and_nothing_else() {
+        let d = folder("reserved");
+        std::fs::write(d.join("part"), b"ours").unwrap();
+        std::fs::write(d.join("name"), b"t").unwrap();
+        assert!(rename_over_reserved(&d.join("part"), &d.join("name")).is_err());
+        assert_eq!(std::fs::read(d.join("name")).unwrap(), b"t");
+        std::fs::write(d.join("name"), b"").unwrap();
+        assert!(rename_over_reserved(&d.join("gone"), &d.join("name")).is_err());
+        rename_over_reserved(&d.join("part"), &d.join("name")).unwrap();
+        assert_eq!(names(&d), ["name"]);
         std::fs::remove_dir_all(d).unwrap();
     }
 

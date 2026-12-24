@@ -41,7 +41,7 @@ use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, M
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
+    resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};

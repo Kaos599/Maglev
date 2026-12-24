@@ -60,6 +60,30 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 | `DropUnmounted.cfg` | Start-up with the card out reads a missing original as deleted and a missing copy as renamed, and drops the entry. | `NoBytesLost` breaks in 8 steps: Android closes Maglev after a delete, the card is out at the next start, and the only copy is no longer listed. |
 | `PathAfterGrant.cfg` | After you allow the folder, the engine writes the other app's files by path. | `OnlyCheckedFiles` breaks in 3 steps, and the next write is refused (`NeverWriteForeign`): a tree grant doesn't make the path writable. |
 
+### Two calls for one name (`SwapSteps.tla`)
+
+Shared storage has no single call that takes a name only when it is free. The copy's real name is therefore reserved first with an empty file, and the copy is renamed over that file. `SwapSteps.tla` follows the end of one file's swap with the two calls apart: the record goes `copied → deleting → gone`, Android can close Maglev twice between any two steps, another app can make a file at the free name, and you can remove the torrent.
+
+An empty file at the real name is then Maglev's own reservation, since the other app's file wasn't empty when it was copied. The copy takes its place, and it is never read as the original. A copy is deleted only while the file at the real name is at least as long as what was copied. With anything else there, the copy goes beside it.
+
+| Rule | In plain words |
+|---|---|
+| `BytesKept` | The bytes are at the real name or in a copy at every moment. |
+| `TheirsKept` | A file another app made at the name is never replaced. |
+| `Settles` | The swap always ends, however often it was stopped. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `SwapSteps.cfg` | The design above. | All rules hold. |
+| `SwapTrustsName.cfg` | Any file at the real name counts as the original at the next start. | `BytesKept` breaks: stopped after the name was reserved, the next start reads the empty file as the original and the run deletes the only copy. |
+
+| Action | Code |
+|---|---|
+| `Reserve`, `Rename` | `native/maglev-core/src/moves.rs` `reserve_and_rename` |
+| `Start` | `takeover.rs` `recover_journal` (`stopped_on_reserved_name`, `may_be_original`) |
+| `DropChanged`, `Remove` | `takeover.rs` `drop_copy`, from `engine/takeover.rs` `take_over_inner` and from `forget` |
+| `Beside` | `takeover.rs` `put_aside` |
+
 ## Actions and the code they stand for
 
 | Action | Code |

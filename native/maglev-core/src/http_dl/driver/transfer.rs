@@ -834,6 +834,10 @@ impl Downloads {
                 (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r), checked)
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
+        // Making the folder would answer "no permission" where the card is what's missing.
+        if card_is_out(&folder) {
+            return Err(Event::StorageGone);
+        }
         // A FAT32 card can never hold a file over 4 GB: refused before the part file is made, not when the write stops
         // at 4 GB, so nothing is left on the card.
         if total.is_some_and(|t| too_big_for_card(t, card_fat(&folder))) {
@@ -853,8 +857,13 @@ impl Downloads {
             && part_len >= side_held
             && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
         let had_data = part_len > 0 || side_held > 0;
-        if !usable && part_len > 0 && !can_resume(resumable, validator.as_deref(), total)
-            && self.update(id, |r, _| !r.part_created || !publication::is_recorded(r)).unwrap_or(false)
+        // An old part that can't be gone on with and isn't provably Maglev's stays where it is, under its own name.
+        let resumes = can_resume(resumable, validator.as_deref(), total);
+        if !usable && part_len > 0
+            && self.update(id, |r, _| {
+                let known = publication::is_recorded(r);
+                (!resumes && !(r.part_created && known)) || (side.is_none() && r.part_identity.is_some() && !known)
+            }).unwrap_or(false)
         {
             self.reserve_unidentified_restart(id, &name)?;
             return self.prepare_part(id);

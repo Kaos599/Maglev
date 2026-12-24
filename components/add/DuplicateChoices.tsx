@@ -4,8 +4,8 @@ import { maglevEngine, type DownloadConflict, type DownloadOptions } from 'magle
 import { spacing } from '../../constants/theme';
 import { empty, notices } from '../../constants/copy';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
-import { choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
-import { Banner, Button } from '../ui';
+import { choiceRows, choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
+import { Banner, Button, ButtonPair } from '../ui';
 
 /** Hide the previous answer synchronously whenever the link, name or destination changes. */
 export function useDownloadConflict(url: string, name: string, target: DownloadOptions, mime?: string | null) {
@@ -143,6 +143,12 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, unverif
   };
   const finished = hit.state === 'finished' || hit.state === 'file';
   const title = finished ? 'File already exists' : 'Already in Transfers';
+  const { above, main } = choiceRows(hit);
+  const choiceButton = (c: DuplicateChoice, variant: 'primary' | 'secondary') => (
+    <Button key={c} fullWidth label={labels[c]} variant={variant}
+      disabled={busy || (blocked && (c === 'keep' || c === 'replace'))}
+      loading={busy && (c === 'update' || c === 'open')} onPress={() => void act(c)} />
+  );
   return (
     <View style={{ gap: spacing.sm }}>
       {error ? <Banner tone="danger" title={error} /> : null}
@@ -150,20 +156,22 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, unverif
         <>
           <Banner tone="info" title={title} body={unverified ? 'Network settings prevent checking this link. Keep both uses the name from the link.'
             : (hit.name || request.options.name) + ' · Edit the name above or keep both to number the new file.'} />
-          {available.map((c, i) => (
-            <Button key={c} fullWidth label={labels[c]} variant={i === 0 ? 'primary' : 'secondary'}
-              disabled={busy || (blocked && (c === 'keep' || c === 'replace'))}
-              loading={busy && (c === 'update' || c === 'open')} onPress={() => void act(c)} />
-          ))}
+          {above.map(c => choiceButton(c, 'secondary'))}
+          <ButtonPair>
+            {choiceButton(main, 'primary')}
+            {choiceButton('cancel', 'secondary')}
+          </ButtonPair>
         </>
       ) : (
         <>
           <Banner tone="danger" title={step === 'mismatch' ? "Couldn't verify the same file" : 'Replace ' + hit.name + '?'}
             body={step === 'mismatch' ? 'Your saved progress is unchanged.'
               : 'This discards the saved progress and starts the new download from zero.'} />
-          <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
-          {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace and start over'} fullWidth
-            variant="danger" disabled={blocked} onPress={() => void act('replace')} /> : null}
+          <ButtonPair>
+            {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace and start over'} fullWidth
+              variant={step === 'mismatch' ? 'danger' : 'dangerFilled'} disabled={blocked} onPress={() => void act('replace')} /> : null}
+            <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
+          </ButtonPair>
         </>
       )}
     </View>

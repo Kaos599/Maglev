@@ -294,6 +294,10 @@ impl Downloads {
         // the same room in between. Let go before the governance pass, which takes it itself.
         let admission = self.admission();
         if matches!(self.state_of(id), Some(State::Paused(_))) {
+            // With the card out nothing can be said about the files. It stays paused, and Resume works once the card is back.
+            if self.update(id, |r, _| card_is_out(Path::new(&r.folder))) == Some(true) {
+                return Err(EngineError::new(ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)));
+            }
             if self.update(id, |r, _| Self::kept_resume_safe(r) && publication::resume_identity_matches(r)) != Some(true) {
                 return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed or storage was remounted. Remove the download without deleting its files and add it again"));
             }

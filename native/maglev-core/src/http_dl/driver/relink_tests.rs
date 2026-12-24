@@ -2740,3 +2740,99 @@ async fn a_resumed_download_finishes_on_storage_without_links_or_rename_flags() 
     assert!(!part_path(&dir, "a.bin").exists());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+async fn ended(d: &Arc<Downloads>) -> DlRecord {
+    for _ in 0..200 {
+        if matches!(rec(d).state, State::Finished | State::Error(_)) { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    rec(d)
+}
+
+#[tokio::test]
+async fn a_resume_with_the_card_out_says_so_and_keeps_the_download() {
+    let dir = tmp("identity-card-out");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Paused(PauseReason::User));
+    checkpoint(&d, &dir);
+    renumber(&d, &dir);
+    d.update("dl_a", |r, _| r.folder = "/storage/0A1B-2C3D/Download/Maglev".into());
+    for kept in [false, true] {
+        d.update("dl_a", |r, _| r.keep_started = kept);
+        let e = d.resume("dl_a").unwrap_err();
+        assert_eq!(e.code.as_str(), "STORAGE_UNAVAILABLE");
+        assert_eq!(e.message, error_message(DlError::StorageUnavailable, None));
+        assert_eq!(rec(&d).state, State::Paused(PauseReason::User), "Resume works once the card is back");
+        assert_eq!(rec(&d).held, 1000);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_download_that_cannot_resume_starts_again_after_its_identity_changed() {
+    let (dir, port) = (tmp("identity-no-ranges"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| { r.url = format!("http://127.0.0.1:{port}/stuck.bin"); r.resumable = false; });
+    renumber(&d, &dir);
+    d.resume("dl_a").unwrap();
+    let r = ended(&d).await;
+    assert_eq!(r.state, State::Finished, "{:?}", r.error);
+    assert_eq!(std::fs::read(dir.join(&r.name)).unwrap(), vec![7; LEN]);
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000], "nothing proves the old bytes are ours");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_download_whose_part_was_deleted_starts_again() {
+    let (dir, port) = (tmp("identity-part-gone"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| r.url = format!("http://127.0.0.1:{port}/same.bin"));
+    checkpoint(&d, &dir);
+    renumber(&d, &dir);
+    std::fs::remove_file(part_path(&dir, "a.bin")).unwrap();
+    d.resume("dl_a").unwrap();
+    let r = ended(&d).await;
+    assert_eq!(r.state, State::Finished, "{:?}", r.error);
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![7; LEN]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_download_without_its_saved_record_starts_again_beside_the_old_part() {
+    let (dir, port) = (tmp("identity-no-record"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| r.url = format!("http://127.0.0.1:{port}/same.bin"));
+    renumber(&d, &dir);
+    d.resume("dl_a").unwrap();
+    let r = ended(&d).await;
+    assert_eq!(r.state, State::Finished, "{:?}", r.error);
+    assert_eq!(std::fs::read(dir.join(&r.name)).unwrap(), vec![7; LEN]);
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![7; 1000]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Android closed Maglev after the part's name was reserved: the record and an empty part are there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_continue_cut_short_on_a_reserved_name_can_be_tried_again() {
+    let (dir, port) = (tmp("take-reserved"), serve().await);
+    let d = held_for_theirs(&dir, port);
+    // An id of its own: the tests beside this one hold the claim on theirs.
+    {
+        let mut inner = d.inner.lock();
+        let mut r = inner.records.remove("dl_a").unwrap();
+        r.id = "dl_reserved".into();
+        inner.records.insert(r.id.clone(), r);
+        inner.live.insert("dl_reserved".into(), Live::default());
+    }
+    std::fs::write(part_path(&dir, "same.bin"), b"").unwrap();
+    let mut sc = Sidecar::new(&format!("http://127.0.0.1:{port}/same.bin"), "same.bin", Some(LEN as u64), Some("\"v1\"".into()));
+    sc.set_single_pos(1000);
+    sc.save(&sidecar_path(&dir, "same.bin")).unwrap();
+    let d2 = d.clone();
+    tokio::task::spawn_blocking(move || d2.take_over_part("dl_reserved", &mut PathIo)).await.unwrap().unwrap();
+    assert_eq!(std::fs::read(part_path(&dir, "same.bin")).unwrap(), vec![7u8; 1000]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

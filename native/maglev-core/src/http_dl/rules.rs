@@ -458,6 +458,12 @@ pub fn on_removable_card(folder: &std::path::Path) -> bool {
     }
 }
 
+/// Is `folder` on a removable card that isn't there now? Android takes the card's own folder away with it.
+pub fn card_is_out(folder: &std::path::Path) -> bool {
+    let depth = if folder.starts_with("/mnt/media_rw") { 4 } else { 3 };
+    on_removable_card(folder) && !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir()
+}
+
 /// The biggest file FAT32 can hold: 4 GiB less one byte.
 pub const FAT32_MAX_FILE: u64 = u32::MAX as u64;
 

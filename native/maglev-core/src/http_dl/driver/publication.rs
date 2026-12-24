@@ -63,13 +63,22 @@ pub(super) fn is_recorded(r: &super::DlRecord) -> bool {
     r.part_identity.is_some() && read_regular(&path).and_then(|f| identity(&f)).ok() == r.part_identity
 }
 
-/// Whether a resume may go on with the part file. Its identity changes with the file untouched when a memory card is
-/// mounted again or a phone restart renumbers the drive. The saved record then decides: its position, the file's length and
-/// the server's own mark for the file. Without them the pathname and the size alone say nothing about whose file it is.
+/// Whether a resume may start. The part's identity changes with the file untouched when a memory card is mounted again or
+/// a phone restart renumbers the drive, so the saved record decides: its position, the file's length and the server's own
+/// mark for the file. Only a file that is there and that the record speaks against stops the resume. With no part, no
+/// record, or a server that can't go on from the middle, the download starts from 0, beside whatever is there
+/// (`prepare_part`), and nothing is written over.
 pub(super) fn resume_identity_matches(r: &super::DlRecord) -> bool {
     if r.stream.is_some() || r.held == 0 || r.part_identity.is_none() || is_recorded(r) { return true; }
-    let path = super::part_path(Path::new(&r.folder), &r.name);
-    read_regular(&path).is_ok_and(|file| matches_checkpoint(r, &file))
+    let (folder, can_resume) = (Path::new(&r.folder), super::can_resume(r.resumable, r.validator.as_deref(), r.size));
+    match read_regular(&super::part_path(folder, &r.name)) {
+        Ok(_) if !can_resume => true,
+        Ok(file) => match super::Sidecar::load(&super::sidecar_path(folder, &r.name)) {
+            Some(sc) => checkpoint_matches(r, &file, &sc, false),
+            None => file.metadata().is_ok_and(|m| m.len() >= r.held),
+        },
+        Err(e) => e.kind() == ErrorKind::NotFound,
+    }
 }
 
 /// Whether `file` is what the row's saved record describes, wherever the file is now.
@@ -462,6 +471,10 @@ impl super::Downloads {
                 Ok(())
             }).map_err(map_error)?;
             (file, actual, false, true)
+        } else if managed && !there && fresh && row.legacy_recovery.is_none() {
+            // The part was deleted, so the download starts over in a file of its own.
+            let (file, actual) = open_part(path, true, None).map_err(map_error)?;
+            (file, actual, true, false)
         } else if !managed {
             // A missing legacy path cannot be reopened with an inferred identity.
             // Only exclusive creation may claim a new pathname.

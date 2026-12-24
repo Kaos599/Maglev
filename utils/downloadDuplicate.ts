@@ -15,6 +15,12 @@ export function choices(hit: DownloadConflict): DuplicateChoice[] {
   return actions;
 }
 
+/** The last row holds Cancel and the main choice. The others sit above it, in the same order. */
+export function choiceRows(hit: DownloadConflict): { above: DuplicateChoice[]; main: DuplicateChoice } {
+  const [main, ...rest] = choices(hit);
+  return { above: rest.filter((c) => c !== 'cancel'), main };
+}
+
 /** Disk-only matches have no transfer that can be waiting for Undo. */
 export function pendingConflict(hit: DownloadConflict | null | undefined, removing: readonly string[]): boolean {
   return !!hit?.id && removing.includes(hit.id);

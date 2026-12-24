@@ -417,7 +417,9 @@ impl Downloads {
         // A part already at the name goes only when it is provably Maglev's own copy of this file from a Continue cut
         // short; anything else there is left alone and this Continue stops.
         if part.symlink_metadata().is_ok() {
-            if !own_leftover(&part, &side, &side_url, total) {
+            // Beside Maglev's record, an empty part is the name an earlier Continue had reserved for this copy.
+            let reserved = own_record(&side, &side_url, total) && crate::moves::is_reserved(&part);
+            if !reserved && !own_leftover(&part, &side, &side_url, total) {
                 let _ = std::fs::remove_file(&temp);
                 return Err(EngineError::new(ErrorCode::InvalidState, "Another part of this file is already here."));
             }

@@ -2000,6 +2000,29 @@ fn the_journal_says_deleting_before_the_last_look() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// Android closed Maglev after a delete and right after the real name was reserved: the next Continue finds an empty file
+// there. It is not the other app's file, and the copy is the only one left.
+#[test]
+fn a_continue_after_a_stop_on_a_reserved_name_keeps_the_only_copy() {
+    use crate::takeover::{journal_path, run_tag, temp_path, Entry, Journal, Stamp, Step};
+    for step in [Step::Copied, Step::Deleting, Step::Gone] {
+        let theirs = vec![1u8; 16_384];
+        let (engine, base, id, dir) = add_over_foreign("take-over-reserved", &[("a.bin", theirs.clone())]);
+        let real = dir.join("a.bin");
+        std::fs::remove_file(&real).unwrap();
+        std::fs::write(&real, b"").unwrap();
+        std::fs::write(temp_path(&real, &run_tag(&id)), &theirs).unwrap();
+        let mut j = Journal::default();
+        let stamp = Stamp { size: theirs.len() as u64, mtime_s: 1, mtime_ns: 0 };
+        j.files.insert(0, Entry { path: real.to_string_lossy().into_owned(), step, stamp });
+        j.save(&journal_path(&engine.session_dir, &id)).unwrap();
+        let _ = engine.take_over(&id, &mut PathIo);
+        assert!(std::fs::read(&real).unwrap() == theirs, "{step:?}: the bytes are at the real name");
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 // Removing a torrent whose take-over Android cut short leaves nothing behind: a copy whose original is gone is put in
 // place first, one whose original is there is deleted, and the record goes.
 #[test]

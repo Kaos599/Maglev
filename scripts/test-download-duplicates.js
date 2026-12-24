@@ -88,7 +88,10 @@ async function checkDuplicates() {
   assert.equal((await m.add(fresh, { ...opts, duplicateAction: 'replace', duplicateTicket: hit.ticket })).code, 'DUPLICATE');
   assert.equal(m.snapshots().length, 3);
   console.log('PASS URL, query identity, folder, filename, active protections, keep both and rename');
-  const { choices, pendingConflict } = await import('../utils/downloadDuplicate.ts');
+  const { choices, choiceRows, pendingConflict } = await import('../utils/downloadDuplicate.ts');
+  assert.deepEqual(choiceRows({ ...hit, state: 'paused', replaceable: true, resumable: true }), { above: ['transfer', 'keep', 'replace'], main: 'update' });
+  assert.deepEqual(choiceRows({ ...hit, state: 'finished' }), { above: ['keep'], main: 'open' });
+  assert.deepEqual(choiceRows({ ...hit, state: 'staging' }), { above: [], main: 'keep' });
   assert.deepEqual(choices({ ...hit, state: 'staging' }), ['keep', 'cancel']);
   assert.equal(pendingConflict(hit, [hit.id]), true);
   assert.equal(pendingConflict(hit, ['another']), false);
@@ -141,6 +144,14 @@ async function checkDuplicates() {
   const panel = read('components/add/DuplicateChoices.tsx');
   assert.match(panel, /lookupRecovery\(current\.error, restartEngine, recheck\)/);
   assert.match(panel, /plan: res\.plan/);
+  const panelUi = panel.slice(panel.indexOf("{step === 'ask' ? ("), panel.indexOf('/** An expired URL'));
+  const askUi = panelUi.slice(0, panelUi.indexOf(') : ('));
+  const confirmUi = panelUi.slice(askUi.length);
+  assert.match(askUi, /above\.map\([\s\S]*?<ButtonPair>\s*\{choiceButton\(main, 'primary'\)\}\s*\{choiceButton\('cancel', 'secondary'\)\}\s*<\/ButtonPair>/,
+    'the other choices sit above the last row, which is Cancel on the left and the main action on the right');
+  assert.match(askUi, /above\.map\(c => choiceButton\(c, 'secondary'\)\)/, 'only the main action is filled');
+  assert.match(confirmUi, /<ButtonPair>[\s\S]*?'Replace and start over'[\s\S]*?'Keep old link' : 'Cancel'[\s\S]*?<\/ButtonPair>/,
+    'replacing is on the right and the way back on the left');
   assert.ok(panel.includes("if (!hit || hit.state === 'staging') return null"));
   assert.ok(panel.includes('pendingConflict(current?.hit, removingDl)'));
   assert.ok(panel.includes('hit: waiting ? null : current?.hit'));
