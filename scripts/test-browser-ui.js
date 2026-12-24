@@ -91,10 +91,12 @@ async function main() {
       './downloadHeaders': { buildDownloadHeaders: async () => ({}) },
       './pageUrlOption': { pageUrlOption: () => ({}) },
       './defaultName': await import('../components/browser/defaultName.ts'),
+      './foundFilter': await import('../components/browser/foundFilter.ts'),
     };
     const code = ts.transpileModule(read('components/browser/FoundDownload.tsx'),
       { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
     const out = {};
+    let warned = false;
     new Function('require', 'exports', code)((name) => modules[name] ?? any(), out);
     const show = async (target) => {
       let tree;
@@ -106,7 +108,8 @@ async function main() {
         if (!dirty && !effects.length) break;
       }
       const buttons = {};
-      const walk = (n) => { if (Array.isArray(n)) n.forEach(walk); else if (n?.props) { if (n.tag === 'Button') buttons[n.props.label] = n.props.onPress; walk(n.children); } };
+      warned = false;
+      const walk = (n) => { if (Array.isArray(n)) n.forEach(walk); else if (n?.props) { if (n.tag === 'Banner' && n.props.tone === 'warning') warned = true; if (n.tag === 'Button') buttons[n.props.label] = n.props.onPress; walk(n.children); } };
       walk(tree);
       return buttons;
     };
@@ -128,6 +131,13 @@ async function main() {
     await show(null);
     await show(target);
     check('the permission is for that file while its sheet is open', probes.length === 3 && probes.every((p) => !p.allowLan));
+    await show(null);
+    answer = () => ({ ok: true, name: 'app.apk', size: 1 });
+    await show({ ...target, url: 'http://other.test/get', name: 'get.txt' });
+    check('an installer named only by the server warns too', warned);
+    answer = () => ({ ok: true, name: 'film.mp4', size: 1 });
+    await show({ ...target, url: 'http://other.test/b.mp4' });
+    check('any other file does not warn', !warned);
     await show(null);
     answer = () => ({ ok: false, code: 'NETWORK' });
     sheet = await show(target);
