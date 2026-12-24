@@ -247,7 +247,11 @@ impl MaglevEngine {
             m.mark_dirty();
         }
         self.save_meta();
-        self.run(OP_TIMEOUT, self.tick_soon())?;
+        if allowed {
+            self.run(OP_TIMEOUT, self.tick_soon())?;
+        } else {
+            self.run(OP_TIMEOUT, self.enforce_transfer_holds())?;
+        }
         Ok(())
     }
 

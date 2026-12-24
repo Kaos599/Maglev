@@ -66,6 +66,42 @@ The model is a helper module in this folder; it has its own rules and rejected d
 | `KotlinGivesBack` | `KeptLinkStore.giveBackWaiting` → `EngineHost.giveKeptLink` → `refreshDownloadUrl` with `kept_link`; `driver/actions.rs` `refresh_url` refuses it unless `lost_kept_link` and the saved path, probes it like a pasted link to the same file, and checks both again inside the `dispatch_if` step that takes it (the model's one step). A refresh that fails for now (no network yet, Wi-Fi only on mobile data, a busy server) is given again after that download's backoff (`afterGiveBack`); any other answer settles it; the model's step is the one that succeeds |
 | `Write` | the transfer, started after `dispatch` saved the state change that starts it |
 
+### The part file and its final name (`PartIdentity.tla`, `PublishName.tla`)
+
+A download writes to a part file and takes its final name at the end. Two things about a phone's shared storage shape this. The device and inode numbers saved for the part file change when the phone restarts or a memory card is mounted again, though the file is the same. And shared storage has neither hard links nor a rename that refuses to replace, so a name can't be taken in one call.
+
+- **Resume** is refused only when a part is there and the saved record speaks against it. With the card out it says so and the download stays paused. With the part deleted, no saved record, or a server that can't go on from the middle, the download starts from 0, and an old part stays where it is.
+- **The same file under other numbers** goes on when the saved record describes it: its position, the file's length and the server's ETag or date. Maglev then gives up the right to delete it, because the record can't tell a copy from the original.
+- **The final name** is reserved first, by creating an empty file that fails when the name is taken, and the part then moves over that empty file. Another app that puts its own bytes there is noticed at the last look, which comes right before the move. Between that look and the move nothing can stop it, and `PublishLateWriter.cfg` keeps that gap on record. A stop between the two calls leaves the empty file, and the next try takes the next number.
+
+| Rule | In plain words |
+|---|---|
+| `Continues` | An untouched part file always goes on. |
+| `OnlyOurs` | Nothing is written into another app's file. |
+| `RightEnds` | A file known only by its record is never deleted by Maglev. |
+| `NeverReplaces` | Another app's file at the final name is never lost. |
+| `BytesKept` | The downloaded bytes are under one name or the other at every moment. |
+| `Finishes` | A finished download gets a name. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `PartIdentity.cfg`, `PublishName.cfg` | The design above. | All rules hold. |
+| `PartNumbersOnly.cfg` | The numbers alone decide. | `Continues` breaks: a restart of the phone refuses every paused download. |
+| `PartNameOnly.cfg` | The name alone decides. | `OnlyOurs` breaks: another app's file is written over. |
+| `PartKeepsRight.cfg` | The right to delete survives the change. | `RightEnds` breaks. |
+| `PublishNoFallback.cfg` | Only a link or a flagged rename. | `Finishes` breaks: every download stops at 100%. |
+| `PublishNoCheck.cfg` | Reserve the name, then move without the last look. | `NeverReplaces` breaks: another app wrote into the empty file first. |
+| `PublishLateWriter.cfg` | The design above, with another app writing between the last look and the move. | `NeverReplaces` breaks. No call on such storage closes this gap, which is one system call wide. |
+| `PublishLooksFirst.cfg` | Look for the name, then a plain rename. | `NeverReplaces` breaks: another app's file made in between is lost. |
+
+| Action | Code |
+|---|---|
+| `Resume` | `driver/publication.rs` `resume_identity_matches`, `open_download_part` (`adopt`) |
+| `StartOver` | `driver/actions.rs` `reset_partial` |
+| `Reserve`, `Check`, `Move` | `native/maglev-core/src/moves.rs` `reserve_and_rename` |
+| `Numbered` | `driver/files.rs` `finish_files_with` |
+| `Die` | `driver/files.rs` `recover_final_part` at the next start |
+
 ## States
 
 ```mermaid

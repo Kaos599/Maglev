@@ -105,9 +105,11 @@ check('the mock engine never invents streams (AGENTS 4.1)', () => {
 });
 
 check('the join runs before the copy into the user folder', () => {
-  const poll = host.slice(host.indexOf('private fun pollLocked'));
+  const poll = host.match(/^    private fun pollLocked\(\) \{[\s\S]*?^    \}/m)?.[0] ?? '';
+  const snapshot = poll.indexOf('val copyPoll = copying.snapshot()');
   const mux = poll.indexOf('runPendingMuxes(downloads)');
-  const copy = poll.indexOf('copyStagedDownloads(downloads)');
+  const copy = poll.indexOf('copyStagedDownloads(downloads, copyPoll)');
+  assert(snapshot > 0 && snapshot < poll.indexOf('nativeListTorrents()'), 'claim the copy generation before reading transfer rows');
   assert(mux > 0 && copy > 0, 'both calls must be in pollLocked');
   assert(mux < copy, 'runPendingMuxes must come before copyStagedDownloads');
   const copyFn = host.slice(host.indexOf('private fun copyStagedDownloads'));

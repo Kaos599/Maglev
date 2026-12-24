@@ -314,6 +314,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         if (id) void maglevEngine.videoSitesCancel(id);
       }, limit);
       if (mode) accountModeRef.current = mode;
+      if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
       const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh, takeOver ? since : null, accountModeRef.current ?? undefined);
       if (mine !== token.current) return;
       dropLimit();
@@ -349,7 +350,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       }
       // A playlist goes to Choose videos: its picker has its own quality row.
       if (parsed?._type === 'playlist') {
-        router.replace({ pathname: '/choose-videos', params: { url } });
+        router.replace({ pathname: '/choose-videos', params: { url, ...(privateOpen ? { private: '1' } : {}) } });
         return;
       }
       // The probe started when the screen opened, so this wait is over long before a read is.
@@ -413,7 +414,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     },
     // Refs carry what changes between renders (the typed name, the subtitle settings); a changed value must not restart a read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [url, since, router, cancelRead],
+    [url, since, router, cancelRead, privateOpen],
   );
 
   // Back from the sign-in tab with a sign-in Maglev just recorded: read once more with your account, so the person lands
@@ -436,7 +437,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     setItemOff([]);
     setPreview(null);
     if (isPlaylistUrl(url)) {
-      router.replace({ pathname: '/choose-videos', params: { url } });
+      router.replace({ pathname: '/choose-videos', params: { url, ...(privateOpen ? { private: '1' } : {}) } });
       return;
     }
     let alive = true;

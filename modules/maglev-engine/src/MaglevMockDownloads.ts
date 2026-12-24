@@ -1,5 +1,6 @@
 import type {
   DownloadError,
+  DownloadConflict,
   DownloadOptions,
   DownloadSnapshot,
   EngineErrorCode,
@@ -228,13 +229,62 @@ export class MockDownloads {
     };
   }
 
+  /** Bind the simulated add to the same inputs even when no transfer matched. */
+  plan(url: string, options: DownloadOptions): string {
+    const folder = options.folder || this.hooks.folder();
+    return hash(JSON.stringify([url, folder, options.name, options.sort, options.category])).toString(16);
+  }
+
+  private workNameTaken(folder: string, name: string): boolean {
+    const part = name + '.part';
+    const sidecar = name + '.maglev-dl.json';
+    return [...this.items.values()].some(r => r.folder === folder && (r.name === part || r.name === sidecar));
+  }
+
+  /** The mock has no filesystem. Keep its URL and name matching separate from display URLs. */
+  conflict(url: string, options: DownloadOptions): DownloadConflict | null {
+    const parsed = parseDownloadUrl(url);
+    if (!parsed.ok) return null;
+    const folder = options.folder || this.hooks.folder();
+    const name = options.name && sanitizeFileName(options.name);
+    const rows = [...this.items.values()];
+    const owner = rows.find(r => r.folder === folder && r.name === name);
+    const i = owner ?? rows.find(r => r.url === parsed.url);
+    if (!i) return null;
+    const plain = !i.stream && !i.queued && !i.debridJobId && !i.extractAudio;
+    const resumable = plain && ['paused', 'error', 'needs_link'].includes(i.state)
+      && (i.downloaded > 0 || !this.workNameTaken(i.folder, i.name));
+    const ticket = hash(JSON.stringify([parsed.url, folder, name, i.url, i.id, i.state, i.downloaded])).toString(16);
+    return { id: i.id, name: i.name, state: i.state, ticket, resumable,
+      replaceable: !!owner && resumable && i.downloaded === 0 };
+  }
+
   async add(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string }>> {
     const bad = this.checkOptions(options);
     if (bad) return bad;
     const check = parseDownloadUrl(url);
     if (!check.ok) return fail('INVALID_SOURCE', 'That link doesn\'t start with http or https.');
     const folder = options?.folder || this.hooks.folder();
-    for (const i of this.items.values()) {
+    let name = options?.name ? sanitizeFileName(options.name) : nameFromUrl(check.url);
+    if (options.duplicateAction) {
+      if (options.duplicateAction !== 'replace' && options.duplicatePlan !== this.plan(url, options)) {
+        return fail('DUPLICATE', 'Check the file again.');
+      }
+      const hit = this.conflict(url, options);
+      if (options.duplicateAction === 'keep') {
+        const original = name;
+        const dot = original.lastIndexOf('.');
+        const cut = dot > 0 ? dot : original.length;
+        let n = 1;
+        while (this.workNameTaken(folder, name) || [...this.items.values()].some(r => r.folder === folder && r.name === name)) {
+          name = original.slice(0, cut) + ' (' + n++ + ')' + original.slice(cut);
+        }
+      } else if (options.duplicateAction === 'replace' && hit?.id && hit.replaceable && hit.ticket === options.duplicateTicket) {
+        this.items.delete(hit.id);
+      } else if (hit || options.duplicateAction === 'replace') {
+        return fail('DUPLICATE', 'Check this download again.', { id: hit?.id ?? undefined });
+      }
+    } else for (const i of this.items.values()) {
       if (
         i.url === check.url
         && i.folder === folder
@@ -249,7 +299,7 @@ export class MockDownloads {
       id,
       url: check.url,
       urlDisplay: check.display,
-      name: options?.name ? sanitizeFileName(options.name) : nameFromUrl(check.url),
+      name,
       state: 'resolving',
       pausedBy: null,
       size: null,
@@ -280,6 +330,7 @@ export class MockDownloads {
     };
     if (options?.paused || options?.queued) item.pausedBy = 'user';
     if (options?.queued) item.queued = true;
+    if (item.pausedBy === 'user' && options.duplicateAction === 'check') item.state = 'paused';
     this.items.set(id, item);
     this.hooks.changed();
     return { ok: true, id };
@@ -311,7 +362,7 @@ export class MockDownloads {
     if (!i) return fail('NOT_FOUND', "That download isn't in your list");
     i.queued = false;
     if (i.state === 'paused') {
-      i.state = 'queued';
+      i.state = i.resolveTicks > 0 ? 'resolving' : 'queued';
       i.pausedBy = null;
       this.hooks.changed();
     }
@@ -364,7 +415,13 @@ export class MockDownloads {
     if (!i) return fail('NOT_FOUND', "That download isn't in your list");
     // Same rules as Rust's refresh_url: needs_link as before; a paused plain file keeps its bytes on the same file,
     // is left alone on another file, and starts over from 0 with `restart`.
-    const paused = i.state === 'paused';
+    if (options.duplicateTicket) {
+      const hit = this.conflict(url, options);
+      if (options.duplicatePlan !== this.plan(url, options) || !hit?.resumable || hit.id !== id || hit.ticket !== options.duplicateTicket) return fail('INVALID_STATE', 'Check again.');
+      if (i.size != null && mockSizeFor(check.url) !== i.size) return fail('FILE_CHANGED', 'Different file');
+      if (options.restart) return fail('INVALID_STATE', 'Check again.');
+    }
+    const paused = i.state === 'paused' || !!options.duplicateTicket;
     if (i.state !== 'needs_link' && !paused) {
       const working = i.state === 'downloading' || i.state === 'queued' || i.state === 'resolving';
       return fail('INVALID_STATE', working ? 'Pause the download first, then give it a new link' : "This download doesn't need a new link");
@@ -383,6 +440,11 @@ export class MockDownloads {
         i.size = null;
         i.state = 'queued';
         i.pausedBy = null;
+      }
+      if (options.duplicateTicket) {
+        i.state = 'queued';
+        i.pausedBy = null;
+        i.error = null;
       }
       this.hooks.changed();
       return { ok: true };

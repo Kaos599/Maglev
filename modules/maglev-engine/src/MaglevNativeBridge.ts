@@ -1,6 +1,8 @@
 import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
 import type {
   ActiveBlock,
+  NewsState,
+  NewsUse,
   AddDebridOptions,
   AddTorrentOptions,
   DebridAccount,
@@ -13,6 +15,7 @@ import type {
   DebridJobAction,
   DebridService,
   Detail,
+  DownloadConflict,
   DownloadOptions,
   ExistingAnswer,
   TakeOverStart,
@@ -57,6 +60,7 @@ import type {
   Snapshot,
   SortPreviewRequest,
   SortPreviewResult,
+  FilesLeftEvent,
   StorageStatus,
   PlaybackSupport,
   TelemetryEvent,
@@ -198,7 +202,7 @@ const USER_ACTION_METHODS: readonly string[] = [
   // Limits
   'setGlobalLimits', 'setTorrentLimits', 'setTorrentStopWhenDone', 'setDownloadLimits',
   // Link downloads
-  'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'resolveExistingDownload', 'retryDownload', 'removeDownload',
+  'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'resolveExistingDownload', 'retryDownload', 'removeDownload', 'moveToPhoneStorage',
   'allowLanHost', 'refreshDownloadUrl',
   // Debrid: sign-in, lookups and everything that changes a job
   'debridConnectStart', 'debridConnectPoll', 'debridSaveKey', 'debridCheck', 'addDebridTorrent', 'debridJobAction',
@@ -207,7 +211,8 @@ const USER_ACTION_METHODS: readonly string[] = [
   'runFeedCheckNow',
 ];
 export const READ_METHODS: readonly string[] = [
-  'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
+  // A duplicate lookup can be an automatic poll during Undo. It must respect Shut down.
+  'downloadConflict', 'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'shareViewPng', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'folderWritable', 'openFile', 'shareFile',
   'openFolder', 'openOldFolder', 'openDefaultFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState', 'setFollowed', 'getFollowed',
@@ -248,6 +253,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   private completedListeners = new Set<(e: TorrentCompletedEvent) => void>();
   private actionListeners = new Set<(e: NotificationActionEvent) => void>();
   private storageListeners = new Set<(e: StorageStatus) => void>();
+  private filesLeftListeners = new Set<(e: FilesLeftEvent) => void>();
   private blocksListeners = new Set<(blocks: ActiveBlock[]) => void>();
   private networkListeners = new Set<(e: NetworkChangeEvent) => void>();
   /** Held only while someone listens, so the native side watches the network only then. */
@@ -436,6 +442,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       sub('onTorrentCompleted', (p) => this.completedListeners.forEach((l) => l(p)));
       sub('onNotificationAction', (p) => this.actionListeners.forEach((l) => l(p)));
       sub('onStorageStatus', (p) => this.storageListeners.forEach((l) => l(p)));
+      sub('onFilesLeft', (p) => this.filesLeftListeners.forEach((l) => l(p)));
       sub('onBlocksChanged', (p) => {
         const blocks = cleanBlocks(p?.blocks);
         this.blocksListeners.forEach((l) => l(blocks));
@@ -497,6 +504,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
    * retry once, when it answers NOT_INITIALIZED. Other calls return the failure as it is.
    */
   private async callNativeRecovering<T>(method: string, args: unknown[], ticket?: SignInAttempt): Promise<T> {
+    // Only the automatic Add and browser preflight opt out. Other callers include explicit user commands.
+    if ((method === 'probeUrl' || method === 'probeStream') && (args[1] as DownloadOptions | undefined)?.passiveProbe) {
+      const options = { ...args[1] as DownloadOptions };
+      delete options.passiveProbe;
+      return this.callNative<T>(method, args[0], options, ...args.slice(2));
+    }
     const first = await this.callNative<T>(method, ...args);
     if (ticket && this.signInAttempts.get(args[0] as DebridService) !== ticket) return unavailable('Sign-in was cancelled', 'CANCELLED');
     const r = first as unknown as { ok?: boolean; code?: string };
@@ -583,7 +596,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public addTorrent(source: string, options: AddTorrentOptions = {}) {
     // The module forwards options to Rust as JSON, so they keep their snake_case keys.
     const wire = this.usingNative ? snakeizeKeys(options) : options;
-    return this.route<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer'; existing?: ExistingFiles }>>('addTorrent', source, wire);
+    return this.route<EngineResult<{ id: string; infoHash: string; repaired?: true; needsChoice?: 'files_foreign'; holdReason?: 'longer'; existing?: ExistingFiles }>>('addTorrent', source, wire);
   }
   public listTorrents() {
     return this.route<
@@ -683,8 +696,36 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public async openLiveUpdateSettings(): Promise<void> {
     if (this.usingNative) await this.callNative('openLiveUpdateSettings');
   }
-  public async openNotificationSettings(channel: 'completed' | 'problems' = 'completed'): Promise<void> {
-    if (this.usingNative) await this.callNative('openNotificationSettings', channel);
+  // These preferences must work before engine startup and after Stop.
+  private async reminderState(result: Promise<NewsState & { ok?: boolean }>): Promise<NewsState> {
+    const state = await result;
+    if (state?.ok === false || typeof state?.enabled !== 'boolean' || typeof state.locked !== 'boolean' || typeof state.channelBlocked !== 'boolean') {
+      throw new Error("Couldn't check reminders");
+    }
+    return state;
+  }
+
+  public newsState(): Promise<NewsState> {
+    return this.reminderState(this.updateCall('newsState'));
+  }
+
+  public setNewsEnabled(enabled: boolean): Promise<NewsState> {
+    return this.reminderState(this.updateCall('setNewsEnabled', enabled));
+  }
+
+  public async noteNewsUse(kind: NewsUse): Promise<void> {
+    await this.updateCall('noteNewsUse', kind);
+  }
+
+  public async newsReady(version: string, hasNotes: boolean, knownHistory: boolean, used: NewsUse[]): Promise<void> {
+    await this.updateCall('newsReady', version, hasNotes, knownHistory, used);
+  }
+
+  public async openNotificationSettings(channel: 'completed' | 'problems' | 'news' = 'completed'): Promise<void> {
+    if (channel === 'news') {
+      const result = await this.updateCall<{ ok?: boolean } | undefined>('openNotificationSettings', channel);
+      if (result?.ok === false) throw new Error("Couldn't open reminder settings");
+    } else if (this.usingNative) await this.callNative('openNotificationSettings', channel);
   }
   public setGlobalLimits(down: number, up: number): Promise<EngineResult> {
     return this.route('setGlobalLimits', down, up);
@@ -782,6 +823,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return this.route('openDownloadFolder', id);
   }
   // URL downloads. The module snake_cases option keys for Rust itself.
+  public downloadConflict(url: string, options: DownloadOptions): Promise<EngineResult<{ conflict: DownloadConflict | null; plan?: string }>> {
+    return this.route('downloadConflict', url, options);
+  }
+
   public probeUrl(url: string, options: DownloadOptions = {}, timeoutMs = 15_000): Promise<EngineResult<UrlProbe>> {
     return this.route('probeUrl', url, options, timeoutMs);
   }
@@ -1052,6 +1097,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public shareDownload(id: string): Promise<EngineResult> {
     return this.route('shareDownload', id);
+  }
+  public moveToPhoneStorage(id: string): Promise<EngineResult<{ folder: string; name?: string }>> {
+    return this.route('moveToPhoneStorage', id);
   }
   /** Never throws: any failure is an empty list. Unknown tags are dropped. */
   public async getActiveBlocks(): Promise<ActiveBlock[]> {
@@ -1446,6 +1494,13 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       this.networkSub.remove();
       this.networkSub = null;
     }
+  }
+
+  public onFilesLeft(listener: (e: FilesLeftEvent) => void): Unsubscribe {
+    this.filesLeftListeners.add(listener);
+    return () => {
+      this.filesLeftListeners.delete(listener);
+    };
   }
 
   public onStorageStatus(listener: (e: StorageStatus) => void): Unsubscribe {

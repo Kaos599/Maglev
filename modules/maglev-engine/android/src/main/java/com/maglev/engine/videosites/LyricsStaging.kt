@@ -361,7 +361,7 @@ object LyricsStaging {
         }
         val folder = d["folder"] as? String
         val name = d["name"] as? String
-        val staged = folder != null && StorageManager.customUri(context) != null && StorageManager.isStagingPath(context, folder)
+        val staged = folder != null && StorageManager.isStagingPath(context, folder)
         val copied = if (staged) copiedUri(id) else null
         // The song's copy into the user's folder isn't there yet: try again on a later poll.
         if (staged && copied == null) return
@@ -385,7 +385,11 @@ object LyricsStaging {
         var lrcAgain = false
         if (bytes != null && folder != null && name != null) {
             val song = copied ?: File(folder, name).absolutePath
-            val finalName = if (copied != null) DocumentFile.fromSingleUri(context, Uri.parse(copied))?.name ?: name else name
+            val finalName = when {
+                copied == null -> name
+                copied.startsWith("/") -> File(copied).name
+                else -> DocumentFile.fromSingleUri(context, Uri.parse(copied))?.name ?: name
+            }
             // Named after the saved file itself, so players that match by name find it beside that file.
             val lrc = finalName.substringBeforeLast('.', finalName) + ".lrc"
             try {

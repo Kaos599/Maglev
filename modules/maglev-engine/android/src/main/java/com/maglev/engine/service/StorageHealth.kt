@@ -51,7 +51,14 @@ object StorageHealth {
      * resume the engine refused is let go here only once that resume would pass. See handbook/engine-boundary.md,
      * "Free space and admission".
      */
-    fun hasRoom(freeBytes: Long, totalBytes: Long, includedBytes: Long, progressBytes: Long, guardBlocked: Boolean = false): Boolean {
+    fun hasRoom(
+        freeBytes: Long, totalBytes: Long, includedBytes: Long, progressBytes: Long,
+        guardBlocked: Boolean = false, targetFree: Long? = null,
+    ): Boolean {
+        // -1 means a provider with no volume figure. An unavailable pick (-2) stays held.
+        if (targetFree != null && targetFree != -1L &&
+            (targetFree < includedBytes || StorageGuard.next(guardBlocked, targetFree - includedBytes, totalBytes))
+        ) return false
         val need = remainingNeed(includedBytes, progressBytes)
         return need <= freeBytes && !StorageGuard.next(guardBlocked, freeBytes - need, totalBytes)
     }
@@ -91,16 +98,18 @@ object StorageHealth {
     fun recoveryTargets(
         torrents: List<HealthTorrent>,
         guardBlocked: Boolean = false,
+        targetFree: (String, String) -> Long? = { _, _ -> null },
         space: (String) -> Pair<Long, Long>?,
     ): List<String> {
         val taken = ArrayList<String>()
         var reserved = 0L
         for (t in torrents) {
             if (t.health != FULL || t.state == MOVING) continue
-            val (free, total) = t.folder?.let(space) ?: continue
+            val folder = t.folder ?: continue
+            val (free, total) = space(folder) ?: continue
             // Each torrent that fits alone must also fit after the ones already let go in this pass, or one poll would
             // release several that cannot all be written. Subtracting from every volume is conservative on purpose.
-            if (hasRoom(maxOf(0L, free - reserved), total, t.includedBytes, t.progressBytes, guardBlocked)) {
+            if (hasRoom(maxOf(0L, free - reserved), total, t.includedBytes, t.progressBytes, guardBlocked, targetFree(t.id, folder))) {
                 taken.add(t.id)
                 reserved += remainingNeed(t.includedBytes, t.progressBytes)
             }

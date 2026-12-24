@@ -44,7 +44,7 @@ import {
 } from '../utils/optimistic';
 import { sameJob, shareRows } from '../components/transfers/snapshots';
 import { router } from 'expo-router';
-import { notices, queueCopy, quickShareCopy, spaceCheckCopy } from '../constants/copy';
+import { notices, queueCopy, quickShareCopy, spaceCheckCopy, storageCopy } from '../constants/copy';
 import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice, type QueuedRow } from '../components/transfers/resumeRules';
 import { isAddableLink } from '../utils/addableLink';
 import { duplicateIsPendingRemoval, type PendingRow } from '../utils/pendingDuplicate';
@@ -203,7 +203,7 @@ interface EngineContextType {
     selectedFileIndices?: number[]
   ) => Promise<string>;
   /** Raw native call: never throws, returns the Result envelope. */
-  addTorrent: (source: string, options?: AddTorrentOptions) => Promise<EngineResult<{ id: string; infoHash: string }>>;
+  addTorrent: (source: string, options?: AddTorrentOptions) => Promise<EngineResult<{ id: string; infoHash: string; repaired?: true }>>;
   resolveMetadata: (source: string, timeoutMs?: number) => Promise<EngineResult<Metadata>>;
   setFilePriority: (id: string, fileIndex: number, priority: 0 | 1 | 2) => Promise<boolean>;
   setFilePriorities: (id: string, priorities: FilePriorityEntry[]) => Promise<EngineResult>;
@@ -248,6 +248,8 @@ interface EngineContextType {
   lastCompleted: TorrentCompletedEvent | null;
   /** Downloads from http(s) links, oldest first. */
   downloads: DownloadSnapshot[];
+  /** Rows hidden for Undo or still being removed by the engine. */
+  removingDl: readonly string[];
   /** Torrents sent to a debrid service. Empty with no account. The link downloads they start are in `downloads` with `debridJobId`. */
   debridJobs: readonly DebridJob[];
   /** Never throws: returns the Result envelope. Nothing is stored. */
@@ -285,7 +287,7 @@ export type EngineTelemetryValue = Pick<EngineContextType, 'telemetry' | 'downlo
 /** Slow-moving state: network, storage, permissions, clipboard. */
 export type EngineStateValue = Pick<
   EngineContextType,
-  | 'clipboardMagnet' | 'onMeteredNetwork' | 'networkOnline' | 'isNative' | 'defaultStoragePath'
+  | 'removingDl' | 'clipboardMagnet' | 'onMeteredNetwork' | 'networkOnline' | 'isNative' | 'defaultStoragePath'
   | 'storageStatus' | 'permissionStatus' | 'restartRequired' | 'configWarning'
 >;
 type EngineNoticeValue = Pick<EngineContextType, 'notice'>;
@@ -769,20 +771,33 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [ingest, ingestDownloads, ingestDebrid]);
 
+  const engineStart = useRef<Promise<boolean> | null>(null);
+  const requestEngineStart = useCallback((initial = false) => {
+    if (engineStart.current) return engineStart.current;
+    const settings = settingsStore.getSettings();
+    // The bridge's start joins a pending init. Its restart is only for a settled failure or a stopped engine.
+    const attempt = initial || maglevEngine.engineStatus.kind === 'starting'
+      ? maglevEngine.start(settings).then((status) => status.kind === 'ready')
+      : maglevEngine.restart(settings).then((result) => result.ok);
+    const pending = attempt.finally(() => { engineStart.current = null; });
+    engineStart.current = pending;
+    return pending;
+  }, []);
+
   const retryEngine = useCallback(async () => {
-    await maglevEngine.restart(settingsStore.getSettings());
+    await requestEngineStart();
     setEngineStatus(maglevEngine.engineStatus);
     setConfigWarning(maglevEngine.configWarning);
     await afterStart(maglevEngine.engineStatus);
-  }, [afterStart]);
+  }, [afterStart, requestEngineStart]);
 
   const restartEngine = useCallback(async () => {
-    const res = await maglevEngine.restart(settingsStore.getSettings());
+    const ready = await requestEngineStart();
     setEngineStatus(maglevEngine.engineStatus);
     setConfigWarning(maglevEngine.configWarning);
-    if (res.ok) await afterStart(maglevEngine.engineStatus);
-    return res.ok;
-  }, [afterStart]);
+    if (ready) await afterStart(maglevEngine.engineStatus);
+    return ready;
+  }, [afterStart, requestEngineStart]);
 
   // Engine start, status mirroring and event subscriptions. Events only: no polling.
   useEffect(() => {
@@ -843,11 +858,27 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     });
 
+    // One notice for a whole selection: each torrent of it reports on its own, moments apart.
+    const stayed = { count: 0, folders: new Set<string>() };
+    let stayedTimer: ReturnType<typeof setTimeout> | undefined;
+    const offFilesLeft = maglevEngine.onFilesLeft(({ count, folder }) => {
+      stayed.count += count;
+      stayed.folders.add(folder);
+      clearTimeout(stayedTimer);
+      stayedTimer = setTimeout(() => {
+        const [first] = stayed.folders;
+        const where = stayed.folders.size > 1 ? storageCopy.yourFolders : first || storageCopy.yourFolder;
+        showNotice({ message: notices.storage.filesStayed(stayed.count, where) }, 12_000);
+        stayed.count = 0;
+        stayed.folders.clear();
+      }, 800);
+    });
+
     const start = async () => {
-      const status = await maglevEngine.start(settingsStore.getSettings());
+      await requestEngineStart(true);
       if (cancelled) return;
       syncState();
-      await afterStart(status);
+      await afterStart(maglevEngine.engineStatus);
     };
     // With a saved list the shell (tabs + last-known rows) paints first and the engine starts
     // right after that frame, so its init and first list do not compete with the first paint.
@@ -863,8 +894,10 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       offCompleted();
       offAction();
       offStorage();
+      offFilesLeft();
+      clearTimeout(stayedTimer);
     };
-  }, [refreshDetail, afterStart, ingest, ingestDownloads, showNotice, hasCachedList]);
+  }, [refreshDetail, afterStart, ingest, ingestDownloads, showNotice, hasCachedList, requestEngineStart]);
 
   // Clipboard and permissions are re-read whenever the app returns to the foreground.
   useEffect(() => {
@@ -1530,10 +1563,10 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const completedValue = useMemo<EngineCompletedValue>(() => ({ lastCompleted }), [lastCompleted]);
   const stateValue = useMemo<EngineStateValue>(
     () => ({
-      clipboardMagnet, onMeteredNetwork, networkOnline, isNative, defaultStoragePath, storageStatus,
+      removingDl, clipboardMagnet, onMeteredNetwork, networkOnline, isNative, defaultStoragePath, storageStatus,
       permissionStatus, restartRequired, configWarning,
     }),
-    [clipboardMagnet, onMeteredNetwork, networkOnline, isNative, defaultStoragePath, storageStatus, permissionStatus, restartRequired, configWarning]
+    [removingDl, clipboardMagnet, onMeteredNetwork, networkOnline, isNative, defaultStoragePath, storageStatus, permissionStatus, restartRequired, configWarning]
   );
 
   return (

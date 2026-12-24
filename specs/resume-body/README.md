@@ -10,7 +10,7 @@ file look complete, so only the committed prefix counts toward available room.
 | Headers, Read | `transfer` judges the headers. Empty responses retry at the saved offset. The delayed-body test waits for the quiet tick before pausing or removing the task. |
 | Read, ResetFailed | `restart_whole` checks overrun and storage before publication. The oversize and storage tests require unchanged bytes and offsets. A read-only descriptor forces a real resize failure and verifies restoration of the original sidecar. |
 | Interrupt | Pause, removal or a new task can win during staging or after reset. The rapid-resume test replaces the running task while the staged files exist. A second test pauses immediately after publication and checks that buffered bytes stay unwritten. |
-| Publish | `dispatch_if` checks the task and sidecar ticket under the list lock. It records the reset and delivers the whole-file notice in the same step. A test inspects two distinct temporary files and tries to publish the old ticket after the restart. |
+| Publish | `restart_whole` checks the task and sidecar ticket under the list lock and commits the zero sidecar with the zero offset. It saves the list, because a kept copy's checkpoint carries a count the list must know. `dispatch_if` then checks the task and the new ticket, sizes the part and delivers the whole-file notice in one step. A test inspects two distinct temporary files and tries to publish the old ticket after the restart. |
 | Write | The same response supplies the replacement bytes. A complete response finishes, a broken one retries, and a short lengthless 200 charges backoff and rechecks the prefix even on a bounded request. |
 | Checkpoint | After a clean short whole-file EOF, `checkpoint_replacement` syncs the part, records the prefix for a racing pause and stages the sidecar. The task and sidecar ticket must still match at rename. The short-response test reads the saved offset during backoff before the next request. A second test pauses between staging and rename. |
 | Terminal | Stopped tasks and settled outcomes explicitly stutter. TLC checks for accidental deadlocks. |
@@ -29,7 +29,9 @@ The state-only design violates `StopWins` in four steps. Headers arrive,
 the task stages a reset, pause and resume replace the task, and the old
 task publishes because the record reads Downloading again.
 
-The model abstracts the guarded publication and successful rollback as atomic.
+The model abstracts the guarded publication, the list save after it and the
+successful rollback as atomic. A pause during that save keeps the zero offset
+already committed and leaves the old bytes in the file.
 It omits a second disk failure during rollback, process death, exact timers,
 byte contents, retry counts, and split transfers. An interrupted task stops
 within the model. A replacement task's subsequent work is outside its scope.

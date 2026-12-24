@@ -10,6 +10,25 @@ import org.junit.Test
 class VideoSiteInfoTest {
     private fun fixture(name: String) = JSONObject(java.io.File("../../../scripts/fixtures/video-sites/$name.json").readText())
 
+    @Test fun cardLimitUsesTheSelectedUnchangedFileOnly() {
+        val big = 5_000_000_000L
+        val part = VideoSiteInfo.Part("https://example.org/v.mp4", emptyMap(), big)
+        val video = VideoSiteInfo.Option("v", 1080, false, false, "mp4", big, part, null, sizeExact = true)
+        val small = video.copy(id = "small", height = 360, estBytes = 100L, video = part.copy(size = 100L))
+        val info = VideoSiteInfo.build(fixture("youtube")).copy(options = listOf(video, small))
+        assertEquals(big, VideoSiteInfo.pick(info, "1080p")?.outputBytes)
+        assertEquals(100L, VideoSiteInfo.pick(info, "360p")?.outputBytes)
+        for (row in listOf(video.copy(sizeExact = false), video.copy(stream = "hls"),
+            video.copy(audio = part), video.copy(audioOnly = true, extractAudio = true))) {
+            assertEquals(big, row.estBytes)
+            assertEquals(null, row.outputBytes)
+        }
+        val prefs = com.maglev.engine.share.QuickSharePrefs.AudioPrefs("mp3", "best", "192")
+        val conversion = AudioAdd.Choice(prefs, null, video.copy(audioOnly = true))
+        assertEquals(big, conversion.needBytes)
+        assertEquals(null, conversion.outputBytes)
+    }
+
     @Test fun youTubeMatchesTheAppPick() {
         val info = VideoSiteInfo.build(fixture("youtube"))
         val videos = info.options.filter { !it.audioOnly }

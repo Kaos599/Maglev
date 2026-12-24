@@ -1022,6 +1022,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // Only a finished load is recorded. The store skips non-web addresses, repeats and the off setting.
       if (e.loading === false && !skipRecord) {
         recordVisit({ url: e.url, title: e.title ?? '' }).catch(() => {});
+        if (!getBrowserPrefs().privateBrowsing && /^https?:\/\//i.test(e.url)) void maglevEngine.noteNewsUse('browser');
       }
       const cur = tabs.ref.current ? getTab(tabs.ref.current, id) : undefined;
       if (cur && e.url && (cur.url !== e.url || cur.title !== (e.title ?? ''))) {

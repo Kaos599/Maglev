@@ -141,6 +141,7 @@ struct Inner {
     kept: Vec<Value>,
     /// Creates with no answer whose row was removed, until each one's minute is over.
     lost_adds: Vec<store::LostAdd>,
+    history_unknown: bool,
 }
 
 /// A call to a service may not start for this long after a tick began without any key: Kotlin hands the keys over just
@@ -421,7 +422,7 @@ impl DebridJobs {
         tokens.begin_engine();
         let pol = settings.policy();
         let mut jobs = BTreeMap::new();
-        let (loaded, kept, lost_adds) = store::load(dir, now_secs);
+        let (loaded, kept, lost_adds, history_unknown) = store::load_with_status(dir, now_secs);
         for mut j in loaded {
             // Older jobs still have the original listing until the first remote lookup.
             j.batch_root = batch_root(&j);
@@ -448,7 +449,7 @@ impl DebridJobs {
         let me = Arc::new(DebridJobs {
             dir: dir.to_path_buf(),
             default_folder: default_folder.to_path_buf(),
-            inner: Mutex::new(Inner { jobs, kept, lost_adds }),
+            inner: Mutex::new(Inner { jobs, kept, lost_adds, history_unknown }),
             client,
             host,
             tokens,
@@ -1219,6 +1220,12 @@ impl DebridJobs {
     /// True while some job waits on the service. The wait worker runs only then.
     pub fn is_waiting(&self) -> bool {
         self.inner.lock().jobs.values().any(|j| j.phase == Phase::Cloud)
+    }
+
+    /// Unknown jobs also block optional notices. Reading this must not speed up the cloud poller.
+    pub(crate) fn news_busy(&self) -> bool {
+        let inner = self.inner.lock();
+        inner.history_unknown || inner.jobs.values().any(|j| j.phase.is_active() || j.phase.is_removing())
     }
 
     /// True while any job still needs the poller.
@@ -2667,6 +2674,15 @@ mod tests {
     fn rig(name: &str) -> Rig {
         let r = rig_in(tmp(name), Settings::default());
         r
+    }
+
+    #[test]
+    fn news_treats_unreadable_jobs_as_busy_without_running_the_poller() {
+        let dir = tmp("news-unknown");
+        std::fs::write(store::path_in(&dir), b"{").unwrap();
+        let r = rig_in(dir, Settings::default());
+        assert!(r.jobs.news_busy());
+        assert!(!r.jobs.has_work());
     }
 
     fn only_job(r: &Rig) -> Job {

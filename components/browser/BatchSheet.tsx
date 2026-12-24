@@ -96,7 +96,12 @@ export function BatchSheet({
     }
   };
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
-  const space = useDownloadAdmission(totals.knownBytes, items != null);
+  // The FAT32 card limit is per file: the biggest known one, not the batch's total.
+  const largestFile = useMemo(() => list.reduce<number | null>((m, i) => {
+    const s = knownSizeOf(i);
+    return typeof s === 'number' && (m === null || s > m) ? s : m;
+  }, null), [list]);
+  const space = useDownloadAdmission(totals.knownBytes, items != null, { largestFile });
   const { doesntFit } = space;
   // Only the server may know that a file of unknown type is an installer, so Start waits a short while for those.
   // A typed name doesn't say what the file is, so the row's own name is judged.

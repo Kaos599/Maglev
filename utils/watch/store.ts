@@ -1,3 +1,4 @@
+import { maglevEngine } from 'maglev-engine';
 // The watch list for the app: expo-sqlite kv-store, a live hook, and the sync to the background job.
 import { useSyncExternalStore } from 'react';
 import Storage from 'expo-sqlite/kv-store';
@@ -40,7 +41,10 @@ export function refreshWatches(): void {
 
 export function addWatchToStore(input: WatchInput): AddResult {
   const r = core.add(input);
-  if (r.ok) commit(core.list());
+  if (r.ok) {
+    void maglevEngine.noteNewsUse('watches');
+    commit(core.list());
+  }
   return r;
 }
 
@@ -61,6 +65,7 @@ export function importWatches(raw: unknown): void {
     if (next.some((x) => x.id === w.id || sameWatch(x, w))) continue;
     next.push(w);
   }
+  if (next.length) void maglevEngine.noteNewsUse('watches');
   core.save(next);
   commit(next);
 }

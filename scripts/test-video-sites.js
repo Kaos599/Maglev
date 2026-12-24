@@ -436,12 +436,53 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const step = s.primary !== 'close' ? s.primary : s.secondary ?? 'close';
       return { browser: 'open_browser', retry: 'try_again', update: 'update', open: 'open', close: 'show' }[step];
     };
-    const codes = [...Object.keys(M), 'PERMISSION', 'DISK_FULL', 'SOMETHING_NEW'];
+    const codes = [...Object.keys(M), 'PERMISSION', 'DISK_FULL', 'FILE_TOO_LARGE', 'SOMETHING_NEW'];
     for (const code of codes) check(`a job's step for ${code} is Kotlin's`, V.videoJobAction(code) === ktJob(code), `${V.videoJobAction(code)} vs ${ktJob(code)}`);
     check('every job error has a step, never Close', codes.every((c) => ['open_browser', 'try_again', 'update', 'open', 'show', 'storage'].includes(V.videoJobAction(c))));
     check('a job that may be out by now offers Try again; a lost folder opens Storage settings',
       V.videoJobAction('SITE_UPCOMING') === 'try_again' && V.videoJobAction('SITE_NO_VIDEO') === 'open_browser' && V.videoJobAction('DISK_FULL') === 'storage' && V.videoJobAction('SITE_RATE_LIMITED') === 'show');
     const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+    check('a FAT32 refusal uses the file limit instead of formatting a zero-byte shortfall',
+      /if \(low\.tooBigForCard\) fail\(c, id, FILE_TOO_LARGE\)\s+else fail\(c, id, NO_SPACE, VideoSiteInfo.bytes\(low.shortfallBytes\)\)/.test(jobs) &&
+      jobs.includes('const val FILE_TOO_LARGE = "FILE_TOO_LARGE"') &&
+      jobs.includes('FILE_TOO_LARGE -> QuickShareText.TOO_BIG_FOR_CARD') &&
+      jobs.includes('FILE_TOO_LARGE -> QuickShareText.STORAGE_TITLE') &&
+      ktJob('FILE_TOO_LARGE') === 'storage');
+    const rows = read('components/transfers/WorkRows.tsx');
+    const handlers = rows.slice(rows.indexOf('function jobFix('), rows.indexOf('export function WorkRows('));
+    const { CARD_TOO_BIG_TEXT } = await import('../utils/downloadCopy.ts');
+    const jobRow = new Function('quickShareCopy', 'workRowCopy', 'C', 'isSignInCode', 'videoSiteErrorMessage',
+      'isPostLink', 'CARD_TOO_BIG_TEXT', require('node:module').stripTypeScriptTypes(handlers) + '\nreturn jobRow;')(
+      Q.quickShareCopy, Q.workRowCopy, Q.PLAYLIST_COPY, () => false, V.videoSiteErrorMessage, V.isPostLink, CARD_TOO_BIG_TEXT);
+    for (const [code, action, line, destination] of [
+      ['FILE_TOO_LARGE', ktJob('FILE_TOO_LARGE'), CARD_TOO_BIG_TEXT, '/settings/storage'],
+      ['FILE_TOO_LARGE', 'try_again', CARD_TOO_BIG_TEXT, '/settings/storage'],
+      ['DISK_FULL', 'storage', Q.quickShareCopy.video.storageBody, '/settings/storage'],
+      ['NO_SPACE', 'free_space', Q.quickShareCopy.video.noSpaceTitle, '/free-space'],
+    ]) {
+      let route;
+      const row = jobRow({ id: 'video', url: 'https://example.org/video', state: 'failed', code, action },
+        { push: path => { route = path; } }, {});
+      row.buttons[0].onPress();
+      check('Transfers explains and routes ' + code + ' with saved action ' + action,
+        row.line === line && route === destination, { line: row.line, route });
+    }
+    const queue = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+    check('file probes and video reads both check the card limit before claiming an add',
+      /if \(!checkEntrySpace\(c, qid, eid, size, size, folderOf\(q\)\)\) return\s+if \(!claimLink/.test(queue) &&
+      /if \(!checkEntrySpace\(c, qid, eid, need, output, folderOf\(q\)\)\) return[\s\S]*?val marked = claim/.test(queue));
+    check('jobs and repeated playlist reads separate input space from the exact output file limit',
+      [queue, jobs].every(s => s.includes('val output = audio?.outputBytes ?: option?.outputBytes')) &&
+      queue.includes('QuickShareAdd.lowSpace(bytes ?: return true, output, folder)'));
+    check('oversized entries settle individually while a real shortfall still stops the queue',
+      /if \(low.tooBigForCard\) \{\s*update\(c, qid, eid, settled = true\) \{ _, entry ->\s*markEntryFailed\(entry, "FILE_TOO_LARGE", null, null\)\s*\}\s*\} else \{\s*storageFull\(c, qid\)/.test(queue));
+    const { entryResultLabel } = await import('../utils/videoPlaylist.ts');
+    for (const kind of ['file', 'video']) {
+      const entry = { result: 'failed', code: 'FILE_TOO_LARGE', kind };
+      check(kind + ' limit keeps its own explanation in playlists and batches',
+        entryResultLabel(entry, Q.PLAYLIST_COPY.results) === CARD_TOO_BIG_TEXT &&
+        entryResultLabel(entry, Q.linkBatchCopy.results, Q.linkBatchCopy.failedByKind) === CARD_TOO_BIG_TEXT);
+    }
     check('a job on a sound-only read saves sound whatever Save as says', /fun kindFor\(/.test(jobs) && /!pictures -> true/.test(jobs) && /kindFor\(info, quality/.test(jobs));
     check('a job refused by the download folder opens Storage settings, and the card may carry that route',
       /"storage" -> QuickShareText\.OPEN_STORAGE to "settings\/storage"/.test(jobs) &&
@@ -1392,18 +1433,19 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const readCookies = read(ENGINE_KT2 + 'videosites/ReadCookies.kt');
   const engineHostSrc = read(ENGINE_KT2 + 'EngineHost.kt');
   const addBody = engineHostSrc.slice(engineHostSrc.indexOf('fun addDownload('), engineHostSrc.indexOf('fun pauseDownload('));
-  const refreshBody = engineHostSrc.slice(engineHostSrc.indexOf('fun refreshDownloadUrl('), engineHostSrc.indexOf('fun refreshDownloadUrl(') + 900);
+  // Scope both contracts to the whole method, including destination checks before the native call.
+  const refreshBody = engineHostSrc.match(/^    fun refreshDownloadUrl\([\s\S]*?^    \}$/m)?.[0] ?? '';
   check('tiktok: every add and every new link gets the cookies the read set for that link, before Rust sees the options',
     /ReadCookies\.addTo\(opts, url\)\s*\n(\s*\/\/[^\n]*\n)*\s*val pausesBefore = pauseAlls\.get\(\)\s*\n\s*val optsJson = Json\.toJson\(opts\)\s*\n\s*val added = NotStarted\.held \{\s*\n\s*val added = call \{ NativeCore\.nativeAddDownload\(url, optsJson\)/.test(addBody)
     // The same link given to a download that waits for it gets the same options, cookies included.
     && /call \{ NativeCore\.nativeRefreshDownloadUrl\(id, url, optsJson\) \}/.test(addBody)
-    && /ReadCookies\.addTo\(opts, url\)\s*\n\s*return call \{ NativeCore\.nativeRefreshDownloadUrl\(id, url, Json\.toJson\(opts\)\)/.test(refreshBody));
+    && /ReadCookies\.addTo\(opts, url\)\s*\n\s*return admitting \{\s*val target = [^\n]+\s*copying\.startRows\(transferTargets\(id, download = true\) \+ target\) \{\s*call \{ NativeCore\.nativeRefreshDownloadUrl\(id, url, Json\.toJson\(opts\)\)/.test(refreshBody));
   // A plain add of the link a download waits for is you starting it (`start`), so a pause kept from before a restart
   // doesn't hold it; Add to queue sends no `start`. A link given on its page (the app's read, a paste) never carries it.
   check('relink: a plain add sends start with the link a download waits for; Add to queue and refreshDownloadUrl never do',
     /val linkJson = if \(paused\) optsJson else Json\.toJson\(LinkedHashMap\(opts\)\.apply \{ put\("start", true\) \}\)\s*\n\s*giveWaitingLink\(c, waitingId, url, linkJson, paused, pausesBefore\)/.test(addBody)
     && /val paused = opts\["paused"\] == true/.test(addBody)
-    && /opts\.remove\("start"\)[\s\S]*ReadCookies\.addTo\(opts, url\)\s*\n\s*return call \{ NativeCore\.nativeRefreshDownloadUrl\(id, url, Json\.toJson\(opts\)\)/.test(refreshBody));
+    && /opts\.remove\("start"\)[\s\S]*ReadCookies\.addTo\(opts, url\)\s*\n\s*return admitting \{\s*val target = [^\n]+\s*copying\.startRows\(transferTargets\(id, download = true\) \+ target\) \{\s*call \{ NativeCore\.nativeRefreshDownloadUrl\(id, url, Json\.toJson\(opts\)\)/.test(refreshBody));
   check('tiktok: the read notes each kept format\'s cookies by its link; the answer never carries them', /trim\(raw, position, cookies\)/.test(kt) && /val keepsCookies = ReadCookies\.noteRead\(cookies\)/.test(kt) && /!keepsCookies\) store\(context, read\.url, text\)/.test(kt)
     && !/"cookies"/.test(kt.slice(kt.indexOf('private val FORMAT_KEYS'), kt.indexOf('fun requestedVideoMissing'))));
   check('tiktok: the cookies stay in memory (no file, no preferences) and go to Rust as per-host Cookies',
@@ -1605,6 +1647,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // Run the actual two Add callbacks and the error card they select. Supply only the screen and bridge edges.
     const { empty } = await import('../constants/copy.ts');
     const { isSignInCode } = await import('../utils/signIn.ts');
+    const { isEngineStopped } = await import('../utils/addErrorNotice.ts');
     const pageCallbacks = addReader.slice(addReader.indexOf('const readSite = useCallback('), addReader.indexOf('  // Update now:'));
     const errorCards = addReader.slice(addReader.indexOf("  if (phase === 'error' && noVideo)"), addReader.indexOf('  // ---------- Ready: a video page'));
     const pageJs = ts.transpileModule(addCode.slice(0, addCode.indexOf('const updateReaderAndRetry')) + pageCallbacks +
@@ -1626,7 +1669,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
             if (key === 'Phase') phases.push(value);
           }]));
         const add = require('node:vm').runInNewContext(pageJs, {
-          ...V, ...setters, state, empty, isSignInCode, probeErrorView: DC.probeErrorView,
+          ...V, ...setters, state, empty, isSignInCode, isEngineStopped, probeErrorView: DC.probeErrorView,
           token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, allowLanRef: {},
           Promise, setTimeout: readerCode === 'timeout' ? fn => setTimeout(fn, 0) : setTimeout, clearTimeout, useCallback: fn => fn, resetState() {
             Object.assign(state, { noVideo: false, notAFile: false, siteCode: null, errorView: null });
@@ -1645,11 +1688,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
               return readerCode ? { ok: false, code: readerCode } : { ok: true, json: '{"formats":[]}' };
             },
           },
-          React: { createElement: (type, props, child) => ({ type, props, child }) },
-          Screen: 'Screen', EmptyBlock: 'EmptyBlock', close() {}, backToInput() { backs++; },
+          React: { createElement: (type, props, ...children) => ({ type, props, children }) },
+          Screen: 'Screen', EmptyBlock: 'EmptyBlock', ExistingAfterError: 'ExistingAfterError', styles: {},
+          nameFromUrl: () => null, saveOptions: () => ({}), save: {}, close() {}, backToInput() { backs++; },
         });
         await add.submit(page);
-        const { props } = add.renderError().child;
+        const { props } = add.renderError().children.find(node => node?.type === 'EmptyBlock');
         const label = probeCode + ' / ' + (readerCode ?? 'empty formats');
         check('quiet Add probes and reads the same page for ' + label, probes.join() === page && reads.length === 1 &&
           reads[0].url === page && !reads[0].fresh && state.pageRead && phases.join() === 'probing,reading,error');

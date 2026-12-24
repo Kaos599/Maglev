@@ -1,5 +1,7 @@
 import type {
   ActiveBlock,
+  NewsState,
+  NewsUse,
   ExistingAnswer,
   TakeOverStart,
   SubtitleHashResult,
@@ -14,6 +16,7 @@ import type {
   DebridService,
   AggregatedTelemetry,
   Detail,
+  DownloadConflict,
   DownloadOptions,
   StreamProbe,
   EngineErrorCode,
@@ -47,6 +50,7 @@ import type {
   SortPreviewFile,
   SortPreviewRequest,
   SortPreviewResult,
+  FilesLeftEvent,
   StorageStatus,
   PlaybackSupport,
   TelemetryEvent,
@@ -1103,6 +1107,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   // ---- URL downloads ----
+  public downloadConflict(url: string, options: DownloadOptions): Promise<EngineResult<{ conflict: DownloadConflict | null; plan?: string }>> {
+    return Promise.resolve({ ok: true, plan: this.downloads.plan(url, options), conflict: this.downloads.conflict(url, options) });
+  }
+
   public probeUrl(url: string, options: DownloadOptions = {}, _timeoutMs = 15_000): Promise<EngineResult<UrlProbe>> {
     return this.downloads.probeUrl(url, options);
   }
@@ -1358,6 +1366,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   public async shareDownload(id: string): Promise<EngineResult> {
     return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
+  }
+  public async moveToPhoneStorage(id: string): Promise<EngineResult<{ folder: string; name?: string }>> {
+    return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true, folder: 'Download/Maglev' } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
   }
   public async getNetworkState(): Promise<EngineResult<NetworkState>> {
     return { ok: true, metered: false, connected: true };
@@ -1812,7 +1823,22 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   public async openLiveUpdateSettings(): Promise<void> {}
 
-  public async openNotificationSettings(_channel?: 'completed' | 'problems'): Promise<void> {}
+  private remindersEnabled = false;
+
+  public async newsState(): Promise<NewsState> {
+    return { enabled: this.remindersEnabled, locked: false, channelBlocked: false };
+  }
+
+  public async setNewsEnabled(enabled: boolean): Promise<NewsState> {
+    this.remindersEnabled = enabled;
+    return this.newsState();
+  }
+
+  public async noteNewsUse(_kind: NewsUse): Promise<void> {}
+
+  public async newsReady(_version: string, _hasNotes: boolean, _knownHistory: boolean, _used: NewsUse[]): Promise<void> {}
+
+  public async openNotificationSettings(_channel?: 'completed' | 'problems' | 'news'): Promise<void> {}
 
   public async setGlobalLimits(down: number, up: number): Promise<EngineResult> {
     const bw = this.settings.bandwidth;
@@ -1962,7 +1988,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   public async pickDownloadFolder(): Promise<PickFolderResult> {
-    return { uri: 'content://simulator/tree/Downloads', displayName: 'Downloads (simulated)', mode: 'staging' };
+    return { uri: 'content://simulator/tree/Downloads', displayName: 'Downloads (simulated)', mode: 'staging', permissionPersisted: true };
   }
 
   public async useDefaultDownloadFolder(): Promise<void> {}
@@ -2225,6 +2251,11 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   /** The simulator is always online on an unmetered link, so it never emits. */
   public onNetworkChanged(_listener: (event: NetworkChangeEvent) => void): Unsubscribe {
+    return () => {};
+  }
+
+  /** The simulator keeps no files, so none can stay behind. */
+  public onFilesLeft(_listener: (event: FilesLeftEvent) => void): Unsubscribe {
     return () => {};
   }
 

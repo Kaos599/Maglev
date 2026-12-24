@@ -282,13 +282,13 @@ impl Downloads {
                 let (part, side) = (part_path(&folder, &name), sidecar_path(&folder, &name));
                 if let Some(total) = total.filter(|_| final_path(&folder, &name).symlink_metadata().is_ok()) {
                     if own_leftover(&part, &side, &side_url, total) {
-                        let _ = std::fs::remove_file(&part);
-                        let _ = std::fs::remove_file(&side);
+                        super::publication::retire_path(&part, None);
+                        super::publication::preserve_checkpoint(&side);
                     } else if part.symlink_metadata().is_err() && own_record(&side, &side_url, total) {
                         // Cut short after its record was saved and before the copy took the part's name: the record
                         // describes no bytes, and the copy under this download's temp name is dropped with it.
-                        let _ = std::fs::remove_file(&side);
-                        let _ = std::fs::remove_file(crate::takeover::temp_path(&part, &crate::takeover::run_tag(id)));
+                        super::publication::preserve_checkpoint(&side);
+                        super::publication::retire_path(&crate::takeover::temp_path(&part, &crate::takeover::run_tag(id)), None);
                     }
                 }
                 self.resolve_existing(id, "again_beside")
@@ -318,7 +318,7 @@ impl Downloads {
             }
             (Kind::Part, "start_over") => {
                 self.update_side(id, |r, _| {
-                    delete_partial(r);
+                    Self::reset_partial(r);
                     r.existing = None;
                     r.adopted = false;
                     r.held = 0;
@@ -417,7 +417,9 @@ impl Downloads {
         // A part already at the name goes only when it is provably Maglev's own copy of this file from a Continue cut
         // short; anything else there is left alone and this Continue stops.
         if part.symlink_metadata().is_ok() {
-            if !own_leftover(&part, &side, &side_url, total) {
+            // Beside Maglev's record, an empty part is the name an earlier Continue had reserved for this copy.
+            let reserved = own_record(&side, &side_url, total) && crate::moves::is_reserved(&part);
+            if !reserved && !own_leftover(&part, &side, &side_url, total) {
                 let _ = std::fs::remove_file(&temp);
                 return Err(EngineError::new(ErrorCode::InvalidState, "Another part of this file is already here."));
             }
@@ -434,6 +436,8 @@ impl Downloads {
             let _ = std::fs::remove_file(&side);
             return Err(EngineError::internal("Couldn't continue this file. Try again."));
         }
+        let part_identity = std::fs::File::open(&temp).and_then(|f| super::publication::identity(&f))
+            .map_err(|_| no_access())?;
         if rename_no_replace(&temp, &part).is_err() {
             let _ = std::fs::remove_file(&temp);
             let _ = std::fs::remove_file(&side);
@@ -460,6 +464,8 @@ impl Downloads {
         self.update(id, |r, _| {
             r.existing = None;
             r.adopted = true;
+            r.part_identity = Some(part_identity);
+            r.part_created = true;
             r.held = stamp.size;
         });
         self.save();

@@ -33,7 +33,9 @@ check('input label is "Link" and the help names videos, pages, files and torrent
 check('placeholder is not a magnet URI', !/placeholder="magnet:/.test(addTorrent) && /placeholder="Paste a link"/.test(addTorrent));
 check('Open .torrent file is kept', addTorrent.includes('Open .torrent file'));
 
-const blocked = addDownload.split("errorView?.primary === 'blocked'")[1]?.split('</Screen>')[0];
+const blocked = addDownload.split("if (phase === 'error' && errorView?.primary === 'blocked') {")[1]?.split('</Screen>')[0];
+check('blocked link keeps Network settings available while checking or resolving a duplicate',
+  /\(duplicate\.checking \|\| duplicate\.recovery \|\| duplicate\.hit\)[\s\S]*label="Open settings"[\s\S]*router\.push\('\/settings\/network'\)/.test(blocked ?? ''));
 check('blocked link pushes the typed Network route so Back returns to Add a link',
   blocked?.includes("label: 'Open settings', onPress: () => router.push('/settings/network')")
   && read('app', 'settings', 'network.tsx').includes('<SettingsPage title="Network">')
@@ -189,7 +191,501 @@ async function recognised() {
   check('Back during the button settle is not followed by a jump to Transfers', /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/add-download.tsx')) && /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/download-options.tsx')));
 }
 
-finder().then(recognised).then(() => {
+// Run the screen's resolve and add handlers with controlled native answers.
+async function repairFlow() {
+  const { privateFileHash } = await import('../utils/search/magnet.ts');
+  const preview = addTorrent.slice(addTorrent.indexOf('const adding = phase'), addTorrent.indexOf('const boxState ='));
+  check('repair offers the same engine restart action as a new add',
+    preview.includes('startEngineAndRetry()') && preview.includes('{addFailureBanner}'));
+  check('the Restore button passes the preview hash explicitly',
+    preview.includes('doAdd(true, false, meta.infoHash)'));
+  const renderSource = preview.slice(preview.indexOf('    if (meta.canRepair) {'));
+  const { transpileModule, JsxEmit } = require('typescript');
+  const { outputText } = transpileModule('function render() {\n' + renderSource + '\n}', { compilerOptions: { jsx: JsxEmit.React } });
+  for (const repickQueue of [false, true]) {
+    const calls = [];
+    const close = () => calls.push('close');
+    const render = new Function('React', 'Screen', 'EmptyBlock', 'Button', 'meta', 'quickShareCopy', 'close', 'styles',
+      'riskyBanner', 'addFailureBanner', 'adding', 'doAdd', 'repickQueue', outputText + '\nreturn render();');
+    const screen = render({ createElement: (type, props, ...children) => ({ type, props, children }) },
+      'Screen', 'EmptyBlock', 'Button', { name: 'Saved', infoHash: 'match', canRepair: true },
+      { repair: 'Restore', repairNote: 'Your folder and file choices stay the same.' }, close, {},
+      null, null, false, (...args) => calls.push(args), repickQueue);
+    const detail = screen.children.find(node => node?.type === 'EmptyBlock').props.body;
+    const action = screen.children.find(node => node?.type === 'Button').props;
+    check('rendering repair does not submit an add', calls.length === 0);
+    check(repickQueue ? 'queue repick discloses that Restore may resume and does not queue a new torrent' : 'direct Restore keeps its existing action',
+      repickQueue ? /may resume/i.test(detail) && /won.t add.*queue/i.test(detail) && /allow resume/i.test(action.label) :
+        action.label === 'Restore' && detail === 'Your folder and file choices stay the same.');
+    action.onPress();
+    check('only the explicit repair action submits the preview hash', JSON.stringify(calls) === '[[true,false,"match"]]');
+  }
+  const { stripTypeScriptTypes } = require('node:module');
+  const handlers = addTorrent.slice(addTorrent.indexOf('  const resolve = useCallback('), addTorrent.indexOf('  const runDebrid ='))
+    + addTorrent.slice(addTorrent.indexOf('  const doAdd = async'), addTorrent.indexOf('  const startNow = async'));
+  const closeHandler = addTorrent.slice(addTorrent.indexOf('  const leave = useCallback('), addTorrent.indexOf('  const finishAdded ='));
+  const restartHandler = addTorrent.slice(addTorrent.indexOf('  const startEngineAndRetry ='), addTorrent.indexOf('  // `queued` adds'));
+  const code = stripTypeScriptTypes(closeHandler + restartHandler + handlers);
+  const noop = () => {};
+  for (const mode of ['duplicate', 'repair', 'queuedRepair', 'fresh', 'backBeforeRestore', 'systemBackBeforeRestore', 'restartAfterBack', 'restartWhileOpen', 'backBeforeRestart']) {
+    const events = [];
+    const stopped = mode === 'restartAfterBack' || mode === 'restartWhileOpen' || mode === 'backBeforeRestart';
+    const repaired = mode !== 'duplicate' && mode !== 'fresh';
+    let finishRestart;
+    const restarting = new Promise(resolve => { finishRestart = resolve; });
+    const meta = { ok: true, infoHash: 'match', files: [{ index: 0 }], canRepair: repaired };
+    let focused = true;
+    const leftRef = { current: false };
+    const inputs = {
+      useCallback: f => f, useEffect: f => f(), invalidateStart: noop, startAttempt: { current: 0 },
+      ownsAddRoute: () => focused && !leftRef.current, token: { current: 0 }, sourceRef: {}, setMessage: noop, setAddStopped: noop,
+      navigation: { isFocused: () => focused },
+      failAdd: () => 'stopped', restartEngine: () => { events.push('restart'); return restarting; },
+      setFileUnreadable: noop, setAddError: noop, setQueuedAdd: noop, setPhase: phase => events.push(phase),
+      takePrefetchedMetadata: () => null, waitForPrefetchCancellation: () => null, privateFileHash, RESOLVE_TIMEOUT_MS: 10, maglevEngine: { resolveMetadata: async () => meta },
+      telemetry: { torrents: mode === 'fresh' ? [] : [{ id: 'match' }] }, showDuplicate: () => events.push('duplicate'),
+      latestAdd: { current: { doAdd: (_, __, hash) => events.push(hash) } }, setMeta: noop, setSelected: noop, setFirsts: noop, resetBrowser: noop, lastAdd: {}, selected: new Set([0]),
+      firsts: new Set(), meta, saveOptions: () => ({}), shareStats: () => ({}), save: { remember: () => events.push('remember') },
+      addTorrent: async (_, options) => {
+        events.push('submitted');
+        if (repaired) check(mode + ' binds only the preview hash', JSON.stringify(options) === '{"repairInfoHash":"match"}');
+        if (stopped && events.filter(e => e === 'submitted').length === 1) return { ok: false, code: 'ENGINE_UNAVAILABLE' };
+        return { ok: true, id: 'match', repaired };
+      }, videoFiles: [0], subs: { show: true, on: true },
+      buildAsk: noop, askSubtitles: () => events.push('subtitles'), settleMorph: noop, leftRef,
+      haptic: noop, finishAdded: () => events.push('detail'), queuedNotice: () => ({ message: 'queued' }),
+      notices: { addTorrent: { repaired: 'repaired' } }, showNotice: n => events.push(n.message),
+      router: { replace: noop, canGoBack: () => true, back: () => events.push('back') },
+    };
+    const screen = new Function(...Object.keys(inputs), code + '\nreturn { resolve, doAdd, close, startEngineAndRetry };')(...Object.values(inputs));
+    await screen.resolve('/cache/match.torrent');
+    if (mode === 'duplicate') {
+      check('an ordinary duplicate opens the existing row', events.includes('duplicate'));
+      continue;
+    }
+    check(mode + ' reaches confirmation', events.includes('preview') && !events.includes('duplicate'));
+    if (mode === 'backBeforeRestore' || mode === 'systemBackBeforeRestore') {
+      if (mode === 'backBeforeRestore') screen.close();
+      else focused = false;
+      await screen.doAdd(true, false, 'match');
+      check(mode + ' invalidates the retained Restore callback before unmount', !events.includes('submitted'));
+      continue;
+    }
+    if (stopped) {
+      inputs.latestAdd.current.doAdd = screen.doAdd;
+      await screen.doAdd(true, false, 'match');
+      if (mode === 'backBeforeRestart') screen.close();
+      const pending = screen.startEngineAndRetry();
+      if (mode === 'restartAfterBack') screen.close();
+      finishRestart(true);
+      await pending;
+      await Promise.resolve();
+      const submitted = events.filter(e => e === 'submitted').length;
+      check(mode + ' keeps repair restart consent scoped to the open screen',
+        submitted === (mode === 'restartWhileOpen' ? 2 : 1) &&
+        events.filter(e => e === 'restart').length === (mode === 'backBeforeRestart' ? 0 : 1));
+      continue;
+    }
+    if (repaired) {
+      await screen.doAdd(false, mode === 'queuedRepair');
+      await screen.doAdd(true, true, meta.infoHash);
+      await screen.doAdd(true, false, 'stale');
+      check(mode + ' cannot silently promote an ordinary add or queue tap to Restore',
+        !events.includes('adding') && !events.includes('repaired'));
+      events.length = 0;
+    }
+    const adding = screen.doAdd(repaired, false, repaired ? meta.infoHash : undefined);
+    const retry = inputs.lastAdd.current;
+    await adding;
+    if (repaired) {
+      retry();
+      check(mode + ' retries with the original hash', events.includes('match'));
+    }
+    check(mode + ' applies only its own success effects', repaired
+      ? events.includes('repaired') && !events.some(e => ['remember', 'queued', 'subtitles'].includes(e))
+      : ['remember', 'subtitles', 'detail'].every(e => events.includes(e)));
+  }
+}
+
+// Exercise the combined screen's real Start handler with a stale probe and both duplicate decisions.
+async function startNowExitFlow() {
+  const { stripTypeScriptTypes } = require('node:module');
+  const handler = addTorrent.slice(addTorrent.indexOf('  const startNow = async'), addTorrent.indexOf('  latestAdd.current ='));
+  const closeHandler = addTorrent.slice(addTorrent.indexOf('  const leave = useCallback('), addTorrent.indexOf('  const finishAdded ='));
+  const code = stripTypeScriptTypes(closeHandler + handler);
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  };
+  for (const mode of ['before', 'duringCancel', 'systemBack', 'cancelFailure', 'duringAdd', 'addFailure', 'addThrow', 'open', 'double']) {
+    const events = [];
+    const cancel = deferred(), add = deferred();
+    const noop = () => {};
+    let focused = true;
+    const leftRef = { current: mode === 'before' };
+    const inputs = {
+      lastAdd: {}, latestAdd: {}, sourceRef: { current: 'magnet:fixture' },
+      parseSource: () => ({ infoHash: 'match' }), starting: false, startingRef: { current: false },
+      startGeneration: 0, startAttempt: { current: 0 }, ownsAddRoute: () => focused && !leftRef.current,
+      leftRef, setStarting: noop,
+      useCallback: f => f, useEffect: f => f(),
+      navigation: { isFocused: () => focused },
+      maglevEngine: { cancelResolve: () => { events.push('cancel'); return cancel.promise; } },
+      token: { current: 0 }, saveOptions: () => ({}), save: { target: {}, remember: noop, noteAddFailure: noop },
+      shareStats: () => ({}), addTorrent: () => { events.push('add'); return add.promise; },
+      haptic: noop, showNotice: noop, notices: { addTorrent: { addedWaiting: 'added', addFailed: 'failed' } },
+      router: { replace: () => events.push('navigate'), canGoBack: () => true, back: () => events.push('back') }, showDuplicate: () => events.push('duplicate'),
+      setAddError: noop, setPhase: noop, failAdd: () => 'failed',
+    };
+    const { startNow: start, close } = new Function(...Object.keys(inputs), code + '\nreturn { startNow, close };')(...Object.values(inputs));
+    const pending = start();
+    const second = mode === 'double' ? start() : null;
+    if (mode === 'duringCancel' || mode === 'cancelFailure') close();
+    if (mode === 'systemBack') focused = false;
+    if (mode === 'cancelFailure') cancel.reject(new Error('cancel failed'));
+    else cancel.resolve();
+    await Promise.resolve();
+    if (['duringAdd', 'addFailure', 'addThrow'].includes(mode)) close();
+    if (mode === 'addThrow') add.reject(new Error('add failed'));
+    else add.resolve(mode === 'addFailure' ? { ok: false, code: 'DUPLICATE' } : { ok: true });
+    await pending;
+    if (second) await second;
+    const count = event => events.filter(e => e === event).length;
+    if (mode === 'open' || mode === 'double') await start();
+    check(mode + ' keeps Start now scoped to the open screen',
+      count('add') === (['before', 'duringCancel', 'systemBack', 'cancelFailure'].includes(mode) ? 0 : 1) &&
+      count('navigate') === (['open', 'double'].includes(mode) ? 1 : 0) && count('duplicate') === 0 &&
+      count('cancel') === (mode === 'before' ? 0 : 1));
+  }
+}
+
+async function startNowGenerationFlow() {
+  const { stripTypeScriptTypes } = require('node:module');
+  const handler = addTorrent.slice(addTorrent.indexOf('  const startNow = async'), addTorrent.indexOf('  latestAdd.current ='));
+  const generation = addTorrent.slice(addTorrent.indexOf('  const startGeneration ='), addTorrent.indexOf('  const startNow = async'));
+  const code = stripTypeScriptTypes(generation + handler);
+  const focusCode = stripTypeScriptTypes(addTorrent.slice(
+    addTorrent.indexOf('  // Invalidate pending Start now work'), addTorrent.indexOf('  // The stack can commit')));
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  };
+  for (const mode of ['retained', 'replaceCancel', 'replaceAdd', 'blurCancel', 'blurAdd', 'blurFailure', 'retry', 'retryAfterCancelBlur', 'retryAfterAddBlur']) {
+    const cancel = deferred(), add = deferred(), events = [];
+    const noop = () => {};
+    let focused = true;
+    const inputs = {
+      token: { current: 1 }, startAttempt: { current: 0 }, ownsAddRoute: () => focused,
+      lastAdd: {}, latestAdd: {}, sourceRef: { current: 'magnet:A' },
+      parseSource: () => ({ infoHash: 'hash' }), starting: false, startingRef: { current: false },
+      leftRef: { current: false }, setStarting: noop, leave: () => { events.push('leave'); return true; },
+      maglevEngine: { cancelResolve: () => { events.push('cancel'); return cancel.promise; } },
+      saveOptions: () => ({}), save: { target: {}, remember: noop, noteAddFailure: () => events.push('failure') },
+      shareStats: () => ({}), addTorrent: source => { events.push('add:' + source); return add.promise; },
+      haptic: noop, showNotice: () => events.push('notice'),
+      notices: { addTorrent: { addedWaiting: 'added', addFailed: 'failed' } },
+      router: { replace: () => events.push('navigate') }, showDuplicate: () => events.push('duplicate'),
+      setAddError: () => events.push('error'), setPhase: () => events.push('phase'), failAdd: () => 'failed',
+    };
+    const make = () => new Function(...Object.keys(inputs), code + '\nreturn startNow;')(...Object.values(inputs));
+    const old = make();
+    let replacementToken;
+    const replace = () => { replacementToken = ++inputs.token.current; inputs.sourceRef.current = 'magnet:B'; };
+    const commitFocus = next => {
+      focused = next;
+      const focusInputs = {
+        useCallback: f => f, useLayoutEffect: f => f(), focused, startAttempt: inputs.startAttempt,
+        startingRef: inputs.startingRef, setStarting: noop,
+      };
+      new Function(...Object.keys(focusInputs), focusCode)(...Object.values(focusInputs));
+    };
+    const blur = () => { commitFocus(false); commitFocus(true); };
+    if (mode === 'retained') replace();
+    const pending = old();
+    if (mode === 'replaceCancel') replace();
+    if (mode === 'blurCancel' || mode === 'retryAfterCancelBlur') blur();
+    cancel.resolve();
+    await Promise.resolve();
+    if (mode === 'replaceAdd') replace();
+    if (['blurAdd', 'blurFailure', 'retryAfterAddBlur'].includes(mode)) blur();
+    add.resolve(mode === 'blurFailure' ? { ok: false, code: 'DUPLICATE' } : { ok: true });
+    await pending;
+    if (mode.startsWith('retryAfter')) await make()();
+    const stale = ['retained', 'replaceCancel', 'replaceAdd', 'blurCancel', 'blurAdd', 'blurFailure'].includes(mode);
+    check(mode + ' ignores stale Start now work',
+      (!stale || !events.some(e => ['leave', 'navigate', 'notice', 'failure', 'error', 'phase', 'duplicate'].includes(e))) &&
+      (!['retained', 'replaceCancel', 'blurCancel'].includes(mode) || !events.some(e => e.startsWith('add:'))) &&
+      (mode !== 'retained' || !events.includes('cancel')) &&
+      (!mode.startsWith('replace') || inputs.token.current === replacementToken && inputs.sourceRef.current === 'magnet:B') &&
+      (!mode.startsWith('retryAfter') || events.filter(e => e === 'navigate').length === 1) &&
+      (mode !== 'retry' || events.includes('add:magnet:A') && events.includes('navigate')));
+  }
+}
+
+// The router commits a route before React delivers passive focus effects. Keep those steps separate.
+async function startNowRouterFlow() {
+  const { privateFileHash } = await import('../utils/search/magnet.ts');
+  const { stripTypeScriptTypes } = require('node:module');
+  const { StackRouter } = require('../node_modules/expo-router/build/react-navigation/routers/StackRouter');
+  const between = (start, end) => addTorrent.slice(addTorrent.indexOf(start), addTorrent.indexOf(end));
+  const focusCode = stripTypeScriptTypes(between('  // Invalidate pending Start now work', '  // The stack can commit'));
+  const commitFocus = new Function('inputs', 'with (inputs) {\n' + focusCode + '\n}');
+  const sourceCode = stripTypeScriptTypes(between(
+    '  // The `source` param prefills', '  // Free space is read'));
+  const commitSource = new Function('inputs', 'with (inputs) {\n' + sourceCode + '\n}');
+  const code = stripTypeScriptTypes([
+    between('  const leftRef = useRef(false);', '  // A choice that is no longer possible'),
+    between('  // Invalidate pending Start now work', '  const finishAdded ='),
+    between('  const resolve = useCallback(', '  /** Asks the service'),
+    between('  const startEngineAndRetry =', '  // `queued` adds'),
+    'function renderStart() {',
+    between('  const startGeneration =', '  latestAdd.current ='),
+    'return startNow; }',
+  ].join('\n'));
+  const factory = new Function('inputs', 'with (inputs) {\n' + code + '\nreturn { renderStart, resolve, close, startEngineAndRetry }; }');
+  const deferred = () => {
+    let reply;
+    const promise = new Promise(resolve => { reply = resolve; });
+    return { promise, reply };
+  };
+  const stackRouter = StackRouter({ initialRouteName: 'transfers' });
+  const routeNames = ['transfers', 'browser', 'add-torrent', 'repick'];
+  const config = { routeNames, routeParamList: {}, routeGetIdList: {} };
+  const back = { type: 'GO_BACK' };
+  const success = { ok: true };
+
+  function fixture() {
+    const events = [], actions = [], cancels = [], adds = [], probes = [];
+    const layoutEffects = [], passiveCleanups = [];
+    let layoutCleanups = [];
+    const restart = deferred();
+    const noop = () => {};
+    const submitAs = async (pending, result) => {
+      adds.at(-1)?.reply(result);
+      await pending;
+    };
+    let state = { type: 'stack', key: 'stack', index: 0, routeNames, routes: [{ key: 'transfers-0', name: 'transfers' }], stale: false };
+    const dispatch = action => {
+      const result = stackRouter.getStateForAction(state, action, config);
+      if (result.state) state = result.state;
+    };
+    const top = () => state.routes[state.index];
+    const push = (name, params) => dispatch({ type: 'PUSH', payload: { name, params } });
+    push('browser');
+    push('add-torrent', { source: 'A' });
+    const route = top();
+    const isFocused = () => top().key === route.key;
+    const addRequest = (queue, name, source) => {
+      events.push([name, source]);
+      const request = deferred();
+      queue.push(request);
+      return request.promise;
+    };
+    const inputs = {
+      route, processedRouteParams: { current: route.params }, focused: true,
+      useRef: current => ({ current }), useCallback: f => f,
+      useEffect: f => { const cleanup = f(); if (cleanup) passiveCleanups.push(cleanup); },
+      useLayoutEffect: f => { layoutEffects.push(f); layoutCleanups.push(f()); },
+      navigation: { isFocused, getState: () => state },
+      router: { canGoBack: () => state.index > 0, back: () => actions.push(back),
+        replace: () => actions.push({ type: 'REPLACE', payload: { name: 'transfers' } }) },
+      token: { current: 0 }, sourceRef: { current: 'A' }, startingRef: { current: false },
+      startAttempt: { current: 0 }, starting: false, lastAdd: {},
+      parseSource: infoHash => ({ infoHash }), saveOptions: () => ({}), shareStats: () => ({}),
+      save: { target: {}, remember: noop, noteAddFailure: noop },
+      setStarting: noop, setPhase: phase => events.push(['phase', phase]), haptic: noop,
+      showNotice: () => events.push(['notice']), showDuplicate: () => events.push(['duplicate']),
+      setAddError: noop, failAdd: () => 'failed', setMessage: noop, setAddStopped: noop, setFileUnreadable: noop,
+      takePrefetchedMetadata: () => null, waitForPrefetchCancellation: () => null, privateFileHash, RESOLVE_TIMEOUT_MS: 100, setMeta: row => { if (row) events.push(['meta', row.infoHash]); },
+      setSelected: noop, setFirsts: noop, resetBrowser: noop, telemetry: { torrents: [] },
+      notices: { addTorrent: { addedWaiting: 'added', addFailed: 'failed' } },
+      maglevEngine: { cancelResolve: hash => addRequest(cancels, 'cancel', hash),
+        resolveMetadata: source => addRequest(probes, 'resolve', source) },
+      addTorrent: source => addRequest(adds, 'submit', source),
+      restartEngine: () => { events.push(['restart']); return restart.promise; },
+    };
+    const screen = factory(inputs);
+    const nextRoute = source => dispatch({ type: 'NAVIGATE', payload: { name: 'add-torrent', params: { source } } });
+    const finishSourceEffect = async source => {
+      let reading;
+      commitSource({
+        ...inputs, params: top().params, route: top(), choiceReady: true, invalidateStart: noop,
+        pickedRef: {}, setDebridView: noop, setDupId: noop, setText: noop,
+        submit: incoming => { reading = screen.resolve(incoming); },
+      });
+      probes.at(-1).reply({ ok: true, infoHash: source, files: [] });
+      await reading;
+    };
+    const start = () => screen.renderStart()();
+    const flush = () => actions.splice(0).forEach(dispatch);
+    const commitFocusEffect = () => {
+      inputs.focused = isFocused();
+      commitFocus({ ...inputs, useLayoutEffect: f => { f(); } });
+    };
+    const hide = () => {
+      layoutCleanups.forEach(cleanup => cleanup?.());
+      layoutCleanups = [];
+    };
+    const reveal = () => {
+      inputs.focused = isFocused();
+      layoutCleanups = layoutEffects.map(f => f());
+    };
+    const unmount = () => { hide(); passiveCleanups.forEach(fn => fn()); };
+    return { screen, start, cancels, adds, events, actions, restart, dispatch, push, nextRoute,
+      finishSourceEffect, submitAs, flush, commitFocusEffect, top, hide, reveal, unmount,
+      stack: () => state.routes.slice(0, state.index + 1).map(row => row.name) };
+  }
+
+  let app = fixture();
+  let pending = app.start();
+  const routeKey = app.top().key;
+  app.nextRoute('B');
+  app.cancels[0].reply();
+  await Promise.resolve();
+  await app.submitAs(pending, success);
+  await app.finishSourceEffect('B');
+  check('replace params on the same route vetoes submit before the source effect',
+    app.top().key === routeKey && app.adds.length === 0 && app.events.some(([what, value]) => what === 'meta' && value === 'B'));
+
+  app = fixture();
+  pending = app.start();
+  app.cancels[0].reply();
+  await Promise.resolve();
+  app.nextRoute('B');
+  await app.submitAs(pending, success);
+  check('replace params vetoes navigation from an add reply before the source effect',
+    app.adds.length === 1 && app.actions.length === 0 && app.top().params.source === 'B');
+
+  app = fixture();
+  pending = app.start();
+  app.dispatch(back);
+  app.cancels[0].reply();
+  await Promise.resolve();
+  app.unmount();
+  await app.submitAs(pending, success);
+  check('real system Back vetoes an add before passive cleanup', app.adds.length === 0 && app.actions.length === 0);
+
+  app = fixture();
+  pending = app.start();
+  app.cancels[0].reply();
+  await Promise.resolve();
+  app.push('repick');
+  await app.submitAs(pending, success);
+  app.flush();
+  check('push keeps the new route when the old add replies before blur delivery', app.top().name === 'repick');
+
+  app = fixture();
+  pending = app.start();
+  app.cancels[0].reply();
+  await Promise.resolve();
+  app.screen.close();
+  app.flush();
+  app.unmount();
+  app.push('add-torrent', { source: 'A' });
+  await app.submitAs(pending, success);
+  check('submitted add cannot navigate a fresh opening after Back and unmount',
+    app.top().name === 'add-torrent' && app.actions.length === 0);
+
+  app = fixture();
+  pending = app.start();
+  app.cancels[0].reply();
+  await Promise.resolve();
+  app.push('repick');
+  app.push('repick');
+  app.hide();
+  app.dispatch(back);
+  app.dispatch(back);
+  app.reveal();
+  await app.submitAs(pending, success);
+  check('an add started before the stack hid its Activity cannot navigate after reveal',
+    app.top().name === 'add-torrent' && app.actions.length === 0);
+  const explicit = app.start();
+  app.cancels[1]?.reply();
+  await Promise.resolve();
+  await app.submitAs(explicit, { ok: false, code: 'DUPLICATE' });
+  check('an explicit Start now retry again works after Activity reveal',
+    app.adds.length === 2 && app.events.some(([name]) => name === 'duplicate'));
+
+  app = fixture();
+  app.screen.close();
+  app.screen.close();
+  app.flush();
+  check('two retained Back calls pop only Add torrent', app.stack().join(',') === 'transfers,browser');
+
+  app = fixture();
+  pending = app.start();
+  app.cancels[0].reply();
+  await Promise.resolve();
+  await app.submitAs(pending, success);
+  app.screen.close();
+  app.flush();
+  check('retained Back cannot pop the replacement after Start now succeeds',
+    app.stack().join(',') === 'transfers,browser,transfers');
+
+  for (const refocus of [false, true]) {
+    app = fixture();
+    pending = app.start();
+    app.cancels[0].reply();
+    await Promise.resolve();
+    await app.submitAs(pending, { ok: false, code: 'ENGINE_UNAVAILABLE' });
+    const restarting = app.screen.startEngineAndRetry();
+    if (refocus) {
+      app.push('repick');
+      app.commitFocusEffect();
+      app.dispatch(back);
+      app.commitFocusEffect();
+    }
+    app.restart.reply(true);
+    await restarting;
+    app.cancels[1]?.reply();
+    await Promise.resolve();
+    app.adds[1]?.reply(success);
+    await Promise.resolve();
+    check(refocus ? 'an old restart cannot submit after blur and refocus' : 'a valid restart retries the failed add once',
+      app.adds.length === (refocus ? 1 : 2));
+    if (refocus) {
+      await app.screen.startEngineAndRetry();
+      app.cancels[1]?.reply();
+      await Promise.resolve();
+      app.adds[1]?.reply(success);
+      await Promise.resolve();
+      check('a fresh restart tap after refocus can still retry once', app.adds.length === 2);
+    }
+  }
+}
+
+async function blockedStartFlow() {
+  const { stripTypeScriptTypes } = require('node:module');
+  const handler = addDownload.slice(addDownload.indexOf('  const start = async (fromError'), addDownload.indexOf('  // A video page: add the picked quality.'));
+  const code = stripTypeScriptTypes(handler);
+  for (const decision of [{}, { duplicateAction: 'keep' }]) {
+    const calls = [];
+    const named = [];
+    const noop = () => {};
+    const inputs = {
+      startingRef: { current: false }, token: { current: 1 }, leftRef: { current: false },
+      setQueuedAdd: noop, setPhase: noop, setAddError: noop, setAddStopped: noop,
+      probe: { name: 'old-private-name.zip', contentType: 'application/zip', size: 4 },
+      nameInvalid: false, fullName: 'old-private-name.zip', urlRef: { current: 'https://example.test/new.bin?token=fixture' },
+      startDownload: async (url, opts) => { calls.push({ url, opts }); return { ok: true, id: 'new' }; },
+      statsOption: () => ({}), shareHere: () => false, privateOpen: false,
+      allowLanRef: { current: false }, linkHeadersRef: { current: {} }, duplicate: { plan: 'plan', recheck: noop },
+      nameFromUrl: url => { named.push(url); return 'new.bin'; }, saveOptions: () => ({}), save: { target: {}, remember: noop }, parts: 1,
+      haptic: noop, subs: { show: false }, showNotice: noop, queuedNotice: noop, settleMorph: async () => {},
+      router: { dismissTo: noop },
+    };
+    const start = new Function(...Object.keys(inputs), code + '\nreturn start;')(...Object.values(inputs));
+    await start(true, false, decision);
+    check(`blocked Add ${decision.duplicateAction ?? 'without conflict'} sends the original link and derives its name from that link`,
+      calls.length === 1 && calls[0].url === inputs.urlRef.current && calls[0].opts.name === 'new.bin' &&
+      named.length === 1 && named[0] === inputs.urlRef.current &&
+      calls[0].opts.duplicateAction === (decision.duplicateAction ?? 'check') && calls[0].opts.duplicatePlan === 'plan');
+  }
+}
+
+finder().then(recognised).then(repairFlow).then(startNowExitFlow).then(startNowGenerationFlow).then(startNowRouterFlow).then(blockedStartFlow).then(() => {
   if (failed) {
     console.log(`\n${failed} failed`);
     process.exit(1);

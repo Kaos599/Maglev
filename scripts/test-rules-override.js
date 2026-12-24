@@ -35,6 +35,9 @@ function check(name, ok) {
 }
 
 
+check('the policy checks read one resolved implementation of each handler',
+  [host, mod, engine, dl].every(source => !/^(?:<{7} |={7}$|>{7} )/m.test(source)));
+
 for (const fn of ['resumeAnyway', 'resumeDownloadAnyway']) {
   check(`module exposes ${fn}`, new RegExp(`AsyncFunction\\("${fn}"\\)`).test(mod));
   check(`TS interface declares ${fn}`, new RegExp(`${fn}\\(id: string\\): Promise<(EngineResult|ResumeResult)>`).test(types));
@@ -55,7 +58,10 @@ const networkRules = read(kt + 'network/NetworkRules.kt');
 const governancePass = host.split('private fun evaluateGovernance(')[1]?.split('\n    }')[0]
   .replace(/^[ \t]*\/\/[^\n]*\n/gm, '') ?? '';
 check('governance sends seed_metered', networkRules.includes('send("seed_metered", allow)') &&
-  /rules\.applyTo\([\s\S]*?\) \{ tag, allowed ->\s*val startupAllow = tag == REASON_STARTUP && allowed\s*if \(startupAllow && observedNetwork !== net\?\.snapshot\) return@applyTo false\s*val confirmed = send\(tag, allowed, force\)/.test(governancePass));
+  /rules\.applyTo\([\s\S]*?send = ::sendRule,\s*\)/.test(governancePass) &&
+  /fun sendRule\(tag: String, allowed: Boolean\): Boolean \{\s*if \(!allowed\) return send\(tag, false, force\)\s*if \(staleRelease \|\| !governanceInputsCurrent\(inputs\)\)[\s\S]*?if \(!fgsHoldConfirmed \|\| !limitsApplied\) return false\s*val confirmed = send\(tag, true, force\) \{\s*governanceInputsCurrent\(inputs\)/.test(governancePass) &&
+  /canSend\.admitIfReady\(afterNotification = \{\s*scope\.launch \{ evaluateGovernance\(force = false, retry = true\) \}\s*\}\) \{ NativeCore\.nativeSetTransfersAllowed\(true, reason\) \}/.test(host) &&
+  /News\.restricting \{ call \{ NativeCore\.nativeSetTransfersAllowed\(false, reason\) \} \}/.test(host));
 check('seed_metered reuses the Wi-Fi only link check (unmeteredLink)',
   networkRules.includes('val metered = known && !n.unmeteredLink') &&
   networkRules.includes('val seedMeteredBlocked = !seedOnMobileData && metered') &&

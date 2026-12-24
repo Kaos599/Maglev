@@ -148,6 +148,12 @@ object Notifications {
         )
     }
 
+    /** Opens the item's own page for a notice key (`DownloadNoticeModel`), or the app when it has none. */
+    private fun itemIntent(context: Context, noticeKey: String?): PendingIntent? {
+        val r = noticeKey?.let { DownloadNoticeModel.routeOf(it) } ?: return contentIntent(context)
+        return contentIntent(context, route = r.first + "/" + Uri.encode(r.second))
+    }
+
     private fun serviceAction(context: Context, action: String, code: Int): PendingIntent {
         val i = Intent(context, MaglevTorrentService::class.java).setAction(action)
         return PendingIntent.getService(context, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -435,18 +441,27 @@ object Notifications {
     /**
      * A finished file that could not be moved into the person's folder. It is not in the folder, so there is no Open:
      * the action and the tap go to Storage settings, where picking the folder again makes Maglev try the copy again.
+     * [why] is the card's reason (`too_big`, `card_full`): a file too big for the card's format is never copied there,
+     * so the tap opens the item in Maglev instead, where it can be opened or shared.
      */
-    fun notifyCopyFailed(context: Context, id: String, name: String) {
+    fun notifyCopyFailed(context: Context, id: String, name: String, why: String? = null, noticeKey: String? = null) {
         val nid = copyFailedId(id)
-        val settings = contentIntent(context, route = "settings/storage")
+        val tooBig = why == "too_big"
+        val settings = if (tooBig) null else contentIntent(context, route = "settings/storage")
+        val text = when (why) {
+            "too_big" -> DownloadNoticeText.COPY_TOO_BIG
+            "card_full" -> DownloadNoticeText.COPY_CARD_FULL
+            else -> DownloadNoticeText.COPY_FAILED
+        }
         val b = NotificationCompat.Builder(context, CH_NEEDS_YOU)
             .setSmallIcon(R.drawable.ic_tile_maglev)
             .setContentTitle(name)
-            .setContentText(DownloadNoticeText.COPY_FAILED)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setContentIntent(settings)
+            .setContentIntent(settings ?: itemIntent(context, noticeKey))
         if (settings != null) b.addAction(0, DownloadNoticeText.STORAGE_SETTINGS, settings)
         post(context, nid, b.build())
     }

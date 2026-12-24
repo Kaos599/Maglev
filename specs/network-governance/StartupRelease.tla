@@ -13,12 +13,18 @@ ApplyRules ==
     /\ UNCHANGED <<network, observed, startupHeld, staleAdmission>>
 
 PublishDefault ==
-    /\ phase \in {"ready", "in-jni", "ack"} /\ network = 0 /\ network' = 1
+    /\ phase \in {"ready", "waiting", "in-jni", "ack"} /\ network = 0 /\ network' = 1
+    /\ (Design # "beforeNews" \/ phase = "waiting")
     /\ UNCHANGED <<phase, observed, nativeHold, startupHeld, staleAdmission>>
 
-AdmitStartup ==
+WaitForNews ==
     /\ phase = "ready"
-    /\ LET current == network = observed \/ Design = "stale"
+    /\ phase' = "waiting"
+    /\ UNCHANGED <<network, observed, nativeHold, startupHeld, staleAdmission>>
+
+AdmitStartup ==
+    /\ phase = "waiting"
+    /\ LET current == network = observed \/ Design \in {"stale", "beforeNews"}
        IN /\ phase' = IF current THEN "in-jni" ELSE "rules"
           /\ observed' = IF current THEN observed ELSE network
           /\ staleAdmission' = (staleAdmission \/ (current /\ network # observed))
@@ -38,9 +44,9 @@ Reconcile ==
     /\ startupHeld' = TRUE /\ observed' = network
     /\ UNCHANGED <<network, nativeHold, staleAdmission>>
 
-Next == ApplyRules \/ PublishDefault \/ AdmitStartup \/ NativeRelease \/ Acknowledge \/ Reconcile
+Next == ApplyRules \/ PublishDefault \/ WaitForNews \/ AdmitStartup \/ NativeRelease \/ Acknowledge \/ Reconcile
 Spec == Init /\ [][Next]_vars
-    /\ WF_vars(ApplyRules) /\ WF_vars(AdmitStartup) /\ WF_vars(NativeRelease)
+    /\ WF_vars(ApplyRules) /\ WF_vars(WaitForNews) /\ WF_vars(AdmitStartup) /\ WF_vars(NativeRelease)
     /\ WF_vars(Acknowledge) /\ WF_vars(Reconcile)
 
 StartupCovered == ~staleAdmission

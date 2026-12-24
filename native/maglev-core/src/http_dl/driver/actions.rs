@@ -29,7 +29,7 @@ impl Downloads {
             .clone()
             .filter(|f| !f.trim().is_empty())
             .unwrap_or_else(|| self.default_dir.to_string_lossy().into_owned());
-        let requested_name = opts
+        let mut requested_name = opts
             .name
             .as_deref()
             .map(sanitize_filename)
@@ -37,10 +37,19 @@ impl Downloads {
         let page_url = clean_page_url(opts.page_url.as_deref());
         let from_read = opts.from_read && page_url.is_some();
         let should_sort = opts.sort.unwrap_or_else(|| self.sort_config.lock().enabled);
+        if should_sort && opts.duplicate_action.is_some() && opts.category.is_none() {
+            opts.category = requested_name.as_deref().map(|n| crate::sort::category(n, opts.duplicate_mime.as_deref()).id().to_string());
+        }
         // A playlist or album's own folder. A sorted download puts it inside the type folder once that is known (after the
         // probe); an unsorted one has it now, below the download folder.
         let subfolder = opts.subfolder.as_deref().map(crate::config::clean_folder_name).filter(|s| !s.is_empty());
-        let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort {
+        let sort_folders = should_sort.then(|| self.sort_config.lock().folders.clone());
+        let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort && opts.duplicate_action.is_some() {
+            // Interactive adds already have the proposed filename and MIME type. Reserve
+            // the actual directory now so the first probe cannot move the claim later.
+            let (dir, into, fallback) = self.reserve_sorted_dir(&opts, Path::new(&base_folder), sort_folders.as_ref())?;
+            (dir.to_string_lossy().into_owned(), Some(base_folder.clone()), false, opts.category.clone(), into, fallback)
+        } else if should_sort {
             (base_folder.clone(), Some(base_folder.clone()), true, opts.category.clone(), None, false)
         } else if let Some(sub) = subfolder.as_deref() {
             // A folder that can't be made (or a full disk, which the first write reports again) leaves the file in the download folder.
@@ -51,7 +60,6 @@ impl Downloads {
         } else {
             (base_folder.clone(), None, false, None, None, false)
         };
-        let sort_folders = should_sort.then(|| self.sort_config.lock().folders.clone());
         let url_str = clean.to_string();
         // A playlist skips a video whose file is already there, without asking. Only where the file's place is known
         // now: a sorted add picks its type folder after the probe, which then answers for it (`auto_keep_if_skipped`).
@@ -62,14 +70,21 @@ impl Downloads {
                 return Err(e);
             }
         }
+        // A checked queue add uses a local name. Even if connectivity
+        // returned since inspection, wait for Resume before the first request.
+        let defer_probe = opts.paused && opts.duplicate_action.as_deref() == Some("check");
         let block = self.first_block();
         let id = {
+            let replacing = opts.duplicate_action.as_deref() == Some("replace");
+            let _save = replacing.then(|| manager::SAVE_LOCK.lock());
             let mut inner = self.inner.lock();
             let want_stream = opts.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone()));
             let same_stream = |r: &DlRecord| {
                 r.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone())) == want_stream
             };
-            if let Some(existing) = inner.records.values().find(|r| {
+            if let Some(action) = opts.duplicate_action.as_deref() {
+                requested_name = Some(self.claim(&inner, &url_str, Path::new(&folder), &opts, action)?);
+            } else if let Some(existing) = inner.records.values().find(|r| {
                 (same_link(r, &url_str, &folder)
                     || (sort_pending
                         && r.base_folder.as_deref() == Some(base_folder.as_str())
@@ -85,6 +100,7 @@ impl Downloads {
             let id = self.new_id(&inner);
             // Governance blocks: the record is created paused and nothing touches the network until it clears.
             let (reason, tag) = match &block {
+                None if defer_probe => (Some(PauseReason::User), None),
                 Some(tag) => {
                     let r = if opts.paused { PauseReason::User } else { reason_for_tag(tag) };
                     (Some(r), Some(tag.clone()))
@@ -108,8 +124,10 @@ impl Downloads {
                 state,
                 folder,
                 requested_name,
+                keep_pending: opts.duplicate_action.as_deref() == Some("keep"),
                 base_folder: stored_base,
                 sort_pending,
+                delivery_tree: if opts.duplicate_staged { opts.duplicate_tree.clone() } else { None },
                 sorted_into,
                 sort_fallback,
                 subfolder: if sort_pending { subfolder.clone() } else { None },
@@ -119,7 +137,7 @@ impl Downloads {
                 added_at: now_secs(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
-                start_paused: opts.paused && block.is_none(),
+                start_paused: opts.paused && reason.is_none(),
                 allow_lan: opts.allow_lan,
                 page_url,
                 // Only meaningful with a page to read again; without one there is nothing to mark.
@@ -172,6 +190,9 @@ impl Downloads {
                 || rec.secret_link;
             rec.link_login = auth.is_some();
             rec.keep_link = keeps_whole_link(&rec, auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+            if replacing {
+                self.install_replacement(&mut inner, &rec, Path::new(&rec.folder), &opts)?;
+            }
             inner.live.insert(
                 id.clone(),
                 Live {
@@ -186,12 +207,14 @@ impl Downloads {
                     ..Live::default()
                 },
             );
+            inner.news.register(&id, false, "h");
+            inner.news_dirty = true;
             inner.records.insert(id.clone(), rec);
             id
         };
         self.save();
-        if block.is_some() {
-            // Paused by governance: the probe runs when the transfer starts (`transfer` probes an unnamed record).
+        if defer_probe || block.is_some() {
+            // Paused on add: the probe runs when the transfer starts (`transfer` probes an unnamed record).
             return Ok(AddedDownload { id, refresh_link: false });
         }
         // Persist and Probe are the effects of the `Add` row.
@@ -276,6 +299,13 @@ impl Downloads {
         // the same room in between. Let go before the governance pass, which takes it itself.
         let admission = self.admission();
         if matches!(self.state_of(id), Some(State::Paused(_))) {
+            // With the card out nothing can be said about the files. It stays paused, and Resume works once the card is back.
+            if self.update(id, |r, _| card_is_out(Path::new(&r.folder))) == Some(true) {
+                return Err(EngineError::new(ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)));
+            }
+            if self.update(id, |r, _| Self::kept_resume_safe(r) && publication::resume_identity_matches(r)) != Some(true) {
+                return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed or storage was remounted. Remove the download without deleting its files and add it again"));
+            }
             let room = self.resume_admission(id);
             if !room.held {
                 self.dispatch(id, Event::UserResume);
@@ -330,12 +360,11 @@ impl Downloads {
             return Ok(Admitted::GO);
         }
         if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
-            let changed = e != DlError::ChecksumMismatch;
-            self.update_side(id, |rec, live| {
-                delete_partial(rec);
-                rec.held = 0;
-                // A different file: the time, finish and bytes counted so far belong to the old one.
-                if changed {
+            let reset = self.update_side(id, |rec, live| {
+                if !Self::kept_resume_safe(rec) { return false; }
+                Self::reset_partial(rec);
+                // New file, new totals.
+                if e != DlError::ChecksumMismatch {
                     rec.timing.reset();
                     live.acct = Some(0);
                 }
@@ -345,7 +374,11 @@ impl Downloads {
                 // A different file: splitting may be tried again after the new probe.
                 rec.split_off = false;
                 rec.boost_off = false;
+                true
             });
+            if reset != Some(true) {
+                return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed"));
+            }
         }
         // Wi-Fi-only, VPN-only, offline and the other reasons gate the request here too.
         if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
@@ -379,6 +412,49 @@ impl Downloads {
         Ok(Admitted::GO)
     }
 
+    /// A new file can reuse a row and filename, never its old checkpoints.
+    pub(super) fn reset_partial(rec: &mut DlRecord) {
+        if rec.stream.is_some() {
+            delete_partial(rec);
+        } else if !rec.keep_pending && !rec.name.is_empty() {
+            let folder = Path::new(&rec.folder);
+            let part = part_path(folder, &rec.name);
+            // A legacy checkpoint can describe a substituted file. Only an
+            // identity recorded before this reset authorizes deletion.
+            let side = sidecar_path(folder, &rec.name);
+            let retired = match rec.part_identity {
+                Some(expected) if rec.part_created => publication::retire_path(&part, Some(expected)),
+                Some(_) => false,
+                None if side.symlink_metadata().is_err() && rec.held > 0 => {
+                    // Retain unidentified legacy bytes in recovery.
+                    publication::retire_path(&part, None)
+                }
+                None => false,
+            };
+            // A substituted part also invalidates authority over its checkpoint.
+            if retired && Sidecar::load(&side).is_some_and(|sc| sc.name == rec.name
+                && sc.url == safe_url(&sidecar_url(rec)) && sc.total == rec.size) {
+                publication::preserve_checkpoint(&side);
+            }
+            if part_path(folder, &rec.name).symlink_metadata().is_ok() || side.symlink_metadata().is_ok() {
+                rec.keep_pending = true;
+            }
+        }
+        rec.part_identity = None;
+        rec.part_created = false;
+        rec.part_migrated = false;
+        Self::retire_checkpoint(rec);
+        if rec.stream.is_none() { rec.keep_started = false; }
+    }
+
+    /// A whole-file response also discards the old progress, but keeps the open file.
+    pub(super) fn retire_checkpoint(rec: &mut DlRecord) {
+        rec.held = 0;
+        if rec.keep_started {
+            rec.keep_generation = Some(rec.keep_generation.unwrap_or(0).wrapping_add(1));
+        }
+    }
+
     /// Download again: a finished download whose file was deleted outside Maglev. Kotlin looked at the file before
     /// calling (it also checks the copy in a custom folder, which Rust can't see). Every byte the record held belongs
     /// to the deleted file, so the download starts from 0. The name stays: the old file is gone, so the finish takes
@@ -391,8 +467,7 @@ impl Downloads {
             return Err(EngineError::new(ErrorCode::InvalidState, "The file is still there"));
         }
         self.update_side(id, |rec, live| {
-            delete_partial(rec);
-            rec.held = 0;
+            Self::reset_partial(rec);
             rec.timing.reset();
             live.acct = Some(0);
             rec.validator = None;
@@ -500,6 +575,13 @@ impl Downloads {
     ) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
         let (clean, auth) = parse_http_url(url)?;
+        let decision = opts.duplicate_ticket.as_ref().map(|_| self.decision_folder(&opts));
+        let valid = |inner: &Inner| decision.as_ref().is_none_or(|dir| {
+            self.current_decision(inner, id, clean.as_str(), dir, &opts)
+        });
+        if decision.is_some() && !valid(&self.inner.lock()) {
+            return Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
+        }
         let (state, size, validator, is_stream, old_url, old_lan, old_pinned, other_video, unproven) = self
             .update(id, |r, _| {
                 let other = r.held > 0 && another_video(r, &opts);
@@ -517,7 +599,7 @@ impl Downloads {
             })
             .ok_or_else(EngineError::not_found)?;
         let paused = matches!(state, State::Paused(_));
-        if state != State::NeedsLink && !paused {
+        if state != State::NeedsLink && !paused && decision.is_none() {
             let msg = if matches!(state, State::Downloading | State::Queued | State::Resolving) {
                 "Pause the download first, then give it a new link"
             } else {
@@ -580,7 +662,7 @@ impl Downloads {
         if opts.restart {
             return self.start_over(id, &bind, &reply);
         }
-        if state == State::NeedsLink {
+        if state == State::NeedsLink && decision.is_none() {
             // As it always was: the old comparison, the record's facts untouched.
             let same = link_matches(size, validator.as_deref(), &reply.info);
             if same && unproven && clean.as_str() == old_url {
@@ -610,6 +692,11 @@ impl Downloads {
                     return None;
                 }
                 if same {
+                    // An older row with no file facts cannot continue its
+                    // partial on a new link. Retire it before the fresh GET.
+                    if rec.held > 0 && rec.size.is_none() && rec.validator.is_none() {
+                        Self::reset_partial(rec);
+                    }
                     bind.apply(rec, live);
                     // The hold is set in the same locked step that gives the link and saves it, so a list saved before
                     // the pause below restores the download paused. Add to queue keeps it. A download you paused before
@@ -640,7 +727,13 @@ impl Downloads {
 
         // Same size but no ETag or date to vouch for it (another host's mirror rarely repeats them): the paused
         // download has stopped writing, so slices of the new link are compared with the bytes on disk, off the lock.
-        let plan = self.update(id, |rec, live| OverlapPlan::take(rec, live, &reply.info)).flatten();
+        let plan = self.update(id, |rec, live| {
+            if decision.is_some() {
+                OverlapPlan::for_link(rec, live, &reply.info, true)
+            } else {
+                OverlapPlan::take(rec, live, &reply.info)
+            }
+        }).flatten();
         let overlap = match &plan {
             Some(p) => Some(overlap_matches(&client, &slice_url, if found.is_some() { None } else { bind.auth.as_ref() }, &slice_hdrs, p).await),
             None => None,
@@ -648,14 +741,50 @@ impl Downloads {
         // The checks took a while. Under one lock: still paused (it may have been resumed), still the same file and
         // bytes as the record holds now, then the link and the transition together.
         let mut refusal: Option<EngineError> = None;
-        let stepped = self.dispatch_if(id, None, None, |rec, live| {
-            if !current() || !matches!(rec.state, State::Paused(_)) || plan.as_ref().is_some_and(|p| !p.still_holds(rec)) {
+        let stepped = self.dispatch_guarded(id, None, None, valid, |rec, live| {
+            if !current() || (decision.is_none() && !matches!(rec.state, State::Paused(_))) || plan.as_ref().is_some_and(|p| !p.still_holds(rec)) {
                 refusal = Some(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
+                return None;
+            }
+            let _turn = if decision.is_some() {
+                let Ok(turn) = live.turn.clone().try_lock_owned() else {
+                    refusal = Some(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
+                    return None;
+                };
+                Some(turn)
+            } else {
+                None
+            };
+            // Even without a validator or any saved bytes, contradictory sizes
+            // rule out the proposed duplicate. Leave ordinary manual relinks alone.
+            let different_size = rec.size.zip(reply.info.size).is_some_and(|(old, new)| old != new);
+            if decision.is_some() && (different_size || (rec.held > 0 && overlap != Some(true))) {
+                refusal = Some(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
                 return None;
             }
             if let Err(msg) = paused_link_fit(rec.size, rec.validator.as_deref(), rec.held, &reply.info, overlap) {
                 refusal = Some(EngineError::new(ErrorCode::FileChanged, msg));
                 return None;
+            }
+            if let Some(p) = plan.as_ref().filter(|_| overlap == Some(true)) {
+                // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
+                // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
+                let folder = PathBuf::from(&rec.folder);
+                let mut sc = Sidecar::new(&reply.final_url, &rec.name, reply.info.size, reply.info.validator.clone()).with_origin(sidecar_origin(rec));
+                sc.segments = p.segments.clone();
+                if rec.keep_started { sc.origin = Self::keep_stamp(rec, &sc.segments); }
+                let path = sidecar_path(&folder, &rec.name);
+                let saved = if decision.is_some() {
+                    // The flush can stall. Recheck ownership immediately before the rename.
+                    sc.stage(&path).is_ok_and(|staged| Self::sidecar_matches(rec) && staged.commit().is_ok())
+                } else {
+                    let _ = sc.save(&path);
+                    true
+                };
+                if !saved {
+                    refusal = Some(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new link"));
+                    return None;
+                }
             }
             bind.apply(rec, live);
             // The file's facts as this link states them: the same size and ETag, and its own resume support.
@@ -664,19 +793,23 @@ impl Downloads {
             // Equal bytes vouch for a link with no ETag or date: it resumes with a plain Range (no validator).
             rec.resumable = reply.info.resumable || (overlap == Some(true) && link_can_continue(&reply.info));
             rec.parts_ok = reply.ranges_ok;
-            if let Some(p) = plan.as_ref().filter(|_| overlap == Some(true)) {
-                // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
-                // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
-                let folder = PathBuf::from(&rec.folder);
-                let mut sc = Sidecar::new(&reply.final_url, &rec.name, rec.size, rec.validator.clone()).with_origin(sidecar_origin(rec));
-                sc.segments = p.segments.clone();
-                let _ = sc.save(&sidecar_path(&folder, &rec.name));
+            if decision.is_some() {
+                // A verified refresh also binds a legacy staged record to the checked tree.
+                if opts.duplicate_staged {
+                    rec.delivery_tree = opts.duplicate_tree.clone();
+                }
+                rec.start_paused = false;
+                rec.error = None;
+                rec.unproven_whole = false;
+                Some(Event::VerifiedLink)
+            } else {
+                Some(Event::NewLink { matches: true })
             }
-            Some(Event::NewLink { matches: true })
         });
         match (stepped, refusal) {
             (_, Some(e)) => Err(e),
             (Some(_), None) => Ok(()),
+            (None, None) if decision.is_some() => Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG)),
             (None, None) => Err(EngineError::not_found()),
         }
     }
@@ -703,6 +836,11 @@ impl Downloads {
         link: Option<(&NewLinkBind<'_>, &ProbeReply)>,
         same_link: Option<(&str, bool, &(dyn Fn() -> bool + Sync))>,
     ) -> Result<(), EngineError> {
+        // Start over can go directly to a probe. Reserve its confirmed destination before the probe can
+        // start writing, using zero retained bytes and the size of the replacement, if we know it.
+        let _admission = self.admission();
+        let writers = self.writer_rows(Some(id));
+        let torrents = self.torrent_rows();
         // A user pause is lifted by Start over; a rule that holds the download still holds it.
         let tag = top_block(&self.blocked_for(id)).cloned();
         let ev = match tag.as_deref() {
@@ -726,8 +864,23 @@ impl Downloads {
             if !may {
                 return None;
             }
-            delete_partial(rec);
-            rec.held = 0;
+            let keep_paused = same_link.is_some_and(|(_, keep, _)| (keep && rec.resume_paused) || queued);
+            let event = if keep_paused {
+                Event::UserStartOverBlocked(PauseReason::User)
+            } else if tag.is_none() && rec.delivery_tree.is_some() {
+                let target = self.download_target(rec.delivery_tree.as_deref());
+                let folder = Path::new(&rec.folder);
+                let others = self.bound_debt(folder, writers.iter().chain(torrents.iter()), target.as_ref());
+                let size = link.and_then(|(_, reply)| reply.info.size);
+                if self.resume_bound(folder, size, 0, others, false, target.as_ref()).held {
+                    Event::UserStartOverBlocked(PauseReason::Storage)
+                } else {
+                    ev
+                }
+            } else {
+                ev
+            };
+            Self::reset_partial(rec);
             rec.timing.reset();
             live.acct = Some(0);
             rec.split_off = false;
@@ -753,10 +906,7 @@ impl Downloads {
                 }
             }
             moved_on = true;
-            if same_link.is_some_and(|(_, keep, _)| (keep && rec.resume_paused) || queued) {
-                return Some(Event::UserStartOverBlocked(PauseReason::User));
-            }
-            Some(ev)
+            Some(event)
         });
         match stepped {
             Some(_) if moved_on => Ok(()),
@@ -893,6 +1043,7 @@ impl Downloads {
                     "link_not_kept": lost_kept_link(r),
                     "file_key": r.file_key,
                     "debrid_subfolder": r.debrid_subfolder,
+                    "delivery_tree": r.delivery_tree,
                     "sorted_into": r.sorted_into,
                     "sort_fallback": r.sort_fallback,
                     "added_at": r.added_at,

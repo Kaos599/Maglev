@@ -493,6 +493,11 @@ notifications-finished:
 notifications-progress:
   summary: Shows download progress at the top of your screen on Android 16 and later.
   when: The row opens Android's live update settings for Maglev.
+notifications-reminders:
+  summary: Offers occasional tips, release notes and ways to support Maglev.
+    Download alerts stay the same.
+  default: Off
+  when: Choosing Not now twice in a row stops reminders for this installation.
 opensubtitles-auto:
   summary: Lets automatic subtitle searches for new videos use your OpenSubtitles
     downloads, up to your daily limit.

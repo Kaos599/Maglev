@@ -2,6 +2,7 @@ package com.maglev.engine.storage
 
 import android.Manifest
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
@@ -26,6 +27,7 @@ data class DownloadTarget(
 object StorageManager {
     private const val PREFS = "maglev_storage"
     private const val KEY_URI = "tree_uri"
+    private const val DOWNLOAD_TREE_PREFIX = "download_tree:"
     private const val KEY_PATH = "tree_path"
     private const val KEY_MODE = "tree_mode"
     private const val KEY_NAME = "tree_name"
@@ -44,6 +46,10 @@ object StorageManager {
 
     fun sessionDir(context: Context): File = File(context.filesDir, "session").also { it.mkdirs() }
 
+    /** Resolving a path for Open folder must never recreate a deleted directory. */
+    @Suppress("DEPRECATION")
+    fun publicDownloadDir(): File = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Maglev")
+
     /** Public `Download/Maglev`, only when it exists or can be created, and a write probe passes. */
     fun resolveDefaultDownloadDir(context: Context): Pair<File, Boolean> {
         val canTryPublic = Build.VERSION.SDK_INT > Build.VERSION_CODES.Q ||
@@ -51,8 +57,7 @@ object StorageManager {
             PackageManager.PERMISSION_GRANTED
         if (canTryPublic) {
             try {
-                @Suppress("DEPRECATION")
-                val pub = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Maglev")
+                val pub = publicDownloadDir()
                 pub.mkdirs()
                 if (probeWritable(pub)) return pub to false
             } catch (_: Exception) {
@@ -125,17 +130,225 @@ object StorageManager {
         return DownloadTarget(dir.absolutePath, fallback, null, "default")
     }
 
-    fun saveCustomFolder(context: Context, uri: String, path: String?, mode: String, name: String) {
+    internal val destinationStatus = DestinationStatus<Map<String, Any?>>()
+
+    fun saveCustomFolder(context: Context, uri: String, path: String?, mode: String, name: String) = destinationStatus.change {
         prefs(context).edit()
             .putString(KEY_URI, uri).putString(KEY_PATH, path).putString(KEY_MODE, mode).putString(KEY_NAME, name)
             .apply()
     }
 
-    fun clearCustomFolder(context: Context) {
+    fun clearCustomFolder(context: Context) = destinationStatus.change {
         prefs(context).edit().remove(KEY_URI).remove(KEY_PATH).remove(KEY_MODE).remove(KEY_NAME).apply()
     }
 
+    /** Bind a private staging directory before the add. The engine persists its path across restarts. */
+    fun bindPicked(context: Context, tree: android.net.Uri): String? {
+        if (!SafStorageManager.hasPersistedPermission(context, tree) || !SafStorageManager.isRootWritable(context, tree)) return null
+        val key = java.util.UUID.nameUUIDFromBytes(tree.toString().toByteArray()).toString()
+        val path = File(stagingDir(context), ".picked/$key").absolutePath
+        return if (prefs(context).edit().putString("picked:$key", tree.toString()).putBoolean("has_picks", true).commit()) path else null
+    }
+
+    fun hasPicks(context: Context) = prefs(context).getBoolean("has_picks", false)
+
+    /** Resolve the same durable key used for publication. Only opaque binding keys reach Rust. */
+    private fun targetBinding(root: String, name: String, tree: String): String? = when {
+        name == KEY_URI -> ""
+        name.startsWith("picked:") -> "$root/.picked/${name.removePrefix("picked:")}"
+        name.startsWith(DebridDestination.TREE) -> "$root/.debrid/${name.removePrefix(DebridDestination.TREE)}"
+        name.startsWith(DOWNLOAD_TREE_PREFIX) -> {
+            val key = name.removePrefix(DOWNLOAD_TREE_PREFIX)
+            DownloadTree.resolve(key, null) { tree }?.let { "download:$key" }
+        }
+        else -> null
+    }
+
+    /** Rebuild from durable bindings, including when the current default is a direct folder. */
+    internal fun pickedSpaces(root: String, bindings: Map<String, *>, measure: (String) -> Long?): Map<String, Long> =
+        buildMap {
+            for ((name, tree) in bindings) {
+                if (tree !is String) continue
+                val key = targetBinding(root, name, tree)?.takeIf { it.isNotEmpty() } ?: continue
+                val bytes = measure(tree) ?: continue
+                put(key, bytes)
+            }
+        }
+
+    /** A tree grant identifies a folder. Only the drive identifies shared free space. */
+    internal fun targetDrives(root: String, bindings: Map<String, *>, resolve: (String) -> String?): Map<String, String> =
+        buildMap {
+            for ((name, tree) in bindings) {
+                if (tree !is String) continue
+                val key = targetBinding(root, name, tree) ?: continue
+                Admission.driveOf(resolve(tree))?.let { put(key, it) }
+            }
+        }
+
+    /** Each verified selection releases its reservation. An expansion retains the original tree. */
+    internal fun copyReceipts(bindings: Map<String, *>, resolve: (String) -> String?): Pair<Set<String>, Map<String, String>> {
+        val published = mutableSetOf<String>()
+        val reopened = mutableMapOf<String, String>()
+        for (marker in bindings[KEY_COPIED] as? Set<*> ?: emptySet<Any>()) {
+            if (marker !is String) continue
+            val key = marker.substringBeforeLast('|')
+            if (bindings[pendingTreeKey(key.substringBefore('|'))] == key.substringAfter('|')) {
+                reopened[key] = Admission.driveOf(resolve(marker.substringAfterLast('|'))) ?: ""
+            } else {
+                published.add(key)
+            }
+        }
+        return published to reopened
+    }
+
+    /** Compare tree identities here. The engine only sees binding keys and byte counts. */
+    internal fun copySpace(root: String, bindings: Map<String, *>, measure: (String) -> Long?): Pair<Map<String, Long>, Set<String>> {
+        val free = mutableMapOf<String, Long>()
+        val rejected = mutableSetOf<String>()
+        val refused = bindings.filterKeys { it.startsWith(TOO_BIG_PREFIX) }
+        val byTree = mutableMapOf<String, MutableList<String>>()
+        if (refused.isNotEmpty()) {
+            for ((name, tree) in bindings) {
+                if (tree !is String) continue
+                val binding = targetBinding(root, name, tree) ?: continue
+                byTree.getOrPut(tree) { mutableListOf() }.add(binding)
+            }
+            for ((name, tree) in refused) {
+                if (tree is String) for (binding in byTree[tree].orEmpty()) {
+                    rejected.add("${name.removePrefix(TOO_BIG_PREFIX)}|$binding")
+                }
+            }
+        }
+        val measured = mutableMapOf<String, Long>()
+        for (marker in bindings[KEY_COPIED] as? Set<*> ?: emptySet<Any>()) {
+            if (marker !is String) continue
+            val key = marker.substringBeforeLast('|')
+            val id = key.substringBefore('|')
+            val folder = key.substringAfter('|')
+            if (bindings[pendingTreeKey(id)] != folder) continue
+            val tree = marker.substringAfterLast('|')
+            free[key] = measured.getOrPut(tree) { measure(tree) ?: -2L }
+            if (refused[TOO_BIG_PREFIX + id] == tree) rejected.add("$id|expanded:$folder")
+        }
+        return free to rejected
+    }
+
+    fun pickedSpaces(context: Context): Map<String, Any> {
+        val bindings = synchronized(copiedSetLock) { prefs(context).all }
+        val root = stagingDir(context).absolutePath
+        val drives = targetDrives(root, bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
+        val hasBoundTree = hasPicks(context) ||
+            bindings.keys.any { it.startsWith(DOWNLOAD_TREE_PREFIX) || it.startsWith(DebridDestination.TREE) }
+        val granted: Set<String> = if (!hasBoundTree) emptySet() else try {
+            context.contentResolver.persistedUriPermissions
+                .filter { it.isReadPermission && it.isWritePermission }.mapTo(HashSet()) { it.uri.toString() }
+        } catch (_: Exception) {
+            emptySet()
+        }
+        val measured = mutableMapOf<String, Long>()
+        val free = pickedSpaces(root, bindings) { tree ->
+            if (tree in granted) measured.getOrPut(tree) { pickedVolumeFree(android.net.Uri.parse(tree)) ?: -2L } else null
+        }
+        val (published, reopened) = copyReceipts(bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
+        val (expandedFree, rejected) = copySpace(root, bindings) { pickedFree(context, it) }
+        return mapOf("free" to free, "drives" to drives, "staging" to root,
+            "reopened_free" to expandedFree, "rejected" to rejected.toList(),
+            "published" to published.toList(), "reopened" to reopened)
+    }
+
+    /** Check a single destination during torrent recovery. */
+    fun pickedFree(context: Context, tree: String): Long? = try {
+        val uri = android.net.Uri.parse(tree)
+        if (SafStorageManager.hasPersistedPermission(context, uri)) pickedVolumeFree(uri) else null
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Stat the actual volume. Walking up a missing card to /storage would measure the phone. */
+    @Suppress("DEPRECATION") // Match the per-user primary root used by treeToPosixPath.
+    private fun pickedVolumeFree(uri: android.net.Uri): Long? {
+        return try {
+            val path = SafStorageManager.treeToPosixPath(uri) ?: return -1L // No filesystem volume.
+            val target = pickedVolumeRoot(path, Environment.getExternalStorageDirectory().absolutePath) ?: return null
+            android.os.StatFs(target).availableBytes
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun pickedVolumeRoot(path: String, primary: String): String? {
+        val root = primary.trimEnd('/')
+        if (root.isNotEmpty() && (path == root || path.startsWith("$root/"))) return root
+        val volume = path.takeIf { it.startsWith("/storage/") }?.removePrefix("/storage/")?.substringBefore('/')
+        return volume?.takeUnless { it.isEmpty() || it in setOf("emulated", "self", ".", "..") }?.let { "/storage/$it" }
+    }
+
+    /** Staging folders with a destination of their own: a one-off pick, or the folder a debrid job was given. */
+    private fun maybeBound(folder: String) = folder.contains("/.picked/") || folder.contains("/.debrid/")
+
+    /** Keep torrent subdirectories on the same tree. A missing binding must never follow Settings. */
+    fun pickedKey(context: Context, folder: String): String? {
+        if (!maybeBound(folder)) return null
+        val root = stagingDir(context).absolutePath
+        return pickedKey(root, folder) ?: DebridDestination.key(root, folder)
+    }
+
+    private fun pickedKey(root: String, folder: String): String? {
+        val prefix = "$root/.picked/"
+        return if (folder.startsWith(prefix)) folder.removePrefix(prefix).substringBefore('/') else null
+    }
+
+    fun copyTree(context: Context, folder: String): String? {
+        if (!maybeBound(folder)) return customUri(context)
+        return resolveTree(stagingDir(context).absolutePath, folder, debridTree(context, folder, customUri(context))) {
+            prefs(context).getString("picked:$it", null)
+        }
+    }
+
+    /** Only ordinary staging folders follow the current default. */
+    internal fun resolveTree(root: String, folder: String, default: String?, lookup: (String) -> String?): String? {
+        val key = pickedKey(root, folder) ?: return default
+        return lookup(key)
+    }
+
+    /** Reserve the name atomically so two recoveries cannot overwrite each other. */
+    fun reservePhoneFile(dir: File, name: String): File {
+        require(File(name).name == name && name.isNotBlank())
+        val reserved = FreeName.pick(name) { candidate -> !File(dir, candidate).createNewFile() }
+        return File(dir, reserved)
+    }
+
+    /** Probe again at add time in case access changed while the sheet was open. */
+    fun pickedWritable(context: Context, folder: String): Boolean {
+        if (pickedKey(context, folder) == null) return true
+        val tree = copyTree(context, folder)?.let { android.net.Uri.parse(it) } ?: return false
+        return try {
+            SafStorageManager.hasPersistedPermission(context, tree) && SafStorageManager.isRootWritable(context, tree)
+        } catch (_: Exception) { false }
+    }
+
     fun customUri(context: Context): String? = prefs(context).getString(KEY_URI, null)
+    /** A one-off picker can bind a private subfolder independently of the default. */
+    fun selectedDownloadTree(context: Context, folder: String): String? =
+        DownloadTree.selected(stagingDir(context).absolutePath, folder, customUri(context)) {
+            prefs(context).getString("picked:$it", null)
+        }
+
+    /** Bind before Rust admits the row. A failed commit must never lead to an unbound add. */
+    fun bindDownloadTree(context: Context, tree: String): Boolean {
+        val uri = android.net.Uri.parse(tree)
+        return try {
+            SafStorageManager.hasPersistedPermission(context, uri) &&
+                prefs(context).edit().putString(DOWNLOAD_TREE_PREFIX + DownloadTree.key(tree), tree).commit()
+        } catch (_: Exception) { false }
+    }
+
+    /** Read the same tree on every attempt, including when Settings was cleared or changed. */
+    fun downloadTree(context: Context, row: Map<String, Any?>): String? =
+        DownloadTree.resolve(row["delivery_tree"] as? String, customUri(context)) {
+            prefs(context).getString(DOWNLOAD_TREE_PREFIX + it, null)
+        }
+
     fun customName(context: Context): String? = prefs(context).getString(KEY_NAME, null)
 
     fun isStagingPath(context: Context, outputFolder: String): Boolean {
@@ -143,18 +356,15 @@ object StorageManager {
         return outputFolder == root || outputFolder.startsWith(root + File.separator)
     }
 
-    /**
-     * Where the copy of each staged file of torrent [id] is in the user's folder, as recorded now; the answer stays right
-     * after the record is cleared. With a record, only a file Maglev wrote has a name: a same-size file of the user's
-     * proves nothing. Once the user has picked another folder nothing has a name: the copies are not there.
-     */
-    fun copyNames(context: Context, id: String): (String) -> String? {
-        val tree = customUri(context)
-        val written = customUri(context)?.let { copiedFilesIn(context, id, it) }
+    /** Capture both the tree and the exact names before removal clears the receipts. */
+    data class CopyLocation(val tree: String?, val name: (String) -> String?)
+
+    fun copyNames(context: Context, id: String, outputFolder: String): CopyLocation {
+        val tree = deliveryTree(context, id, outputFolder)
+        val written = tree?.let { copiedFilesIn(context, id, it) }
         val prefix = copiedPrefix(context, id)?.takeIf { it.isNotEmpty() }
-        return { rel ->
-            if (customUri(context) != tree) null
-            else if (written != null) written[rel] else if (prefix != null) "$prefix/$rel" else rel
+        return CopyLocation(tree) { rel ->
+            if (written != null) written[rel] else if (prefix != null) "$prefix/$rel" else rel
         }
     }
 
@@ -163,12 +373,12 @@ object StorageManager {
      * staging, so call this only when the torrent is removed with its files kept in
      * the tree, or has stopped seeding for good. Returns bytes freed. Blocking, call from IO.
      */
-    fun freeStagedFiles(context: Context, outputFolder: String, relPaths: List<String>, copyName: (String) -> String?): Long {
-        val tree = customUri(context)?.let { android.net.Uri.parse(it) } ?: return 0L
+    fun freeStagedFiles(context: Context, outputFolder: String, relPaths: List<String>, copy: CopyLocation): Long {
+        val tree = copy.tree?.let { android.net.Uri.parse(it) } ?: return 0L
         if (!isStagingPath(context, outputFolder)) return 0L
         val cache = SafStorageManager.SafDocumentCache()
         return StagingCleanup.free(stagingDir(context), File(outputFolder), relPaths) { rel, f ->
-            val destRel = copyName(rel)
+            val destRel = copy.name(rel)
             destRel != null && SafStorageManager.copyMatches(context, tree, destRel, f, cache)
         }
     }
@@ -220,9 +430,128 @@ object StorageManager {
 
     private fun copiedKey(id: String, folder: String, tree: String) = "$id|$folder|$tree"
 
-    /** A marker is valid only for the same torrent, output folder and destination tree. */
+    /** After reset there is no tree to compare, but a verified publication still counts. */
+    internal fun publishedPaths(markers: Set<String>): Set<String> =
+        markers.mapTo(HashSet()) { it.substringBeforeLast('|') }
+
+    internal fun publishedPaths(context: Context): Set<String> = publishedPaths(copiedSet(context))
+
+    internal fun destinationLost(id: String, folder: String?, tree: String?, published: Set<String>): Boolean =
+        tree == null && folder != null && "$id|$folder" !in published
+
+    /** A verified destination belongs to this transfer and output folder, even after Settings changes. */
+    internal fun receiptIndex(markers: Set<String>): Map<String, String> =
+        markers.associate { it.substringBeforeLast('|') to it.substringAfterLast('|') }
+
+    // Rebuild once per immutable receipt snapshot, not once per row on every poll.
+    private var indexed: Set<String>? = null
+    private var receipts = emptyMap<String, String>()
+    private fun receiptTree(context: Context, id: String, folder: String): String? = synchronized(copiedSetLock) {
+        val current = copiedSet(context)
+        if (indexed !== current) {
+            receipts = receiptIndex(current)
+            indexed = current
+        }
+        receipts["$id|$folder"]
+    }
+
+    // The old receipt still pins the tree and the earlier file names. An expanded
+    // selection needs a new commit even when its total byte count has not changed.
+    private fun pendingTreeKey(id: String) = "expanded_selection:$id"
+
+    /** A size refusal applies to the largest included file, even when several share its size. */
+    internal fun removedLargest(files: List<Map<String, Any?>>, removed: Set<Int>): Boolean =
+        largestDecreases(files) { index, wasIncluded -> wasIncluded && index !in removed }
+
+    private inline fun largestDecreases(
+        files: List<Map<String, Any?>>, selected: (Int, Boolean) -> Boolean,
+    ): Boolean {
+        var before = 0L
+        var after = 0L
+        for (file in files) {
+            val index = (file["index"] as? Number)?.toInt() ?: return false
+            val wasIncluded = file["included"] != false
+            val nowIncluded = selected(index, wasIncluded)
+            if (!wasIncluded && !nowIncluded) continue
+            val size = (file["length"] as? Number)?.toLong() ?: return false
+            if (wasIncluded) before = maxOf(before, size)
+            if (nowIncluded) after = maxOf(after, size)
+        }
+        return after < before
+    }
+
+    // Rust treats omitted priorities as normal, but the index API lists every included file.
+    private fun skippedIndices(priorities: List<Map<String, Any?>>) =
+        priorities.asSequence().filter { it["priority"] == "skip" }
+            .mapNotNullTo(HashSet()) { (it["index"] as? Number)?.toInt() }
+
+    internal fun selectionShrinks(
+        files: List<Map<String, Any?>>, priorities: List<Map<String, Any?>>, included: Set<Int>?,
+    ): Boolean {
+        val skipped = skippedIndices(priorities)
+        return largestDecreases(files) { index, _ -> included?.contains(index) ?: (index !in skipped) }
+    }
+
+    internal fun expandsSelection(
+        files: List<Map<String, Any?>>, priorities: List<Map<String, Any?>>, included: Set<Int>? = null,
+    ): Boolean {
+        if (included != null) return files.any { it["included"] == false && (it["index"] as? Number)?.toInt() in included }
+        val skipped = skippedIndices(priorities)
+        return files.any { it["included"] == false && (it["index"] as? Number)?.toInt() !in skipped }
+    }
+
+    /** Write ahead of the native selection change. A crash can require rechecking the old files only. */
+    fun reopenPublication(context: Context, id: String, folder: String): Boolean = synchronized(copiedSetLock) {
+        if (receiptTree(context, id, folder) == null) return@synchronized true
+        prefs(context).edit().putString(pendingTreeKey(id), folder).commit()
+    }
+
+    /** Undo only this attempt's write-ahead mark after a definite pre-write refusal. */
+    fun restorePublication(context: Context, id: String, folder: String): Boolean = synchronized(copiedSetLock) {
+        if (reopenedTree(context, id, folder) == null) return@synchronized true
+        prefs(context).edit().remove(pendingTreeKey(id)).commit()
+    }
+
+    internal fun coversSelection(receipt: String?, tree: String, folder: String, expanded: String?) =
+        receipt == tree && expanded != folder
+
+    fun reopenedTree(context: Context, id: String, folder: String): String? =
+        if (prefs(context).getString(pendingTreeKey(id), null) == folder) receiptTree(context, id, folder) else null
+
+    fun publishedTree(context: Context, id: String, folder: String): String? = synchronized(copiedSetLock) {
+        receiptTree(context, id, folder)?.takeIf {
+            prefs(context).getString(pendingTreeKey(id), null) != folder
+        }
+    }
+
+    fun deliveryTree(context: Context, id: String, folder: String): String? =
+        receiptTree(context, id, folder) ?: copyTree(context, folder)
+
+    /** A marker is valid only for the same selection, output folder and destination tree. */
     fun isCopied(context: Context, id: String, folder: String, tree: String): Boolean =
-        copiedSet(context).contains(copiedKey(id, folder, tree))
+        synchronized(copiedSetLock) {
+            coversSelection(receiptTree(context, id, folder), tree, folder, prefs(context).getString(pendingTreeKey(id), null))
+        }
+
+    private fun deliveryKey(id: String) = "pending_saved:$id"
+
+    /** A pending link survives restart. A live batch already owns an observed finished edge. */
+    internal fun linkCompleted(previous: String?, pending: Boolean): Boolean =
+        previous != "finished" && (previous != null || pending)
+
+    /** Persist the observed download edge before a staged transfer can enter its copy worker. */
+    fun rememberDelivery(context: Context, id: String, folder: String): Boolean =
+        prefs(context).edit().putString(deliveryKey(id), folder).commit()
+
+    fun deliveryPending(context: Context, id: String, folder: String): Boolean =
+        prefs(context).getString(deliveryKey(id), null) == folder
+
+    fun deliveryPending(context: Context, id: String): Boolean = prefs(context).contains(deliveryKey(id))
+
+    fun forgetDelivery(context: Context, id: String) {
+        val p = prefs(context)
+        if (p.contains(deliveryKey(id))) p.edit().remove(deliveryKey(id)).commit()
+    }
 
     /**
      * The copied markers, read once and kept: the poll asks for every finished row on every tick. Dropped on each write
@@ -239,12 +568,128 @@ object StorageManager {
      */
     private val copiedSetLock = Any()
 
-    fun markCopied(context: Context, id: String, folder: String, tree: String) = synchronized(copiedSetLock) {
-        val p = prefs(context)
-        val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
-        next.add(copiedKey(id, folder, tree))
-        p.edit().putStringSet(KEY_COPIED, next).apply()
+    /** Publish the receipt and link location together before freeing the source or announcing Saved. */
+    fun markCopied(
+        context: Context, id: String, folder: String, tree: String, uri: String? = null, prefix: String? = null,
+    ): Boolean = synchronized(copiedSetLock) {
+        val before = copiedSet(context)
+        val next = before + copiedKey(id, folder, tree)
+        if (!commitCopyReceipt(prefs(context), id, before, next, uri, prefix)) return@synchronized false
         copiedCache = next
+        true
+    }
+
+    internal fun commitCopyReceipt(
+        p: SharedPreferences, id: String, before: Set<String>, next: Set<String>, uri: String?, prefix: String?,
+    ): Boolean {
+        val priorUri = if (uri != null) p.getString(copiedUriKey(id), null) else null
+        val priorPrefix = if (prefix != null) p.getString(copiedPrefixKey(id), null) else null
+        val pending = p.getString(pendingTreeKey(id), null)
+        val edit = p.edit().putStringSet(KEY_COPIED, next).remove(pendingTreeKey(id))
+        if (uri != null) edit.putString(copiedUriKey(id), uri)
+        if (prefix != null) edit.putString(copiedPrefixKey(id), prefix)
+        if (edit.commit()) return true
+        // SharedPreferences changes its in-memory values even when the disk write fails.
+        val undo = p.edit().putStringSet(KEY_COPIED, before).putString(pendingTreeKey(id), pending)
+        if (uri != null) undo.putString(copiedUriKey(id), priorUri)
+        if (prefix != null) undo.putString(copiedPrefixKey(id), priorPrefix)
+        undo.commit()
+        return false
+    }
+
+    private const val TOO_BIG_PREFIX = "copy_too_big:"
+    private const val MOVED_PREFIX = "moved_to:"
+
+    /**
+     * A copy into the picked folder [tree] that its card can never hold (over 4 GB on FAT32). Kept across restarts,
+     * so a cold start does not write up to 4 GB to the card again only to fail, nor say so again. Gone when the item
+     * is removed, retried or successfully copied. A different tree ignores this marker. Changing Settings
+     * does not change the binding of one-off picks or expanded selections.
+     */
+    fun markCopyTooBig(context: Context, id: String, tree: String) {
+        prefs(context).edit().putString(TOO_BIG_PREFIX + id, tree).apply()
+    }
+
+    fun copyTooBigTree(context: Context, id: String): String? = prefs(context).getString(TOO_BIG_PREFIX + id, null)
+
+    fun clearCopyTooBig(context: Context, id: String) {
+        val p = prefs(context)
+        if (p.contains(TOO_BIG_PREFIX + id)) p.edit().remove(TOO_BIG_PREFIX + id).apply()
+    }
+
+    private const val MOVE_SIZE_PREFIX = "move_size:"
+
+    /** Journal the reserved name before rename. A crash can leave an empty reservation, never a lost source. */
+    fun recordPhoneMove(context: Context, id: String, path: String, size: Long): Boolean {
+        val saved = prefs(context).edit().putString(MOVED_PREFIX + id, path)
+            .putLong(MOVE_SIZE_PREFIX + id, size).commit()
+        if (saved) anyMoved = true
+        return saved
+    }
+
+    /** While the move is outstanding, only a complete publication can replace the staging path. */
+    internal fun publishedMove(file: File, size: Long): Boolean =
+        size > 0 && file.isFile && file.length() == size
+
+    /**
+     * The caller owns the empty reservation. Keep partial writes under a temporary name.
+     * A failed source cleanup after publication must never roll back the tracked destination.
+     */
+    internal fun moveRecorded(
+        source: File,
+        destination: File,
+        record: (String, Long) -> Boolean,
+        rename: (File, File) -> Boolean = File::renameTo,
+        removeSource: (File) -> Boolean = File::delete,
+        cleanupFailed: () -> Unit = {},
+    ): Boolean {
+        var published = false
+        var temp: File? = null
+        try {
+            val size = source.length()
+            if (size <= 0 || !record(destination.absolutePath, size)) return false
+            if (rename(source, destination)) {
+                published = true
+                return true
+            }
+            val scratch = File.createTempFile(".maglev-", ".tmp", destination.parentFile)
+            temp = scratch
+            source.inputStream().use { input ->
+                scratch.outputStream().use { output ->
+                    input.copyTo(output, 1 shl 20)
+                    output.fd.sync()
+                }
+            }
+            if (!publishedMove(scratch, size) || !scratch.renameTo(destination)) return false
+            published = true
+            val removed = try { removeSource(source) } catch (_: SecurityException) { false }
+            if (!removed) cleanupFailed()
+            return true
+        } finally {
+            if (!published) {
+                temp?.delete()
+                destination.delete()
+            }
+        }
+    }
+
+    /** Whether any file was moved this way, so the list only looks up [movedTo] when one was. Read once, then kept. */
+    fun hasAnyMoved(context: Context): Boolean =
+        anyMoved ?: prefs(context).all.keys.any { it.startsWith(MOVED_PREFIX) }.also { anyMoved = it }
+
+    @Volatile private var anyMoved: Boolean? = null
+
+    fun movedTo(context: Context, id: String): String? {
+        val p = prefs(context)
+        val path = p.getString(MOVED_PREFIX + id, null) ?: return null
+        val size = p.getLong(MOVE_SIZE_PREFIX + id, -1L)
+        return path.takeIf { size < 0L || publishedMove(File(it), size) }
+    }
+
+    fun clearMovedTo(context: Context, id: String) {
+        val p = prefs(context)
+        if (p.contains(MOVED_PREFIX + id)) p.edit().remove(MOVED_PREFIX + id).remove(MOVE_SIZE_PREFIX + id).apply()
+        anyMoved = null
     }
 
     /** Receipts saved by this process. Their job may not be in the engine's list yet. */
@@ -268,15 +713,19 @@ object StorageManager {
     /** Commit the grant before native admission. The job and every child persist this private path. */
     internal fun debridFolder(context: Context, requested: String? = null): String? {
         if (!requested.isNullOrBlank() && !isStagingPath(context, requested)) return requested
+        // A folder picked for this add alone: the job keeps its tree, whatever Settings says.
+        val picked = requested?.takeIf { pickedKey(stagingDir(context).absolutePath, it) != null }
         val target = activeTarget(context)
-        if (requested != null && requested != target.path) return null
-        if (target.mode != "staging") return target.path
-        val tree = target.treeUri ?: return null
+        if (picked == null) {
+            if (requested != null && requested != target.path) return null
+            if (target.mode != "staging") return target.path
+        }
+        val tree = (if (picked != null) copyTree(context, picked) else target.treeUri) ?: return null
         if (!SafStorageManager.hasPersistedPermission(context, android.net.Uri.parse(tree))) return null
         val key = java.util.UUID.randomUUID().toString()
         newReceipts += DebridDestination.TREE + key
         if (!prefs(context).edit().putString(DebridDestination.TREE + key, tree).commit()) return null
-        return File(target.path, ".debrid/$key").absolutePath
+        return File(stagingDir(context), ".debrid/$key").absolutePath
     }
 
     internal fun debridTree(context: Context, folder: String, fallback: String?): String? =
@@ -311,24 +760,33 @@ object StorageManager {
     private fun copiedPrefixKey(id: String) = "copied_prefix:$id"
 
     /** The document Maglev created in the user's tree for a link download, so Delete file removes exactly it. */
-    fun markCopiedUri(context: Context, id: String, uri: String) {
-        prefs(context).edit().putString(copiedUriKey(id), uri).apply()
+    fun copiedUri(context: Context, id: String): String? = synchronized(copiedSetLock) {
+        // Do not expose the tentative URI while markCopied can still roll it back.
+        prefs(context).getString(copiedUriKey(id), null)
     }
-
-    fun copiedUri(context: Context, id: String): String? = prefs(context).getString(copiedUriKey(id), null)
 
     private const val KEY_TEMPS = "saf_temp_uris"
     private val tempLock = Any()
+    private fun tempOwnerKey(uri: String) = "saf_temp_owner:$uri"
+    private fun tempNameKey(uri: String) = "saf_temp_name:$uri"
+
+    fun tempOwner(context: Context, uri: String): String? = prefs(context).getString(tempOwnerKey(uri), null)
+    fun tempName(context: Context, uri: String): String? = prefs(context).getString(tempNameKey(uri), null)
 
     /**
      * Remembers a temp document Maglev created in a picked folder, before any byte is written. Startup removes exactly
      * these URIs after an interrupted copy and never anything by name, so a user's own file can't be swept. Written
-     * with commit() so the entry is on disk before the copy can be killed.
+     * with commit() so the entry is on disk before the copy can be killed. [name] is set after a delete failed: only a
+     * document that still has it is that file.
      */
-    fun recordTemp(context: Context, uri: String) = synchronized(tempLock) {
+    fun recordTemp(context: Context, uri: String, owner: String? = null, name: String? = null) = synchronized(tempLock) {
         val p = prefs(context)
         val next = HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
-        if (next.add(uri)) p.edit().putStringSet(KEY_TEMPS, next).commit()
+        next.add(uri)
+        val edit = p.edit().putStringSet(KEY_TEMPS, next)
+        if (owner != null) edit.putString(tempOwnerKey(uri), owner)
+        if (name != null) edit.putString(tempNameKey(uri), name)
+        edit.commit()
         Unit
     }
 
@@ -336,15 +794,20 @@ object StorageManager {
      * Drops a temp document from the record once it is renamed, deleted, or kept as a fallback verified copy.
      * Written with commit() so startup cleanup can't delete a kept copy after process death.
      */
-    fun forgetTemp(context: Context, uri: String) = synchronized(tempLock) {
+    fun forgetTemp(context: Context, uri: String): Boolean = synchronized(tempLock) {
         val p = prefs(context)
         val next = HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
-        if (next.remove(uri)) p.edit().putStringSet(KEY_TEMPS, next).commit()
-        Unit
+        next.remove(uri) && p.edit().putStringSet(KEY_TEMPS, next).remove(tempOwnerKey(uri)).remove(tempNameKey(uri)).commit()
     }
 
+    internal fun sweepableTemps(uris: Set<String>, cancelled: Set<String>, owner: (String) -> String?): Set<String> =
+        uris.filterTo(HashSet()) { uri -> owner(uri)?.let { it !in cancelled } ?: cancelled.isEmpty() }
+
     fun recordedTemps(context: Context): Set<String> = synchronized(tempLock) {
-        HashSet(prefs(context).getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
+        val p = prefs(context)
+        sweepableTemps(HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet()), cancelledCopyDeletes(context)) {
+            p.getString(tempOwnerKey(it), null)
+        }
     }
 
     private fun pendingFinalKey(id: String) = "pending_final:$id"
@@ -359,12 +822,62 @@ object StorageManager {
      */
     data class PendingFinal(val name: String, val folder: String?, val doc: String?)
 
-    fun markPendingFinal(context: Context, id: String, name: String, folder: String, doc: String) {
-        prefs(context).edit()
+    /** Only URIs recorded for this copy are candidates; names alone never identify a document. */
+    internal fun cancelledCopyTargets(delete: Boolean, createdThisAttempt: String?): Set<String> =
+        if (!delete) emptySet() else listOfNotNull(createdThisAttempt).filter { it.isNotBlank() }.toSet()
+
+    private const val KEY_CANCELLED_COPY_DELETES = "cancelled_copy_deletes"
+    private fun cancelledCopyUriKey(id: String) = "cancelled_copy_uri:$id"
+    private val cancelledCopyLock = Any()
+
+    /** Record the delete intent before removing the row. The saved URI is a published document, if any. */
+    fun rememberCancelledCopyDelete(context: Context, id: String, uri: String?, fallback: String? = null): Boolean = synchronized(cancelledCopyLock) {
+        rememberCancelledCopyDelete(prefs(context), id, uri, fallback)
+    }
+
+    internal fun rememberCancelledCopyDelete(p: SharedPreferences, id: String, uri: String?, fallback: String? = null): Boolean {
+        val old = HashSet(p.getStringSet(KEY_CANCELLED_COPY_DELETES, emptySet()) ?: emptySet())
+        val original = p.getStringSet(cancelledCopyUriKey(id), null)
+        val next = old + id
+        val edit = p.edit().putStringSet(KEY_CANCELLED_COPY_DELETES, next)
+        val previous = original.orEmpty()
+        if (uri != null) edit.putStringSet(cancelledCopyUriKey(id), previous + listOfNotNull(uri, fallback))
+        if (edit.commit()) return true
+        p.edit().putStringSet(KEY_CANCELLED_COPY_DELETES, old).putStringSet(cancelledCopyUriKey(id), original).commit()
+        return false
+    }
+
+    fun cancelledCopyDeletes(context: Context): Set<String> = synchronized(cancelledCopyLock) {
+        HashSet(prefs(context).getStringSet(KEY_CANCELLED_COPY_DELETES, emptySet()) ?: emptySet())
+    }
+
+    /** Forget only after deletion succeeded, or after native removal was refused. */
+    fun forgetCancelledCopyDelete(context: Context, id: String): Boolean = synchronized(cancelledCopyLock) {
+        val p = prefs(context)
+        val old = HashSet(p.getStringSet(KEY_CANCELLED_COPY_DELETES, emptySet()) ?: emptySet())
+        val original = p.getStringSet(cancelledCopyUriKey(id), null)
+        if (p.edit().putStringSet(KEY_CANCELLED_COPY_DELETES, old - id).remove(cancelledCopyUriKey(id)).commit()) {
+            return@synchronized true
+        }
+        p.edit().putStringSet(KEY_CANCELLED_COPY_DELETES, old).putStringSet(cancelledCopyUriKey(id), original).commit()
+        false
+    }
+
+    fun markPendingFinal(context: Context, id: String, name: String, folder: String, doc: String): Boolean =
+        commitPendingFinal(prefs(context), id, name, folder, doc)
+
+    internal fun commitPendingFinal(p: SharedPreferences, id: String, name: String, folder: String, doc: String): Boolean {
+        val oldName = p.getString(pendingFinalKey(id), null)
+        val oldFolder = p.getString(pendingFolderKey(id), null)
+        val oldDoc = p.getString(pendingDocKey(id), null)
+        val saved = p.edit()
             .putString(pendingFinalKey(id), name)
             .putString(pendingFolderKey(id), folder)
             .putString(pendingDocKey(id), doc)
             .commit()
+        if (!saved) p.edit().putString(pendingFinalKey(id), oldName)
+            .putString(pendingFolderKey(id), oldFolder).putString(pendingDocKey(id), oldDoc).commit()
+        return saved
     }
 
     fun pendingFinal(context: Context, id: String): PendingFinal? {
@@ -484,19 +997,75 @@ object StorageManager {
         Unit
     }
 
+    /** One torrent's record of a saved file: the picked folder, the torrent's own path for it and the path it was saved at. */
+    internal data class CopyUser(val id: String, val tree: String, val rel: String, val path: String)
+
+    /**
+     * For each of [paths] in [tree], the other torrents whose saved file is that one. Torrents that share a file share one
+     * copy, so removing one must leave it for the rest. [root] names the folder a tree stands for, because the same folder
+     * can be picked through two trees.
+     */
+    internal fun copyUsers(
+        saved: Map<String, *>, id: String, tree: String, paths: Collection<String>, root: (String) -> String,
+    ): Map<String, List<CopyUser>> {
+        if (paths.isEmpty()) return emptyMap()
+        val here = root(tree)
+        val wanted = paths.associateBy { "$here/$it".lowercase() }
+        val finished = (saved[KEY_COPIED] as? Set<*>).orEmpty().filterIsInstance<String>()
+        val users = HashMap<String, MutableList<CopyUser>>()
+        for ((key, raw) in saved) {
+            if (!key.startsWith(KEY_COPIED_FILES) || raw !is String) continue
+            val other = key.removePrefix(KEY_COPIED_FILES)
+            if (other == id) continue
+            // A record from before trees were saved belongs to a tree only when a finished copy into it is on file.
+            val otherTree = saved[KEY_COPIED_FILES_TREE + other] as? String
+                ?: if (finished.any { it.startsWith("$other|") && it.endsWith("|$tree") }) tree else continue
+            val files = try { org.json.JSONObject(raw) } catch (_: Exception) { continue }
+            val there = root(otherTree)
+            for (rel in files.keys()) {
+                val written = files.optString(rel)
+                val path = wanted["$there/$written".lowercase()] ?: continue
+                users.getOrPut(path) { ArrayList() }.add(CopyUser(other, otherTree, rel, written))
+            }
+        }
+        return users
+    }
+
+    internal fun copyUsers(context: Context, id: String, tree: String, paths: Collection<String>): Map<String, List<CopyUser>> =
+        copyUsers(prefs(context).all, id, tree, paths) {
+            val folder = try { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) } catch (_: Exception) { null }
+            folder?.trimEnd('/') ?: it
+        }
+
+    /** Drops the saved names of files the user removed from a torrent, so it no longer counts as using them. */
+    fun forgetCopiedFiles(context: Context, id: String, rels: Collection<String>) {
+        synchronized(copiedFilesLock) {
+            val p = prefs(context)
+            val raw = p.getString(KEY_COPIED_FILES + id, null) ?: return
+            val files = try { org.json.JSONObject(raw) } catch (_: Exception) { return }
+            var changed = false
+            for (rel in rels) if (files.remove(rel) != null) changed = true
+            if (changed) p.edit().putString(KEY_COPIED_FILES + id, files.toString()).commit()
+        }
+    }
+
     /** True once a copy of [id] into the user's tree finished, by any version. */
     fun wasCopied(context: Context, id: String): Boolean =
-        prefs(context).getStringSet(KEY_COPIED, emptySet())?.any { it.startsWith("$id|") } == true
+        copiedSet(context).any { it.startsWith("$id|") }
 
     /** True once a copy of [id] finished into exactly [tree]. A copy into another folder says nothing about this one. */
     fun wasCopiedIn(context: Context, id: String, tree: String): Boolean =
-        prefs(context).getStringSet(KEY_COPIED, emptySet())?.any { it.startsWith("$id|") && it.endsWith("|$tree") } == true
+        copiedSet(context).any { it.startsWith("$id|") && it.endsWith("|$tree") }
 
     fun markCopiedPrefix(context: Context, id: String, prefix: String) {
-        prefs(context).edit().putString(copiedPrefixKey(id), prefix).apply()
+        synchronized(copiedSetLock) {
+            prefs(context).edit().putString(copiedPrefixKey(id), prefix).apply()
+        }
     }
 
-    fun copiedPrefix(context: Context, id: String): String? = prefs(context).getString(copiedPrefixKey(id), null)
+    fun copiedPrefix(context: Context, id: String): String? = synchronized(copiedSetLock) {
+        prefs(context).getString(copiedPrefixKey(id), null)
+    }
 
     fun markSortFallback(context: Context, id: String) {
         val p = prefs(context)
@@ -511,18 +1080,20 @@ object StorageManager {
         prefs(context).getStringSet(KEY_SORT_FALLBACK, emptySet())?.isNotEmpty() == true
 
     /** Forget every marker of a torrent, used when it is deleted. */
-    fun clearCopied(context: Context, id: String) {
+    fun clearCopied(context: Context, id: String, preservePending: Boolean = false) {
         val p = prefs(context)
-        clearPendingFinal(context, id)
+        if (!preservePending) clearPendingFinal(context, id)
         val ed = p.edit()
         var touched = false
         synchronized(copiedFilesLock) {
             if (p.contains(KEY_COPIED_FILES + id)) { ed.remove(KEY_COPIED_FILES + id); touched = true }
             if (p.contains(KEY_COPIED_FILES_TREE + id)) { ed.remove(KEY_COPIED_FILES_TREE + id); touched = true }
         }
-        if (p.contains(copiedUriKey(id))) { ed.remove(copiedUriKey(id)); touched = true }
-        if (p.contains(copiedPrefixKey(id))) { ed.remove(copiedPrefixKey(id)); touched = true }
+        if (p.contains(deliveryKey(id))) { ed.remove(deliveryKey(id)); touched = true }
         synchronized(copiedSetLock) {
+            if (p.contains(pendingTreeKey(id))) { ed.remove(pendingTreeKey(id)); touched = true }
+            if (p.contains(copiedUriKey(id))) { ed.remove(copiedUriKey(id)); touched = true }
+            if (p.contains(copiedPrefixKey(id))) { ed.remove(copiedPrefixKey(id)); touched = true }
             val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
             if (next.removeAll { it.startsWith("$id|") }) { ed.putStringSet(KEY_COPIED, next); touched = true; copiedCache = null }
             val fb = HashSet(p.getStringSet(KEY_SORT_FALLBACK, emptySet()) ?: emptySet())

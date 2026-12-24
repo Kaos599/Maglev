@@ -237,11 +237,16 @@ export function useSaveTo(input: SaveToInput = {}): SaveTo {
         setError(notices.inline.folderNotDirect);
         return;
       }
+      if (res.kind === 'staging') {
+        unsavedPick.current = null;
+        select({ kind: 'folder', path: res.path, stagedLabel: res.label });
+        return;
+      }
       adopt(res.path);
     } catch {
       setError(notices.inline.folderPickerFailed);
     }
-  }, [adopt]);
+  }, [adopt, select]);
 
   const useNewFolder = useCallback(
     (name: string) => {
@@ -254,7 +259,7 @@ export function useSaveTo(input: SaveToInput = {}): SaveTo {
   );
 
   const remember = useCallback(() => {
-    if (choice.kind === 'folder') save(choice.path);
+    if (choice.kind === 'folder' && !choice.stagedLabel) save(choice.path);
   }, [choice, save]);
 
   const noteAddFailure = useCallback(

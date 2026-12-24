@@ -14,6 +14,7 @@ import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Caption, Card, Section, SettingsPage, friendlyPath } from '../../components/settings/SettingsParts';
 import { RenameTypeFolderSheet } from '../../components/settings/RenameTypeFolderSheet';
 import { banners, notices, savedFoldersCopy, sortByTypeCopy } from '../../constants/copy';
+import { defaultFolderAccessFailed } from '../../utils/downloadFolder';
 import { haptic } from '../../constants/haptics';
 
 const hideCopy = {
@@ -53,6 +54,11 @@ export default function StorageSettings() {
     setError(null);
     try {
       const res = await maglevEngine.pickDownloadFolder();
+      if (defaultFolderAccessFailed(res)) {
+        haptic('fail');
+        setError({ kind: 'pick', message: notices.inline.folderNotDirect });
+        return;
+      }
       if ('cancelled' in res) return;
       updateSettings({ downloadFolder: { uri: res.uri, displayName: res.displayName, mode: res.mode } });
       haptic('done');

@@ -1,5 +1,6 @@
 // Pure helpers for playlists (YouTube, and music sites' albums and lists): spotting a playlist link, reading the playlist JSON, picking entries.
 // Plain Node can import this file directly (relative `.ts` imports only). The queue itself runs in Kotlin.
+import { CARD_TOO_BIG_TEXT } from './downloadCopy.ts';
 import { cleanTitle, isMusicLink, isSongListUrl, VIDEO_SITE_MESSAGES, type VideoSiteErrorCode } from './videoSites.ts';
 import type { VideoQueue } from 'maglev-engine';
 
@@ -229,6 +230,7 @@ export function entryResultLabel(
 ): string {
   if (e.result === 'failed') {
     const code = e.code ?? '';
+    if (code === 'FILE_TOO_LARGE') return CARD_TOO_BIG_TEXT;
     const ownWords = code !== 'SITE_FAILED' && code in VIDEO_SITE_MESSAGES;
     const byKind = e.kind ? failedByKind?.[e.kind] : undefined;
     if (byKind && !ownWords) return byKind;

@@ -1,17 +1,73 @@
 //! The files of a finished or removed download: final names, stream parts and deleting what is left.
 
 use super::*;
+use crate::moves::{hard_link, rename_no_replace};
+use std::io::Read;
 
 // ---- files --------------------------------------------------------------------------------------------------------
 
 /// Renames the part file to its final name (a free one if that is taken) and removes the sidecar.
 pub(super) fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
+    finish_files_with(rec, hard_link, |_, _| {})
+}
+
+/// Restore an interrupted rename-only publication before looking up the unfinished row's checkpoint.
+pub(super) fn recover_final_part(rec: &DlRecord) {
+    let Some((dir, identity)) = final_recovery_dir(rec) else { return };
+    if !dir.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
+    let pinned = dir.join("part");
+    let part = part_path(Path::new(&rec.folder), &rec.name);
+    // Stopped before the part moved here: only the name was reserved, and an empty file would block the next finish.
+    if publication::drop_empty(&pinned) {
+        let _ = std::fs::remove_dir(dir);
+        return;
+    }
+    // The drive can have another number since the identity was saved, and a memory card new inode numbers too. The folder is
+    // named after this row and that identity, so the inode or the saved record is enough to know the part again.
+    let ours = publication::read_regular(&pinned).is_ok_and(|file| {
+        publication::identity(&file).is_ok_and(|now| now.1 == identity.1) || publication::matches_checkpoint(rec, &file)
+    });
+    if !ours {
+        return;
+    }
+    // Stopped on the way back: the part's own name is only reserved.
+    publication::drop_empty(&part);
+    // An occupied name leaves both files alone. A repeated restore can try again after it is freed.
+    if rename_no_replace(&pinned, &part).is_ok() {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+fn final_recovery_dir(rec: &DlRecord) -> Option<(PathBuf, publication::Identity)> {
+    let (dev, ino) = rec.part_identity?;
+    if rec.folder.is_empty() || rec.id.is_empty() || rec.id.len() > 64
+        || !rec.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        || Path::new(&rec.name).file_name() != Some(std::ffi::OsStr::new(&rec.name))
+    {
+        return None;
+    }
+    let dir = Path::new(&rec.folder).join(format!(".maglev-finalize-{}-{dev:x}-{ino:x}", rec.id));
+    Some((dir, (dev, ino)))
+}
+
+fn finish_files_with(
+    rec: &mut DlRecord,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    mut before_publish: impl FnMut(&Path, &Path),
+) -> Result<(), String> {
     let folder = PathBuf::from(&rec.folder);
     if rec.mux_needed {
         // Kotlin wrote `<name>` (joined stream parts or extracted audio track). Remove any staging parts and sidecar.
         let len = std::fs::metadata(final_path(&folder, &rec.name)).map_err(|e| e.to_string())?.len();
         remove_stream_parts(&folder, &rec.name);
-        let _ = std::fs::remove_file(part_path(&folder, &rec.name));
+        let part = part_path(&folder, &rec.name);
+        if let Some(identity) = rec.part_identity {
+            publication::retire_path(&part, Some(identity));
+        } else {
+            let _ = std::fs::remove_file(&part);
+        }
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         rec.mux_needed = false;
         rec.mux_progress = None;
@@ -20,32 +76,70 @@ pub(super) fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
         rec.held = len;
         return Ok(());
     }
-    let part = part_path(&folder, &rec.name);
     let old = rec.name.clone();
+    let part = part_path(&folder, &old);
+    let opened = publication::read_regular(&part);
     // A stream that couldn't be rewrapped into an MP4 (`finish_mux` cleared `mux_needed`) keeps its bytes as they came:
     // an MPEG-TS file, so it takes the `.ts` name it would have had without the rewrap.
     let wanted = if rec.remux_to_mp4 {
         rec.ts_fallback.clone().unwrap_or_else(|| ts_name(&old))
     } else if rec.stream.is_none() && !has_extension(&old) {
         // Last look: a name that still has no extension takes one from the file's first bytes.
-        sniff_part(&folder, &old).map_or_else(|| old.clone(), |ext| format!("{old}.{ext}"))
+        opened.as_ref().ok().and_then(|file| sniff_file(file)).map_or_else(|| old.clone(), |ext| format!("{old}.{ext}"))
     } else {
         old.clone()
     };
-    let name = if rec.remux_to_mp4 && !part.exists() && final_path(&folder, &wanted).is_file() {
-        // The rename was done before Android closed Maglev, and the list was saved with the `.ts` name first.
-        wanted
-    } else {
-        let name = unique_name(&wanted, |n| final_path(&folder, n).exists());
-        std::fs::rename(&part, final_path(&folder, &name)).map_err(|e| e.to_string())?;
-        name
+    let (name, file) = match opened {
+        Ok(file) => {
+            // A memory card can give a file another inode number while it downloads. What the saved record describes is
+            // still published, under its new identity and with no right to delete it.
+            let now = publication::identity(&file).map_err(|e| e.to_string())?;
+            if rec.part_identity.is_some_and(|id| id != now) && publication::matches_checkpoint(rec, &file) {
+                rec.part_identity = Some(now);
+                rec.part_created = false;
+                rec.part_migrated = true;
+            }
+            let identity = checked_identity(&file, rec.part_identity).map_err(|e| e.to_string())?;
+            let name = publish_part(rec, &part, identity, link, |pinned, linked| {
+                for _ in 0..5 {
+                    let name = unique_name(&wanted, |n| final_path(&folder, n).symlink_metadata().is_ok());
+                    let dest = final_path(&folder, &name);
+                    before_publish(&part, &dest);
+                    let installed = if linked {
+                        hard_link(pinned, &dest)
+                    } else if pinned == part {
+                        // The direct stream path stays at its original name until the final rename.
+                        // Check the reopened descriptor after choosing the name on every attempt.
+                        let source = publication::read_regular(pinned)?;
+                        checked_identity(&source, Some(identity))?;
+                        rename_no_replace(pinned, &dest)
+                    } else {
+                        rename_no_replace(pinned, &dest)
+                    };
+                    match installed {
+                        Ok(()) => return Ok(name),
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                        Err(e) => return Err(e),
+                    }
+                }
+                Err(io::Error::new(io::ErrorKind::AlreadyExists, "The download name is still taken. Try again."))
+            })?;
+            (name, file)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound && rec.remux_to_mp4 && rec.ts_fallback.is_some() => {
+            // A saved .ts name can already be in place when Android closed after the rename.
+            let file = publication::read_regular(&final_path(&folder, &wanted)).map_err(|e| e.to_string())?;
+            checked_identity(&file, rec.part_identity).map_err(|e| e.to_string())?;
+            (wanted, file)
+        }
+        Err(e) => return Err(e.to_string()),
     };
     let _ = std::fs::remove_file(sidecar_path(&folder, &old));
     rec.remux_to_mp4 = false;
     rec.ts_fallback = None;
     // A stream's size was an estimate until now.
     if rec.stream.is_some() {
-        if let Ok(m) = std::fs::metadata(final_path(&folder, &name)) {
+        if let Ok(m) = file.metadata() {
             rec.size = Some(m.len());
         }
     }
@@ -54,16 +148,98 @@ pub(super) fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     Ok(())
 }
 
+fn checked_identity(file: &File, expected: Option<publication::Identity>) -> io::Result<publication::Identity> {
+    let actual = publication::identity(file)?;
+    if expected.is_some_and(|expected| expected != actual) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "The downloaded part changed. Try again."));
+    }
+    Ok(actual)
+}
+
+/// Verify a captured directory entry. A check on the public part name alone cannot authorize a later move.
+fn publish_part<T>(
+    rec: &DlRecord,
+    part: &Path,
+    identity: publication::Identity,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    publish: impl FnOnce(&Path, bool) -> io::Result<T>,
+) -> Result<T, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let folder = part.parent().ok_or("The download folder is missing")?;
+    let filename = part.file_name().ok_or("The downloaded part has no name")?;
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    let dir = loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = folder.join(format!(".maglev-finalize-{}-{n}", std::process::id()));
+        match builder.create(&dir) {
+            Ok(()) => break dir,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let pinned = dir.join(filename);
+    let linked = link(part, &pinned).is_ok();
+    let (dir, pinned) = if linked {
+        (dir, pinned)
+    } else {
+        let _ = std::fs::remove_dir(&dir);
+        if rec.stream.is_some() && rec.part_identity.is_none() {
+            // Without a durable identity, a restart cannot recover an intermediate name.
+            return publish(part, false).map_err(|e| e.to_string());
+        }
+        // Shared storage can reject links. Move the sole copy only to a slot a restored row can verify.
+        let Some((dir, _)) = final_recovery_dir(rec).filter(|(_, recorded)| *recorded == identity) else {
+            return Err("The downloaded part can't be moved safely. Its bytes are still in the download folder.".into());
+        };
+        let created = match builder.create(&dir) {
+            Ok(()) => true,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists
+                && dir.symlink_metadata().is_ok_and(|meta| meta.is_dir()) => false,
+            Err(e) => return Err(e.to_string()),
+        };
+        let pinned = dir.join("part");
+        if let Err(e) = rename_no_replace(part, &pinned) {
+            if created {
+                let _ = std::fs::remove_dir(&dir);
+            }
+            return Err(e.to_string());
+        }
+        (dir, pinned)
+    };
+    let result = publication::read_regular(&pinned)
+        .and_then(|file| checked_identity(&file, Some(identity)))
+        .and_then(|_| publish(&pinned, linked));
+    if linked {
+        let _ = std::fs::remove_file(&pinned);
+        if result.is_ok() {
+            publication::retire_path(part, Some(identity));
+        }
+    } else if let Err(e) = &result {
+        if let Err(restore) = rename_no_replace(&pinned, part) {
+            return Err(format!("{e}. Could not put the part back ({restore}); it is kept at {}", pinned.display()));
+        }
+    }
+    let _ = std::fs::remove_dir(&dir);
+    result.map_err(|e| e.to_string())
+}
+
 /// Makes the part file and its sidecar exist under `new` as well as `old` (hard links), and returns the old paths to
 /// remove once the saved list holds `new`. `None`, with nothing changed, when a link can't be made: a move instead
 /// would leave the saved record pointing at a name that is gone until the next save.
 pub(super) fn stage_name(folder: &Path, old: &str, new: &str) -> Option<Vec<PathBuf>> {
     let (old_part, new_part) = (part_path(folder, old), part_path(folder, new));
-    std::fs::hard_link(&old_part, &new_part).ok()?;
+    hard_link(&old_part, &new_part).ok()?;
     let mut leftovers = vec![old_part];
     let (old_side, new_side) = (sidecar_path(folder, old), sidecar_path(folder, new));
     if old_side.exists() {
-        if std::fs::hard_link(&old_side, &new_side).is_err() {
+        if hard_link(&old_side, &new_side).is_err() {
             let _ = std::fs::remove_file(&new_part);
             return None;
         }
@@ -74,9 +250,11 @@ pub(super) fn stage_name(folder: &Path, old: &str, new: &str) -> Option<Vec<Path
 
 /// The extension of the part file's content, read from its first bytes.
 pub(super) fn sniff_part(folder: &Path, name: &str) -> Option<&'static str> {
-    use std::io::Read;
+    sniff_file(&File::open(part_path(folder, name)).ok()?)
+}
+
+fn sniff_file(mut f: &File) -> Option<&'static str> {
     let mut buf = [0u8; 512];
-    let mut f = File::open(part_path(folder, name)).ok()?;
     let mut got = 0;
     while got < buf.len() {
         match f.read(&mut buf[got..]) {
@@ -106,7 +284,7 @@ fn remove_stream_parts(folder: &Path, name: &str) {
 
 /// Removes the part file and the sidecar (a restart after `FILE_CHANGED`).
 pub(super) fn delete_partial(rec: &DlRecord) {
-    if rec.name.is_empty() {
+    if rec.keep_pending || rec.name.is_empty() {
         return;
     }
     let folder = PathBuf::from(&rec.folder);
@@ -118,7 +296,7 @@ pub(super) fn delete_partial(rec: &DlRecord) {
 /// `Remove`: the part file (or, for a finished download, the file) goes when asked. The sidecar goes too, unless an
 /// unfinished part is kept: without its record, adding the link again could only start over beside a part nobody owns.
 pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
-    if rec.name.is_empty() {
+    if rec.keep_pending || rec.name.is_empty() {
         return;
     }
     let folder = PathBuf::from(&rec.folder);
@@ -138,5 +316,406 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
         } else {
             let _ = std::fs::remove_file(part_path(&folder, &rec.name));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn record(tag: &str) -> (PathBuf, DlRecord) {
+        let folder = std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let name = "report.bin";
+        let part = part_path(&folder, name);
+        std::fs::write(&part, b"downloaded").unwrap();
+        std::fs::write(sidecar_path(&folder, name), b"checkpoint").unwrap();
+        let identity = publication::identity(&File::open(part).unwrap()).unwrap();
+        let rec = DlRecord {
+            id: "dl_final".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            name: name.into(),
+            part_identity: Some(identity),
+            size: Some(10),
+            ..DlRecord::default()
+        };
+        (folder, rec)
+    }
+
+    #[test]
+    fn final_publication_keeps_a_competitor_that_arrives_after_name_selection() {
+        let (folder, mut rec) = record("competitor");
+        let mut inserted = false;
+        let result = finish_files_with(&mut rec, |from, to| std::fs::hard_link(from, to), |_, chosen| {
+            if !inserted {
+                std::fs::OpenOptions::new().write(true).create_new(true).open(chosen)
+                    .unwrap().write_all(b"competitor").unwrap();
+                inserted = true;
+            }
+        });
+        let competitor = std::fs::read(folder.join("report.bin")).unwrap();
+        let ours = std::fs::read(folder.join("report (1).bin")).ok();
+        let part_left = part_path(&folder, "report.bin").exists();
+        let side_left = sidecar_path(&folder, "report.bin").exists();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!(competitor, b"competitor");
+        result.unwrap();
+        assert_eq!(ours.as_deref(), Some(b"downloaded".as_slice()));
+        assert_eq!(rec.name, "report (1).bin");
+        assert!(!part_left && !side_left);
+    }
+
+    #[test]
+    fn final_publication_refuses_a_substituted_recorded_part() {
+        let (folder, mut rec) = record("substituted");
+        let part = part_path(&folder, &rec.name);
+        std::fs::rename(&part, folder.join("original")).unwrap();
+        std::fs::write(&part, b"other data").unwrap();
+        let result = finish_files(&mut rec);
+        let substitute = std::fs::read(&part).ok();
+        let checkpoint = std::fs::read(sidecar_path(&folder, "report.bin")).ok();
+        let published = final_path(&folder, "report.bin").exists();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert!(result.is_err());
+        assert_eq!(substitute.as_deref(), Some(b"other data".as_slice()));
+        assert_eq!(checkpoint.as_deref(), Some(b"checkpoint".as_slice()));
+        assert!(!published);
+        assert_eq!(rec.name, "report.bin");
+    }
+
+    #[test]
+    fn final_publication_never_publishes_a_part_swapped_during_handoff() {
+        let (folder, mut rec) = record("late-swap");
+        let result = finish_files_with(&mut rec, |from, to| std::fs::hard_link(from, to), |part, _| {
+            std::fs::rename(part, folder.join("original")).unwrap();
+            std::fs::write(part, b"other data").unwrap();
+        });
+        let final_bytes = std::fs::read(final_path(&folder, "report.bin")).ok();
+        let substitute = std::fs::read(part_path(&folder, "report.bin")).ok();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!(final_bytes.as_deref(), result.is_ok().then_some(b"downloaded".as_slice()));
+        assert_eq!(substitute.as_deref(), Some(b"other data".as_slice()));
+    }
+
+    #[test]
+    fn final_publication_without_hard_links_restores_the_part_after_a_collision() {
+        let (folder, rec) = record("exclusive");
+        let identity = rec.part_identity.unwrap();
+        let part = part_path(&folder, &rec.name);
+        let dest = final_path(&folder, &rec.name);
+        std::fs::write(&dest, b"competitor").unwrap();
+        let no_link = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
+
+        let result = publish_part(&rec, &part, identity, no_link, |pinned, linked| {
+            assert!(!linked);
+            assert!(!part.exists());
+            rename_no_replace(pinned, &dest)
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"competitor");
+        assert_eq!(std::fs::read(&part).unwrap(), b"downloaded");
+        assert!(sidecar_path(&folder, &rec.name).is_file());
+
+        let other = final_path(&folder, "report (1).bin");
+        publish_part(&rec, &part, identity, no_link, |pinned, linked| {
+            assert!(!linked);
+            rename_no_replace(pinned, &other)
+        }).unwrap();
+        let published = File::open(other).unwrap();
+        assert_eq!(publication::identity(&published).unwrap(), identity);
+        assert!(!part.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn final_publication_without_hard_links_checks_the_moved_inode() {
+        let (folder, rec) = record("exclusive-swap");
+        let part = part_path(&folder, &rec.name);
+        let original = folder.join("original");
+        let result: Result<(), _> = publish_part(
+            &rec,
+            &part,
+            rec.part_identity.unwrap(),
+            |from, _| {
+                std::fs::rename(from, &original).unwrap();
+                std::fs::write(from, b"other data").unwrap();
+                Err(io::Error::from(io::ErrorKind::Unsupported))
+            },
+            |_, _| panic!("a substituted file must never reach publication"),
+        );
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&part).unwrap(), b"other data");
+        assert_eq!(std::fs::read(original).unwrap(), b"downloaded");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Android 7 to 15 answer this way for a download folder on shared storage.
+    fn refusing(folder: &Path) -> crate::moves::refusing::Refusing {
+        crate::moves::refusing::storage(folder, libc::EINVAL, libc::EPERM)
+    }
+
+    fn left_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_download_finishes_on_storage_without_links_or_rename_flags() {
+        let (folder, mut rec) = record("refused-finish");
+        let _limits = refusing(&folder);
+        finish_files(&mut rec).unwrap();
+        assert_eq!(std::fs::read(folder.join("report.bin")).unwrap(), b"downloaded");
+        assert_eq!(left_in(&folder), ["report.bin"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_taken_name_survives_a_finish_on_storage_without_links_or_rename_flags() {
+        let (folder, mut rec) = record("refused-taken");
+        let _limits = refusing(&folder);
+        std::fs::write(folder.join("report.bin"), b"theirs").unwrap();
+        finish_files(&mut rec).unwrap();
+        assert_eq!(std::fs::read(folder.join("report.bin")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(folder.join("report (1).bin")).unwrap(), b"downloaded");
+        assert_eq!(rec.name, "report (1).bin");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_stop_right_after_a_name_was_reserved_can_still_finish() {
+        for part_moved in [false, true] {
+            let (folder, mut rec) = record(&format!("refused-stop-{part_moved}"));
+            let _limits = refusing(&folder);
+            let (dir, _) = final_recovery_dir(&rec).unwrap();
+            let part = part_path(&folder, &rec.name);
+            std::fs::create_dir(&dir).unwrap();
+            if part_moved {
+                // Stopped while the part was on its way back: its own name is reserved and empty.
+                std::fs::rename(&part, dir.join("part")).unwrap();
+                std::fs::write(&part, b"").unwrap();
+            } else {
+                std::fs::write(dir.join("part"), b"").unwrap();
+            }
+            recover_final_part(&rec);
+            assert_eq!(std::fs::read(&part).unwrap(), b"downloaded");
+            finish_files(&mut rec).unwrap();
+            assert_eq!(left_in(&folder), ["report.bin"]);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_interrupted_finish_is_recovered_after_the_drive_was_renumbered() {
+        let (folder, mut rec) = record("recover-renumbered");
+        let (dev, ino) = rec.part_identity.unwrap();
+        // The folder was named, and the identity saved, while the drive still had its earlier number.
+        rec.part_identity = Some((dev + 1, ino));
+        let (dir, _) = final_recovery_dir(&rec).unwrap();
+        let part = part_path(&folder, &rec.name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::rename(&part, dir.join("part")).unwrap();
+        recover_final_part(&rec);
+        assert_eq!(std::fs::read(&part).unwrap(), b"downloaded");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_finished_part_with_another_identity_is_published_when_its_record_matches() {
+        let (folder, mut rec) = record("finish-renumbered");
+        let _limits = refusing(&folder);
+        rec.url = "https://example.test/report.bin".into();
+        let (dev, ino) = rec.part_identity.unwrap();
+        rec.part_identity = Some((dev, ino + 1));
+        rec.part_created = true;
+        assert!(finish_files(&mut rec).is_err(), "nothing but the name says whose file it is");
+        let mut side = Sidecar::new(&rec.url, &rec.name, rec.size, rec.validator.clone());
+        side.set_single_pos(10);
+        side.save(&sidecar_path(&folder, &rec.name)).unwrap();
+        finish_files(&mut rec).unwrap();
+        assert_eq!(left_in(&folder), ["report.bin"]);
+        assert!(!rec.part_created);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn interrupt_exclusive_publication(rec: &DlRecord) -> PathBuf {
+        use std::cell::RefCell;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let part = part_path(Path::new(&rec.folder), &rec.name);
+        let pinned = RefCell::new(None);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let _: Result<(), _> = publish_part(
+                rec,
+                &part,
+                rec.part_identity.unwrap(),
+                |_, _| Err(io::Error::from(io::ErrorKind::Unsupported)),
+                |path, linked| {
+                    assert!(!linked);
+                    assert!(!part.exists());
+                    pinned.replace(Some(path.to_owned()));
+                    panic!("process stopped before final publication");
+                },
+            );
+        }));
+        assert!(result.is_err());
+        pinned.into_inner().unwrap()
+    }
+
+    #[test]
+    fn final_recovery_restores_an_interrupted_rename_without_hard_links() {
+        let (folder, rec) = record("recover-rename");
+        let pinned = interrupt_exclusive_publication(&rec);
+        recover_final_part(&rec);
+        recover_final_part(&rec);
+        let part = part_path(&folder, &rec.name);
+        let restored = File::open(part).and_then(|f| publication::identity(&f)).ok();
+        let checkpoint = std::fs::read(sidecar_path(&folder, &rec.name)).unwrap();
+        let staged = pinned.exists();
+        std::fs::remove_dir_all(folder).unwrap();
+
+        assert_eq!(restored, rec.part_identity);
+        assert_eq!(checkpoint, b"checkpoint");
+        assert!(!staged);
+    }
+
+    #[test]
+    fn final_recovery_leaves_both_files_when_the_part_name_is_occupied() {
+        let (folder, rec) = record("recover-occupied");
+        let pinned = interrupt_exclusive_publication(&rec);
+        let part = part_path(&folder, &rec.name);
+        std::fs::write(&part, b"competitor").unwrap();
+        recover_final_part(&rec);
+        assert_eq!(std::fs::read(&part).unwrap(), b"competitor");
+        assert_eq!(std::fs::read(&pinned).unwrap(), b"downloaded");
+        std::fs::remove_file(&part).unwrap();
+        recover_final_part(&rec);
+        let restored = std::fs::read(part);
+        std::fs::remove_dir_all(folder).unwrap();
+
+        assert_eq!(restored.unwrap(), b"downloaded");
+    }
+
+    #[test]
+    fn final_recovery_never_adopts_a_substitute_at_the_pinned_name() {
+        let (folder, rec) = record("recover-substituted");
+        let pinned = interrupt_exclusive_publication(&rec);
+        std::fs::rename(&pinned, folder.join("original")).unwrap();
+        std::fs::write(&pinned, b"substitute").unwrap();
+        recover_final_part(&rec);
+        assert!(!part_path(&folder, &rec.name).exists());
+        assert_eq!(std::fs::read(&pinned).unwrap(), b"substitute");
+        assert_eq!(std::fs::read(folder.join("original")).unwrap(), b"downloaded");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn final_recovery_ignores_other_rows_and_symlinked_recovery_directories() {
+        let (folder, rec) = record("recover-path");
+        let pinned = interrupt_exclusive_publication(&rec);
+        let part = part_path(&folder, &rec.name);
+        let other = DlRecord { id: "dl_other".into(), ..rec.clone() };
+        recover_final_part(&other);
+        assert!(!part.exists());
+
+        let dir = pinned.parent().unwrap();
+        let displaced = folder.join("displaced");
+        std::fs::rename(dir, &displaced).unwrap();
+        std::os::unix::fs::symlink(&displaced, dir).unwrap();
+        recover_final_part(&rec);
+        assert!(!part.exists());
+        assert_eq!(std::fs::read(displaced.join("part")).unwrap(), b"downloaded");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn unrecorded_stream(tag: &str) -> (PathBuf, DlRecord) {
+        let (folder, mut rec) = record(tag);
+        rec.part_identity = None;
+        rec.stream = Some(serde_json::from_value(serde_json::json!({
+            "kind": "hls", "variant_id": "v", "segments_done": 1, "segments_total": 1,
+        })).unwrap());
+        (folder, rec)
+    }
+
+    fn no_hard_links(_: &Path, _: &Path) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    #[test]
+    fn final_recovery_finishes_unrecorded_streams_without_hard_links() {
+        let (folder, mut rec) = unrecorded_stream("unrecorded-stream");
+        let result = finish_files_with(&mut rec, no_hard_links, |source, _| {
+            assert_eq!(std::fs::read(source).unwrap(), b"downloaded");
+        });
+        let published = std::fs::read(folder.join("report.bin")).ok();
+        let part_left = part_path(&folder, "report.bin").exists();
+        let side_left = sidecar_path(&folder, "report.bin").exists();
+        std::fs::remove_dir_all(folder).unwrap();
+
+        result.unwrap();
+        assert_eq!(published.as_deref(), Some(b"downloaded".as_slice()));
+        assert!(!part_left && !side_left);
+    }
+
+    #[test]
+    fn final_recovery_keeps_the_ts_fallback_without_hard_links() {
+        let (folder, mut rec) = unrecorded_stream("unrecorded-ts");
+        rec.remux_to_mp4 = true;
+        rec.ts_fallback = Some("report.ts".into());
+        let mut inserted = false;
+        let result = finish_files_with(&mut rec, no_hard_links, |source, dest| {
+            assert_eq!(std::fs::read(source).unwrap(), b"downloaded");
+            if !inserted {
+                std::fs::OpenOptions::new().write(true).create_new(true).open(dest)
+                    .unwrap().write_all(b"competitor").unwrap();
+                inserted = true;
+            }
+        });
+        let competitor = std::fs::read(folder.join("report.ts")).ok();
+        let published = std::fs::read(folder.join("report (1).ts")).ok();
+        std::fs::remove_dir_all(folder).unwrap();
+
+        result.unwrap();
+        assert_eq!(competitor.as_deref(), Some(b"competitor".as_slice()));
+        assert_eq!(published.as_deref(), Some(b"downloaded".as_slice()));
+        assert_eq!(rec.name, "report (1).ts");
+        assert!(!rec.remux_to_mp4 && rec.ts_fallback.is_none());
+    }
+
+    #[test]
+    fn final_recovery_rechecks_an_unrecorded_stream_before_direct_rename() {
+        let (folder, mut rec) = unrecorded_stream("unrecorded-substitute");
+        let mut swapped = false;
+        let result = finish_files_with(&mut rec, no_hard_links, |source, _| {
+            std::fs::rename(source, folder.join("original")).unwrap();
+            std::fs::write(source, b"substitute").unwrap();
+            swapped = true;
+        });
+        let public = std::fs::read(folder.join("report.bin")).ok();
+        let part = std::fs::read(part_path(&folder, "report.bin")).ok();
+        std::fs::remove_dir_all(folder).unwrap();
+
+        assert!(swapped);
+        assert!(result.is_err());
+        assert_eq!(part.as_deref(), Some(b"substitute".as_slice()));
+        assert!(public.is_none());
+    }
+
+    #[test]
+    fn final_recovery_keeps_unrecorded_plain_parts_at_their_original_name() {
+        let (folder, mut rec) = record("recover-unknown");
+        rec.part_identity = None;
+        let part = part_path(&folder, &rec.name);
+        let result = finish_files_with(&mut rec, no_hard_links, |_, _| panic!("plain part must stay in place"));
+        let retained = std::fs::read(&part).ok();
+        std::fs::remove_dir_all(folder).unwrap();
+
+        assert!(result.is_err());
+        assert_eq!(retained.as_deref(), Some(b"downloaded".as_slice()));
     }
 }

@@ -48,13 +48,25 @@ object NoticePoster {
      * What to post: [key] is its content key, [build] makes the notification on the poster's thread. [group]: the
      * summary as a group summary, or a child in that group (One per download).
      */
-    private class Request(val key: String, val group: Boolean = false, val build: (Context) -> Notification)
+    private data class Request(
+        val key: String,
+        val group: Boolean = false,
+        val delivery: BatchPosts.Delivery? = null,
+        val quiet: Boolean = false,
+        var open: PendingIntent? = null,
+        val build: ((Context) -> Notification)? = null,
+    )
+
+    private val batches = BatchPosts()
+    private val batchQueue = BatchQueue<Request> { it.delivery }
+    val pendingBatchPosts get() = batches.pending
 
     private class Entry(val id: Int, val prio: Prio, val interval: Long) {
         var wanted: Request? = null
         var waitingSince = 0L
         var lastKey: String? = null
         var lastReq: Request? = null
+        var postedContent: DownloadBatch.Done? = null
         var lastPostAt = 0L
         /** The last post was in the group (a child) or its summary. */
         var lastGroup = false
@@ -100,8 +112,8 @@ object NoticePoster {
      * Runs [block] on the poster's thread, in the order callers asked. Cancels keep that order too: one that jumped
      * ahead of a post handed over earlier would let that post bring the notice back after it was meant to be gone.
      */
-    private fun onThread(block: () -> Unit) {
-        val h = handler ?: return
+    private fun onThread(block: () -> Unit): Boolean {
+        val h = handler ?: return false
         val r = Runnable {
             try {
                 block()
@@ -109,7 +121,7 @@ object NoticePoster {
                 Log.w(TAG, "notice step failed", t)
             }
         }
-        h.post(r)
+        return h.post(r)
     }
 
     private fun now() = SystemClock.uptimeMillis()
@@ -125,10 +137,48 @@ object NoticePoster {
     }
 
     /** The one sound: posted ahead of everything else that waits, and every time it is handed over. */
-    fun postBatchDone(done: DownloadBatch.Done, openFile: PendingIntent?, quiet: Boolean = false) {
+    fun postBatchDone(done: DownloadBatch.Done, openFile: PendingIntent?, quiet: Boolean = false, acknowledge: (() -> Unit)? = null) {
         // A batch can end twice with the same names; each must be heard, so the key is never "unchanged".
         val key = "batch:" + SystemClock.elapsedRealtimeNanos()
-        submit(Notifications.ID_BATCH_DONE, Prio.BATCH, 0L, Request(key, false) { Notifications.batchDone(it, done, openFile, quiet) })
+        val delivery = batches.track(acknowledge, quiet, done)
+        submit(Notifications.ID_BATCH_DONE, Prio.BATCH, 0L, Request(key, false, delivery, quiet, openFile))
+    }
+
+    /** Pending edits keep their place and acknowledgement, even before the first Android post. */
+    fun forgetBatchItem(key: String) {
+        batches.forget(key)
+        onThread {
+            val e = entries[Notifications.ID_BATCH_DONE] ?: return@onThread
+            val shown = e.lastReq ?: return@onThread
+            val batch = shown.delivery?.batch ?: return@onThread
+            // The removal can race a build after it captured its content but before finish().
+            if (e.postedContent?.names(key) != true) return@onThread
+            batch.forget(key)
+            if (batch.cancelled) {
+                e.lastReq = null
+                e.lastKey = null
+                ctx?.let { Notifications.cancel(it, e.id) }
+            } else {
+                correctShown(e, shown)
+            }
+        }
+    }
+
+    fun refreshBatchOpen(key: String, open: PendingIntent) {
+        onThread {
+            val e = entries[Notifications.ID_BATCH_DONE] ?: return@onThread
+            val request = e.wanted ?: e.lastReq ?: return@onThread
+            if (request.delivery?.content?.saved?.singleOrNull()?.key != key) return@onThread
+            request.open = open
+            if (request === e.lastReq) correctShown(e, request)
+        }
+    }
+
+    private fun correctShown(e: Entry, shown: Request) {
+        if (!isShowing(e.id)) return
+        val edit = shown.copy(quiet = true)
+        if (e.wanted == null) e.wanted = edit else batchQueue.prepend(edit)
+        tick()
     }
 
     /**
@@ -138,14 +188,29 @@ object NoticePoster {
     fun postChild(id: Int, key: String, group: Boolean, build: (Context) -> Notification) {
         require(isChildId(id)) { "not a child id: $id" }
         // The same content in or out of the group is a different post.
-        submit(id, Prio.CHILD, CHILD_INTERVAL_MS, Request(if (group) "$key|group" else key, group, build))
+        submit(id, Prio.CHILD, CHILD_INTERVAL_MS, Request(if (group) "$key|group" else key, group, build = build))
     }
 
     /** Removes a notice at once and forgets anything waiting for it, so a late update can't bring it back. */
     fun cancel(id: Int) {
-        cancelGen.merge(id, 1) { a, b -> a + b }
+        val batch = if (id == Notifications.ID_BATCH_DONE) batches.cancelLatest() else null
+        if (batch == null) cancelGen.merge(id, 1) { a, b -> a + b }
         onThread {
             val e = entries[id]
+            if (batch != null) {
+                // A later batch can be cancelled before either request reaches this thread.
+                // Keep the previous request queued and its notice visible until replaced.
+                if (e != null && e.wanted?.delivery?.batch === batch) {
+                    e.wanted?.delivery?.finish(true)
+                    e.wanted = batchQueue.previous()
+                }
+                if (e?.lastReq == null || e.lastReq?.delivery?.batch === batch) {
+                    e?.lastKey = null
+                    e?.lastReq = null
+                    ctx?.let { Notifications.cancel(it, id) }
+                }
+                return@onThread
+            }
             if (e != null) {
                 e.wanted = null
                 e.lastKey = null
@@ -283,16 +348,21 @@ object NoticePoster {
     private fun submit(id: Int, prio: Prio, interval: Long, req: Request) {
         val gen = cancelGen[id] ?: 0
         val band = bandGen.get()
-        onThread {
+        val queued = onThread {
             // A cancel arrived after this was handed over: it already removed the notice, and this must not bring it back.
-            if ((cancelGen[id] ?: 0) != gen || (isChildId(id) && bandGen.get() != band)) return@onThread
+            if (req.delivery?.cancelled == true || (cancelGen[id] ?: 0) != gen || (isChildId(id) && bandGen.get() != band)) {
+                req.delivery?.finish(true)
+                return@onThread
+            }
             // Wanted again before its deferred cancel ran: it stays.
             deferred.remove(id)
             val e = entries.getOrPut(id) { Entry(id, prio, interval) }
             // Android 14 and later let the user swipe the service's notification away while the service runs. The
             // summary comes every poll, so an unchanged one that is no longer on screen is posted again.
             if (id == Notifications.ID_ONGOING && req.key == e.lastKey && !isShowing(id)) e.lastKey = null
-            if (req.key == e.lastKey) {
+            if (prio == Prio.BATCH) batchQueue.enqueue(e.wanted, req, req.quiet)
+            if (prio != Prio.BATCH && req.key == e.lastKey) {
+                req.delivery?.finish(true)
                 // Same as what shows: nothing to post, and whatever waited with other content is stale.
                 e.wanted = null
                 e.lastReq = req
@@ -302,6 +372,7 @@ object NoticePoster {
             e.wanted = req
             tick()
         }
+        if (!queued) req.delivery?.finish(false)
     }
 
     /** Posts what is due, sweeps the child band, and sets the next wake-up. */
@@ -325,16 +396,34 @@ object NoticePoster {
         for (e in due) {
             if (window.size >= WINDOW_MAX) break
             if (waitsForChild(e)) continue
-            val req = e.wanted ?: continue
-            val ok = try {
-                Notifications.post(c, e.id, req.build(c))
+            val latest = e.wanted ?: continue
+            val req = if (e.prio == Prio.BATCH) batchQueue.takeFirst(latest) else latest
+            val delivery = req.delivery
+            val content = delivery?.content
+            // Only edits of an already posted batch depend on Android visibility.
+            if (req.delivery?.cancelled == true || req.quiet && req.delivery === e.lastReq?.delivery && !isShowing(e.id)) {
+                req.delivery?.finish(true)
+                if (req === latest) e.wanted = null
+                continue
+            }
+            val posted = try {
+                val notice = if (delivery != null) {
+                    Notifications.batchDone(c, checkNotNull(content), req.open, req.quiet)
+                } else checkNotNull(req.build)(c)
+                Notifications.post(c, e.id, notice)
             } catch (th: Throwable) {
                 Log.w(TAG, "post failed for ${e.id}", th)
-                false
+                null
             }
-            e.wanted = null
+            // False means notifications are disabled or permission was denied. A throw can retry on restart.
+            req.delivery?.finish(posted != null)
+            val ok = posted == true
+            if (req === latest) e.wanted = null
             e.lastPostAt = t
-            e.lastReq = req
+            if (ok || e.prio != Prio.BATCH) {
+                e.lastReq = req
+                e.postedContent = content
+            }
             // Not handed to the system (notifications off): try again with the next content instead of skipping it.
             e.lastKey = if (ok) req.key else null
             e.lastGroup = req.group

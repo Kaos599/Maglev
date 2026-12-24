@@ -6,11 +6,15 @@ internal object DebridDestination {
         it.isNotBlank() && it != "." && it != ".." && '\\' !in it && it.none(Char::isISOControl)
     }
 
+    /** The receipt a staging folder was given when its job was added, or null for any other folder. */
+    fun key(staging: String, folder: String): String? {
+        val prefix = "$staging/.debrid/"
+        return if (folder.startsWith(prefix)) folder.removePrefix(prefix).substringBefore('/') else null
+    }
+
     /** Only legacy jobs can fall back to Settings. A missing admission receipt must stop the copy. */
     fun admittedTree(staging: String, folder: String, fallback: String?, lookup: (String) -> String?): String? {
-        val prefix = "$staging/.debrid/"
-        if (!folder.startsWith(prefix)) return fallback
-        val key = folder.removePrefix(prefix).substringBefore('/')
+        val key = key(staging, folder) ?: return fallback
         return if (valid(key)) lookup(key) else null
     }
 
