@@ -16,7 +16,7 @@ import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
 import { batchTotals, runBatch, savedBatchName, type ServerFile } from './foundBatch';
 import { downloadHeaders } from './FoundDownload';
-import { isInstaller } from './foundFilter';
+import { isInstaller, warnsInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
 
 /**
@@ -89,7 +89,7 @@ export function BatchSheet({
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
   const space = useDownloadAdmission(totals.knownBytes, items != null);
   const { doesntFit } = space;
-  const installers = list.some((i) => isInstaller(i));
+  const installers = list.some((i) => warnsInstaller(isInstaller(i), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
   return (

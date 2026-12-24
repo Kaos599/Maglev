@@ -284,6 +284,14 @@ export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'>): boolean {
   return INSTALLER_EXT.has(ext);
 }
 
+/**
+ * The warning before a download: the browser already knows it is an installer, or one of its names (the server's, the
+ * one it will be saved under) ends like one.
+ */
+export function warnsInstaller(known: boolean | null | undefined, names: readonly (string | null | undefined)[]): boolean {
+  return known === true || names.some((name) => !!name && isInstaller({ ext: null, name }));
+}
+
 export function streamTag(item: Pick<FoundItem, 'stream'>): 'HLS' | 'DASH' | null {
   return item.stream === 'hls' ? 'HLS' : item.stream === 'dash' ? 'DASH' : null;
 }

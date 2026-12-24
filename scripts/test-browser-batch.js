@@ -224,6 +224,16 @@ async function main() {
   check('a .php address does not give the edited name its ending', b.savedBatchName(item('d', { name: 'get.php' }), server, { d: 'mine' }, at, false, clean) === 'mine.pdf');
   check('an invisible edit leaves the server name', b.savedBatchName(dl, server, { d: cp(0xad) }, at, false, clean) === 'Report 2026.pdf');
 
+  console.log('batch installer warning uses the final name');
+  const ff = await import('../components/browser/foundFilter.ts');
+  const jpg = item('p', { name: 'photo.jpg', ext: 'jpg', kind: 'image' });
+  const typed = b.savedBatchName(jpg, null, { p: 'x.apk' }, null, false, clean);
+  check('photo.jpg renamed x.apk warns', ff.warnsInstaller(ff.isInstaller(jpg), [undefined, typed]) === true);
+  check('a plain rename does not warn', ff.warnsInstaller(null, [b.savedBatchName(jpg, null, { p: 'x' }, null, false, clean)]) === false);
+  check('an installer only the server names warns', ff.warnsInstaller(null, ['setup.exe', 'setup']) === true);
+  check('a renamed installer still warns', ff.warnsInstaller(true, ['notes.txt']) === true);
+  check('the sheet and the single download share the rule', /warnsInstaller\(/.test(read('components/browser/BatchSheet.tsx')) && /warnsInstaller\(/.test(read('components/browser/FoundDownload.tsx')));
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
@@ -235,7 +245,7 @@ async function main() {
   check('Select all uses selectAllIds', /selectAllIds\(/.test(tray));
   check('the batch sheet checks space once for the summed size', /useDownloadAdmission\(/.test(sheet) && /batchTotals\(/.test(sheet));
   check('the batch sheet says when sizes are unknown', /foundTray\.unknownSizes|batch\.unknown/.test(sheet));
-  check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /isInstaller\(/.test(sheet));
+  check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /warnsInstaller\(/.test(sheet));
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(scr) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
