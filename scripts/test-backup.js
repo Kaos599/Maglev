@@ -32,7 +32,7 @@ async function main() {
     id, name: `Name ${id.slice(0, 2)}`, state: 'DOWNLOADING', pausedBy: null, finished: false, progressBytes: 0, totalBytes: 0,
     uploadedBytes: 0, downBps: 0, upBps: 0, peersLive: 0, peersSeen: 0, webSeeds: 0, etaSecs: -1, ratio: 0, seedingSecs: 0,
     addedAt: 1000, outputFolder: FOLDER, error: null, downLimitBps: 0, upLimitBps: 0,
-    moveProgress: null, health: null, includedBytes: 0, resolvingSecs: null, ...over,
+    moveProgress: null, health: null, privateDiscovery: false, includedBytes: 0, resolvingSecs: null, ...over,
   });
   const dl = (url, over = {}) => ({
     id: 'd1', urlDisplay: url, name: 'file.zip', state: 'downloading', pausedBy: null, size: 1, downloaded: 0, downBps: 0, eta: -1,
@@ -69,6 +69,21 @@ async function main() {
 
   // ---- Round trip ---------------------------------------------------------------------------
   const backup = await E.buildBackup(deps);
+  const unavailable = await E.buildBackup({ ...deps, torrents: [snap(H1, { privateDiscovery: undefined })],
+    torrentData: async () => { throw new Error('offline'); } });
+  check('unverified torrent privacy cannot enter a backup when the detail read fails', unavailable.torrents.length === 0);
+  const lookedUp = [];
+  const protectedBackup = await E.buildBackup({
+    ...deps,
+    torrents: [snap(H1, { privateDiscovery: true }), snap(H2), snap(H3)],
+    torrentData: async (id) => {
+      lookedUp.push(id);
+      return { privateDiscovery: id === H2, trackers: id === H2 ? ['https://secret.example/private-token'] : [], files: [] };
+    },
+  });
+  check('restricted snapshots skip backup lookup and a newer private detail cannot leak a tracker',
+    !lookedUp.includes(H1) && protectedBackup.torrents.length === 1 && protectedBackup.torrents[0].infoHash === H3 &&
+    !E.serializeBackup(protectedBackup).includes('private-token'));
   const text = E.serializeBackup(backup);
   const parsed = M.parseBackup(text);
   check('round trip: parse ok', parsed.ok === true);
@@ -176,6 +191,26 @@ async function main() {
     currentSettings: settings, applySettings: (s) => { applied.settings = s; }, applyPref: (k) => { applied.prefs.push(k); }, ...over,
   });
   const all = new Set(F.BACKUP_PARTS);
+  for (const marker of ['1', 'unknown']) {
+    const restricted = { infoHash: H1, magnet: 'magnet:?xt=urn:btih:' + H1 + '&tr=https%3A%2F%2Ft.example%2Fsecret&x.maglev.private=' + marker };
+    const alias = { infoHash: H1.toUpperCase() };
+    const ordinary = { infoHash: H3, magnet: 'magnet:?xt=urn:btih:' + H3 + '&tr=https%3A%2F%2Ft.example%2Fannounce' };
+    const inconsistent = { ...restricted, infoHash: H2 };
+    for (const torrents of [[restricted], [alias, restricted], [restricted, alias], [alias, inconsistent, { infoHash: H2 }]]) {
+      const parsed = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, torrents: [...torrents, ordinary] }));
+      const sent = [];
+      if (parsed.ok) await I.restoreBackup(parsed.backup, all, mk({
+        engine: { ...engine, recheck: async () => ({ ok: true }), addTorrent: async (src, opts) => {
+          sent.push([src, opts.paused]);
+          return { ok: true, id: H3, infoHash: H3 };
+        } },
+      }));
+      check('restore excludes ' + marker + ' before magnet normalization, including duplicates',
+        parsed.ok && parsed.backup.torrents.length === 1 && parsed.backup.torrents[0].infoHash === H3 &&
+        sent.length === 1 && sent[0][1] === true && parseMagnet(sent[0][0])?.infoHash === H3 &&
+        parseMagnet(sent[0][0])?.trackers[0] === 'https://t.example/announce');
+    }
+  }
   const bk = {
     ...b,
     torrents: b.torrents.map((t) => (t.infoHash === H3 ? { ...t, folder: '/sdcard/Gone' } : t)),

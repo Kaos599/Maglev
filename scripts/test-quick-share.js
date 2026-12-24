@@ -149,6 +149,10 @@ async function main() {
   check('a Free TorBox wait says the plan, not sign in', /isFreeTorBox\(waitingAccount\) \? debridErrorCopy\('DEBRID_PLAN_NO_APPS'/.test(addTorrent));
   const share = read(ENGINE_KT + 'share/ShareDebrid.kt');
   const card = read(ENGINE_KT + 'share/QuickShareActivity.kt');
+  check('restricted magnets open Add before the saved service can receive them',
+    card.includes('it == "x.maglev.private=1" || it == "x.maglev.private=unknown"') &&
+    card.indexOf('it == "x.maglev.private=1"') < card.indexOf('ShareDebrid.routeFor') &&
+    /if \(restricted\) \{\s*openMaglev\(null\)\s*return\s*\}/.test(card));
   check('the card routes a magnet before it reads anything', /ShareDebrid\.routeFor/.test(card) && card.indexOf('ShareDebrid.routeFor') < card.indexOf('if (addable) inspect()'));
   const tokenStore = read(ENGINE_KT + 'debrid/DebridTokenStore.kt');
   // utils/debridAccounts.ts imports React, so its list is read as text.

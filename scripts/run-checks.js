@@ -36,6 +36,7 @@ test-feeds|feeds|Feed rules give the same answers as the shared vectors the Kotl
 test-rates|transfers|Speed smoothing and ETA labels.
 test-version|build|bump-version.js writes a version and versionCode that always grow.
 test-format|ui|Byte and speed formatters never print undefined or NaN.
+test-private-debrid|torrents|Private and unclassified magnets stay on the phone.
 test-trackers|torrents|Tracker address rules match the Rust tests.
 test-error-actions|engine|Each error code maps to its plain message and its action.
 test-admission|downloads|Admission vectors (start, queue or hold a download) match the Kotlin port.

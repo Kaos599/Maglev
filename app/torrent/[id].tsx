@@ -452,6 +452,7 @@ export default function TorrentDetailScreen() {
           situation,
           peersTotal: detail.snapshot.peersSeen,
           peersConnected: detail.snapshot.peersLive,
+          privateDiscovery: detail.snapshot.privateDiscovery,
           trackers,
           peers: detail.peers,
           quietMs: flow.quietMs,
@@ -656,7 +657,7 @@ export default function TorrentDetailScreen() {
 
   const handleCopyMagnet = useCallback(async () => {
     setMoreOpen(false);
-    if (!id || !snap) return;
+    if (!id || !snap || snap.privateDiscovery) return;
     try {
       const link = buildMagnet(id, snap.name, trackers.map((t) => t.url));
       dismissClip(link);
@@ -670,7 +671,7 @@ export default function TorrentDetailScreen() {
 
   const handleShareMagnet = useCallback(async () => {
     setMoreOpen(false);
-    if (!id || !snap) return;
+    if (!id || !snap || snap.privateDiscovery) return;
     try {
       // Only the magnet link goes out: no title, no url, no extra text.
       await Share.share({ message: buildMagnet(id, snap.name, trackers.map((t) => t.url)) });
@@ -681,7 +682,7 @@ export default function TorrentDetailScreen() {
 
   const handleSaveTorrent = useCallback(async () => {
     setMoreOpen(false);
-    if (!id) return;
+    if (!id || !snap || snap.privateDiscovery) return;
     const res = await maglevEngine.exportTorrent(id);
     if (res.ok) {
       haptic('done');
@@ -689,7 +690,7 @@ export default function TorrentDetailScreen() {
     } else {
       showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.torrentSaveFailed });
     }
-  }, [id, showNotice]);
+  }, [id, showNotice, snap]);
 
   const handleStopWhenDone = useCallback(
     async (on: boolean) => {
@@ -833,7 +834,7 @@ export default function TorrentDetailScreen() {
 
   // The stuck magnet is removed and the Add screen reads the .torrent link instead, so the file list can be chosen.
   const handleTryTorrent = useCallback(async () => {
-    if (!id) return;
+    if (!id || !snap || snap.privateDiscovery) return;
     const url = addedFrom(id).torrentUrl;
     if (!url) return;
     haptic('tap');
@@ -843,7 +844,7 @@ export default function TorrentDetailScreen() {
       return;
     }
     router.replace({ pathname: '/add-torrent', params: { source: url } });
-  }, [deleteTorrent, id, router, showNotice]);
+  }, [deleteTorrent, id, router, showNotice, snap]);
 
   const handleBannerButton = useCallback(
     (button: BannerButtonId) => {
@@ -1025,7 +1026,7 @@ export default function TorrentDetailScreen() {
   }
 
   // File health has its own machine; the storage-gone and looking-for-metadata banners come from the health tag. A health banner replaces the error one.
-  const stuckFrom = snap.state === 'INITIALIZING' && snap.resolvingSecs != null && snap.resolvingSecs >= STUCK_MAGNET_SECS ? addedFrom(id ?? '') : undefined;
+  const stuckFrom = !snap.privateDiscovery && snap.state === 'INITIALIZING' && snap.resolvingSecs != null && snap.resolvingSecs >= STUCK_MAGNET_SECS ? addedFrom(id ?? '') : undefined;
   const healthBanner: HealthBanner | null =
     fileHealthBanner(fh, snap.holdReason, snap.mismatchFiles?.length ?? 0) ??
     healthBannerFor(snap.health) ??
@@ -1352,13 +1353,15 @@ export default function TorrentDetailScreen() {
       {tab === 'trackers' ? (
         <View style={[styles.block, styles.filterRow]}>
           {trackers.length > 0 ? <Text style={styles.muted}>{trackerListCopy.count(trackers.length)}</Text> : <View />}
-          <Button
-            label="Add tracker"
-            icon="plus"
-            variant="secondary"
-            disabled={moving}
-            onPress={() => sendTrk({ type: 'OPEN_ADD', existing: trackers.map((t) => t.url) })}
-          />
+          {!snap.privateDiscovery && (
+            <Button
+              label="Add tracker"
+              icon="plus"
+              variant="secondary"
+              disabled={moving}
+              onPress={() => sendTrk({ type: 'OPEN_ADD', existing: trackers.map((t) => t.url) })}
+            />
+          )}
         </View>
       ) : null}
     </View>
@@ -1478,7 +1481,7 @@ export default function TorrentDetailScreen() {
             );
           }
           if (tab === 'peers') return <PeerRow peer={item as never} />;
-          return <TrackerRow tracker={item as never} onRemove={moving ? undefined : (t) => sendTrk({ type: 'ASK_REMOVE', url: t.url })} />;
+          return <TrackerRow tracker={item as never} onRemove={moving || snap.privateDiscovery ? undefined : (t) => sendTrk({ type: 'ASK_REMOVE', url: t.url })} />;
         }}
         ListHeaderComponent={header}
         ListEmptyComponent={tab === 'pieces' ? undefined : (emptyFor() ?? undefined)}
@@ -1636,6 +1639,7 @@ export default function TorrentDetailScreen() {
         state={snap.state}
         follow={canFollow ? { on: followed, onChange: setFollowed } : undefined}
         stopWhenDone={{ on: stopOn, own: stopOwn !== null, onChange: (on) => void handleStopWhenDone(on) }}
+        privateDiscovery={snap.privateDiscovery}
         onCopyMagnet={handleCopyMagnet}
         onShareMagnet={handleShareMagnet}
         onSaveTorrent={handleSaveTorrent}

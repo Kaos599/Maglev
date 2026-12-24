@@ -453,7 +453,7 @@ impl MaglevEngine {
                     m.timing.add_boost_down(boosted);
                     m.timing.add_up(uploaded.saturating_sub(prev_uploaded), metered);
                     if downloading
-                        && !h.with_metadata(|md| md.info.info().private).unwrap_or(true)
+                        && !h.maglev_private().unwrap_or(true)
                     {
                         boost_wanted = true;
                     }

@@ -743,6 +743,13 @@ class VideoSitesTest {
         assertFalse(BatchRules.needsNetwork("torrent", "magnet:?xt=urn:btih:abc"))
         assertTrue(BatchRules.needsNetwork("torrent", "https://a.test/x.torrent"))
         assertEquals("q1:e3", BatchRules.mark("q1", "e3"))
+        val hash = "89abcdef0123456789abcdef0123456789abcdef"
+        val marked = "https://indexer.example/download?id=7#x.maglev.private=1&xt=urn:btih:$hash"
+        assertEquals(hash, BatchRules.trackerOnlyHash(marked))
+        assertNull(BatchRules.trackerOnlyHash("https://indexer.example/a.torrent"))
+        assertNull(BatchRules.trackerOnlyHash(marked.dropLast(1)))
+        assertNull(BatchRules.trackerOnlyHash("magnet:?xt=urn:btih:$hash&x.maglev.private=1"))
+        assertTrue(BatchRules.fitsKind("torrent", marked))
         // Undo deletes a torrent's files only when the engine found none of them on disk at the add.
         assertTrue(BatchRules.torrentFilesOurs(mapOf("files_were_there" to false)))
         assertFalse(BatchRules.torrentFilesOurs(mapOf("files_were_there" to true)))
