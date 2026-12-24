@@ -598,10 +598,13 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // A kept notice (a swipe's "Message hidden.") never replaces a notice whose own action is live (a removal's Undo,
     // a batch's "Added … Undo"): it waits at the front of the line, taking the place of an earlier swipe's toast still
     // waiting, and shows when that notice ends, or goes unseen if it waited past its own time (nextWaiting).
-    if (next.keep && autoDismissMs != null && noticeAction.current != null) {
+    // Nor does a plain confirmation replace a live Undo (a removal's has no timeout, a batch's has a deadline): it
+    // waits the same way, and is still said however long that takes.
+    const undoUp = !next.error && (!cur || cur.next.expiresAt != null);
+    if ((next.keep || undoUp) && autoDismissMs != null && noticeAction.current != null) {
       const q = noticeQueue.current;
-      for (let i = q.length - 1; i >= 0; i--) if (q[i].next.keep) q.splice(i, 1);
-      enqueueNotice(q, { next, ms: autoDismissMs, at: now }, true);
+      if (next.keep) for (let i = q.length - 1; i >= 0; i--) if (q[i].next.keep) q.splice(i, 1);
+      enqueueNotice(q, { next, ms: autoDismissMs, at: now }, !!next.keep);
       return;
     }
     // What goes at once never drops an error: one it replaces goes back to the front of the line for the rest of its
