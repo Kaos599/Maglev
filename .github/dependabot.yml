@@ -35,6 +35,9 @@ updates:
       # parking_lot 0.13 crashes the 32-bit build on Android 7 to 10 (see the comment in Cargo.toml).
       - dependency-name: "parking_lot"
         versions: [">= 0.13"]
+      # mp3lame-sys 0.2.1 does not link on x86_64 Android (see the comment in Cargo.toml).
+      - dependency-name: "mp3lame-sys"
+        versions: ["0.2.1"]
   - package-ecosystem: github-actions
     directory: /
     target-branch: dev

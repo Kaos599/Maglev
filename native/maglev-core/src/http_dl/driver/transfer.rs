@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// Photo CDNs can serve JPEG at a PNG address. Correct only a queue-generated image suffix.
+pub(super) fn proposed_name(rec: &DlRecord, fallback: &str, content_type: Option<&str>) -> String {
+    let name = rec.requested_name.as_deref().unwrap_or(fallback);
+    if let Some(c) = rec.audio_convert.as_ref() {
+        return with_extension(name, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
+    }
+    if rec.photo_suffix && rec.from_read && rec.page_url.is_some() && rec.requested_name.is_some()
+        && rec.stream.is_none() && !rec.extract_audio
+    {
+        let suffix = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+        match (suffix.as_str(), content_type.and_then(crate::http_dl::content_disposition::extension_for_content_type)) {
+            ("png", Some("jpg")) => return with_extension(name, "jpg"),
+            ("jpg" | "jpeg", Some("png")) => return with_extension(name, "png"),
+            _ => {}
+        }
+    }
+    name.to_owned()
+}
+
 /// The machine event for a share link read that failed while downloading (the network and busy cases retry).
 fn share_read_event(d: &Downloads, id: &str, f: ProbeFail) -> Event {
     match f {
@@ -153,15 +172,9 @@ impl Downloads {
         self.update(id, |_, l| l.direct = found);
         self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref())?;
         // The name this download wants, and what the folder already holds under it.
-        let wanted = self
-            .update(id, |rec, _| {
-                let mut w = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
-                if let Some(c) = rec.audio_convert.as_ref() {
-                    w = with_extension(&w, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
-                }
-                (rec.name.is_empty()).then_some(w)
-            })
-            .flatten();
+        let wanted = self.update(id, |rec, _| {
+            rec.name.is_empty().then(|| proposed_name(rec, &reply.name, reply.content_type.as_deref()))
+        }).flatten();
         let found = match wanted.as_deref() {
             Some(w) => self.inspect_link(id, &client, &reply, w).await,
             None => Inspect::Fresh,
@@ -183,11 +196,8 @@ impl Downloads {
             rec.resumable = reply.info.resumable;
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
-            if rec.name.is_empty() {
-                let mut wanted = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
-                if let Some(c) = rec.audio_convert.as_ref() {
-                    wanted = with_extension(&wanted, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
-                }
+            // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
+            if let Some(wanted) = wanted.filter(|_| rec.name.is_empty()) {
                 let folder = PathBuf::from(&rec.folder);
                 let key = rec.folder.clone();
                 let free = |n: &str| {

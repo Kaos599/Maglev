@@ -64,6 +64,7 @@ import { BulkVerb, bulkSummary, selectionKey, splitSelection } from '../../utils
 import { useSearchPrefs } from '../../utils/prefs/search';
 import { TransferSort, loadTransferSort, saveTransferSort, useTransferNameLines } from '../../utils/prefs/transfers';
 import { empty, messageBarCopy, notices, playCopy, transfersMenuCopy } from '../../constants/copy';
+import { alreadyCount, queueNoun } from '../../utils/videoPlaylist';
 import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy';
 import { dismissClip, isDismissedClip } from '../../utils/prefs/clipboard';
 import { isAddableLink } from '../../utils/addableLink';
@@ -307,20 +308,24 @@ export default function TransfersScreen() {
       // a late toast for it would be news twice. One that ended between two reads while Transfers stayed in front
       // may have had its notice skipped for the screen, so the toast says it even though no read saw it adding.
       if (!sawItAdding && !canUndo && !endedInView) return;
+      const noun = queueNoun(q);
+      // Link batches count handled links. Playlists and posts report existing downloads separately.
+      const already = q.batch ? 0 : alreadyCount(q.entries);
+      const message = messageBarCopy.notices.added(q.total, noun, already);
       showNotice(
         canUndo
           ? {
-              message: messageBarCopy.notices.added(q.total, !!q.batch),
+              message,
               actionLabel: messageBarCopy.undo,
               onAction: () => void undoRef.current(q.id),
               expiresAt: now + undoLeft,
             }
-          : { message: messageBarCopy.notices.added(q.total, !!q.batch) },
+          : { message },
         canUndo ? undoLeft : ADDED_TOAST_MS,
       );
       // With Remove animations on the arrival still shows: the line with its check and the full rail, with no train.
       // Not while another batch is still adding: "All 8 links added" and a full rail would stand over its count.
-      if (sawItAdding && !othersAdding && addingVisibleRef.current) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, !!q.batch) });
+      if (sawItAdding && !othersAdding && addingVisibleRef.current) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, noun, already) });
     },
     [showNotice],
   );

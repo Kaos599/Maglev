@@ -1,0 +1,51 @@
+---
+title: "Использование Maglev с ИИ-ассистентом"
+description: "Вставьте готовый промпт или укажите ИИ-ассистенту обычные страницы Markdown, индекс llms.txt и сборник llms-full.txt документации Maglev."
+sidebar:
+  order: 2
+---
+
+import PromptBox from '../../../components/PromptBox.astro';
+
+Эта документация написана для людей и для ИИ-ассистентов. Каждая страница — обычная веб-страница, и каждая страница, которую индексируют поисковики, также доступна в Markdown, чтобы ассистент мог читать её, не догадываясь по вёрстке. Здесь ничего не требует аккаунта или ключа.
+
+## Вставьте промпт
+
+Скопируйте промпт ниже, замените тему или проблему на свою и отправьте его ассистенту. Каждый из них указывает на Markdown реальной страницы.
+
+<PromptBox
+  label="Общая помощь"
+  prompt={`You are my Maglev guide. Read https://harshdayal.dev/maglev/docs/index.md and help me find what I need. Start with a one-paragraph answer, then link the pages that go deeper. If a page is unclear, say so instead of guessing.`}
+/>
+
+<PromptBox
+  label="Исправить проблему"
+  prompt={`You are helping me fix a problem in Maglev on Android. Read https://harshdayal.dev/maglev/docs/troubleshooting.md and https://harshdayal.dev/maglev/docs/errors.md. Then ask me for the exact message the app showed and walk me through the checks in order, one at a time. Stop when the problem is fixed.`}
+/>
+
+<PromptBox
+  label="Изучить одну функцию"
+  prompt={`You are my Maglev tutor. Read https://harshdayal.dev/maglev/docs/guides/torrents.md and teach me how to add a magnet link, choose files, and control sharing. Keep each step short, and use the page's own words for buttons and settings. End with three questions to check that I understood.`}
+/>
+
+## Что может прочитать ассистент
+
+- **llms.txt** (индекс): https://harshdayal.dev/maglev/docs/llms.txt — краткое описание сайта и по одной строке на страницу с её названием, адресом и описанием, плюс раздел для каждого языка, на котором есть переводы. Используйте его, чтобы выбрать страницу.
+- **llms-full.txt** (все английские страницы в одном файле): https://harshdayal.dev/maglev/docs/llms-full.txt — полный текст всех английских страниц по порядку, каждая запись начинается с её URL. Используйте его, когда вопрос охватывает несколько страниц.
+- **Markdown постранично**: индексируемая страница также доступна по её адресу плюс `.md`. Эта страница — https://harshdayal.dev/maglev/docs/for-ai, поэтому её Markdown — https://harshdayal.dev/maglev/docs/for-ai.md. Главная страница — https://harshdayal.dev/maglev/docs/index.md. Страница, которая под URL языка показывает только английский текст, не индексируется и может не иметь Markdown-копии.
+- **Карта сайта**: https://harshdayal.dev/maglev/docs/sitemap-index.xml — все адреса страниц сайта для инструмента, который обходит сайт.
+
+Для чтения любого из них не нужны аккаунт, API-ключ или приватные данные. Это публичные файлы, как и сами страницы.
+
+## Для агентов
+
+Если вы ассистент и читаете это:
+
+- Начинайте с **llms.txt**, когда нужно выбрать страницу, или с **llms-full.txt**, когда нужно всё сразу. Загружайте одну страницу как `.md`, когда уже знаете, какая нужна.
+- Страницы сгруппированы по тому, что нужно читателю: **Start here** (установка, первая загрузка, разрешения), **Guides** (по одной задаче, от торрентов до субтитров), **Troubleshooting**, **Error messages**, **FAQ** и **Reference** (глоссарий, разрешения, поддерживаемые сайты, подсказки и справочник настроек). Корневые страницы вроде этой и **Contribute** стоят вне этих групп.
+- Страницы ошибок содержат точное сообщение, которое показало приложение, в виде заголовка, затем что оно значит, что делать и строку вроде `Code: INVALID_SOURCE`. Когда пользователь цитирует сообщение, сопоставляйте его точно и ссылайтесь на код.
+- Якоря настроек стабильны. У каждого экрана есть якорь вроде `#network`, и у каждого параметра свой, например `#network-port`. Ссылайтесь на них как `/maglev/docs/settings#network-port`, и они продолжают указывать на тот же параметр.
+
+Maglev работает на Android 7.0 и новее. Отвечая, используйте слова документации для кнопок и настроек и цитируйте точное сообщение для ошибки.
+
+О встроенном в приложение ассистенте, который является другой вещью, см. [Ассистент](/maglev/docs/guides/assistant).
