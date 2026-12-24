@@ -98,6 +98,10 @@ only when every queried provider uses shipped public mirrors, including its fall
 no unknown or private tracker policy. A custom source or an applied-list mirror outside the shipped endpoints closes
 the gate before its reply. A successful provider retry stays in the current search when a slower original reply arrives.
 
+Some sites show a magnet only on the result's own page, so its row carries a stand-in key until Add, Share or Copy reads
+that page. The real hash is then checked against every private or unclassified row, shown or hidden. When one is the same
+torrent, Add uses that row's source, and Share and Copy give no link.
+
 Add can reuse a running or finished lookup for the same source string in an eligible search. A restricted search retires
 previous public lookups from reuse, including identical magnets. A native cancellation reply can arrive before the old
 lookup registers or finishes. A replacement for the same hash waits for both the old lookup and its cancel request to

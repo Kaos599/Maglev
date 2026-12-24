@@ -85,12 +85,41 @@ function sameResultSource(current: SearchResult, requested: SearchResult): boole
     current.directUrl === requested.directUrl && current.detailUrl === requested.detailUrl;
 }
 
-/** Check the current winner immediately before dispatching Add after an async read. */
-export function selectResolvedResult<T extends SearchResult>(ready: T, current: T | undefined, requested: T): T {
-  if (current && restrictedTrackerPolicy(current)) {
-    const magnet = current.trackerPolicy === 'private' ? privateAddSource(current) : unknownAddMagnet(current);
-    return { ...current, magnet, torrentUrl: undefined };
-  }
+/** A private or unclassified row with the only source Add may use for it. */
+function restrictedResult<T extends SearchResult>(row: T): T {
+  const magnet = row.trackerPolicy === 'private' ? privateAddSource(row) : unknownAddMagnet(row);
+  return { ...row, magnet, torrentUrl: undefined };
+}
+
+/**
+ * The private or unclassified row, shown or hidden, of a torrent this source names. A row whose magnet sits on a detail
+ * page has a stand-in key until that page is read, so merging by key never sees that the two are one torrent. Every
+ * torrent link that Add, Share or Copy lets out of Search is checked here by its real hash, right before it goes.
+ */
+function restrictedCopyOf(source: SearchResult, updates: readonly (SearchUpdate | null)[]): MergedResult | undefined {
+  const named = new Set([normalizeInfoHash(source.infoHash), ...magnetHashes(source.magnet)]);
+  named.delete(null);
+  return updates
+    .flatMap((update) => [...(update?.results ?? []), ...(update?.hiddenPrivateResults ?? [])])
+    .filter((row) => restrictedTrackerPolicy(row) &&
+      [normalizeInfoHash(row.infoHash), ...magnetHashes(row.magnet)].some((hash) => named.has(hash)))
+    .sort((a, b) => magnetRank(b) - magnetRank(a))[0];
+}
+
+/**
+ * Check the current winner immediately before dispatching Add after an async read. `updates` are the results at the tap
+ * and the ones now: a restricted copy of the torrent in either supplies the source, the newest one when they are equal.
+ */
+export function selectResolvedResult<T extends SearchResult>(
+  ready: T, current: T | undefined, requested: T, ...updates: [SearchUpdate | null, ...(SearchUpdate | null)[]]
+): T | MergedResult {
+  const selected = currentSource(ready, current, requested);
+  const restricted = restrictedCopyOf(selected, [...updates].reverse());
+  return restricted ? restrictedResult(restricted) : selected;
+}
+
+function currentSource<T extends SearchResult>(ready: T, current: T | undefined, requested: T): T {
+  if (current && restrictedTrackerPolicy(current)) return restrictedResult(current);
   if (restrictedTrackerPolicy(requested)) {
     throw new ProviderError('cancelled', 'The search result changed. Try again.');
   }
@@ -107,9 +136,10 @@ export function canShareSearchResult(update: SearchUpdate | null, row: SearchRes
   return !!row && !restrictedTrackerPolicy(row) && update?.publicSources?.includes(row.providerId) === true;
 }
 
-function verifiedMagnetHash(magnet: string): string | null {
-  if (!/^magnet:\?/i.test(magnet)) return null;
-  let hash: string | null = null;
+/** Every info hash a magnet names, in order. Null stands for a part that can't be read. */
+function magnetHashes(magnet: string): (string | null)[] {
+  const hashes: (string | null)[] = [];
+  if (!/^magnet:\?/i.test(magnet)) return hashes;
   for (const pair of magnet.slice(8).split('#', 1)[0].replace(/[\t\r\n]/g, '').split('&')) {
     const separator = pair.indexOf('=');
     if (separator < 0) continue;
@@ -117,14 +147,18 @@ function verifiedMagnetHash(magnet: string): string | null {
       if (!/^xt(?:\.[0-9]+)?$/i.test(decodeURIComponent(pair.slice(0, separator)))) continue;
       const topic = decodeURIComponent(pair.slice(separator + 1));
       if (!/^urn:btih:/i.test(topic)) continue;
-      const next = normalizeInfoHash(topic.slice(9));
-      if (!next || (hash && hash !== next)) return null;
-      hash = next;
+      hashes.push(normalizeInfoHash(topic.slice(9)));
     } catch {
-      return null;
+      hashes.push(null);
     }
   }
-  return hash;
+  return hashes;
+}
+
+/** The one hash a magnet names, or null when it names none, several, or can't be read whole. */
+function verifiedMagnetHash(magnet: string): string | null {
+  const [hash = null, ...rest] = magnetHashes(magnet);
+  return rest.every((other) => other === hash) ? hash : null;
 }
 
 function matchingHash(row: SearchResult): string {
@@ -200,6 +234,7 @@ export function selectSearchShareLink(
   if (!canShareSearchResult(update, requested) || !canShareSearchResult(update, current)) return null;
   const selected = sameResultSource(current, requested) ? ready : current;
   if (selected.providerId !== current.providerId || !canShareSearchResult(update, selected)) return null;
+  if (restrictedCopyOf(selected, [update])) return null;
   if (selected.directUrl && !selected.magnet) return publicDirectLink(selected);
   const hash = verifiedMagnetHash(selected.magnet);
   const expected = normalizeInfoHash(current.infoHash) ?? normalizeInfoHash(selected.infoHash);
