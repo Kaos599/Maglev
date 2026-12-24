@@ -28,6 +28,7 @@ async function main() {
     /private_discovery: r\.private,/.test(add));
   const control = require('node:fs').readFileSync(require.resolve('../native/maglev-core/src/engine/control.rs'), 'utf8');
   check('a recheck or a move adds the torrent back with its restriction',
+    /fn readd_options\([^)]*\bprivate_discovery: bool,?\s*\) -> AddTorrentOptions \{\s*AddTorrentOptions \{\s*private_discovery,/.test(control) &&
     /let private = self\.meta\.lock\(\)\.get\(id\)\.is_some_and\(\|m\| m\.private_discovery\);\s*let opts = Self::readd_options\([^;]*, private\);/.test(control) &&
     /let private = self\.meta\.lock\(\)\.get\(id\)\.is_some_and\(\|m\| m\.private_discovery\);\s*let opts = AddTorrentOptions \{[^}]*\.\.Self::readd_options\([^;]*, private\)/.test(control));
   check('a Restore adds the torrent back with its restriction and keeps it on the record',
