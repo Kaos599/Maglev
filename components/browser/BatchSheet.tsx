@@ -32,11 +32,15 @@ export function BatchSheet({
   page,
   onClose,
   onStart,
+  names,
 }: {
   items: FoundItem[] | null;
   page?: { url?: string; title?: string; userAgent?: string } | null;
   onClose: () => void;
-  onStart: (items: FoundItem[], queued: boolean, names: Record<string, string>, to: ReturnType<typeof saveOptions>) => void;
+  /** `accepted` remembers the chosen folder: call it once an add worked. */
+  onStart: (items: FoundItem[], queued: boolean, names: Record<string, string>, to: ReturnType<typeof saveOptions>, accepted: () => void) => void;
+  /** Names typed before, when the sheet opens again for a Retry. */
+  names?: Record<string, string>;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -63,7 +67,7 @@ export function BatchSheet({
     if (!items) return;
     startedRef.current = false;
     saveRef.current.select(null);
-    setCustomNames({});
+    setCustomNames(names ?? {});
     setServer({});
     setWaitedMs(0);
     const limit = setTimeout(() => setWaitedMs(CHECK_LIMIT_MS), CHECK_LIMIT_MS);
@@ -95,8 +99,7 @@ export function BatchSheet({
     // Each row is sent as it reads on screen.
     const finalNames = namesToSend(list, customNames, (item) => shown(item));
     try {
-      onStart(list, queued, finalNames, saveOptions(save.target));
-      save.remember();
+      onStart(list, queued, finalNames, saveOptions(save.target), save.remember);
       onClose();
     } catch (e) {
       // A throw from the caller must not leave the buttons dead.
