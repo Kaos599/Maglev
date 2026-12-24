@@ -253,12 +253,14 @@ class QuickShareActivity : Activity() {
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        recoveryInvalidated = true
         setIntent(intent)
         recreate()
     }
 
     /** A newer card took over ([CurrentCard]): this one's read is killed and it closes. */
     fun replaced() {
+        recoveryInvalidated = true
         video?.kill()
         finish()
     }
@@ -273,6 +275,7 @@ class QuickShareActivity : Activity() {
     }
 
     override fun onDestroy() {
+        recoveryInvalidated = true
         ui.removeCallbacks(closeBar)
         // The card's read dies with it: closing, Back, a tap outside and a second share all end here.
         video?.kill()
@@ -372,7 +375,10 @@ class QuickShareActivity : Activity() {
         if (launcher == null || main == null) { finish(); return }
         // A link carried as the start intent would come back whenever Android rebuilt the task. Kept in the store, it is
         // read once and gone, so a later start from the launcher icon is never mistaken for this share.
-        if (link != null) ShareHandoff.put(applicationContext, link, trustedUrl)
+        if (link != null && !ShareHandoff.put(applicationContext, link, trustedUrl)) {
+            showHandoffFailure { launchApp(link, trustedUrl, grantRead) }
+            return
+        }
         val i = Intent(launcher)
         i.component = main
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -399,9 +405,13 @@ class QuickShareActivity : Activity() {
         val app = applicationContext
         worker.execute {
             val kept = sources.take(ShareHandoff.MAX_FILES).mapNotNull { ShareHandoff.keepLocalTorrent(app, it, original.type) }
+            val unreadable = kept.isEmpty() && !packed && sources.size == 1 && !QuickShareAdd.canOpen(app, sources[0])
             ui.post {
-                if (isDestroyed) return@post
+                if (recoveryInvalidated || isFinishing || isDestroyed) return@post
                 when {
+                    unreadable -> {
+                        tryRepick(false)
+                    }
                     // One file that could not be copied (the sender's grant, or a path Maglev may not read): Add torrent opens on it
                     // and says so with a way to pick the file again, instead of the card closing on a toast.
                     kept.isEmpty() && !packed && sources.size == 1 -> launchApp(sources[0], grantRead = true)
@@ -491,6 +501,10 @@ class QuickShareActivity : Activity() {
     }
 
     private fun render() {
+        if (handoffRetry != null) {
+            card?.render(stateNow())
+            return
+        }
         val v = video
         if (v != null) {
             card?.setPicture(v.picture)
@@ -614,6 +628,10 @@ class QuickShareActivity : Activity() {
     private fun stateNow(): CardState {
         val open = CardButton(CardAction.OPEN_IN_MAGLEV, QuickShareText.OPEN_IN_MAGLEV)
         val close = CardButton(CardAction.CLOSE, QuickShareText.CLOSE)
+        if (handoffRetry != null) return CardState(
+            Glyph.WARNING, "Couldn't open Maglev", null, null, "Try again to open Maglev.",
+            CardButton(CardAction.TRY_AGAIN, "Try again"), close,
+        )
         return when (cls.kind) {
             ShareKind.NONE -> CardState(
                 Glyph.WARNING, QuickShareText.NO_LINK, null, null, null, close,
@@ -804,6 +822,11 @@ class QuickShareActivity : Activity() {
     }
 
     private fun onAction(a: CardAction) {
+        if (handoffRetry != null) {
+            if (a == CardAction.TRY_AGAIN) handoffRetry?.invoke()
+            else if (a == CardAction.CLOSE) finish()
+            return
+        }
         val v = video
         if (v != null) {
             when (a) {
@@ -907,9 +930,32 @@ class QuickShareActivity : Activity() {
         }
     }
 
+    private var recoveryInvalidated = false
+    private var handoffRetry: (() -> Unit)? = null
+
+    private fun showHandoffFailure(retry: () -> Unit) {
+        handoffRetry = retry
+        if (card == null) {
+            val c = QuickShareCard(this, QuickShareCard.palette(this, QuickSharePrefs.appearanceMode(applicationContext)), ::onAction, ::finish)
+            card = c
+            setContentView(c.view)
+        }
+        render()
+    }
+
+    private fun tryRepick(queued: Boolean) {
+        if (recoveryInvalidated || isFinishing || isDestroyed) return
+        if (ShareHandoff.putTorrentRepick(applicationContext, queued)) launchApp(null)
+        else showHandoffFailure { tryRepick(queued) }
+    }
+
     private fun finishAdd(out: QuickShareAdd.Outcome) {
+        if (recoveryInvalidated || isFinishing || isDestroyed) return
         adding = false
         when {
+            out.code == "FILE_UNREADABLE" -> {
+                tryRepick(addedQueued)
+            }
             out.ok -> {
                 toast(if (addedQueued) QuickShareText.ADDED_TO_QUEUE else if (out.serviceBlocked) QuickShareText.ADDED_SERVICE_LATER else QuickShareText.ADDED)
                 finish()

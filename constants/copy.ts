@@ -1,3 +1,4 @@
+import type { QueueNoun } from '../utils/videoPlaylist.ts';
 import { sizeLabel } from './format.ts';
 
 /**
@@ -1317,10 +1318,18 @@ export const photoCopy = {
   one: (width: number | null, height: number | null) => (width && height ? `Photo · ${width} × ${height}` : 'Photo'),
   youllGetOne: (width: number | null, height: number | null) => (width && height ? `You'll get the photo · ${width} × ${height}` : "You'll get the photo"),
   youllGetSome: (n: number) => (n === 1 ? "You'll get 1 photo" : `You'll get ${n} photos`),
-  cardAll: (n: number) => `You'll get all ${n} photos`,
   oneByOne: 'Full size, saved one after another.',
   picked: (k: number, n: number) => `${k} of ${n} picked`,
-  pickAll: 'Pick all',
+  /** A preview tile's name: its place among the post's photos (or videos) and how many there are. */
+  tileName: (kind: 'photo' | 'video', place: number, count: number) => `${kind === 'photo' ? 'Photo' : 'Video'} ${place} of ${count}`,
+  /** A tile's state, said after its name - "Photo 3 of 6, ticked". */
+  ticked: 'ticked',
+  notTicked: 'not ticked',
+  pickAll: 'Select all',
+  enlarge: (name: string) => `Enlarge ${name}`,
+  noPreview: 'No preview',
+  unknownVideo: "This video is unavailable.",
+  changed: 'The selection changed. Check your picks and tap Download again.',
   clearAll: 'Clear all',
   pickOne: 'Pick at least one photo.',
   /** The file names of a carousel: the name you type, then each photo's place in the post. */
@@ -1480,6 +1489,8 @@ export const quickShareCopy = {
       SITE_UPCOMING: "This video hasn't started yet",
       NETWORK: "You're offline",
       VIDEO_SITES_OUTDATED: 'Video support needs an update',
+      SITE_RESTORE_PENDING: 'Restart Maglev',
+      SITE_READER_FAILED: "Video reader couldn't start",
       SITE_JS_ENGINE_FAILED: "Can't read YouTube on this phone",
       SITE_BLOCKS_READER: 'This site is blocking Maglev',
       PLAYLIST_EMPTY: 'Nothing to download in this playlist',
@@ -2036,6 +2047,9 @@ export const customSizeCopy = {
 
 /** Playlists: the Choose videos screen, its result list and the lines on Transfers. */
 export const PLAYLIST_COPY = {
+  chooseAgain: 'Choose again',
+  oldSelection: 'This older list saved only item positions. Open the post and choose what to download again.',
+  omittedVideos: (n: number) => `Maglev skipped ${n === 1 ? '1 unavailable video' : n + ' unavailable videos'}.`,
   title: 'Choose videos',
   reading: 'Reading the playlist…',
   readFailedTitle: "Couldn't read this playlist",
@@ -2103,7 +2117,6 @@ export const PLAYLIST_COPY = {
   dismiss: 'Dismiss',
   openJob: 'Open',
   jobWaiting: 'Waiting to start…',
-  jobReading: 'Reading the video…',
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
   /** On a job's banner while it waits, reads or adds: stops it. */
@@ -2150,7 +2163,6 @@ export const signInCopy = {
   optionsRow: 'Your account',
   optionsDontUse: "Don't use",
   optionsUse: 'Use my account',
-  checkingAgain: 'Checking the video again…',
   tabBar: 'Signed in? Back to the video',
   tabNotPrivate: "This tab isn't private, so you stay signed in. Your private tabs stay private.",
   privateSignInTitle: 'Private browsing is on',
@@ -2258,7 +2270,7 @@ export const signInCopy = {
  * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
  * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
  */
-export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
+export function videoReadErrorTitle(code: string | null | undefined, post = false, song = false): string {
   switch (code) {
     case 'NETWORK':
       return "You're offline";
@@ -2284,7 +2296,7 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
     case 'STREAM_LIVE':
       return "This video isn't ready yet";
     case 'SITE_NO_VIDEO':
-      return 'No video here';
+      return post ? "Couldn't read this post" : 'No video here';
     case 'SITE_SNAPCHAT_DOWN':
       return snapchatCopy.downTitle;
     case 'SITE_SNAPCHAT_STORY':
@@ -2298,6 +2310,8 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
       return 'Video support needs an update';
     case 'VIDEO_SITES_UNAVAILABLE':
       return "Video sites aren't available";
+    case 'SITE_READER_FAILED':
+      return "Video reader couldn't start";
     case 'SITE_JS_ENGINE_FAILED':
       return "Can't read YouTube on this phone";
     case 'SITE_BLOCKS_READER':
@@ -2305,7 +2319,7 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
     case 'LAN_ADDRESS':
       return empty.addDownload.badLink.title;
     default:
-      // A photo post is not a video: the general title names the post instead.
+      if (song) return "Couldn't read this song";
       return post ? "Couldn't read this post" : "Couldn't read this video";
   }
 }
@@ -2673,8 +2687,8 @@ export const messageBarCopy = {
     /** Undo was tapped after the batch's window ended (or on a list that can't be undone): nothing to try again. */
     undoEnded: 'Undo has ended. The links you added stay.',
     /** A batch or playlist where everything went in: the one toast it gets. */
-    added: (n: number, batch: boolean) => {
-      const noun = batch ? 'link' : 'video';
+    added: (n: number, noun: QueueNoun, already = 0) => {
+      if (already > 0) return PLAYLIST_COPY.summary.done(n - already, n, 0, already);
       return n === 1 ? `Added 1 ${noun}.` : `Added all ${n} ${noun}s.`;
     },
   },
@@ -2682,21 +2696,21 @@ export const messageBarCopy = {
   tryAgain: 'Try again',
   openSettings: 'Open settings',
   /** A batch's or playlist's line while it is being added (the folded bar's words when it leads). One link has no count. */
-  adding: (done: number, total: number, noun: 'links' | 'videos' | null) =>
-    total === 1 ? `Adding 1 ${noun === 'videos' ? 'video' : 'link'}` : `Adding ${done} of ${total}${noun ? ` ${noun}` : ''}`,
+  adding: (done: number, total: number, noun: QueueNoun) =>
+    total === 1 ? `Adding 1 ${noun}` : `Adding ${done} of ${total} ${noun}s`,
   /**
    * What a screen reader hears when links being added start to lead the bar: the batch's size and not how many are in
    * yet, so it is said once per batch, and a new batch leading says it again.
    */
-  addingAnnounce: (total: number, noun: 'links' | 'videos') =>
-    total === 1 ? (noun === 'videos' ? 'Adding 1 video' : 'Adding 1 link') : `Adding ${total} ${noun}`,
+  addingAnnounce: (total: number, noun: QueueNoun) =>
+    `Adding ${total} ${noun}${total === 1 ? '' : 's'}`,
   /** What a screen reader hears when Boost leads the bar, the same for every Boost state: its details are in the open bar. */
   boostAnnounce: 'Boost',
   /** The muted count after the lead's words: how many more items the bar holds. */
   more: (n: number) => `+${n}`,
   /** The bar's line while the train docks. */
-  arrived: (n: number, batch: boolean) => {
-    const noun = batch ? 'link' : 'video';
+  arrived: (n: number, noun: QueueNoun, already = 0) => {
+    if (already > 0) return already === n ? `${n} already in Maglev` : `${n - already} added, ${already} already in Maglev`;
     return n === 1 ? `1 ${noun} added` : `All ${n} ${noun}s added`;
   },
   lowSpace: 'Low space',

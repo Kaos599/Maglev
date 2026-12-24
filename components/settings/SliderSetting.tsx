@@ -144,9 +144,9 @@ export function SliderSetting({
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     group: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm, gap: spacing.xs },
-    head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+    head: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
     label: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flexShrink: 1 },
-    valueRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    valueRow: { flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%', alignItems: 'center', gap: spacing.sm },
     dot: { ...type.mono, fontSize: type.size.base, color: c.textMuted },
     customText: { ...type.bodyStrong, fontSize: type.size.base, color: c.accentText },
     valueTap: { color: c.accentText },

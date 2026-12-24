@@ -4,11 +4,14 @@ import { maglevEngine, type DownloadOptions, type DownloadSnapshot, type EngineR
 import { useEngineActions, useEngineState, useEngineTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useUpdatePrefs } from '../../utils/prefs/update';
-import { buildVideoSiteInfo, engineHeaders, partsOption, postLink } from '../../utils/videoSites';
+import { buildVideoSiteInfo, engineHeaders, partsOption, photoPage, postLink, videoSiteName } from '../../utils/videoSites';
 import { isVideoSiteUrl } from '../../utils/videoSites';
 import { loadPlaybackSupport } from '../../utils/playbackSupport';
 import {
   forgetLeftWaits,
+  hasPhotoOrigin,
+  hasVideoOrigin,
+  matchesMarkedVideo,
   isPhotoName,
   noteRefreshFailed,
   noteRefreshWorked,
@@ -69,6 +72,18 @@ function videoOf(info: { site: string; id: string }): Pick<DownloadOptions, 'vid
   return info.site && info.id ? { video: { origin: `${info.site}:${info.id}`, key: '' } } : {};
 }
 
+/** Mixed-post ids are local to an extractor. Use the saved page even for a pasted replacement. */
+function samePostProvider(saved: string | null | undefined, page: string, site: string): boolean {
+  const provider = videoSiteName(saved ?? '');
+  if (provider !== videoSiteName(page)) return false;
+  switch (provider) {
+    case 'X': return site === 'Twitter' || site === 'X';
+    case 'Instagram': return site === 'Instagram' || site === 'InstagramStory';
+    case 'Pinterest': return site === 'Pinterest' || site === 'PinterestCollection';
+    default: return false;
+  }
+}
+
 async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst: boolean, page?: string): Promise<RefreshAnswer> {
   const pageUrl = page ?? d.pageUrl;
   if (!pageUrl) return READ_FAILED;
@@ -80,8 +95,9 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
     if (updateFirst) await maglevEngine.videoSitesUpdate();
     // Fresh: the download is here because its links expired, so a cached read would hand back the same dead links.
     // A photo is read from its post: the link's place (`img_index`) asks the read for the video at that place, which a mixed
-    // post with videos refuses for a photo. The place is still taken from `pageUrl` below.
-    const readUrl = isPhotoName(d.name) && !d.stream ? postLink(pageUrl) : pageUrl;
+    // post with videos refuses for a photo.
+    const photoDownload = !hasVideoOrigin(d.origin) && (hasPhotoOrigin(d.origin) || isPhotoName(d.name)) && !d.stream;
+    const readUrl = photoDownload ? postLink(pageUrl) : pageUrl;
     const res = await maglevEngine.videoSitesResolve(readUrl, undefined, true);
     if (!res.ok) return READ_FAILED;
     const raw = JSON.parse(res.json);
@@ -89,11 +105,16 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
     if (!listed && (raw?._type === 'playlist' || Number(raw?.playlist_count) > 1)) return READ_FAILED;
     // The same probe the add used, so the same height gives the same picture (a joined download must keep its format).
     const info = buildVideoSiteInfo(raw, {}, await loadPlaybackSupport());
-    // A photo of a post is found again by its place in the post, never by its size.
-    if (isPhotoName(d.name) && !d.stream && info.photos.length > 0) {
-      const photo = pickSamePhoto(info, pageUrl);
+    if (hasVideoOrigin(d.origin) && !samePostProvider(d.pageUrl, pageUrl, info.site)) return READ_FAILED;
+    if (!matchesMarkedVideo(d.origin, info.id)) return READ_FAILED;
+    if (photoDownload) {
+      const photo = pickSamePhoto(info, pageUrl, d.origin);
       if (!photo) return READ_FAILED;
-      return offer(refreshDownloadUrl, d.id, photo.url, { pageUrl, fromRead: true, ...videoOf(info) });
+      // Rust compares page keys for partial files. The original slot remains a stable key:
+      // subsequent reads strip it and find the photo by its mark again.
+      const key = hasPhotoOrigin(d.origin) && d.downloaded > 0 && d.pageUrl
+        ? d.pageUrl : photoPage(pageUrl, photo.position, info.photos.length);
+      return offer(refreshDownloadUrl, d.id, photo.url, { pageUrl: key, fromRead: true });
     }
     // The size and the playlist mark pick the same sound file when the site offers several in one codec.
     const option = pickSameOption(info, d.name, d.size, Boolean(d.stream && d.stream.kind !== 'parts'));

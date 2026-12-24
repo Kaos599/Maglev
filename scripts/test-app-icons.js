@@ -100,6 +100,37 @@ async function main() {
 
   // ---- plugin
   const plugin = require('../plugins/withAppIcons.js');
+  if (process.platform !== 'win32') {
+    const script = read('scripts/device/test-share-handoffs.sh');
+    const rowFunction = script.slice(script.indexOf('row() {'), script.indexOf('APK_URL='));
+    const rejected = (log, launch) => require('child_process').execFileSync('bash', ['-c', [
+      'set -eu', 'CARD=test PKG=com.maglev.pr FAILED=0', 'ADB=(fixture)', 'sleep() { :; }',
+      'fixture() { echo "$LOG"; }', 'resumed_screen() { echo closed; }',
+      'on_phone() { if [[ "$1" = am && "$2" = start ]]; then echo "$*" >&2; [[ "$*" != *" -W "* && "$LAUNCH" = ok ]]; fi; }',
+      rowFunction, 'row invalid closed -d maglev://not-a-route', 'echo "$FAILED"',
+    ].join('\n')], { env: { ...process.env, LOG: log, LAUNCH: launch }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim().split('\n').pop();
+    check('a rejected route does not wait for a window that never opens', rejected('route rejected', 'ok') === '0');
+    check('a rejected route needs a successful launch and a rejection log',
+      rejected('', 'ok') === '1' && rejected('route rejected', 'failed') === '1');
+    const link = (status) => require('child_process').execFileSync('bash', ['-c', [
+      'set -eu', 'CARD=test PKG=com.maglev.pr FAILED=0', 'ADB=(fixture)', 'sleep() { :; }',
+      'fixture() { return "$STATUS"; }', 'resumed_screen() { echo link; }',
+      'on_phone() { :; }', rowFunction, 'row card link -d https://example.com/file.zip', 'echo "$FAILED"',
+    ].join('\n')], { env: { ...process.env, STATUS: String(status) }, encoding: 'utf8' }).trim().split('\n').pop();
+    check('a visible card cannot pass when logcat failed', link(0) === '0' && link(1) === '1');
+    const classifier = script.slice(script.indexOf('resumed_screen()'), script.indexOf('# row <name>'));
+    const screen = (pkg, component) => require('child_process').execFileSync('bash', ['-c',
+      'set -eu\nPKG=$1\nADB=(fixture)\nfixture() { cat; }\n' + classifier + '\nresumed_screen', 'fixture', pkg],
+      { cwd: path.join(root, 'scripts/device'), input: 'mResumedActivity: ActivityRecord{a u0 ' + component + ' t1}\n', encoding: 'utf8' }).trim();
+    check('share checks recognize abbreviated Android components',
+      screen('com.maglev', 'com.maglev/.OpenWebLink') === 'link' &&
+      screen('com.maglev', 'com.maglev/.engine.share.QuickShareActivity') === 'link' &&
+      screen('com.maglev', 'com.maglev/.MaglevIcon_all_dark') === 'app');
+    check('only the requested package and registered launcher aliases count',
+      screen('com.maglev.pr', 'com.maglev.pr/com.maglev.MaglevIcon_teal') === 'app' &&
+      screen('com.maglev.pr', 'com.maglev.pr/com.maglev.MaglevIcon_fake') === 'closed' &&
+      screen('com.maglev.pr', 'com.maglev/.OpenWebLink') === 'closed');
+  }
   check('plugin lists the same ids in order', same(plugin.ICON_IDS, OWNER_IDS));
   check('plugin default is teal', plugin.DEFAULT_ICON === 'teal');
   check('app.json registers the plugin', JSON.parse(read('app.json')).expo.plugins.includes('./plugins/withAppIcons.js'));

@@ -227,6 +227,11 @@ fn file_round_trip_keeps_rules_and_refuses_other_files() {
     let at = MAGIC.len();
     other[at] = b'9';
     assert_eq!(decode(&other).err().map(|e| e.code), Some("FILTERS_FORMAT"));
+    // Even a patch release can change the serialized engine.
+    let mut patch = bytes.clone();
+    let last_digit = at + ADBLOCK_VERSION.len() - 1;
+    patch[last_digit] = if patch[last_digit] == b'0' { b'1' } else { patch[last_digit] - 1 };
+    assert_eq!(decode(&patch).err().map(|e| e.code), Some("FILTERS_FORMAT"));
     // Same adblock version from a build with other features (an engine compiled before css-validation): never loaded.
     let old_build = [MAGIC.as_slice(), ADBLOCK_VERSION.as_bytes(), b"\n", &bytes[MAGIC.len() + header_line().len() + 1..]].concat();
     assert_eq!(decode(&old_build).err().map(|e| e.code), Some("FILTERS_FORMAT"));
@@ -389,7 +394,8 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
         "FILTERS_UNREADABLE"
     );
     // A damaged engine file is refused and the engine in use stays.
-    fs::write(dir.join("broken.bin"), b"MGLVFLT20.13.6\ngarbage").unwrap();
+    let broken = [MAGIC.as_slice(), header_line().as_bytes(), b"\ngarbage"].concat();
+    fs::write(dir.join("broken.bin"), broken).unwrap();
     assert_eq!(
         load(&dir.join("broken.bin").to_string_lossy(), -1)
             .unwrap_err()
