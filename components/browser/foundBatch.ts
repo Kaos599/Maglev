@@ -155,6 +155,17 @@ export function savedBatchName(
   return resolveBatchName(item, customNames, fallback, sanitize) ?? fallback;
 }
 
+/** What the sheet showed for the rows with a real typed name. A cleared one is left to the server. */
+export function renamedRows<I extends Pick<FoundItem, 'id'>>(
+  items: readonly I[],
+  typed: Record<string, string>,
+  shown: (item: I) => string,
+): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const item of items) if (hasRealFileName(typed[item.id]?.trim() ?? '')) names[item.id] = shown(item);
+  return names;
+}
+
 /**
  * The name the queue saves a file under. `names` holds what the sheet showed for the renamed rows: one that already
  * ends in a type is final, whatever the server says now. One with no ending still takes the server's.

@@ -323,6 +323,16 @@ async function main() {
   check('a .bin address says nothing', b.typeUnknown({ ...bin, url: 'https://cdn.test/a.bin?x=1' }, 'get'));
   check('a .bin name says nothing', b.typeUnknown(bin, 'a.bin'));
 
+  console.log('a cleared name before the server answers');
+  const php = item('d', { name: 'export.php', ext: 'php' });
+  const real = { name: 'Real Report.pdf', contentType: 'application/pdf' };
+  for (const cleared of ['', '  ', cp(0xad)]) {
+    const sentNames = b.renamedRows([php], { d: cleared }, (i) => b.savedBatchName(i, null, { d: cleared }, null, false, clean));
+    check(`cleared name ${[...cleared].map((c) => c.codePointAt(0)).join()} takes the server name`, b.queuedBatchName(php, real, sentNames, null, false, clean) === 'Real Report.pdf', sentNames);
+  }
+  check('a typed name is sent as shown', b.renamedRows([php], { d: 'mine' }, () => 'mine.pdf').d === 'mine.pdf');
+  check('the sheet sends renamed rows only', /onStart\(list,\s*queued,\s*finalNames\)/.test(read('components/browser/BatchSheet.tsx')) && /renamedRows\(list, customNames, /.test(read('components/browser/BatchSheet.tsx')));
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
